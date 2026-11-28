@@ -19,6 +19,7 @@ option(RASM_ENABLE_AVX2 "Build the engine for AVX2-capable x86 CPUs" OFF)
 option(RASM_BUILD_EXAMPLES "Build the example applications" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_INSTALL "Generate the install and export rules" ${PROJECT_IS_TOP_LEVEL})
+option(RASM_BUILD_TOOLS "Build rasm-cook, the asset cooker (tools/cook)" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_C_API "Build the C API's shared libraries, rasm_c and rasm_c_renderer (include/rasm/rasm_c.h)" ${PROJECT_IS_TOP_LEVEL})
 # Downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window from C; never part of RASM's libraries.
 option(RASM_C_IMGUI_EXAMPLE "Draw a Dear ImGui window from C in 33_c_render_graph, through a cimgui built for it (downloaded)" OFF)
@@ -50,6 +51,11 @@ include(GNUInstallDirs)
 include(RasmAnalysis)
 
 add_subdirectory(src)
+# The examples cook their package with rasm_cook_assets, and the tests link rasm_cook, so the tool comes first.
+if (RASM_BUILD_TOOLS OR RASM_BUILD_TESTS)
+    add_subdirectory(tools/cook)
+endif()
+include(RasmCook)
 
 if (RASM_BUILD_EXAMPLES)
     add_subdirectory(examples)

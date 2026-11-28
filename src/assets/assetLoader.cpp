@@ -28,6 +28,8 @@ namespace rasm
     {
         if (!config.assetRoot.empty())
             config.assetRoot = resolveFromBaseDir(config.assetRoot);
+        if (!config.cookedRoot.empty())
+            config.cookedRoot = resolveFromBaseDir(config.cookedRoot);
         if (renderer->loads != nullptr)
         {
             spdlog::error("AssetLoader: the renderer has an AssetLoader already; this one refuses every call.");

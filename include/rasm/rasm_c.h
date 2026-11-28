@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    19
+#define RASM_C_API_VERSION_MINOR    20
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -339,6 +339,8 @@ typedef struct rasm_asset_loader_config
     const char*                     asset_root;
     uint32_t                        load_threads;
     uint64_t                        load_memory_budget;
+    const char*                     cooked_root;                               /* 1.20: rasm-cook's package (its rasm-cook.json): a source path loads its cooked file. NULL or "": none */
+    rasm_bool                       cooked_only;                               /* 1.20: with cooked_root, a path the package lacks fails instead of loading its source with a warning (RASM_FALSE by default) */
 } rasm_asset_loader_config;
 
 typedef struct rasm_engine_config
@@ -1728,7 +1730,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_projection_matrix(rasm_renderer* 
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_environment(rasm_renderer* renderer, rasm_environment environment);
 RASM_C_API rasm_bool        RASM_CALL rasm_is_environment_loaded(rasm_renderer* renderer, rasm_environment environment);
 
-/* Loading files (rasm_c only) */
+/* Loading files (rasm_c only). load_mesh reads .obj, .gltf, .glb and rasm-cook's .rmesh (1.20). */
 RASM_C_API rasm_mesh        RASM_CALL rasm_asset_loader_load_mesh(rasm_asset_loader* loader, const char* path);
 RASM_C_API rasm_mesh        RASM_CALL rasm_asset_loader_load_gltf(rasm_asset_loader* loader, const char* path);
 RASM_C_API rasm_texture     RASM_CALL rasm_asset_loader_load_texture(rasm_asset_loader* loader, const char* path, rasm_format format);

@@ -26,4 +26,9 @@ elseif (RASM_CONSUMER STREQUAL "renderer")
 else()
     add_executable(consumer_rasm "engine.cpp")
     target_link_libraries(consumer_rasm PRIVATE rasm::rasm)
+    # The installed rasm-cook (rasm::cook) cooks a model in this build, as a game's build does, with its libraries.
+    if (TARGET rasm::cook)
+        rasm_cook_assets(consumer_package SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../assets" OUTPUT_DIR cooked QUALITY fast
+                         MODELS models/obj/bunny/bunny.obj ALL)
+    endif()
 endif()

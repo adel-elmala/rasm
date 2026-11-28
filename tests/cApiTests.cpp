@@ -98,6 +98,8 @@ TEST_CASE("the other sized structs start from the C++ defaults")
     CHECK(loader.asset_root == nullptr);
     CHECK(loader.load_threads == rasm::AssetLoaderConfig{}.loadThreads);
     CHECK(loader.load_memory_budget == rasm::AssetLoaderConfig{}.loadMemoryBudget);
+    CHECK(loader.cooked_root == nullptr);
+    CHECK(loader.cooked_only == RASM_FALSE);
 
     rasm_engine_config engine;
     REQUIRE(rasm_engine_config_init(&engine, sizeof(engine)) == RASM_OK);

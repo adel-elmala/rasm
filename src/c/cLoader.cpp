@@ -48,13 +48,22 @@ namespace
 {
     AssetLoaderConfig toCpp(const rasm_asset_loader_config &config)
     {
-        return {.assetRoot = config.asset_root != nullptr ? config.asset_root : "", .loadThreads = config.load_threads, .loadMemoryBudget = config.load_memory_budget};
+        return {.assetRoot = config.asset_root != nullptr ? config.asset_root : "",
+                .loadThreads = config.load_threads,
+                .loadMemoryBudget = config.load_memory_budget,
+                .cookedRoot = config.cooked_root != nullptr ? config.cooked_root : "",
+                .cookedOnly = config.cooked_only != RASM_FALSE};
     }
 
     rasm_asset_loader_config getLoaderDefaults()
     {
         const AssetLoaderConfig defaults;
-        return {.size = sizeof(rasm_asset_loader_config), .asset_root = nullptr, .load_threads = defaults.loadThreads, .load_memory_budget = defaults.loadMemoryBudget};
+        return {.size = sizeof(rasm_asset_loader_config),
+                .asset_root = nullptr,
+                .load_threads = defaults.loadThreads,
+                .load_memory_budget = defaults.loadMemoryBudget,
+                .cooked_root = nullptr,
+                .cooked_only = defaults.cookedOnly ? RASM_TRUE : RASM_FALSE};
     }
 
     AssetLoader *getLoader(rasm_asset_loader *loader, const char *function)

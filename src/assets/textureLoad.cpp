@@ -72,7 +72,9 @@ namespace rasm
             spdlog::error("loadTexture takes R8G8B8A8_SRGB for a color slot or R8G8B8A8_UNORM for a data slot.");
             return {};
         }
-        const std::string path = resolveAssetPath(assetPath);
+        std::string path;
+        if (!findCookedPath(assetPath, path))
+            return TextureHandle{};
         const auto cacheKey = path + "#" + std::to_string(static_cast<int>(format));
         // A texture destroyed through RenderContext directly leaves its entry; it is loaded again then.
         if (auto it = loadedTextures.find(cacheKey); it != loadedTextures.end())
@@ -104,7 +106,7 @@ namespace rasm
             desc.format = chooseKtxFormat(info, format == Format::R8G8B8A8_SRGB ? KtxSlot::COLOR : KtxSlot::CHANNELS, getSupportedTextureFormats(renderer->ctx));
             if (desc.format == Format::UNKNOWN)
             {
-                spdlog::error("Failed to load KTX2 texture {}: the device can't sample its format.", path);
+                spdlog::error("Failed to load KTX2 texture {}: the device can't sample its format{}.", path, info.basis ? "" : " (a block format: rasm-cook --textures uastc makes a file any device reads)");
                 return TextureHandle{};
             }
             warnAboutKtxFormat(path, info, desc.format);

@@ -15,6 +15,8 @@ namespace tinygltf { class Model; }
 namespace rasm
 {
 
+    struct CookedModel;
+
     // A mesh's data on the CPU, before it goes into the geometry pool: what createMesh builds from the application's
     // arrays and the AssetLoader's imports produce. Private: applications pass plain arrays to createMesh.
     struct MeshLod
@@ -75,6 +77,7 @@ namespace rasm
         std::unordered_map<uint64_t, std::shared_ptr<const TextureRaw>> ktxImages;      // getKtxImageKey(image, format) → the transcoded levels
         std::unordered_map<uint64_t, std::shared_ptr<const TextureRaw>> imageLevels;    // PNG, JPEG: getImageLevelsKey(image, slot) → levels with mips
         AnimationRaw                                                    animation;
+        std::shared_ptr<CookedModel>                                    cooked;         // a cooked model (.rmesh): its materials and textures, in place of model
         bool                                                            loaded          = false;
     };
 

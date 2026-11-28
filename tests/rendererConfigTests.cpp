@@ -43,6 +43,8 @@ TEST_CASE("The config conversions copy every field")
         .maxMorphWeights = 24,
         .loadThreads = 25,
         .loadMemoryBudget = 26,
+        .cookedRoot = "cooked here",
+        .cookedOnly = true,
         .showStats = true,
         .fixedDeltaTime = 0.25f,
         .occlusionCulling = false,
@@ -116,6 +118,8 @@ TEST_CASE("The config conversions copy every field")
     CHECK(loader.assetRoot == "assets here");
     CHECK(loader.loadThreads == 25);
     CHECK(loader.loadMemoryBudget == 26);
+    CHECK(loader.cookedRoot == "cooked here");
+    CHECK(loader.cookedOnly);
 
     // And back, as Engine::getConfig builds it: every field arrives in both directions.
     CHECK(rasm::toEngineConfig(renderer, engine.platform, loader) == engine);

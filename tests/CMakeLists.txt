@@ -59,6 +59,8 @@ add_executable(rasm_tests
             "viewTests.cpp"
             "weightedBlendTests.cpp"
             "workerPoolTests.cpp"
+            "cookedMeshTests.cpp"
+            "cookTests.cpp"
     )
 
 # The KTX tests encode small Basis images in memory with libktx, and the point cloud load tests write LAZ files with
@@ -66,7 +68,7 @@ add_executable(rasm_tests
 find_package(laszip REQUIRED)
 # The export tests read the PNG and EXR files the image writer deflates.
 find_package(ZLIB REQUIRED)
-target_link_libraries(rasm_tests PRIVATE rasm::rasm doctest::doctest KTX::ktx laszip::laszip ZLIB::ZLIB)
+target_link_libraries(rasm_tests PRIVATE rasm::rasm rasm_cook doctest::doctest KTX::ktx laszip::laszip ZLIB::ZLIB)
 # Private classes such as rhi::UploadManager are tested against a fake rhi::Device.
 target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(rasm_tests PRIVATE RASM_TEST_EXECUTABLE_DIR="$<TARGET_FILE_DIR:rasm_tests>"
@@ -115,6 +117,11 @@ target_compile_definitions(rasm_image_tests PRIVATE RASM_IMAGE_TESTS_ASSET_ROOT=
                                                     RASM_IMAGE_TESTS_OUT_DIR="${CMAKE_BINARY_DIR}/image-tests"
                                                     RASM_IMAGE_TESTS_SPONZA="${PROJECT_SOURCE_DIR}/build/test-assets/Sponza/glTF/Sponza.gltf")
 rasm_copy_runtime_dlls(rasm_image_tests)
+# The cooked_helmet test loads a package rasm-cook makes at build time.
+rasm_cook_assets(rasm_image_tests_package SOURCE_ROOT "${PROJECT_SOURCE_DIR}/assets" OUTPUT_DIR "${CMAKE_BINARY_DIR}/image-tests-cooked" QUALITY fast
+                 MODELS models/gltf/DamagedHelmet/DamagedHelmet.gltf)
+add_dependencies(rasm_image_tests rasm_image_tests_package)
+target_compile_definitions(rasm_image_tests PRIVATE RASM_IMAGE_TESTS_COOKED_DIR="${CMAKE_BINARY_DIR}/image-tests-cooked")
 
 add_test(NAME rasm_image_tests COMMAND rasm_image_tests)
 set_tests_properties(rasm_image_tests PROPERTIES LABELS image)

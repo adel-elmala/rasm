@@ -1,4 +1,5 @@
 #include "assets/assetLoaderImpl.h"
+#include "assets/cookedMesh.h"
 #include "assets/ktxImage.h"
 #include "assets/loadJobs.h"
 #include "assets/meshImport.h"
@@ -8,12 +9,14 @@
 #include "platform/paths.h"
 #include "renderer/animation.h"
 #include "renderer/geometryPool.h"
+#include "rhi/device.h"
 
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -24,7 +27,7 @@ namespace rasm
 {
     namespace
     {
-        const std::unordered_set<std::string> supportedMeshExtensions = {"obj", "gltf", "glb"};
+        const std::unordered_set<std::string> supportedMeshExtensions = {"obj", "gltf", "glb", "rmesh"};
 
         // What a load's result holds in memory until finishMeshLoad: geometry, LODs and texture levels.
         uint64_t getRawBytes(const GLTFRaw &raw)
@@ -42,6 +45,16 @@ namespace rasm
                 bytes += levels->levels.size();
             for (const auto &[key, levels] : raw.imageLevels)
                 bytes += levels->levels.size();
+            if (raw.cooked)
+            {
+                bytes += raw.cooked->bytes.size();
+                std::unordered_set<const TextureRaw *> counted;
+                for (const CookedTexture &texture : raw.cooked->textures)
+                {
+                    if (texture.levels && counted.insert(texture.levels.get()).second)
+                        bytes += texture.levels->levels.size();
+                }
+            }
             return bytes;
         }
 
@@ -51,6 +64,9 @@ namespace rasm
             if (!job.ticket.cancelled)
                 finishImageWork(job.raw);
             job.images.clear();
+            // A cooked file's textures are decoded: its bytes go.
+            if (job.raw.cooked)
+                std::vector<unsigned char>().swap(job.raw.cooked->bytes);
             pool->setLoadBytes(job.ticket, getRawBytes(job.raw));
             pool->finishLoad(job.ticket);
         }
@@ -86,6 +102,129 @@ namespace rasm
                                     if (!job->ticket.cancelled)
                                         buildMeshlets(job->raw.subGltfRaws[i].objRaw);
                                     endMeshChildJob(job, pool); });
+        }
+
+        bool readWholeFile(const std::string &path, std::vector<unsigned char> &bytes)
+        {
+            std::FILE *file = openFileForReading(path);
+            if (file == nullptr)
+                return false;
+            bool ok = std::fseek(file, 0, SEEK_END) == 0;
+            const long size = ok ? std::ftell(file) : -1;
+            ok = size >= 0 && std::fseek(file, 0, SEEK_SET) == 0;
+            if (ok)
+            {
+                bytes.resize(static_cast<size_t>(size));
+                ok = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size();
+            }
+            std::fclose(file);
+            return ok;
+        }
+
+        // One child job per blob and format: a BC file is inflated, a Basis file transcoded. A texture that fails keeps no
+        // levels, and its materials go without it, like a glTF texture whose fill fails.
+        void spawnCookedChildJobs(const std::shared_ptr<MeshLoadJob> &job, WorkerPool *pool, const std::vector<uint32_t> &decodes)
+        {
+            if (decodes.empty() || job->ticket.cancelled)
+            {
+                completeMeshLoad(*job, pool);
+                return;
+            }
+            job->remaining = static_cast<uint32_t>(decodes.size());
+            for (uint32_t first : decodes)
+                pool->pushChild([job, pool, first]()
+                                {
+                                    if (!job->ticket.cancelled)
+                                    {
+                                        CookedModel &model = *job->raw.cooked;
+                                        CookedTexture &texture = model.textures[first];
+                                        const CookedBlob &blob = model.blobs[texture.blob];
+                                        std::string error;
+                                        if (!decodeKtx(model.bytes.data() + blob.offset, static_cast<size_t>(blob.size), texture.format, *texture.levels, error))
+                                        {
+                                            spdlog::error("Failed to decode the cooked texture {}: {}", texture.name, error);
+                                            *texture.levels = {};
+                                        }
+                                    }
+                                    endMeshChildJob(job, pool); });
+        }
+
+        // A cooked model is read in one go and cut into the import's vectors: its LODs and meshlets are built already.
+        // Each texture's format is picked here from its KTX2 header, and textures of one blob and format share levels.
+        void runCookedMeshImport(const std::shared_ptr<MeshLoadJob> &job, WorkerPool *pool, const std::string &path, bool lods, uint64_t textureFormats)
+        {
+            ZoneScoped;
+
+            if (job->ticket.cancelled)
+            {
+                pool->finishLoad(job->ticket);
+                return;
+            }
+            auto model = std::make_shared<CookedModel>();
+            GLTFRaw raw;
+            std::string error;
+            if (!readWholeFile(path, model->bytes))
+                error = "the file can't be read";
+            else
+                readCookedMesh(*model, raw, error);
+            if (!error.empty())
+            {
+                spdlog::error("Failed to load cooked mesh {}: {}", path, error);
+                pool->finishLoad(job->ticket);
+                return;
+            }
+            if (!lods)
+            {
+                for (SubGLTFRaw &sub : raw.subGltfRaws)
+                    dropCookedLods(sub.objRaw);
+            }
+
+            std::vector<uint32_t> decodes;
+            uint64_t levelBytes = 0;
+            for (uint32_t i = 0; i < model->textures.size(); ++i)
+            {
+                CookedTexture &texture = model->textures[i];
+                const CookedBlob &blob = model->blobs[texture.blob];
+                KtxInfo info;
+                if (!readKtxInfo(model->bytes.data() + blob.offset, static_cast<size_t>(blob.size), info, error))
+                {
+                    spdlog::error("Cooked mesh {}: texture {} is no KTX2 file ({}); its materials go without it.", path, texture.name, error);
+                    continue;
+                }
+                texture.format = chooseKtxFormat(info, texture.slot, textureFormats);
+                if (texture.format == Format::UNKNOWN)
+                {
+                    spdlog::error("Cooked mesh {}: the device can't sample texture {}; its materials go without it.", path, texture.name);
+                    continue;
+                }
+                // A blob read in two formats (one ORM image as occlusion and as data) is decoded once per format.
+                for (uint32_t j = 0; j < i && !texture.levels; ++j)
+                {
+                    const CookedTexture &other = model->textures[j];
+                    if (other.levels && other.blob == texture.blob && other.format == texture.format)
+                        texture.levels = other.levels;
+                }
+                if (texture.levels)
+                    continue;
+                texture.levels = std::make_shared<TextureRaw>();
+                decodes.push_back(i);
+                const uint32_t mipCount = getKtxMipCount(info, texture.format);
+                for (uint32_t level = 0; level < mipCount; ++level)
+                    levelBytes += rhi::getTextureLevelSize(texture.format, std::max(1u, info.width >> level), std::max(1u, info.height >> level));
+            }
+            raw.cooked = std::move(model);
+            raw.loaded = true;
+            job->raw = std::move(raw);
+            pool->setLoadBytes(job->ticket, getRawBytes(job->raw));
+            if (levelBytes == 0 || job->ticket.cancelled)
+            {
+                spawnCookedChildJobs(job, pool, decodes);
+                return;
+            }
+            pool->pushNext({.run = [job, pool, decodes]()
+                            { spawnCookedChildJobs(job, pool, decodes); },
+                            .bytes = levelBytes,
+                            .ticket = std::shared_ptr<LoadTicket>(job, &job->ticket)});
         }
 
         // The import job reads the file and plans the images. Until it is parsed, the file's size stands for the load
@@ -125,7 +264,9 @@ namespace rasm
 
     MeshHandle AssetLoader::Impl::loadMesh(const std::string &assetPath)
     {
-        const std::string path = resolveAssetPath(assetPath);
+        std::string path;
+        if (!findCookedPath(assetPath, path))
+            return MeshHandle{};
 
         // A path that failed to load keeps its handle, and loading it again retries on that handle.
         MeshHandle handle;
@@ -155,6 +296,24 @@ namespace rasm
             return MeshHandle{};
         }
 
+        // A cooked file whose header this RASM can't read, or whose textures the device can't sample, fails here.
+        if (extension == "rmesh")
+        {
+            CookedHeader header = {};
+            std::string headerError;
+            std::FILE *file = openFileForReading(path);
+            const size_t read = file != nullptr ? std::fread(&header, 1, sizeof(header), file) : 0;
+            if (file != nullptr)
+                std::fclose(file);
+            if (!checkCookedHeader(reinterpret_cast<const unsigned char *>(&header), read, header, headerError))
+            {
+                spdlog::error("Failed to load cooked mesh {}: {}", path, headerError);
+                return MeshHandle{};
+            }
+            if (!checkCookedTextures(path, header.flags))
+                return MeshHandle{};
+        }
+
         if (!handle.isValid())
         {
             const HandleSlot slot = renderer->registry.meshHandles.allocate();
@@ -176,8 +335,14 @@ namespace rasm
         auto job = std::make_shared<MeshLoadJob>();
         WorkerPool *pool = workers.get();
         const uint64_t fileBytes = std::filesystem::file_size(pathFromUtf8(path), error);
-        pool->push({.run = [job, pool, path, lods, textureFormats]()
-                    { runMeshImport(job, pool, path, lods, textureFormats); },
+        const bool cooked = extension == "rmesh";
+        pool->push({.run = [job, pool, path, lods, textureFormats, cooked]()
+                    {
+                        if (cooked)
+                            runCookedMeshImport(job, pool, path, lods, textureFormats);
+                        else
+                            runMeshImport(job, pool, path, lods, textureFormats);
+                    },
                     .bytes = error ? 0 : fileBytes,
                     .ticket = std::shared_ptr<LoadTicket>(job, &job->ticket)});
         pendingMeshes.push_back({handle, path, std::move(job)});
@@ -257,6 +422,8 @@ namespace rasm
             SubMesh subMesh{.geometry = geometries[i], .transform = sub.transform, .animatedNode = sub.animatedNode};
             if (raw.model)
                 subMesh.material = loadMaterial(*raw.model, sub.materialIndex, cache);
+            else if (raw.cooked)
+                subMesh.material = loadCookedMaterial(*raw.cooked, sub.materialIndex, cache);
             renderer->registry.meshes[load.handle.index].subMeshes.push_back(subMesh);
             if (!renderer->geometryPool->write(renderer->ctx, sub.objRaw, subMesh.geometry))
             {
