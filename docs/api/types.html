@@ -364,6 +364,8 @@ public:
     uint32_t     maxMorphWeights         = 1u &lt;&lt; 16;
     uint32_t     loadThreads             = 0;
     uint64_t     loadMemoryBudget        = 512ull &lt;&lt; 20;
+    std::string  cookedRoot              = {};
+    bool         cookedOnly              = false;
     bool         showStats               = false;
     float        fixedDeltaTime          = 0.0f;
     bool         occlusionCulling        = true;
@@ -389,7 +391,7 @@ public:
 <div class="api" id="RendererConfig">
   <pre class="sig">struct RendererConfig
 {
-    // every field of EngineConfig but platform, assetRoot, loadThreads and loadMemoryBudget, with the same defaults
+    // every field of EngineConfig but platform, assetRoot, loadThreads, loadMemoryBudget, cookedRoot and cookedOnly, with the same defaults
 };
 
 struct AssetLoaderConfig
@@ -397,13 +399,15 @@ struct AssetLoaderConfig
     std::string  assetRoot               = {};
     uint32_t     loadThreads             = 0;
     uint64_t     loadMemoryBudget        = 512ull &lt;&lt; 20;
+    std::string  cookedRoot              = {};
+    bool         cookedOnly              = false;
 };
 
 inline RendererConfig    toRendererConfig(const EngineConfig&amp; config);
 inline AssetLoaderConfig toAssetLoaderConfig(const EngineConfig&amp; config);
 inline EngineConfig      toEngineConfig(const RendererConfig&amp; config, PlatformType platform, const AssetLoaderConfig&amp; loader);</pre>
   <div class="body">
-    <p>An <code>EngineConfig</code> in its parts. A <a href="engine.html#Renderer"><code>Renderer</code></a>'s settings are <code>RendererConfig</code>: without <code>platform</code>, which a <code>Renderer</code> does not choose, and without the loading fields. With <code>nativeWindow</code> set it draws into that window; without one it draws into offscreen images of <code>windowWidth</code> × <code>windowHeight</code> pixels. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a>'s are <code id="AssetLoaderConfig">AssetLoaderConfig</code>: the folder relative paths resolve against (itself relative to the executable's folder), the worker threads (0: the hardware's minus one) and the bytes of decoded loads in memory at once. All three structs stay flat, so designated initializers work. <code>Engine</code>'s constructor splits its config with <code>toRendererConfig</code> and <code>toAssetLoaderConfig</code>, and <code>Engine::getConfig</code> joins it again with <code>toEngineConfig</code>; <code>tests/rendererConfigTests.cpp</code> checks that every field arrives both ways. A new field goes in <code>EngineConfig</code>, in its part's struct and in the conversions.</p>
+    <p>An <code>EngineConfig</code> in its parts. A <a href="engine.html#Renderer"><code>Renderer</code></a>'s settings are <code>RendererConfig</code>: without <code>platform</code>, which a <code>Renderer</code> does not choose, and without the loading fields. With <code>nativeWindow</code> set it draws into that window; without one it draws into offscreen images of <code>windowWidth</code> × <code>windowHeight</code> pixels. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a>'s are <code id="AssetLoaderConfig">AssetLoaderConfig</code>: the folder relative paths resolve against (itself relative to the executable's folder), the worker threads (0: the hardware's minus one), the bytes of decoded loads in memory at once, and the package of cooked files a source path loads instead (<a href="engine.html#cooking">cooked assets</a>, <a href="../guides/asset-cooking.html">Asset cooking</a>). All three structs stay flat, so designated initializers work. <code>Engine</code>'s constructor splits its config with <code>toRendererConfig</code> and <code>toAssetLoaderConfig</code>, and <code>Engine::getConfig</code> joins it again with <code>toEngineConfig</code>; <code>tests/rendererConfigTests.cpp</code> checks that every field arrives both ways. A new field goes in <code>EngineConfig</code>, in its part's struct and in the conversions.</p>
   </div>
 </div>
 

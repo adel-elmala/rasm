@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asset Cooking: Runtime Formats · RASM</title>
+<meta name="description" content="Why a shipped game should not import its source files at run time, and what an offline cook makes instead: one binary file per model with a header, sections and versions, GPU-ready textures (BC stored, or UASTC transcoded at load), content hashes that re-cook only what changed, the same bytes from every run, and the cook as a step of the build with a depfile. Then how rasm-cook and the AssetLoader do it.">
+<meta name="rasm-sources" content="tools/cook/cook.cpp tools/cook/cook.h tools/cook/main.cpp tools/cook/CMakeLists.txt cmake/RasmCook.cmake cmake/RasmInstall.cmake cmake/rasmConfig.cmake.in src/assets/cookedMesh.cpp src/assets/cookedMesh.h src/assets/cookedAssets.cpp src/assets/meshLoad.cpp src/assets/materialImport.cpp src/assets/textureLoad.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshImport.h src/assets/meshData.h src/assets/ktxImage.cpp include/rasm/types.h include/rasm/rasm_c.h src/c/cLoader.cpp examples/34_cooked_assets/main.cpp examples/CMakeLists.txt examples/exampleArgs.h tests/cookTests.cpp tests/cookedMeshTests.cpp tools/load_bench.py CMakeLists.txt vcpkg.json">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/asset-cooking.js"></script>
+</head>
+<body data-root="../" data-page="guides/asset-cooking.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">GPU data</p>
+<h1>Asset cooking: runtime formats</h1>
+<p class="lead">A model on disk is made for the tools that edit it: JSON, a buffer, PNG and JPEG images. Each load of it parses, decodes and builds the same data again. A shipped game does that work once, at build time: an offline <b>cook</b> turns each source into a file that is already what the engine needs. This page explains what a load of a source costs, what a cook makes, how its binary files are laid out and versioned, how hashes re-cook only what changed, and how a cook gives the same bytes every time. The <a href="#in-rasm">last part</a> shows <samp>rasm-cook</samp> and how RASM loads its package.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A load of a source file <b>parses</b> it, <b>decodes</b> its images, makes their <b>mips</b>, <b>simplifies</b> the mesh into LODs and cuts <b>meshlets</b>. Every run gets the same result, so it is work to do once, not on every player's machine.</li>
+    <li>A cook writes one <b>binary file per model</b>: a header, a table of sections, then arrays the engine copies as they are, and textures in a block format the GPU samples.</li>
+    <li>The header has a <b>major</b> version (another major is refused), a <b>minor</b> one (a newer minor only adds sections, which an older reader skips) and a <b>layout key</b> that says what the arrays mean.</li>
+    <li>Each output is named by a <b>hash</b> of every input byte and every setting. Same hash: skip it. So a second cook of an unchanged package takes no time, and <b>the same input gives the same bytes</b>.</li>
+    <li>Textures go in as <b>BC7, BC5, BC4</b> (no work at load, desktop GPUs) or <b>UASTC</b> (a transcode at load, any GPU). The cook is a <b>step of the build</b>, with a depfile that lists every file it read.</li>
+  </ul>
+</div>
+
+<h2 id="source-load"><span class="n">1</span>What a load of a source file does</h2>
+
+<p>Look at the two lines below. The top one is what a load of a glTF model with five JPEG textures does on the CPU. The bottom one is the load of the same model once cooked.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>reading files</span>
+  <span><i class="cpu"></i>CPU work</span>
+  <span><i class="gpu"></i>copies to the GPU</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Two time lines of one model's load. From sources: read 7 files, parse the glTF, decode 5 JPEGs, make their mips, simplify the mesh into LODs, cut meshlets, then upload. Cooked: read 1 file, inflate 5 textures, upload. The decode, mips, LODs and meshlets were done once, at build time.">
+    <text x="20" y="22" class="title">From sources</text>
+    <rect x="126" y="34" width="74"  height="34" class="mem"/><text x="163" y="55" class="mid small">read 7 files</text>
+    <rect x="200" y="34" width="66"  height="34" class="cpu"/><text x="233" y="55" class="mid small">parse glTF</text>
+    <rect x="266" y="34" width="130" height="34" class="cpu"/><text x="331" y="55" class="mid small">decode 5 JPEGs</text>
+    <rect x="396" y="34" width="104" height="34" class="cpu"/><text x="448" y="55" class="mid small">make mips</text>
+    <rect x="500" y="34" width="104" height="34" class="cpu"/><text x="552" y="55" class="mid small">simplify LODs</text>
+    <rect x="604" y="34" width="60"  height="34" class="cpu"/><text x="634" y="55" class="mid small">meshlets</text>
+    <rect x="664" y="34" width="72"  height="34" class="gpu"/><text x="700" y="55" class="mid small">upload</text>
+    <text x="20" y="56" class="small">a .gltf, a .bin</text>
+    <path d="M266,76 v6 H664 v-6" class="arrow hot"/>
+    <text x="465" y="98" class="mid small t-hot">the same result in every run, on every machine</text>
+
+    <text x="20" y="132" class="title">Cooked</text>
+    <rect x="126" y="144" width="74" height="34" class="mem"/><text x="163" y="165" class="mid small">read 1 file</text>
+    <rect x="200" y="144" width="50" height="34" class="cpu"/><text x="225" y="165" class="mid small">inflate</text>
+    <rect x="250" y="144" width="72" height="34" class="gpu"/><text x="286" y="165" class="mid small">upload</text>
+    <text x="20" y="166" class="small">one binary file</text>
+    <rect x="322" y="144" width="414" height="34" class="ghost dashed"/>
+    <text x="529" y="165" class="mid small t-faint">decode, mips, LODs, meshlets: done once, at build time</text>
+    <text x="20" y="200" class="small t-faint">The widths show the order of the steps, not measured times; section 8 and the last part have measured ones.</text>
+  </svg>
+  <figcaption>What is left at load is the work that must happen on the player's machine: read the bytes, undo the disk compression, copy to the GPU. The textures also arrive in a block format, so they take a quarter of the video memory of decoded RGBA8 (<a href="texture-compression.html">Texture compression</a>).</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step at load</th><th>What it does</th><th>In a cooked file</th></tr>
+  <tr><td>Parse</td><td>JSON, accessors with strides and types, or OBJ text, into one vertex array per mesh part</td><td>already arrays in the engine's vertex layout</td></tr>
+  <tr><td>Decode</td><td>PNG or JPEG into RGBA8 texels</td><td>already blocks the GPU samples</td></tr>
+  <tr><td>Mips</td><td>filters each level from the one above, in linear light for color</td><td>every level is stored</td></tr>
+  <tr><td>LODs</td><td>collapses edges into coarser meshes (<a href="mesh-simplification.html">Mesh simplification</a>)</td><td>stored, with their errors</td></tr>
+  <tr><td>Meshlets</td><td>cuts each LOD into small clusters with bounds (<a href="meshlets.html">Meshlets</a>)</td><td>stored</td></tr>
+  <tr><td>Transcode</td><td>a Basis texture into the GPU's block format</td><td>stored as BC, or kept as UASTC for any GPU (section 6)</td></tr>
+</table>
+</div>
+
+<div class="callout">
+  <strong>Both paths have their place</strong>
+  <p>While the game is made, artists change files all day, and loading the sources shows a change at the next start. The shipped game has no sources at all, only the cooked package. An engine that reads both, with one switch, serves both.</p>
+</div>
+
+<h2 id="cook"><span class="n">2</span>What a cook makes</h2>
+
+<p>A cook reads a list of inputs and writes a <b>package</b>: one file per model, one per lone texture, and a <b>manifest</b>. The manifest maps each source path to its cooked file, so the game's code keeps asking for <samp>helmet.gltf</samp> and gets the cooked file.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="On the left, the source folder: helmet.gltf, helmet.bin, five JPEG images, bunny.obj and bunny-atlas.jpg. In the middle, the cook: import, LODs and meshlets, mips, encode the textures, write the files. On the right, the package: one cooked file for the helmet with its five textures inside, one for the bunny, one texture file for the atlas, and the manifest, which maps each source path to its cooked file and its hash. Below, the game asks for helmet.gltf; the manifest sends the load to the cooked file.">
+    <rect x="20" y="20" width="200" height="176" rx="8" class="zone"/>
+    <text x="36" y="42" class="title">sources</text>
+    <text x="36" y="66"  class="mono small">helmet.gltf</text>
+    <text x="36" y="84"  class="mono small">helmet.bin</text>
+    <text x="36" y="102" class="mono small">albedo.jpg  normal.jpg</text>
+    <text x="36" y="120" class="mono small">metalRough.jpg  ao.jpg</text>
+    <text x="36" y="138" class="mono small">emissive.jpg</text>
+    <text x="36" y="160" class="mono small">bunny.obj</text>
+    <text x="36" y="182" class="mono small">bunny-atlas.jpg</text>
+
+    <line x1="220" y1="108" x2="276" y2="108" class="arrow cpu flowing" marker-end="url(#ah-cpu)"/>
+    <rect x="278" y="40" width="190" height="136" rx="8" class="cpu"/>
+    <text x="373" y="62" class="mid title">the cook</text>
+    <text x="373" y="86"  class="mid small">import each model</text>
+    <text x="373" y="104" class="mid small">LODs, meshlets</text>
+    <text x="373" y="122" class="mid small">mips for each slot</text>
+    <text x="373" y="140" class="mid small">encode the textures</text>
+    <text x="373" y="158" class="mid small">write files, then manifest</text>
+    <line x1="468" y1="108" x2="516" y2="108" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
+
+    <rect x="518" y="20" width="222" height="176" rx="8" class="zone"/>
+    <text x="534" y="42" class="title">package</text>
+    <rect x="534" y="52" width="190" height="26" rx="4" class="mem"/><text x="544" y="69" class="small">helmet: 1 file, 5 textures in it</text>
+    <rect x="534" y="84" width="190" height="26" rx="4" class="mem"/><text x="544" y="101" class="small">bunny: 1 file</text>
+    <rect x="534" y="116" width="190" height="26" rx="4" class="mem"/><text x="544" y="133" class="small">bunny-atlas: 1 texture file</text>
+    <rect x="534" y="152" width="190" height="34" rx="4" class="accent"/><text x="544" y="166" class="small title">manifest</text><text x="544" y="180" class="small">source path → file, hash</text>
+
+    <rect x="20" y="210" width="200" height="30" rx="6" class="cpu"/>
+    <text x="120" y="229" class="mid mono small">load("helmet.gltf")</text>
+    <path d="M220,225 H629 V188" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="420" y="218" class="mid small t-hot">the game looks the path up in the manifest</text>
+  </svg>
+  <figcaption>The cook runs the same import code as a load of the source, so a cooked load gives the same arrays as a load of the source: only the moment of the work moves. A model's textures go inside its file, so one model is one read.</figcaption>
+</figure>
+
+<h2 id="format"><span class="n">3</span>A binary file: header, sections, versions</h2>
+
+<p>Here is a real cooked file, the helmet of section 2, drawn to scale, with its sources above it at the same scale. Almost all of it is texture blocks. The header and the section table are 192 bytes at the very start, so they are drawn again below, larger.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>texture data</span>
+  <span><i class="cpu"></i>geometry</span>
+  <span><i class="accent"></i>header and section table</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Two bars to the same scale. Sources: 3.8 megabytes in 7 files, a .gltf, a .bin and five JPEGs. Cooked: 13.1 megabytes in one file: 1.5 megabytes of geometry with its LODs and meshlets, then five KTX2 texture files: color BC7 4.1 megabytes, metal-roughness BC7 4.0, normal BC5 2.0, occlusion BC4 1.4, emissive BC7 0.1. Below, the first 192 bytes enlarged: a 64-byte header with the magic, the version, the layout key, the file size, the content hash, the section count and flags, then a table of five 24-byte entries, one per section, each with its type, offset and size.">
+    <text x="20" y="20" class="small">sources: 3.8 MB in 7 files (a .gltf, a .bin, 5 JPEGs)</text>
+    <rect x="20"    y="28" width="31.0" height="22" class="cpu"/>
+    <rect x="51.0"  y="28" width="19.8" height="22" class="mem"/>
+    <rect x="70.8"  y="28" width="51.3" height="22" class="mem"/>
+    <rect x="122.1" y="28" width="5.3"  height="22" class="mem"/>
+    <rect x="127.4" y="28" width="71.3" height="22" class="mem"/>
+    <rect x="198.7" y="28" width="28.4" height="22" class="mem"/>
+    <text x="236" y="44" class="small t-faint">the JPEGs are small on disk, but the GPU can't sample them</text>
+
+    <text x="20" y="80" class="small">cooked: 13.1 MB in 1 file</text>
+    <rect x="20"    y="88" width="82.8"  height="30" class="cpu"/><text x="61.4" y="100" class="mid small">geometry</text><text x="61.4" y="113" class="mid small">1.5 MB</text>
+    <rect x="102.8" y="88" width="225.8" height="30" class="mem"/><text x="215.7" y="108" class="mid small">color BC7 4.1 MB</text>
+    <rect x="328.6" y="88" width="219.8" height="30" class="mem"/><text x="438.5" y="108" class="mid small">metal-rough BC7 4.0 MB</text>
+    <rect x="548.4" y="88" width="109.7" height="30" class="mem"/><text x="603.2" y="108" class="mid small">normal BC5 2.0</text>
+    <rect x="658.1" y="88" width="74.7"  height="30" class="mem"/><text x="695.5" y="108" class="mid small">AO BC4 1.4</text>
+    <rect x="732.8" y="88" width="7.2"   height="30" class="mem"/>
+    <text x="740" y="136" class="end small t-faint">emissive 0.1</text>
+    <line x1="20" y1="118" x2="20" y2="200" class="dashed"/>
+    <line x1="21" y1="118" x2="740" y2="200" class="dashed"/>
+    <text x="200" y="192" class="mid small t-faint">the first 192 bytes, enlarged</text>
+
+    <rect x="20"  y="202" width="240" height="44" class="accent"/>
+    <text x="140" y="220" class="mid small title">header, 64 B</text>
+    <text x="140" y="236" class="mid small">magic · version · layout key · size</text>
+    <rect x="260" y="202" width="90" height="44" class="box"/><text x="305" y="220" class="mid small">1 geometry</text><text x="305" y="236" class="mid small t-faint">offset, size</text>
+    <rect x="350" y="202" width="90" height="44" class="box"/><text x="395" y="220" class="mid small">2 animation</text><text x="395" y="236" class="mid small t-faint">offset, size</text>
+    <rect x="440" y="202" width="90" height="44" class="box"/><text x="485" y="220" class="mid small">3 materials</text><text x="485" y="236" class="mid small t-faint">offset, size</text>
+    <rect x="530" y="202" width="90" height="44" class="box"/><text x="575" y="220" class="mid small">4 textures</text><text x="575" y="236" class="mid small t-faint">offset, size</text>
+    <rect x="620" y="202" width="90" height="44" class="box"/><text x="665" y="220" class="mid small">5 KTX2 files</text><text x="665" y="236" class="mid small t-faint">offset, size</text>
+    <rect x="710" y="202" width="30" height="44" class="ghost"/>
+    <path d="M260,254 v6 H710 v-6" class="arrow"/>
+    <text x="485" y="276" class="mid small">section table: 5 entries of 24 B (type, offset, size)</text>
+    <text x="725" y="276" class="mid small t-faint">pad</text>
+    <text x="140" y="276" class="mid small">+ content hash, 5 sections, flags</text>
+    <text x="20" y="306" class="small">Between the geometry and the texture files: animation 64 B, materials 240 B, the texture list 192 B.</text>
+    <text x="20" y="322" class="small t-faint">Every section starts on a 16-byte boundary, so the arrays can be read in place.</text>
+  </svg>
+  <figcaption>The cooked file is 3.5 times the size of its sources on disk: the texture blocks, even with zstd, are larger than JPEGs. In return the load decodes nothing, and the textures take 24 MiB of video memory instead of 107 MiB (section 8). The reader seeks with the table: no section has to be parsed to find the next one.</figcaption>
+</figure>
+
+<p>A file format lives longer than the code that wrote it. Three numbers in the header say whether a reader can use a file:</p>
+
+<div class="vgrid">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A section table with types 1 to 5 and a new type 6. The reader reads 1 to 5 and skips 6.">
+      <rect x="20" y="14"  width="90" height="16" class="box"/><text x="65" y="26"  class="mid small">1 … 5</text>
+      <rect x="20" y="34"  width="90" height="16" class="hot"/><text x="65" y="46"  class="mid small">6 (new)</text>
+      <text x="20" y="72" class="small">file 1.1</text>
+      <rect x="140" y="14" width="80" height="36" rx="4" class="cpu"/><text x="180" y="30" class="mid small">reader</text><text x="180" y="44" class="mid small">1.0</text>
+      <line x1="112" y1="22" x2="138" y2="22" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <path d="M112,42 C126,42 126,64 140,64" class="arrow dashed"/>
+      <text x="146" y="68" class="small t-faint">skipped</text>
+      <text x="120" y="104" class="mid small t-ok">reads it</text>
+    </svg>
+    <h4>Minor: only adds</h4>
+    <p>A newer minor version only adds sections. An older reader finds them in the table and skips their type.</p>
+    <p class="cost">old readers keep working</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A file of version 2.0 meets a reader of version 1. The reader refuses it and says to cook again.">
+      <rect x="20" y="20" width="80" height="36" class="mem"/><text x="60" y="36" class="mid small">file</text><text x="60" y="50" class="mid small">2.0</text>
+      <rect x="140" y="20" width="80" height="36" rx="4" class="cpu"/><text x="180" y="36" class="mid small">reader</text><text x="180" y="50" class="mid small">1.x</text>
+      <line x1="102" y1="38" x2="138" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="86" class="mid small t-bad">"cooked in format 2.0, this</text>
+      <text x="120" y="102" class="mid small t-bad">reads 1.x: cook it again"</text>
+    </svg>
+    <h4>Major: refuse, with the reason</h4>
+    <p>A section changed or went away. A reader of another major refuses the file before it reads anything, and the message says what to do.</p>
+    <p class="cost">old packages are cooked again</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two vertex layouts: 64 bytes and 68 bytes. The same file bytes mean different vertices, so their layout keys differ and the file is refused.">
+      <rect x="20" y="16" width="128" height="16" class="cpu"/><text x="156" y="28" class="small">vertex 64 B</text>
+      <rect x="20" y="44" width="136" height="16" class="cpu o-50"/><text x="164" y="56" class="small">68 B</text>
+      <text x="20" y="84" class="mono small">key 3498955300</text>
+      <text x="20" y="100" class="mono small">key: another one</text>
+      <text x="120" y="122" class="mid small t-bad">refused: another meaning</text>
+    </svg>
+    <h4>Layout key: what it means</h4>
+    <p>A hash of the struct sizes and limits the arrays depend on. The bytes can parse fine and still mean other vertices. A key that differs refuses the file.</p>
+    <p class="cost">catches a change nobody versioned</p>
+  </div>
+</div>
+
+<p>The reader must also never trust a count or an index in the file. A short or damaged file must fail with an error, not make the GPU read past a buffer:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="An index array whose last index, 9000, points past the 6000 vertices of the vertex array. The GPU reads outside the buffer.">
+      <rect x="20" y="20" width="200" height="24" class="cpu"/><text x="120" y="36" class="mid small">6000 vertices</text>
+      <rect x="20" y="70" width="40" height="24" class="box"/><text x="40" y="86" class="mid small mono">12</text>
+      <rect x="60" y="70" width="40" height="24" class="box"/><text x="80" y="86" class="mid small mono">13</text>
+      <rect x="100" y="70" width="40" height="24" class="bad"/><text x="120" y="86" class="mid small mono">9000</text>
+      <path d="M120,70 C120,54 270,58 270,46" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="236" y="36" class="small t-bad">past the end</text>
+      <text x="20" y="124" class="small">the file said so; the reader believed it</text>
+    </svg>
+    <h4>Trust the file</h4>
+    <p>A count is used to allocate, an index goes to the GPU. A cut or damaged file reads garbage, or crashes on another thread.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Before anything is used, each count is checked against the bytes left, and each index against the array it points into. The file with index 9000 is refused with a message.">
+      <rect x="20" y="20" width="200" height="24" class="cpu"/><text x="120" y="36" class="mid small">6000 vertices</text>
+      <rect x="20" y="70" width="40" height="24" class="box"/><text x="40" y="86" class="mid small mono">12</text>
+      <rect x="60" y="70" width="40" height="24" class="box"/><text x="80" y="86" class="mid small mono">13</text>
+      <rect x="100" y="70" width="40" height="24" class="bad"/><text x="120" y="86" class="mid small mono">9000</text>
+      <text x="150" y="86" class="small t-ok">≥ 6000: refuse</text>
+      <text x="20" y="124" class="small">"a sub-mesh's indices is out of range: the file is damaged"</text>
+    </svg>
+    <h4>Check, then use</h4>
+    <p>Each count against the bytes left, each index against its array, each offset against the file size: all before the data goes anywhere.</p>
+  </div>
+</div>
+
+<h2 id="hashing"><span class="n">4</span>Content hashes: cook only what changed</h2>
+
+<p>A cook can take minutes, so a second cook must skip every output whose inputs did not change. The test is a <b>hash of everything the output depends on</b>, stored in the manifest beside the output's name:</p>
+
+<div class="formula">
+  <p class="eq">key = hash( settings, source path,</p>
+  <p class="eq">for each file read: path, size, bytes )</p>
+  <dl>
+    <dt>settings</dt><dd>the cook's own version, the file format's versions and layout key, the texture target and quality, every encoder level, the versions of the libraries that make the bytes</dd>
+    <dt>files read</dt><dd>the model and every file it names: a glTF's <samp>.bin</samp> buffers and its images, sorted by name</dd>
+  </dl>
+</div>
+
+<p>Same key as in the manifest, and the output is there: skip it. Any other key: cook it again. Try it: click a file to edit it, then cook.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>changed since the last cook</span>
+  <span><i class="ok"></i>up to date: skipped</span>
+  <span><i class="bad"></i>removed at the next cook</span>
+</div>
+
+<figure class="lab" data-lab="cook-incremental" data-title="Which outputs cook again">
+  <figcaption>Edit <samp>helmet.bin</samp>: the helmet cooks again, but its five textures come from the cache, since no image changed. Edit one JPEG: only that texture is encoded. Switch the texture target: every key changes. Take <samp>bunny.obj</samp> off the list: its output goes at the next cook.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>Hash the bytes, not the time stamp</strong>
+  <p>A file's modified time changes with every checkout, copy or unzip, and stays the same when a tool writes the same file name over a moment later. Its bytes change exactly when its content does. Hashing them also makes the key the same on every machine, so a build server and a laptop agree.</p>
+</div>
+
+<p>Encoding a texture is the slowest part of a cook, so it gets a <b>cache of its own</b>: the encoded file is stored under a hash of the image's bytes, its kind of slot and the settings. A model whose mesh changed cooks again, and finds all its textures in that cache.</p>
+
+<h2 id="determinism"><span class="n">5</span>The same input gives the same bytes</h2>
+
+<p>A cook is <b>deterministic</b> when the same inputs and settings give a byte-for-byte identical package, on any machine and with any number of threads. Then two builds can be compared with a byte diff, a patch for players holds only the files that really changed, and a cached output is always valid. Each card is a way to lose it, and the fix:</p>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same three files listed in two different orders on two machines; the outputs differ.">
+      <text x="20" y="24" class="small">machine A</text>
+      <text x="20" y="44" class="mono small">c.png a.png b.png</text>
+      <text x="20" y="74" class="small">machine B</text>
+      <text x="20" y="94" class="mono small">a.png b.png c.png</text>
+      <text x="150" y="70" class="small t-bad">≠ bytes</text>
+      <text x="20" y="122" class="small t-ok">fix: sort by name</text>
+    </svg>
+    <h4>Folder or map order</h4>
+    <p>A folder lists its files in any order, and a hash map iterates in any order. Sort inputs by name; write sections in one fixed order.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A header field with the cook's date and time: every cook writes other bytes.">
+      <rect x="20" y="20" width="200" height="26" class="box"/><text x="120" y="37" class="mid small mono">cooked 2026-11-28 14:02</text>
+      <rect x="20" y="56" width="200" height="26" class="box"/><text x="120" y="73" class="mid small mono">cooked 2026-11-28 14:07</text>
+      <text x="20" y="122" class="small t-ok">fix: no times; the hash says what it is</text>
+    </svg>
+    <h4>Time stamps</h4>
+    <p>A date or a build number in the file makes every cook different. Leave them out: the content hash names the version better.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A struct with a 4-byte field, 4 bytes of padding and an 8-byte field. The padding holds whatever was in memory.">
+      <rect x="20" y="30" width="60" height="26" class="cpu"/><text x="50" y="47" class="mid small">u32</text>
+      <rect x="80" y="30" width="60" height="26" class="bad"/><text x="110" y="47" class="mid small">? ? ? ?</text>
+      <rect x="140" y="30" width="80" height="26" class="cpu"/><text x="180" y="47" class="mid small">u64</text>
+      <text x="110" y="76" class="mid small t-bad">padding: old memory</text>
+      <text x="20" y="122" class="small t-ok">fix: no padding, or zero it</text>
+    </svg>
+    <h4>Padding bytes</h4>
+    <p>A struct written as it is in memory writes its padding too, and padding holds whatever was there. Use structs without gaps (check their size at compile time), and fill alignment with zeros.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An encoder splits one image into 3 parts on 3 threads and into 24 parts on 24 threads; if the parts change the output, the bytes differ.">
+      <rect x="20" y="20" width="186" height="20" class="box"/>
+      <path d="M82,20v20M144,20v20" class="arrow"/>
+      <text x="212" y="34" class="small">3</text>
+      <rect x="20" y="54" width="186" height="20" class="box"/>
+      <path d="M28,54v20M36,54v20M43,54v20M51,54v20M59,54v20M66,54v20M74,54v20M82,54v20M90,54v20M98,54v20M105,54v20M113,54v20M121,54v20M128,54v20M136,54v20M144,54v20M152,54v20M160,54v20M167,54v20M175,54v20M183,54v20M190,54v20M198,54v20" class="arrow thin"/>
+      <text x="212" y="68" class="small">24</text>
+      <text x="20" y="122" class="small t-ok">fix: fixed units; test 3 against 24</text>
+    </svg>
+    <h4>Thread count</h4>
+    <p>An encoder that splits an image by the number of threads, or gathers results in finishing order, gives other bytes on another machine. Split by fixed units, and compare cooks with few and many threads.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An absolute path with a user's folder is written into the file; on another machine it differs.">
+      <text x="20" y="34" class="mono small">C:\Users\ana\game\</text>
+      <text x="20" y="50" class="mono small">  albedo.png</text>
+      <text x="20" y="80" class="mono small">/home/build/game/</text>
+      <text x="20" y="96" class="mono small">  albedo.png</text>
+      <text x="20" y="122" class="small t-ok">fix: relative, with '/'</text>
+    </svg>
+    <h4>Paths</h4>
+    <p>An absolute path, or a backslash on one system only, puts the machine into the file. Store paths relative to the source root, with forward slashes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cook stopped halfway leaves half of a file under its final name. Writing to a temporary file and renaming it over the output makes the switch all at once.">
+      <rect x="20" y="20" width="100" height="26" class="mem"/><rect x="120" y="20" width="100" height="26" class="ghost dashed"/>
+      <text x="120" y="64" class="mid small t-bad">stopped: half a file, final name</text>
+      <rect x="20" y="80" width="90" height="22" class="box"/><text x="65" y="95" class="mid small mono">x.tmp</text>
+      <line x1="112" y1="91" x2="140" y2="91" class="arrow" marker-end="url(#ah)"/>
+      <rect x="142" y="80" width="78" height="22" class="mem"/><text x="181" y="95" class="mid small mono">x</text>
+      <text x="20" y="122" class="small t-ok">fix: write a temp file, rename</text>
+    </svg>
+    <h4>Half-written files</h4>
+    <p>A cook stopped while it writes leaves a cut file that looks done. Write a temporary file and rename it over the output, which replaces it in one step (<a href="shader-caching.html#safe-writes">safe writes</a>).</p>
+  </div>
+</div>
+
+<div class="callout rule">
+  <strong>Test it</strong>
+  <p>Cook twice and compare the bytes. Cook with three threads and with all of them and compare again, and with a Debug and a Release build of the cook. A difference found this way is a bug found before a player downloads it.</p>
+</div>
+
+<h2 id="textures"><span class="n">6</span>Textures the GPU can sample</h2>
+
+<p>A cook must pick what the texture files hold. The choice moves CPU time between the build and the player's load, and decides which GPUs can read the package (<a href="texture-compression.html">Texture compression</a> explains the formats).</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A BC7 file goes from disk into video memory with only a zstd inflate.">
+      <rect x="16" y="40" width="60" height="40" class="mem"/><text x="46" y="64" class="mid small">BC7</text>
+      <line x1="78" y1="60" x2="160" y2="60" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="119" y="52" class="mid small">inflate</text>
+      <rect x="162" y="40" width="62" height="40" class="gpu"/><text x="193" y="64" class="mid small">BC7</text>
+      <text x="120" y="110" class="mid small">desktop GPUs, Apple Silicon</text>
+    </svg>
+    <h4>Block formats, stored</h4>
+    <p>BC7 for color and data, BC5 for a normal map's x and y, BC4 for one channel. The load only inflates the disk compression.</p>
+    <p class="cost">load: about 1 ms a file · needs BC on the GPU</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A UASTC file is transcoded at load to BC7, ASTC or ETC2, whichever the GPU samples.">
+      <rect x="16" y="40" width="60" height="40" class="mem"/><text x="46" y="64" class="mid small">UASTC</text>
+      <line x1="78" y1="60" x2="158" y2="30" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <line x1="78" y1="60" x2="158" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <line x1="78" y1="60" x2="158" y2="90" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <rect x="162" y="18" width="62" height="22" class="gpu"/><text x="193" y="33" class="mid small">BC7</text>
+      <rect x="162" y="49" width="62" height="22" class="gpu"/><text x="193" y="64" class="mid small">ASTC</text>
+      <rect x="162" y="80" width="62" height="22" class="gpu"/><text x="193" y="95" class="mid small">ETC2</text>
+      <text x="120" y="122" class="mid small">any GPU</text>
+    </svg>
+    <h4>UASTC, transcoded</h4>
+    <p>One file every GPU can read: the load turns its blocks into the GPU's format. One byte per texel, as BC7.</p>
+    <p class="cost">load: 34 ms per 2048² level on one core</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An ETC1S file is much smaller and is also transcoded at load, at lower quality.">
+      <rect x="16" y="50" width="34" height="20" class="mem"/><text x="33" y="90" class="mid small">ETC1S</text>
+      <line x1="52" y1="60" x2="160" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <text x="106" y="52" class="mid small">transcode</text>
+      <rect x="162" y="40" width="62" height="40" class="gpu"/><text x="193" y="64" class="mid small">BC7 …</text>
+      <text x="120" y="118" class="mid small">any GPU, the smallest files</text>
+    </svg>
+    <h4>ETC1S, transcoded</h4>
+    <p>A Basis mode made for size: far smaller files than UASTC, with visible loss. For downloads where every byte counts.</p>
+    <p class="cost">lowest quality</p>
+  </div>
+</div>
+
+<p>The cook encodes Basis (UASTC or ETC1S) in every case, and for BC it transcodes once more. Encoding is slow: a 1024² image takes 4.0 s on one thread and 0.6 s on eight. The load is where they differ. Try it:</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>one texture's work on a load worker</span>
+  <span><i class="bad"></i>the GPU can't sample it</span>
+</div>
+
+<figure class="lab" data-lab="cook-textures" data-title="Pay at the build, or at every load">
+  <figcaption>With BC files the workers are idle after a few milliseconds. With UASTC the same textures keep them busy for a long time: raise the workers and watch it shrink. Then pick a GPU without BC: only UASTC loads.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>zstd on top of the blocks</strong>
+  <p>Block formats have a fixed size per texel, so they leave room for a general compressor. KTX2 files can carry each level <b>zstd</b>-compressed (supercompression). It is lossless and inflates fast. The helmet's texture blocks shrink from 25.2 MB to 11.6 MB on disk this way: a normal map's BC5 to 36&nbsp;%, a nearly black emissive map to 2&nbsp;%. A higher zstd level costs cook time only: inflating is about as fast for any level.</p>
+</div>
+
+<h2 id="build-step"><span class="n">7</span>A step of the build</h2>
+
+<p>The cook belongs in the build, next to the compiler: a build that makes the game also makes its package. The build tool needs to know when to run it again, so the cook writes a <b>depfile</b>: the list of every file it read.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="The build graph. The source files feed the cook step, which writes the package and its manifest; the game target depends on the manifest. The cook also writes a depfile, the list of every file it read, including the .bin and the images the glTF names. The build tool reads the depfile, and runs the cook again when any of those files changes. The cook itself then skips every input whose hash did not change.">
+    <rect x="20" y="40" width="160" height="80" rx="8" class="zone"/>
+    <text x="100" y="62" class="mid title">sources</text>
+    <text x="100" y="82" class="mid small">models you list</text>
+    <text x="100" y="100" class="mid small">+ files they name</text>
+    <line x1="180" y1="80" x2="238" y2="80" class="arrow" marker-end="url(#ah)"/>
+    <rect x="240" y="50" width="150" height="60" rx="8" class="cpu"/>
+    <text x="315" y="76" class="mid title">cook step</text>
+    <text x="315" y="94" class="mid small">skips unchanged</text>
+    <line x1="390" y1="80" x2="448" y2="80" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="450" y="50" width="130" height="60" rx="8" class="mem"/>
+    <text x="515" y="76" class="mid title">manifest</text>
+    <text x="515" y="94" class="mid small">the step's output</text>
+    <line x1="580" y1="80" x2="618" y2="80" class="arrow" marker-end="url(#ah)"/>
+    <rect x="620" y="50" width="120" height="60" rx="8" class="gpu"/>
+    <text x="680" y="84" class="mid title">the game</text>
+
+    <rect x="240" y="146" width="150" height="34" rx="6" class="accent"/>
+    <text x="315" y="167" class="mid small">depfile: every file read</text>
+    <line x1="315" y1="110" x2="315" y2="144" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <path d="M240,163 H100 V122" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
+    <text x="108" y="150" class="small t-hot">watch these</text>
+  </svg>
+  <figcaption>Two levels of skipping: the build tool runs the step only when a file of the depfile, or the cook tool itself, changed; the cook then re-cooks only the outputs whose key changed. A new model in a folder the step cooks is found at the next cook, not by itself: the folder's list is not a file the build tool watches.</figcaption>
+</figure>
+
+<pre><code class="lang-text">cooked/rasm-cook.json: \
+  assets/models/helmet/helmet.gltf \
+  assets/models/helmet/helmet.bin \
+  assets/models/helmet/albedo.jpg \
+  assets/models/bunny/bunny.obj</code></pre>
+
+<p>The syntax is Make's: the output, a colon, then each input. Ninja, Make and CMake's custom commands read it. Spaces and <samp>#</samp> in a path are escaped with a backslash, and <samp>$</samp> is doubled.</p>
+
+<h2 id="example"><span class="n">8</span>Worked example</h2>
+
+<p>The helmet of section 3: one glTF with a 559 KB buffer and five 2048² JPEGs, cooked with BC textures.</p>
+
+<div class="stats">
+  <div><b>7 → 1</b><span>files a load opens</span><small>.gltf, .bin, 5 JPEGs → one cooked file</small></div>
+  <div><b>3.8 → 13.1 MB</b><span>bytes on disk</span><small>3,776,469 against 13,141,040 B</small></div>
+  <div><b>106.7 → 24.0 MiB</b><span>the textures in video memory</span><small>5 × 2048² RGBA8 with mips, against BC7 ×4 + BC4</small></div>
+  <div><b>25.2 → 11.6 MB</b><span>texture blocks on disk</span><small>zstd: 46&nbsp;% of the raw blocks</small></div>
+  <div><b>0</b><span>decodes, mip levels and LOD builds at load</span><small>from 5 decodes and 55 mip levels</small></div>
+  <div><b>4.0 → 0.6 s</b><span>UASTC encode of a 1024² image</span><small>1 thread → 8 threads, at cook time</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>The game shows an old texture after an artist changed it</dt><dd>The build ran the cook only when the model file changed. The depfile must list every file the model names, its images and buffers too.</dd></div>
+  <div><dt>Two machines cook different bytes from the same inputs</dt><dd>Something in the cook depends on order, time, threads, memory or the machine's paths (section 5). Compare the two outputs byte by byte to find the section.</dd></div>
+  <div><dt>Every cook re-encodes every texture</dt><dd>The key holds something that changes each run (a time, an absolute path, a random seed), or the texture cache is keyed by the model rather than by the image's bytes.</dd></div>
+  <div><dt>A package from an old build loads garbage</dt><dd>A struct changed size or meaning and no version moved. A layout key made of the struct sizes and limits catches it; bump the format's version when the meaning changes too.</dd></div>
+  <div><dt>The game crashes on a damaged download</dt><dd>The reader trusted a count or an index. Check every one against the bytes and arrays before using it (section 3).</dd></div>
+  <div><dt>A phone shows no textures</dt><dd>The package holds BC files and the GPU samples ASTC and ETC2. Cook a second package with UASTC for it, and say so in the error.</dd></div>
+  <div><dt>An output of a deleted model stays in the package forever</dt><dd>The cook forgets outputs whose inputs left the list. Remove the outputs of manifest entries that are no longer inputs.</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM's cook is <samp>rasm-cook</samp> (<code>tools/cook/</code>, CMake target <code>rasm::cook</code>), and <code>rasm_cook_assets</code> (<code>cmake/RasmCook.cmake</code>) makes it a step of an application's build. It writes a <samp>.rmesh</samp> per model, a <samp>.ktx2</samp> per lone texture and the manifest <samp>rasm-cook.json</samp>. The <code>AssetLoader</code> reads it when <code>AssetLoaderConfig::cookedRoot</code> names the package: a source path's load opens its cooked file instead. <code>examples/34_cooked_assets</code> cooks its five models and one texture in its build and loads them with <code>cookedOnly</code>.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU work</span>
+  <span><i class="mem"></i>files</span>
+  <span><i class="gpu"></i>to the GPU</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 420" role="img" aria-label="Build time: rasm_cook_assets adds a custom command that runs rasm-cook with a depfile. cookAssets collects the jobs, hashes each with hashOptions and hashJob, and compares with rasm-cook.json. A changed model goes through cookModel: parseMeshFile, buildMeshLods and buildMeshlets per sub-mesh, planModelTextures, then cookCachedImage, which reads the texture cache or runs encodeTexture, then writeCookedMesh. A lone texture goes through cookTexture. Then the manifest and the depfile are written. Run time: loadMesh calls findCookedPath, which reads the manifest once and maps the source path to the .rmesh. checkCookedHeader and checkCookedTextures check the header on the main thread. On a worker, runCookedMeshImport reads the file with readCookedMesh, picks each texture's format with chooseKtxFormat, and decodeKtx child jobs inflate or transcode each blob. finishMeshLoad on the main thread uploads the geometry and makes the materials with loadCookedMaterial and createImportTexture.">
+    <text x="20" y="22" class="title t-cpu">build time · rasm-cook</text>
+    <rect x="20" y="34" width="200" height="50" rx="6" class="cpu"/>
+    <text x="120" y="54" class="mid mono small">rasm_cook_assets(...)</text>
+    <text x="120" y="72" class="mid small">a custom command + depfile</text>
+    <line x1="220" y1="59" x2="258" y2="59" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="260" y="34" width="230" height="50" rx="6" class="cpu"/>
+    <text x="375" y="54" class="mid mono small">cookAssets: collectJobs</text>
+    <text x="375" y="72" class="mid small mono">hashOptions, hashJob</text>
+    <line x1="490" y1="59" x2="528" y2="59" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="530" y="34" width="210" height="50" rx="6" class="mem"/>
+    <text x="635" y="54" class="mid small">same hash in rasm-cook.json</text>
+    <text x="635" y="72" class="mid small">and the file is there: skip</text>
+
+    <line x1="375" y1="84" x2="375" y2="104" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="385" y="99" class="small">changed</text>
+    <rect x="20" y="106" width="720" height="92" rx="8" class="zone"/>
+    <text x="36" y="126" class="mono small title">cookModel</text>
+    <rect x="36"  y="136" width="140" height="48" rx="6" class="cpu"/><text x="106" y="156" class="mid mono small">parseMeshFile</text><text x="106" y="172" class="mid small">the load's importer</text>
+    <rect x="186" y="136" width="150" height="48" rx="6" class="cpu"/><text x="261" y="156" class="mid mono small">buildMeshLods</text><text x="261" y="172" class="mid mono small">buildMeshlets</text>
+    <rect x="346" y="136" width="170" height="48" rx="6" class="cpu"/><text x="431" y="156" class="mid mono small">cookCachedImage</text><text x="431" y="172" class="mid small">.cache, or encodeTexture</text>
+    <rect x="526" y="136" width="200" height="48" rx="6" class="mem"/><text x="626" y="156" class="mid mono small">writeCookedMesh</text><text x="626" y="172" class="mid small">→ .rmesh, temp + rename</text>
+    <text x="736" y="126" class="end small t-faint">a lone texture: cookTexture → .ktx2</text>
+    <text x="20" y="216" class="small">Then the manifest rasm-cook.json (sorted keys) and the depfile. Outputs of inputs no longer listed are deleted.</text>
+
+    <line x1="20" y1="232" x2="740" y2="232" class="dashed"/>
+
+    <text x="20" y="256" class="title t-cpu">run time · AssetLoader</text>
+    <rect x="20" y="266" width="220" height="56" rx="6" class="cpu"/>
+    <text x="130" y="286" class="mid mono small">loadMesh("…/Fox.glb")</text>
+    <text x="130" y="304" class="mid mono small">findCookedPath → Fox.rmesh</text>
+    <line x1="240" y1="294" x2="268" y2="294" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="270" y="266" width="200" height="56" rx="6" class="cpu"/>
+    <text x="370" y="286" class="mid mono small">checkCookedHeader</text>
+    <text x="370" y="304" class="mid mono small">checkCookedTextures</text>
+    <line x1="470" y1="294" x2="498" y2="294" class="arrow cpu dashed" marker-end="url(#ah-cpu)"/>
+    <text x="484" y="284" class="mid small">job</text>
+    <rect x="500" y="266" width="240" height="56" rx="6" class="cpu o-75"/>
+    <text x="620" y="286" class="mid mono small">runCookedMeshImport</text>
+    <text x="620" y="304" class="mid small">readCookedMesh, chooseKtxFormat</text>
+    <line x1="620" y1="322" x2="620" y2="342" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="500" y="344" width="240" height="40" rx="6" class="cpu o-75"/>
+    <text x="620" y="368" class="mid small">decodeKtx: a job per blob and format</text>
+    <line x1="500" y1="364" x2="472" y2="364" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="200" y="344" width="270" height="40" rx="6" class="gpu"/>
+    <text x="335" y="362" class="mid mono small">finishMeshLoad, loadCookedMaterial</text>
+    <text x="335" y="377" class="mid mono small">createImportTexture</text>
+    <text x="20" y="360" class="small">main thread,</text>
+    <text x="20" y="376" class="small">every beginFrame</text>
+    <text x="20" y="406" class="small t-faint">The header checks run at the call, so a stale package fails at once with an invalid handle, not later.</text>
+  </svg>
+  <figcaption>The cook calls the loader's own import (<code>parseMeshFile</code>, <code>buildMeshLods</code>, <code>buildMeshlets</code>, <code>rhi::buildTextureLevels</code>), so a <samp>.rmesh</samp> holds the arrays a source load would build. At load, nothing is built: the file is read into memory, cut into the import's vectors, and its textures go to child jobs that inflate (BC) or transcode (UASTC) them; then the load joins the normal path of <a href="asset-streaming.html#in-rasm">Streaming assets</a>.</figcaption>
+</figure>
+
+<h3>Where RASM follows the page, and where it differs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
+  <tr><td>Inputs</td><td>a list of models and textures</td><td><samp>.gltf</samp>, <samp>.glb</samp>, <samp>.obj</samp> models, or folders (every model under them, in name order); lone <samp>.png</samp> and <samp>.jpg</samp> textures with their slot (<samp>--color-texture</samp>, <samp>--data-texture</samp>, <samp>--normal-texture</samp>). Each must be under <samp>--source</samp>, the game's <code>assetRoot</code>; two inputs cooked to one file are refused. Environments, fonts and point clouds are not cooked.</td></tr>
+  <tr><td>The model file</td><td>a header, a section table, sections</td><td><code>CookedHeader</code> (64 B, magic <samp>RASMMESH</samp>, little-endian), <code>CookedSectionEntry</code> (24 B), then <code>CookedSection</code> 1 to 5: sub-meshes (each with its vertices, indices, LODs, meshlets, colors, skin, morphs), animation, materials, textures, blobs (the KTX2 files). Sections and arrays start on <code>SECTION_ALIGNMENT</code> (16 B).</td></tr>
+  <tr><td>Versions</td><td>major, minor, layout key</td><td><code>COOKED_MESH_MAJOR</code> (1): another is refused. <code>COOKED_MESH_MINOR</code> (0): a newer one only adds sections, which <code>readCookedMesh</code> skips. The layout key, <code>getCookedLayoutKey</code>, must match too. Each refusal names the format and says to cook again with this RASM's <samp>rasm-cook</samp>.</td></tr>
+  <tr><td>Checks</td><td>every count and index</td><td><code>readCookedMesh</code>: the file size, each section's bounds, each count against the bytes left (<code>getCount</code>), then every index the GPU or the animation reads (<code>checkSubMesh</code>, <code>checkAnimation</code>, <code>checkModel</code>), before anything is used.</td></tr>
+  <tr><td>Hash</td><td>settings, paths, bytes</td><td><code>hashOptions</code> (below), then <code>hashJob</code>: the source path, a lone texture's slot, and for each file read its path, size and bytes. Stored in the manifest and in the header's content hash. Encoded textures are cached in <samp>&lt;out&gt;/.cache</samp> under <code>getTextureKey</code>: the image's bytes, its slot and the options.</td></tr>
+  <tr><td>Determinism</td><td>the same bytes</td><td>Inputs sorted, sections in a fixed order, padding zeroed, no times; written arrays are structs without padding (<code>static_assert</code>s on their sizes in <code>src/assets/cookedMesh.cpp</code>). Debug and Release cooks, and 3- and 24-thread cooks, give the same bytes (<code>tests/cookTests.cpp</code> checks a second cook).</td></tr>
+  <tr><td>Textures</td><td>BC stored, UASTC or ETC1S transcoded</td><td><code>CookTextures</code>: <code>BC</code> (default: BC7, BC5 for normal maps, BC4 for occlusion, zstd), <code>UASTC</code> (zstd), <code>ETC1S</code>. <code>encodeTexture</code> encodes UASTC (or ETC1S) with libktx, transcodes to BC once for <code>BC</code>, and deflates with zstd at <code>ZSTD_LEVEL</code> (18). A glTF's own KTX2 images (<samp>KHR_texture_basisu</samp>) are kept as they are. Mips are made as a load makes them (<code>rhi::buildTextureLevels</code>: sRGB-aware, normals renormalized).</td></tr>
+  <tr><td>Build step</td><td>a depfile</td><td><code>rasm_cook_assets</code>: an <code>add_custom_command</code> whose output is the manifest, with <code>DEPFILE</code>, and a target. The step also depends on <code>rasm::cook</code>, so a new cook tool runs it again.</td></tr>
+  <tr><td>Load</td><td>look the path up</td><td><code>findCookedPath</code> for <code>loadMesh</code>, <code>loadGLTF</code> and <code>loadTexture</code> of a cookable extension: the path relative to <code>assetRoot</code> is looked up in the manifest, read once (<code>readCookedManifest</code>). Not there: a warning and the source, or with <code>cookedOnly</code> an error and an invalid handle. A <samp>.rmesh</samp> path also loads directly.</td></tr>
+</table>
+</div>
+
+<h3 id="depends">What a cooked package depends on</h3>
+
+<p>A package is valid for one RASM. The loader <b>refuses</b> a file whose format or layout differ; the cook <b>re-cooks</b> an output whose hash differs. These are the inputs of each:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Value</th><th>When it differs</th><th>What it is</th></tr>
+  <tr><td><code>COOKED_MESH_MAJOR</code></td><td>refused at load</td><td><code>src/assets/cookedMesh.h</code>, in every header</td></tr>
+  <tr><td><code>COOKED_MESH_MINOR</code></td><td>a newer file loads (its new sections skipped); every output re-cooks</td><td><code>src/assets/cookedMesh.h</code>, in every header; a new minor only adds sections</td></tr>
+  <tr><td>The layout key, <code>getCookedLayoutKey</code></td><td>refused at load</td><td>in every header; a hash of <code>COOKED_LAYOUT_VERSION</code>, the sizes of <code>Vertex</code>, <code>SkinVertex</code>, <code>MorphDelta</code>, <code>Meshlet</code>, <code>AnimationNode</code>, <code>AnimationJoint</code>, <code>AnimationChannel</code>, and <code>MAX_MESH_LODS</code>, <code>MAX_VERTEX_UV_SETS</code>, <code>MESHLET_MAX_VERTICES</code>, <code>MESHLET_MAX_TRIANGLES</code>, <code>MIN_MESHLET_TRIANGLES</code></td></tr>
+  <tr><td><code>COOK_VERSION</code></td><td>every output re-cooks</td><td><code>tools/cook/cook.cpp</code>; bumped when the cook makes other bytes from the same input</td></tr>
+  <tr><td>The options hash, <code>hashOptions</code></td><td>every output re-cooks; textures encode again</td><td>the values above, <code>MESHOPTIMIZER_VERSION</code> (the LODs and meshlets), <code>ZSTD_LEVEL</code>, the texture target, the quality and its encoder levels (<code>UASTC_LEVELS</code>, <code>ETC1S_COMPRESSION_LEVELS</code>, <code>ETC1S_QUALITY_LEVELS</code>), and libktx's <samp>KTXwriter</samp> string (<code>getKtxWriter</code>: its name and version, which every KTX2 file holds)</td></tr>
+</table>
+</div>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An input file's bytes change: its output re-cooks.">
+      <rect x="20" y="40" width="80" height="40" class="hot"/><text x="60" y="64" class="mid small">a.gltf</text>
+      <line x1="102" y1="60" x2="148" y2="60" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <rect x="150" y="40" width="70" height="40" class="mem"/><text x="185" y="64" class="mid small">a.rmesh</text>
+    </svg>
+    <h4>An input's bytes</h4>
+    <p>The model or a lone texture: its output cooks again.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A .bin or an image the glTF names changes: the model re-cooks.">
+      <rect x="20" y="20" width="80" height="26" class="box"/><text x="60" y="37" class="mid small">a.gltf</text>
+      <rect x="20" y="54" width="80" height="26" class="hot"/><text x="60" y="71" class="mid small">a.bin</text>
+      <rect x="20" y="88" width="80" height="26" class="box"/><text x="60" y="105" class="mid small">b.png</text>
+      <line x1="102" y1="67" x2="148" y2="67" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <rect x="150" y="47" width="70" height="40" class="mem"/><text x="185" y="71" class="mid small">a.rmesh</text>
+    </svg>
+    <h4>A file the glTF names</h4>
+    <p>A <samp>.bin</samp> buffer or an image URI: listed in the manifest's <samp>inputs</samp> and the depfile.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cook option changes, such as the texture target or the quality: every output re-cooks.">
+      <rect x="20" y="40" width="90" height="40" class="hot"/><text x="65" y="58" class="mid small">--textures</text><text x="65" y="72" class="mid small">--quality</text>
+      <path d="M112,60 L150,24 M112,60 L150,60 M112,60 L150,96" class="arrow hot"/>
+      <rect x="152" y="14" width="68" height="22" class="mem"/><rect x="152" y="49" width="68" height="22" class="mem"/><rect x="152" y="85" width="68" height="22" class="mem"/>
+    </svg>
+    <h4>The options</h4>
+    <p>The texture target or the quality: every output, and every texture encode.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A new RASM changes a version, the layout key or a library version: the package re-cooks, or the load refuses the old files until it does.">
+      <rect x="20" y="40" width="90" height="40" class="hot"/><text x="65" y="58" class="mid small">new RASM</text><text x="65" y="72" class="mid small">versions</text>
+      <path d="M112,60 L150,24 M112,60 L150,60 M112,60 L150,96" class="arrow hot"/>
+      <rect x="152" y="14" width="68" height="22" class="mem"/><rect x="152" y="49" width="68" height="22" class="mem"/><rect x="152" y="85" width="68" height="22" class="mem"/>
+    </svg>
+    <h4>A new RASM</h4>
+    <p>One that changes a value of the table: rebuild the package with its <samp>rasm-cook</samp>.</p>
+  </div>
+</div>
+
+<h3>Measured</h3>
+
+<p>Release unless said, RTX 3060, 23 load workers. The example's package is 6 inputs with 7 textures, cooked at <samp>--quality fast</samp>.</p>
+
+<div class="stats">
+  <div><b>4.9 s</b><span>cook of the example's package, Release</span><small>18.8 s with a Debug <samp>rasm-cook</samp></small></div>
+  <div><b>0.0 s</b><span>the same cook again</span><small>nothing changed: all up to date</small></div>
+  <div><b>473 vs 575 ms</b><span><code>34_cooked_assets</code>: 5 models and a texture</span><small>cooked against sources, Debug build</small></div>
+  <div><b>155 vs 295 MiB</b><span>decoded at once, at most</span><small>cooked against sources, Debug build</small></div>
+  <div><b>34 vs 1 ms</b><span>a texture's work at load, on one worker</span><small>UASTC → BC7 of one 2048² level, against inflating a BC7 file</small></div>
+</div>
+
+<p>Debug and Release cooks give the same bytes, and so do cooks on 3 and on 24 threads. Sponza and the Flight Helmet, cooked at the default quality against their sources (<code>tools/load_bench.py</code> with <samp>--cooked</samp>, the model loaded by <samp>10_ktx2_textures --measure</samp>, copies on the transfer queue, median of 5). The longest frame while it loads stays the same: about 5 ms for the helmets, 6 to 7 ms for Sponza.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Model</th><th>Load, sources → cooked</th><th>Peak private memory</th><th>Upload copies on the GPU</th><th>On disk</th></tr>
+  <tr><td>Flight Helmet, KTX2 textures</td><td>115 → 94 ms</td><td>1414 → 1412 MiB</td><td>1.9 → 1.9 ms</td><td>32.4 MiB in 17 files → 36.2 MiB in 1</td></tr>
+  <tr><td>Flight Helmet, PNG textures</td><td>181 → 47 ms</td><td>1880 → 1409 MiB</td><td>6.9 → 1.9 ms</td><td>46.2 MiB in 17 files → 42.9 MiB in 1</td></tr>
+  <tr><td>Sponza, PNG and JPEG textures</td><td>210 → 82 ms</td><td>1990 → 1455 MiB</td><td>9.5 → 2.9 ms</td><td>50.2 MiB in 71 files → 82.6 MiB in 1</td></tr>
+</table>
+</div>
+
+<p>A JPEG is smaller on disk than a BC7 texture with zstd, so Sponza's package is bigger than its sources; the package also holds the LODs and the meshlets. It is still read in one go, and its textures go to the GPU at a quarter of the RGBA8 size.</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The tool and its options</td><td><code>tools/cook/main.cpp</code> (<samp>rasm-cook --help</samp>); <code>CookOptions</code>, <code>CookTextures</code>, <code>CookQuality</code>, <code>CookStats</code>, <code>cookAssets</code>, <code>encodeTexture</code> in <code>tools/cook/cook.h</code>; built with <code>RASM_BUILD_TOOLS</code> (on at the top level)</td></tr>
+  <tr><td>The cook</td><td><code>collectJobs</code>, <code>hashOptions</code>, <code>hashJob</code>, <code>cookModel</code>, <code>planModelTextures</code>, <code>cookCachedImage</code>, <code>cookTexture</code>, the manifest and the depfile in <code>tools/cook/cook.cpp</code></td></tr>
+  <tr><td>The build step</td><td><code>rasm_cook_assets</code> in <code>cmake/RasmCook.cmake</code>; installed with <code>rasm::cook</code> by <code>cmake/RasmInstall.cmake</code>, found by <code>cmake/rasmConfig.cmake.in</code></td></tr>
+  <tr><td>The <samp>.rmesh</samp> format</td><td><code>CookedHeader</code>, <code>CookedSection</code>, <code>CookedModel</code>, <code>getCookedLayoutKey</code>, <code>writeCookedMesh</code>, <code>readCookedMesh</code>, <code>checkCookedHeader</code>, <code>dropCookedLods</code> in <code>src/assets/cookedMesh.h</code> and <code>src/assets/cookedMesh.cpp</code></td></tr>
+  <tr><td>The manifest at load</td><td><code>readCookedManifest</code>, <code>findCookedPath</code>, <code>checkCookedTextures</code> in <code>src/assets/cookedAssets.cpp</code></td></tr>
+  <tr><td>The cooked load</td><td><code>runCookedMeshImport</code>, <code>spawnCookedChildJobs</code> in <code>src/assets/meshLoad.cpp</code>; <code>loadCookedMaterial</code>, <code>createImportTexture</code>, <code>readGltfMaterial</code> (shared with the cook) in <code>src/assets/materialImport.cpp</code></td></tr>
+  <tr><td>Settings</td><td><code>AssetLoaderConfig::cookedRoot</code>, <code>cookedOnly</code> (and <code>EngineConfig</code>'s) in <code>include/rasm/types.h</code>; C: <code>rasm_asset_loader_config</code>'s <code>cooked_root</code>, <code>cooked_only</code> (1.20)</td></tr>
+  <tr><td>Tests</td><td><code>tests/cookedMeshTests.cpp</code> (read back, same bytes, refusals, newer minor, damaged indices), <code>tests/cookTests.cpp</code> (block formats, a second cook skips and gives the same bytes)</td></tr>
+  <tr><td>Example and bench</td><td><code>examples/34_cooked_assets/main.cpp</code> (<samp>--source</samp>, <samp>--measure</samp>); every example takes <samp>--cooked &lt;dir&gt;</samp> (<code>examples/exampleArgs.h</code>); <code>tools/load_bench.py</code> <samp>--cooked</samp>, <samp>--cooked-only</samp></td></tr>
+  <tr><td>API</td><td><a href="../api/engine.html#cooking">rasm-cook and rasm_cook_assets</a>, <a href="../api/engine.html#EngineConfig">EngineConfig</a>, <a href="../api/types.html#RendererConfig">AssetLoaderConfig</a>, <a href="../api/c-api.html#rasm_asset_loader_create">C API</a></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Ship with <samp>--quality default</samp> (or <samp>best</samp>). <samp>--quality fast</samp> is for builds that run often: CI and the examples.</li>
+    <li>A shipped game sets <code>cookedOnly</code>, so a path missing from the package fails with an error instead of looking for a source that is not there.</li>
+    <li>One output folder belongs to one input list: the cook deletes the outputs of inputs no longer listed, so two lists in one folder delete each other's files.</li>
+    <li>A BC package on a device without BC7, BC5 and BC4 logs one clear error, which says to cook with <samp>--textures uastc</samp> (<code>blockTexturesMessage</code>); its loads fail. Ship a UASTC package for such devices.</li>
+    <li>A change to what the geometry means (the pool layout, the LODs, the meshlets) bumps <code>COOKED_LAYOUT_VERSION</code>. A cook change that writes other bytes from the same input bumps <code>COOK_VERSION</code>. A new encoder setting goes into <code>hashOptions</code>.</li>
+    <li>A new section is a new <code>CookedSection</code> and a <code>COOKED_MESH_MINOR</code> bump; a section that changes or goes is a <code>COOKED_MESH_MAJOR</code> bump.</li>
+    <li>Arrays are written as they are in memory: a struct written that way has no padding, and its size is asserted in <code>src/assets/cookedMesh.cpp</code>.</li>
+    <li><code>readCookedMesh</code> checks every count, offset and index before anything is used. A new field that is an index gets its check there.</li>
+    <li>The cook and the load share the import (<code>parseMeshFile</code>, <code>readGltfMaterial</code>, <code>buildMeshLods</code>, <code>buildMeshlets</code>), so a cooked model looks like its source. With <code>meshLods</code> off the load drops the LODs (<code>dropCookedLods</code>).</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Khronos, <i>KTX File Format Specification</i>, version 2.0: levels, supercompression and the <samp>KTXwriter</samp> key.</li>
+  <li>Binomial, <i>Basis Universal</i> (GitHub wiki): UASTC, ETC1S and the transcoder's targets.</li>
+  <li>Y. Collet, M. Kucherawy, <i>Zstandard Compression</i>, RFC 8878 (2021).</li>
+  <li>reproducible-builds.org, <i>Documentation</i>: sources of non-determinism and how to remove them.</li>
+  <li>Ninja manual, <i>depfile</i>; CMake, <i>add_custom_command</i>, <samp>DEPFILE</samp>.</li>
+  <li>Jason Gregory, <i>Game Engine Architecture</i>, 3rd edition: the chapter on the resource pipeline.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
