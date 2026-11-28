@@ -19,6 +19,8 @@
 //   --out <file.png>   where a headless run writes its last frame (frame.png in the working directory)
 //   --no-cache         no disk caches (EngineConfig::cacheDir = ""): every shader is compiled and every pipeline built
 //   --transfer-queue on|off   EngineConfig::transferQueue: loads copy on the GPU's copy queue, or on the graphics queue
+//   --cooked <dir>     EngineConfig::cookedRoot: the example's models and textures load from the package rasm-cook
+//                      made in <dir> (for instance build/<preset>/examples/cooked, which 34_cooked_assets' build makes)
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
 {
@@ -27,6 +29,7 @@ struct ExampleArgs
     bool                    headless        = false;
     bool                    noCache         = false;
     int                     transferQueue   = -1;       // 1 on, 0 off, -1 the example's own setting
+    const char*             cooked          = nullptr;
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -49,6 +52,8 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
             args.out        = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--transfer-queue") == 0)
             args.transferQueue = std::strcmp(argv[++i], "on") == 0 ? 1 : 0;
+        else if (i + 1 < argc && std::strcmp(argv[i], "--cooked") == 0)
+            args.cooked     = argv[++i];
     }
     return args;
 }
@@ -64,6 +69,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.cacheDir         = "";
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
+    if (args.cooked != nullptr)
+        config.cookedRoot       = args.cooked;
 }
 
 inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& config)

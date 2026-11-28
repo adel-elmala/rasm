@@ -29,6 +29,20 @@ rasm_add_example(29_point_streaming)
 rasm_add_example(30_glyphs)
 rasm_add_example(31_oit)
 rasm_add_example(32_export)
+# Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
+# also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.
+if (TARGET rasm::cook)
+    rasm_add_example(34_cooked_assets)
+    rasm_cook_assets(34_cooked_assets_package
+                     SOURCE_ROOT "${PROJECT_SOURCE_DIR}/assets"
+                     OUTPUT_DIR cooked
+                     QUALITY fast
+                     MODELS models/gltf/DamagedHelmet/DamagedHelmet.gltf models/gltf/FlightHelmet/FlightHelmet.gltf models/gltf/Fox/Fox.glb
+                            models/gltf/AnimatedMorphCube/AnimatedMorphCube.glb models/obj/bunny/bunny.obj
+                     COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg)
+    add_dependencies(34_cooked_assets 34_cooked_assets_package)
+    target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${CMAKE_CURRENT_BINARY_DIR}/cooked")
+endif()
 # The renderer alone: no window, no SDL, no loaders. It links rasm::renderer only, so the build checks that the renderer
 # needs neither the SDL platform nor the file loaders.
 rasm_add_example(21_renderer rasm::renderer)

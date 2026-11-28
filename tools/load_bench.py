@@ -14,6 +14,10 @@ and prints the median of each line: the load time, the longest frame, the longes
 copies while it loads, once with the copies on the transfer queue and once on the graphics queue (EngineConfig::
 transferQueue, the examples' --transfer-queue). On Windows it also samples the process while it runs (every 5 ms): the
 most threads it had at once and its peak private memory, so builds without Engine::getLoadStats can be compared too.
+
+--cooked adds the same three models cooked by rasm-cook (build/<preset>/tools/cook, --textures bc, default quality) into
+build/test-assets/cooked-*, loaded as .rmesh files, and prints the bytes on disk of each source and package
+(docs/guides/asset-cooking.html).
 """
 
 import argparse
@@ -148,6 +152,8 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--build-dir", help="another build's folder (for a before/after), default build/<preset>")
     parser.add_argument("--transfer-queue", choices=["on", "off", "both"], default="both", help="the queue the upload copies run on")
+    parser.add_argument("--cooked", action="store_true", help="also load the models cooked by rasm-cook")
+    parser.add_argument("--cooked-only", action="store_true", help="only the cooked models and their sources, no burst")
     args = parser.parse_args()
 
     sponza = fetch_sponza()
@@ -163,9 +169,24 @@ def main():
         ("Flight Helmet, KTX2", examples / f"10_ktx2_textures{suffix}", ["--measure"] + headless, measure),
         ("Flight Helmet, PNG", examples / f"10_ktx2_textures{suffix}", ["--measure", "--model", str(helmet)] + headless, measure),
         ("Sponza", examples / f"10_ktx2_textures{suffix}", ["--measure", "--model", str(sponza)] + headless, measure),
-        (f"Burst of {BURST_FILES} images", examples / f"17_streaming{suffix}", ["--burst", str(burst)] + headless,
-         measure),
     ]
+    if not args.cooked_only:
+        cases.append((f"Burst of {BURST_FILES} images", examples / f"17_streaming{suffix}", ["--burst", str(burst)] + headless, measure))
+    if args.cooked or args.cooked_only:
+        cook = examples.parent / "tools" / "cook" / f"rasm-cook{suffix}"
+        ktx_helmet = ROOT / "assets" / "models" / "gltf" / "FlightHelmet" / "FlightHelmet.gltf"
+        # One output folder per input list: a cook removes what its list no longer names.
+        packages = [("Flight Helmet, KTX2", ROOT / "assets", ktx_helmet, TEST_ASSETS / "cooked-ktx2-helmet"),
+                    ("Flight Helmet, PNG", TEST_ASSETS, helmet, TEST_ASSETS / "cooked-png-helmet"),
+                    ("Sponza", TEST_ASSETS, sponza, TEST_ASSETS / "cooked-sponza")]
+        for name, root, model, out in packages:
+            relative = model.relative_to(root)
+            subprocess.run([str(cook), "--source", str(root), "--out", str(out), str(relative)], check=True, stdout=subprocess.DEVNULL)
+            cooked = out / relative.with_suffix(".rmesh")
+            sources = json.loads((out / "rasm-cook.json").read_text(encoding="utf-8"))["assets"][relative.as_posix()]["inputs"]
+            source_bytes = sum((root / Path(f)).stat().st_size for f in sources)
+            print(f"{name}: sources {source_bytes / (1 << 20):.1f} MiB in {len(sources)} files, cooked {cooked.stat().st_size / (1 << 20):.1f} MiB in 1 file")
+            cases.append((name + ", cooked", examples / f"10_ktx2_textures{suffix}", ["--measure", "--model", str(cooked)] + headless, measure))
     queues = ["on", "off"] if args.transfer_queue == "both" else [args.transfer_queue]
     print(f"{'case':24} {'copies on':>9} {'load ms':>8} {'longest frame ms':>17} {'longest GPU ms':>15} {'upload GPU ms':>14} {'threads':>8} {'peak private MiB':>17}")
     for name, exe, case_args, pattern in cases:

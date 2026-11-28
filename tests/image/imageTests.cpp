@@ -282,6 +282,17 @@ namespace
         return helmet.isValid() && addSunsetLight(engine, assets, content, 1.0f, glm::vec3(0.6f, -1.0f, -0.35f), 3.0f);
     }
 
+    // The helmet of helmet_ibl, loaded from the .rmesh rasm-cook made at build time (BC7, BC5 and BC4 textures).
+    bool buildCookedHelmet(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::MeshHandle helmet = engine.loadGLTF(RASM_IMAGE_TESTS_COOKED_DIR "/models/gltf/DamagedHelmet/DamagedHelmet.rmesh");
+        addGround(engine, assets, content, 30.0f, glm::vec3(0.5f));
+        addModel(engine, content, "cooked helmet", helmet, rasm::Transform{glm::vec3(0.0f, 1.0f, 0.0f), glm::angleAxis(glm::radians(-25.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1.0f)});
+        content.eye = glm::vec3(0.0f, 1.4f, 3.6f);
+        content.center = glm::vec3(0.0f, 1.0f, 0.0f);
+        return helmet.isValid() && addSunsetLight(engine, assets, content, 1.0f, glm::vec3(0.6f, -1.0f, -0.35f), 3.0f);
+    }
+
     bool buildSponza(rasm::Engine &engine, const Assets &assets, Content &content)
     {
         if (!std::filesystem::exists(assets.sponza))
@@ -1371,6 +1382,7 @@ namespace
         {.name = "many_lights",   .build = buildManyLights},
         {.name = "local_shadows", .build = buildLocalShadows},
         {.name = "ktx2",          .build = buildKtx2},
+        {.name = "cooked_helmet", .build = buildCookedHelmet},
         {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS},
         {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
         {.name = "skinning",      .build = buildSkinning,      .time = 1.25},
