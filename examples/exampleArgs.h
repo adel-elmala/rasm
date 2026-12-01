@@ -21,6 +21,8 @@
 //   --transfer-queue on|off   EngineConfig::transferQueue: loads copy on the GPU's copy queue, or on the graphics queue
 //   --cooked <dir>     EngineConfig::cookedRoot: the example's models and textures load from the package rasm-cook
 //                      made in <dir> (for instance build/<preset>/examples/cooked, which 34_cooked_assets' build makes)
+//   --shader-pack <file>  EngineConfig::shaderPack: shaders come from the pack rasm-cook shaders made (for instance
+//                      build/<preset>/examples/cooked/shaders.rpak), not from the compiler
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
 {
@@ -30,6 +32,7 @@ struct ExampleArgs
     bool                    noCache         = false;
     int                     transferQueue   = -1;       // 1 on, 0 off, -1 the example's own setting
     const char*             cooked          = nullptr;
+    const char*             shaderPack      = nullptr;
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -54,6 +57,8 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
             args.transferQueue = std::strcmp(argv[++i], "on") == 0 ? 1 : 0;
         else if (i + 1 < argc && std::strcmp(argv[i], "--cooked") == 0)
             args.cooked     = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--shader-pack") == 0)
+            args.shaderPack = argv[++i];
     }
     return args;
 }
@@ -71,6 +76,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.transferQueue    = args.transferQueue == 1;
     if (args.cooked != nullptr)
         config.cookedRoot       = args.cooked;
+    if (args.shaderPack != nullptr)
+        config.shaderPack       = args.shaderPack;
 }
 
 inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& config)
@@ -81,6 +88,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.cacheDir         = "";
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
+    if (args.shaderPack != nullptr)
+        config.shaderPack       = args.shaderPack;
 }
 
 // The frame loop's condition, in place of Renderer::running, for an Engine or a Renderer. Headless, it asks for a copy

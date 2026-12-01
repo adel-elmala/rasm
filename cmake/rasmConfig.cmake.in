@@ -31,7 +31,10 @@ if ("renderer" IN_LIST _rasm_components OR "rasm" IN_LIST _rasm_components)
     find_dependency(Tracy CONFIG)
     find_dependency(spdlog CONFIG)
     find_dependency(meshoptimizer CONFIG)
-    find_dependency(slang CONFIG)
+    # Only a rasm built with RASM_SLANG compiles shaders; without it every shader comes from a shader pack.
+    if (@RASM_SLANG@)
+        find_dependency(slang CONFIG)
+    endif()
     find_dependency(ZLIB)
     # Only a rasm built with RASM_IMGUI links Dear ImGui (the vcpkg port, static).
     if (@RASM_IMGUI@)

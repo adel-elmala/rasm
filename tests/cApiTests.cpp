@@ -1382,3 +1382,13 @@ TEST_CASE("the 1.19 UI calls give RASM's Dear ImGui, and the layout check names 
     CHECK(rasm_get_ui_texture(nullptr, rasm_texture{0}) == 0);
 }
 #endif
+
+TEST_CASE("the 1.21 shader_pack starts NULL, after every field a 1.20 caller sets")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 21);
+    rasm_renderer_config config;
+    REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
+    CHECK(config.shader_pack == nullptr);
+    CHECK(offsetof(rasm_renderer_config, shader_pack) >= offsetof(rasm_renderer_config, shader_threads) + sizeof(uint32_t));
+    CHECK(offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *) == sizeof(rasm_renderer_config));
+}

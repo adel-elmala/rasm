@@ -19,8 +19,14 @@
 // a shipped game that has no sources. So a load reads one file and inflates its textures, with no PNG or JPEG decode,
 // no mip building and no meshoptimizer work.
 //
-// --source loads the sources instead (no cookedRoot), to compare the frames and the times. --measure prints the time
-// until every model is in, the frames it took and the longest of them, and the most decoded memory at once, then quits.
+// Its build cooks the shader pack too (rasm_cook_shaders): EngineConfig::shaderPack names it, so the renderer reads every
+// shader's SPIR-V from it and compiles none, even on a first start with an empty shader cache. A RASM built without Slang
+// (-DRASM_SLANG=OFF) draws only from such a pack.
+//
+// --source loads the sources instead (no cookedRoot), to compare the frames and the times; --no-pack compiles the shaders
+// (or reads them from the disk cache). --measure prints the time the engine took to start and to its first frame, the
+// time until every model is in, the frames it took and the longest of them, and the most decoded memory at once, then
+// quits.
 
 namespace
 {
@@ -35,12 +41,15 @@ namespace
 int main(int argc, char **argv)
 {
     ExampleArgs args = parseExampleArgs(argc, argv);
+    const auto start = std::chrono::steady_clock::now();
     bool source = false;
     bool measure = false;
+    bool noPack = false;
     for (int i = 1; i < argc; ++i)
     {
         source = source || std::strcmp(argv[i], "--source") == 0;
         measure = measure || std::strcmp(argv[i], "--measure") == 0;
+        noPack = noPack || std::strcmp(argv[i], "--no-pack") == 0;
     }
 
     rasm::EngineConfig config = {
@@ -54,11 +63,17 @@ int main(int argc, char **argv)
         .cookedOnly = !source,
         .showStats = true,
         .ui = true};
+#if defined(RASM_EXAMPLE_SHADER_PACK)
+    if (!noPack)
+        config.shaderPack = RASM_EXAMPLE_SHADER_PACK;
+#endif
 
     applyExampleArgs(args, config);
     rasm::Engine engine(config);
     if (!engine.running())
         return 1;
+    const double startMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    double firstFrameMs = 0.0;
 
     rasm::SceneHandle scene = engine.createScene();
     // The environment is not cooked: it loads first, so the times below are the models' alone.
@@ -128,6 +143,8 @@ int main(int argc, char **argv)
         engine.setAnimationTime(seconds);
         engine.render(scene, camera);
         const auto frameEnd = std::chrono::steady_clock::now();
+        if (firstFrameMs == 0.0)
+            firstFrameMs = std::chrono::duration<double, std::milli>(frameEnd - start).count();
         if (loaded)
             continue;
         longestFrameMs = std::max(longestFrameMs, std::chrono::duration<double, std::milli>(frameEnd - frameStart).count());
@@ -153,8 +170,10 @@ int main(int argc, char **argv)
             engine.playAnimation(foxEntity, rasm::AnimationPlay{.clip = static_cast<uint32_t>(run), .startTime = seconds});
         engine.playAnimation(cubeEntity, rasm::AnimationPlay{.clip = 0, .startTime = seconds});
         const rasm::LoadStats loads = engine.getLoadStats();
-        std::printf("%s: loaded in %.0f ms over %u frames, longest frame %.1f ms; %u load workers, at most %.1f MiB decoded at once\n", source ? "sources" : "cooked", loadMs,
-                    loadFrames, longestFrameMs, loads.workers, static_cast<double>(loads.peakDecodedBytes) / MIB);
+        std::printf("%s: started in %.0f ms, first frame at %.0f ms (shaders from %s); loaded in %.0f ms over %u frames, longest frame %.1f ms; %u load workers, at most "
+                    "%.1f MiB decoded at once\n",
+                    source ? "sources" : "cooked", startMs, firstFrameMs, config.shaderPack.empty() ? "the cache or the compiler" : "the pack", loadMs, loadFrames,
+                    longestFrameMs, loads.workers, static_cast<double>(loads.peakDecodedBytes) / MIB);
         std::fflush(stdout);
         if (measure)
             break;

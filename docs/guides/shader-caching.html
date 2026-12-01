@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shader and pipeline caches · RASM</title>
 <meta name="description" content="Keep compiled shaders and pipelines on disk: the two compiles before a first frame, a cache key made of every input, hash width and collisions, what a cache file holds, the driver's pipeline cache and its header, safe writes, size limits, and how RASM does it.">
-<meta name="rasm-sources" content="src/core/cacheFile.h src/core/cacheFile.cpp src/renderer/shaderCache.h src/renderer/shaderCache.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/rhi/vulkan/vulkanPipelineCache.h src/rhi/vulkan/vulkanPipelineCache.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanTypes.h src/rhi/device.h src/platform/paths.h src/platform/paths.cpp src/renderer/renderer.cpp include/rasm/types.h examples/exampleArgs.h">
+<meta name="rasm-sources" content="src/core/cacheFile.h src/core/cacheFile.cpp src/renderer/shaderCache.h src/renderer/shaderCache.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/renderer/slangCompiler.h src/renderer/slangCompiler.cpp src/renderer/shaderPack.h src/renderer/shaderPack.cpp src/rhi/vulkan/vulkanPipelineCache.h src/rhi/vulkan/vulkanPipelineCache.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanTypes.h src/rhi/device.h src/platform/paths.h src/platform/paths.cpp src/renderer/renderer.cpp include/rasm/types.h examples/exampleArgs.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -325,7 +325,7 @@
 <p><code>EngineConfig::cacheDir</code> is the folder of both caches: <samp>cache</samp> beside the executable by default, an absolute path as it is, and <code>""</code> for none. <code>resolveCacheDir</code> (in <code>src/platform/paths.cpp</code>) makes the folder and writes a test file; if that fails for a relative path, the caches go to the user's local cache folder plus <samp>rasm/&lt;executable name&gt;</samp>, with one log line; if that fails too, the engine runs without them.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 360" role="img" aria-label="Renderer::createGraphicsPipeline calls ShaderCompiler::compileFromString for each stage. It hashes the base key with the module name, entry point and source. readCachedShader looks for cache/shaders/key.shader. A hit gives the SPIR-V and the struct layouts; a miss runs compileWithSlang and writeCachedShader. Both go to validateRasmStructs, then RenderContext::createPipeline, then vkCreateGraphicsPipelines with the pipeline cache, which VulkanPipelineCache loads at device start and saves at device end.">
+  <svg viewBox="0 0 760 380" role="img" aria-label="Renderer::createGraphicsPipeline calls ShaderCompiler::compileFromString for each stage. It hashes the base key with the module name, entry point and source. readStoredEntry looks in the shader pack first (ShaderPack::find), then for cache/shaders/key.shader, whose key adds the compiler (getCacheKey, readCachedShader). A hit gives the SPIR-V and the struct layouts; a miss runs compileWithSlang and writeCachedShader. Both go to validateRasmStructs, then RenderContext::createPipeline, then vkCreateGraphicsPipelines with the pipeline cache, which VulkanPipelineCache loads at device start and saves at device end.">
     <rect x="20" y="20" width="230" height="50" rx="6" class="cpu"/>
     <text x="135" y="42" class="mid small mono">Renderer::create*Pipeline</text>
     <text x="135" y="60" class="mid small">once per stage</text>
@@ -334,43 +334,47 @@
     <text x="415" y="36" class="mid small mono">compileFromString</text>
     <text x="415" y="54" class="mid small">key = baseKey + name</text>
     <text x="415" y="68" class="mid small">+ entry point + source</text>
-    <line x1="530" y1="45" x2="576" y2="45" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <rect x="580" y="20" width="160" height="50" rx="6" class="mem"/>
-    <text x="660" y="42" class="mid small mono">shaders/&lt;key&gt;.shader</text>
-    <text x="660" y="60" class="mid small">readCachedShader</text>
+    <line x1="530" y1="30" x2="576" y2="30" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="580" y="8" width="160" height="44" rx="6" class="mem"/>
+    <text x="660" y="26" class="mid small mono">ShaderPack::find</text>
+    <text x="660" y="42" class="mid small">1 · the pack, by key</text>
+    <line x1="660" y1="52" x2="660" y2="62" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="580" y="64" width="160" height="44" rx="6" class="mem o-50"/>
+    <text x="660" y="82" class="mid small mono">readCachedShader</text>
+    <text x="660" y="98" class="mid small">2 · cache, getCacheKey</text>
 
-    <path d="M660,70 V110 H560" class="arrow ok" marker-end="url(#ah-ok)"/>
-    <text x="668" y="96" class="small t-ok">hit</text>
-    <path d="M630,70 C630,140 600,160 556,166" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
-    <text x="588" y="138" class="small t-bad">miss</text>
-    <rect x="300" y="92" width="256" height="40" rx="6" class="shader o-50"/>
-    <text x="428" y="116" class="mid small">SPIR-V + struct layouts</text>
-    <rect x="300" y="146" width="256" height="40" rx="6" class="cpu o-50"/>
-    <text x="428" y="163" class="mid small mono">compileWithSlang</text>
-    <text x="428" y="179" class="mid small">then writeCachedShader</text>
-    <line x1="300" y1="166" x2="236" y2="166" class="arrow" marker-end="url(#ah)"/>
-    <line x1="300" y1="112" x2="236" y2="150" class="arrow" marker-end="url(#ah)"/>
-    <rect x="20" y="140" width="212" height="52" rx="6" class="box"/>
-    <text x="126" y="162" class="mid small mono">validateRasmStructs</text>
-    <text x="126" y="180" class="mid small">C++ structs vs the layouts</text>
+    <path d="M700,108 V130 H560" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <text x="708" y="124" class="small t-ok">hit</text>
+    <path d="M630,108 C630,160 600,176 556,184" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+    <text x="588" y="160" class="small t-bad">miss</text>
+    <rect x="300" y="112" width="256" height="40" rx="6" class="shader o-50"/>
+    <text x="428" y="136" class="mid small">SPIR-V + struct layouts</text>
+    <rect x="300" y="164" width="256" height="40" rx="6" class="cpu o-50"/>
+    <text x="428" y="181" class="mid small mono">compileWithSlang</text>
+    <text x="428" y="197" class="mid small">then writeCachedShader</text>
+    <line x1="300" y1="184" x2="236" y2="184" class="arrow" marker-end="url(#ah)"/>
+    <line x1="300" y1="132" x2="236" y2="168" class="arrow" marker-end="url(#ah)"/>
+    <rect x="20" y="158" width="212" height="52" rx="6" class="box"/>
+    <text x="126" y="180" class="mid small mono">validateRasmStructs</text>
+    <text x="126" y="198" class="mid small">C++ structs vs the layouts</text>
 
-    <line x1="126" y1="192" x2="126" y2="232" class="arrow" marker-end="url(#ah)"/>
-    <rect x="20" y="236" width="240" height="50" rx="6" class="cpu"/>
-    <text x="140" y="258" class="mid small mono">RenderContext::createPipeline</text>
-    <text x="140" y="276" class="mid small">the set layout's pipeline layout</text>
-    <line x1="260" y1="261" x2="306" y2="261" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <rect x="310" y="236" width="240" height="50" rx="6" class="gpu"/>
-    <text x="430" y="258" class="mid small mono">vkCreate*Pipelines</text>
-    <text x="430" y="276" class="mid small">with VulkanPipelineCache::get()</text>
-    <line x1="550" y1="261" x2="596" y2="261" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <rect x="600" y="230" width="140" height="62" rx="6" class="mem"/>
-    <text x="670" y="252" class="mid small mono">vulkan-&lt;vendor&gt;-</text>
-    <text x="670" y="268" class="mid small mono">&lt;device&gt;.pipelines</text>
-    <text x="670" y="284" class="mid small">load / save</text>
-    <text x="20" y="320" class="small t-faint">base key, once at startup: cache version, Slang build tag, target, profile, every compiler option,</text>
-    <text x="20" y="338" class="small t-faint">every file of shaders/lib (path and bytes). The pipeline cache loads when the device starts and saves when it ends.</text>
+    <line x1="126" y1="210" x2="126" y2="250" class="arrow" marker-end="url(#ah)"/>
+    <rect x="20" y="254" width="240" height="50" rx="6" class="cpu"/>
+    <text x="140" y="276" class="mid small mono">RenderContext::createPipeline</text>
+    <text x="140" y="294" class="mid small">the set layout's pipeline layout</text>
+    <line x1="260" y1="279" x2="306" y2="279" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="310" y="254" width="240" height="50" rx="6" class="gpu"/>
+    <text x="430" y="276" class="mid small mono">vkCreate*Pipelines</text>
+    <text x="430" y="294" class="mid small">with VulkanPipelineCache::get()</text>
+    <line x1="550" y1="279" x2="596" y2="279" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="600" y="248" width="140" height="62" rx="6" class="mem"/>
+    <text x="670" y="270" class="mid small mono">vulkan-&lt;vendor&gt;-</text>
+    <text x="670" y="286" class="mid small mono">&lt;device&gt;.pipelines</text>
+    <text x="670" y="302" class="mid small">load / save</text>
+    <text x="20" y="340" class="small t-faint">base key, once at startup: key version, target, every file of shaders/lib (path and bytes). The cache's key adds</text>
+    <text x="20" y="358" class="small t-faint">the compiler: Slang's build tag and library file, profile, capabilities, options. The pipeline cache: device start and end.</text>
   </svg>
-  <figcaption>A hit skips Slang only. The struct check, the shader module and the pipeline are made as without a cache, and the pipeline cache lets the driver skip its own compile.</figcaption>
+  <figcaption>A hit skips Slang only. The struct check, the shader module and the pipeline are made as without a cache, and the pipeline cache lets the driver skip its own compile. The pack (<code>RendererConfig::shaderPack</code>, <a href="asset-cooking.html#shader-pack">Asset cooking</a>) is looked up first, by the base key alone: it is keyed without the compiler, so a RASM built without Slang reads it. A pack hit is not written to the disk cache.</figcaption>
 </figure>
 
 <p>The reads, compiles and writes of this figure mostly run on the shader workers: at startup <code>warmPipelines</code> queues every shader a frame can need, and a pipeline then finds its SPIR-V in memory (<a href="shader-warmup.html">Shader warm-up</a>). Two workers never write one entry: each shader is queued once.</p>
@@ -379,7 +383,8 @@
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
   <tr><td>Included files</td><td>The whole folder: every file under <samp>shaders/lib</samp> (relative path and bytes) is in the base key. A module that read a file outside it (<code>IModule::getDependencyFilePath</code>) is compiled but not cached.</td></tr>
-  <tr><td>Compiler and options</td><td><code>getBuildTagString</code> of the Slang global session (the release, such as <samp>2026.2</samp>), and the Slang library file's name, size and write time (<code>getModulePath</code>), since a patched build of one release keeps the tag; the target's format and profile, and every entry of the session's and the target's option arrays, hashed from the arrays the session is made with, so a new option changes the key by itself.</td></tr>
+  <tr><td>Compiler and options</td><td>In the disk cache's key only (<code>getCacheKey</code>: the compiler's part, then the shader's key). <code>hashSlangCompiler</code> hashes Slang's <code>spGetBuildTagString</code> (the release, such as <samp>2026.2</samp>, read without a global session) and the Slang library file's name, size and write time (<code>getModulePath</code>), since a patched build of one release keeps the tag; the target, the profile's name and every capability's name, and the session's option array. A start whose shaders all come from the pack or the cache makes no Slang session.</td></tr>
+  <tr><td>Shader pack</td><td><code>ShaderPack</code> in <samp>src/renderer/shaderPack.cpp</samp>: rasm-cook's <samp>.rpak</samp>, keyed by the shader's key without the compiler, read before the cache (<code>readStoredEntry</code>). Its index (key, module name, entry point, offset, size, FNV-1a 64 checksum, sorted by key) is read at startup; an entry is read and checked when it is found. Its entries hold what a cache entry holds (<code>encodeCachedShader</code>).</td></tr>
   <tr><td>Defines and entry point</td><td>The variants' defines are lines at the top of the source (<code>Renderer::createScenePipeline</code>), so the source string holds them. The module name and the entry point are hashed too.</td></tr>
   <tr><td>Key</td><td><code>CacheKey</code>, FNV-1a 128 (<code>hashBytes</code>, <code>hashString</code> with the length first). The file is <samp>shaders/&lt;32 hex digits&gt;.shader</samp>, and its header holds the key again.</td></tr>
   <tr><td>File format</td><td><code>readCacheFile</code> / <code>writeCacheFile</code> in <code>src/core/cacheFile.cpp</code>: magic, version, key, size, FNV-1a 64 checksum, then the payload. Both caches use it. <code>CacheFileStatus</code> says <code>MISSING</code>, <code>STALE</code> or <code>CORRUPT</code>.</td></tr>
@@ -399,6 +404,8 @@
   <div><b>14 ms</b><span>making 09's 24 pipelines, warm</span><small>1449 ms with no cache, 1389 ms of it in Slang (Tracy)</small></div>
 </div>
 
+<p>A shipped <a href="asset-cooking.html#shader-pack">shader pack</a> makes the first start a warm one: <code>09_gltf_materials</code> starts cold in 849 ms with it (819 ms warm, 1886 ms cold without it; same machine, a later build), and a RASM built without Slang starts as fast (862 ms).</p>
+
 <p>On this NVIDIA driver the pipeline cache saves little (about 35 ms in 09), because the driver keeps its own cache of compiled shaders too. Drivers without one, such as lavapipe, MoltenVK and many mobile drivers, gain more.</p>
 
 <h3>Where it lives in code</h3>
@@ -407,17 +414,19 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Key, cache files, pruning</td><td><code>src/core/cacheFile.h</code>, <code>src/core/cacheFile.cpp</code></td></tr>
-  <tr><td>Shader entries</td><td><code>readCachedShader</code>, <code>writeCachedShader</code> in <code>src/renderer/shaderCache.cpp</code></td></tr>
-  <tr><td>Base key, hit or compile, struct check</td><td><code>ShaderCompiler::initialize</code>, <code>compileFromString</code>, <code>compileWithSlang</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
+  <tr><td>Shader entries</td><td><code>readCachedShader</code>, <code>writeCachedShader</code>, <code>encodeCachedShader</code>, <code>decodeCachedShader</code> in <code>src/renderer/shaderCache.cpp</code></td></tr>
+  <tr><td>Shader pack</td><td><code>ShaderPack::open</code>, <code>ShaderPack::find</code>, <code>writeShaderPack</code> in <code>src/renderer/shaderPack.cpp</code>; the cook in <code>tools/cook/cookShaders.cpp</code></td></tr>
+  <tr><td>Base key, hit or compile, struct check</td><td><code>ShaderCompiler::initialize</code>, <code>compileFromString</code>, <code>readStoredEntry</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
+  <tr><td>Slang: sessions, compile, reflection, the compiler's key</td><td><code>createSlangContext</code>, <code>compileWithSlang</code>, <code>hashSlangCompiler</code> in <code>src/renderer/slangCompiler.cpp</code>, built only with <samp>RASM_SLANG</samp></td></tr>
   <tr><td>Pipeline cache</td><td><code>src/rhi/vulkan/vulkanPipelineCache.cpp</code>; loaded in <code>VulkanDevice::initialize</code>, saved in <code>~VulkanDevice</code></td></tr>
   <tr><td>The folder</td><td><code>resolveCacheDir</code> in <code>src/platform/paths.cpp</code>, called from <code>Engine::Engine</code></td></tr>
-  <tr><td>Tests</td><td><samp>tests/cacheFileTests.cpp</samp>, <samp>tests/shaderCacheTests.cpp</samp>, <samp>tests/pathTests.cpp</samp></td></tr>
+  <tr><td>Tests</td><td><samp>tests/cacheFileTests.cpp</samp>, <samp>tests/shaderCacheTests.cpp</samp>, <samp>tests/shaderPackTests.cpp</samp>, <samp>tests/pathTests.cpp</samp></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Rules to keep</strong>
-  <p>Anything new that changes the SPIR-V goes into the key: a new compiler option goes into the option arrays (they are hashed), a new search path's files go into the base key, and a new way to pass defines must reach the source string. Change <code>SHADER_CACHE_VERSION</code> when the entry's payload changes, and <code>SHADER_CACHE_KEY_VERSION</code> when the key's inputs change. Never use a cached result without its stored key compared.</p>
+  <p>Anything new that changes the SPIR-V goes into the key: a new search path's files go into the base key, and a new way to pass defines must reach the source string. A new compiler option, profile or capability goes into <code>hashSlangCompiler</code> and moves <code>SHADER_CACHE_KEY_VERSION</code> too, since a shader pack's key holds no compiler. Change <code>SHADER_CACHE_VERSION</code> when the entry's payload changes (and <code>SHADER_PACK_VERSION</code> when the pack's layout does), and <code>SHADER_CACHE_KEY_VERSION</code> when the key's inputs change. Never use a cached result without its stored key compared.</p>
 </div>
 
 <h3>Further reading</h3>

@@ -160,7 +160,7 @@ add_custom_command(TARGET my_app POST_BUILD
 
 <div class="callout">
   <strong>Ship cooked assets</strong>
-  <p>A game ships its models and textures cooked: <samp>rasm-cook</samp> turns them into one file per model with GPU-ready textures, and the loader reads them with no import. Installed RASM has the tool as <code>rasm::cook</code> and the CMake function <a href="engine.html#rasm_cook_assets"><code>rasm_cook_assets</code></a>, which makes the cook a step of your build; then set <code>EngineConfig::cookedRoot</code> to its output (<a href="../guides/asset-cooking.html">Asset cooking</a>).</p>
+  <p>A game ships its models and textures cooked: <samp>rasm-cook</samp> turns them into one file per model with GPU-ready textures, and the loader reads them with no import. Installed RASM has the tool as <code>rasm::cook</code> and the CMake function <a href="engine.html#rasm_cook_assets"><code>rasm_cook_assets</code></a>, which makes the cook a step of your build; then set <code>EngineConfig::cookedRoot</code> to its output (<a href="../guides/asset-cooking.html">Asset cooking</a>). Its shaders too: <a href="engine.html#rasm_cook_shaders"><code>rasm_cook_shaders</code></a> cooks a shader pack for <code>EngineConfig::shaderPack</code>, so a first start compiles nothing, and a RASM built with <samp>-DRASM_SLANG=OFF</samp> ships without Slang.</p>
 </div>
 
 <div class="callout">

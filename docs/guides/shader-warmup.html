@@ -215,7 +215,7 @@
 </dl>
 
 <h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
-<p>The <code>ShaderCompiler</code> has a pool of shader workers (<code>WorkerPool</code>, named <samp>RASM shaders</samp>). At startup <code>Renderer::warmPipelines</code> queues every shader a frame can need; the pipelines are still made where a pass first needs them, and find their code ready.</p>
+<p>The <code>ShaderCompiler</code> has a pool of shader workers (<code>WorkerPool</code>, named <samp>RASM shaders</samp>). At startup <code>Renderer::warmPipelines</code> queues every shader a frame can need; the pipelines are still made where a pass first needs them, and find their code ready. The list is a pure function, <code>listWarmupShaders</code>, of the config and the device's features (<code>ShaderCaps</code>), so <samp>rasm-cook shaders</samp> runs it too, over every variant, to cook a shader pack (<a href="asset-cooking.html#shader-pack">Asset cooking</a>).</p>
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="At startup warmPipelines queues the shaders for the shader workers. createSceneView queues a new kind of target's shaders first. A pass calls compileFromString, which takes the code from memory, waits for a running compile, or takes a queued one off the queue and compiles it on the main thread.">
     <rect x="20" y="20" width="200" height="56" rx="6" class="cpu"/><text x="120" y="42" class="mid small">Renderer constructor</text><text x="120" y="62" class="mid small mono">warmPipelines()</text>
@@ -226,21 +226,21 @@
     <line x1="220" y1="48" x2="276" y2="70" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="220" y1="124" x2="276" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="540" y="20" width="200" height="110" rx="6" class="shader o-25"/><text x="640" y="40" class="mid small title">RASM shaders workers</text>
-    <text x="640" y="62" class="mid small">a Slang session each,</text><text x="640" y="78" class="mid small">made on a cache miss</text><text x="640" y="100" class="mid small">disk cache → memory</text>
+    <text x="640" y="62" class="mid small">a Slang session each,</text><text x="640" y="78" class="mid small">made on a miss</text><text x="640" y="100" class="mid small">pack or disk cache → memory</text>
     <line x1="480" y1="85" x2="536" y2="85" class="arrow shader" marker-end="url(#ah-shader)"/>
     <rect x="280" y="180" width="460" height="56" rx="6" class="cpu"/><text x="510" y="200" class="mid small">a pass: <tspan class="mono">createScenePipeline</tspan> → <tspan class="mono">compileFromString</tspan></text><text x="510" y="222" class="mid small">ready: take it · running: wait for it · queued: compile it here</text>
     <line x1="640" y1="130" x2="640" y2="176" class="arrow shader" marker-end="url(#ah-shader)"/>
   </svg>
-  <figcaption>Nothing new happens inside a frame on a warm run: every shader comes from the disk cache, read on a worker.</figcaption>
+  <figcaption>Nothing new happens inside a frame on a warm run: every shader comes from the shader pack or the disk cache, read on a worker.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>The list of shaders</td><td><code>warmPipelines</code> and <code>warmScenePipelines</code> in <samp>src/renderer/pipelineWarmup.cpp</samp>: the computes, the shaded variants of the configured anti-aliasing, shadows, tone map, environment bake, blend sort, animation, labels, bloom, points; last the debug display, Inspect, the picks and the Export pass. A view on a new kind of target (TAA, MSAA) queues its variants first, from <code>createSceneView</code>.</td></tr>
+  <tr><td>The list of shaders</td><td><samp>src/renderer/pipelineWarmup.cpp</samp>: <code>listWarmupShaders</code> (the computes, the shaded variants of the configured anti-aliasing from <code>listSceneShaders</code>, shadows, tone map, environment bake, blend sort, animation, labels, bloom, points; last the debug display, Inspect, the picks, the Export pass, the stats overlay and the UI), <code>listSceneShaders</code> for one kind of target and <code>listDebugShaders</code> for a debug view. <code>warmPipelines</code>, <code>warmScenePipelines</code> and <code>warmDebugPipelines</code> queue them for this device; a view on a new kind of target (TAA, MSAA) queues its variants first, from <code>createSceneView</code>. <code>listPackShaders</code> lists them all for every device, for the pack.</td></tr>
   <tr><td>Same key on both sides</td><td><code>getShaderVariant</code> builds a variant's source for the warm-up and for <code>createScenePipeline</code>, <code>createMeshScenePipeline</code> and the picks. A shader compiled on the main thread is counted in the shutdown line (<samp>Shaders: ... (N on the main thread)</samp>) and logged at debug level.</td></tr>
   <tr><td>When a frame asks first</td><td><code>ShaderCompiler::compileFromString</code>: ready, waited for, or taken off the queue and compiled on the main thread. With <code>wait</code> false it returns <code>pending</code>: the debug views' pipelines do, and the view draws shaded until all of them are ready. <code>setDebugView</code> queues their shaders first (<code>warmDebugPipelines</code>). <code>Renderer::waitForLoads</code> also waits for the queue (<code>waitForPrefetches</code>).</td></tr>
-  <tr><td>Session per thread</td><td><code>SlangContext</code>: a Slang global session and session per worker (slang.h: a global session is not thread-safe), made on the first cache miss, freed once no prefetch is open. The main thread has its own.</td></tr>
+  <tr><td>Session per thread</td><td><code>SlangContext</code> (<samp>src/renderer/slangCompiler.h</samp>): a Slang global session and session per worker (slang.h: a global session is not thread-safe), made on the first miss of the pack and the cache, freed once no prefetch is open. The main thread has its own, made on its first compile.</td></tr>
   <tr><td>One parse per source</td><td>A context keeps each module it loaded, named by the source's hash; <code>runPrefetch</code> takes the queued shaders of the same source with the one it takes. The SPIR-V is byte for byte the same.</td></tr>
   <tr><td>Worker count</td><td><code>RendererConfig::shaderThreads</code> (and <code>EngineConfig</code>, <code class="lang-text">shader_threads</code> in the C API): 0 takes half the hardware threads, at most 8.</td></tr>
   <tr><td>Thread priority</td><td><code>WorkerPool</code> threads call <code>lowerThreadPriority</code> (<a href="job-system.html#priority">Job systems</a>).</td></tr>
@@ -259,7 +259,7 @@
 </div>
 <p>A warm run makes no session: same frames and startup as without the warm-up, and about 10 MB more memory.</p>
 
-<div class="callout rule"><strong>Rules to keep.</strong> A new pipeline gets its shaders in <code>warmPipelines</code> or <code>warmScenePipelines</code>, with the name, entry points and <code class="lang-text">#define</code> lines its pass uses. A pipeline whose draw is optional may pass <code class="lang-text">pending</code> and draw without it; a scene draw waits. Only the shader workers and <code>compileFromString</code>'s thread use a <code>SlangContext</code>, never two at once. Pipelines, the pipeline cache and the descriptor layouts stay on the main thread.</div>
+<div class="callout rule"><strong>Rules to keep.</strong> A new pipeline gets its shaders in <code>listWarmupShaders</code>, <code>listSceneShaders</code> or <code>listDebugShaders</code>, with the name, entry points and <code class="lang-text">#define</code> lines its pass uses, and a new device feature or option that changes a shader's source gets its case in <code>listPackShaders</code>: a shader the lists miss is compiled at run time, and is missing from the pack, so a RASM built without Slang cannot draw it. A pipeline whose draw is optional may pass <code class="lang-text">pending</code> and draw without it; a scene draw waits. Only the shader workers and <code>compileFromString</code>'s thread use a <code>SlangContext</code>, never two at once. Pipelines, the pipeline cache and the descriptor layouts stay on the main thread.</div>
 
 <h3>Further reading</h3>
 <ul>

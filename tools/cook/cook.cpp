@@ -701,6 +701,20 @@ namespace rasm
         return true;
     }
 
+    // Make syntax, which CMake's DEPFILE reads: the output, then the files it was made from.
+    bool writeDepfile(const std::string &depfile, const std::filesystem::path &output, const std::vector<std::string> &inputs)
+    {
+        std::string text = escapeDepfilePath(toGeneric(output)) + ":";
+        for (const std::string &input : inputs)
+        {
+            std::string generic = input;
+            std::replace(generic.begin(), generic.end(), '\\', '/');
+            text += " \\\n  " + escapeDepfilePath(generic);
+        }
+        text += "\n";
+        return writeFile(toPath(depfile), text.data(), text.size());
+    }
+
     bool cookAssets(const CookOptions &options, CookStats &stats)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -807,17 +821,7 @@ namespace rasm
             return false;
         }
         if (!options.depfile.empty())
-        {
-            std::string depfile = escapeDepfilePath(toGeneric(manifestPath)) + ":";
-            for (const std::string &input : depfileInputs)
-            {
-                std::string generic = input;
-                std::replace(generic.begin(), generic.end(), '\\', '/');
-                depfile += " \\\n  " + escapeDepfilePath(generic);
-            }
-            depfile += "\n";
-            writeFile(toPath(options.depfile), depfile.data(), depfile.size());
-        }
+            writeDepfile(options.depfile, manifestPath, std::vector<std::string>(depfileInputs.begin(), depfileInputs.end()));
         spdlog::info("rasm-cook: {} cooked, {} up to date, {} failed; {} textures encoded, {} from the cache ({:.1f} s).", stats.cooked, stats.upToDate, stats.failed,
                      stats.texturesEncoded, stats.texturesReused, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         return ok;

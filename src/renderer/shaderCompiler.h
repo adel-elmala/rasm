@@ -4,9 +4,6 @@
 #include "core/cacheFile.h"
 #include "rasm/types.h"
 
-#include <slang.h>
-#include <slang-com-ptr.h>
-
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -65,7 +62,9 @@ namespace rasm
         StructLayouts           layouts;
     };
 
+    class ShaderPack;
     class WorkerPool;
+    struct SlangContext;
 
     class ShaderCompiler
     {
@@ -87,6 +86,7 @@ namespace rasm
 
         struct Stats
         {
+            uint32_t            packHits        = 0;
             uint32_t            cacheHits       = 0;
             uint32_t            compiles        = 0;
             uint32_t            mainCompiles    = 0;
@@ -101,19 +101,23 @@ namespace rasm
             std::string         entryPoint;
         };
 
-                        ShaderCompiler();
-                        ~ShaderCompiler();
+                            ShaderCompiler();
+                            ~ShaderCompiler();
 
-        bool            initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0);
-        void            shutdown();
+        bool                initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0, const std::string& packFile = {});
+        void                shutdown();
 
-        CompiledShader  compile(const std::string& sourcePath, const std::string& outputPath, const std::string& entryPointName);
-        CompiledShader  compileFromString(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName, bool wait = true);
-        void            prefetch(const Request* requests, uint32_t count, bool first);
-        void            waitForPrefetches();
+        CompiledShader      compile(const std::string& sourcePath, const std::string& outputPath, const std::string& entryPointName);
+        CompiledShader      compileFromString(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName, bool wait = true);
+        void                prefetch(const Request* requests, uint32_t count, bool first);
+        void                waitForPrefetches();
+        bool                compileShaders(const Request* requests, uint32_t count, CachedShader* shaders, bool* packable);
+        CacheKey            getKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
+        static bool         hasSlang();
+        static std::string  getCompilerVersion();
         // The layout of a struct some compiled program reached, or nullptr.
         const std::vector<StructField>* findStructLayout(const std::string& name) const;
-        Stats           getStats() const;
+        Stats               getStats() const;
 
     private:
         enum class PrefetchState
@@ -131,28 +135,13 @@ namespace rasm
             CacheKey            sourceKey;
             Request             request;
             CachedShader        shader;
+            bool                cacheable       = true;
         };
 
-        struct LoadedModule
-        {
-            Slang::ComPtr<slang::IModule>                   module;
-            std::string                                     path;
-        };
-
-        struct SlangContext
-        {
-            Slang::ComPtr<slang::IGlobalSession>            globalSession;
-            Slang::ComPtr<slang::ISession>                  session;
-            std::unordered_map<std::string, LoadedModule>   modules;
-        };
-
-        bool            createSlangContext(SlangContext& context);
-        CacheKey        getKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
-        bool            readCachedEntry(const CacheKey& key, CachedShader& shader);
+        CacheKey        getCacheKey(const CacheKey& key) const;
+        bool            readStoredEntry(const CacheKey& key, CachedShader& shader);
         bool            compileEntry(SlangContext& context, const CacheKey& key, const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName,
-                                     CachedShader& shader, bool onWorker);
-        bool            compileWithSlang(SlangContext& context, const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName, CompiledShader& shader,
-                                         std::string& pushConstants, StructLayouts& layouts, bool& cacheable);
+                                     CachedShader& shader, bool onWorker, bool* cacheable = nullptr);
         CompiledShader  useShader(const CachedShader& shader, const std::string& outputPath);
         void            runPrefetch();
         void            endPrefetch(std::unique_lock<std::mutex>& lock, Prefetch& entry, bool compiled, bool onWorker);
@@ -160,12 +149,13 @@ namespace rasm
 
     private:
         Target                                      target          = Target::SPIRV;
-        SlangContext                                mainContext;
-        std::string                                 buildPath       = "./build/shaders/";
+        std::unique_ptr<SlangContext>               mainContext;
         std::string                                 searchPath;
         std::filesystem::path                       libDir;
         std::filesystem::path                       cacheFolder;
+        std::unique_ptr<ShaderPack>                 pack;
         CacheKey                                    baseKey;
+        CacheKey                                    compilerKey;
         StructLayouts                               structLayouts;
         mutable std::mutex                          mutex;
         std::condition_variable                     prefetchDone;

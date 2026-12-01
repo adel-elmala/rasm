@@ -242,6 +242,7 @@ namespace rasm
         Backend      preferredBackend        = Backend::VULKAN;
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
+        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
@@ -293,6 +294,7 @@ namespace rasm
         std::string  assetRoot               = {};
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
+        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
@@ -347,6 +349,7 @@ namespace rasm
             .preferredBackend        = config.preferredBackend,
             .shaderDir               = config.shaderDir,
             .cacheDir                = config.cacheDir,
+            .shaderPack              = config.shaderPack,
             .shaderThreads           = config.shaderThreads,
             .geometryPoolVertices    = config.geometryPoolVertices,
             .geometryPoolColors      = config.geometryPoolColors,
@@ -399,6 +402,7 @@ namespace rasm
             .assetRoot               = loader.assetRoot,
             .shaderDir               = config.shaderDir,
             .cacheDir                = config.cacheDir,
+            .shaderPack              = config.shaderPack,
             .shaderThreads           = config.shaderThreads,
             .geometryPoolVertices    = config.geometryPoolVertices,
             .geometryPoolColors      = config.geometryPoolColors,
