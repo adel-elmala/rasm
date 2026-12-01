@@ -806,6 +806,8 @@ namespace rasm
     {
         target = shaderTarget;
         packOnly = true;
+        // Never given a session: compileEntry only reports what the pack lacks.
+        mainContext = std::make_unique<SlangContext>();
         if (packFile.empty())
         {
             spdlog::error("RendererConfig::shaderPackOnly needs RendererConfig::shaderPack, the shader pack rasm-cook shaders made.");
@@ -1293,12 +1295,13 @@ namespace rasm
     void ShaderCompiler::record(const CacheKey &key, const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName)
     {
         std::lock_guard lock(mutex);
-        recorded.try_emplace(toHex(key), Request{.source = sourceCode, .outputPath = outputPath, .entryPoint = entryPointName});
+        if (recordedKeys.insert(toHex(key)).second)
+            recorded.push_back({.source = sourceCode, .outputPath = outputPath, .entryPoint = entryPointName});
     }
 
     // Added to what the file holds: a shader of the same name, entry point and defines takes the old one's place (an
-    // application's shader that changed), and they are written in variant key order, so the same shaders give the same
-    // bytes.
+    // application's shader that changed; within a run, the one asked for last), and they are written in variant key
+    // order, so the same shaders give the same bytes.
     void ShaderCompiler::writeRecord()
     {
         std::vector<Request> requests;
@@ -1306,10 +1309,9 @@ namespace rasm
             std::lock_guard lock(mutex);
             if (recordFile.empty() || recorded.empty())
                 return;
-            requests.reserve(recorded.size());
-            for (const auto &[key, request] : recorded)
-                requests.push_back(request);
+            requests = std::move(recorded);
             recorded.clear();
+            recordedKeys.clear();
         }
         std::map<std::string, Request> merged;
         std::vector<Request> previous;

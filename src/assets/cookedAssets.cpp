@@ -91,7 +91,8 @@ namespace rasm
         const std::filesystem::path relative = config.assetRoot.empty() ? pathFromUtf8(path).lexically_normal() : pathFromUtf8(path).lexically_relative(pathFromUtf8(config.assetRoot));
         std::string key = pathToUtf8(relative);
         std::replace(key.begin(), key.end(), '\\', '/');
-        if (auto it = cookedPaths.find(key); it != cookedPaths.end() && !cookedBlocked)
+        // A cooked environment is RGBA16F, which every device samples.
+        if (auto it = cookedPaths.find(key); it != cookedPaths.end() && (!cookedBlocked || getExtension(path) == "hdr"))
         {
             path = it->second;
             return true;

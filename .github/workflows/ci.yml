@@ -199,17 +199,18 @@ jobs:
             cmp build/no-slang/${example}_slang.png build/no-slang/$example.png
           done
           app=$PWD/build/no-slang/app.rpak
+          record=$PWD/build/no-slang/app.rrec
           cp "$pack" "$app"
-          $release/examples/04_compute --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$pack" --record-shaders build/no-slang/app.rrec --out build/no-slang/04_compute_slang.png > /dev/null 2>&1
-          $release/tools/cook/rasm-cook shaders --shaders shaders --out "$app" --record build/no-slang/app.rrec
+          $release/examples/04_compute --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$pack" --record-shaders "$record" --out build/no-slang/04_compute_slang.png > /dev/null 2>&1
+          $release/tools/cook/rasm-cook shaders --shaders shaders --out "$app" --record "$record"
           mv shaders shaders.away
+          trap 'mv shaders.away shaders' EXIT
           for example in 21_renderer 09_gltf_materials 04_compute; do
             build/no-slang/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$app" --shader-pack-only --out build/no-slang/${example}_only.png 2>&1 | tee build/no-slang/${example}_only.log
-            test "${PIPESTATUS[0]}" = 0 || { mv shaders.away shaders; exit 1; }
-            if grep -E "\[(ERROR|WARNING): Validation\]|not in the shader pack|Cannot use the shader pack" build/no-slang/${example}_only.log; then mv shaders.away shaders; exit 1; fi
-            cmp build/no-slang/${example}_slang.png build/no-slang/${example}_only.png || { mv shaders.away shaders; exit 1; }
+            test "${PIPESTATUS[0]}" = 0
+            if grep -E "\[(ERROR|WARNING): Validation\]|not in the shader pack|Cannot use the shader pack" build/no-slang/${example}_only.log; then exit 1; fi
+            cmp build/no-slang/${example}_slang.png build/no-slang/${example}_only.png
           done
-          mv shaders.away shaders
 
       # An application's view of the release build: install it, build C++ consumers of rasm::renderer and rasm::rasm and
       # a C consumer of the C API's shared libraries (with no vcpkg), check what those libraries export and import, and on

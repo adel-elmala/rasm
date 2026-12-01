@@ -213,10 +213,20 @@ namespace rasm
             return key;
         }
 
-        // The input's bytes and names, then the options: equal hashes give equal outputs.
-        bool hashJob(const std::filesystem::path &root, CookJob &job, const CacheKey &options)
+        // What an environment's bytes depend on besides its file: not the texture target or quality.
+        CacheKey hashEnvironmentOptions(const std::string &ktxWriter)
         {
-            CacheKey key = options;
+            CacheKey key;
+            hashNumber(key, COOK_VERSION);
+            hashNumber(key, ZSTD_LEVEL);
+            hashString(key, ktxWriter);
+            return key;
+        }
+
+        // The input's bytes and names, then the options: equal hashes give equal outputs.
+        bool hashJob(const std::filesystem::path &root, CookJob &job, const CacheKey &options, const CacheKey &environmentOptions)
+        {
+            CacheKey key = job.environment ? environmentOptions : options;
             hashString(key, job.source);
             hashNumber(key, static_cast<uint64_t>(job.slot));
             if (job.environment)
@@ -786,7 +796,9 @@ namespace rasm
         if (!previous.is_object() || !previous.contains("assets") || !previous["assets"].is_object())
             previous = nlohmann::json::object({{"assets", nlohmann::json::object()}});
 
-        const TextureCache cache{.folder = out / ".cache", .options = hashOptions(options, getKtxWriter())};
+        const std::string ktxWriter = getKtxWriter();
+        const TextureCache cache{.folder = out / ".cache", .options = hashOptions(options, ktxWriter)};
+        const CacheKey environmentOptions = hashEnvironmentOptions(ktxWriter);
         nlohmann::json assets = nlohmann::json::object();
         std::set<std::string> depfileInputs;
         std::set<std::string> outputs;
@@ -819,7 +831,7 @@ namespace rasm
             job.inputs.erase(std::unique(job.inputs.begin() + 1, job.inputs.end()), job.inputs.end());
             for (const std::string &input : job.inputs)
                 depfileInputs.insert(pathToUtf8(root / toPath(input)));
-            if (!hashJob(root, job, cache.options))
+            if (!hashJob(root, job, cache.options, environmentOptions))
             {
                 fail(job);
                 continue;

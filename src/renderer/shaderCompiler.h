@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace rasm
@@ -166,7 +167,8 @@ namespace rasm
         CacheKey                                    compilerKey;
         bool                                        packOnly        = false;
         std::filesystem::path                       recordFile;
-        std::unordered_map<std::string, Request>    recorded;       // by key: the shaders asked for that the pack lacks
+        std::vector<Request>                        recorded;       // the shaders asked for that the pack lacks, in the order asked
+        std::unordered_set<std::string>             recordedKeys;
         StructLayouts                               structLayouts;
         mutable std::mutex                          mutex;
         std::condition_variable                     prefetchDone;

@@ -59,7 +59,7 @@ namespace rasm
         width = fields[2];
         height = fields[3];
         if (std::memcmp(header, KTX2_IDENTIFIER, sizeof(KTX2_IDENTIFIER)) != 0 || format != VK_FORMAT_R16G16B16A16_SFLOAT ||
-            width == 0 || height == 0 || fields[4] != 0 || fields[5] != 0 || fields[6] != 1)
+            width == 0 || height == 0 || fields[4] != 0 || fields[5] != 0 || fields[6] != 1 || fields[7] != 1)
         {
             error = "it is no RGBA16F environment of one level";
             return false;
@@ -82,7 +82,8 @@ namespace rasm
         const uint32_t format = texture->vkFormat;
         const uint64_t texels = static_cast<uint64_t>(texture->baseWidth) * texture->baseHeight;
         const ktx_size_t imageSize = ktxTexture_GetImageSize(ktxTexture(texture), 0);
-        bool ok = texture->numDimensions == 2 && texture->numFaces == 1 && texture->numLayers == 1 && texture->baseWidth > 0 && texture->baseHeight > 0;
+        bool ok = texture->numDimensions == 2 && texture->numFaces == 1 && texture->numLayers == 1 && texture->numLevels == 1 && texture->baseWidth > 0 &&
+                  texture->baseHeight > 0;
         ok = ok && format == VK_FORMAT_R16G16B16A16_SFLOAT && imageSize == texels * 8;
         if (ok)
         {

@@ -75,7 +75,8 @@ namespace rasm
         }
 
         const EnvironmentHandle handle = renderer->createEnvironment(path);
-        // While a .hdr decodes, the 16-byte floats stb_image gives and the 8-byte RGBA16F texels; then the texels alone.
+        // While a .hdr decodes, the 16-byte floats stb_image gives and the 8-byte RGBA16F texels; while a .ktx2 does, the
+        // file, libktx's inflated copy and the texels; then the texels alone.
         auto job = std::make_shared<EnvironmentLoadJob>();
         WorkerPool *pool = workers.get();
         auto decode = [job, pool, path, ktx2]()
@@ -85,7 +86,7 @@ namespace rasm
             pool->setLoadBytes(job->ticket, job->raw.pixels.size() * sizeof(uint16_t));
             pool->finishLoad(job->ticket);
         };
-        pool->push({.run = std::move(decode), .bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * (ktx2 ? 16 : 24), .ticket = std::shared_ptr<LoadTicket>(job, &job->ticket)});
+        pool->push({.run = std::move(decode), .bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 24, .ticket = std::shared_ptr<LoadTicket>(job, &job->ticket)});
         pendingEnvironments.push_back({handle, path, std::move(job)});
         return handle;
     }

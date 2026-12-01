@@ -391,6 +391,8 @@ TEST_CASE("a shader record keeps each shader asked for that the pack lacks, the 
         rasm::ShaderCompiler compiler;
         REQUIRE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, "", false, rasm::pathToUtf8(record)));
         compiler.compileFromString("new", "post.frag.slang", "fragMain");
+        // Within a run, the source asked for last.
+        compiler.compileFromString("newest", "post.frag.slang", "fragMain");
         compiler.shutdown();
     }
     std::vector<rasm::ShaderCompiler::Request> requests;
@@ -404,7 +406,7 @@ TEST_CASE("a shader record keeps each shader asked for that the pack lacks, the 
         CHECK(request.entryPoint == "fragMain");
         sources.insert(request.source);
     }
-    CHECK(sources == std::set<std::string>{"new", "#define WIDE 1\nold"});
+    CHECK(sources == std::set<std::string>{"newest", "#define WIDE 1\nold"});
 
     PackFolder::write(record, "not a record");
     CHECK_FALSE(rasm::readShaderRecord(record, requests, error));

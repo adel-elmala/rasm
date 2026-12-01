@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dear ImGui is built with `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` (the overlay port `ports/imgui`), the layout of cimgui's headers, so bindings share RASM's context. **This can break C++ code that uses ImGui's obsolete names** (for example `io.FontGlobalScale` or `ImGuiIO::GetClipboardTextFn`): use the current names (`style.FontScaleMain`, `ImGuiPlatformIO::Platform_GetClipboardTextFn`). An application of an installed RASM must link a Dear ImGui of the same version built with that define; when it does not, the engine logs which struct size differs and keeps the UI off instead of asserting.
 - The error of a call refused inside a callback says "this renderer is recording a frame: call it outside the pass and UI callbacks".
 - `MAX_GPU_TIMERS` is 256 (was 64), since a frame with shadowed views has more passes (`D21`).
+- With `cookedRoot`, `loadEnvironment` looks its `.hdr` up in the package like a model: a package cooked without it logs a warning and loads the source, or fails under `cookedOnly`. Cook the environment too (`--environment`).
 - The shader pack format is version 2 (a second index by name, entry point and defines; the engine version; the struct layouts): a pack cooked before is refused with "cook it again".
 
 ### Fixed
