@@ -1,6 +1,7 @@
 #include "cook.h"
 
 #include "assets/cookedMesh.h"
+#include "assets/environmentImage.h"
 #include "assets/ktxImage.h"
 #include "platform/paths.h"
 #include "rasm/readback.h"
@@ -296,4 +297,48 @@ TEST_CASE("a failed cook keeps the last good output, and a renamed source keeps 
     // One texture for two slots is refused, instead of cooking one of them.
     options.textureFiles.push_back({.path = "textures/sky.jpg", .slot = KtxSlot::DATA});
     CHECK(!cookAssets(options, stats));
+}
+
+TEST_CASE("rasm-cook cooks an environment into the RGBA16F texels loadEnvironment makes of the .hdr")
+{
+    TempFolder temp("rasm_cook_tests_environment");
+    fs::create_directories(temp.path / "source" / "sky");
+    // A flat (not run-length) Radiance image of 4 x 2 texels, bright to dark: RGBE, one shared exponent.
+    std::string hdr = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n";
+    const unsigned char texels[8][4] = {{255, 128, 0, 145}, {200, 100, 50, 136}, {128, 128, 128, 129}, {1, 2, 3, 100}, {255, 255, 255, 160}, {0, 0, 0, 0}, {64, 32, 16, 120}, {10, 20, 30, 128}};
+    hdr.append(reinterpret_cast<const char *>(texels), sizeof(texels));
+    writeAll(temp.path / "source" / "sky" / "sunset.hdr", hdr.data(), hdr.size());
+    CookOptions options{.sourceRoot = pathToUtf8(temp.path / "source"), .outDir = pathToUtf8(temp.path / "out")};
+    options.environments.push_back("sky/sunset.hdr");
+    CookStats stats;
+    REQUIRE(cookAssets(options, stats));
+    CHECK(stats.cooked == 1);
+    const std::string manifest(reinterpret_cast<const char *>(readAll(temp.path / "out" / "rasm-cook.json").data()), readAll(temp.path / "out" / "rasm-cook.json").size());
+    CHECK(manifest.find("\"kind\": \"environment\"") != std::string::npos);
+
+    EnvironmentRaw source;
+    REQUIRE(decodeHdrEnvironment(pathToUtf8(temp.path / "source" / "sky" / "sunset.hdr"), source));
+    const std::vector<unsigned char> cooked = readAll(temp.path / "out" / "sky" / "sunset.ktx2");
+    EnvironmentRaw raw;
+    std::string error;
+    REQUIRE(decodeKtxEnvironment(cooked.data(), cooked.size(), raw, error));
+    CHECK(raw.width == 4);
+    CHECK(raw.height == 2);
+    CHECK(raw.pixels == source.pixels);
+    uint32_t width = 0;
+    uint32_t height = 0;
+    CHECK(readKtxEnvironmentSize(pathToUtf8(temp.path / "out" / "sky" / "sunset.ktx2"), width, height, error));
+    CHECK(width == 4);
+
+    // A color texture's KTX2 is no environment.
+    writeImage(temp.path / "source" / "a.png", 1);
+    options.environments.clear();
+    options.textureFiles.push_back({.path = "a.png"});
+    REQUIRE(cookAssets(options, stats));
+    CHECK_FALSE(readKtxEnvironmentSize(pathToUtf8(temp.path / "out" / "a.ktx2"), width, height, error));
+    const std::vector<unsigned char> texture = readAll(temp.path / "out" / "a.ktx2");
+    CHECK_FALSE(decodeKtxEnvironment(texture.data(), texture.size(), raw, error));
+
+    options.environments.push_back("a.png");
+    CHECK_FALSE(cookAssets(options, stats));
 }

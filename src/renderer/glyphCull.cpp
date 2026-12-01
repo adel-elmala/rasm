@@ -1,10 +1,9 @@
 #include "renderer/glyphCull.h"
 
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/geometryPool.h"
 #include "renderer/gpuScene.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -61,7 +60,7 @@ namespace rasm
 
         if (!gpuScene->glyphResetPipeline.isValid() || !gpuScene->glyphCountPipeline.isValid() || !gpuScene->glyphWritePipeline.isValid())
         {
-            const std::string source = readFile(pathFromUtf8(config.shaderDir) / "passes/glyphCull.slang");
+            const std::string source = readShaderFile(config, "passes/glyphCull.slang");
             if (!gpuScene->glyphResetPipeline.isValid())
                 gpuScene->glyphResetPipeline = createComputePipeline("glyphReset", source, "resetMain");
             if (!gpuScene->glyphCountPipeline.isValid())

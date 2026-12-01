@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Image-Based Lighting · RASM</title>
 <meta name="description" content="How image-based lighting works: a photo of the light all around (an environment map), stored as an equirectangular image or a cube map, split into diffuse light (an irradiance map) and specular light (a prefiltered map per roughness and a BRDF table: the split sum), importance sampling and filtered importance sampling against fireflies, the sky behind the scene, pitfalls, a worked example. Then how RASM does it.">
-<meta name="rasm-sources" content="src/assets/environment.cpp src/renderer/environmentBake.h src/renderer/environmentBake.cpp shaders/passes/environment.slang shaders/lib/environment.slang shaders/lib/cubeMap.slang shaders/lib/brdf.slang shaders/lib/pbr.slang shaders/passes/sky.slang src/renderer/gpuScene.cpp include/rasm/scene.h include/rasm/renderer.h src/scene/scene.cpp src/renderer/renderer.cpp examples/08_ibl/main.cpp">
+<meta name="rasm-sources" content="src/assets/environment.cpp src/renderer/environmentBake.h src/renderer/environmentBake.cpp shaders/passes/environment.slang shaders/lib/environment.slang shaders/lib/cubeMap.slang shaders/lib/brdf.slang shaders/lib/pbr.slang shaders/passes/sky.slang src/renderer/gpuScene.cpp include/rasm/scene.h include/rasm/renderer.h src/scene/scene.cpp src/renderer/renderer.cpp examples/08_ibl/main.cpp src/assets/environmentImage.cpp src/assets/environmentLoad.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -429,7 +429,7 @@ engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sunset, 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Input</td><td>an equirectangular panorama or a cube</td><td>A Radiance <samp>.hdr</samp> panorama only (<code>AssetLoader::loadEnvironment</code>), decoded with <code>stbi_loadf</code>, clamped to 65504 and packed to half floats on a worker.</td></tr>
+  <tr><td>Input</td><td>an equirectangular panorama or a cube</td><td>A Radiance <samp>.hdr</samp> panorama only (<code>AssetLoader::loadEnvironment</code>), decoded with <code>stbi_loadf</code>, clamped to 65504 and packed to half floats on a worker (<code>decodeHdrEnvironment</code>). With <code>cookedRoot</code> the path loads rasm-cook's <samp>.ktx2</samp> of it instead: those half floats with zstd, read in less than half the time, the same pixels (<a href="asset-cooking.html#environments-in-rasm">Asset cooking</a>). The cubes are baked at load either way.</td></tr>
   <tr><td>Cube size</td><td>a quarter of the width</td><td><code>getEnvironmentCubeSize</code>: a quarter of the width as a power of two, 64 to 1024 (<code>ENVIRONMENT_MIN_CUBE_SIZE</code>, <code>ENVIRONMENT_MAX_CUBE_SIZE</code>). 4 reads of the image per texel, v kept half a texel inside it (the sampler repeats, for u), then a 2x2 box per mip.</td></tr>
   <tr><td>Irradiance</td><td>a small cube or 9 SH numbers</td><td>A cube of <code>IRRADIANCE_CUBE_SIZE</code> (32), 512 cosine samples per texel, filtered importance sampling.</td></tr>
   <tr><td>Specular</td><td>one roughness per mip</td><td><code>SPECULAR_CUBE_SIZE</code> (256) with <code>SPECULAR_MIPS</code> (6): mip m is roughness m / 5, 256 GGX samples per texel, mip 0 a copy. The shader reads <code>roughness × 5</code>, with perceptual roughness.</td></tr>

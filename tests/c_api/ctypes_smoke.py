@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 22
+API_VERSION = (1 << 16) | 23
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -124,7 +124,7 @@ class RendererConfig(Structure):
                 ("clustered_lighting", c_uint32), ("host_image_copy", c_uint32), ("bloom", c_uint32),
                 ("ui", c_uint32), ("anti_aliasing", c_uint32), ("max_bindless_textures", c_uint32),
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
-                ("shader_pack", c_char_p)]
+                ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p)]
 
 
 class Vertex(Structure):
@@ -696,6 +696,7 @@ def main():
     config.window_height = height
     config.enable_validation = TRUE if args.validation else 0
     check(config.shader_pack is None, "rasm_renderer_config_init's shader_pack (1.21) is NULL", lib)
+    check(config.shader_pack_only == 0 and config.shader_record is None, "rasm_renderer_config_init's shader_pack_only and shader_record (1.23) are off", lib)
     config.cache_dir = None
     config.ui = TRUE
     if args.shader_dir:

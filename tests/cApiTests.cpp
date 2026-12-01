@@ -1390,7 +1390,23 @@ TEST_CASE("the 1.21 shader_pack starts NULL, after every field a 1.20 caller set
     REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
     CHECK(config.shader_pack == nullptr);
     CHECK(offsetof(rasm_renderer_config, shader_pack) >= offsetof(rasm_renderer_config, shader_threads) + sizeof(uint32_t));
-    CHECK(offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *) == sizeof(rasm_renderer_config));
+    CHECK(offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *) <= sizeof(rasm_renderer_config));
+}
+
+TEST_CASE("the 1.23 shader_pack_only and shader_record start off, after every field a 1.22 caller sets")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 23);
+    rasm_renderer_config config;
+    REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
+    CHECK(config.shader_pack_only == RASM_FALSE);
+    CHECK(config.shader_record == nullptr);
+    CHECK(offsetof(rasm_renderer_config, shader_pack_only) >= offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *));
+    CHECK(offsetof(rasm_renderer_config, shader_record) > offsetof(rasm_renderer_config, shader_pack_only));
+    CHECK(offsetof(rasm_renderer_config, shader_record) + sizeof(const char *) == sizeof(rasm_renderer_config));
+
+    rasm_renderer_config older;
+    REQUIRE(rasm_renderer_config_init(&older, offsetof(rasm_renderer_config, shader_pack_only)) == RASM_OK);
+    CHECK(older.shader_pack == nullptr);
 }
 
 TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is written as a .rmesh")

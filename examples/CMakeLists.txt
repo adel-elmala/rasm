@@ -40,7 +40,8 @@ if (TARGET rasm::cook)
                      QUALITY fast
                      MODELS models/gltf/DamagedHelmet/DamagedHelmet.gltf models/gltf/FlightHelmet/FlightHelmet.gltf models/gltf/Fox/Fox.glb
                             models/gltf/AnimatedMorphCube/AnimatedMorphCube.glb models/obj/bunny/bunny.obj
-                     COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg)
+                     COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg
+                     ENVIRONMENTS environments/venice_sunset_2k.hdr)
     add_dependencies(34_cooked_assets 34_cooked_assets_package)
     target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${CMAKE_CURRENT_BINARY_DIR}/cooked")
     # The shader pack, cooked by a rasm-cook with Slang: any example also loads it with --shader-pack <file>, which a

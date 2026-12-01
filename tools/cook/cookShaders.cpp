@@ -92,7 +92,8 @@ namespace rasm
     }
 
     // The keys are the renderer's (ShaderCompiler::getKey), so a shader is found at run time exactly when its source,
-    // variant, entry point and lib/ files are the ones cooked. A shader the pack at out already holds, cooked by the same
+    // variant, entry point and lib/ files are the ones cooked; a pack-only renderer finds it by its variant key (name,
+    // entry point and defines), which must name one shader. A shader the pack at out already holds, cooked by the same
     // compiler with the same options (getCompilerVersion), is kept as it is; when nothing changed the pack is not written
     // again.
     bool cookShaders(const ShaderCookOptions &options, ShaderCookStats &stats)
@@ -146,31 +147,69 @@ namespace rasm
                 inputs.push_back(pathToUtf8(file));
             }
         }
+        // Recorded shaders come last: one with the variant of a shader listed before it (an engine shader whose source
+        // changed since the run that recorded it) is left out.
+        const size_t recordedStart = requests.size();
+        if (!options.record.empty())
+        {
+            std::vector<ShaderCompiler::Request> recorded;
+            std::string error;
+            if (!readShaderRecord(pathFromUtf8(options.record), recorded, error))
+            {
+                spdlog::error("rasm-cook shaders: {}: {}", options.record, error);
+                return false;
+            }
+            requests.insert(requests.end(), recorded.begin(), recorded.end());
+            inputs.push_back(options.record);
+        }
 
         // A request listed twice (a variant the warm-up lists for several kinds of target) is one shader.
         std::vector<PackedShader> shaders;
         std::vector<ShaderCompiler::Request> missing;
         std::vector<size_t> missingShaders;
+        const std::string engine = ShaderCompiler::getEngineVersion();
+        bool ok = true;
         {
             std::unordered_map<std::string, size_t> seen;
+            std::unordered_map<std::string, size_t> variants;
             std::unordered_map<std::string, size_t> previousIndex;
             std::vector<PackedShader> previous;
             ShaderPack pack;
             std::error_code error;
             std::string packError;
             const std::string compilerVersion = ShaderCompiler::getCompilerVersion();
+            bool sameEngine = true;
             if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getCompiler() == compilerVersion && pack.readAll(previous))
             {
+                sameEngine = pack.getEngine() == engine;
                 for (size_t i = 0; i < previous.size(); ++i)
                     previousIndex.emplace(toHex(previous[i].key), i);
             }
-            for (const ShaderCompiler::Request &request : requests)
+            for (size_t i = 0; i < requests.size(); ++i)
             {
+                const ShaderCompiler::Request &request = requests[i];
                 const CacheKey key = compiler.getKey(request.source, request.outputPath, request.entryPoint);
                 if (!seen.emplace(toHex(key), shaders.size()).second)
                     continue;
+                const CacheKey variantKey = compiler.getVariantKey(request.source, request.outputPath, request.entryPoint);
+                if (!variants.emplace(toHex(variantKey), shaders.size()).second)
+                {
+                    if (i >= recordedStart)
+                        spdlog::warn("rasm-cook shaders: {}: '{}' (entry point {}) has the name, entry point and defines of a shader listed before it, which is "
+                                     "packed instead.",
+                                     options.record, request.outputPath, request.entryPoint);
+                    else
+                    {
+                        spdlog::error("rasm-cook shaders: '{}' (entry point {}) has two sources with the same defines: a pack-only renderer could not tell them "
+                                      "apart. Give one another name.",
+                                      request.outputPath, request.entryPoint);
+                        ok = false;
+                    }
+                    continue;
+                }
                 PackedShader &shader = shaders.emplace_back();
                 shader.key = key;
+                shader.variantKey = variantKey;
                 shader.name = request.outputPath;
                 shader.entryPoint = request.entryPoint;
                 const auto found = previousIndex.find(toHex(key));
@@ -185,11 +224,10 @@ namespace rasm
                     missingShaders.push_back(shaders.size() - 1);
                 }
             }
-            stats.written = !missing.empty() || previous.size() != shaders.size();
+            stats.written = !missing.empty() || previous.size() != shaders.size() || !sameEngine;
         }
 
-        bool ok = true;
-        if (!missing.empty())
+        if (ok && !missing.empty())
         {
             std::vector<CachedShader> compiled(missing.size());
             const std::unique_ptr<bool[]> packable = std::make_unique<bool[]>(missing.size());
@@ -215,7 +253,7 @@ namespace rasm
 
         stats.shaders = static_cast<uint32_t>(shaders.size());
         std::error_code error;
-        if (stats.written && !writeShaderPack(out, ShaderCompiler::getCompilerVersion(), shaders))
+        if (stats.written && !writeShaderPack(out, ShaderCompiler::getCompilerVersion(), engine, shaders))
             return false;
         // Up to date, but newer than its inputs, so a build does not run the cook again.
         if (!stats.written)

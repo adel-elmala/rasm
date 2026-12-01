@@ -1,9 +1,8 @@
 #include "renderer/ui.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "platform/uiPlatform.h"
 #include "renderer/inspector.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/shaderCompiler.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -234,7 +233,7 @@ namespace rasm
         const Format encodedFormat = ctx.getSwapchainEncodedFormat();
         ui->encoded = encodedFormat != Format::UNKNOWN;
         const Format colorFormats[MAX_COLOR_ATTACHMENTS] = {ui->encoded ? encodedFormat : ctx.getSwapchainImageFormat()};
-        const std::string source = std::string(ui->encoded ? "#define RASM_UI_ENCODED 1\n" : "") + readFile(pathFromUtf8(config.shaderDir) / "passes/ui.slang");
+        const std::string source = std::string(ui->encoded ? "#define RASM_UI_ENCODED 1\n" : "") + readShaderFile(config, "passes/ui.slang");
         ui->pipeline = createGraphicsPipeline("ui", source, colorFormats, Format::UNKNOWN, "vertMain", "fragMain", BlendMode::PREMULTIPLIED_ALPHA, false);
         if (!ui->pipeline.isValid())
         {

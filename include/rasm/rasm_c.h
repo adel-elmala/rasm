@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    22
+#define RASM_C_API_VERSION_MINOR    23
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -332,6 +332,8 @@ typedef struct rasm_renderer_config
     rasm_bool                       compute_points;                            /* 1.11: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics (RASM_TRUE by default) */
     uint32_t                        shader_threads;                            /* 1.13: threads that compile shaders in the background; 0 (the default): half the hardware threads, at most 8. A cold shader cache costs about 100 MB a thread for about 1 s */
     const char*                     shader_pack;                               /* 1.21: rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder. NULL or "": none */
+    rasm_bool                       shader_pack_only;                          /* 1.23: with shader_pack, every shader comes from the pack, found by its name, entry point and defines; shader_dir is not read. The pack must be this RASM's (RASM_FALSE by default) */
+    const char*                     shader_record;                             /* 1.23: a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config

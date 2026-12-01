@@ -1,8 +1,7 @@
 #include "renderer/taa.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/gpuScene.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -152,7 +151,7 @@ namespace rasm
             {
                 if (!taaPipeline.isValid())
                 {
-                    taaPipeline = createComputePipeline("taa", readFile(pathFromUtf8(config.shaderDir) / "passes/taa.slang"), "taaMain");
+                    taaPipeline = createComputePipeline("taa", readShaderFile(config, "passes/taa.slang"), "taaMain");
                     if (!taaPipeline.isValid())
                     {
                         spdlog::error("Failed to create the TAA pipeline; the frame shows what its history target held.");

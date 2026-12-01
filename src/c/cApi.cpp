@@ -638,6 +638,8 @@ namespace rasm::c
             .shaderDir = config.shader_dir != nullptr ? config.shader_dir : "",
             .cacheDir = config.cache_dir != nullptr ? config.cache_dir : "",
             .shaderPack = config.shader_pack != nullptr ? config.shader_pack : "",
+            .shaderPackOnly = config.shader_pack_only != RASM_FALSE,
+            .shaderRecord = config.shader_record != nullptr ? config.shader_record : "",
             .shaderThreads = config.shader_threads,
             .geometryPoolVertices = config.geometry_pool_vertices,
             .geometryPoolColors = config.geometry_pool_colors,
@@ -723,6 +725,8 @@ namespace rasm::c
             .compute_points = config.computePoints ? RASM_TRUE : RASM_FALSE,
             .shader_threads = config.shaderThreads,
             .shader_pack = nullptr,
+            .shader_pack_only = config.shaderPackOnly ? RASM_TRUE : RASM_FALSE,
+            .shader_record = nullptr,
         };
     }
 

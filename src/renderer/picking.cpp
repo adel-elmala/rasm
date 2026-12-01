@@ -1,8 +1,6 @@
 #include "renderer/picking.h"
 #include "rasm/renderer.h"
 #include "rasm/renderSpace.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/blendSort.h"
 #include "renderer/geometryPool.h"
 #include "renderer/glyphCull.h"
@@ -379,7 +377,7 @@ namespace rasm
             if (picks->pipelines[i].isValid())
                 continue;
             if (source.empty())
-                source = readFile(pathFromUtf8(config.shaderDir) / "passes/rasm.slang");
+                source = readShaderFile(config, "passes/rasm.slang");
             picks->pipelines[i] = createGraphicsPipeline(names[i], getShaderVariant(std::string("#define RASM_PICK 1\n") + alphaDefines[i], source), formats, DEPTH_FORMAT, "vertMain", "pickMain",
                                                          BlendMode::NONE, i != 2);
         }
@@ -393,7 +391,7 @@ namespace rasm
         }
         if (pipelines && pointRuns && !picks->pointPipeline.isValid())
         {
-            const std::string pointSource = readFile(pathFromUtf8(config.shaderDir) / "passes/points.slang");
+            const std::string pointSource = readShaderFile(config, "passes/points.slang");
             picks->pointPipeline = createGraphicsPipeline("pointsPick", getShaderVariant("#define RASM_PICK 1\n", pointSource), formats, DEPTH_FORMAT, "vertMain", "pickMain", BlendMode::NONE, true);
         }
         // A view that drew glyphs culls them again through the rect into the slot's glyph buffer, and draws them with the
@@ -401,7 +399,7 @@ namespace rasm
         if (pipelines && glyphChunks > 0 && !picks->glyphPipeline.isValid())
         {
             if (source.empty())
-                source = readFile(pathFromUtf8(config.shaderDir) / "passes/rasm.slang");
+                source = readShaderFile(config, "passes/rasm.slang");
             picks->glyphPipeline = createGraphicsPipeline("rasmPickGlyphs", getShaderVariant("#define RASM_PICK 1\n#define RASM_GLYPHS 1\n", source), formats, DEPTH_FORMAT, "vertMain", "pickMain",
                                                           BlendMode::NONE, true);
         }

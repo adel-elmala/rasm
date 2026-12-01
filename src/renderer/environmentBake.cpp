@@ -1,7 +1,6 @@
 #include "renderer/environmentBake.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -27,11 +26,11 @@ namespace rasm
 
         // A shader error logs and retries next frame, like the scene's pipelines, so a fix on disk is picked up. The LUT
         // needs only its own entry point, so an application without environments compiles only that one.
-        bool createBakePipelines(Renderer &engine, Environments &environments, const std::string &shaderDir, bool lut, bool environment)
+        bool createBakePipelines(Renderer &engine, Environments &environments, const RendererConfig &config, bool lut, bool environment)
         {
             if (bakePipelinesReady(environments, lut, environment))
                 return true;
-            const std::string source = readFile(pathFromUtf8(shaderDir) / "passes/environment.slang");
+            const std::string source = readShaderFile(config, "passes/environment.slang");
             if (lut && !environments.brdfPipeline.isValid())
                 environments.brdfPipeline = engine.createComputePipeline("brdfLut", source, "brdfMain");
             if (environment && !bakePipelinesReady(environments, false, true))
@@ -178,7 +177,7 @@ namespace rasm
         }
 
         const bool bakeLut = state.brdfLutState == BakeState::WAITING;
-        if ((!bakeLut && !waiting) || completed < state.storageFreeValue || !createBakePipelines(*this, state, config.shaderDir, bakeLut, waiting != nullptr))
+        if ((!bakeLut && !waiting) || completed < state.storageFreeValue || !createBakePipelines(*this, state, config, bakeLut, waiting != nullptr))
             return;
 
         const CommandBufferHandle commandBuffer = frameResources[frameCount].commandBuffer;

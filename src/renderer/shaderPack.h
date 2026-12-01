@@ -11,11 +11,12 @@
 
 namespace rasm
 {
-    constexpr uint32_t          SHADER_PACK_VERSION     = 1;
+    constexpr uint32_t          SHADER_PACK_VERSION     = 2;
 
     struct PackedShader
     {
         CacheKey                key;
+        CacheKey                variantKey;             // ShaderCompiler::getVariantKey: what a pack-only renderer finds it by
         std::string             name;
         std::string             entryPoint;
         CachedShader            shader;
@@ -24,30 +25,40 @@ namespace rasm
     class ShaderPack
     {
     public:
-        bool                    open(const std::filesystem::path& file, std::string& error);
-        bool                    find(const CacheKey& key, CachedShader& shader) const;
-        bool                    readAll(std::vector<PackedShader>& shaders) const;
-        uint32_t                getCount() const;
-        const std::string&      getCompiler() const;
+        bool                                open(const std::filesystem::path& file, std::string& error);
+        bool                                contains(const CacheKey& key) const;
+        bool                                find(const CacheKey& key, CachedShader& shader) const;
+        bool                                findVariant(const CacheKey& variantKey, CachedShader& shader) const;
+        bool                                readAll(std::vector<PackedShader>& shaders) const;
+        uint32_t                            getCount() const;
+        const std::string&                  getCompiler() const;
+        const std::string&                  getEngine() const;
+        const std::vector<CachedShader>&    getLayouts() const;
 
     private:
         struct Entry
         {
-            CacheKey            key;
-            std::string         name;
-            std::string         entryPoint;
-            uint64_t            offset          = 0;
-            uint64_t            size            = 0;
-            uint64_t            checksum        = 0;
+            CacheKey                        key;
+            CacheKey                        variantKey;
+            std::string                     name;
+            std::string                     entryPoint;
+            uint64_t                        offset          = 0;
+            uint64_t                        size            = 0;
+            uint64_t                        checksum        = 0;
         };
 
-        bool                    readEntry(const Entry& entry, CachedShader& shader) const;
+        bool                                readEntry(const Entry& entry, CachedShader& shader) const;
 
-        std::filesystem::path   path;
-        std::string             compiler;
-        std::vector<Entry>      entries;
+        std::filesystem::path               path;
+        std::string                         compiler;
+        std::string                         engine;         // ShaderCompiler::getEngineVersion of the RASM that cooked it
+        std::vector<CachedShader>           layouts;        // per push constant struct, the structs its shaders reach (no code)
+        std::vector<Entry>                  entries;        // in key order
+        std::vector<uint32_t>               variants;       // the entries in variant key order
     };
 
-    bool                        writeShaderPack(const std::filesystem::path& file, const std::string& compiler, std::vector<PackedShader>& shaders);
+    bool                        writeShaderPack(const std::filesystem::path& file, const std::string& compiler, const std::string& engine, std::vector<PackedShader>& shaders);
+    bool                        readShaderRecord(const std::filesystem::path& file, std::vector<ShaderCompiler::Request>& requests, std::string& error);
+    bool                        writeShaderRecord(const std::filesystem::path& file, const ShaderCompiler::Request* requests, uint32_t count);
 }
 // clang-format on

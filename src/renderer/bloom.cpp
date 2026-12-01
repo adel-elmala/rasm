@@ -1,7 +1,6 @@
 #include "renderer/bloom.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -68,7 +67,7 @@ namespace rasm
     {
         if (bloomPipelinesReady())
             return true;
-        const std::string source = readFile(pathFromUtf8(config.shaderDir) / "passes/bloom.slang");
+        const std::string source = readShaderFile(config, "passes/bloom.slang");
         if (!bloomFirstDownPipeline.isValid())
             bloomFirstDownPipeline = createComputePipeline("bloomFirstDownsample", source, "firstDownsampleMain");
         if (!bloomDownPipeline.isValid())

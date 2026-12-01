@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -90,9 +92,9 @@ TEST_CASE("a shader pack gives back each shader with its layouts, and the same s
     const fs::path first = folder.root / "first.rpak";
     const fs::path second = folder.root / "second.rpak";
     std::vector<rasm::PackedShader> shaders = {makeShader(7, "a.comp.slang", 1), makeShader(3, "b.frag.slang", 2), makeShader(5, "c.vert.slang", 3)};
-    REQUIRE(rasm::writeShaderPack(first, "slang 1", shaders));
+    REQUIRE(rasm::writeShaderPack(first, "slang 1", "RASM test", shaders));
     std::vector<rasm::PackedShader> reversed = {makeShader(5, "c.vert.slang", 3), makeShader(7, "a.comp.slang", 1), makeShader(3, "b.frag.slang", 2)};
-    REQUIRE(rasm::writeShaderPack(second, "slang 1", reversed));
+    REQUIRE(rasm::writeShaderPack(second, "slang 1", "RASM test", reversed));
     CHECK(PackFolder::read(first) == PackFolder::read(second));
 
     rasm::ShaderPack pack;
@@ -100,6 +102,12 @@ TEST_CASE("a shader pack gives back each shader with its layouts, and the same s
     REQUIRE(pack.open(first, error));
     CHECK(pack.getCount() == 3);
     CHECK(pack.getCompiler() == "slang 1");
+    CHECK(pack.getEngine() == "RASM test");
+    // One layout record per push constant struct, with no code.
+    REQUIRE(pack.getLayouts().size() == 1);
+    CHECK(pack.getLayouts()[0].pushConstants == "Push");
+    CHECK(pack.getLayouts()[0].code.empty());
+    CHECK(pack.getLayouts()[0].layouts.count("Item") == 1);
     rasm::CachedShader shader;
     REQUIRE(pack.find(makeShader(5, "", 0).key, shader));
     CHECK(shader.code == std::vector<uint8_t>{3, 2, 3, 4});
@@ -120,7 +128,7 @@ TEST_CASE("a damaged shader pack is not used")
     PackFolder folder;
     const fs::path file = folder.root / "shaders.rpak";
     std::vector<rasm::PackedShader> shaders = {makeShader(1, "a.comp.slang", 1), makeShader(2, "b.comp.slang", 2)};
-    REQUIRE(rasm::writeShaderPack(file, "slang 1", shaders));
+    REQUIRE(rasm::writeShaderPack(file, "slang 1", "RASM test", shaders));
     std::string bytes = PackFolder::read(file);
 
     SUBCASE("a changed byte in the index")
@@ -204,7 +212,7 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(RASM_TEST_SHADER_DIR, motion, shaderCaps, requests);
+                rasm::listDebugShaders(config, motion, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
@@ -244,7 +252,7 @@ TEST_CASE("a shader in the pack is read, not compiled, until a file of lib/ chan
         shaders[0].name = request.outputPath;
         shaders[0].entryPoint = request.entryPoint;
         compiledCode = shaders[0].shader.code;
-        REQUIRE(rasm::writeShaderPack(file, rasm::ShaderCompiler::getCompilerVersion(), shaders));
+        REQUIRE(rasm::writeShaderPack(file, rasm::ShaderCompiler::getCompilerVersion(), rasm::ShaderCompiler::getEngineVersion(), shaders));
     }
 
     rasm::ShaderCompiler fromPack;
@@ -261,4 +269,145 @@ TEST_CASE("a shader in the pack is read, not compiled, until a file of lib/ chan
     CHECK(edited.compileFromString(request.source, request.outputPath, request.entryPoint).code != compiledCode);
     CHECK(edited.getStats().packHits == 0);
     CHECK(edited.getStats().compiles == 1);
+}
+
+TEST_CASE("a shader's variant key is its name, entry point and the #define lines before its file, not the file")
+{
+    const rasm::ShaderCompiler compiler;
+    const rasm::CacheKey bare = compiler.getVariantKey("", "rasm.frag.slang", "fragMain");
+    CHECK(compiler.getVariantKey("struct A {};\n", "rasm.frag.slang", "fragMain") == bare);
+    const rasm::CacheKey variant = compiler.getVariantKey("#define RASM_MOTION_VECTORS 1\n#line 1\nstruct A {};\n", "rasm.frag.slang", "fragMain");
+    CHECK_FALSE(variant == bare);
+    CHECK(compiler.getVariantKey("#define RASM_MOTION_VECTORS 1\r\n#line 1\n", "rasm.frag.slang", "fragMain") == variant);
+    CHECK_FALSE(compiler.getVariantKey("", "rasm.frag.slang", "pickMain") == bare);
+    CHECK_FALSE(compiler.getVariantKey("", "rasmMask.frag.slang", "fragMain") == bare);
+}
+
+TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists give the same variant keys without the files")
+{
+    const rasm::ShaderCompiler compiler;
+    std::vector<rasm::ShaderCompiler::Request> packRequests;
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, packRequests);
+    std::map<std::string, std::string> sources;
+    std::set<std::string> variants;
+    for (const rasm::ShaderCompiler::Request &request : packRequests)
+    {
+        const std::string variant = rasm::toHex(compiler.getVariantKey(request.source, request.outputPath, request.entryPoint));
+        const auto [found, inserted] = sources.emplace(variant, request.source);
+        // A variant names one source, as rasm-cook shaders checks.
+        CHECK(found->second == request.source);
+        variants.insert(variant);
+    }
+
+    for (bool packOnly : {false, true})
+    {
+        rasm::RendererConfig config;
+        config.shaderDir = RASM_TEST_SHADER_DIR;
+        config.shaderPackOnly = packOnly;
+        config.ui = true;
+        config.antiAliasing = rasm::AntiAliasing::TAA;
+        const rasm::ShaderCaps caps = {.meshShaders = true, .bufferInt64Atomics = true, .independentBlend = true, .sampleRateShading = true, .encodedSwapchain = true};
+        std::vector<rasm::ShaderCompiler::Request> requests;
+        rasm::listWarmupShaders(config, caps, requests);
+        rasm::listDebugShaders(config, true, caps, requests);
+        for (const rasm::ShaderCompiler::Request &request : requests)
+        {
+            // Without the files a request's source is only its defines.
+            if (packOnly)
+            {
+                std::istringstream lines(request.source);
+                for (std::string line; std::getline(lines, line);)
+                    CHECK((line.rfind("#define ", 0) == 0 || line == "#line 1"));
+            }
+            CHECK(variants.count(rasm::toHex(compiler.getVariantKey(request.source, request.outputPath, request.entryPoint))) == 1);
+        }
+    }
+}
+
+TEST_CASE("a pack-only compiler finds shaders by their variant, and refuses a pack of another RASM or layout")
+{
+    PackFolder folder;
+    const fs::path file = folder.root / "shaders.rpak";
+    const rasm::ShaderCompiler keys;
+    std::vector<rasm::PackedShader> shaders = {makeShader(1, "test.comp.slang", 1), makeShader(2, "test.comp.slang", 2)};
+    shaders[0].entryPoint = "compMain";
+    shaders[0].variantKey = keys.getVariantKey("", "test.comp.slang", "compMain");
+    shaders[1].entryPoint = "compMain";
+    shaders[1].variantKey = keys.getVariantKey("#define WIDE 1\n", "test.comp.slang", "compMain");
+
+    SUBCASE("this RASM's pack")
+    {
+        REQUIRE(rasm::writeShaderPack(file, "slang 1", rasm::ShaderCompiler::getEngineVersion(), shaders));
+        rasm::ShaderCompiler compiler;
+        // No shader folder: it is not read.
+        REQUIRE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, rasm::pathToUtf8(folder.root / "absent"), "", 0, rasm::pathToUtf8(file), true));
+        CHECK(compiler.compileFromString("", "test.comp.slang", "compMain").code == std::vector<uint8_t>{1, 2, 3, 4});
+        CHECK(compiler.compileFromString("#define WIDE 1\n#line 1\nvoid compMain() {}\n", "test.comp.slang", "compMain").code == std::vector<uint8_t>{2, 2, 3, 4});
+        CHECK(compiler.compileFromString("#define NARROW 1\n", "test.comp.slang", "compMain").code.empty());
+        CHECK(compiler.compileFromString("", "other.comp.slang", "compMain").code.empty());
+        CHECK(compiler.getStats().packHits == 2);
+        CHECK(compiler.getStats().compiles == 0);
+    }
+    SUBCASE("a pack another RASM cooked")
+    {
+        REQUIRE(rasm::writeShaderPack(file, "slang 1", "RASM 0.0.1 (shader key version 1)", shaders));
+        rasm::ShaderCompiler compiler;
+        CHECK_FALSE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, rasm::pathToUtf8(file), true));
+    }
+    SUBCASE("a pack with other struct layouts")
+    {
+        shaders[0].shader.pushConstants = "ToneMapPushConstants";
+        shaders[0].shader.layouts["ToneMapPushConstants"] = {.size = 4, .fields = {{.name = "source", .typeName = "uint", .size = 4, .type = rasm::FieldType::UINT}}};
+        REQUIRE(rasm::writeShaderPack(file, "slang 1", rasm::ShaderCompiler::getEngineVersion(), shaders));
+        rasm::ShaderCompiler compiler;
+        CHECK_FALSE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, rasm::pathToUtf8(file), true));
+    }
+    SUBCASE("no pack")
+    {
+        rasm::ShaderCompiler compiler;
+        CHECK_FALSE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, "", true));
+    }
+}
+
+TEST_CASE("a shader record keeps each shader asked for that the pack lacks, the newest source of each variant")
+{
+    PackFolder folder;
+    const fs::path record = folder.root / "record" / "shaders.rrec";
+    const fs::path pack = folder.root / "shaders.rpak";
+    rasm::ShaderCompiler keys;
+    REQUIRE(keys.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), ""));
+    std::vector<rasm::PackedShader> packed = {makeShader(0, "packed.comp.slang", 1)};
+    packed[0].key = keys.getKey("packed source", "packed.comp.slang", "main");
+    REQUIRE(rasm::writeShaderPack(pack, "slang 1", rasm::ShaderCompiler::getEngineVersion(), packed));
+    {
+        rasm::ShaderCompiler compiler;
+        REQUIRE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, rasm::pathToUtf8(pack), false, rasm::pathToUtf8(record)));
+        compiler.compileFromString("packed source", "packed.comp.slang", "main");
+        compiler.compileFromString("old", "post.frag.slang", "fragMain");
+        compiler.compileFromString("#define WIDE 1\nold", "post.frag.slang", "fragMain");
+        compiler.shutdown();
+    }
+    {
+        rasm::ShaderCompiler compiler;
+        REQUIRE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, "", false, rasm::pathToUtf8(record)));
+        compiler.compileFromString("new", "post.frag.slang", "fragMain");
+        // Within a run, the source asked for last.
+        compiler.compileFromString("newest", "post.frag.slang", "fragMain");
+        compiler.shutdown();
+    }
+    std::vector<rasm::ShaderCompiler::Request> requests;
+    std::string error;
+    REQUIRE(rasm::readShaderRecord(record, requests, error));
+    REQUIRE(requests.size() == 2);
+    std::set<std::string> sources;
+    for (const rasm::ShaderCompiler::Request &request : requests)
+    {
+        CHECK(request.outputPath == "post.frag.slang");
+        CHECK(request.entryPoint == "fragMain");
+        sources.insert(request.source);
+    }
+    CHECK(sources == std::set<std::string>{"newest", "#define WIDE 1\nold"});
+
+    PackFolder::write(record, "not a record");
+    CHECK_FALSE(rasm::readShaderRecord(record, requests, error));
 }

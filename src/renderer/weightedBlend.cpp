@@ -1,8 +1,6 @@
 #include "renderer/weightedBlend.h"
 
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/export.h"
 #include "renderer/glyphCull.h"
 #include "renderer/gpuScene.h"
@@ -183,7 +181,7 @@ namespace rasm
         if (!shaded.weightedPipeline.isValid() || (weightedGlyphs && !shaded.weightedGlyphPipeline.isValid()) || !shaded.compositePipeline.isValid())
         {
             const std::string defines = getMotionDefine(ctx, view) + std::string(WEIGHTED_DEFINES);
-            const std::string rasm = readFile(pathFromUtf8(config.shaderDir) / "passes/rasm.slang");
+            const std::string rasm = readShaderFile(config, "passes/rasm.slang");
             if (!shaded.weightedPipeline.isValid())
                 shaded.weightedPipeline = createGraphicsPipeline("rasmWeighted", getShaderVariant(defines, rasm), colorFormats, sceneTarget.depthFormat, "vertMain", "fragMain", blendMode, false,
                                                                  sceneTarget.samples);

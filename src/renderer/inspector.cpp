@@ -1,11 +1,10 @@
 #include "renderer/inspector.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/animation.h"
 #include "renderer/frameStats.h"
 #include "renderer/gpuScene.h"
 #include "renderer/lightClusters.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/shaderCompiler.h"
 #include "renderer/uberMaterialTypes.h"
 #include "renderer/ui.h"
@@ -344,7 +343,7 @@ namespace rasm
         if (!state.pipeline.isValid() && !state.pipelineTried)
         {
             state.pipelineTried = true;
-            state.pipeline = createComputePipeline("inspect", readFile(pathFromUtf8(config.shaderDir) / "passes/inspect.slang"), "inspectMain");
+            state.pipeline = createComputePipeline("inspect", readShaderFile(config, "passes/inspect.slang"), "inspectMain");
             if (!state.pipeline.isValid())
                 spdlog::error("Failed to create the Inspect pipeline; the Buffers section shows nothing until the pick changes.");
         }

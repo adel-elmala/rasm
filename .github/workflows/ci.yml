@@ -181,19 +181,35 @@ jobs:
 
       # A renderer built without Slang (-DRASM_SLANG=OFF) draws from the shader pack the release build cooked
       # (examples/cooked/shaders.rpak): no shader is compiled, and its frames are the release build's own, byte for byte.
+      # Then from the pack alone (--shader-pack-only), with the shaders/ folder gone, as a game that ships no .slang file:
+      # 04_compute's shaders made in code come into its pack through a recorded run (--record-shaders, rasm-cook --record).
       - name: Renderer without Slang on lavapipe
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: |
           cmake --preset ${{ matrix.release }} -B build/no-slang -DRASM_SLANG=OFF -DRASM_C_API=OFF -DRASM_BUILD_TESTS=OFF -DRASM_BUILD_TOOLS=OFF -DRASM_INSTALL=OFF
-          cmake --build build/no-slang --target 21_renderer 09_gltf_materials
-          pack=$PWD/build/${{ matrix.release }}/examples/cooked/shaders.rpak
+          cmake --build build/no-slang --target 21_renderer 09_gltf_materials 04_compute
+          release=build/${{ matrix.release }}
+          pack=$PWD/$release/examples/cooked/shaders.rpak
           for example in 21_renderer 09_gltf_materials; do
-            build/${{ matrix.release }}/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --out build/no-slang/${example}_slang.png > /dev/null 2>&1
+            $release/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --out build/no-slang/${example}_slang.png > /dev/null 2>&1
             build/no-slang/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$pack" --out build/no-slang/$example.png 2>&1 | tee build/no-slang/$example.log
             test "${PIPESTATUS[0]}" = 0
             grep -q "from the cache, 0 compiled" build/no-slang/$example.log
             if grep -E "\[(ERROR|WARNING): Validation\]|not in the shader pack" build/no-slang/$example.log; then exit 1; fi
             cmp build/no-slang/${example}_slang.png build/no-slang/$example.png
+          done
+          app=$PWD/build/no-slang/app.rpak
+          record=$PWD/build/no-slang/app.rrec
+          cp "$pack" "$app"
+          $release/examples/04_compute --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$pack" --record-shaders "$record" --out build/no-slang/04_compute_slang.png > /dev/null 2>&1
+          $release/tools/cook/rasm-cook shaders --shaders shaders --out "$app" --record "$record"
+          mv shaders shaders.away
+          trap 'mv shaders.away shaders' EXIT
+          for example in 21_renderer 09_gltf_materials 04_compute; do
+            build/no-slang/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$app" --shader-pack-only --out build/no-slang/${example}_only.png 2>&1 | tee build/no-slang/${example}_only.log
+            test "${PIPESTATUS[0]}" = 0
+            if grep -E "\[(ERROR|WARNING): Validation\]|not in the shader pack|Cannot use the shader pack" build/no-slang/${example}_only.log; then exit 1; fi
+            cmp build/no-slang/${example}_slang.png build/no-slang/${example}_only.png
           done
 
       # An application's view of the release build: install it, build C++ consumers of rasm::renderer and rasm::rasm and

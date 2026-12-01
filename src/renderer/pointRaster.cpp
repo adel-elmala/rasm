@@ -1,9 +1,8 @@
 #include "renderer/pointRaster.h"
 
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/gpuScene.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -57,7 +56,7 @@ namespace rasm
 
         if (!gpuScene->pointResetPipeline.isValid() || !gpuScene->pointClearPipeline.isValid() || !gpuScene->pointRasterPipeline.isValid())
         {
-            const std::string source = readFile(pathFromUtf8(config.shaderDir) / "passes/pointRaster.slang");
+            const std::string source = readShaderFile(config, "passes/pointRaster.slang");
             if (!gpuScene->pointResetPipeline.isValid())
                 gpuScene->pointResetPipeline = createComputePipeline("pointReset", source, "resetMain");
             if (!gpuScene->pointClearPipeline.isValid())

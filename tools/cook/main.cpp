@@ -20,21 +20,25 @@ namespace
         "  --textures bc|uastc|etc1s  bc (default): BC7, BC5, BC4, no transcode at load; uastc: any device; etc1s: smallest\n"
         "  --quality fast|default|best  the texture encoder's effort (default: default)\n"
         "  --color-texture <file>   a lone texture read as color (sRGB); also --data-texture, --normal-texture\n"
+        "  --environment <file.hdr> an environment for loadEnvironment, cooked to RGBA16F KTX2 with zstd\n"
         "  --threads <n>            0 (default): every hardware thread\n"
         "  --depfile <file>         writes the files read, for a build system (Make syntax)\n"
         "\n"
         "Models are .gltf, .glb and .obj files; a folder adds every model under it. A model or texture whose files and\n"
         "options are unchanged since the last cook is skipped.\n"
         "\n"
-        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--depfile <file>] [--threads <n>]\n"
+        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--record <file>] [--depfile <file>] [--threads <n>]\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
         "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
         "                           ask for, so a game starts without compiling and can ship a RASM built without Slang\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
         "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
+        "  --record <file>          the application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them\n"
         "\n"
-        "A shader the pack already holds, from the same Slang and options, is kept; an unchanged pack is not written again.\n";
+        "A shader the pack already holds, from the same Slang and options, is kept; an unchanged pack is not written again.\n"
+        "A renderer with RendererConfig::shaderPackOnly finds each shader by its name, entry point and defines, so the game\n"
+        "ships the pack and no .slang file.\n";
 
     bool parseTextures(const char *text, rasm::CookTextures &textures)
     {
@@ -75,6 +79,8 @@ namespace
                 options.out = argv[++i];
             else if (std::strcmp(arg, "--list") == 0 && hasValue)
                 options.list = argv[++i];
+            else if (std::strcmp(arg, "--record") == 0 && hasValue)
+                options.record = argv[++i];
             else if (std::strcmp(arg, "--depfile") == 0 && hasValue)
                 options.depfile = argv[++i];
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
@@ -139,6 +145,8 @@ int main(int argc, char **argv)
             options.textureFiles.push_back({.path = argv[++i], .slot = rasm::KtxSlot::DATA});
         else if (std::strcmp(arg, "--normal-texture") == 0 && hasValue)
             options.textureFiles.push_back({.path = argv[++i], .slot = rasm::KtxSlot::NORMAL});
+        else if (std::strcmp(arg, "--environment") == 0 && hasValue)
+            options.environments.push_back(argv[++i]);
         else if (arg[0] == '-')
         {
             spdlog::error("rasm-cook: unknown option {} (--help lists them).", arg);

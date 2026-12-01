@@ -1,6 +1,5 @@
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -54,7 +53,7 @@ namespace rasm
             {
                 if (!msaaResolvePipeline.isValid())
                 {
-                    msaaResolvePipeline = createComputePipeline("msaaResolve", readFile(pathFromUtf8(config.shaderDir) / "passes/msaaResolve.slang"), "resolveMain");
+                    msaaResolvePipeline = createComputePipeline("msaaResolve", readShaderFile(config, "passes/msaaResolve.slang"), "resolveMain");
                     if (!msaaResolvePipeline.isValid())
                     {
                         spdlog::error("Failed to create the MSAA resolve pipeline; the frame shows what the resolved target held.");

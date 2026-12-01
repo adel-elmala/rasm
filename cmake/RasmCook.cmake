@@ -5,14 +5,16 @@
 #   rasm_cook_assets(<target> SOURCE_ROOT <dir> OUTPUT_DIR <dir>
 #                    [MODELS <file or folder>...]
 #                    [COLOR_TEXTURES <file>...] [DATA_TEXTURES <file>...] [NORMAL_TEXTURES <file>...]
+#                    [ENVIRONMENTS <file.hdr>...]
 #                    [TEXTURES bc|uastc|etc1s] [QUALITY fast|default|best] [ALL])
 #
 # SOURCE_ROOT is the game's assetRoot (relative: to this CMakeLists.txt's folder), OUTPUT_DIR the package and the game's
 # cookedRoot (relative: to its build folder). The inputs are relative to SOURCE_ROOT. A folder in MODELS adds every
 # model under it when the step runs; a model added to the folder later is picked up at the next cook, not by itself.
+# ENVIRONMENTS are .hdr images for loadEnvironment, cooked to RGBA16F KTX2.
 # ALL adds the target to the default build. The package's manifest is <OUTPUT_DIR>/rasm-cook.json.
 function(rasm_cook_assets target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "SOURCE_ROOT;OUTPUT_DIR;TEXTURES;QUALITY" "MODELS;COLOR_TEXTURES;DATA_TEXTURES;NORMAL_TEXTURES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "SOURCE_ROOT;OUTPUT_DIR;TEXTURES;QUALITY" "MODELS;COLOR_TEXTURES;DATA_TEXTURES;NORMAL_TEXTURES;ENVIRONMENTS")
     if (NOT arg_SOURCE_ROOT OR NOT arg_OUTPUT_DIR)
         message(FATAL_ERROR "rasm_cook_assets(${target}) needs SOURCE_ROOT and OUTPUT_DIR")
     endif()
@@ -38,6 +40,9 @@ function(rasm_cook_assets target)
     foreach (file IN LISTS arg_NORMAL_TEXTURES)
         list(APPEND command --normal-texture "${file}")
     endforeach()
+    foreach (file IN LISTS arg_ENVIRONMENTS)
+        list(APPEND command --environment "${file}")
+    endforeach()
     list(APPEND command ${arg_MODELS})
 
     set(manifest "${output_dir}/rasm-cook.json")
@@ -60,14 +65,15 @@ endfunction()
 # (RASM_SLANG off) needs. The step runs again when a shader file, the list, a file it names or the tool changed, and
 # rasm-cook keeps each shader the pack already holds (docs/guides/asset-cooking.html).
 #
-#   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [ALL])
+#   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [RECORD <file>] [ALL])
 #
 # OUTPUT is the pack (relative: to the build folder), SHADER_DIR the shaders the game ships (default: the installed
 # package's, rasm_SHADER_DIR), LIST the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh>
-# <entry point> <file> (relative: to this CMakeLists.txt's folder; the files in it relative to the list's). ALL adds the
-# target to the default build.
+# <entry point> <file> (relative: to this CMakeLists.txt's folder; the files in it relative to the list's), RECORD the
+# application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them (relative: to this
+# CMakeLists.txt's folder). ALL adds the target to the default build.
 function(rasm_cook_shaders target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "OUTPUT;SHADER_DIR;LIST" "")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "OUTPUT;SHADER_DIR;LIST;RECORD" "")
     if (NOT arg_OUTPUT)
         message(FATAL_ERROR "rasm_cook_shaders(${target}) needs OUTPUT")
     endif()
@@ -87,6 +93,10 @@ function(rasm_cook_shaders target)
     if (arg_LIST)
         cmake_path(ABSOLUTE_PATH arg_LIST BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE list)
         list(APPEND command --list "${list}")
+    endif()
+    if (arg_RECORD)
+        cmake_path(ABSOLUTE_PATH arg_RECORD BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE record)
+        list(APPEND command --record "${record}")
     endif()
     set(depfile "${CMAKE_CURRENT_BINARY_DIR}/${target}.cook.d")
     add_custom_command(OUTPUT "${pack}"
