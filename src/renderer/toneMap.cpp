@@ -1,6 +1,5 @@
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include "spdlog/spdlog.h"
@@ -119,7 +118,7 @@ namespace rasm
             PipelineHandle &debugPipeline = heat ? entry->debugHeat : entry->debugDisplay;
             if (!debugPipeline.isValid())
             {
-                debugPipeline = createGraphicsPipeline(heat ? "toneMapDebugHeat" : "toneMapDebug", readFile(pathFromUtf8(config.shaderDir) / "passes/toneMap.slang"), colorFormats,
+                debugPipeline = createGraphicsPipeline(heat ? "toneMapDebugHeat" : "toneMapDebug", readShaderFile(config, "passes/toneMap.slang"), colorFormats,
                                                        Format::UNKNOWN, "vertMain", heat ? "fragDebugHeat" : "fragDebug", BlendMode::NONE, true);
                 if (!debugPipeline.isValid())
                     spdlog::error("Failed to create the debug display pipeline; the debug view is tone mapped.");
@@ -129,7 +128,7 @@ namespace rasm
         }
         if (!entry->toneMap.isValid())
         {
-            entry->toneMap = createGraphicsPipeline("toneMap", readFile(pathFromUtf8(config.shaderDir) / "passes/toneMap.slang"), colorFormats, Format::UNKNOWN, "vertMain", "fragMain",
+            entry->toneMap = createGraphicsPipeline("toneMap", readShaderFile(config, "passes/toneMap.slang"), colorFormats, Format::UNKNOWN, "vertMain", "fragMain",
                                                     BlendMode::NONE, true);
             if (!entry->toneMap.isValid())
                 spdlog::error("Failed to create the tone-map pipeline.");

@@ -77,6 +77,8 @@ namespace rasm
         this->config.shaderDir = resolveFromBaseDir(config.shaderDir.empty() ? RASM_SHADER_DIR : config.shaderDir);
         if (!config.shaderPack.empty())
             this->config.shaderPack = resolveFromBaseDir(config.shaderPack);
+        if (!config.shaderRecord.empty())
+            this->config.shaderRecord = resolveFromBaseDir(config.shaderRecord);
 
         if (config.windowWidth <= 0 || config.windowHeight <= 0)
         {
@@ -156,7 +158,8 @@ namespace rasm
         // An application's own count is kept to the hardware threads.
         const uint32_t hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
         const uint32_t shaderThreads = this->config.shaderThreads > 0 ? std::min(this->config.shaderThreads, hardwareThreads) : std::clamp(hardwareThreads / 2, 1u, MAX_SHADER_THREADS);
-        if (!shaderCompiler->initialize(shaderTarget, this->config.shaderDir, this->config.cacheDir, shaderThreads, this->config.shaderPack))
+        if (!shaderCompiler->initialize(shaderTarget, this->config.shaderDir, this->config.cacheDir, shaderThreads, this->config.shaderPack, this->config.shaderPackOnly,
+                                        this->config.shaderRecord))
         {
             spdlog::error("Failed to initialize shader compiler.");
             return;
@@ -609,7 +612,7 @@ namespace rasm
             spdlog::error("Pipeline '{}' needs a valid render target.", name);
             return {};
         }
-        const std::string source = getShaderVariant(defines, readFile(pathFromUtf8(config.shaderDir) / shaderFile));
+        const std::string source = getShaderVariant(defines, readShaderFile(config, shaderFile));
         return createGraphicsPipeline(name, source, rt.colorFormats, rt.depthFormat, vertexEntryPoint, fragmentEntryPoint, blendMode, depthWrite, rt.samples, alphaToCoverage, depthTest, pending);
     }
 
@@ -660,7 +663,7 @@ namespace rasm
             spdlog::error("Pipeline '{}' needs a valid render target.", name);
             return {};
         }
-        const std::string source = getShaderVariant(defines, readFile(pathFromUtf8(config.shaderDir) / shaderFile));
+        const std::string source = getShaderVariant(defines, readShaderFile(config, shaderFile));
         auto taskShader = shaderCompiler->compileFromString(source, name + ".task.slang", "taskMain", pending == nullptr);
         auto meshShader = shaderCompiler->compileFromString(source, name + ".mesh.slang", meshEntryPoint, pending == nullptr);
         auto fragShader = shaderCompiler->compileFromString(source, name + ".frag.slang", fragmentEntryPoint, pending == nullptr);

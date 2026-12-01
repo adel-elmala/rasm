@@ -1,11 +1,10 @@
 #include "renderer/animation.h"
 #include "rasm/renderer.h"
 #include "assets/meshData.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/animationTime.h"
 #include "renderer/geometryPool.h"
 #include "renderer/gpuScene.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -972,9 +971,9 @@ namespace rasm
         if (animation.entityRows == 0)
             return;
         if (!animation.pipeline.isValid())
-            animation.pipeline = createComputePipeline("animate", readFile(pathFromUtf8(config.shaderDir) / "passes/animate.slang"), "animateMain");
+            animation.pipeline = createComputePipeline("animate", readShaderFile(config, "passes/animate.slang"), "animateMain");
         if (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid())
-            animation.skinPipeline = createComputePipeline("skin", readFile(pathFromUtf8(config.shaderDir) / "passes/skin.slang"), "skinMain");
+            animation.skinPipeline = createComputePipeline("skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
         if (!animation.pipeline.isValid() || (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid()))
         {
             spdlog::error("Failed to create the animation pipelines; animated meshes are not posed until they compile.");

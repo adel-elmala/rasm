@@ -12,6 +12,7 @@ namespace rasm
         std::string                 shaderDir;                              // the shaders the game ships (RendererConfig::shaderDir)
         std::string                 out;                                    // the pack, like <package>/shaders.rpak
         std::string                 list;                                   // empty: none. The application's own shaders, one per line
+        std::string                 record;                                 // empty: none. The application's shaders made in code (RendererConfig::shaderRecord)
         std::string                 depfile;                                // empty: none. Make syntax: the pack, then every file read
         uint32_t                    threads         = 0;                    // 0: the hardware's
     };

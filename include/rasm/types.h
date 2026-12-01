@@ -243,6 +243,8 @@ namespace rasm
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
         std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
+        bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
+        std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
@@ -295,6 +297,8 @@ namespace rasm
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
         std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
+        bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
+        std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
         uint32_t     geometryPoolVertices    = 1u << 21; // 64 B each: 128 MiB
         uint32_t     geometryPoolColors      = 1u << 20; // 4 B each: 4 MiB
@@ -350,6 +354,8 @@ namespace rasm
             .shaderDir               = config.shaderDir,
             .cacheDir                = config.cacheDir,
             .shaderPack              = config.shaderPack,
+            .shaderPackOnly          = config.shaderPackOnly,
+            .shaderRecord            = config.shaderRecord,
             .shaderThreads           = config.shaderThreads,
             .geometryPoolVertices    = config.geometryPoolVertices,
             .geometryPoolColors      = config.geometryPoolColors,
@@ -403,6 +409,8 @@ namespace rasm
             .shaderDir               = config.shaderDir,
             .cacheDir                = config.cacheDir,
             .shaderPack              = config.shaderPack,
+            .shaderPackOnly          = config.shaderPackOnly,
+            .shaderRecord            = config.shaderRecord,
             .shaderThreads           = config.shaderThreads,
             .geometryPoolVertices    = config.geometryPoolVertices,
             .geometryPoolColors      = config.geometryPoolColors,

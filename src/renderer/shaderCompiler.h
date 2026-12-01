@@ -104,7 +104,8 @@ namespace rasm
                             ShaderCompiler();
                             ~ShaderCompiler();
 
-        bool                initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0, const std::string& packFile = {});
+        bool                initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0, const std::string& packFile = {},
+                                       bool onlyPack = false, const std::string& recordPath = {});
         void                shutdown();
 
         CompiledShader      compile(const std::string& sourcePath, const std::string& outputPath, const std::string& entryPointName);
@@ -113,6 +114,8 @@ namespace rasm
         void                waitForPrefetches();
         bool                compileShaders(const Request* requests, uint32_t count, CachedShader* shaders, bool* packable);
         CacheKey            getKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
+        CacheKey            getVariantKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
+        static std::string  getEngineVersion();
         static bool         hasSlang();
         static std::string  getCompilerVersion();
         // The layout of a struct some compiled program reached, or nullptr.
@@ -138,14 +141,19 @@ namespace rasm
             bool                cacheable       = true;
         };
 
+        bool            initializePackOnly(Target shaderTarget, uint32_t workerThreads, const std::string& packFile);
+        CacheKey        getRequestKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
         CacheKey        getCacheKey(const CacheKey& key) const;
         bool            readStoredEntry(const CacheKey& key, CachedShader& shader);
         bool            compileEntry(SlangContext& context, const CacheKey& key, const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName,
                                      CachedShader& shader, bool onWorker, bool* cacheable = nullptr);
+        void            reportMissing(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
         CompiledShader  useShader(const CachedShader& shader, const std::string& outputPath);
         void            runPrefetch();
         void            endPrefetch(std::unique_lock<std::mutex>& lock, Prefetch& entry, bool compiled, bool onWorker);
         void            releaseIdleContexts();
+        void            record(const CacheKey& key, const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName);
+        void            writeRecord();
 
     private:
         Target                                      target          = Target::SPIRV;
@@ -156,6 +164,9 @@ namespace rasm
         std::unique_ptr<ShaderPack>                 pack;
         CacheKey                                    baseKey;
         CacheKey                                    compilerKey;
+        bool                                        packOnly        = false;
+        std::filesystem::path                       recordFile;
+        std::unordered_map<std::string, Request>    recorded;       // by key: the shaders asked for that the pack lacks
         StructLayouts                               structLayouts;
         mutable std::mutex                          mutex;
         std::condition_variable                     prefetchDone;

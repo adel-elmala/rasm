@@ -26,15 +26,18 @@ namespace
         "Models are .gltf, .glb and .obj files; a folder adds every model under it. A model or texture whose files and\n"
         "options are unchanged since the last cook is skipped.\n"
         "\n"
-        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--depfile <file>] [--threads <n>]\n"
+        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--record <file>] [--depfile <file>] [--threads <n>]\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
         "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
         "                           ask for, so a game starts without compiling and can ship a RASM built without Slang\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
         "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
+        "  --record <file>          the application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them\n"
         "\n"
-        "A shader the pack already holds, from the same Slang and options, is kept; an unchanged pack is not written again.\n";
+        "A shader the pack already holds, from the same Slang and options, is kept; an unchanged pack is not written again.\n"
+        "A renderer with RendererConfig::shaderPackOnly finds each shader by its name, entry point and defines, so the game\n"
+        "ships the pack and no .slang file.\n";
 
     bool parseTextures(const char *text, rasm::CookTextures &textures)
     {
@@ -75,6 +78,8 @@ namespace
                 options.out = argv[++i];
             else if (std::strcmp(arg, "--list") == 0 && hasValue)
                 options.list = argv[++i];
+            else if (std::strcmp(arg, "--record") == 0 && hasValue)
+                options.record = argv[++i];
             else if (std::strcmp(arg, "--depfile") == 0 && hasValue)
                 options.depfile = argv[++i];
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)

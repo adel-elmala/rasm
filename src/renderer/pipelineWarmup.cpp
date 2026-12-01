@@ -54,6 +54,13 @@ namespace rasm
         }
     }
 
+    // A file of the shader folder; with shaderPackOnly none is read, as a game that ships only the pack has none (a
+    // shader is then found by its name, entry point and the defines before the file).
+    std::string readShaderFile(const RendererConfig &config, const std::string &file)
+    {
+        return config.shaderPackOnly ? std::string() : readFile(pathFromUtf8(config.shaderDir) / file);
+    }
+
     // A variant's defines go before the file, and #line keeps the diagnostics' line numbers those of the file.
     std::string getShaderVariant(const std::string &defines, const std::string &file)
     {
@@ -76,28 +83,27 @@ namespace rasm
     {
         ZoneScoped;
 
-        const std::filesystem::path folder = pathFromUtf8(config.shaderDir);
         // What the first frame makes: the BRDF LUT, the tone map and the culling.
-        const std::string environment = readFile(folder / "passes/environment.slang");
+        const std::string environment = readShaderFile(config, "passes/environment.slang");
         addCompute(requests, "brdfLut", environment, "brdfMain");
-        const std::string toneMap = readFile(folder / "passes/toneMap.slang");
+        const std::string toneMap = readShaderFile(config, "passes/toneMap.slang");
         addGraphics(requests, "toneMap", toneMap, "vertMain", "fragMain");
-        const std::string cull = readFile(folder / "passes/cull.slang");
+        const std::string cull = readShaderFile(config, "passes/cull.slang");
         addCompute(requests, "cullCount", cull, "countMain");
         addCompute(requests, "cullWrite", cull, "writeMain");
         if (config.occlusionCulling)
-            addCompute(requests, "hiz", readFile(folder / "passes/hiz.slang"), "hizMain");
-        const std::string lights = readFile(folder / "passes/lightClusters.slang");
+            addCompute(requests, "hiz", readShaderFile(config, "passes/hiz.slang"), "hizMain");
+        const std::string lights = readShaderFile(config, "passes/lightClusters.slang");
         addCompute(requests, "lightCull", lights, "lightsMain");
         addCompute(requests, "lightTiles", lights, "tilesMain");
         addCompute(requests, "lightClusters", lights, "clustersMain");
 
         const AntiAliasing antiAliasing = config.antiAliasing;
-        listSceneShaders(config.shaderDir, antiAliasing == AntiAliasing::TAA, antiAliasing == AntiAliasing::MSAA_2X || antiAliasing == AntiAliasing::MSAA_4X || antiAliasing == AntiAliasing::MSAA_8X,
+        listSceneShaders(config, antiAliasing == AntiAliasing::TAA, antiAliasing == AntiAliasing::MSAA_2X || antiAliasing == AntiAliasing::MSAA_4X || antiAliasing == AntiAliasing::MSAA_8X,
                          false, caps, requests);
 
         // What a scene asks for once it has shadows, an environment, see-through or animated meshes, labels or points.
-        const std::string shadow = readFile(folder / "passes/shadow.slang");
+        const std::string shadow = readShaderFile(config, "passes/shadow.slang");
         addGraphics(requests, "shadow", shadow, "vertMain", "fragMain");
         addGraphics(requests, "shadowMask", shadow, "vertMask", "fragMask");
         // Whatever the configured meshlet path: setMeshletPath can choose another one at any frame.
@@ -112,45 +118,45 @@ namespace rasm
         addCompute(requests, "environmentDownsample", environment, "downsampleMain");
         addCompute(requests, "environmentSpecular", environment, "specularMain");
         addCompute(requests, "environmentIrradiance", environment, "irradianceMain");
-        const std::string sort = readFile(folder / "passes/sort.slang");
+        const std::string sort = readShaderFile(config, "passes/sort.slang");
         for (const char *entryPoint : {"sortKeysMain", "sortMergeMain", "sortLocalMergeMain", "sortWriteMain"})
             addCompute(requests, "blendSort", sort, entryPoint);
-        addCompute(requests, "animate", readFile(folder / "passes/animate.slang"), "animateMain");
-        addCompute(requests, "skin", readFile(folder / "passes/skin.slang"), "skinMain");
-        addCompute(requests, "labelDepth", readFile(folder / "passes/labelDepth.slang"), "labelDepthMain");
-        const std::string bloom = readFile(folder / "passes/bloom.slang");
+        addCompute(requests, "animate", readShaderFile(config, "passes/animate.slang"), "animateMain");
+        addCompute(requests, "skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
+        addCompute(requests, "labelDepth", readShaderFile(config, "passes/labelDepth.slang"), "labelDepthMain");
+        const std::string bloom = readShaderFile(config, "passes/bloom.slang");
         addCompute(requests, "bloomFirstDownsample", bloom, "firstDownsampleMain");
         addCompute(requests, "bloomDownsample", bloom, "downsampleMain");
         addCompute(requests, "bloomUpsample", bloom, "upsampleMain");
         if (caps.bufferInt64Atomics)
         {
-            const std::string pointRaster = readFile(folder / "passes/pointRaster.slang");
+            const std::string pointRaster = readShaderFile(config, "passes/pointRaster.slang");
             addCompute(requests, "pointReset", pointRaster, "resetMain");
             addCompute(requests, "pointClear", pointRaster, "clearMain");
             addCompute(requests, "pointRaster", pointRaster, "rasterMain");
         }
         // Last: what a debug view shows its pixels with, the Inspect pass of the RASM window, and the picks.
-        const std::string glyphCull = readFile(folder / "passes/glyphCull.slang");
+        const std::string glyphCull = readShaderFile(config, "passes/glyphCull.slang");
         addCompute(requests, "glyphReset", glyphCull, "resetMain");
         addCompute(requests, "glyphCount", glyphCull, "countMain");
         addCompute(requests, "glyphWrite", glyphCull, "writeMain");
         addGraphics(requests, "toneMapDebug", toneMap, "vertMain", "fragDebug");
         addGraphics(requests, "toneMapDebugHeat", toneMap, "vertMain", "fragDebugHeat");
         if (config.ui)
-            addCompute(requests, "inspect", readFile(folder / "passes/inspect.slang"), "inspectMain");
-        const std::string rasm = readFile(folder / "passes/rasm.slang");
+            addCompute(requests, "inspect", readShaderFile(config, "passes/inspect.slang"), "inspectMain");
+        const std::string rasm = readShaderFile(config, "passes/rasm.slang");
         addGraphics(requests, "rasmPick", getShaderVariant("#define RASM_PICK 1\n", rasm), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickMask", getShaderVariant(std::string("#define RASM_PICK 1\n") + MASK_DEFINE, rasm), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickBlend", getShaderVariant("#define RASM_PICK 1\n#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "pickMain");
-        addGraphics(requests, "pointsPick", getShaderVariant("#define RASM_PICK 1\n", readFile(folder / "passes/points.slang")), "vertMain", "pickMain");
+        addGraphics(requests, "pointsPick", getShaderVariant("#define RASM_PICK 1\n", readShaderFile(config, "passes/points.slang")), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickGlyphs", getShaderVariant("#define RASM_PICK 1\n#define RASM_GLYPHS 1\n", rasm), "vertMain", "pickMain");
-        addCompute(requests, "export", readFile(folder / "passes/export.slang"), "exportMain");
+        addCompute(requests, "export", readShaderFile(config, "passes/export.slang"), "exportMain");
         // The stats overlay and the UI, whose pipelines the renderer's constructor makes right after the warm-up, on the
         // main thread, which takes them off the queue: listed for the pack.
-        addGraphics(requests, "statsOverlay", readFile(folder / "passes/statsOverlay.slang"), "vertMain", "fragMain");
+        addGraphics(requests, "statsOverlay", readShaderFile(config, "passes/statsOverlay.slang"), "vertMain", "fragMain");
 #if defined(RASM_IMGUI)
         if (config.ui)
-            addGraphics(requests, "ui", std::string(caps.encodedSwapchain ? "#define RASM_UI_ENCODED 1\n" : "") + readFile(folder / "passes/ui.slang"), "vertMain", "fragMain");
+            addGraphics(requests, "ui", std::string(caps.encodedSwapchain ? "#define RASM_UI_ENCODED 1\n" : "") + readShaderFile(config, "passes/ui.slang"), "vertMain", "fragMain");
 #endif
     }
 
@@ -168,9 +174,9 @@ namespace rasm
             const ShaderCaps caps = {.meshShaders = true, .bufferInt64Atomics = true, .independentBlend = true, .sampleRateShading = (variant & 1u) != 0, .encodedSwapchain = (variant & 2u) != 0};
             listWarmupShaders(config, caps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
-                listSceneShaders(shaderDir, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
-            listDebugShaders(shaderDir, false, caps, requests);
-            listDebugShaders(shaderDir, true, caps, requests);
+                listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
+            listDebugShaders(config, false, caps, requests);
+            listDebugShaders(config, true, caps, requests);
         }
     }
 
@@ -191,24 +197,23 @@ namespace rasm
 
     // The shaded pipelines of one kind of scene target: with a motion target (TAA) or not, with several samples or one,
     // an export's view (RASM_EXPORT_VIEW) or not.
-    void listSceneShaders(const std::string &shaderDir, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    void listSceneShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
-        const std::filesystem::path folder = pathFromUtf8(shaderDir);
         const std::string motionDefine = exported ? EXPORT_VIEW_DEFINE : (motion ? MOTION_DEFINE : "");
         const std::string maskDefines = motionDefine + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
-        const std::string rasm = readFile(folder / "passes/rasm.slang");
+        const std::string rasm = readShaderFile(config, "passes/rasm.slang");
         const std::string shaded = getShaderVariant(motionDefine, rasm);
         addGraphics(requests, "rasm", shaded, "vertMain", "fragMain");
         if (caps.meshShaders)
             addMesh(requests, "rasmMesh", shaded, "meshMain", "fragMain");
-        addGraphics(requests, "sky", getShaderVariant(motionDefine, readFile(folder / "passes/sky.slang")), "vertMain", "fragMain");
+        addGraphics(requests, "sky", getShaderVariant(motionDefine, readShaderFile(config, "passes/sky.slang")), "vertMain", "fragMain");
         addGraphics(requests, "rasmMask", getShaderVariant(maskDefines, rasm), "vertMain", "fragMain");
         addGraphics(requests, "rasmBlend", getShaderVariant(motionDefine + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
-        addGraphics(requests, "grid", getShaderVariant(motionDefine, readFile(folder / "passes/grid.slang")), "vertMain", "fragMain");
-        const std::string points = readFile(folder / "passes/points.slang");
+        addGraphics(requests, "grid", getShaderVariant(motionDefine, readShaderFile(config, "passes/grid.slang")), "vertMain", "fragMain");
+        const std::string points = readShaderFile(config, "passes/points.slang");
         addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
         if (caps.bufferInt64Atomics)
-            addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readFile(folder / "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
+            addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
         addGraphics(requests, "glyphs", getShaderVariant(motionDefine + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
         // Weighted and additive see-through materials (weightedBlend.cpp), where the device can blend their targets apart;
         // the composite's variant follows the samples.
@@ -217,16 +222,16 @@ namespace rasm
             addGraphics(requests, "rasmWeighted", getShaderVariant(motionDefine + WEIGHTED_DEFINES, rasm), "vertMain", "fragMain");
             addGraphics(requests, "rasmWeightedGlyphs", getShaderVariant(motionDefine + WEIGHTED_DEFINES + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
             addGraphics(requests, "weightedComposite",
-                        getShaderVariant(motionDefine + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), readFile(folder / "passes/weightedComposite.slang")), "vertMain",
+                        getShaderVariant(motionDefine + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), readShaderFile(config, "passes/weightedComposite.slang")), "vertMain",
                         "fragMain");
             addGraphics(requests, "rasmAdditive", getShaderVariant(motionDefine + WEIGHTED_ADDITIVE_DEFINES, rasm), "vertMain", "fragMain");
         }
         if (caps.meshShaders)
             addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
         if (motion)
-            addCompute(requests, "taa", readFile(folder / "passes/taa.slang"), "taaMain");
+            addCompute(requests, "taa", readShaderFile(config, "passes/taa.slang"), "taaMain");
         if (multisampled)
-            addCompute(requests, "msaaResolve", readFile(folder / "passes/msaaResolve.slang"), "resolveMain");
+            addCompute(requests, "msaaResolve", readShaderFile(config, "passes/msaaResolve.slang"), "resolveMain");
     }
 
     // Queued once per kind of scene target, at startup for the configured anti-aliasing and when a view of another kind is
@@ -241,23 +246,22 @@ namespace rasm
         warmedSceneVariants |= variant;
 
         std::vector<ShaderCompiler::Request> requests;
-        listSceneShaders(config.shaderDir, motion, multisampled, exported, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        listSceneShaders(config, motion, multisampled, exported, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), first);
         if (debugView != DebugView::NONE)
             warmDebugPipelines(motion);
     }
 
     // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view).
-    void listDebugShaders(const std::string &shaderDir, bool motion, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    void listDebugShaders(const RendererConfig &config, bool motion, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
-        const std::filesystem::path folder = pathFromUtf8(shaderDir);
         const std::string motionDefine = motion ? MOTION_DEFINE : "";
         const std::string defines = motionDefine + "#define RASM_DEBUG_VIEW 1\n";
-        const std::string rasm = readFile(folder / "passes/rasm.slang");
+        const std::string rasm = readShaderFile(config, "passes/rasm.slang");
         addGraphics(requests, "rasmDebug", getShaderVariant(defines, rasm), "vertMain", "fragMain");
         addGraphics(requests, "rasmDebugMask", getShaderVariant(defines + MASK_DEFINE, rasm), "vertMain", "fragMain");
         addGraphics(requests, "rasmDebugBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
-        addGraphics(requests, "debugGhosts", getShaderVariant(motionDefine, readFile(folder / "passes/debugGhosts.slang")), "vertMain", "fragMain");
+        addGraphics(requests, "debugGhosts", getShaderVariant(motionDefine, readShaderFile(config, "passes/debugGhosts.slang")), "vertMain", "fragMain");
         if (caps.meshShaders)
         {
             addMesh(requests, "rasmDebugMesh", getShaderVariant(defines, rasm), "meshMain", "fragMain");
@@ -278,7 +282,7 @@ namespace rasm
         warmedDebugVariants |= variant;
 
         std::vector<ShaderCompiler::Request> requests;
-        listDebugShaders(config.shaderDir, motion, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        listDebugShaders(config, motion, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 }

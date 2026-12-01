@@ -22,10 +22,11 @@ namespace rasm
     };
 
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);
+    std::string                 readShaderFile(const RendererConfig& config, const std::string& file);
     void                        listWarmupShaders(const RendererConfig& config, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
-    void                        listSceneShaders(const std::string& shaderDir, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
+    void                        listSceneShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
                                                  std::vector<ShaderCompiler::Request>& requests);
-    void                        listDebugShaders(const std::string& shaderDir, bool motion, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
+    void                        listDebugShaders(const RendererConfig& config, bool motion, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listPackShaders(const std::string& shaderDir, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on

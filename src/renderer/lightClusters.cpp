@@ -1,7 +1,6 @@
 #include "renderer/lightClusters.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -255,7 +254,7 @@ namespace rasm
         // A shader error retries every frame; meanwhile the pixels shade every light.
         if (clusters.buffers[frame].isValid() && (!gpuLights->lightsPipeline.isValid() || !gpuLights->tilesPipeline.isValid() || !gpuLights->clustersPipeline.isValid()))
         {
-            const std::string source = readFile(pathFromUtf8(config.shaderDir) / "passes/lightClusters.slang");
+            const std::string source = readShaderFile(config, "passes/lightClusters.slang");
             gpuLights->lightsPipeline = createComputePipeline("lightCull", source, "lightsMain");
             gpuLights->tilesPipeline = createComputePipeline("lightTiles", source, "tilesMain");
             gpuLights->clustersPipeline = createComputePipeline("lightClusters", source, "clustersMain");

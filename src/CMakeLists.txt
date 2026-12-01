@@ -198,7 +198,7 @@ target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
 # Library configuration macros live here, never in a .cpp (B2). PUBLIC so every consumer that
 # includes glm sees the same definitions (ODR) and gets a Vulkan [0, 1] clip-space depth range.
 target_compile_definitions(rasm_renderer PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
-target_compile_definitions(rasm_renderer PRIVATE RASM_SHADER_DIR="${RASM_SHADER_DIR}")
+target_compile_definitions(rasm_renderer PRIVATE RASM_SHADER_DIR="${RASM_SHADER_DIR}" RASM_VERSION="${PROJECT_VERSION}")
 # Every Vulkan function comes from volk (D24): no prototypes from vulkan.h, no global device functions (each VulkanDevice
 # calls through its own table), and VMA takes its pointers from vmaImportVulkanFunctionsFromVolk.
 # volk::volk is built without VK_USE_PLATFORM_* defines, and the VolkDeviceTable it fills must have RASM's layout, so

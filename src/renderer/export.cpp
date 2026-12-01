@@ -1,9 +1,8 @@
 #include "renderer/export.h"
 #include "rasm/renderer.h"
-#include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/gpuScene.h"
 #include "renderer/imageWriter.h"
+#include "renderer/pipelineWarmup.h"
 #include "renderer/taa.h"
 #include "renderer/uberMaterialTypes.h"
 #include "renderer/viewGraph.h"
@@ -620,7 +619,7 @@ namespace rasm
         }
         if (!exports->pipeline.isValid())
         {
-            exports->pipeline = createComputePipeline("export", readFile(pathFromUtf8(config.shaderDir) / "passes/export.slang"), "exportMain");
+            exports->pipeline = createComputePipeline("export", readShaderFile(config, "passes/export.slang"), "exportMain");
             if (!exports->pipeline.isValid())
             {
                 spdlog::error("Failed to create the Export pipeline; the export waits for it.");

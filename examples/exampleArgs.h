@@ -23,6 +23,10 @@
 //                      made in <dir> (for instance build/<preset>/examples/cooked, which 34_cooked_assets' build makes)
 //   --shader-pack <file>  EngineConfig::shaderPack: shaders come from the pack rasm-cook shaders made (for instance
 //                      build/<preset>/examples/cooked/shaders.rpak), not from the compiler
+//   --shader-pack-only EngineConfig::shaderPackOnly: with --shader-pack, every shader comes from the pack, found by its
+//                      name, entry point and defines; the shader folder is not read
+//   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
+//                      code) are added to <file>, for rasm-cook shaders --record
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
 {
@@ -33,6 +37,8 @@ struct ExampleArgs
     int                     transferQueue   = -1;       // 1 on, 0 off, -1 the example's own setting
     const char*             cooked          = nullptr;
     const char*             shaderPack      = nullptr;
+    bool                    shaderPackOnly  = false;
+    const char*             shaderRecord    = nullptr;
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -49,6 +55,7 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
         args.waitForLoads   = args.waitForLoads || std::strcmp(argv[i], "--wait-for-loads") == 0;
         args.headless       = args.headless     || std::strcmp(argv[i], "--headless") == 0;
         args.noCache        = args.noCache      || std::strcmp(argv[i], "--no-cache") == 0;
+        args.shaderPackOnly = args.shaderPackOnly || std::strcmp(argv[i], "--shader-pack-only") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--frames") == 0)
             args.frames     = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
         else if (i + 1 < argc && std::strcmp(argv[i], "--out") == 0)
@@ -59,6 +66,8 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
             args.cooked     = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--shader-pack") == 0)
             args.shaderPack = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--record-shaders") == 0)
+            args.shaderRecord = argv[++i];
     }
     return args;
 }
@@ -78,6 +87,10 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.cookedRoot       = args.cooked;
     if (args.shaderPack != nullptr)
         config.shaderPack       = args.shaderPack;
+    if (args.shaderPackOnly)
+        config.shaderPackOnly   = true;
+    if (args.shaderRecord != nullptr)
+        config.shaderRecord     = args.shaderRecord;
 }
 
 inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& config)
@@ -90,6 +103,10 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.transferQueue    = args.transferQueue == 1;
     if (args.shaderPack != nullptr)
         config.shaderPack       = args.shaderPack;
+    if (args.shaderPackOnly)
+        config.shaderPackOnly   = true;
+    if (args.shaderRecord != nullptr)
+        config.shaderRecord     = args.shaderRecord;
 }
 
 // The frame loop's condition, in place of Renderer::running, for an Engine or a Renderer. Headless, it asks for a copy

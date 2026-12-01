@@ -17,6 +17,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -703,6 +704,18 @@ namespace rasm
             return valid;
         }
 
+        // A source's variant: its first lines when they are #define lines, which getShaderVariant puts before a file.
+        std::string getVariantDefines(const std::string &source)
+        {
+            size_t end = 0;
+            while (source.compare(end, 8, "#define ") == 0)
+            {
+                const size_t line = source.find('\n', end);
+                end = line == std::string::npos ? source.size() : line + 1;
+            }
+            return source.substr(0, end);
+        }
+
         void removeFromQueue(std::deque<std::string> &queue, const std::string &name)
         {
             const auto it = std::find(queue.begin(), queue.end(), name);
@@ -717,9 +730,14 @@ namespace rasm
 
     // workerThreads compile the prefetched shaders; 0 leaves every compile to compileFromString's thread. A shader is read
     // from packFile (rasm-cook's shader pack), else from the disk cache, else compiled; no Slang session is made until a
-    // shader has to be compiled.
-    bool ShaderCompiler::initialize(Target shaderTarget, const std::string &shaderDir, const std::string &cacheDir, uint32_t workerThreads, const std::string &packFile)
+    // shader has to be compiled. With onlyPack every shader comes from the pack, found by its variant key, and shaderDir
+    // is not read; recordPath (RendererConfig::shaderRecord) gets the shaders asked for that the pack lacks.
+    bool ShaderCompiler::initialize(Target shaderTarget, const std::string &shaderDir, const std::string &cacheDir, uint32_t workerThreads, const std::string &packFile,
+                                    bool onlyPack, const std::string &recordPath)
     {
+        if (onlyPack)
+            return initializePackOnly(shaderTarget, workerThreads, packFile);
+        recordFile = pathFromUtf8(recordPath);
         const std::filesystem::path libFolder = pathFromUtf8(shaderDir) / "lib";
         const std::filesystem::path uberShader = pathFromUtf8(shaderDir) / "passes/rasm.slang";
         std::error_code errorCode;
@@ -782,6 +800,39 @@ namespace rasm
         return true;
     }
 
+    // The pack is trusted to hold this RASM's shaders: it must say this RASM cooked it, and its struct layouts must be this
+    // RASM's, checked here once so a mismatch fails at startup and not at the first draw.
+    bool ShaderCompiler::initializePackOnly(Target shaderTarget, uint32_t workerThreads, const std::string &packFile)
+    {
+        target = shaderTarget;
+        packOnly = true;
+        if (packFile.empty())
+        {
+            spdlog::error("RendererConfig::shaderPackOnly needs RendererConfig::shaderPack, the shader pack rasm-cook shaders made.");
+            return false;
+        }
+        pack = std::make_unique<ShaderPack>();
+        std::string error;
+        if (!pack->open(pathFromUtf8(packFile), error))
+        {
+            spdlog::error("Cannot use the shader pack {}: {}.", packFile, error);
+            return false;
+        }
+        bool layoutsMatch = true;
+        for (const CachedShader &layout : pack->getLayouts())
+            layoutsMatch = validateRasmStructs(layout.pushConstants, layout.layouts) && layoutsMatch;
+        if (pack->getEngine() != getEngineVersion() || !layoutsMatch)
+        {
+            spdlog::error("The shader pack {} was cooked by {}{}, and this is {}: cook it again with this RASM's rasm-cook shaders.", packFile, pack->getEngine(),
+                          layoutsMatch ? "" : " with other GPU struct layouts", getEngineVersion());
+            return false;
+        }
+        if (workerThreads > 0)
+            workers = std::make_unique<WorkerPool>(workerThreads, UINT64_MAX, "RASM shaders");
+        spdlog::info("Shader pack {}: {} shaders, the only source of shaders (shaderPackOnly).", packFile, pack->getCount());
+        return true;
+    }
+
     // The queued prefetches are dropped and the running ones finish, so nothing compiles once the renderer goes.
     void ShaderCompiler::shutdown()
     {
@@ -792,6 +843,7 @@ namespace rasm
             stopped = true;
         }
         prefetchDone.notify_all();
+        writeRecord();
         const Stats done = getStats();
         if (done.packHits + done.cacheHits + done.compiles > 0)
             spdlog::info("Shaders: {} from the pack, {} from the cache, {} compiled in {:.0f} ms ({} on the main thread).", done.packHits, done.cacheHits, done.compiles,
@@ -821,6 +873,24 @@ namespace rasm
         return key;
     }
 
+    // What a pack-only renderer finds a shader by: its name, entry point and variant (the #define lines before the
+    // file), not its source, which a game that ships only the pack does not have.
+    CacheKey ShaderCompiler::getVariantKey(const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName) const
+    {
+        CacheKey key;
+        hashNumber(key, SHADER_CACHE_KEY_VERSION);
+        hashNumber(key, static_cast<uint64_t>(target));
+        hashString(key, outputPath);
+        hashString(key, entryPointName);
+        hashText(key, getVariantDefines(sourceCode));
+        return key;
+    }
+
+    CacheKey ShaderCompiler::getRequestKey(const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName) const
+    {
+        return packOnly ? getVariantKey(sourceCode, outputPath, entryPointName) : getKey(sourceCode, outputPath, entryPointName);
+    }
+
     CacheKey ShaderCompiler::getCacheKey(const CacheKey &key) const
     {
         CacheKey cacheKey = compilerKey;
@@ -832,7 +902,7 @@ namespace rasm
     // The pack first, then the disk cache.
     bool ShaderCompiler::readStoredEntry(const CacheKey &key, CachedShader &shader)
     {
-        if (pack && pack->find(key, shader))
+        if (pack && (packOnly ? pack->findVariant(key, shader) : pack->find(key, shader)))
         {
             std::lock_guard lock(mutex);
             ++stats.packHits;
@@ -852,6 +922,12 @@ namespace rasm
     bool ShaderCompiler::compileEntry(SlangContext &context, const CacheKey &key, const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName,
                                       CachedShader &shader, bool onWorker, bool *cacheable)
     {
+        if (packOnly)
+        {
+            shader = {};
+            reportMissing(sourceCode, outputPath, entryPointName);
+            return false;
+        }
 #if RASM_SLANG
         const auto start = std::chrono::steady_clock::now();
         // A context whose new session could not be made after a failure tries again.
@@ -887,15 +963,26 @@ namespace rasm
 #else
         (void)context;
         (void)key;
-        (void)sourceCode;
         (void)onWorker;
         (void)cacheable;
         shader = {};
-        spdlog::error("Shader '{}' (entry point {}) is not in the shader pack{}, and this RASM was built without Slang (RASM_SLANG off), so it cannot be "
-                      "compiled. Add it to the pack with rasm-cook shaders (an application's own shader through --list).",
-                      outputPath, entryPointName, pack ? "" : " (RendererConfig::shaderPack names none, or it could not be read)");
+        reportMissing(sourceCode, outputPath, entryPointName);
         return false;
 #endif
+    }
+
+    void ShaderCompiler::reportMissing(const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName) const
+    {
+        std::string defines = getVariantDefines(sourceCode);
+        std::replace(defines.begin(), defines.end(), '\n', ' ');
+        if (packOnly)
+            spdlog::error("Shader '{}' (entry point {}{}{}) is not in the shader pack, the only source of shaders (shaderPackOnly). Cook the pack again with "
+                          "rasm-cook shaders (an application's own shader through --list or --record).",
+                          outputPath, entryPointName, defines.empty() ? "" : ", ", defines);
+        else
+            spdlog::error("Shader '{}' (entry point {}) is not in the shader pack{}, and this RASM was built without Slang (RASM_SLANG off), so it cannot be "
+                          "compiled. Add it to the pack with rasm-cook shaders (an application's own shader through --list or --record).",
+                          outputPath, entryPointName, pack ? "" : " (RendererConfig::shaderPack names none, or it could not be read)");
     }
 
     // Every build checks, since a Release build with a mismatch would read shifted data on the GPU (B23). The layouts
@@ -919,7 +1006,9 @@ namespace rasm
     {
         ZoneScoped;
 
-        const CacheKey key = getKey(sourceCode, outputPath, entryPointName);
+        const CacheKey key = getRequestKey(sourceCode, outputPath, entryPointName);
+        if (!recordFile.empty() && !(pack && pack->contains(key)))
+            record(key, sourceCode, outputPath, entryPointName);
         std::unique_lock lock(mutex);
         const auto found = prefetches.find(toHex(key));
         if (found == prefetches.end())
@@ -942,7 +1031,7 @@ namespace rasm
         // An entry is never erased, so the reference outlives the unlocks. A failed one is queued again, first, so a
         // shader fixed on disk is picked up while the application runs; with wait, this thread then compiles it.
         Prefetch &entry = found->second;
-        if (entry.state == PrefetchState::FAILED && hasSlang())
+        if (entry.state == PrefetchState::FAILED && hasSlang() && !packOnly)
         {
             entry.state = PrefetchState::QUEUED;
             ++openPrefetches;
@@ -999,7 +1088,7 @@ namespace rasm
             std::lock_guard lock(mutex);
             for (uint32_t i = 0; i < count; ++i)
             {
-                const CacheKey key = getKey(requests[i].source, requests[i].outputPath, requests[i].entryPoint);
+                const CacheKey key = getRequestKey(requests[i].source, requests[i].outputPath, requests[i].entryPoint);
                 const auto [found, inserted] = prefetches.try_emplace(toHex(key));
                 if (inserted)
                 {
@@ -1033,7 +1122,7 @@ namespace rasm
         for (uint32_t i = 0; i < count; ++i)
         {
             const Request &request = requests[i];
-            const CacheKey key = getKey(request.source, request.outputPath, request.entryPoint);
+            const CacheKey key = getRequestKey(request.source, request.outputPath, request.entryPoint);
             std::unique_lock lock(mutex);
             const auto found = prefetches.find(toHex(key));
             if (found != prefetches.end() && found->second.state == PrefetchState::DONE)
@@ -1053,6 +1142,11 @@ namespace rasm
                 compiled = false;
         }
         return compiled;
+    }
+
+    std::string ShaderCompiler::getEngineVersion()
+    {
+        return std::string("RASM ") + RASM_VERSION + " (shader key version " + std::to_string(SHADER_CACHE_KEY_VERSION) + ")";
     }
 
     bool ShaderCompiler::hasSlang()
@@ -1122,7 +1216,7 @@ namespace rasm
             Prefetch &entry = *group[i];
             CachedShader shader;
             bool compiled = readStoredEntry(entry.key, shader);
-            if (!compiled && !context && hasSlang())
+            if (!compiled && !context && hasSlang() && !packOnly)
             {
                 lock.lock();
                 if (!idleContexts.empty())
@@ -1145,11 +1239,9 @@ namespace rasm
             }
             if (!compiled && context)
                 compiled = compileEntry(*context, entry.key, entry.request.source, entry.request.outputPath, entry.request.entryPoint, shader, true, &entry.cacheable);
-#if !RASM_SLANG
-            // No compiler: compileEntry only says which shader the pack lacks, and touches no context.
-            if (!compiled)
-                compileEntry(*mainContext, entry.key, entry.request.source, entry.request.outputPath, entry.request.entryPoint, shader, true);
-#endif
+            // No compiler: only say which shader the pack lacks.
+            if (!compiled && (!hasSlang() || packOnly))
+                reportMissing(entry.request.source, entry.request.outputPath, entry.request.entryPoint);
             lock.lock();
             // Back before the last entry ends, so the end of the last open prefetch frees it with the others.
             if (i + 1 == group.size() && context)
@@ -1196,6 +1288,43 @@ namespace rasm
             freed.swap(idleContexts);
             stats.workerSessions -= static_cast<uint32_t>(freed.size());
         }
+    }
+
+    void ShaderCompiler::record(const CacheKey &key, const std::string &sourceCode, const std::string &outputPath, const std::string &entryPointName)
+    {
+        std::lock_guard lock(mutex);
+        recorded.try_emplace(toHex(key), Request{.source = sourceCode, .outputPath = outputPath, .entryPoint = entryPointName});
+    }
+
+    // Added to what the file holds: a shader of the same name, entry point and defines takes the old one's place (an
+    // application's shader that changed), and they are written in variant key order, so the same shaders give the same
+    // bytes.
+    void ShaderCompiler::writeRecord()
+    {
+        std::vector<Request> requests;
+        {
+            std::lock_guard lock(mutex);
+            if (recordFile.empty() || recorded.empty())
+                return;
+            requests.reserve(recorded.size());
+            for (const auto &[key, request] : recorded)
+                requests.push_back(request);
+            recorded.clear();
+        }
+        std::map<std::string, Request> merged;
+        std::vector<Request> previous;
+        std::string error;
+        std::error_code fileError;
+        if (std::filesystem::exists(recordFile, fileError) && !readShaderRecord(recordFile, previous, error))
+            spdlog::warn("The shader record {} is written again: {}.", pathToUtf8(recordFile), error);
+        for (const std::vector<Request> *list : {&previous, &requests})
+            for (const Request &request : *list)
+                merged[toHex(getVariantKey(request.source, request.outputPath, request.entryPoint))] = request;
+        requests.clear();
+        for (auto &[key, request] : merged)
+            requests.push_back(std::move(request));
+        if (writeShaderRecord(recordFile, requests.data(), static_cast<uint32_t>(requests.size())))
+            spdlog::info("Shader record {}: {} shaders.", pathToUtf8(recordFile), requests.size());
     }
 
     ShaderCompiler::Stats ShaderCompiler::getStats() const

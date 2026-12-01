@@ -5,7 +5,6 @@
 #include "rasm/camera.h"
 #include "rasm/renderer.h"
 #include "core/utils.h"
-#include "platform/paths.h"
 #include "renderer/blendSort.h"
 #include "renderer/environmentBake.h"
 #include "renderer/export.h"
@@ -1904,7 +1903,7 @@ namespace rasm
         // Without the culling pipelines the scene is still drawn, only unculled, so a culling shader error does not blank it.
         if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid())
         {
-            const std::string cullSource = readFile(pathFromUtf8(config.shaderDir) / "passes/cull.slang");
+            const std::string cullSource = readShaderFile(config, "passes/cull.slang");
             gpuScene->cullCountPipeline = createComputePipeline("cullCount", cullSource, "countMain");
             gpuScene->cullWritePipeline = createComputePipeline("cullWrite", cullSource, "writeMain");
             if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid())
@@ -1933,7 +1932,7 @@ namespace rasm
         meshletDraws = meshletDraws && (view.meshShaders || config.meshletPath != MeshletPath::AUTO);
         if (meshletDraws && !view.meshShaders && (!gpuScene->meshletCountPipeline.isValid() || !gpuScene->meshletWritePipeline.isValid()))
         {
-            const std::string cullSource = readFile(pathFromUtf8(config.shaderDir) / "passes/cull.slang");
+            const std::string cullSource = readShaderFile(config, "passes/cull.slang");
             if (!gpuScene->meshletCountPipeline.isValid())
                 gpuScene->meshletCountPipeline = createComputePipeline("meshletCount", cullSource, "meshletCountMain");
             if (!gpuScene->meshletWritePipeline.isValid())
@@ -1965,7 +1964,7 @@ namespace rasm
             sortPipelines = sortPipelines && pipeline.isValid();
         if (view.drawBlend && culled && !sortPipelines)
         {
-            const std::string sortSource = readFile(pathFromUtf8(config.shaderDir) / "passes/sort.slang");
+            const std::string sortSource = readShaderFile(config, "passes/sort.slang");
             const char *entryPoints[BLEND_SORT_STEPS] = {"sortKeysMain", "sortMergeMain", "sortLocalMergeMain", "sortWriteMain"};
             sortPipelines = true;
             for (uint32_t i = 0; i < BLEND_SORT_STEPS; ++i)
@@ -1994,7 +1993,7 @@ namespace rasm
         // Without the Hi-Z pipeline it is still frustum culled.
         if (culled && config.occlusionCulling && !gpuScene->hizPipeline.isValid())
         {
-            gpuScene->hizPipeline = createComputePipeline("hiz", readFile(pathFromUtf8(config.shaderDir) / "passes/hiz.slang"), "hizMain");
+            gpuScene->hizPipeline = createComputePipeline("hiz", readShaderFile(config, "passes/hiz.slang"), "hizMain");
             if (!gpuScene->hizPipeline.isValid())
                 spdlog::error("Failed to create the Hi-Z pipeline; the scene is drawn without occlusion culling.");
         }
@@ -2296,7 +2295,7 @@ namespace rasm
         view.labelDepthSlots = 0;
         if (!view.depthOnly && !drawList.labelEntities.empty() && !gpuScene->labelDepthPipeline.isValid())
         {
-            gpuScene->labelDepthPipeline = createComputePipeline("labelDepth", readFile(pathFromUtf8(config.shaderDir) / "passes/labelDepth.slang"), "labelDepthMain");
+            gpuScene->labelDepthPipeline = createComputePipeline("labelDepth", readShaderFile(config, "passes/labelDepth.slang"), "labelDepthMain");
             if (!gpuScene->labelDepthPipeline.isValid())
                 spdlog::error("Failed to create the Label Depth pipeline; labels are hidden glyph by glyph by the depth.");
         }
