@@ -5,7 +5,8 @@
 1. `cmake --install build/<preset>` into build/<preset>-install (emptied first).
 2. tests/consumer, configured once per component in a folder of its own:
    - renderer: C++, find_package(rasm COMPONENTS renderer), linked to rasm::renderer;
-   - rasm:     C++, find_package(rasm COMPONENTS rasm), linked to rasm::rasm;
+   - rasm:     C++, find_package(rasm COMPONENTS rasm), linked to rasm::rasm; its build cooks a model with the
+               installed rasm-cook (rasm_cook_assets), which must run with the libraries installed beside it;
    - c:        C, find_package(rasm COMPONENTS c) with only the install folder (no vcpkg), linked to rasm::c and to
                rasm::c_renderer, and both programs run.
    The C++ ones find their dependencies in the build's vcpkg_installed folder.
@@ -129,6 +130,8 @@ def main():
                    "-DCMAKE_C_COMPILER=clang" if component == "c" else "-DCMAKE_CXX_COMPILER=clang++"]
         run(command)
         run(["cmake", "--build", consumer])
+        if component == "rasm" and not os.path.isfile(os.path.join(consumer, "cooked", "models", "obj", "bunny", "bunny.rmesh")):
+            sys.exit("FAIL: the installed rasm-cook did not cook the consumer's package")
         if component == "c":
             env = dict(os.environ)
             if sys.platform == "win32":

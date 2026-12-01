@@ -71,6 +71,13 @@ namespace rasm
         EnvironmentHandle           loadEnvironment(const std::string& path);
         void                        finishMeshLoad(PendingMeshLoad& load);
         MaterialHandle              loadMaterial(const tinygltf::Model& model, int materialIndex, GltfImportCache& cache);
+        MaterialHandle              loadCookedMaterial(const CookedModel& model, int materialIndex, GltfImportCache& cache);
+        MaterialHandle              allocateImportMaterial();
+        void                        storeImportMaterial(MaterialHandle handle, const Material& material, int materialIndex, GltfImportCache& cache);
+        TextureHandle               createImportTexture(const std::string& name, std::shared_ptr<const TextureRaw> levels, SamplerType sampler, uint64_t cacheKey, GltfImportCache& cache);
+        void                        readCookedManifest();
+        bool                        findCookedPath(const std::string& assetPath, std::string& path);
+        bool                        checkCookedTextures(const std::string& path, uint32_t flags);
         bool                        finishTextureLoad(PendingTextureLoad& load, uint64_t maxBytes);
         bool                        fillTextureLevels(TextureHandle texture, const TextureRaw& raw);
         bool                        fillTextureLevels(TextureHandle texture, const TextureRaw& raw, TextureFillProgress& progress, uint64_t maxBytes);
@@ -93,6 +100,10 @@ namespace rasm
         std::unordered_map<std::string, TextureHandle>                          loadedTextures;     // by resolved path and format
         std::vector<std::string>                                                textureCacheKeys;   // by texture index: its loadedTextures key
         std::vector<std::string>                                                meshPaths;          // by mesh index: its loadedMeshes key
+        std::unordered_map<std::string, std::string>                            cookedPaths;        // cookedRoot's manifest: a source path (from assetRoot) to its cooked file
+        bool                                                                    cookedManifestRead  = false;
+        bool                                                                    blockTexturesLogged = false;    // a cooked file with BC textures on a device without BC: logged once
+        bool                                                                    cookedBlocked       = false;    // cookedRoot's package has BC textures the device can't sample: not used
     };
 
 }

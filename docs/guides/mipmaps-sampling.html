@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mipmaps and Texture Sampling · RASM</title>
 <meta name="description" content="How texture sampling works: aliasing when a texture is shrunk, the mip chain and its memory cost, generating mips correctly, how the GPU picks a mip level from derivatives, nearest, bilinear, trilinear and anisotropic filtering, wrap modes, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/mipChain.cpp src/rhi/mipChain.h src/assets/meshImport.cpp src/assets/ktxImage.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/material.cpp src/assets/texture.cpp include/rasm/render/resource.h shaders/lib/core.slang shaders/passes/hiz.slang">
+<meta name="rasm-sources" content="src/rhi/mipChain.cpp src/rhi/mipChain.h src/assets/meshImport.cpp src/assets/ktxImage.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/material.cpp src/assets/materialImport.cpp src/assets/texture.cpp include/rasm/render/resource.h shaders/lib/core.slang shaders/passes/hiz.slang">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -893,7 +893,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Level choice</td><td>λ from derivatives, clamped</td><td>The hardware rule. Every sampler has <code>maxLod</code> = <code>VK_LOD_CLAMP_NONE</code>, minimum 0 and no bias, so one sampler serves textures with any number of levels.</td></tr>
   <tr><td>Filters</td><td>nearest to anisotropic</td><td><code>LINEAR_*</code> samplers: linear mag, min and mip filter (trilinear) with 8× anisotropy, capped by the device's limit. <code>NEAREST_*</code>: nearest everything, nearest mip, no anisotropy.</td></tr>
   <tr><td>Wrap modes</td><td>4 modes, per axis</td><td>Repeat, mirrored repeat and clamp to edge; no border. The same mode on every axis.</td></tr>
-  <tr><td>glTF samplers</td><td>separate wrap per axis, separate min and mag filters</td><td><code>toSamplerType</code> reads only <code>wrapS</code> (used for both axes) and <code>magFilter</code> (nearest or linear for everything). <samp>wrapT</samp> and <code>minFilter</code> are ignored.</td></tr>
+  <tr><td>glTF samplers</td><td>separate wrap per axis, separate min and mag filters</td><td><code>getGltfSamplerType</code> reads only <code>wrapS</code> (used for both axes) and <code>magFilter</code> (nearest or linear for everything). <samp>wrapT</samp> and <code>minFilter</code> are ignored.</td></tr>
   <tr><td>Explicit levels</td><td><var>SampleLevel</var>, <var>Load</var></td><td>The material shaders use <code class="lang-text">Sample</code> with automatic derivatives. The Hi-Z build reads depth with <code class="lang-text">Load</code>, and builds its own depth pyramid with a minimum instead of an average (see <a href="occlusion-culling.html">occlusion culling</a>).</td></tr>
 </table>
 </div>
@@ -924,7 +924,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Upload</td><td><code>RenderContext::fillTexture</code>; <code>VulkanDevice::fillTexture</code> (host copy) or <code>UploadManager::uploadTexture</code> (staging)</td></tr>
   <tr><td>Sampler objects</td><td><code>VulkanDevice::createSampler</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>rhi::SamplerDesc</code> in <code>src/rhi/device.h</code></td></tr>
   <tr><td>The six sampler settings</td><td><code>samplerDesc</code> in <code>src/rhi/renderContext.cpp</code>; <code>SamplerType</code> in <code>include/rasm/render/resource.h</code></td></tr>
-  <tr><td>glTF sampler mapping</td><td><code>toSamplerType</code> in <code>src/assets/material.cpp</code></td></tr>
+  <tr><td>glTF sampler mapping</td><td><code>getGltfSamplerType</code> in <code>src/assets/materialImport.cpp</code></td></tr>
   <tr><td>When pixels arrive</td><td><code>AssetLoader::Impl::finishTextureLoad</code> in <code>src/assets/texture.cpp</code>; <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
 </table>
 </div>

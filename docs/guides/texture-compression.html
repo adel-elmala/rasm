@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Texture Compression: Blocks, KTX2 and Basis · RASM</title>
 <meta name="description" content="How GPUs keep textures small: 4x4 blocks of a fixed size (BC, ASTC, ETC2), why PNG and JPEG do not help in video memory, Basis Universal files that are transcoded to whatever the GPU reads, the KTX2 container, two-channel normal maps, mips and color spaces of compressed textures, and how RASM loads KTX2 files.">
-<meta name="rasm-sources" content="src/assets/ktxImage.cpp src/assets/ktxImage.h src/assets/texture.cpp src/assets/material.cpp src/assets/meshImport.cpp src/rhi/device.cpp src/rhi/device.h src/rhi/mipChain.cpp src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/renderer/gpuScene.cpp shaders/lib/pbr.slang shaders/lib/core.slang include/rasm/types.h include/rasm/render/resource.h include/rasm/render/renderContext.h examples/10_ktx2_textures/main.cpp tests/ktxImageTests.cpp cmake/triplets/x64-windows.cmake">
+<meta name="rasm-sources" content="src/assets/ktxImage.cpp src/assets/ktxImage.h src/assets/texture.cpp src/assets/material.cpp src/assets/meshImport.cpp src/rhi/device.cpp src/rhi/device.h src/rhi/mipChain.cpp src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/renderer/gpuScene.cpp shaders/lib/pbr.slang shaders/lib/core.slang include/rasm/types.h include/rasm/render/resource.h include/rasm/render/renderContext.h examples/10_ktx2_textures/main.cpp tests/ktxImageTests.cpp cmake/triplets/x64-windows.cmake tools/cook/cook.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -308,7 +308,7 @@
   <tr><td>Files that are not Basis</td><td>—</td><td>Loaded as stored (zstd inflated) if their format is one of RASM's (<code>BC4_UNORM</code> … <code>EAC_R11G11_UNORM</code>, RGBA8) and the device samples it; the slot picks the sRGB or UNORM variant.</td></tr>
   <tr><td>Upload</td><td>copy the blocks</td><td><code>RenderContext::fillTexture</code> with a <code>TextureLevel</code> per mip, from <code>finishLoads</code> under its budget; a glTF's textures are queued in <code>pendingTextures</code> with their levels, so a model's copies spread over frames. The staging ring, or host image copy where it costs the GPU nothing for the format (<a href="texture-uploads.html">texture uploads</a>). <code>EngineConfig::hostImageCopy</code> = false forces the staging path.</td></tr>
   <tr><td>A file that fails</td><td>—</td><td>The texture already exists, so it is filled with constant blocks (<code>makeBlankKtxLevels</code>): white, or a flat normal for a two-channel format, never ASTC's all-zero error block.</td></tr>
-  <tr><td>Not covered</td><td>—</td><td>BC1 to BC3, BC6H and HDR, ASTC blocks larger than 4 × 4, cube and array KTX2 files, encoding at load time.</td></tr>
+  <tr><td>Not covered</td><td>—</td><td>BC1 to BC3, BC6H and HDR, ASTC blocks larger than 4 × 4, cube and array KTX2 files, encoding at load time. Encoding is offline: <samp>rasm-cook</samp> encodes PNG and JPEG textures to BC or UASTC (<a href="asset-cooking.html#textures">Asset cooking</a>).</td></tr>
 </table>
 </div>
 

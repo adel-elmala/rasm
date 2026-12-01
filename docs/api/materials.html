@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Materials and Textures · RASM</title>
 <meta name="description" content="MaterialType, createMaterial, the Material record with PbrSlot, PbrParam, AlphaMode, BlendMethod and TextureTransform, updateMaterial and getMaterial, loadTexture and its format rules, bindless texture slots and SamplerType.">
-<meta name="rasm-sources" content="include/rasm/material.h include/rasm/renderer.h include/rasm/types.h include/rasm/mesh.h include/rasm/render/resource.h src/assets/material.cpp src/assets/texture.cpp src/assets/mesh.cpp src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp shaders/lib/pbr.slang shaders/lib/unlit.slang shaders/lib/core.slang shaders/passes/rasm.slang examples/00_hello_scene/main.cpp examples/01_render_graph/main.cpp examples/03_instances/main.cpp">
+<meta name="rasm-sources" content="include/rasm/material.h include/rasm/renderer.h include/rasm/types.h include/rasm/mesh.h include/rasm/render/resource.h src/assets/material.cpp src/assets/texture.cpp src/assets/mesh.cpp src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp shaders/lib/pbr.slang shaders/lib/unlit.slang shaders/lib/core.slang shaders/passes/rasm.slang examples/00_hello_scene/main.cpp examples/01_render_graph/main.cpp examples/03_instances/main.cpp src/assets/textureLoad.cpp src/assets/cookedAssets.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -500,7 +500,7 @@ engine.updateMaterial(pulse, values);</code></pre>
 <div class="api" id="loadTexture">
   <pre class="sig">TextureHandle loadTexture(const std::string&amp; path, Format format = Format::R8G8B8A8_SRGB);</pre>
   <div class="body">
-    <p>Starts loading a <samp>.png</samp>, <samp>.jpg</samp> or <samp>.jpeg</samp> image, or a <samp>.ktx2</samp> file. Images with fewer channels are expanded to RGBA. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a> call; an <code>Engine</code> has it too, for its own loader.</p>
+    <p>Starts loading a <samp>.png</samp>, <samp>.jpg</samp> or <samp>.jpeg</samp> image, or a <samp>.ktx2</samp> file. Images with fewer channels are expanded to RGBA. With <code>EngineConfig::cookedRoot</code> set, an image path opens the <samp>.ktx2</samp> that <a href="engine.html#rasm-cook"><samp>rasm-cook</samp></a> made from it (<a href="engine.html#cooking">cooked assets</a>); cook it with the slot it is loaded for. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a> call; an <code>Engine</code> has it too, for its own loader.</p>
     <dl>
       <dt>path</dt><dd>Relative to <code>EngineConfig::assetRoot</code>, or absolute. The extension is checked in lower case only.</dd>
       <dt>format</dt><dd>The slot the texture is for. <code>R8G8B8A8_SRGB</code> (default) for a color slot: albedo and emissive. <code>R8G8B8A8_UNORM</code> for a data slot: normal, metallic-roughness and occlusion maps. Any other format logs "loadTexture takes R8G8B8A8_SRGB for a color slot or R8G8B8A8_UNORM for a data slot." and returns an invalid handle.</dd>

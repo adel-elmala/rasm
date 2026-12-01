@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Engine and Renderer · RASM</title>
 <meta name="description" content="Renderer, the renderer alone, and Engine, a Renderer that opens its own window: construction and shutdown, the frame functions, loading, frame stats, paths and the window, plus an index of every method.">
-<meta name="rasm-sources" content="include/rasm/renderer.h include/rasm/picking.h include/rasm/tileStreamer.h include/rasm/engine.h src/engine.cpp include/rasm/types.h include/rasm/window.h include/rasm/render/resource.h src/renderer/renderer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/platform/headlessPlatform.cpp src/platform/nativePlatform.cpp include/rasm/input.h examples/19_embedding/main.cpp src/renderer/readback.cpp include/rasm/readback.h src/platform/paths.cpp src/renderer/frameStats.cpp src/renderer/gpuScene.cpp src/renderer/renderGraph.cpp src/renderer/viewGraph.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/msaaResolve.cpp src/renderer/taa.cpp src/renderer/engineUi.cpp src/renderer/debugViews.cpp src/renderer/inspector.cpp src/rhi/renderContext.cpp src/rhi/device.cpp src/rhi/vulkan/vulkanDevice.cpp src/assets/mesh.cpp src/assets/texture.cpp src/renderer/geometryPool.cpp src/renderer/gpuTable.cpp CMakeLists.txt shaders/lib/shadow.slang shaders/passes/shadow.slang examples/06_shadows/main.cpp examples/21_renderer/main.cpp include/rasm/assetLoader.h src/assets/assetLoader.cpp">
+<meta name="rasm-sources" content="include/rasm/renderer.h include/rasm/picking.h include/rasm/tileStreamer.h include/rasm/engine.h src/engine.cpp include/rasm/types.h include/rasm/window.h include/rasm/render/resource.h src/renderer/renderer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/platform/headlessPlatform.cpp src/platform/nativePlatform.cpp include/rasm/input.h examples/19_embedding/main.cpp src/renderer/readback.cpp include/rasm/readback.h src/platform/paths.cpp src/renderer/frameStats.cpp src/renderer/gpuScene.cpp src/renderer/renderGraph.cpp src/renderer/viewGraph.cpp tools/cook/main.cpp tools/cook/cook.h cmake/RasmCook.cmake src/assets/cookedAssets.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/msaaResolve.cpp src/renderer/taa.cpp src/renderer/engineUi.cpp src/renderer/debugViews.cpp src/renderer/inspector.cpp src/rhi/renderContext.cpp src/rhi/device.cpp src/rhi/vulkan/vulkanDevice.cpp src/assets/mesh.cpp src/assets/texture.cpp src/renderer/geometryPool.cpp src/renderer/gpuTable.cpp CMakeLists.txt shaders/lib/shadow.slang shaders/passes/shadow.slang examples/06_shadows/main.cpp examples/21_renderer/main.cpp include/rasm/assetLoader.h src/assets/assetLoader.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -62,6 +62,7 @@
   <tr><td><a href="#recreateSwapchain"><code>recreateSwapchain</code></a></td><td>rebuild after a resize</td><td>this page</td></tr>
   <tr><td><a href="#waitForLoads"><code>waitForLoads</code></a></td><td>finish every background load now</td><td>this page</td></tr>
   <tr><td><a href="#AssetLoader"><code>AssetLoader</code></a> / <a href="#getAssetLoader"><code>getAssetLoader</code></a></td><td>load files on worker threads, for a Renderer or an Engine</td><td>this page</td></tr>
+  <tr><td><a href="#rasm-cook"><samp>rasm-cook</samp></a> / <a href="#rasm_cook_assets"><code>rasm_cook_assets</code></a></td><td>cook models and textures at build time into a package the loader reads with no import</td><td>this page</td></tr>
   <tr><td><a href="#TileStreamer"><code>TileStreamer</code></a></td><td>keep a map's or a world's tiles in memory under a byte budget</td><td>this page</td></tr>
   <tr><td><a href="#readFrame"><code>readFrame</code></a> / <a href="#readTexture"><code>readTexture</code></a></td><td>copy the frame or a texture to the CPU (screenshots, thumbnails, tests)</td><td>this page</td></tr>
   <tr><td><a href="#isReadbackReady"><code>isReadbackReady</code></a> / <a href="#takeReadback"><code>takeReadback</code></a></td><td>is the copy done, take its pixels</td><td>this page</td></tr>
@@ -299,6 +300,8 @@ if (!engine.running())
   <tr><td><code>animationPoolBytes</code></td><td>16 MiB</td><td>The kept nodes, samplers, channel tables and keys of every loaded mesh with clips, uploaded once per mesh. A mesh that does not fit fails to load with an error that names this setting.</td></tr>
   <tr><td><code>loadThreads</code></td><td>0</td><td>Threads of the load worker pool, which reads and decodes every <code>loadMesh</code>, <code>loadTexture</code> and <code>loadEnvironment</code>. 0 takes the hardware threads minus one, for the main thread (at least 1). The workers run below the main thread's priority (<a href="#lowerThreadPriority"><code>lowerThreadPriority</code></a>). A game with threads of its own (physics, audio, its own jobs) sets fewer, so the loads do not take the cores those need. See <a href="../guides/job-system.html">Job systems</a>.</td></tr>
   <tr><td><code>loadMemoryBudget</code></td><td>512 MiB</td><td>Decoded load data in memory at once: what running loads hold and the results that wait for upload. A load whose estimate (from the file's header) would pass it waits in the queue, as a path, until earlier results are uploaded. One load bigger than the budget still runs, alone. <a href="#getLoadStats"><code>getLoadStats</code></a> shows the use.</td></tr>
+  <tr><td><code>cookedRoot</code></td><td>empty</td><td>The folder of a package <a href="#cooking"><samp>rasm-cook</samp></a> made, with its <samp>rasm-cook.json</samp>. A <code>loadMesh</code>, <code>loadGLTF</code> or <code>loadTexture</code> of a source (<samp>.gltf</samp>, <samp>.glb</samp>, <samp>.obj</samp>, <samp>.png</samp>, <samp>.jpg</samp>) then opens its cooked file: the path relative to <code>assetRoot</code> is looked up in the manifest, read at the first such load. A path the package lacks loads its source, with a warning. A relative <code>cookedRoot</code> starts beside the executable, like <code>assetRoot</code>. See <a href="../guides/asset-cooking.html">Asset cooking</a>.</td></tr>
+  <tr><td><code>cookedOnly</code></td><td><code>false</code></td><td>With <code>cookedRoot</code>: a cookable path the package lacks fails with an error and an invalid handle, instead of loading its source. A shipped game, which has no sources, sets it. A missing or broken manifest then fails every cookable load.</td></tr>
   <tr><td><code>maxMorphWeights</code></td><td>2<sup>16</sup> = 65,536</td><td>Morph weights of all posed entities together (<a href="scene.html#setMorphWeights"><code>setMorphWeights</code></a>); each entity of a morphed mesh keeps its range. 4 bytes each, four times: a weight buffer and an override table, each with one copy per frame slot (1 MiB). An entity past it is not posed, with an error that names this setting. 0 logs an error and the engine does not start.</td></tr>
   <tr><td><code>showStats</code></td><td><code>false</code></td><td>Shows the stats from the first frame: the RASM window with <code>ui</code>, the stats overlay without. <kbd>F1</kbd> toggles it at runtime.</td></tr>
   <tr><td><code>fixedDeltaTime</code></td><td><code>0.0f</code></td><td>Seconds per frame for the cameras' movement and easing, Dear ImGui and the refresh of the stats (every 0.25 s of these steps). 0: the measured time since the last frame, at most 0.1 s. A fixed step makes frame N the same in every run, for screenshots and image checks; the examples' <code>--fixed-step</code> sets 1/60. <code>FrameStats::cpuFrameMs</code> stays measured.</td></tr>
@@ -899,7 +902,7 @@ LoadStats         getLoadStats() const;
 std::string       resolveAssetPath(const std::string&amp; path) const;
 AssetLoaderConfig getConfig() const;</pre>
   <div class="body">
-    <p>Loads files into a <code>Renderer</code> on worker threads: glTF and OBJ meshes with their materials and textures, PNG, JPEG and KTX2 textures, HDR environments. Every load returns a handle at once, and the renderer finishes the ready loads at the start of each frame. An <code>Engine</code> has one (<a href="#getAssetLoader"><code>getAssetLoader</code></a>), and its <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code>, <code>loadEnvironment</code> and <code>resolveAssetPath</code> call it. A <code>Renderer</code> alone gets one by making it; the loader is in the <code>rasm::rasm</code> library with the file libraries, so a program that links only <code>rasm::renderer</code> has none. Its settings are <a href="types.html#AssetLoaderConfig"><code>AssetLoaderConfig</code></a>.</p>
+    <p>Loads files into a <code>Renderer</code> on worker threads: glTF and OBJ meshes with their materials and textures, cooked <samp>.rmesh</samp> models, PNG, JPEG and KTX2 textures, HDR environments. With <code>AssetLoaderConfig::cookedRoot</code> set, a source path loads the file <a href="#cooking"><samp>rasm-cook</samp></a> made from it. Every load returns a handle at once, and the renderer finishes the ready loads at the start of each frame. An <code>Engine</code> has one (<a href="#getAssetLoader"><code>getAssetLoader</code></a>), and its <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code>, <code>loadEnvironment</code> and <code>resolveAssetPath</code> call it. A <code>Renderer</code> alone gets one by making it; the loader is in the <code>rasm::rasm</code> library with the file libraries, so a program that links only <code>rasm::renderer</code> has none. Its settings are <a href="types.html#AssetLoaderConfig"><code>AssetLoaderConfig</code></a>.</p>
     <p><span class="tag main-thread">main thread</span> <b>The renderer must outlive its loader</b>: make the loader after the renderer and destroy it first, as an <code>Engine</code> does with its own. A renderer destroyed first logs an error, the loader drops its loads, and every later call of the loader logs an error and returns an invalid handle; destroying the loader then is safe. One loader per renderer: a second one refuses every call. Destroying a loader while its renderer lives ends what it started: the copies on their way to the GPU are waited for and published, then the meshes and environments still loading fail (<code>isLoaded</code> stays false, as for a file that does not parse) and the textures still loading are destroyed, so their materials lose them. A new loader can then attach to the renderer.</p>
     <pre><code>// From examples/19_embedding/main.cpp: a Renderer on the application's window, with a loader for its files.
 rasm::Renderer renderer(config);
@@ -986,7 +989,7 @@ struct PointCloudData
 <div class="api" id="getAssetLoader">
   <pre class="sig">AssetLoader&amp; getAssetLoader();</pre>
   <div class="body">
-    <p>An <code>Engine</code>'s own loader, made with the <code>EngineConfig</code>'s <code>assetRoot</code>, <code>loadThreads</code> and <code>loadMemoryBudget</code> (<code>toAssetLoaderConfig</code>). <code>Engine</code> only.</p>
+    <p>An <code>Engine</code>'s own loader, made with the <code>EngineConfig</code>'s <code>assetRoot</code>, <code>loadThreads</code>, <code>loadMemoryBudget</code>, <code>cookedRoot</code> and <code>cookedOnly</code> (<code>toAssetLoaderConfig</code>). <code>Engine</code> only.</p>
   </div>
 </div>
 
@@ -999,6 +1002,57 @@ struct PointCloudData
     <pre><code>auto mesh = engine.loadGLTF("models/gltf/coffee-room/scene.gltf");
 engine.waitForLoads();
 bool ok = engine.isLoaded(mesh); // false if the file failed to parse</code></pre>
+  </div>
+</div>
+
+<h3 id="cooking">Cooked assets: rasm-cook and rasm_cook_assets</h3>
+
+<p>A shipped game loads its models and textures from a <b>package</b> that <samp>rasm-cook</samp> made at build time, not from their sources: each model becomes one <samp>.rmesh</samp> file with its geometry, LODs, meshlets, materials, animation and textures (BC7, BC5 and BC4 by default), each lone texture a <samp>.ktx2</samp>, and <samp>rasm-cook.json</samp> maps each source path to its file. Set <code>EngineConfig::cookedRoot</code> to the package and keep loading the source paths. <a href="../guides/asset-cooking.html">Asset cooking</a> explains the format, the hashes and what a package depends on.</p>
+
+<div class="api" id="rasm-cook">
+  <pre class="sig">rasm-cook --source &lt;root&gt; --out &lt;dir&gt; [options] &lt;model or folder&gt;...</pre>
+  <div class="body">
+    <p>The cook tool, <code>tools/cook/</code>, built with RASM when <code>RASM_BUILD_TOOLS</code> is on (the default at the top level) and installed as <code>rasm::cook</code>. It cooks each input whose files and options changed since the last cook into <samp>--out</samp>, skips the rest, deletes the outputs of inputs no longer listed, and writes the manifest. An input that fails keeps its last good output. A texture listed for two slots is refused. Exit code 0 when every input cooked, 1 when one failed, 2 for a bad command line.</p>
+    <dl>
+      <dt>--source</dt><dd><samp>&lt;root&gt;</samp>: the folder the inputs and the manifest's paths are relative to: the game's <code>assetRoot</code>. An input outside it is refused.</dd>
+      <dt>--out</dt><dd><samp>&lt;dir&gt;</samp>: the package, and the game's <code>cookedRoot</code>. One folder belongs to one input list. Encoded textures are cached in <samp>&lt;dir&gt;/.cache</samp>.</dd>
+      <dt>models</dt><dd><samp>.gltf</samp>, <samp>.glb</samp> and <samp>.obj</samp> files, or folders: every model under them.</dd>
+      <dt>--color-texture</dt><dd><samp>&lt;file&gt;</samp>, and <samp>--data-texture</samp>, <samp>--normal-texture</samp>: a lone <samp>.png</samp> or <samp>.jpg</samp>, cooked for that slot: load a color one with <code>R8G8B8A8_SRGB</code>, the others with <code>R8G8B8A8_UNORM</code>.</dd>
+      <dt>--textures</dt><dd><samp>bc</samp> (default): BC7, BC5 for normal maps, BC4 for occlusion, with zstd, nothing to transcode at load, and the device must sample BC. <samp>uastc</samp>: transcoded at load to whatever the device samples, so any device reads it. <samp>etc1s</samp>: the smallest files, the lowest quality.</dd>
+      <dt>--quality</dt><dd><samp>fast</samp>, <samp>default</samp> (default) or <samp>best</samp>: the texture encoder's effort. <samp>fast</samp> for builds that run often (CI, the examples); a game ships with <samp>default</samp> or <samp>best</samp>.</dd>
+      <dt>--threads</dt><dd><samp>&lt;n&gt;</samp>; 0 (default): every hardware thread. The bytes do not depend on it.</dd>
+      <dt>--depfile</dt><dd><samp>&lt;file&gt;</samp>: writes the manifest's path and every file read (Make syntax), for a build system.</dd>
+    </dl>
+    <pre><code class="lang-shell">rasm-cook --source assets --out cooked models/gltf/Fox/Fox.glb</code></pre>
+  </div>
+</div>
+
+<div class="api" id="rasm_cook_assets">
+  <pre class="sig">rasm_cook_assets(&lt;target&gt; SOURCE_ROOT &lt;dir&gt; OUTPUT_DIR &lt;dir&gt;
+                 [MODELS &lt;file or folder&gt;...]
+                 [COLOR_TEXTURES &lt;file&gt;...]
+                 [DATA_TEXTURES &lt;file&gt;...]
+                 [NORMAL_TEXTURES &lt;file&gt;...]
+                 [TEXTURES bc|uastc|etc1s]
+                 [QUALITY fast|default|best] [ALL])</pre>
+  <div class="body">
+    <p>A CMake function (<code>cmake/RasmCook.cmake</code>, which <code>find_package(rasm)</code> includes) that adds a target running <code>rasm::cook</code> as a build step. <code>SOURCE_ROOT</code> is relative to the calling <samp>CMakeLists.txt</samp>'s folder, <code>OUTPUT_DIR</code> to its build folder; the inputs are relative to <code>SOURCE_ROOT</code>. The step's output is <samp>&lt;OUTPUT_DIR&gt;/rasm-cook.json</samp>, and it runs again when a model, a file a model names (a <samp>.bin</samp>, an image) or the tool changed, through a depfile. A model added to a listed folder is found at the next cook, not by itself. <code>ALL</code> adds the target to the default build; otherwise make your game depend on it. It needs RASM built with <code>RASM_BUILD_TOOLS</code>.</p>
+    <pre><code class="lang-cmake"># From examples/CMakeLists.txt: the package of 34_cooked_assets, in build/&lt;preset&gt;/examples/cooked.
+rasm_cook_assets(34_cooked_assets_package
+                 SOURCE_ROOT "${PROJECT_SOURCE_DIR}/assets"
+                 OUTPUT_DIR cooked
+                 QUALITY fast
+                 MODELS models/gltf/DamagedHelmet/DamagedHelmet.gltf models/gltf/FlightHelmet/FlightHelmet.gltf models/gltf/Fox/Fox.glb
+                        models/gltf/AnimatedMorphCube/AnimatedMorphCube.glb models/obj/bunny/bunny.obj
+                 COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg)
+add_dependencies(34_cooked_assets 34_cooked_assets_package)</code></pre>
+    <pre><code>rasm::EngineConfig config = {
+    .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
+    .cookedRoot = RASM_EXAMPLE_COOKED_DIR,
+    .cookedOnly = true};
+rasm::Engine engine(config);
+const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb"); // opens models/gltf/Fox/Fox.rmesh</code></pre>
+    <p>A load of a cooked file fails at the call, with an invalid handle and the reason, when the file was cooked in another format major or geometry layout (cook it again with this RASM's <samp>rasm-cook</samp>), and when it holds BC textures on a device that can't sample BC7, BC5 and BC4: that error is logged once, and says to cook with <samp>--textures uastc</samp>. A <code>cookedRoot</code> package of BC textures on such a device is not used: its source paths load their sources, or fail under <code>cookedOnly</code>. The examples take <samp>--cooked &lt;dir&gt;</samp>, which sets <code>cookedRoot</code>.</p>
   </div>
 </div>
 

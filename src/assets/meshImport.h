@@ -3,6 +3,8 @@
 
 #include "assets/meshData.h"
 #include "assets/ktxImage.h"
+#include "rasm/material.h"
+#include "rasm/render/resource.h"
 
 #include <cstdint>
 #include <memory>
@@ -11,6 +13,14 @@
 
 namespace rasm
 {
+    // A material as an import reads it: the Material without handles, and per slot the texture it samples (a glTF
+    // texture index, or an index of CookedModel::textures; -1: none).
+    struct ImportMaterial
+    {
+        Material                        material    = {};
+        int32_t                         textures[MAX_TEXTURE_SLOTS] = {-1, -1, -1, -1, -1, -1};
+    };
+
     struct GltfImageTarget
     {
         Format                          format      = Format::UNKNOWN;
@@ -34,6 +44,12 @@ namespace rasm
     void        runImageWork(const tinygltf::Model& model, GltfImageWork& work);
     void        finishImageWork(GLTFRaw& raw);
     int         getBasisuSource(const tinygltf::Model& model, int textureIndex);
+    // The glTF material's factors, alpha, texture transforms and texture indices; unlit materials read only base color.
+    ImportMaterial  readGltfMaterial(const tinygltf::Model& model, int materialIndex);
+    // What a texture in this slot holds: color (sRGB), data, a normal map or occlusion.
+    KtxSlot     getKtxSlot(PbrSlot slot);
+    // A glTF sampler as one of the shared samplers: wrapS for both axes, magFilter for every filter.
+    SamplerType getGltfSamplerType(const tinygltf::Model& model, int samplerIndex);
     uint64_t    getKtxSlotKey(int image, KtxSlot slot);
     uint64_t    getKtxImageKey(int image, Format format);
     uint64_t    getImageLevelsKey(int image, KtxSlot slot);

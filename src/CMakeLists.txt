@@ -20,6 +20,7 @@ find_package(slang CONFIG REQUIRED)
 find_package(Ktx CONFIG REQUIRED)
 find_package(laszip REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 if (RASM_IMGUI)
     find_package(imgui CONFIG REQUIRED)
 endif()
@@ -142,6 +143,8 @@ target_sources(rasm PRIVATE
     "assets/morphImport.cpp"
     "assets/skinImport.cpp"
     "assets/ktxImage.cpp"
+    "assets/cookedMesh.cpp"
+    "assets/cookedAssets.cpp"
 )
 
 # Dear ImGui: the UI renderer, the RASM window and its input from RASM's InputEvents. PUBLIC, so the application's ImGui calls use the same
@@ -177,6 +180,7 @@ target_link_libraries(rasm PRIVATE tinyobjloader::tinyobjloader)
 target_link_libraries(rasm PRIVATE SDL3::SDL3)
 target_link_libraries(rasm PRIVATE KTX::ktx)
 target_link_libraries(rasm PRIVATE laszip::laszip)
+target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
 
 # Library configuration macros live here, never in a .cpp (B2). PUBLIC so every consumer that
 # includes glm sees the same definitions (ODR) and gets a Vulkan [0, 1] clip-space depth range.

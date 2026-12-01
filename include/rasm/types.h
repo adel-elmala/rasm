@@ -223,6 +223,8 @@ namespace rasm
         std::string  assetRoot               = {};       // relative load paths resolve against it; a relative one against the executable's folder
         uint32_t     loadThreads             = 0;        // workers that read and decode loads; 0: the hardware's threads minus one for the main thread (at least 1)
         uint64_t     loadMemoryBudget        = 512ull << 20; // decoded loads in memory at once (in jobs, or waiting for upload); a load that would pass it waits in the queue
+        std::string  cookedRoot              = {};       // rasm-cook's output folder (its rasm-cook.json): a source path loads its cooked file; relative: against the executable's folder
+        bool         cookedOnly              = false;    // with cookedRoot: a path the package lacks fails, instead of loading its source with a warning
     };
 
     // What a Renderer is made with: EngineConfig without the platform, which a Renderer does not choose (its windows are
@@ -310,6 +312,8 @@ namespace rasm
         uint32_t     maxMorphWeights         = 1u << 16; // the morph weights of every posed entity, 4 B each, four times
         uint32_t     loadThreads             = 0;        // workers that read and decode loads; 0: the hardware's threads minus one for the main thread (at least 1). A game with threads of its own sets fewer
         uint64_t     loadMemoryBudget        = 512ull << 20; // decoded loads in memory at once (in jobs, or waiting for upload); a load that would pass it waits in the queue
+        std::string  cookedRoot              = {};       // AssetLoaderConfig::cookedRoot
+        bool         cookedOnly              = false;
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
         bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the scene passes; false keeps frustum culling only
@@ -414,6 +418,8 @@ namespace rasm
             .maxMorphWeights         = config.maxMorphWeights,
             .loadThreads             = loader.loadThreads,
             .loadMemoryBudget        = loader.loadMemoryBudget,
+            .cookedRoot              = loader.cookedRoot,
+            .cookedOnly              = loader.cookedOnly,
             .showStats               = config.showStats,
             .fixedDeltaTime          = config.fixedDeltaTime,
             .occlusionCulling        = config.occlusionCulling,
@@ -436,7 +442,7 @@ namespace rasm
     // The AssetLoader's part of an EngineConfig.
     inline AssetLoaderConfig toAssetLoaderConfig(const EngineConfig& config)
     {
-        return {.assetRoot = config.assetRoot, .loadThreads = config.loadThreads, .loadMemoryBudget = config.loadMemoryBudget};
+        return {.assetRoot = config.assetRoot, .loadThreads = config.loadThreads, .loadMemoryBudget = config.loadMemoryBudget, .cookedRoot = config.cookedRoot, .cookedOnly = config.cookedOnly};
     }
 
     // What the engine-wide pools hold now: live objects, and the used part of each pool. A destroyed object's share comes
