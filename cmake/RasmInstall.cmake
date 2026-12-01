@@ -38,7 +38,8 @@ if (RASM_BUILD_TOOLS)
             RUNTIME_DEPENDENCIES
                 PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-" "^/usr/lib/" "^/System/"
                 POST_EXCLUDE_REGEXES ${rasm_system_libraries}
-                DIRECTORIES ${rasm_vcpkg_libraries})
+                DIRECTORIES ${rasm_vcpkg_libraries}
+            FRAMEWORK DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(EXPORT rasmCookTargets NAMESPACE rasm:: DESTINATION "${RASM_INSTALL_CONFIG_DIR}")
 endif()
 
