@@ -140,6 +140,7 @@ target_sources(rasm PRIVATE
     "assets/materialImport.cpp"
     "assets/textureLoad.cpp"
     "assets/environmentLoad.cpp"
+    "assets/environmentImage.cpp"
     "assets/meshImport.cpp"
     "assets/gltfAccessor.cpp"
     "assets/animationImport.cpp"

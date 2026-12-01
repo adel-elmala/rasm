@@ -18,7 +18,7 @@ namespace rasm
     namespace
     {
         // What rasm-cook makes from a source: a model, or a texture. Any other path is not looked up.
-        const std::unordered_set<std::string> cookableExtensions = {"gltf", "glb", "obj", "png", "jpg", "jpeg"};
+        const std::unordered_set<std::string> cookableExtensions = {"gltf", "glb", "obj", "png", "jpg", "jpeg", "hdr"};
 
         constexpr uint64_t BLOCK_FORMATS = formatBit(Format::BC7_SRGB) | formatBit(Format::BC7_UNORM) | formatBit(Format::BC5_UNORM) | formatBit(Format::BC4_UNORM);
 

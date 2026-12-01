@@ -20,6 +20,7 @@ namespace
         "  --textures bc|uastc|etc1s  bc (default): BC7, BC5, BC4, no transcode at load; uastc: any device; etc1s: smallest\n"
         "  --quality fast|default|best  the texture encoder's effort (default: default)\n"
         "  --color-texture <file>   a lone texture read as color (sRGB); also --data-texture, --normal-texture\n"
+        "  --environment <file.hdr> an environment for loadEnvironment, cooked to RGBA16F KTX2 with zstd\n"
         "  --threads <n>            0 (default): every hardware thread\n"
         "  --depfile <file>         writes the files read, for a build system (Make syntax)\n"
         "\n"
@@ -144,6 +145,8 @@ int main(int argc, char **argv)
             options.textureFiles.push_back({.path = argv[++i], .slot = rasm::KtxSlot::DATA});
         else if (std::strcmp(arg, "--normal-texture") == 0 && hasValue)
             options.textureFiles.push_back({.path = argv[++i], .slot = rasm::KtxSlot::NORMAL});
+        else if (std::strcmp(arg, "--environment") == 0 && hasValue)
+            options.environments.push_back(argv[++i]);
         else if (arg[0] == '-')
         {
             spdlog::error("rasm-cook: unknown option {} (--help lists them).", arg);

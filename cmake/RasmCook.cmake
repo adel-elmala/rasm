@@ -5,14 +5,16 @@
 #   rasm_cook_assets(<target> SOURCE_ROOT <dir> OUTPUT_DIR <dir>
 #                    [MODELS <file or folder>...]
 #                    [COLOR_TEXTURES <file>...] [DATA_TEXTURES <file>...] [NORMAL_TEXTURES <file>...]
+#                    [ENVIRONMENTS <file.hdr>...]
 #                    [TEXTURES bc|uastc|etc1s] [QUALITY fast|default|best] [ALL])
 #
 # SOURCE_ROOT is the game's assetRoot (relative: to this CMakeLists.txt's folder), OUTPUT_DIR the package and the game's
 # cookedRoot (relative: to its build folder). The inputs are relative to SOURCE_ROOT. A folder in MODELS adds every
 # model under it when the step runs; a model added to the folder later is picked up at the next cook, not by itself.
+# ENVIRONMENTS are .hdr images for loadEnvironment, cooked to RGBA16F KTX2.
 # ALL adds the target to the default build. The package's manifest is <OUTPUT_DIR>/rasm-cook.json.
 function(rasm_cook_assets target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "SOURCE_ROOT;OUTPUT_DIR;TEXTURES;QUALITY" "MODELS;COLOR_TEXTURES;DATA_TEXTURES;NORMAL_TEXTURES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "SOURCE_ROOT;OUTPUT_DIR;TEXTURES;QUALITY" "MODELS;COLOR_TEXTURES;DATA_TEXTURES;NORMAL_TEXTURES;ENVIRONMENTS")
     if (NOT arg_SOURCE_ROOT OR NOT arg_OUTPUT_DIR)
         message(FATAL_ERROR "rasm_cook_assets(${target}) needs SOURCE_ROOT and OUTPUT_DIR")
     endif()
@@ -37,6 +39,9 @@ function(rasm_cook_assets target)
     endforeach()
     foreach (file IN LISTS arg_NORMAL_TEXTURES)
         list(APPEND command --normal-texture "${file}")
+    endforeach()
+    foreach (file IN LISTS arg_ENVIRONMENTS)
+        list(APPEND command --environment "${file}")
     endforeach()
     list(APPEND command ${arg_MODELS})
 

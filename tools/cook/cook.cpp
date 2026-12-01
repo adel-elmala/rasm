@@ -1,6 +1,7 @@
 #include "cook.h"
 
 #include "assets/cookedMesh.h"
+#include "assets/environmentImage.h"
 #include "assets/ktxImage.h"
 #include "assets/meshImport.h"
 #include "assets/meshLod.h"
@@ -46,6 +47,7 @@ namespace rasm
         constexpr uint32_t VK_FORMAT_R8G8_UNORM = 16;
         constexpr uint32_t VK_FORMAT_R8G8B8A8_UNORM = 37;
         constexpr uint32_t VK_FORMAT_R8G8B8A8_SRGB = 43;
+        constexpr uint32_t VK_FORMAT_R16G16B16A16_SFLOAT = 97;
         constexpr uint32_t ETC1S_COMPRESSION_LEVELS[] = {1, 2, 4};
         constexpr uint32_t ETC1S_QUALITY_LEVELS[] = {128, 192, 255};
         constexpr uint32_t UASTC_LEVELS[] = {KTX_PACK_UASTC_LEVEL_FASTER, KTX_PACK_UASTC_LEVEL_DEFAULT, KTX_PACK_UASTC_LEVEL_SLOWER};
@@ -61,6 +63,7 @@ namespace rasm
             std::string cooked;            // relative to the out folder
             KtxSlot slot = KtxSlot::COLOR; // a lone texture's
             bool model = false;
+            bool environment = false;
             std::vector<std::string> inputs; // every file it reads, relative to the source root: itself first
             CacheKey hash;
         };
@@ -216,6 +219,8 @@ namespace rasm
             CacheKey key = options;
             hashString(key, job.source);
             hashNumber(key, static_cast<uint64_t>(job.slot));
+            if (job.environment)
+                hashString(key, "environment");
             for (const std::string &input : job.inputs)
             {
                 std::vector<unsigned char> bytes;
@@ -516,6 +521,42 @@ namespace rasm
             return true;
         }
 
+        // The texels loadEnvironment makes of the .hdr (decodeHdrEnvironment), so the package looks the same as the source,
+        // in one RGBA16F level with zstd: the bake makes the cubes from it as it does from a .hdr.
+        bool cookEnvironment(const std::filesystem::path &root, const std::filesystem::path &out, const CookJob &job)
+        {
+            EnvironmentRaw raw;
+            if (!decodeHdrEnvironment(pathToUtf8(root / toPath(job.source)), raw))
+            {
+                spdlog::error("rasm-cook: {}: can't read it as a Radiance .hdr image.", job.source);
+                return false;
+            }
+            ktxTextureCreateInfo info = {};
+            info.vkFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+            info.baseWidth = raw.width;
+            info.baseHeight = raw.height;
+            info.baseDepth = 1;
+            info.numDimensions = 2;
+            info.numLevels = 1;
+            info.numLayers = 1;
+            info.numFaces = 1;
+            ktxTexture2 *texture = nullptr;
+            bool ok = ktxTexture2_Create(&info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &texture) == KTX_SUCCESS;
+            ok = ok && ktxTexture_SetImageFromMemory(ktxTexture(texture), 0, 0, 0, reinterpret_cast<const ktx_uint8_t *>(raw.pixels.data()), raw.pixels.size() * sizeof(uint16_t)) ==
+                           KTX_SUCCESS;
+            ok = ok && ktxTexture2_DeflateZstd(texture, ZSTD_LEVEL) == KTX_SUCCESS;
+            ktx_uint8_t *bytes = nullptr;
+            ktx_size_t size = 0;
+            ok = ok && ktxTexture_WriteToMemory(ktxTexture(texture), &bytes, &size) == KTX_SUCCESS;
+            if (texture)
+                ktxTexture_Destroy(ktxTexture(texture));
+            ok = ok && writeFile(out / toPath(job.cooked), bytes, size);
+            std::free(bytes);
+            if (!ok)
+                spdlog::error("rasm-cook: can't write {}.", job.cooked);
+            return ok;
+        }
+
         std::string escapeDepfilePath(const std::string &path)
         {
             std::string text;
@@ -558,11 +599,11 @@ namespace rasm
                 }
                 return true;
             };
-            auto add = [&](const std::string &relative, KtxSlot slot, bool model)
+            auto add = [&](const std::string &relative, KtxSlot slot, bool model, bool environment = false)
             {
                 std::filesystem::path cooked = toPath(relative);
                 cooked.replace_extension(model ? ".rmesh" : ".ktx2");
-                jobs.push_back({.source = relative, .cooked = toGeneric(cooked), .slot = slot, .model = model});
+                jobs.push_back({.source = relative, .cooked = toGeneric(cooked), .slot = slot, .model = model, .environment = environment});
             };
 
             for (const CookInput &input : options.models)
@@ -605,12 +646,24 @@ namespace rasm
                 }
                 add(relative, input.slot, false);
             }
+            for (const std::string &input : options.environments)
+            {
+                std::string relative;
+                if (!relativeTo(input, relative))
+                    return false;
+                if (lowerExtension(toPath(relative)) != ".hdr")
+                {
+                    spdlog::error("rasm-cook: {} is no .hdr environment.", input);
+                    return false;
+                }
+                add(relative, KtxSlot::COLOR, false, true);
+            }
 
             std::stable_sort(jobs.begin(), jobs.end(), [](const CookJob &a, const CookJob &b)
                              { return a.source < b.source; });
             for (size_t i = 1; i < jobs.size(); ++i)
             {
-                if (jobs[i].source == jobs[i - 1].source && (jobs[i].slot != jobs[i - 1].slot || jobs[i].model != jobs[i - 1].model))
+                if (jobs[i].source == jobs[i - 1].source && (jobs[i].slot != jobs[i - 1].slot || jobs[i].model != jobs[i - 1].model || jobs[i].environment != jobs[i - 1].environment))
                 {
                     spdlog::error("rasm-cook: {} is listed for two slots; a texture is cooked for one.", jobs[i].source);
                     return false;
@@ -774,7 +827,9 @@ namespace rasm
 
             const std::string hash = toHex(job.hash);
             nlohmann::json entry = {{"cooked", job.cooked}, {"hash", hash}, {"inputs", job.inputs}};
-            if (!job.model)
+            if (job.environment)
+                entry["kind"] = "environment";
+            else if (!job.model)
                 entry["slot"] = SLOT_NAMES[static_cast<uint32_t>(job.slot)];
             const nlohmann::json &old = previous["assets"].contains(job.source) ? previous["assets"][job.source] : nlohmann::json();
             std::error_code error;
@@ -784,7 +839,9 @@ namespace rasm
                 assets[job.source] = entry;
                 continue;
             }
-            const bool cooked = job.model ? cookModel(root, out, job, options, threads, cache, stats) : cookTexture(root, out, job, options, threads, cache, stats);
+            const bool cooked = job.environment ? cookEnvironment(root, out, job)
+                                : job.model     ? cookModel(root, out, job, options, threads, cache, stats)
+                                                : cookTexture(root, out, job, options, threads, cache, stats);
             if (!cooked)
             {
                 fail(job);

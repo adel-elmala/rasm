@@ -42,6 +42,7 @@ namespace rasm
         uint32_t                    threads         = 0;                    // 0: the hardware's
         std::vector<CookInput>      models;                                 // .gltf, .glb, .obj files, or folders (every model under them)
         std::vector<CookInput>      textureFiles;                           // .png, .jpg, .jpeg
+        std::vector<std::string>    environments;                           // .hdr images for loadEnvironment: RGBA16F KTX2, zstd
     };
 
     struct CookStats
