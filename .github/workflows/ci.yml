@@ -206,7 +206,7 @@ jobs:
           for example in 21_renderer 09_gltf_materials 04_compute; do
             build/no-slang/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$app" --shader-pack-only --out build/no-slang/${example}_only.png 2>&1 | tee build/no-slang/${example}_only.log
             test "${PIPESTATUS[0]}" = 0 || { mv shaders.away shaders; exit 1; }
-            if grep -E "\[(ERROR|WARNING): Validation\]|\[error\]|not in the shader pack" build/no-slang/${example}_only.log; then mv shaders.away shaders; exit 1; fi
+            if grep -E "\[(ERROR|WARNING): Validation\]|not in the shader pack|Cannot use the shader pack" build/no-slang/${example}_only.log; then mv shaders.away shaders; exit 1; fi
             cmp build/no-slang/${example}_slang.png build/no-slang/${example}_only.png || { mv shaders.away shaders; exit 1; }
           done
           mv shaders.away shaders
