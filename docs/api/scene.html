@@ -1528,6 +1528,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
   <pre class="sig">EnvironmentHandle loadEnvironment(const std::string& path);</pre>
   <div class="body">
     <p>Loads an equirectangular (2:1 panorama) Radiance <samp>.hdr</samp> image, in the background like <a href="#loadMesh"><code>loadMesh</code></a>. An <a href="engine.html#AssetLoader"><code>AssetLoader</code></a> call; an <code>Engine</code> has it too, for its own loader. A relative path starts from <code>AssetLoaderConfig::assetRoot</code>. The header is read at once; a missing file, another extension or an image that is not HDR logs an error and returns an invalid handle. A worker decodes the pixels. The next <a href="engine.html#beginFrame"><code>beginFrame</code></a> after that creates the textures, and the frame after (or the same one) prepares the light on the GPU, before any pass: about 1 ms for a 2048 × 1024 image. Until then a scene that uses it looks as if it had none.</p>
+    <p>With <code>AssetLoaderConfig::cookedRoot</code>, a <samp>.hdr</samp> that the package holds loads its cooked <samp>.ktx2</samp> instead (<a href="engine.html#rasm-cook"><samp>rasm-cook --environment</samp></a>): the same half floats, read faster, so the lighting is the same. One it lacks loads the source with a warning, or fails under <code>cookedOnly</code>.</p>
     <p>Each call loads the file again (no cache). <a href="#destroyEnvironment"><code>destroyEnvironment</code></a> frees one you no longer need, for example to change the sky with the time of day.</p>
   </div>
 </div>

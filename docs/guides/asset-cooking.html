@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Asset Cooking: Runtime Formats · RASM</title>
 <meta name="description" content="Why a shipped game should not import its source files at run time, and what an offline cook makes instead: one binary file per model with a header, sections and versions, GPU-ready textures (BC stored, or UASTC transcoded at load), content hashes that re-cook only what changed, the same bytes from every run, and the cook as a step of the build with a depfile. Then how rasm-cook and the AssetLoader do it.">
-<meta name="rasm-sources" content="tools/cook/cook.cpp tools/cook/cook.h tools/cook/main.cpp tools/cook/cookShaders.cpp tools/cook/cookShaders.h src/renderer/shaderPack.cpp src/renderer/shaderPack.h src/renderer/pipelineWarmup.cpp src/renderer/pipelineWarmup.h src/renderer/shaderCompiler.cpp tests/shaderPackTests.cpp tools/cook/CMakeLists.txt cmake/RasmCook.cmake cmake/RasmInstall.cmake cmake/rasmConfig.cmake.in src/assets/cookedMesh.cpp src/assets/cookedMesh.h src/assets/cookedAssets.cpp src/assets/meshLoad.cpp src/assets/materialImport.cpp src/assets/textureLoad.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshImport.h src/assets/meshData.h src/assets/ktxImage.cpp include/rasm/types.h include/rasm/rasm_c.h src/c/cLoader.cpp examples/34_cooked_assets/main.cpp examples/CMakeLists.txt examples/exampleArgs.h tests/cookTests.cpp tests/cookedMeshTests.cpp tools/load_bench.py CMakeLists.txt vcpkg.json">
+<meta name="rasm-sources" content="tools/cook/cook.cpp tools/cook/cook.h tools/cook/main.cpp tools/cook/cookShaders.cpp tools/cook/cookShaders.h src/renderer/shaderPack.cpp src/renderer/shaderPack.h src/renderer/pipelineWarmup.cpp src/renderer/pipelineWarmup.h src/renderer/shaderCompiler.cpp tests/shaderPackTests.cpp tools/cook/CMakeLists.txt cmake/RasmCook.cmake cmake/RasmInstall.cmake cmake/rasmConfig.cmake.in src/assets/cookedMesh.cpp src/assets/cookedMesh.h src/assets/cookedAssets.cpp src/assets/meshLoad.cpp src/assets/materialImport.cpp src/assets/textureLoad.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshImport.h src/assets/meshData.h src/assets/ktxImage.cpp include/rasm/types.h include/rasm/rasm_c.h src/c/cLoader.cpp examples/34_cooked_assets/main.cpp examples/CMakeLists.txt examples/exampleArgs.h tests/cookTests.cpp tests/cookedMeshTests.cpp tools/load_bench.py CMakeLists.txt vcpkg.json src/assets/environmentImage.cpp src/assets/environmentLoad.cpp src/renderer/shaderCompiler.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -439,6 +439,48 @@
   <p>Block formats have a fixed size per texel, so they leave room for a general compressor. KTX2 files can carry each level <b>zstd</b>-compressed (supercompression). It is lossless and inflates fast. The helmet's texture blocks shrink from 25.2 MB to 11.6 MB on disk this way: a normal map's BC5 to 36&nbsp;%, a nearly black emissive map to 2&nbsp;%. A higher zstd level costs cook time only: inflating is about as fast for any level.</p>
 </div>
 
+<h3 id="hdr">HDR environments</h3>
+
+<p>An environment image (the sky that lights the scene, <a href="image-based-lighting.html">Image-based lighting</a>) is a texture too, but its texels are brighter than 1, so it needs floats. The usual source is a Radiance <samp>.hdr</samp> file: RGBE, three 8-bit mantissas and one shared exponent, run-length coded. The engine turns it into half floats at load. A cook can store those half floats directly:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The source .hdr: RGBE, decoded at every load into floats, then into half floats.">
+      <rect x="16" y="40" width="60" height="40" class="mem"/><text x="46" y="58" class="mid small">RGBE</text><text x="46" y="72" class="mid small">RLE</text>
+      <line x1="78" y1="60" x2="160" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <text x="119" y="52" class="mid small">decode</text>
+      <rect x="162" y="40" width="62" height="40" class="gpu"/><text x="193" y="64" class="mid small">RGBA16F</text>
+      <text x="120" y="110" class="mid small">4 B a texel on disk, before RLE</text>
+    </svg>
+    <h4>The source, as it is</h4>
+    <p>Each load decodes the run-length code, makes floats and packs them into halves: 24 bytes a texel in memory while it runs.</p>
+    <p class="cost">2048 × 1024: 5.72 MB · 62 ms to decode</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Half floats with zstd: the load only inflates them, and they are the texels the source load makes.">
+      <rect x="16" y="40" width="60" height="40" class="mem"/><text x="46" y="58" class="mid small">RGBA16F</text><text x="46" y="72" class="mid small">zstd</text>
+      <line x1="78" y1="60" x2="160" y2="60" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="119" y="52" class="mid small">inflate</text>
+      <rect x="162" y="40" width="62" height="40" class="gpu"/><text x="193" y="64" class="mid small">RGBA16F</text>
+      <text x="120" y="110" class="mid small">8 B a texel, before zstd</text>
+    </svg>
+    <h4>Half floats, zstd</h4>
+    <p>The cook does the decode once and keeps its result, so the texels, the lit scene and the sky are the same pixels. zstd takes back the doubled size: the constant alpha and the many near-equal halves pack well.</p>
+    <p class="cost">4.57 MB · 26 ms to inflate · lossless</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="BC6H: one byte a texel, sampled as it is, but lossy and slow to encode.">
+      <rect x="16" y="50" width="40" height="20" class="mem"/><text x="36" y="90" class="mid small">BC6H</text>
+      <line x1="58" y1="60" x2="160" y2="60" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <rect x="162" y="40" width="62" height="40" class="gpu"/><text x="193" y="64" class="mid small">BC6H</text>
+      <text x="120" y="118" class="mid small">1 B a texel</text>
+    </svg>
+    <h4>BC6H, a block format</h4>
+    <p>The HDR block format: a quarter of the size, sampled as it is. But it is lossy, its encoders are slow and few, and an environment is only read once, to make the lighting cubes, so its video memory does not last.</p>
+    <p class="cost">about 2.1 MB before zstd · lossy · desktop GPUs</p>
+  </div>
+</div>
+
 <h2 id="build-step"><span class="n">7</span>A step of the build</h2>
 
 <p>The cook belongs in the build, next to the compiler: a build that makes the game also makes its package. The build tool needs to know when to run it again, so the cook writes a <b>depfile</b>: the list of every file it read.</p>
@@ -577,6 +619,78 @@
   <figcaption>Click a file to edit it, or the compiler to update it: the right side is a player's first start, with an empty disk cache. Cook again to bring the pack up to date. Turn off the compiler in the game to see which edits break a start.</figcaption>
 </figure>
 
+<h3 id="no-text">Shipping no shader text: a second key</h3>
+
+<p>The key above is made of the shader's text, so the game must ship the text, only to hash it. A game that wants to ship the compiled code alone needs a key it can make without the text. A shader's text is fixed by the engine's build; what changes from one request to another is only <b>which</b> shader: its name, its entry point and the <code class="lang-text">#define</code> lines of its variant. So the pack gets a second key, made of those, and a second index.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Each row of the pack has two keys: the source key, a hash of the name, entry point, defines, the text and its included files, and the name key, a hash of the name, entry point and defines only. A development build with the text finds rows by the source key, so an edited shader misses and compiles. A shipped game without the text finds rows by the name key. Since the name key cannot see an edit, the pack says which engine cooked it and holds the struct layouts its shaders read; the game checks both once at start, and refuses the pack with an error that says to cook it again.">
+    <text x="20" y="22" class="title t-mem">a row of the pack</text>
+    <rect x="20" y="34" width="190" height="44" rx="4" class="mem"/>
+    <text x="115" y="53" class="mid small title">source key</text>
+    <text x="115" y="69" class="mid small">name, entry, defines, text, includes</text>
+    <rect x="210" y="34" width="170" height="44" rx="4" class="mem o-75"/>
+    <text x="295" y="53" class="mid small title">name key</text>
+    <text x="295" y="69" class="mid small">name, entry, defines</text>
+    <rect x="380" y="34" width="360" height="44" rx="4" class="shader o-50"/>
+    <text x="560" y="61" class="mid small">compiled code + struct layouts</text>
+
+    <rect x="20" y="118" width="330" height="94" rx="6" class="zone"/>
+    <text x="36" y="138" class="small title">development: the text is there</text>
+    <text x="36" y="158" class="small">hash the text the engine reads</text>
+    <text x="36" y="176" class="small">an edited shader misses: it compiles</text>
+    <text x="36" y="196" class="small t-ok">a stale pack can never be used</text>
+    <line x1="115" y1="116" x2="115" y2="82" class="arrow ok" marker-end="url(#ah-ok)"/>
+
+    <rect x="410" y="118" width="330" height="94" rx="6" class="zone"/>
+    <text x="426" y="138" class="small title">shipped: no text, no compiler</text>
+    <text x="426" y="158" class="small">hash only what the request names</text>
+    <text x="426" y="176" class="small">a shader the pack lacks: an error names it</text>
+    <text x="426" y="196" class="small t-bad">an edit is invisible: the pack is trusted</text>
+    <path d="M575,118 V100 H295 V82" class="arrow ok" marker-end="url(#ah-ok)"/>
+
+    <rect x="20" y="236" width="720" height="78" rx="6" class="cpu o-50"/>
+    <text x="36" y="256" class="small title">so the pack is checked once, at start, before it is trusted</text>
+    <text x="36" y="276" class="small">the header names the engine build that cooked it · the pack holds the layouts of the structs its shaders read</text>
+    <text x="36" y="296" class="small">another build or another layout: the start fails with one error, "cook it again", not a wrong frame later</text>
+  </svg>
+  <figcaption>Two keys for one entry. The source key keeps development safe: any edit misses. The name key lets a game ship no shader text; it is safe only because the pack and the engine are checked to belong together.</figcaption>
+</figure>
+
+<div class="split">
+  <div class="bad">
+    <h4>Find by name, and trust nothing else</h4>
+    <svg viewBox="0 0 320 130" role="img" aria-label="A pack cooked by an older engine whose struct moved a field: the game finds every shader by name and draws with wrong offsets.">
+      <rect x="10" y="14" width="140" height="30" rx="4" class="box"/><text x="80" y="34" class="mid small">old pack</text>
+      <rect x="170" y="14" width="140" height="30" rx="4" class="box"/><text x="240" y="34" class="mid small">new engine</text>
+      <line x1="160" y1="44" x2="160" y2="74" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="40" y="78" width="240" height="34" rx="4" class="bad"/><text x="160" y="99" class="mid small">every name found: garbage on screen</text>
+    </svg>
+    <p>A name says which shader, not which version of it. A pack from another build reads fields at the wrong offsets.</p>
+  </div>
+  <div class="good">
+    <h4>Find by name, after one check</h4>
+    <svg viewBox="0 0 320 130" role="img" aria-label="The same old pack: its engine version or struct layouts differ, so the start fails with an error that says to cook again.">
+      <rect x="10" y="14" width="140" height="30" rx="4" class="box"/><text x="80" y="34" class="mid small">old pack</text>
+      <rect x="170" y="14" width="140" height="30" rx="4" class="box"/><text x="240" y="34" class="mid small">new engine</text>
+      <line x1="160" y1="44" x2="160" y2="74" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <rect x="40" y="78" width="240" height="34" rx="4" class="ok"/><text x="160" y="99" class="mid small">start fails: "cook it again"</text>
+    </svg>
+    <p>The check runs once. After it, every lookup is one binary search, and no text is read.</p>
+  </div>
+</div>
+
+<h3 id="made-in-code">Shaders made in code</h3>
+
+<p>An application may build a shader's text in code: a string in the program, or text with its own <code class="lang-text">#define</code> lines put in front. The cook cannot read the program, so it cannot know that text. A <b>record</b> closes the gap: a development run writes each shader it was asked for and the pack does not hold (name, entry point and text) to a file, and the cook reads that file as one more list. A shader recorded again with the same name, entry point and defines takes the old one's place, so an edited shader does not pile up.</p>
+
+<ol class="flow">
+  <li class="cpu"><b>Run once</b><span>with the pack and a record file</span></li>
+  <li class="mem"><b>The record</b><span>each shader the pack lacked: name, entry, text</span></li>
+  <li class="cpu"><b>Cook</b><span>the engine's list and the record</span></li>
+  <li class="shader"><b>The pack</b><span>holds the application's shaders too</span></li>
+</ol>
+
 <h2 id="example"><span class="n">9</span>Worked example</h2>
 
 <p>The helmet of section 3: one glTF with a 559 KB buffer and five 2048² JPEGs, cooked with BC textures.</p>
@@ -635,7 +749,7 @@
     <rect x="186" y="136" width="150" height="48" rx="6" class="cpu"/><text x="261" y="156" class="mid mono small">buildMeshLods</text><text x="261" y="172" class="mid mono small">buildMeshlets</text>
     <rect x="346" y="136" width="170" height="48" rx="6" class="cpu"/><text x="431" y="156" class="mid mono small">cookCachedImage</text><text x="431" y="172" class="mid small">.cache, or encodeTexture</text>
     <rect x="526" y="136" width="200" height="48" rx="6" class="mem"/><text x="626" y="156" class="mid mono small">writeCookedMesh</text><text x="626" y="172" class="mid small">→ .rmesh, temp + rename</text>
-    <text x="736" y="126" class="end small t-faint">a lone texture: cookTexture → .ktx2</text>
+    <text x="736" y="126" class="end small t-faint">a lone texture: cookTexture · an environment: cookEnvironment → .ktx2</text>
     <text x="20" y="216" class="small">Then the manifest rasm-cook.json (sorted keys) and the depfile. Outputs of inputs no longer listed are deleted.</text>
 
     <line x1="20" y1="232" x2="740" y2="232" class="dashed"/>
@@ -672,7 +786,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Inputs</td><td>a list of models and textures</td><td><samp>.gltf</samp>, <samp>.glb</samp>, <samp>.obj</samp> models, or folders (every model under them, in name order); lone <samp>.png</samp> and <samp>.jpg</samp> textures with their slot (<samp>--color-texture</samp>, <samp>--data-texture</samp>, <samp>--normal-texture</samp>). Each must be under <samp>--source</samp>, the game's <code>assetRoot</code>; two inputs cooked to one file are refused. Environments, fonts and point clouds are not cooked.</td></tr>
+  <tr><td>Inputs</td><td>a list of models and textures</td><td><samp>.gltf</samp>, <samp>.glb</samp>, <samp>.obj</samp> models, or folders (every model under them, in name order); lone <samp>.png</samp> and <samp>.jpg</samp> textures with their slot (<samp>--color-texture</samp>, <samp>--data-texture</samp>, <samp>--normal-texture</samp>). <samp>.hdr</samp> environments (<samp>--environment</samp>, <a href="#environments-in-rasm">below</a>). Each must be under <samp>--source</samp>, the game's <code>assetRoot</code>; two inputs cooked to one file are refused. Fonts and point clouds are not cooked.</td></tr>
   <tr><td>The model file</td><td>a header, a section table, sections</td><td><code>CookedHeader</code> (64 B, magic <samp>RASMMESH</samp>, little-endian), <code>CookedSectionEntry</code> (24 B), then <code>CookedSection</code> 1 to 5: sub-meshes (each with its vertices, indices, LODs, meshlets, colors, skin, morphs), animation, materials, textures, blobs (the KTX2 files). Sections and arrays start on <code>SECTION_ALIGNMENT</code> (16 B).</td></tr>
   <tr><td>Versions</td><td>major, minor, layout key</td><td><code>COOKED_MESH_MAJOR</code> (1): another is refused. <code>COOKED_MESH_MINOR</code> (0): a newer one only adds sections, which <code>readCookedMesh</code> skips. The layout key, <code>getCookedLayoutKey</code>, must match too. Each refusal names the format and says to cook again with this RASM's <samp>rasm-cook</samp>.</td></tr>
   <tr><td>Checks</td><td>every count and index</td><td><code>readCookedMesh</code>: the file size, each section's bounds, each count against the bytes left (<code>getCount</code>), then every index the GPU or the animation reads (<code>checkSubMesh</code>, <code>checkAnimation</code>, <code>checkModel</code>), before anything is used.</td></tr>
@@ -680,7 +794,7 @@
   <tr><td>Determinism</td><td>the same bytes</td><td>Inputs sorted, sections in a fixed order, padding zeroed, no times; written arrays are structs without padding (<code>static_assert</code>s on their sizes in <code>src/assets/cookedMesh.cpp</code>). Debug and Release cooks, and 3- and 24-thread cooks, give the same bytes (<code>tests/cookTests.cpp</code> checks a second cook).</td></tr>
   <tr><td>Textures</td><td>BC stored, UASTC or ETC1S transcoded</td><td><code>CookTextures</code>: <code>BC</code> (default: BC7, BC5 for normal maps, BC4 for occlusion, zstd), <code>UASTC</code> (zstd), <code>ETC1S</code>. <code>encodeTexture</code> encodes UASTC (or ETC1S) with libktx, transcodes to BC once for <code>BC</code>, and deflates with zstd at <code>ZSTD_LEVEL</code> (18). A glTF's own KTX2 images (<samp>KHR_texture_basisu</samp>) are kept as they are. Mips are made as a load makes them (<code>rhi::buildTextureLevels</code>: sRGB-aware, normals renormalized).</td></tr>
   <tr><td>Build step</td><td>a depfile</td><td><code>rasm_cook_assets</code>: an <code>add_custom_command</code> whose output is the manifest, with <code>DEPFILE</code>, and a target. The step also depends on <code>rasm::cook</code>, so a new cook tool runs it again.</td></tr>
-  <tr><td>Load</td><td>look the path up</td><td><code>findCookedPath</code> for <code>loadMesh</code>, <code>loadGLTF</code> and <code>loadTexture</code> of a cookable extension: the path relative to <code>assetRoot</code> is looked up in the manifest, read once (<code>readCookedManifest</code>). Not there: a warning and the source, or with <code>cookedOnly</code> an error and an invalid handle. A <samp>.rmesh</samp> path also loads directly.</td></tr>
+  <tr><td>Load</td><td>look the path up</td><td><code>findCookedPath</code> for <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code> and <code>loadEnvironment</code> of a cookable extension: the path relative to <code>assetRoot</code> is looked up in the manifest, read once (<code>readCookedManifest</code>). Not there: a warning and the source, or with <code>cookedOnly</code> an error and an invalid handle. A <samp>.rmesh</samp> path also loads directly.</td></tr>
 </table>
 </div>
 
@@ -742,10 +856,10 @@
 
 <h3 id="pack-in-rasm">The shader pack</h3>
 
-<p><samp>rasm-cook shaders</samp> (<code>cookShaders</code> in <code>tools/cook/cookShaders.cpp</code>) cooks the pack of <a href="#shader-pack">section 8</a>, and <code>rasm_cook_shaders</code> makes it a build step. <code>RendererConfig::shaderPack</code> (and <code>EngineConfig</code>'s; C: <code class="lang-text">shader_pack</code>, 1.21) names it. The lists are the warm-up's own (<a href="shader-warmup.html#in-rasm">Shader warm-up</a>): <code>listPackShaders</code> runs <code>listWarmupShaders</code>, <code>listSceneShaders</code> and <code>listDebugShaders</code> over every case.</p>
+<p><samp>rasm-cook shaders</samp> (<code>cookShaders</code> in <code>tools/cook/cookShaders.cpp</code>) cooks the pack of <a href="#shader-pack">section 8</a>, and <code>rasm_cook_shaders</code> makes it a build step. <code>RendererConfig::shaderPack</code> (and <code>EngineConfig</code>'s; C: <code class="lang-text">shader_pack</code>, 1.21) names it; <code>RendererConfig::shaderPackOnly</code> (C: <code class="lang-text">shader_pack_only</code>, 1.23) makes it the only source of shaders, found by the <a href="#no-text">second key</a>, so a game ships no <samp>.slang</samp> file. The lists are the warm-up's own (<a href="shader-warmup.html#in-rasm">Shader warm-up</a>): <code>listPackShaders</code> runs <code>listWarmupShaders</code>, <code>listSceneShaders</code> and <code>listDebugShaders</code> over every case.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 16-byte header: magic RPAK, SHADER_PACK_VERSION, the index size. The index: the compiler that cooked it, the count, then per shader its 16-byte key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the SPIR-V, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key, then reads one entry, checks its checksum and decodes it.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 16-byte header: magic RPAK, SHADER_PACK_VERSION, the index size. The index: the compiler that cooked it, the engine version, the struct layouts per push constant struct, the count, then per shader its 16-byte key, its 16-byte variant key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the SPIR-V, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key (findVariant by variant key, in a second order made at open), then reads one entry, checks its checksum and decodes it.">
     <text x="20" y="22" class="title t-mem">shaders.rpak, little-endian</text>
     <rect x="20" y="34" width="70" height="44" rx="4" class="mem"/>
     <text x="55" y="53" class="mid small">header</text>
@@ -761,10 +875,10 @@
     <line x1="55" y1="78" x2="55" y2="96" class="arrow thin" marker-end="url(#ah)"/>
     <rect x="90" y="122" width="300" height="94" rx="6" class="zone"/>
     <text x="102" y="140" class="small title">an index row</text>
-    <text x="102" y="158" class="small mono">key: 2 × uint64</text>
+    <text x="102" y="158" class="small mono">key, variant key: 2 × 2 × uint64</text>
     <text x="102" y="174" class="small mono">module name, entry point</text>
     <text x="102" y="190" class="small mono">offset, size, checksum</text>
-    <text x="102" y="206" class="small t-faint">first: the compiler, the count</text>
+    <text x="102" y="206" class="small t-faint">first: compiler, engine, layouts, count</text>
     <line x1="200" y1="78" x2="200" y2="118" class="arrow thin" marker-end="url(#ah)"/>
     <rect x="420" y="122" width="320" height="94" rx="6" class="zone"/>
     <text x="432" y="140" class="small title">an entry, as a cache entry's payload</text>
@@ -774,21 +888,34 @@
     <text x="432" y="206" class="small t-faint">checked by validateRasmStructs at use</text>
     <line x1="560" y1="78" x2="560" y2="118" class="arrow thin" marker-end="url(#ah)"/>
     <text x="20" y="242" class="small">start: <tspan class="mono">ShaderPack::open</tspan> reads the header and the index (a few KB)</text>
-    <text x="20" y="260" class="small">each shader: <tspan class="mono">find</tspan> binary-searches the key, reads one entry, checks it, decodes it</text>
+    <text x="20" y="260" class="small">each shader: <tspan class="mono">find</tspan> (or <tspan class="mono">findVariant</tspan>) binary-searches its key, reads one entry, checks it</text>
   </svg>
-  <figcaption>The pack is one file. Only its index is read at startup; a shader's entry is read when the shader is asked for, on a shader worker, like a disk cache entry. Its key is the shader's key without the compiler: <code>SHADER_CACHE_KEY_VERSION</code>, the target, every file of <samp>shaders/lib</samp>, then the module name, the entry point and the source with its <code>#define</code> lines.</figcaption>
+  <figcaption>The pack is one file. Only its index is read at startup; a shader's entry is read when the shader is asked for, on a shader worker, like a disk cache entry. Its key is the shader's key without the compiler: <code>SHADER_CACHE_KEY_VERSION</code>, the target, every file of <samp>shaders/lib</samp>, then the module name, the entry point and the source with its <code class="lang-text">#define</code> lines. The variant key (<code>ShaderCompiler::getVariantKey</code>, <a href="#no-text">the second key</a>) is <code>SHADER_CACHE_KEY_VERSION</code>, the target, the module name, the entry point and the <code class="lang-text">#define</code> lines at the head of the source, no file.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Lookup</td><td>pack, cache, compiler</td><td><code>ShaderCompiler::readStoredEntry</code>: <code>ShaderPack::find</code>, then the disk cache; a miss compiles. A pack hit is not copied to the disk cache. The shutdown line counts each: <samp>Shaders: N from the pack, N from the cache, N compiled</samp>.</td></tr>
+  <tr><td>No shader text</td><td>a second key, checked once</td><td><code>shaderPackOnly</code>: <code>ShaderCompiler::initializePackOnly</code> opens the pack, refuses it unless its engine version is <code>ShaderCompiler::getEngineVersion</code> (<samp>RASM</samp>, the project version and <code>SHADER_CACHE_KEY_VERSION</code>) and every layout record passes <code>validateRasmStructs</code>, with one error: <samp>The shader pack ... was cooked by ..., and this is ...: cook it again</samp>. Then every request is found by <code>findVariant</code>; no shader folder, disk cache or Slang session is used, and the renderer reads no shader file (<code>readShaderFile</code> gives empty text). A miss logs <samp>Shader '...' (entry point ..., defines) is not in the shader pack, the only source of shaders</samp>. The cook refuses two sources with one variant key.</td></tr>
   <tr><td>No compiler</td><td>an error names the shader</td><td>The CMake option <samp>RASM_SLANG</samp> (on by default) builds <code>src/renderer/slangCompiler.cpp</code> and links Slang. Off, <code>rasm::renderer</code> has no Slang: without a pack the renderer does not start, and a shader the pack lacks logs <samp>Shader '...' (entry point ...) is not in the shader pack</samp>.</td></tr>
   <tr><td>Variants</td><td>every one the engine can ask for</td><td><code>listPackShaders</code>: the warm-up's list with every device feature on, for each case of sample rate shading and an encoded swapchain view (the only features that change a source rather than add shaders), each of the 8 kinds of scene target (motion, samples, export) and each debug variant: 216 shaders, 16 MB.</td></tr>
-  <tr><td>Application shaders</td><td>listed by the game</td><td><samp>--list &lt;file&gt;</samp> (<code>parseShaderList</code>): <samp>&lt;name&gt; &lt;stage&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the name given to <code>createPipeline</code>, <code>createComputePipeline</code> or <code>createShader</code>. The source must be the file's text; the key leaves out carriage returns, so CRLF and LF files and text and binary reads give one key.</td></tr>
+  <tr><td>Application shaders</td><td>listed by the game, or recorded</td><td><samp>--list &lt;file&gt;</samp> (<code>parseShaderList</code>): <samp>&lt;name&gt; &lt;stage&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the name given to <code>createPipeline</code>, <code>createComputePipeline</code> or <code>createShader</code>. The source must be the file's text; the key leaves out carriage returns, so CRLF and LF files and text and binary reads give one key. Shaders made in code: <code>RendererConfig::shaderRecord</code> (C: <code class="lang-text">shader_record</code>, 1.23) names a file to which <code>ShaderCompiler::writeRecord</code> adds, at shutdown, each request the pack did not hold (<code>writeShaderRecord</code>; a request with the variant key of one in the file replaces it), and <samp>--record &lt;file&gt;</samp> (<samp>RECORD</samp> in <code>rasm_cook_shaders</code>) cooks them. A recorded shader with the variant key of one the engine lists is left out with a warning.</td></tr>
   <tr><td>Incremental</td><td>keep what is the same</td><td>An entry of the pack at <samp>--out</samp> is kept when its key is still asked for and the pack was cooked by this compiler (<code>getCompilerVersion</code>: Slang's release and a hash of its library file and every compile option); a pack with nothing new is not written (its time is set, so the build step does not run again). Cooks on 3 and 24 threads give the same bytes; a Debug cook gives the same shaders, with its Debug Slang library named in the header.</td></tr>
 </table>
 </div>
+
+<h3 id="environments-in-rasm">Cooked environments</h3>
+
+<p><samp>rasm-cook --environment sky.hdr</samp> (<samp>ENVIRONMENTS</samp> in <code>rasm_cook_assets</code>) cooks a <samp>.hdr</samp> into a <samp>.ktx2</samp> beside the models (<code>cookEnvironment</code>): one RGBA16F level, zstd at <code>ZSTD_LEVEL</code>, the manifest entry marked <samp>"kind": "environment"</samp>. Its texels are <code>decodeHdrEnvironment</code>'s, the function a source load runs, so a frame lit by the cooked file is the frame lit by the <samp>.hdr</samp>, byte for byte. <code>loadEnvironment</code> maps the path through <code>cookedRoot</code> as <code>loadMesh</code> does; the bake that makes the lighting cubes runs at load as before (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>).</p>
+
+<div class="stats">
+  <div><b>5.72 → 4.57 MB</b><span><samp>venice_sunset_2k</samp> on disk</span><small>.hdr against RGBA16F with zstd</small></div>
+  <div><b>62 → 26 ms</b><span>the decode on a load worker</span><small>2048 × 1024, Release, median of 5</small></div>
+  <div><b>0 px</b><span>changed in 08, 09, 13, 20</span><small>the same texels, so the same frames</small></div>
+</div>
+
+<p>Not cooked: the lighting cubes themselves. Their bake is a few compute dispatches once per environment, while the cubes at RGBA16F with mips (the 512² sky cube, the 256² specular cube, the 32² irradiance cube) would be about 21 MB, five times the image. BC6H was left out: libktx has no BC6H encoder, and the image is only read by the bake.</p>
 
 <h3>Measured</h3>
 
@@ -836,6 +963,18 @@
   <div><b>16 MB</b><span>the pack on disk</span><small>uncompressed SPIR-V and layouts</small></div>
 </div>
 
+<p>From the pack alone (<code>shaderPackOnly</code>, the same machine, a later build, median of 7 cold starts, interleaved): the start is the pack's start. The second key costs nothing, and no shader file is read.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Example</th><th>Cold, the pack</th><th>Cold, pack only</th><th>Cold, pack only, no Slang in the build</th></tr>
+  <tr><td><code>05_city</code></td><td>880 ms</td><td>859 ms</td><td>865 ms</td></tr>
+  <tr><td><code>08_ibl</code></td><td>801 ms</td><td>804 ms</td><td>792 ms</td></tr>
+  <tr><td><code>31_oit</code></td><td>1414 ms</td><td>1411 ms</td><td>1401 ms</td></tr>
+  <tr><td><code>34_cooked_assets</code></td><td>881 ms</td><td>876 ms</td><td>864 ms</td></tr>
+</table>
+</div>
+
 <p>A cold start with the pack is within 20 to 50 ms of a warm one: the rest is the driver filling its pipeline cache. A cold start without it is the start of <code>main</code> before this pack (1854 to 2699 ms on the same examples).</p>
 
 <h3>Where it lives in code</h3>
@@ -849,10 +988,11 @@
   <tr><td>The <samp>.rmesh</samp> format</td><td><code>CookedHeader</code>, <code>CookedSection</code>, <code>CookedModel</code>, <code>getCookedLayoutKey</code>, <code>writeCookedMesh</code>, <code>readCookedMesh</code>, <code>checkCookedHeader</code>, <code>dropCookedLods</code> in <code>src/assets/cookedMesh.h</code> and <code>src/assets/cookedMesh.cpp</code></td></tr>
   <tr><td>The manifest at load</td><td><code>readCookedManifest</code>, <code>findCookedPath</code>, <code>checkCookedTextures</code> in <code>src/assets/cookedAssets.cpp</code></td></tr>
   <tr><td>The cooked load</td><td><code>runCookedMeshImport</code>, <code>spawnCookedChildJobs</code> in <code>src/assets/meshLoad.cpp</code>; <code>loadCookedMaterial</code>, <code>createImportTexture</code>, <code>readGltfMaterial</code> (shared with the cook) in <code>src/assets/materialImport.cpp</code></td></tr>
-  <tr><td>Settings</td><td><code>AssetLoaderConfig::cookedRoot</code>, <code>cookedOnly</code> (and <code>EngineConfig</code>'s), <code>RendererConfig::shaderPack</code> in <code>include/rasm/types.h</code>; C: <code>rasm_asset_loader_config</code>'s <code>cooked_root</code>, <code>cooked_only</code> (1.20), <code>rasm_renderer_config</code>'s <code class="lang-text">shader_pack</code> (1.21)</td></tr>
-  <tr><td>The shader pack</td><td><code>ShaderCookOptions</code>, <code>cookShaders</code>, <code>parseShaderList</code> in <code>tools/cook/cookShaders.cpp</code>; <code>rasm_cook_shaders</code> in <code>cmake/RasmCook.cmake</code>; <code>ShaderPack</code>, <code>writeShaderPack</code> in <code>src/renderer/shaderPack.cpp</code>; <code>listPackShaders</code> in <code>src/renderer/pipelineWarmup.cpp</code>; the lookup in <code>ShaderCompiler::readStoredEntry</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/cookedMeshTests.cpp</code> (read back, same bytes, refusals, newer minor, damaged indices), <code>tests/cookTests.cpp</code> (block formats, a second cook skips and gives the same bytes), <code>tests/shaderPackTests.cpp</code> (same bytes in any order, damaged packs, the list file, the pack covers the warm-up, a pack hit and a miss after a <samp>lib/</samp> edit)</td></tr>
-  <tr><td>Example and bench</td><td><code>examples/34_cooked_assets/main.cpp</code> (<samp>--source</samp>, <samp>--no-pack</samp>, <samp>--measure</samp>); every example takes <samp>--cooked &lt;dir&gt;</samp> and <samp>--shader-pack &lt;file&gt;</samp> (<code>examples/exampleArgs.h</code>); <code>tools/load_bench.py</code> <samp>--cooked</samp>, <samp>--cooked-only</samp></td></tr>
+  <tr><td>Settings</td><td><code>AssetLoaderConfig::cookedRoot</code>, <code>cookedOnly</code> (and <code>EngineConfig</code>'s), <code>RendererConfig::shaderPack</code>, <code>shaderPackOnly</code>, <code>shaderRecord</code> in <code>include/rasm/types.h</code>; C: <code>rasm_asset_loader_config</code>'s <code>cooked_root</code>, <code>cooked_only</code> (1.20), <code>rasm_renderer_config</code>'s <code class="lang-text">shader_pack</code> (1.21), <code class="lang-text">shader_pack_only</code>, <code class="lang-text">shader_record</code> (1.23)</td></tr>
+  <tr><td>The shader pack</td><td><code>ShaderCookOptions</code>, <code>cookShaders</code>, <code>parseShaderList</code> in <code>tools/cook/cookShaders.cpp</code>; <code>rasm_cook_shaders</code> in <code>cmake/RasmCook.cmake</code>; <code>ShaderPack</code>, <code>writeShaderPack</code>, <code>readShaderRecord</code>, <code>writeShaderRecord</code> in <code>src/renderer/shaderPack.cpp</code>; <code>listPackShaders</code>, <code>readShaderFile</code> in <code>src/renderer/pipelineWarmup.cpp</code>; the lookup in <code>ShaderCompiler::readStoredEntry</code>, the second key in <code>ShaderCompiler::getVariantKey</code>, the pack-only start in <code>ShaderCompiler::initializePackOnly</code></td></tr>
+  <tr><td>Environments</td><td><code>cookEnvironment</code> in <code>tools/cook/cook.cpp</code>; <code>decodeHdrEnvironment</code>, <code>readKtxEnvironmentSize</code>, <code>decodeKtxEnvironment</code> in <code>src/assets/environmentImage.cpp</code>; <code>AssetLoader::Impl::loadEnvironment</code> in <code>src/assets/environmentLoad.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/cookedMeshTests.cpp</code> (read back, same bytes, refusals, newer minor, damaged indices), <code>tests/cookTests.cpp</code> (block formats, a second cook skips and gives the same bytes, an environment's texels are the source load's), <code>tests/shaderPackTests.cpp</code> (same bytes in any order, damaged packs, the list file, the pack covers the warm-up, a pack hit and a miss after a <samp>lib/</samp> edit, variant keys without the files, a pack-only start and its refusals, the record)</td></tr>
+  <tr><td>Example and bench</td><td><code>examples/34_cooked_assets/main.cpp</code> (<samp>--source</samp>, <samp>--no-pack</samp>, <samp>--measure</samp>); every example takes <samp>--cooked &lt;dir&gt;</samp>, <samp>--shader-pack &lt;file&gt;</samp>, <samp>--shader-pack-only</samp> and <samp>--record-shaders &lt;file&gt;</samp> (<code>examples/exampleArgs.h</code>); <code>tools/load_bench.py</code> <samp>--cooked</samp>, <samp>--cooked-only</samp></td></tr>
   <tr><td>API</td><td><a href="../api/engine.html#cooking">rasm-cook and rasm_cook_assets</a>, <a href="../api/engine.html#rasm_cook_shaders">rasm_cook_shaders</a>, <a href="../api/engine.html#EngineConfig">EngineConfig</a>, <a href="../api/types.html#RendererConfig">AssetLoaderConfig</a>, <a href="../api/c-api.html#rasm_asset_loader_create">C API</a></td></tr>
 </table>
 </div>
@@ -867,6 +1007,7 @@
     <li>A change to what the geometry means (the pool layout, the LODs, the meshlets) bumps <code>COOKED_LAYOUT_VERSION</code>. A cook change that writes other bytes from the same input bumps <code>COOK_VERSION</code>. A new encoder setting goes into <code>hashOptions</code>.</li>
     <li>A new section is a new <code>CookedSection</code> and a <code>COOKED_MESH_MINOR</code> bump; a section that changes or goes is a <code>COOKED_MESH_MAJOR</code> bump.</li>
     <li>A game built with <samp>-DRASM_SLANG=OFF</samp> cooks its pack from the shader folder it ships, after every shader edit (<code>rasm_cook_shaders</code> does it in the build). A new pipeline gets its shaders in the warm-up's lists, which the pack lists too; a new compile option bumps <code>SHADER_CACHE_KEY_VERSION</code>, since a pack's key holds no compiler.</li>
+    <li>A game that sets <code>shaderPackOnly</code> ships the pack its own RASM build cooked, with every application shader in it (<samp>--list</samp> or <samp>--record</samp>). The check at start covers the engine version and the struct layouts, not a shader whose text changed: in development, leave <code>shaderPackOnly</code> off, so an edit misses and compiles. A variant's <code class="lang-text">#define</code> lines go at the head of its source (<code>getShaderVariant</code>), where the variant key reads them.</li>
     <li>Arrays are written as they are in memory: a struct written that way has no padding, and its size is asserted in <code>src/assets/cookedMesh.cpp</code>.</li>
     <li><code>readCookedMesh</code> checks every count, offset and index before anything is used. A new field that is an index gets its check there.</li>
     <li>The cook and the load share the import (<code>parseMeshFile</code>, <code>readGltfMaterial</code>, <code>buildMeshLods</code>, <code>buildMeshlets</code>), so a cooked model looks like its source. With <code>meshLods</code> off the load drops the LODs (<code>dropCookedLods</code>).</li>
