@@ -1,2 +1,2 @@
 // Written by .claude/skills/sync-docs/scripts/docsync.py. Do not edit by hand.
-window.RASM_DOCS_SYNC = { commit: "e2c67b99a0e8f5c367dd064b62e180e9cdd1774a", date: "2026-12-01" };
+window.RASM_DOCS_SYNC = { commit: "f8777aad0c3bc78dc48d3d8616ea016ff4384f24", date: "2026-12-01" };
