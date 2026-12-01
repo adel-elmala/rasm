@@ -245,3 +245,145 @@ RasmLab.register("cook-textures", function (lab) {
             note.set(`${n} textures on ${w} worker${w === 1 ? "" : "s"}: the BC files are in after ${fmt(spans[0])}, the UASTC ones after ${fmt(spans[1])}. The video memory is the same; UASTC buys a package every GPU reads.`, "ok");
     });
 });
+
+// Section 8: a shader pack. Each shader's key is a hash of the pack's format version, every included file, its own
+// pass file with its variant defines, its name and entry point: not the compiler. A cook made with the same compiler
+// keeps the entries whose key is unchanged and compiles the rest; with another compiler it compiles every shader. A
+// player's first start (no disk cache) finds a shader in the pack, or compiles it when the game has the compiler, or
+// stops with an error that names it. The hash is FNV-1a, 32 bits.
+RasmLab.register("shader-pack", function (lab) {
+    const svg = lab.svg(760, 316, "Shader files on the left with the compiler; shaders on the right, each with its key now and in the pack, and where it comes from on a first start: the pack, a compile, or an error when the game has no compiler.");
+    const FILES = [
+        { name: "lib/common.slang", lib: true },
+        { name: "lib/lighting.slang", lib: true },
+        { name: "passes/scene.slang", lib: false },
+        { name: "passes/cull.slang", lib: false },
+        { name: "my/post.slang", lib: false },
+    ];
+    const SHADERS = [
+        { name: "scene.frag", file: "passes/scene.slang", defines: "" },
+        { name: "scene.frag, MSAA", file: "passes/scene.slang", defines: "#define COVERAGE" },
+        { name: "scene.frag, TAA", file: "passes/scene.slang", defines: "#define MOTION" },
+        { name: "cull.comp", file: "passes/cull.slang", defines: "" },
+        { name: "post.frag, the game's own", file: "my/post.slang", defines: "" },
+    ];
+
+    const compilerInGame = lab.toggle({ label: "The game has the compiler", value: true });
+    lab.button("Cook the pack", function () { cook(); });
+    const packOut = lab.readout("from the pack");
+    const compileOut = lab.readout("compiled at start");
+    const errorOut = lab.readout("errors");
+    const note = lab.note();
+
+    const edits = {};
+    FILES.forEach(function (file) { edits[file.name] = 0; });
+    let compiler = 1;
+    let pack = {};
+    let packCompiler = 0;
+    let lastCook = { compiled: 0, kept: 0 };
+
+    function fnv(text) {
+        let h = 0x811c9dc5;
+        for (let i = 0; i < text.length; i++) {
+            h ^= text.charCodeAt(i);
+            h = Math.imul(h, 0x01000193) >>> 0;
+        }
+        return ("00000000" + h.toString(16)).slice(-8);
+    }
+    function key(shader) {
+        let text = "pack 1";
+        FILES.forEach(function (file) { if (file.lib) text += "|" + file.name + "#" + edits[file.name]; });
+        return fnv(text + "|" + shader.defines + "|" + shader.file + "#" + edits[shader.file] + "|" + shader.name);
+    }
+    function cook() {
+        const next = {};
+        let compiled = 0;
+        let kept = 0;
+        SHADERS.forEach(function (shader) {
+            const k = key(shader);
+            if (packCompiler === compiler && pack[k]) kept += 1;
+            else compiled += 1;
+            next[k] = true;
+        });
+        pack = next;
+        packCompiler = compiler;
+        lastCook = { compiled: compiled, kept: kept };
+    }
+    cook();
+
+    lab.el(svg, "text", { x: 20, y: 22, class: "title", text: "files: click one to edit it" });
+    lab.el(svg, "text", { x: 330, y: 22, class: "title", text: "shaders on a first start" });
+    const arrows = lab.el(svg, "g", {});
+    FILES.forEach(function (file, i) {
+        const g = lab.el(svg, "g", {});
+        file.y = 36 + i * 34;
+        file.rect = lab.el(g, "rect", { x: 20, y: file.y, width: 200, height: 26, rx: 4 });
+        lab.el(g, "text", { x: 30, y: file.y + 17, class: "small mono", text: file.name });
+        file.mark = lab.el(g, "text", { x: 212, y: file.y + 17, class: "end small t-hot" });
+        lab.clickable(g, "Edit " + file.name, function () { edits[file.name] += 1; });
+    });
+    const compilerGroup = lab.el(svg, "g", {});
+    const compilerRect = lab.el(compilerGroup, "rect", { x: 20, y: 212, width: 200, height: 40, rx: 6, class: "cpu" });
+    const compilerText = lab.el(compilerGroup, "text", { x: 120, y: 230, class: "mid small" });
+    lab.el(compilerGroup, "text", { x: 120, y: 245, class: "mid small t-faint", text: "click: a new compiler" });
+    lab.clickable(compilerGroup, "Update the compiler", function () { compiler += 1; });
+    const packText = lab.el(svg, "text", { x: 20, y: 282, class: "small" });
+    const cookText = lab.el(svg, "text", { x: 20, y: 300, class: "small t-faint" });
+
+    SHADERS.forEach(function (shader, i) {
+        shader.y = 36 + i * 54;
+        shader.rect = lab.el(svg, "rect", { x: 330, y: shader.y, width: 410, height: 44, rx: 6 });
+        lab.el(svg, "text", { x: 342, y: shader.y + 17, class: "small title", text: shader.name });
+        shader.keys = lab.el(svg, "text", { x: 728, y: shader.y + 17, class: "end small mono" });
+        shader.state = lab.el(svg, "text", { x: 342, y: shader.y + 35, class: "small" });
+    });
+
+    lab.draw(function () {
+        lab.clear(arrows);
+        const newer = packCompiler !== compiler;
+        lab.set(compilerText, { text: "compiler version " + compiler + (newer ? ", the pack's " + packCompiler : "") });
+        lab.set(compilerRect, { class: newer ? "hot" : "cpu" });
+        lab.set(packText, { text: "the pack: " + Object.keys(pack).length + " shaders, from compiler " + packCompiler });
+        lab.set(cookText, { text: "last cook: " + lastCook.compiled + " compiled, " + lastCook.kept + " kept" });
+        FILES.forEach(function (file) {
+            lab.set(file.rect, { class: edits[file.name] > 0 ? "accent" : "box" });
+            lab.set(file.mark, { text: edits[file.name] > 0 ? "edit " + edits[file.name] : "" });
+        });
+        let fromPack = 0;
+        let compiled = 0;
+        let errors = 0;
+        SHADERS.forEach(function (shader) {
+            const k = key(shader);
+            const hit = !!pack[k];
+            FILES.forEach(function (file) {
+                if (file.lib || file.name === shader.file)
+                    lab.el(arrows, "line", { x1: 222, y1: file.y + 13, x2: 326, y2: shader.y + 22, class: hit ? "arrow thin o-25" : "arrow hot o-50" });
+            });
+            lab.set(shader.keys, { text: hit ? k + " in the pack" : k + ", not in the pack" });
+            if (hit) {
+                fromPack += 1;
+                lab.set(shader.rect, { class: "ok" });
+                lab.set(shader.state, { text: "read from the pack: no compile" });
+            } else if (compilerInGame.value) {
+                compiled += 1;
+                lab.set(shader.rect, { class: "hot" });
+                lab.set(shader.state, { text: "compiled at start (about 100 ms), then kept in the disk cache" });
+            } else {
+                errors += 1;
+                lab.set(shader.rect, { class: "bad" });
+                lab.set(shader.state, { text: "error: not in the pack, and no compiler to make it" });
+            }
+        });
+        packOut.set(String(fromPack), "ok");
+        compileOut.set(String(compiled), compiled > 0 ? "hot" : "ok");
+        errorOut.set(String(errors), errors > 0 ? "bad" : "ok");
+        if (errors > 0)
+            note.set("A file changed after the cook: " + errors + " shader" + (errors === 1 ? " has" : "s have") + " a new key, and a game without the compiler cannot make them. Cook the pack again.", "bad");
+        else if (compiled > 0)
+            note.set(compiled + " shader" + (compiled === 1 ? " misses" : "s miss") + " the pack and compile" + (compiled === 1 ? "s" : "") + " on the player's machine, as with no pack. A cook brings the pack up to date.", "bad");
+        else if (newer)
+            note.set("The compiler changed but no key did: the game still reads every shader from the pack. The next cook compiles all of them again with the new compiler.", "ok");
+        else
+            note.set("Every key is in the pack: a first start compiles nothing, with or without the compiler.", "ok");
+    });
+});

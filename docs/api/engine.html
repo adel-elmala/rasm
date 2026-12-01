@@ -63,6 +63,7 @@
   <tr><td><a href="#waitForLoads"><code>waitForLoads</code></a></td><td>finish every background load now</td><td>this page</td></tr>
   <tr><td><a href="#AssetLoader"><code>AssetLoader</code></a> / <a href="#getAssetLoader"><code>getAssetLoader</code></a></td><td>load files on worker threads, for a Renderer or an Engine</td><td>this page</td></tr>
   <tr><td><a href="#rasm-cook"><samp>rasm-cook</samp></a> / <a href="#rasm_cook_assets"><code>rasm_cook_assets</code></a></td><td>cook models and textures at build time into a package the loader reads with no import</td><td>this page</td></tr>
+  <tr><td><a href="#rasm-cook-shaders"><samp>rasm-cook shaders</samp></a> / <a href="#rasm_cook_shaders"><code>rasm_cook_shaders</code></a></td><td>cook every shader at build time into a pack, so a start compiles nothing and a game can ship without Slang</td><td>this page</td></tr>
   <tr><td><a href="#TileStreamer"><code>TileStreamer</code></a></td><td>keep a map's or a world's tiles in memory under a byte budget</td><td>this page</td></tr>
   <tr><td><a href="#readFrame"><code>readFrame</code></a> / <a href="#readTexture"><code>readTexture</code></a></td><td>copy the frame or a texture to the CPU (screenshots, thumbnails, tests)</td><td>this page</td></tr>
   <tr><td><a href="#isReadbackReady"><code>isReadbackReady</code></a> / <a href="#takeReadback"><code>takeReadback</code></a></td><td>is the copy done, take its pixels</td><td>this page</td></tr>
@@ -283,6 +284,7 @@ if (!engine.running())
   <tr><td><code>assetRoot</code></td><td>empty</td><td>Folder that relative <code>loadMesh</code> and <code>loadTexture</code> paths start from. A relative <code>assetRoot</code> starts beside the executable. Empty: paths are used as given (relative to the working directory).</td></tr>
   <tr><td><code>shaderDir</code></td><td>empty</td><td>Folder with the engine's <code>lib/</code> and <code>passes/</code> shaders. Empty: the build-time default, <code>shaders</code> beside the executable (CMake <code>-DRASM_SHADER_DIR=&lt;path&gt;</code> changes it). A relative path starts beside the executable.</td></tr>
   <tr><td><code>cacheDir</code></td><td><code>"cache"</code></td><td>Folder of the <a href="../guides/shader-caching.html">shader and pipeline caches</a>: compiled shaders in <samp>shaders/</samp>, and the Vulkan pipeline cache, one file per GPU. A relative path starts beside the executable; if that folder cannot be made or written (an installed application), the caches go to the user's local cache folder (<samp>%LOCALAPPDATA%</samp> on Windows, <samp>~/Library/Caches</samp> on macOS, <samp>$XDG_CACHE_HOME</samp> or <samp>~/.cache</samp> on Linux) plus <samp>rasm/&lt;executable name&gt;</samp>, with one log line. An absolute path is used as it is, with no fallback. If neither works, a warning, and the engine runs without caches. Empty: no disk caches, every shader is compiled and every pipeline built (tests, repeatable runs). The examples' <samp>--no-cache</samp> sets it.</td></tr>
+  <tr><td><code>shaderPack</code></td><td>empty</td><td>A shader pack that <samp>rasm-cook shaders</samp> made (<a href="../guides/asset-cooking.html#shader-pack">Asset cooking</a>): each shader is read from it first, then from the disk cache, then compiled, so a first start compiles nothing. A shader is found only when its source, its variant, its entry point and the files of <samp>shaders/lib</samp> are the ones cooked; the shaders the pack lacks are compiled as without it. A RASM built with <samp>-DRASM_SLANG=OFF</samp> has no compiler: it needs a pack, does not start without one, and logs an error naming each shader the pack lacks. A relative path starts beside the executable. Empty: none.</td></tr>
   <tr><td><code>shaderThreads</code></td><td>0</td><td>Threads that compile shaders in the background (<a href="../guides/shader-warmup.html">Shader warm-up</a>): at startup every pipeline a frame can need has its shaders queued for them, so no frame compiles one. 0 takes half the hardware threads, at most 8; a larger count is kept to the hardware threads. Each thread that compiles holds a Slang global session of about 100 MB, only on a cold cache (the first run after a shader change, or a machine without a shipped cache) and only for about 1 s, until the queue is empty; a warm run makes none. Set fewer to cap that memory, at the cost of a longer cold start.</td></tr>
   <tr><td><code>geometryPoolVertices</code></td><td>2<sup>21</sup> = 2,097,152</td><td>Vertices of all meshes together, 64 bytes each (128 MiB). Fixed for the engine's life.</td></tr>
   <tr><td><code>geometryPoolColors</code></td><td>2<sup>20</sup> = 1,048,576</td><td>Vertex colors of the meshes that have them (glTF <code>COLOR_0</code>, or <code>createMesh</code>'s <code>colors</code>), 4 bytes each (4 MiB). A mesh without colors uses none. Fixed for the engine's life.</td></tr>
@@ -1005,7 +1007,7 @@ bool ok = engine.isLoaded(mesh); // false if the file failed to parse</code></pr
   </div>
 </div>
 
-<h3 id="cooking">Cooked assets: rasm-cook and rasm_cook_assets</h3>
+<h3 id="cooking">Cooked assets and shaders: rasm-cook, rasm_cook_assets and rasm_cook_shaders</h3>
 
 <p>A shipped game loads its models and textures from a <b>package</b> that <samp>rasm-cook</samp> made at build time, not from their sources: each model becomes one <samp>.rmesh</samp> file with its geometry, LODs, meshlets, materials, animation and textures (BC7, BC5 and BC4 by default), each lone texture a <samp>.ktx2</samp>, and <samp>rasm-cook.json</samp> maps each source path to its file. Set <code>EngineConfig::cookedRoot</code> to the package and keep loading the source paths. <a href="../guides/asset-cooking.html">Asset cooking</a> explains the format, the hashes and what a package depends on.</p>
 
@@ -1053,6 +1055,36 @@ add_dependencies(34_cooked_assets 34_cooked_assets_package)</code></pre>
 rasm::Engine engine(config);
 const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb"); // opens models/gltf/Fox/Fox.rmesh</code></pre>
     <p>A load of a cooked file fails at the call, with an invalid handle and the reason, when the file was cooked in another format major or geometry layout (cook it again with this RASM's <samp>rasm-cook</samp>), and when it holds BC textures on a device that can't sample BC7, BC5 and BC4: that error is logged once, and says to cook with <samp>--textures uastc</samp>. A <code>cookedRoot</code> package of BC textures on such a device is not used: its source paths load their sources, or fail under <code>cookedOnly</code>. The examples take <samp>--cooked &lt;dir&gt;</samp>, which sets <code>cookedRoot</code>.</p>
+  </div>
+</div>
+
+<div class="api" id="rasm-cook-shaders">
+  <pre class="sig">rasm-cook shaders --shaders &lt;dir&gt; --out &lt;file.rpak&gt; [--list &lt;file&gt;] [--depfile &lt;file&gt;] [--threads &lt;n&gt;]</pre>
+  <div class="body">
+    <p>Cooks a <b>shader pack</b>: the SPIR-V and struct layouts of every shader the renderer can ask for, on any device (each anti-aliasing and sample count, mesh shaders, the optional device features, every debug view, exports, the stats overlay and the UI), for <code>EngineConfig::shaderPack</code>. A shader is keyed by its source with its variant's <code>#define</code> lines, its module name, its entry point and the files of <samp>&lt;dir&gt;/lib</samp>, not by the compiler, so a RASM built without Slang (<samp>-DRASM_SLANG=OFF</samp>) reads it. Cook it from the shader folder the game ships, which it still reads at run time to find each shader's key. A shader the pack at <samp>--out</samp> already holds, cooked by the same Slang, is kept; a pack with nothing new is not written again; the same shaders give the same bytes. Exit code 0 when the pack is written or up to date, 1 when a shader failed, 2 for a bad command line.</p>
+    <dl>
+      <dt>--shaders</dt><dd><samp>&lt;dir&gt;</samp>: the folder with <samp>lib/</samp> and <samp>passes/</samp>, the game's <code>shaderDir</code>.</dd>
+      <dt>--out</dt><dd><samp>&lt;file.rpak&gt;</samp>: the pack.</dd>
+      <dt>--list</dt><dd><samp>&lt;file&gt;</samp>: the application's own shaders, one a line: <samp>&lt;name&gt; &lt;vert|frag|comp|task|mesh&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the file relative to the list's folder; <samp>#</samp> starts a comment. The name is the one given to <a href="render-graph.html#createPipeline"><code>createPipeline</code></a> (two lines: <samp>vert vertMain</samp> and <samp>frag fragMain</samp>), <a href="render-graph.html#createComputePipeline"><code>createComputePipeline</code></a> or <a href="render-graph.html#createShader"><code>createShader</code></a>, and the source must be the file's bytes as they are (read it in binary): a source made in code has another key. A shader that includes a file outside <samp>lib/</samp> cannot be packed.</dd>
+      <dt>--depfile</dt><dd><samp>&lt;file&gt;</samp>: the pack, then every shader file, the list and the files it names (Make syntax).</dd>
+      <dt>--threads</dt><dd><samp>&lt;n&gt;</samp>; 0 (default): every hardware thread. The bytes do not depend on it.</dd>
+    </dl>
+    <pre><code class="lang-text"># shaders.txt: the post pass of a game, made with createPipeline("post", source)
+post vert vertMain shaders/post.slang
+post frag fragMain shaders/post.slang</code></pre>
+  </div>
+</div>
+
+<div class="api" id="rasm_cook_shaders">
+  <pre class="sig">rasm_cook_shaders(&lt;target&gt; OUTPUT &lt;file.rpak&gt; [SHADER_DIR &lt;dir&gt;] [LIST &lt;file&gt;] [ALL])</pre>
+  <div class="body">
+    <p>A CMake function (<code>cmake/RasmCook.cmake</code>) that adds a target running <samp>rasm-cook shaders</samp> as a build step. <code>OUTPUT</code> is relative to the calling <samp>CMakeLists.txt</samp>'s build folder; <code>SHADER_DIR</code> (default: the installed package's shaders, <code>rasm_SHADER_DIR</code>) and <code>LIST</code> to its source folder. The step runs again when a shader file, the list, a file it names or the tool changed, through a depfile; a file added to the shader folder is seen at the next cook, not by itself. It needs a RASM built with <code>RASM_BUILD_TOOLS</code> and <code>RASM_SLANG</code>.</p>
+    <pre><code class="lang-cmake"># From examples/CMakeLists.txt: the pack of 34_cooked_assets, which every example loads with --shader-pack &lt;file&gt;.
+rasm_cook_shaders(34_cooked_assets_shaders SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.rpak)
+add_dependencies(34_cooked_assets 34_cooked_assets_shaders)</code></pre>
+    <pre><code>rasm::EngineConfig config = {
+    .shaderDir = RASM_EXAMPLE_SHADER_DIR,
+    .shaderPack = RASM_EXAMPLE_SHADER_PACK};</code></pre>
   </div>
 </div>
 
@@ -1473,7 +1505,7 @@ engine.setInspection(inspection);</code></pre>
   <tr><td>any</td><td><samp>D:/other/a.obj</samp> (absolute)</td><td><samp>D:/other/a.obj</samp>: an absolute path is kept</td></tr>
 </table>
 </div>
-<p><code>shaderDir</code> follows the same rule against the executable's folder, with the build-time default when empty. (The folder is that of the binary that holds RASM: the executable for a C++ program, the shared library for the <a href="c-api.html#link">C API</a>.) So does a relative <code>cacheDir</code>, which falls back to the user's cache folder when it cannot be written (see the table above). Paths are UTF-8, so folders with non-Latin names work.</p>
+<p><code>shaderDir</code> follows the same rule against the executable's folder, with the build-time default when empty. (The folder is that of the binary that holds RASM: the executable for a C++ program, the shared library for the <a href="c-api.html#link">C API</a>.) So does a relative <code>shaderPack</code>, and a relative <code>cacheDir</code>, which falls back to the user's cache folder when it cannot be written (see the table above). Paths are UTF-8, so folders with non-Latin names work.</p>
 
 <div class="api" id="resolveAssetPath">
   <pre class="sig">std::string resolveAssetPath(const std::string&amp; path) const;</pre>
