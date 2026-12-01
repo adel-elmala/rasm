@@ -12,8 +12,10 @@
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <unordered_map>
 
 namespace rasm
