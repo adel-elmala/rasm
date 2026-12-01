@@ -604,7 +604,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM's cook is <samp>rasm-cook</samp> (<code>tools/cook/</code>, CMake target <code>rasm::cook</code>), and <code>rasm_cook_assets</code> (<code>cmake/RasmCook.cmake</code>) makes it a step of an application's build. It writes a <samp>.rmesh</samp> per model, a <samp>.ktx2</samp> per lone texture and the manifest <samp>rasm-cook.json</samp>. The <code>AssetLoader</code> reads it when <code>AssetLoaderConfig::cookedRoot</code> names the package: a source path's load opens its cooked file instead. <code>examples/34_cooked_assets</code> cooks its five models and one texture in its build and loads them with <code>cookedOnly</code>.</p>
+<p>RASM's cook is <samp>rasm-cook</samp> (<code>tools/cook/</code>, CMake target <code>rasm::cook</code>), and <code>rasm_cook_assets</code> (<code>cmake/RasmCook.cmake</code>) makes it a step of an application's build. It writes a <samp>.rmesh</samp> per model, a <samp>.ktx2</samp> per lone texture and the manifest <samp>rasm-cook.json</samp>. The <code>AssetLoader</code> reads it when <code>AssetLoaderConfig::cookedRoot</code> names the package: a source path's load opens its cooked file instead. <code>examples/34_cooked_assets</code> cooks its five models and one texture in its build and loads them with <code>cookedOnly</code>. A level saved as a scene file names its assets by their source paths, so the same file loads with or without the package (<a href="scene-files.html#paths">Scene files</a>).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>CPU work</span>
