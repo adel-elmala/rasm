@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scenes and Meshes · RASM</title>
-<meta name="description" content="Scenes, entities, Transform, meshes (createMesh, loadMesh, loadGLTF, Vertex, SubMesh, MeshLod), animation and morph targets, lights, adding objects to scenes, when changes reach the GPU, and the limits.">
-<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
+<meta name="description" content="Scenes, entities, Transform, meshes (createMesh, loadMesh, loadGLTF, Vertex, SubMesh, MeshLod), animation and morph targets, lights, adding objects to scenes, saving and loading scene files, when changes reach the GPU, and the limits.">
+<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h examples/35_scene_file/main.cpp include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -1202,6 +1202,11 @@ while (engine.running())
   <div class="body"><p>Sets the animation clock, which every playing entity reads. Call it once per frame, before <code>render</code> or <code>RenderGraph::execute</code>; the frame uses the last value. It may go back (to replay) and starts at 0. The engine never reads a wall clock for animation, so a frame with the same clock is the same on every run. A value that is not finite is refused. The GPU gets the seconds since a base that moves every 64 s, so the clip time stays exact to 0.1 ms after a day.</p></div>
 </div>
 
+<div class="api" id="getAnimationTime">
+  <pre class="sig">double getAnimationTime() const;</pre>
+  <div class="body"><p>The clock <code>setAnimationTime</code> last set: 0 until then. <a href="#saveScene"><code>saveScene</code></a> writes it to the file, and <a href="#loadScene"><code>loadScene</code></a> moves each saved play's start time by the difference.</p></div>
+</div>
+
 <div class="api" id="playAnimation">
   <pre class="sig">void playAnimation(EntityHandle entity, const AnimationPlay&amp; play);</pre>
   <div class="body"><p>Plays a clip of the entity's mesh on that entity (table above). The clip time is <code class="lang-text">play.clipTime + (clock − play.startTime) · play.speed</code>, wrapped into the clip for a loop, held at the ends otherwise. Each entity of a shared mesh plays on its own.</p></div>
@@ -1567,7 +1572,124 @@ engine.setSceneEnvironment(scene, {});</code></pre>
   </div>
 </div>
 
-<h2 id="timing"><span class="n">14</span>When changes reach the GPU</h2>
+<h2 id="scene-files"><span class="n">14</span>Scene files</h2>
+
+<p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
+
+<pre><code>// A mesh made in code has no file: write one first.
+const char *groundPath = "levels/ground.rmesh";
+rasm::MeshBuild groundBuild = makeGround();
+rasm::saveMeshFile(engine.resolveAssetPath(groundPath), groundBuild);
+const rasm::MeshHandle ground = engine.createMesh(std::move(groundBuild));
+// ... entities, materials, lights and a camera in scene ...
+
+const rasm::SceneMeshFile groundFile = {.mesh = ground, .path = groundPath};
+const rasm::SceneSaveOptions options = {.meshFiles = &amp;groundFile, .meshFileCount = 1};
+if (!rasm::saveScene(engine, scene, "levels/level.rscene", options))
+    return 1; // the log names each thing the file can't name
+
+// In another run:
+rasm::LoadedScene loaded;
+if (!rasm::loadScene(engine, "levels/level.rscene", loaded))
+    return 1; // nothing of the file was kept
+const rasm::EntityHandle fox = rasm::findLoadedEntity(loaded, "fox");
+while (engine.running())
+    engine.render(loaded.scene, loaded.cameras[0]);
+rasm::destroyLoadedScene(engine, loaded);</code></pre>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Key</th><th>What it holds</th></tr>
+  <tr><td><samp>format</samp>, <samp>version</samp></td><td><samp>"rasm-scene"</samp> and <code>SCENE_FILE_VERSION</code>; anything else is refused</td></tr>
+  <tr><td><samp>animationTime</samp></td><td>the animation clock at the save (<a href="#getAnimationTime"><code>getAnimationTime</code></a>)</td></tr>
+  <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
+  <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
+  <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, and per texture slot its texture index, texture coordinate and transform</td></tr>
+  <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name, morph weights</td></tr>
+  <tr><td><samp>cameras</samp>, <samp>lights</samp></td><td>projection, transform, controller, exposure, bloom and grid; every field of <a href="#Light"><code>Light</code></a></td></tr>
+</table>
+</div>
+
+<p>A key the reader does not know is ignored, and a missing key takes the default it has in code, so files from older and newer builds load. Each number is written in the shortest text that reads back to the same double or float, so a save, a load and a save give the same bytes when the two runs' clocks match. Not saved: data made in code with no file (terrain tiles, vector features, labels, point clouds and glyph chunks, their <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> and <code>GLYPHS</code> materials, textures from <code>createTexture</code>, colormaps and heights, fonts: <code>D61</code>), a glTF model's material put on another entity (<code>D62</code>), and the application's frame setup: views, <a href="#ShadowDesc"><code>ShadowDesc</code></a> and view shadows, render graphs, and a tile streamer's content (<code>D63</code>). GPU state (TAA history, culling, a camera's eased target) is rebuilt: a camera loads at rest.</p>
+
+<div class="api" id="SCENE_FILE_VERSION">
+  <pre class="sig">constexpr uint32_t SCENE_FILE_VERSION = 1;</pre>
+  <div class="body"><p>The version of the files this RASM writes and reads. A file of another version is refused with an error.</p></div>
+</div>
+
+<div class="api" id="saveScene">
+  <pre class="sig">bool saveScene(const Renderer&amp; renderer, const AssetLoader&amp; loader, SceneHandle scene, const std::string&amp; path, const SceneSaveOptions&amp; options = {});
+bool saveScene(Engine&amp; engine, SceneHandle scene, const std::string&amp; path, const SceneSaveOptions&amp; options = {});</pre>
+  <div class="body">
+    <p>Writes the scene to <code>path</code>, a path from <code>assetRoot</code> (<a href="engine.html#AssetLoader"><code>resolveAssetPath</code></a>; folders are made). The <code>Engine</code> overload uses the engine's own loader; the other needs the <code>AssetLoader</code> made for that renderer. The file is written to a temporary file that is then renamed over <code>path</code>, so a failed save never leaves half a file. Returns false and logs an error for an invalid scene, a loader of another renderer, a value that is not finite, or a write that fails.</p>
+    <p>Each mesh, texture and environment is named by the path its <code>loadMesh</code>, <code>loadGLTF</code>, <code>loadTexture</code> or <code>loadEnvironment</code> was given (a mesh made in code by its <a href="#SceneSaveOptions"><code>SceneSaveOptions::meshFiles</code></a> entry), relative to <code>assetRoot</code>. The save <b>fails</b>, with one error that lists each thing and the entities that use it, when the file can't name something: a mesh, texture or environment made in code or outside <code>assetRoot</code>, a material made by a mesh's import used as another entity's material, or a <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> or <code>GLYPHS</code> material. With <code>skipUnsaved</code> each is left out with a warning instead: an entity whose mesh has no name, a material (the entity keeps its mesh's own), a texture slot or the environment.</p>
+    <p>Entities, cameras and lights are written in the scene's order; an entity removed from the scene is not written. Assets and materials are numbered in the order entities first use them. The same scene gives the same bytes. Main thread; it only reads the scene.</p>
+  </div>
+</div>
+
+<div class="api" id="SceneSaveOptions">
+  <pre class="sig">struct SceneSaveOptions
+{
+    const SceneMeshFile* meshFiles     = nullptr;
+    uint32_t             meshFileCount = 0;
+    bool                 skipUnsaved   = false;
+};</pre>
+  <div class="body"><dl>
+    <dt>meshFiles, meshFileCount</dt><dd>The file of each mesh made in code that the scene uses, written by <a href="#saveMeshFile"><code>saveMeshFile</code></a>. An entry also names a loaded mesh by another path.</dd>
+    <dt>skipUnsaved</dt><dd>Leave out what the file can't name, with a warning each, instead of failing.</dd>
+  </dl></div>
+</div>
+
+<div class="api" id="SceneMeshFile">
+  <pre class="sig">struct SceneMeshFile
+{
+    MeshHandle  mesh;
+    std::string path;
+};</pre>
+  <div class="body"><p>A mesh and the file the scene names it by: a path from <code>assetRoot</code> (or an absolute path inside it). A path outside <code>assetRoot</code> fails the save.</p></div>
+</div>
+
+<div class="api" id="saveMeshFile">
+  <pre class="sig">bool saveMeshFile(const std::string&amp; path, const MeshBuild&amp; build);</pre>
+  <div class="body"><p>Writes a <a href="#MeshBuild"><code>MeshBuild</code></a> as a <samp>.rmesh</samp>, the cooked mesh format <code>loadMesh</code> reads: its vertices, indices, colors and sub-meshes. The renderer keeps no CPU copy of a mesh, so call it before <code>createMesh(std::move(build))</code> takes the build. <code>path</code> is a file path as it is, not resolved against <code>assetRoot</code> (pass <code>resolveAssetPath</code>'s result, as above). Returns false and logs an error for an invalid build (refused by <code>buildMesh</code>, or already taken), a point cloud, glyph or label build, or a write that fails. It touches no renderer.</p></div>
+</div>
+
+<div class="api" id="loadScene">
+  <pre class="sig">bool loadScene(Renderer&amp; renderer, AssetLoader&amp; loader, const std::string&amp; path, LoadedScene&amp; loaded);
+bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp; loaded);</pre>
+  <div class="body">
+    <p>Makes a <b>new</b> scene from the file at <code>path</code> (from <code>assetRoot</code>; <code>cookedRoot</code> does not map it) and fills <code>loaded</code> with what it made. First the whole file is read and checked: JSON, types, finite numbers, floats in range, every index against its list, list sizes, and every path, which must stay inside <code>assetRoot</code> (files may come from users). Then the meshes, textures and environment load through the loader, so <code>cookedRoot</code> maps them and a file that is missing fails the load. Then the scene, materials, entities, cameras and lights are made, and the environment set. Returns false and logs where and why (<samp>entities[3].mesh: 7 is out of range (less than 5)</samp>); then nothing of the file was kept: whatever it made is destroyed, with the meshes and textures it added to the loader's cache (a path the cache held already keeps its handle), and <code>loaded</code> is empty.</p>
+    <p>The assets load in the background as usual (<a href="#loadMesh"><code>loadMesh</code></a>): the entities show once their meshes are in, and <code>waitForLoads</code> waits. Meshes and textures come from the loader's cache, shared with the application's own loads of the same paths; the environment is loaded for this scene. Each animation's <code>startTime</code> moves by <code>getAnimationTime()</code> minus the file's clock, so it goes on from the pose it was saved at; its clip is found by name when the mesh is already loaded, else by its index. Main thread.</p>
+  </div>
+</div>
+
+<div class="api" id="LoadedScene">
+  <pre class="sig">struct LoadedScene
+{
+    SceneHandle                 scene;
+    std::vector&lt;EntityHandle&gt;   entities;
+    std::vector&lt;std::string&gt;    entityNames;
+    std::vector&lt;CameraHandle&gt;   cameras;
+    std::vector&lt;LightHandle&gt;    lights;
+    std::vector&lt;MaterialHandle&gt; materials;
+    std::vector&lt;MeshHandle&gt;     meshes;
+    std::vector&lt;TextureHandle&gt;  textures;
+    EnvironmentHandle           environment;
+};</pre>
+  <div class="body"><p>What a load made, each list in the file's order: <code>entities[i]</code> is the file's entity <var>i</var>, named <code>entityNames[i]</code> (names may repeat); <code>meshes[i]</code> and <code>textures[i]</code> are the file's asset <var>i</var>. The scene, entities, cameras, lights, materials and environment are the load's own (the loader keeps no cache of environments); the meshes and textures are the loader's cache's, shared with the application's own loads of the same paths.</p></div>
+</div>
+
+<div class="api" id="findLoadedEntity">
+  <pre class="sig">EntityHandle findLoadedEntity(const LoadedScene&amp; loaded, const std::string&amp; name);</pre>
+  <div class="body"><p>The first entity of the load with that name, or an invalid handle.</p></div>
+</div>
+
+<div class="api" id="destroyLoadedScene">
+  <pre class="sig">void destroyLoadedScene(Renderer&amp; renderer, LoadedScene&amp; loaded);</pre>
+  <div class="body"><p>Destroys the scene, entities, cameras, lights, materials and environment the load made (those still live) and empties <code>loaded</code>. The meshes and textures stay: they belong to the loader's cache, and the application may use them too; destroy them yourself when nothing uses them.</p></div>
+</div>
+
+<h2 id="timing"><span class="n">15</span>When changes reach the GPU</h2>
 
 <div class="table-wrap">
 <table>
@@ -1585,7 +1707,7 @@ engine.setSceneEnvironment(scene, {});</code></pre>
 </div>
 <p>The engine keeps one copy of each table per frame slot. A changed row is uploaded to each copy once, in that copy's own frame, so the GPU never reads a row while the CPU writes it. The guide <a href="../guides/gpu-scene.html">The GPU scene tables</a> explains the details.</p>
 
-<h2 id="limits"><span class="n">15</span>Limits</h2>
+<h2 id="limits"><span class="n">16</span>Limits</h2>
 
 <div class="table-wrap">
 <table>

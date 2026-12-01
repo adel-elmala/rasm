@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scene Files: Save and Load a Level · RASM</title>
+<meta name="description" content="How a level made in code is saved to a text file and made again from it: what the file holds, assets named by their source path so one file works with sources and with a cooked package, old and new files, numbers that read back exactly (the shortest round-trip text, and the two floats a double rounds wrong), the same bytes for the same scene, files from users checked before anything is made, what a file does not hold, and animations that go on from their saved pose. Then saveScene and loadScene in RASM.">
+<meta name="rasm-sources" content="include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h include/rasm/assetLoader.h include/rasm/renderer.h src/renderer/animation.cpp include/rasm/rasm_c.h src/c/cLoader.cpp src/c/cAnimation.cpp examples/35_scene_file/main.cpp examples/CMakeLists.txt tests/sceneFileTests.cpp tests/cApiTests.cpp tests/c_api/ctypes_smoke.py src/CMakeLists.txt">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/scene-files.js"></script>
+</head>
+<body data-root="../" data-page="guides/scene-files.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">GPU data</p>
+<h1>Scene files: save and load a level</h1>
+<p class="lead">A program builds a level in code: it loads models, places them, makes materials, lights and a camera. All of it lives in memory, and it is gone when the program ends. A <b>scene file</b> writes the level down, so another run (or another program) makes the same level again. This page explains what such a file holds, how it names its assets, how it stays readable as the engine grows, how its numbers come back exactly, and how a loader stays safe with files from users. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>The file is <b>text</b> (JSON): lists of assets, materials, entities, cameras and lights. An entity holds the <b>index</b> of its mesh and material, so many entities share one asset.</li>
+    <li>Assets are named by their <b>source path</b>, relative to the asset folder. The same file loads the sources or a <b>cooked package</b>: the loader maps each path.</li>
+    <li>Unknown keys are <b>ignored</b> and missing keys take their <b>default</b>, so old and new files keep loading. A file of another <b>version</b> is refused.</li>
+    <li>Each number is written in its <b>shortest exact form</b>: the shortest text that reads back to the same double or float. Six digits move an object on Earth's surface by metres.</li>
+    <li>The same scene gives <b>the same bytes</b>. A file from a user is <b>checked whole</b> before anything is made, and a load that fails <b>keeps nothing</b>.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>A level made in code</h2>
+
+<p>A program that builds its level in code can draw it, but cannot give it to anyone. An editor wants to save what the user placed. A game wants to load level 3 without the code that built it. A test wants the same scene in every run.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="Program A builds a level in code: entities, lights, a camera and a sky. It saves the level to a small text file. Program B, started fresh, loads the file and draws the same frame. Without the file the level lives only in memory.">
+    <rect x="20" y="36" width="200" height="110" rx="6" class="cpu"/>
+    <text x="120" y="60" class="mid title">program A</text>
+    <text x="120" y="82" class="mid small">a level built in code</text>
+    <text x="120" y="104" class="mid small">5 entities · 3 lights</text>
+    <text x="120" y="122" class="mid small">1 camera · a sky</text>
+    <line x1="222" y1="91" x2="296" y2="91" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
+    <text x="259" y="82" class="mid small t-mem">save</text>
+    <rect x="300" y="56" width="160" height="70" class="mem"/>
+    <text x="380" y="84" class="mid title">level file</text>
+    <text x="380" y="104" class="mid small">text, a few KB</text>
+    <line x1="462" y1="91" x2="536" y2="91" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
+    <text x="499" y="82" class="mid small t-mem">load</text>
+    <rect x="540" y="36" width="200" height="110" rx="6" class="cpu"/>
+    <text x="640" y="60" class="mid title">program B, fresh</text>
+    <text x="640" y="82" class="mid small">the same level</text>
+    <text x="640" y="104" class="mid small t-ok">the same frame:</text>
+    <text x="640" y="122" class="mid small t-ok">0 pixels differ</text>
+    <text x="380" y="176" class="mid small t-faint">Without the file, the level ends with program A.</text>
+  </svg>
+  <figcaption>A scene file is the level's state, written as text. It is not a copy of memory: it names each asset by its path and each value by a key, so a program with other memory addresses, another build, or another engine version reads it.</figcaption>
+</figure>
+
+<p>Three things make this harder than "write the structs to disk":</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An entity holds a mesh handle, a number that means something only in this run. The file must hold the mesh's path instead.">
+      <rect x="20" y="20" width="90" height="36" class="cpu"/><text x="65" y="42" class="mid small">mesh {7, 2}</text>
+      <line x1="112" y1="38" x2="138" y2="38" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <rect x="140" y="20" width="80" height="36" class="mem"/><text x="180" y="42" class="mid small">fox.glb</text>
+      <text x="120" y="86" class="mid small">a handle means nothing</text>
+      <text x="120" y="102" class="mid small">in the next run: write the path</text>
+    </svg>
+    <h4>Handles, not data</h4>
+    <p>Objects point at meshes and textures through handles. The file must name what the handle stands for.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A double position, 6378137.123456789, becomes the text 6.37814e+6 and reads back 2.88 metres away.">
+      <text x="20" y="30" class="mono small">6378137.123456789</text>
+      <line x1="80" y1="38" x2="80" y2="58" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="20" y="74" class="mono small t-bad">6.37814e+6</text>
+      <text x="120" y="104" class="mid small t-bad">2.88 m off after one save</text>
+    </svg>
+    <h4>Numbers as text</h4>
+    <p>Printing a number with a fixed count of digits rounds it. A file must hold the exact value.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A file from the internet names the path ../../secret and holds an index of 9000 into a list of 5. The loader must refuse it.">
+      <rect x="20" y="20" width="200" height="50" class="bad"/>
+      <text x="30" y="40" class="mono small">"path": "../../secret"</text>
+      <text x="30" y="60" class="mono small">"mesh": 9000</text>
+      <text x="120" y="98" class="mid small">a file from a user:</text>
+      <text x="120" y="114" class="mid small t-bad">trust nothing in it</text>
+    </svg>
+    <h4>Files from users</h4>
+    <p>Levels are shared. A file can be damaged, or made to harm. The loader checks it all.</p>
+  </div>
+</div>
+
+<h2 id="contents"><span class="n">2</span>What a scene file holds</h2>
+
+<p>The file has one list per kind of thing. Assets (meshes, textures, the sky) are listed once each, by path. Materials are written whole. Each entity holds its own values (name, position, rotation, scale, animation) and the <b>index</b> of its mesh and material in those lists. Look at the three houses: one mesh, three indices.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>objects the file makes</span>
+  <span><i class="mem"></i>assets, named by path</span>
+  <span><i class="hot"></i>an index into a list</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Five entities on the left: house A, B and C, a tree and the ground. Arrows go from each to a mesh in the meshes list: the three houses all point at mesh 0, house.glb; the tree at mesh 1, tree.glb; the ground at mesh 2, ground.rmesh. The ground also points at material 0, grass, which points at texture 0, grass.png. On the right: one camera, three lights, the environment sky.hdr, and the clock.">
+    <text x="20" y="28" class="title">entities</text>
+    <rect x="20" y="40"  width="170" height="26" rx="4" class="cpu"/><text x="30" y="57"  class="small">house A</text><text x="182" y="57"  class="end small t-hot">mesh 0</text>
+    <rect x="20" y="72"  width="170" height="26" rx="4" class="cpu"/><text x="30" y="89"  class="small">house B</text><text x="182" y="89"  class="end small t-hot">mesh 0</text>
+    <rect x="20" y="104" width="170" height="26" rx="4" class="cpu"/><text x="30" y="121" class="small">house C</text><text x="182" y="121" class="end small t-hot">mesh 0</text>
+    <rect x="20" y="136" width="170" height="26" rx="4" class="cpu"/><text x="30" y="153" class="small">tree</text><text x="182" y="153" class="end small t-hot">mesh 1</text>
+    <rect x="20" y="168" width="170" height="26" rx="4" class="cpu"/><text x="30" y="185" class="small">ground</text><text x="182" y="185" class="end small t-hot">mesh 2, mat 0</text>
+    <text x="20" y="220" class="small t-faint">each one also holds its name,</text>
+    <text x="20" y="236" class="small t-faint">position (doubles), rotation,</text>
+    <text x="20" y="252" class="small t-faint">scale, animation, weights</text>
+
+    <text x="300" y="28" class="title">meshes</text>
+    <rect x="300" y="40" width="160" height="26" class="mem"/><text x="310" y="57" class="small t-faint">0</text><text x="328" y="57" class="small mono">house.glb</text>
+    <rect x="300" y="72" width="160" height="26" class="mem"/><text x="310" y="89" class="small t-faint">1</text><text x="328" y="89" class="small mono">tree.glb</text>
+    <rect x="300" y="104" width="160" height="26" class="mem"/><text x="310" y="121" class="small t-faint">2</text><text x="328" y="121" class="small mono">ground.rmesh</text>
+    <line x1="192" y1="53"  x2="296" y2="53" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="192" y1="85"  x2="296" y2="56" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="192" y1="117" x2="296" y2="59" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="192" y1="149" x2="296" y2="85" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="192" y1="181" x2="296" y2="117" class="arrow hot" marker-end="url(#ah-hot)"/>
+
+    <text x="300" y="176" class="title">materials</text>
+    <rect x="300" y="188" width="160" height="26" class="cpu"/><text x="310" y="205" class="small t-faint">0</text><text x="328" y="205" class="small">grass, rough 0.9</text>
+    <path d="M192,186 C240,186 250,201 296,201" class="arrow hot" marker-end="url(#ah-hot)"/>
+
+    <text x="560" y="176" class="title">textures</text>
+    <rect x="560" y="188" width="180" height="26" class="mem"/><text x="570" y="205" class="small t-faint">0</text><text x="588" y="205" class="small mono">grass.png, sRGB</text>
+    <line x1="462" y1="201" x2="556" y2="201" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="509" y="230" class="mid small t-hot">albedo slot</text>
+
+    <text x="560" y="28" class="title">and once each</text>
+    <rect x="560" y="40" width="180" height="26" rx="4" class="cpu"/><text x="570" y="57" class="small">cameras: 1</text>
+    <rect x="560" y="72" width="180" height="26" rx="4" class="cpu"/><text x="570" y="89" class="small">lights: 3</text>
+    <rect x="560" y="104" width="180" height="26" class="mem"/><text x="570" y="121" class="small">sky: </text><text x="600" y="121" class="small mono">sky.hdr</text>
+    <rect x="560" y="136" width="180" height="26" rx="4" class="box"/><text x="570" y="153" class="small">the clock: 1.25 s</text>
+    <text x="380" y="286" class="mid small t-faint">An index, not a copy: three houses load house.glb once.</text>
+  </svg>
+  <figcaption>The lists come in a fixed order: the clock, the sky, meshes, textures, materials, entities, cameras, lights. A list is read before any list that points into it, so every index can be checked as it is read. An asset gets its index the first time an entity (or a material) uses it.</figcaption>
+</figure>
+
+<p>Here is the start of a real file, shortened. The keys are names, not positions in a struct, so a reader finds them in any order.</p>
+
+<pre><code class="lang-text">{
+  "format": "rasm-scene",
+  "version": 1,
+  "animationTime": 1.25,
+  "environment": {"path": "environments/venice_sunset_2k.hdr", ...},
+  "meshes": [
+    {"path": "generated/35_scene_file/ground.rmesh"},
+    {"path": "models/gltf/DamagedHelmet/DamagedHelmet.gltf"},
+    {"path": "models/gltf/Fox/Fox.glb"},
+    ...
+  ],
+  "textures": [
+    {"path": "models/obj/bunny/bunny-atlas.jpg", "format": "R8G8B8A8_SRGB"}
+  ],
+  "materials": [
+    {"type": "PBR", "albedo": [0.2, 0.19, 0.17, 1], "roughness": 0.85, ...},
+    {"type": "PBR", ..., "textures": {"albedo": {"texture": 0, ...}}}
+  ],
+  "entities": [
+    {"name": "ground", "mesh": 0, "material": 0, "position": [...], ...},
+    {"name": "helmet", "mesh": 1, "position": [...], ...},
+    {"name": "fox", "mesh": 2, ..., "animation": {"clip": "Run", ...}},
+    ...
+  ],
+  "cameras": [...],
+  "lights": [...]
+}</code></pre>
+
+<div class="callout">
+  <strong>Why text, and why JSON</strong>
+  <p>Text can be read by a person, compared line by line, and kept in version control. JSON has a reader in every language, so other tools can read and write levels too. A binary format loads faster (the <a href="#in-rasm">last part</a> has the cost of text); a level is loaded far less often than a model, so readable wins here. Models stay binary (<a href="asset-cooking.html">Asset cooking</a>).</p>
+</div>
+
+<h2 id="paths"><span class="n">3</span>Assets by their source path</h2>
+
+<p>The file names an asset by the path the program loaded it from, <b>relative to the asset folder</b>, with <samp>/</samp> between folders. It never names a cooked file or an absolute path. The program picks where the bytes come from when it loads:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A level file names models/fox.glb. With sources, the loader opens assets/models/fox.glb and imports the glTF. With a cooked package, the loader looks the same path up in the package's manifest and reads the cooked file, with no import. The file is the same in both cases.">
+    <rect x="20" y="90" width="210" height="70" class="mem"/>
+    <text x="125" y="116" class="mid title">level file</text>
+    <text x="125" y="140" class="mid small mono">"models/fox.glb"</text>
+
+    <path d="M232,112 C270,112 280,60 326,60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="262" y="50" class="mid small t-cpu">while you work</text>
+    <rect x="330" y="30" width="200" height="60" rx="6" class="cpu"/>
+    <text x="430" y="54" class="mid small">the asset folder</text>
+    <text x="430" y="74" class="mid small mono">assets/models/fox.glb</text>
+    <line x1="532" y1="60" x2="576" y2="60" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="580" y="30" width="160" height="60" rx="6" class="cpu"/>
+    <text x="660" y="54" class="mid small">import the source</text>
+    <text x="660" y="74" class="mid small">parse, decode, build</text>
+
+    <path d="M232,138 C270,138 280,190 326,190" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="262" y="214" class="mid small t-gpu">a shipped game</text>
+    <rect x="330" y="160" width="200" height="60" rx="6" class="gpu"/>
+    <text x="430" y="184" class="mid small">the cooked package</text>
+    <text x="430" y="204" class="mid small">manifest: fox.glb → its file</text>
+    <line x1="532" y1="190" x2="576" y2="190" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="580" y="160" width="160" height="60" rx="6" class="gpu"/>
+    <text x="660" y="184" class="mid small">read the cooked file</text>
+    <text x="660" y="204" class="mid small">no import</text>
+    <text x="380" y="244" class="mid small t-faint">The file stays the same: the program picks the folder.</text>
+  </svg>
+  <figcaption>An editor saves a level while it loads sources. The shipped game loads the same file with a <a href="asset-cooking.html">cooked package</a>: the package's manifest maps each source path to its cooked file. Only the formats a cook makes are mapped; the level file itself, a mesh file written next to it and a sky's <samp>.hdr</samp> are read from the asset folder.</figcaption>
+</figure>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A file that names C:/Users/ann/game/assets/models/fox.glb works on Ann's machine only.">
+      <text x="20" y="34" class="mono small">"C:/Users/ann/game/assets/</text>
+      <text x="20" y="52" class="mono small"> models/fox.glb"</text>
+      <text x="20" y="90" class="small t-bad">works on one machine, in one folder,</text>
+      <text x="20" y="108" class="small t-bad">and only with the sources</text>
+    </svg>
+    <h4>An absolute path</h4>
+    <p>The file is tied to one disk. It cannot follow the game to another folder, another machine or a package.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A file that names models/fox.glb relative to the asset folder works everywhere.">
+      <text x="20" y="34" class="mono small">"models/fox.glb"</text>
+      <text x="20" y="90" class="small t-ok">any machine, any folder,</text>
+      <text x="20" y="108" class="small t-ok">sources or a cooked package</text>
+    </svg>
+    <h4>A path from the asset folder</h4>
+    <p>The loader puts the asset folder (or the package) in front. <samp>\</samp> is written as <samp>/</samp>, so a file saved on Windows loads on Linux.</p>
+  </div>
+</div>
+
+<p>Two kinds of things have no path. A mesh the program built from its own vertices (a ground, a road) must first be <b>written to a mesh file</b>; then the level names that file. A texture made from pixels in memory, or the parts of a level that a generator makes, have no file either. A good saver does not drop them in silence: it fails with <b>one error that lists everything it cannot name</b>, or, when the program asks, leaves each out with a warning.</p>
+
+<h2 id="versions"><span class="n">4</span>Old files, new files</h2>
+
+<p>The engine grows: a light gets a new setting, a material a new slot. Files saved last year must still load, and a file from a newer build should load in an older one when it can. Three rules do it:</p>
+
+<div class="vgrid">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An entity with a key the reader does not know, wind. The reader skips that key and reads the rest.">
+      <text x="20" y="30" class="mono small">{"name": "tree",</text>
+      <text x="20" y="48" class="mono small"> "scale": [2, 2, 2],</text>
+      <text x="20" y="66" class="mono small t-hot"> "wind": 0.3}</text>
+      <text x="164" y="66" class="small t-faint">skipped</text>
+      <text x="120" y="104" class="mid small t-ok">the tree loads</text>
+    </svg>
+    <h4>Unknown keys are ignored</h4>
+    <p>A newer file has keys an older reader does not know. It reads the keys it knows and skips the rest.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An entity without a scale key. The reader gives it the default scale 1, 1, 1.">
+      <text x="20" y="30" class="mono small">{"name": "tree",</text>
+      <text x="20" y="48" class="mono small"> "mesh": 1}</text>
+      <text x="20" y="80" class="small">scale: missing</text>
+      <line x1="104" y1="76" x2="132" y2="76" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="138" y="80" class="small t-ok">1, 1, 1</text>
+      <text x="120" y="110" class="mid small t-ok">the default, as in code</text>
+    </svg>
+    <h4>Missing keys take their default</h4>
+    <p>An older file lacks the new keys. Each takes the value a new object has in code, so the old level looks as it did.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A file of version 2 meets a reader of version 1. The reader refuses it with a message.">
+      <rect x="20" y="20" width="80" height="36" class="mem"/><text x="60" y="36" class="mid small">file</text><text x="60" y="50" class="mid small">version 2</text>
+      <rect x="140" y="20" width="80" height="36" rx="4" class="cpu"/><text x="180" y="36" class="mid small">reader</text><text x="180" y="50" class="mid small">version 1</text>
+      <line x1="102" y1="38" x2="138" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="88" class="mid small t-bad">"this reads version 1</text>
+      <text x="120" y="104" class="mid small t-bad">scene files only"</text>
+    </svg>
+    <h4>A new meaning is a new version</h4>
+    <p>When a key changes what it means, old readers would read it wrong. The version goes up, and an old reader refuses the file.</p>
+  </div>
+</div>
+
+<p>The first two rules let a key be added without a new version. A key that is renamed or changes its unit is a new version. The file also starts with a <b>format name</b>, so a reader refuses a JSON file that is not a level at all, with a clear message, before it reads anything else.</p>
+
+<h2 id="numbers"><span class="n">5</span>Numbers that read back exactly</h2>
+
+<p>A position far from the origin needs a double (<a href="large-world-precision.html">Large worlds</a>). Written as text with the usual 6 digits, a point on Earth's surface moves by metres:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="With 6 digits, 6378137.123456789 is written 6.37814e+6 and reads back as 6378140: 2.88 metres away.">
+      <text x="20" y="30" class="small t-faint">in memory</text><text x="110" y="30" class="mono small">6378137.123456789</text>
+      <text x="20" y="56" class="small t-faint">written</text><text x="110" y="56" class="mono small t-bad">6.37814e+6</text>
+      <text x="20" y="82" class="small t-faint">read back</text><text x="110" y="82" class="mono small t-bad">6378140</text>
+      <text x="20" y="118" class="small t-bad">2.88 m away, after one save</text>
+    </svg>
+    <h4>A fixed count of digits</h4>
+    <p>Six digits is the default of C's <samp>%g</samp> and of C++ streams. Even 9 digits leave 3.5 mm here, and a second save moves it again.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The shortest exact text, 6378137.123456789, reads back to the same double: 0 metres away.">
+      <text x="20" y="30" class="small t-faint">in memory</text><text x="110" y="30" class="mono small">6378137.123456789</text>
+      <text x="20" y="56" class="small t-faint">written</text><text x="110" y="56" class="mono small t-ok">6378137.123456789</text>
+      <text x="20" y="82" class="small t-faint">read back</text><text x="110" y="82" class="mono small t-ok">the same double</text>
+      <text x="20" y="118" class="small t-ok">0 m away, after any number of saves</text>
+    </svg>
+    <h4>The shortest exact text</h4>
+    <p>The fewest digits that read back to the same double: 16 here, 3 for 1.25. Never more than 17.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">double → shortest text → the same double</p>
+  <p class="eq">float → shortest text → the same float</p>
+  <dl>
+    <dt>shortest</dt><dd>Of all the texts that read back to the value, the one with the fewest digits; of those, the nearest to the value. <samp>0.1</samp>, not <samp>0.1000000000000000055511151231257827</samp>.</dd>
+    <dt>17 and 9</dt><dd>The most significant digits the shortest text can need: 17 for a double, 9 for a float. Enough for any value. Many need fewer, so the shortest form keeps files small and easy to read.</dd>
+    <dt>reads back</dt><dd>With correct rounding: the reader picks the number nearest to the text. The algorithms that find the shortest text fast are Ryū and Dragonbox; most languages have one now (JavaScript's <samp>String(x)</samp> is one).</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="scene-digits" data-title="How many digits keep a position">
+  <figcaption>Pick a distance from the origin and the digits a writer uses. Find the fewest digits that read back exactly at Earth's radius, then try the Moon. The marks under the scale show a float's step and a double's step at that distance.</figcaption>
+</figure>
+
+<h3 id="float-through-double">A float read through a double</h3>
+
+<p>Colors, angles and scales are floats. Their shortest float text is short (<samp>0.85</samp>, <samp>1.7777778</samp>). But a JSON reader does not read floats: it reads every number as a <b>double</b>, and the program then rounds that double to a float. Two roundings in a row can give another answer than one. Of all 4.28 billion floats, exactly two do: ±7.038531e-26.</p>
+
+<figure class="lab" data-lab="scene-floats" data-title="Read a float through a double">
+  <figcaption>The band shows the numbers that round to this float. Step through the neighbours of 0.1 or 16/9: the text and the double stay inside the band. Then pick 7.038531e-26: the text is inside, but the double lands on the midpoint, and a tie rounds to the even float.</figcaption>
+</figure>
+
+<p>The fix costs one check per float: the writer reads its own text back the way the reader will (a double, then a float). When that gives another float, it writes the float's exact value in the double's shortest form instead (<samp>7.038530691851209e-26</samp>), which the double reads exactly. Three more values need care:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Negative zero written as -0 is read by JSON as the integer 0, which loses the sign. Written as -0.0 it stays negative zero.">
+      <text x="20" y="30" class="mono small t-bad">-0</text><text x="70" y="30" class="small">→ the integer 0: sign lost</text>
+      <text x="20" y="60" class="mono small t-ok">-0.0</text><text x="70" y="60" class="small">→ −0, a number</text>
+      <text x="120" y="102" class="mid small">a quaternion's −0 matters</text>
+      <text x="120" y="118" class="mid small">for the same bytes next time</text>
+    </svg>
+    <h4>Minus zero</h4>
+    <p>JSON reads <samp>-0</samp> as an integer, and integers have no −0. Written <samp>-0.0</samp>, it comes back as −0.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="JSON has no infinity. A camera's far plane at infinity is written as 0, which the camera reads as the same thing. Other infinities and NaN are refused.">
+      <text x="20" y="30" class="small">far plane ∞</text>
+      <line x1="94" y1="26" x2="128" y2="26" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="134" y="30" class="mono small t-ok">0</text><text x="150" y="30" class="small t-faint">(same meaning)</text>
+      <text x="20" y="66" class="small">any other ∞, NaN</text>
+      <line x1="118" y1="62" x2="152" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="158" y="66" class="small t-bad">refused</text>
+      <text x="120" y="108" class="mid small">JSON has no ∞ and no NaN</text>
+    </svg>
+    <h4>Infinity and NaN</h4>
+    <p>Where a value has a finite stand-in with the same meaning, the file uses it. Anything else is an error, at save and at load.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A number like 1e39 in a float field would become infinity. The reader refuses it instead.">
+      <text x="20" y="30" class="mono small">"scale": [1e39, 1, 1]</text>
+      <line x1="60" y1="40" x2="60" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="20" y="80" class="small t-bad">too large for a float: refused,</text>
+      <text x="20" y="96" class="small t-bad">not turned into infinity</text>
+    </svg>
+    <h4>Too large for a float</h4>
+    <p>A double fits numbers a float cannot hold. The reader checks the range before it rounds.</p>
+  </div>
+</div>
+
+<h2 id="determinism"><span class="n">6</span>The same scene, the same bytes</h2>
+
+<p>Save a level twice and compare the files: they should be equal, byte for byte. Then a version control diff shows only what the user changed, and a test can compare a saved file with a known one. Four rules give it:</p>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two saves write the keys of an entity in the same order: name, mesh, material, position.">
+      <text x="20" y="30" class="mono small">name, mesh, material,</text>
+      <text x="20" y="48" class="mono small">position, rotation, scale</text>
+      <text x="20" y="84" class="small t-ok">every save: this order</text>
+      <text x="20" y="100" class="small t-faint">(not a hash map's order)</text>
+    </svg>
+    <h4>Keys in a fixed order</h4>
+    <p>The writer writes each key itself, in a set order. A generic JSON library with a hash map may change the order between runs.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="0.1 and 0.10000000000000001 read back to the same double; only the shortest, 0.1, is ever written.">
+      <text x="20" y="30" class="mono small t-ok">0.1</text>
+      <text x="20" y="50" class="mono small t-faint">0.10000000000000001</text>
+      <text x="20" y="84" class="small">both read the same double;</text>
+      <text x="20" y="100" class="small t-ok">only the shortest is written</text>
+    </svg>
+    <h4>One text per number</h4>
+    <p>The shortest exact form is unique, so the same value always gives the same text, on every machine.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Assets are numbered in the order entities first use them, and entities are written in the scene's order.">
+      <rect x="20" y="20" width="60" height="22" class="cpu"/><text x="50" y="35" class="mid small">house A</text>
+      <rect x="20" y="48" width="60" height="22" class="cpu"/><text x="50" y="63" class="mid small">tree</text>
+      <line x1="82" y1="31" x2="138" y2="31" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="82" y1="59" x2="138" y2="59" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="144" y="35" class="small">mesh 0</text>
+      <text x="144" y="63" class="small">mesh 1</text>
+      <text x="20" y="100" class="small">numbered by first use</text>
+    </svg>
+    <h4>Objects in the scene's order</h4>
+    <p>Entities, cameras and lights go in the order the scene holds them. Each asset gets the next index when it is first used.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="No date, no memory address, no handle and no machine path in the file.">
+      <text x="20" y="30" class="small t-bad">no date or time</text>
+      <text x="20" y="50" class="small t-bad">no memory address, no handle</text>
+      <text x="20" y="70" class="small t-bad">no absolute path</text>
+      <text x="20" y="104" class="small t-ok">only the level's own values</text>
+    </svg>
+    <h4>Nothing from the moment</h4>
+    <p>A save time, a pointer or a handle differs in every run. None of them is part of the level.</p>
+  </div>
+</div>
+
+<div class="callout rule">
+  <strong>The round trip test</strong>
+  <p>Save, load the file in a fresh program, save again: the two files must be equal. If a number moved, a key was dropped or an order changed, the bytes differ. One thing must match for it: the animation clock (section 8).</p>
+</div>
+
+<h2 id="safety"><span class="n">7</span>Files from users</h2>
+
+<p>Players share levels and editors open files from anywhere. A file can be cut short by a download, edited by hand, or made on purpose to harm. The loader trusts nothing in it.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A file names ../../../.ssh/id_rsa and C:/Windows/win.ini. A loader that trusts the paths reads files outside the game's folder.">
+      <text x="20" y="30" class="mono small t-bad">"../../../.ssh/id_rsa"</text>
+      <text x="20" y="50" class="mono small t-bad">"C:/Windows/win.ini"</text>
+      <text x="20" y="90" class="small">a trusting loader opens files</text>
+      <text x="20" y="108" class="small t-bad">outside the asset folder</text>
+    </svg>
+    <h4>Trust the paths</h4>
+    <p>The file sends the loader anywhere on the disk, and an error message may show what it found.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Each path is cleaned: a/b/../c becomes a/c. An absolute path, or one that still starts with .. after cleaning, is refused before anything is read.">
+      <text x="20" y="30" class="mono small">models/../fox.glb</text><text x="170" y="30" class="small t-ok">→ fox.glb</text>
+      <text x="20" y="54" class="mono small">../../.ssh/id_rsa</text><text x="170" y="54" class="small t-bad">leaves: refused</text>
+      <text x="20" y="78" class="mono small">C:/Windows/win.ini</text><text x="170" y="78" class="small t-bad">absolute: refused</text>
+      <text x="20" y="116" class="small">checked while the file is read</text>
+    </svg>
+    <h4>Clean, then check</h4>
+    <p>Resolve <samp>..</samp> first, then refuse a path that is absolute or that leaves the asset folder.</p>
+  </div>
+</div>
+
+<p>Then the load goes in two halves. The first half <b>reads and checks the whole file</b> and makes nothing. Only a file that passed every check reaches the second half:</p>
+
+<ol class="flow">
+  <li class="mem"><b>read</b><span>the file, up to a size limit</span></li>
+  <li class="cpu"><b>parse</b><span>the JSON text</span></li>
+  <li class="cpu"><b>check every value</b><span>types, finite numbers, float range, index ranges, paths, list sizes</span></li>
+  <li class="mem"><b>load the assets</b><span>a missing file fails</span></li>
+  <li class="cpu"><b>make the objects</b><span>a new scene, entities, cameras, lights, materials</span></li>
+</ol>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Making the objects of a file: the scene, material 0, entity 0, entity 1, then entity 2 fails because the engine is full. The loader destroys the scene, the material and both entities: nothing of the file is kept. The meshes and textures it added to the loader's cache go too; ones the cache held already stay, shared with the program's own loads.">
+    <rect x="20"  y="40" width="90" height="34" rx="4" class="cpu"/><text x="65"  y="61" class="mid small">scene</text>
+    <rect x="120" y="40" width="90" height="34" rx="4" class="cpu"/><text x="165" y="61" class="mid small">material 0</text>
+    <rect x="220" y="40" width="90" height="34" rx="4" class="cpu"/><text x="265" y="61" class="mid small">entity 0</text>
+    <rect x="320" y="40" width="90" height="34" rx="4" class="cpu"/><text x="365" y="61" class="mid small">entity 1</text>
+    <rect x="420" y="40" width="90" height="34" rx="4" class="bad"/><text x="465" y="61" class="mid small">entity 2</text>
+    <text x="465" y="28" class="mid small t-bad">fails: engine full</text>
+    <path d="M465,76 C465,120 300,120 215,92" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <path d="M20,84 H410" class="arrow bad dashed"/>
+    <text x="215" y="140" class="mid small t-bad">destroy all four: nothing of the file is kept</text>
+    <rect x="560" y="40" width="180" height="34" class="mem"/><text x="650" y="61" class="mid small">meshes, textures</text>
+    <text x="650" y="96" class="mid small">the new ones go too; cached</text>
+    <text x="650" y="112" class="mid small">ones stay, shared</text>
+  </svg>
+  <figcaption>A load that fails after it made things takes them all back, so the program is as it was. The meshes and textures this load added to the loader's cache go too. One the cache held already stays: the program's own loads of that path share it.</figcaption>
+</figure>
+
+<div class="callout rule">
+  <strong>Check, then make; fail, then undo</strong>
+  <ul>
+    <li>Every count is capped before anything is allocated (a list of a billion entities is refused at its size), every string has a length limit, and the whole file has a size limit.</li>
+    <li>An error says where: <samp>entities[3].mesh: 7 is out of range (less than 5)</samp>. A user can fix the file from that line.</li>
+    <li>The writer writes a temporary file and renames it over the old one, so a crash during a save never leaves half a level.</li>
+  </ul>
+</div>
+
+<h2 id="animation"><span class="n">8</span>Animations go on from the saved pose</h2>
+
+<p>A playing clip is a start time on the program's clock, a speed and a phase: the clip time is <code class="lang-text">clipTime + (clock − startTime) · speed</code>. The file keeps each play as it is, and the clock at the save. The loading program's clock can show any time, so the loader moves each start time by the difference:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="Two clock lines. The saving program: a play starts at 0.4 s with speed 0.8; it is saved at 1.25 s, when the clip time is 0.68 s. The loading program's clock is at 5.0 s. The start time moves by 5.0 minus 1.25 to 4.15 s, so at 5.0 s the clip time is again 0.68 s: the same pose.">
+    <text x="20" y="34" class="title">saving program</text>
+    <path d="M60,70 H720" class="surface"/>
+    <path d="M60,66 V74 M170,66 V74 M280,66 V74 M390,66 V74 M500,66 V74 M610,66 V74 M720,66 V74" class="grid"/>
+    <rect x="104" y="58" width="93.5" height="24" class="cpu o-50"/>
+    <circle cx="104" cy="70" r="5" class="cpu"/>
+    <text x="104" y="98" class="mid small">start 0.4 s</text>
+    <line x1="197.5" y1="46" x2="197.5" y2="88" class="arrow hot thick"/>
+    <text x="205" y="44" class="small t-hot">saved at 1.25 s: clip time 0.68 s</text>
+
+    <text x="20" y="134" class="title">loading program</text>
+    <path d="M60,170 H720" class="surface"/>
+    <path d="M60,166 V174 M170,166 V174 M280,166 V174 M390,166 V174 M500,166 V174 M610,166 V174 M720,166 V174" class="grid"/>
+    <text x="60" y="190" class="mid small t-faint">0 s</text><text x="170" y="190" class="mid small t-faint">1 s</text><text x="280" y="190" class="mid small t-faint">2 s</text><text x="390" y="190" class="mid small t-faint">3 s</text><text x="720" y="190" class="mid small t-faint">6 s</text>
+    <rect x="516.5" y="158" width="93.5" height="24" class="cpu o-50"/>
+    <circle cx="516.5" cy="170" r="5" class="cpu"/>
+    <text x="500" y="206" class="end small">start 4.15 s</text>
+    <line x1="610" y1="146" x2="610" y2="188" class="arrow ok thick"/>
+    <text x="618" y="206" class="small t-ok">now 5.0 s: 0.68 s again</text>
+    <path d="M110,80 C200,120 420,120 510,160" class="arrow cpu dashed" marker-end="url(#ah-cpu)"/>
+    <text x="236" y="144" class="mid small t-cpu">start + (5.0 − 1.25)</text>
+  </svg>
+  <figcaption>Speed 0.8: (1.25 − 0.4) · 0.8 = 0.68 s at the save, (5.0 − 4.15) · 0.8 = 0.68 s at the load. The clip is found by its name when the model is already loaded, so a clip list that changed order still plays the right clip; until then by its index.</figcaption>
+</figure>
+
+<p>Set the loading clock to the saved one and the start times stay as written: then save, load and save gives the same bytes.</p>
+
+<h2 id="not-saved"><span class="n">9</span>What a file does not hold</h2>
+
+<p>A scene file holds the <b>level</b>: what is in the world. It leaves out what the program's code makes each run, and what the GPU rebuilds by itself:</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Data built in code with no file: a mesh from vertices, a texture from pixels, generated terrain. Write a file of it first, or the save lists it.">
+      <rect x="20" y="20" width="90" height="40" class="cpu o-50"/><text x="65" y="44" class="mid small">vertices</text>
+      <line x1="112" y1="40" x2="138" y2="40" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
+      <rect x="140" y="20" width="80" height="40" class="mem"/><text x="180" y="38" class="mid small">a file</text><text x="180" y="52" class="mid small">first</text>
+      <text x="120" y="96" class="mid small">no path to name</text>
+    </svg>
+    <h4>Data made in code</h4>
+    <p>A mesh, texture or terrain built from memory has no path. Write a file of it first, or the save names it in its error.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The frame setup: views, shadow settings and the passes of the frame belong to the program's code.">
+      <rect x="20" y="20" width="60" height="30" rx="4" class="box"/><text x="50" y="39" class="mid small">view</text>
+      <rect x="90" y="20" width="60" height="30" rx="4" class="box"/><text x="120" y="39" class="mid small">shadow</text>
+      <rect x="160" y="20" width="60" height="30" rx="4" class="box"/><text x="190" y="39" class="mid small">passes</text>
+      <text x="120" y="86" class="mid small">how the program draws,</text>
+      <text x="120" y="102" class="mid small">not what is in the world</text>
+    </svg>
+    <h4>The frame setup</h4>
+    <p>Views, shadow settings and the passes of a frame are the program's choice. The same level is drawn in an editor and in the game in other ways.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="State the GPU builds: last frame's image for anti-aliasing, culling results, a camera's smoothing. It is rebuilt in a few frames.">
+      <rect x="20" y="20" width="200" height="40" class="gpu o-50"/>
+      <text x="120" y="38" class="mid small">last frame, culling,</text>
+      <text x="120" y="52" class="mid small">a camera easing to its target</text>
+      <text x="120" y="90" class="mid small">rebuilt in a few frames;</text>
+      <text x="120" y="106" class="mid small">a camera loads at rest</text>
+    </svg>
+    <h4>What the GPU rebuilds</h4>
+    <p>History for anti-aliasing and culling comes back by itself. A camera that was easing to a new place loads where it was.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tile streamer makes and drops content as the camera moves; its source, not the level file, makes it again.">
+      <rect x="20" y="20" width="40" height="30" class="mem"/><rect x="64" y="20" width="40" height="30" class="mem o-50"/><rect x="108" y="20" width="40" height="30" class="mem o-25"/>
+      <text x="164" y="40" class="small">tiles</text>
+      <text x="120" y="86" class="mid small">its source makes them</text>
+      <text x="120" y="102" class="mid small">again, as the camera moves</text>
+    </svg>
+    <h4>Streamed content</h4>
+    <p>Tiles that come and go with the camera are the streamer's. The level names the streamer's source in code, not each tile.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A model's own material used on another object has no name the file can hold.">
+      <rect x="20" y="16" width="90" height="40" class="mem"/><text x="65" y="33" class="mid small">a model's</text><text x="65" y="48" class="mid small">material</text>
+      <line x1="112" y1="36" x2="138" y2="36" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="140" y="16" width="80" height="40" rx="4" class="cpu"/><text x="180" y="33" class="mid small">another</text><text x="180" y="48" class="mid small">object</text>
+      <text x="120" y="86" class="mid small">belongs to the model's file,</text>
+      <text x="120" y="102" class="mid small">not to the level</text>
+    </svg>
+    <h4>Another model's material</h4>
+    <p>A model's materials load with the model. One taken from it and put on another object has no path of its own.</p>
+  </div>
+</div>
+
+<h2 id="example"><span class="n">10</span>Worked example</h2>
+
+<p>A small level: a ground mesh built from vertices (written to a mesh file first), a helmet, a running fox, a cube blending between shapes, a bunny with a texture, three lights, a camera with a grid and a sky. One program builds and saves it; a second, fresh program loads the file and draws it. Look at two lines of the file:</p>
+
+<pre><code class="lang-text">{"name": "ground", "mesh": 0, "material": 0,
+ "position": [0, -0.05000000074505806, 0], ...},
+{"name": "fox", "mesh": 2, "position": [1.4500000476837158, 0, 0],
+ "rotation": [-0.0, -0.43496552, -0.0, 0.90044713],
+ "scale": [0.009, 0.009, 0.009],
+ "animation": {"clip": "Run", "clipIndex": 2, "startTime": 0.4, "clipTime": 0,
+               "speed": 0.8, "loop": true}}</code></pre>
+
+<ul>
+  <li>The ground's height is <samp>-0.05000000074505806</samp>, not <samp>-0.05</samp>. The program gave the position as a float, <samp>-0.05f</samp>, which is that double. The file keeps the exact value the level has, so the second program puts the ground at the same height.</li>
+  <li>The fox's rotation is a float: <samp>-0.43496552</samp> has 8 digits, the most a float needs here. Its two zeros are <samp>-0.0</samp>: negative zeros, kept.</li>
+  <li>The fox plays clip <samp>Run</samp>, index 2, from 0.4 s at speed 0.8; the file's clock is 1.25 s.</li>
+</ul>
+
+<div class="stats">
+  <div><b>3.7 KB</b><span>the file</span><small>5 entities, 2 materials, 1 texture, 1 camera, 3 lights</small></div>
+  <div><b>0.5 ms</b><span>to save it</span><small>collect and write</small></div>
+  <div><b>0.6 ms</b><span>to load it</span><small>parse, check, start the loads, make the objects</small></div>
+  <div><b>0 and 0</b><span>pixels and bytes that differ</span><small>the fresh program's frame; its own save, on the same clock</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">11</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>Objects creep a little after each save and load</dt><dd>The writer prints a fixed count of digits. Write the shortest exact form; read the error in the lab of section 5.</dd></div>
+  <div><dt>The level loads on my machine only</dt><dd>The file holds absolute paths. Write paths relative to the asset folder, with <samp>/</samp>.</dd></div>
+  <div><dt>Two saves of the same level differ</dt><dd>A key order from a hash map, a time in the file, or numbers written in more than one form. Fix the order and write one text per number.</dd></div>
+  <div><dt>Saves differ only in the animation start times</dt><dd>The loading program's clock is not the saved one, so the start times moved. That is correct: the poses are the same. Set the clock to the file's to get the same bytes.</dd></div>
+  <div><dt>An old level fails to load after an update</dt><dd>A new key was made required. A new key must have a default; a key whose meaning changed needs a new version.</dd></div>
+  <div><dt>A bad file left half a level in the scene</dt><dd>The loader made objects while it read. Check the whole file first, and destroy what was made when a later step fails.</dd></div>
+  <div><dt>A ground built in code is missing from the loaded level</dt><dd>It had no file to name. Write it to a mesh file before the engine takes its data, and give the save its path.</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p><code>saveScene</code> writes a scene to a <samp>.rscene</samp> file and <code>loadScene</code> makes a new scene from one, both in <code>include/rasm/sceneFile.h</code> (<a href="../api/scene.html#scene-files">API</a>). Both take a <code>Renderer</code> and its <code>AssetLoader</code>, or an <code>Engine</code>. A load gives a <code>LoadedScene</code>: the new scene and the handles it made, in the file's order. <code>examples/35_scene_file</code> builds the level of section 10, saves it, loads it in a second engine and compares the frames and the files.</p>
+
+<pre><code>const char *groundPath = "levels/ground.rmesh";
+rasm::MeshBuild groundBuild = makeGround();
+rasm::saveMeshFile(engine.resolveAssetPath(groundPath), groundBuild);
+const rasm::MeshHandle ground = engine.createMesh(std::move(groundBuild));
+// ... entities, materials, lights, a camera ...
+const rasm::SceneMeshFile groundFile = {.mesh = ground, .path = groundPath};
+const rasm::SceneSaveOptions options = {.meshFiles = &amp;groundFile, .meshFileCount = 1};
+rasm::saveScene(engine, scene, "levels/level.rscene", options);
+
+// Another run:
+rasm::LoadedScene loaded;
+if (rasm::loadScene(engine, "levels/level.rscene", loaded))
+{
+    const rasm::EntityHandle fox = rasm::findLoadedEntity(loaded, "fox");
+    engine.render(loaded.scene, loaded.cameras[0]);
+}
+rasm::destroyLoadedScene(engine, loaded);</code></pre>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU work</span>
+  <span><i class="mem"></i>files and plain data</span>
+  <span><i class="bad"></i>on a failure</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 390" role="img" aria-label="Save: saveScene calls SceneFiles::collect, which reads the renderer's scene lists, the animation clock and states, and the loader's source path of each load (meshSources, textureSources, environmentSources) and SceneSaveOptions::meshFiles. It fills a SceneFileData. writeSceneFile turns it into JSON text, written to a temporary file that is renamed over the .rscene. Load: loadScene reads the file, parseSceneFile parses and checks all of it into a SceneFileData. SceneFiles::make loads the assets through the AssetLoader, then makes the scene, materials, entities, cameras and lights, and fills a LoadedScene. On any failure SceneFiles::destroy destroys what it made.">
+    <text x="20" y="24" class="title t-cpu">save</text>
+    <rect x="20" y="40" width="150" height="50" rx="6" class="cpu"/>
+    <text x="95" y="60" class="mid mono small">saveScene</text>
+    <text x="95" y="78" class="mid small">a live scene</text>
+    <line x1="170" y1="65" x2="196" y2="65" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="200" y="40" width="200" height="50" rx="6" class="cpu"/>
+    <text x="300" y="60" class="mid mono small">SceneFiles::collect</text>
+    <text x="300" y="78" class="mid small">lists, clock, plays, paths</text>
+    <line x1="400" y1="65" x2="426" y2="65" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="430" y="40" width="140" height="50" class="mem"/>
+    <text x="500" y="60" class="mid mono small">SceneFileData</text>
+    <text x="500" y="78" class="mid small">plain values</text>
+    <line x1="570" y1="65" x2="596" y2="65" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="600" y="40" width="140" height="50" rx="6" class="cpu"/>
+    <text x="670" y="60" class="mid mono small">writeSceneFile</text>
+    <text x="670" y="78" class="mid small">JSON text</text>
+    <rect x="200" y="112" width="200" height="54" rx="4" class="zone"/>
+    <text x="300" y="132" class="mid small">the loader's source paths,</text>
+    <text x="300" y="150" class="mid small">the app's mesh files</text>
+    <line x1="300" y1="112" x2="300" y2="94" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="670" y1="90" x2="670" y2="116" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="600" y="120" width="140" height="50" class="mem"/>
+    <text x="670" y="140" class="mid small mono">level.rscene</text>
+    <text x="670" y="158" class="mid small">temp file, renamed</text>
+
+    <path d="M670,170 V194 H300 V216" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
+    <text x="485" y="210" class="mid small t-faint">another run reads it</text>
+
+    <text x="20" y="214" class="title t-cpu">load</text>
+    <rect x="20" y="222" width="150" height="50" rx="6" class="cpu"/>
+    <text x="95" y="242" class="mid mono small">loadScene</text>
+    <text x="95" y="260" class="mid small">a path in assetRoot</text>
+    <line x1="170" y1="247" x2="196" y2="247" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="200" y="222" width="200" height="50" rx="6" class="cpu"/>
+    <text x="300" y="242" class="mid mono small">parseSceneFile</text>
+    <text x="300" y="260" class="mid small">reads and checks all of it</text>
+    <line x1="400" y1="247" x2="426" y2="247" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="430" y="222" width="140" height="50" rx="6" class="cpu"/>
+    <text x="500" y="242" class="mid mono small">SceneFiles::make</text>
+    <text x="500" y="260" class="mid small">assets, then objects</text>
+    <line x1="570" y1="247" x2="596" y2="247" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <rect x="600" y="222" width="140" height="50" rx="6" class="ok"/>
+    <text x="670" y="242" class="mid mono small">LoadedScene</text>
+    <text x="670" y="260" class="mid small">handles, file order</text>
+    <line x1="460" y1="272" x2="372" y2="308" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="200" y="310" width="200" height="54" rx="6" class="mem"/>
+    <text x="300" y="330" class="mid mono small">AssetLoader</text>
+    <text x="300" y="348" class="mid small">loadMesh, cookedRoot maps</text>
+    <line x1="540" y1="272" x2="630" y2="308" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <rect x="580" y="310" width="170" height="54" rx="6" class="bad"/>
+    <text x="665" y="330" class="mid mono small">SceneFiles::destroy</text>
+    <text x="665" y="348" class="mid small">on a failure: all it made</text>
+  </svg>
+  <figcaption><code>SceneFiles</code> is a friend of <code>Renderer</code> and <code>AssetLoader</code>: it reads the scene's lists, the materials, the animation state and each load's source path. <code>SceneFileData</code> (<code>src/assets/sceneFormat.h</code>) holds plain values only, so the writer and the parser are tested without a GPU.</figcaption>
+</figure>
+
+<h3>Where RASM follows the page, and where it differs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
+  <tr><td>Format</td><td>JSON, a format name, a version</td><td><samp>"format": "rasm-scene"</samp>, <samp>"version": 1</samp> (<code>SCENE_FILE_VERSION</code>). <code>writeSceneFile</code> writes it by hand in a fixed key order; <code>parseSceneFile</code> reads it with nlohmann/json and checks every value. Unknown keys are ignored, missing ones keep the default of <code>SceneFileData</code>'s structs, another version or format is refused.</td></tr>
+  <tr><td>What it holds</td><td>the level</td><td>The clock, the scene's environment, meshes, textures (path and <code>Format</code>), <code>PBR</code> and <code>UNLIT</code> materials whole (every parameter, texture slot, texture coordinate and texture transform, alpha and blend modes), entities (name, mesh, material, <code>Transform</code>, <code>AnimationPlay</code> with the clip's name, morph weights), cameras (projection, transform, controller, exposure, bloom, grid) and lights.</td></tr>
+  <tr><td>Paths</td><td>from the asset folder</td><td>The <code>AssetLoader</code> records the source path of each <code>loadMesh</code>, <code>loadTexture</code> and <code>loadEnvironment</code> (<code>meshSources</code>, <code>textureSources</code>, <code>environmentSources</code>, before <code>cookedRoot</code> maps it). <code>toScenePath</code> makes it relative to <code>assetRoot</code>; <code>checkScenePath</code> refuses an absolute path, one with a <samp>:</samp> (a drive, on any system) and one that leaves it. Loads go through <code>loadMesh</code>, so <code>cookedRoot</code> maps glTF, GLB, OBJ, PNG and JPEG paths; a <samp>.rscene</samp>, a <samp>.rmesh</samp> and an <samp>.hdr</samp> are read from <code>assetRoot</code>.</td></tr>
+  <tr><td>Data made in code</td><td>a file first, or one error</td><td>The renderer keeps no CPU copy of a mesh, so <code>saveMeshFile</code> writes the build as a <samp>.rmesh</samp> before <code>createMesh</code> takes it, and <code>SceneSaveOptions::meshFiles</code> names it (its path is a plain file path; the one in <code>SceneMeshFile</code> is resolved against <code>assetRoot</code>). Anything else without a name fails the save with one error, or is left out with a warning each under <code>skipUnsaved</code>.</td></tr>
+  <tr><td>Numbers</td><td>shortest exact</td><td><code>putDouble</code> and <code>putFloat</code> use fmt's shortest form. <code>putFloat</code> reads its text back as nlohmann does (<code>readBack</code>) and writes the double's form for the two floats of section 5. <code>readFloat</code> refuses a number at or past <code>FLT_MAX</code> plus half its step.</td></tr>
+  <tr><td>Checks</td><td>all before making</td><td>Files up to 1 GiB (<code>MAX_SCENE_FILE_BYTES</code>), strings up to <code>SCENE_FILE_MAX_STRING</code> (4096 bytes), assets, materials and lights up to <code>SCENE_FILE_MAX_ASSETS</code> (2<sup>20</sup>), entities up to <code>MAX_ENTITIES_PER_SCENE</code>, cameras up to <code>MAX_CAMERAS_PER_SCENE</code>, morph weights up to <code>SCENE_FILE_MAX_MORPH_WEIGHTS</code>. A failure logs <samp>loadScene: &lt;file&gt;: &lt;where&gt;: &lt;what&gt;</samp>.</td></tr>
+  <tr><td>Rollback</td><td>nothing kept</td><td><code>SceneFiles::make</code> adds each handle to the <code>LoadedScene</code> as it makes it; on a failure <code>SceneFiles::destroy</code> destroys the scene, entities, cameras, lights, materials and environment, and <code>SceneFiles::destroyAssets</code> the meshes and textures the load added to the loader's cache; the log ends with <samp>nothing of it was kept</samp>. A mesh or texture the cache held already stays.</td></tr>
+  <tr><td>Animation</td><td>shift by the clocks</td><td><samp>animationTime</samp> is <code>getAnimationTime</code> at the save; <code>make</code> adds <code>getAnimationTime</code> − <samp>animationTime</samp> to each <code>startTime</code>. A clip is found with <code>findAnimation</code> by name when <code>isLoaded</code> says the mesh is in, else by <samp>clipIndex</samp>; <samp>allClips</samp> is <code>ALL_ANIMATION_CLIPS</code>.</td></tr>
+  <tr><td>Finding objects</td><td>—</td><td>By file order in <code>LoadedScene</code>'s lists, or <code>findLoadedEntity</code> by name (the first match: names may repeat).</td></tr>
+</table>
+</div>
+
+<h3>Not saved</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>What</th><th>Why</th><th>ID</th></tr>
+  <tr><td>Terrain tiles, vector features, labels, point clouds and glyph chunks made in code; <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> and <code>GLYPHS</code> materials; textures made with <code>createTexture</code>, colormaps and heights; fonts</td><td>no file to name; the save lists them</td><td><code>D61</code></td></tr>
+  <tr><td>A glTF material used as another entity's material</td><td>it belongs to its model's import</td><td><code>D62</code></td></tr>
+  <tr><td>Views, <code>ShadowDesc</code> and a view's shadows, render graphs, a tile streamer's content</td><td>the application's frame setup; the streamer's source makes its tiles</td><td><code>D63</code></td></tr>
+  <tr><td>TAA history, culling results, a camera's eased target</td><td>GPU state, rebuilt; a camera loads at rest</td><td>—</td></tr>
+</table>
+</div>
+
+<p>A save that meets such a thing fails and names each one, with its entities:</p>
+
+<pre><code class="lang-text">saveScene: levels/city.rscene: 2 things can't be named by a scene file (SceneSaveOptions::skipUnsaved leaves them out):
+  mesh {12, 1}: made in code, with no file (SceneSaveOptions::meshFiles), used by 3 entities: 'road 1', 'road 2', 'road 3'
+  texture {40, 1} of material {7, 1}: made in code or by a model's import, with no file</code></pre>
+
+<h3>Measured</h3>
+
+<p>Release, RTX 3060. <code>05_city</code>'s 145,628 entities, saved with its 6 meshes made in code as <samp>.rmesh</samp> files and its textures made in code left out (<code>skipUnsaved</code>):</p>
+
+<div class="stats">
+  <div><b>25.6 MB</b><span>the file</span><small>25,556,338 bytes; a second save gives the same bytes</small></div>
+  <div><b>124 ms</b><span>save</span><small>23 ms to collect, ~100 ms to write</small></div>
+  <div><b>490 ms</b><span>load</span><small>20 ms to read, 420 ms to parse the JSON, ~45 ms to make the objects; assets in after 536 ms</small></div>
+  <div><b>0.5 / 0.6 ms</b><span><code>35_scene_file</code>: save / load, about</span><small>3.7 KB; 0 pixels differ, with sources and with <samp>--cooked</samp></small></div>
+</div>
+
+<p>Most of a big load is the JSON parse: nlohmann/json builds a tree of the whole file before the checks read it (<code>P37</code>).</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The API</td><td><code>SceneMeshFile</code>, <code>SceneSaveOptions</code>, <code>LoadedScene</code>, <code>saveMeshFile</code>, <code>saveScene</code>, <code>loadScene</code>, <code>findLoadedEntity</code>, <code>destroyLoadedScene</code> in <code>include/rasm/sceneFile.h</code>; <code>Renderer::getAnimationTime</code> in <code>include/rasm/renderer.h</code></td></tr>
+  <tr><td>Save and load</td><td><code>SceneFiles::collect</code>, <code>SceneFiles::make</code>, <code>SceneFiles::destroy</code>, <code>toScenePath</code>, <code>readTextFile</code>, <code>writeBinaryFile</code> (temporary file, then rename) in <code>src/assets/sceneFile.cpp</code></td></tr>
+  <tr><td>The format</td><td><code>SceneFileData</code> and the limits in <code>src/assets/sceneFormat.h</code>; <code>writeSceneFile</code>, <code>putDouble</code>, <code>putFloat</code>, <code>parseSceneFile</code>, <code>readScene</code>, <code>readFloat</code>, <code>checkScenePath</code> in <code>src/assets/sceneFormat.cpp</code></td></tr>
+  <tr><td>Source paths</td><td><code>AssetLoader::loadMesh</code>, <code>loadTexture</code> and <code>loadEnvironment</code> in <code>src/assets/assetLoader.cpp</code>; the maps in <code>src/assets/assetLoaderImpl.h</code>, cleared by <code>forget</code></td></tr>
+  <tr><td>C API (1.22)</td><td><code>rasm_scene_save</code>, <code>rasm_scene_load</code>, <code>rasm_save_mesh_file</code>, the <code>rasm_loaded_scene_get_entities</code> family and <code>rasm_destroy_loaded_scene</code> in <code>src/c/cLoader.cpp</code>; <code>rasm_get_animation_time</code> in <code>src/c/cAnimation.cpp</code> (<a href="../api/c-api.html#rasm_scene_save">C API</a>)</td></tr>
+  <tr><td>Tests</td><td><code>tests/sceneFileTests.cpp</code> (write, parse and write again; shortest numbers and the two floats; defaults and unknown keys; hostile and mutated files; paths; <code>saveMeshFile</code>), <code>tests/cApiTests.cpp</code>, <code>tests/c_api/ctypes_smoke.py</code> (a save and a load from Python)</td></tr>
+  <tr><td>Example</td><td><code>examples/35_scene_file/main.cpp</code>: builds, saves, loads in a fresh engine, compares the frames and the files; takes <samp>--cooked &lt;dir&gt;</samp></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A new field of an entity, a material, a camera, a light, an environment, a grid or an <code>AnimationPlay</code> is written by <code>writeSceneFile</code> and read as an optional key with the same default as in code, so old files keep loading. A key that changes its meaning bumps <code>SCENE_FILE_VERSION</code>.</li>
+    <li>Floats go through <code>putFloat</code> and <code>readFloat</code>, doubles through <code>putDouble</code> and <code>readDouble</code>: never a fixed count of digits. A test saves, parses and saves again and compares the bytes.</li>
+    <li>Every path read from a file goes through <code>checkScenePath</code>; every list through <code>readList</code> with a limit; every index is checked against its list as it is read. Nothing is made before <code>parseSceneFile</code> returns.</li>
+    <li><code>SceneFiles::make</code> puts each handle in the <code>LoadedScene</code> as soon as it is made, so <code>SceneFiles::destroy</code> finds everything after a failure.</li>
+    <li>A new way to load an asset records its source path, like <code>loadMesh</code> does, or saves of levels that use it fail.</li>
+    <li>A new thing a scene can hold that a file cannot name is listed by <code>collect</code> as unsaved, never dropped in silence.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>T. Bray (ed.), <i>The JavaScript Object Notation (JSON) Data Interchange Format</i>, RFC 8259 (2017): numbers, and why a reader may read them as doubles.</li>
+  <li>G. Steele, J. White, <i>How to Print Floating-Point Numbers Accurately</i>, PLDI 1990; W. Clinger, <i>How to Read Floating Point Numbers Accurately</i>, PLDI 1990.</li>
+  <li>U. Adams, <i>Ryū: fast float-to-string conversion</i>, PLDI 2018; J. Jeon, <i>Dragonbox: A New Floating-Point Binary-to-Decimal Conversion Algorithm</i> (2020), which fmt uses.</li>
+  <li>S. Figueroa, <i>When is double rounding innocuous?</i>, SIGNUM Newsletter 1995: when a double then a float gives the float's own rounding.</li>
+  <li>Protocol Buffers, <i>Updating a message type</i>: the same rules for old and new readers, in a binary format.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

@@ -76,6 +76,7 @@ const SECTIONS = [
             { path: "guides/texture-compression.html",   title: "Texture compression: blocks, KTX2 and Basis", blurb: "4×4 blocks the GPU samples, and one file that becomes BC7, ASTC or ETC2." },
             { path: "guides/asset-streaming.html",       title: "Streaming assets in the background",  blurb: "Load meshes and textures without freezing the frame." },
             { path: "guides/asset-cooking.html",         title: "Asset cooking: runtime formats",      blurb: "Import once at build time: one binary file per model, GPU-ready textures, content hashes that re-cook only what changed, the same bytes every time." },
+            { path: "guides/scene-files.html",           title: "Scene files: save and load a level", blurb: "A level made in code, written as text and made again: assets by source path, old and new files, numbers that read back exactly, checks before anything is made." },
             { path: "guides/tile-streaming.html",        title: "Tile streaming under a memory budget", blurb: "A tree of tiles, the screen-space error and the cut, parents that stand in, and a residency cache under a byte budget." },
             { path: "guides/transfer-queue.html",        title: "Transfer queues and ownership transfers", blurb: "Copies on the GPU's copy engine, next to the frames: use the data once its copy is done, release and acquire." },
             { path: "guides/mesh-simplification.html",   title: "Mesh simplification",                 blurb: "Building LODs by collapsing edges." },

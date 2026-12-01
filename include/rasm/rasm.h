@@ -24,6 +24,7 @@
 #include "rasm/export.h"
 #include "rasm/readback.h"
 #include "rasm/renderSpace.h"
+#include "rasm/sceneFile.h"
 #include "rasm/terrain.h"
 #include "rasm/threadPriority.h"
 #include "rasm/tileStreamer.h"

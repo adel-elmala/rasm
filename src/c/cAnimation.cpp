@@ -25,6 +25,14 @@ try
 }
 RASM_C_CATCH_VOID
 
+double RASM_CALL rasm_get_animation_time(rasm_renderer *renderer)
+try
+{
+    const Renderer *r = c::getRenderer(renderer, __func__);
+    return r != nullptr ? r->getAnimationTime() : 0.0;
+}
+RASM_C_CATCH(0.0)
+
 rasm_result RASM_CALL rasm_play_animation(rasm_renderer *renderer, rasm_entity entity, const rasm_animation_play *play)
 try
 {

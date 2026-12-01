@@ -20,6 +20,11 @@ frame. With --cimgui, a cimgui shared library (built with RASM_C_IMGUI_EXAMPLE) 
 gives it RASM's allocator and context, draws a window with it from the callback, and the window's title bar is checked
 in the last frame.
 
+Scene files (1.22): with an AssetLoader on a temporary asset root, a save of the scene fails while its quad, made in
+code, has no file; rasm_save_mesh_file writes it as a .rmesh, the save names it, rasm_scene_load makes the scene again
+(the quad's position is the saved double, bit for bit, and it draws red), and a second save gives the same bytes. A
+file whose path leaves the asset root is refused.
+
     python tests/c_api/ctypes_smoke.py <path to rasm_c.dll / librasm_c.dylib / librasm_c.so>
         [--shader-dir DIR] [--frames N] [--out frame.png] [--validation] [--slangc PATH] [--cimgui PATH]
 
@@ -35,13 +40,15 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 21
+API_VERSION = (1 << 16) | 22
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
 
 ERROR_INVALID_ARGUMENT = -1
 ERROR_FAILED = -2
+# The frames scene_file draws of the loaded scene.
+SCENE_FILE_FRAMES = 3
 INVALID_INDEX = 0xFFFFFFFF
 FORMAT_R8G8B8A8_SRGB = 2
 FORMAT_R16G16B16A16_SFLOAT = 6
@@ -216,6 +223,19 @@ struct VSOutput { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };
 """
 
 
+class AssetLoaderConfig(Structure):
+    _fields_ = [("size", c_uint32), ("asset_root", c_char_p), ("load_threads", c_uint32), ("load_memory_budget", c_uint64),
+                ("cooked_root", c_char_p), ("cooked_only", c_uint32)]
+
+
+class SceneMeshFile(Structure):
+    _fields_ = [("mesh", Handle), ("path", c_char_p)]
+
+
+class SceneSaveOptions(Structure):
+    _fields_ = [("size", c_uint32), ("mesh_files", POINTER(SceneMeshFile)), ("mesh_file_count", c_uint32), ("skip_unsaved", c_uint32)]
+
+
 class ImageData(Structure):
     _fields_ = [("width", c_uint32), ("height", c_uint32), ("format", c_uint32), ("pixels", POINTER(c_uint8)),
                 ("byte_size", c_uint64)]
@@ -296,6 +316,24 @@ def declare(lib):
         "rasm_cmd_draw": (c_int32, [c_void_p, c_uint32, c_uint32]),
         "rasm_cmd_end_gpu_timer": (c_int32, [c_void_p, c_uint32]),
         "rasm_cmd_set_scissor": (c_int32, [c_void_p, c_int32, c_int32, c_uint32, c_uint32]),
+        "rasm_asset_loader_config_init": (c_int32, [POINTER(AssetLoaderConfig), c_uint32]),
+        "rasm_asset_loader_create": (c_int32, [c_void_p, POINTER(AssetLoaderConfig), POINTER(c_void_p)]),
+        "rasm_asset_loader_destroy": (None, [c_void_p]),
+        "rasm_asset_loader_wait_for_loads": (None, [c_void_p]),
+        "rasm_build_mesh": (c_int32, [c_void_p, c_uint32, c_void_p, c_uint32, c_void_p, c_void_p, POINTER(c_void_p)]),
+        "rasm_mesh_build_destroy": (None, [c_void_p]),
+        "rasm_save_mesh_file": (c_int32, [c_char_p, c_void_p]),
+        "rasm_scene_save_options_init": (c_int32, [POINTER(SceneSaveOptions), c_uint32]),
+        "rasm_scene_save": (c_int32, [c_void_p, c_void_p, Handle, c_char_p, POINTER(SceneSaveOptions)]),
+        "rasm_scene_load": (c_int32, [c_void_p, c_void_p, c_char_p, POINTER(c_void_p)]),
+        "rasm_loaded_scene_get_scene": (Handle, [c_void_p]),
+        "rasm_loaded_scene_get_entities": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_loaded_scene_get_cameras": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_loaded_scene_get_lights": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_loaded_scene_find_entity": (Handle, [c_void_p, c_char_p]),
+        "rasm_destroy_loaded_scene": (c_int32, [c_void_p, c_void_p]),
+        "rasm_loaded_scene_destroy": (None, [c_void_p]),
+        "rasm_get_animation_time": (c_double, [c_void_p]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -531,6 +569,96 @@ def check(condition, what, lib):
         sys.exit(f"FAIL: {what}" + (f": {error}" if error else ""))
 
 
+def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
+    """1.22: saves the scene (its quad made in code goes to a .rmesh), loads it into a new scene, draws a frame of it and
+    saves it again; a hostile file is refused. Returns the loaded frame's middle pixel."""
+    root = tempfile.mkdtemp(prefix="rasm_scene_")
+    config = AssetLoaderConfig()
+    check(lib.rasm_asset_loader_config_init(byref(config), ctypes.sizeof(config)) == OK, "rasm_asset_loader_config_init", lib)
+    config.asset_root = root.encode("utf-8")
+    loader = c_void_p()
+    check(lib.rasm_asset_loader_create(renderer, byref(config), byref(loader)) == OK, "rasm_asset_loader_create", lib)
+    loaded = c_void_p()
+    try:
+        # The quad is made in code: a save without its file names it and fails.
+        expected = len(errors)
+        check(lib.rasm_scene_save(renderer, loader, scene, b"level.rscene", None) == ERROR_FAILED, "a scene with a mesh made in code and no file is refused", lib)
+        check(b"made in code" in lib.rasm_get_last_error(), "the refused save names the mesh", lib)
+        del errors[expected:]
+
+        build = c_void_p()
+        check(lib.rasm_build_mesh(vertices, 4, indices, 6, None, None, byref(build)) == OK, "rasm_build_mesh", lib)
+        check(lib.rasm_save_mesh_file(os.path.join(root, "quad.rmesh").encode("utf-8"), build) == OK, "rasm_save_mesh_file", lib)
+        lib.rasm_mesh_build_destroy(build)
+        files = (SceneMeshFile * 1)(SceneMeshFile(quad, b"quad.rmesh"))
+        options = SceneSaveOptions()
+        check(lib.rasm_scene_save_options_init(byref(options), ctypes.sizeof(options)) == OK, "rasm_scene_save_options_init", lib)
+        options.mesh_files = files
+        options.mesh_file_count = 1
+        check(lib.rasm_scene_save(renderer, loader, scene, b"level.rscene", byref(options)) == OK, "rasm_scene_save", lib)
+
+        check(lib.rasm_scene_load(renderer, loader, b"level.rscene", byref(loaded)) == OK, "rasm_scene_load", lib)
+        entities = (Handle * 4)()
+        cameras = (Handle * 4)()
+        count = lib.rasm_loaded_scene_get_entities(loaded, entities, 4)
+        check(count == 1 and lib.rasm_loaded_scene_get_cameras(loaded, cameras, 4) == 1 and lib.rasm_loaded_scene_get_lights(loaded, None, 0) == 1,
+              f"the loaded scene has the quad, the camera and the sun, got {count} entities", lib)
+        found = lib.rasm_loaded_scene_find_entity(loaded, b"quad")
+        check(found.id == entities[0].id, "rasm_loaded_scene_find_entity", lib)
+        check(lib.rasm_loaded_scene_find_entity(loaded, b"nothing").id == 0, "a name the scene lacks finds nothing", lib)
+        original = TransformD()
+        back = TransformD()
+        check(lib.rasm_get_transform_d(renderer, found, byref(back)) == OK and lib.rasm_get_transform_d(renderer, entity, byref(original)) == OK, "rasm_get_transform_d", lib)
+        check((back.position.x, back.position.y, back.position.z) == (original.position.x, original.position.y, original.position.z),
+              "the loaded quad's position is the saved double, bit for bit", lib)
+        lib.rasm_asset_loader_wait_for_loads(loader)
+
+        loaded_scene = lib.rasm_loaded_scene_get_scene(loaded)
+        readback = Handle()
+        for frame in range(SCENE_FILE_FRAMES):
+            if frame == SCENE_FILE_FRAMES - 1:
+                readback = lib.rasm_read_frame(renderer, 0)
+            lib.rasm_render(renderer, loaded_scene, cameras[0])
+        image = lib.rasm_image_create()
+        try:
+            check(lib.rasm_take_readback(renderer, readback, image) == OK, "rasm_take_readback of the loaded scene", lib)
+            data = lib.rasm_image_get(image)
+            pixels = ctypes.string_at(data.pixels, data.byte_size)
+        finally:
+            lib.rasm_image_destroy(image)
+
+        check(lib.rasm_scene_save(renderer, loader, loaded_scene, b"again.rscene", byref(options)) == OK, "rasm_scene_save of the loaded scene", lib)
+        with open(os.path.join(root, "level.rscene"), "rb") as first, open(os.path.join(root, "again.rscene"), "rb") as second:
+            check(first.read() == second.read(), "save, load and save again give the same bytes", lib)
+
+        # A file from a user may name a path outside the asset root: the load refuses it and makes nothing.
+        with open(os.path.join(root, "hostile.rscene"), "w", encoding="utf-8") as hostile:
+            hostile.write('{"format": "rasm-scene", "version": 1, "meshes": [{"path": "../../secret.glb"}], "entities": [{"mesh": 0}]}')
+        other = c_void_p()
+        expected = len(errors)
+        check(lib.rasm_scene_load(renderer, loader, b"hostile.rscene", byref(other)) == ERROR_FAILED and not other, "a path outside the asset root is refused", lib)
+        check(b"leaves the asset root" in lib.rasm_get_last_error(), "the refused load says why", lib)
+        # A missing asset fails the load before it makes anything; a light the renderer refuses fails it after the scene
+        # and its entities were made, and they go again.
+        with open(os.path.join(root, "missing.rscene"), "w", encoding="utf-8") as missing:
+            missing.write('{"format": "rasm-scene", "version": 1, "meshes": [{"path": "quad.rmesh"}, {"path": "missing.glb"}]}')
+        check(lib.rasm_scene_load(renderer, loader, b"missing.rscene", byref(other)) == ERROR_FAILED and not other, "a missing asset fails the load", lib)
+        check(b"missing.glb" in lib.rasm_get_last_error(), "the failed load names the missing asset", lib)
+        with open(os.path.join(root, "refused.rscene"), "w", encoding="utf-8") as refused:
+            refused.write('{"format": "rasm-scene", "version": 1, "meshes": [{"path": "quad.rmesh"}], "entities": [{"name": "a", "mesh": 0}], '
+                          '"lights": [{"type": "SPOT", "innerConeAngle": 1, "outerConeAngle": 0.5}]}')
+        check(lib.rasm_scene_load(renderer, loader, b"refused.rscene", byref(other)) == ERROR_FAILED and not other, "a refused light fails the load", lib)
+        check(b"nothing of it was kept" in lib.rasm_get_last_error(), "the failed load says it kept nothing", lib)
+        del errors[expected:]
+        check(lib.rasm_get_animation_time(renderer) == 0.0, "rasm_get_animation_time", lib)
+        check(lib.rasm_destroy_loaded_scene(renderer, loaded) == OK, "rasm_destroy_loaded_scene", lib)
+    finally:
+        lib.rasm_loaded_scene_destroy(loaded)
+        lib.rasm_asset_loader_destroy(loader)
+    i = ((256 // 2) * 256 + 256 // 2) * 4
+    return tuple(pixels[i:i + 3])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("library")
@@ -726,6 +854,7 @@ def main():
             else:
                 lib.rasm_render(renderer, scene, camera)
 
+        loaded_center = scene_file(lib, renderer, scene, vertices, indices, mesh, entity, errors)
         graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc)
         image = lib.rasm_image_create()
         try:
@@ -771,15 +900,18 @@ def main():
     single = pixel(width // 2, height // 2, single_pixels)
     check(single[0] > single[1] + 50 and single[0] > single[2] + 50, f"rasm_render's middle is red, got {single}", lib)
     check(sum(abs(a - b) for a, b in zip(center, corner)) > 60, f"the corner is background, got {corner}", lib)
+    print(f"loaded scene center {loaded_center}")
+    check(loaded_center[0] > loaded_center[1] + 50 and loaded_center[0] > loaded_center[2] + 50, f"the loaded scene's middle is red, got {loaded_center}", lib)
     swapped = pixel(width // 2, height // 2, graph_pixels)
     print(f"graph frame center {swapped}, {graph_checks['frames']} Python pass callbacks")
     check(swapped[2] > swapped[1] + 50 and swapped[2] > swapped[0] + 50, f"the Python pass swapped red and blue, got {swapped}", lib)
     check(graph_checks["frames"] >= 2 and graph_checks["history"] == 0 and graph_checks["commands"] == 0, f"the pass callback's checks: {graph_checks['history']} history, {graph_checks['commands']} command errors", lib)
     check(graph_checks["refused"] == 3, f"a call that starts a frame, and commands that do not fit, are refused in a pass callback: {graph_checks['refused']} of 3", lib)
-    # Every frame ran the UI callback: the frames above, and the graph's.
+    # Every frame ran the UI callback: the frames above, the loaded scene's and the graph's.
     if ui_checks is not None:
         print(f"{ui_checks['frames']} Python UI callbacks" + (" drawing with cimgui" if imgui else ""))
-        check(ui_checks["frames"] == 2 * args.frames, f"the UI callback ran {ui_checks['frames']} times in {2 * args.frames} frames", lib)
+        ui_frames = 2 * args.frames + SCENE_FILE_FRAMES
+        check(ui_checks["frames"] == ui_frames, f"the UI callback ran {ui_checks['frames']} times in {ui_frames} frames", lib)
         check(ui_checks["refused"] == 2, f"a call that starts a frame, and rasm_set_ui_callback, are refused in the UI callback: {ui_checks['refused']} of 2", lib)
     if imgui:
         title = pixel(int(ui_window[0] + ui_window[2]) - 10, int(ui_window[1]) + 6)

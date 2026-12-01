@@ -329,6 +329,8 @@ namespace rasm::c
 
     constexpr size_t        INSPECTION_SIZE_1_18            = offsetof(rasm_inspection, entity) + sizeof(rasm_entity);
 
+    constexpr size_t        SCENE_SAVE_OPTIONS_SIZE_1_22    = offsetof(rasm_scene_save_options, skip_unsaved) + sizeof(rasm_bool);
+
 }
 
 // Each entry point is a function try block that ends with one of these, so no exception crosses the C boundary.

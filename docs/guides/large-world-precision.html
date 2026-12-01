@@ -300,6 +300,7 @@
   <tr><td>Shadows</td><td>world texel grid</td><td><code>fitShadowCascade</code> snaps in doubles; <code>getSpotShadowView</code> and <code>getCubeFaceView</code> return world-space <code>glm::dmat4</code>s.</td></tr>
   <tr><td>Frozen culling</td><td>—</td><td>The frozen planes and LOD plane stay in the render space of the frame that froze them and are moved to each new origin (<code>moveRenderPlane</code>).</td></tr>
   <tr><td>Silent conversions</td><td>explicit</td><td>RASM's own targets build with <code>GLM_FORCE_EXPLICIT_CTOR</code>: a <code>dvec3</code> or <code>dmat4</code> becomes a float type only through a written cast.</td></tr>
+  <tr><td>In a file</td><td>—</td><td>A scene file writes each double position in its shortest exact text, so a save and a load keep it to the bit, also at Earth scale (<a href="scene-files.html#numbers">Scene files</a>).</td></tr>
   <tr><td>World positions back</td><td>origin + render position</td><td><code>toWorldPosition</code> and <code>toRenderPosition</code> (<code>rasm/renderSpace.h</code>); a view's origin is its camera's <code>getCameraTransform(camera).position</code> in the frame it drew.</td></tr>
 </table>
 </div>

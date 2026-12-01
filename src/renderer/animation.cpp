@@ -437,6 +437,11 @@ namespace rasm
         gpuAnimation->clock = seconds;
     }
 
+    double Renderer::getAnimationTime() const
+    {
+        return gpuAnimation->clock;
+    }
+
     void Renderer::playAnimation(EntityHandle entity, const AnimationPlay &play)
     {
         if (!isLive(entity))

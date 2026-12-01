@@ -1,0 +1,674 @@
+#include "rasm/sceneFile.h"
+#include "rasm/engine.h"
+#include "assets/assetLoaderImpl.h"
+#include "assets/cookedMesh.h"
+#include "assets/meshBuild.h"
+#include "assets/sceneFormat.h"
+#include "platform/paths.h"
+#include "renderer/animation.h"
+#include "renderer/gpuScene.h"
+#include "renderer/lightClusters.h"
+
+#include "spdlog/spdlog.h"
+#include "tracy/Tracy.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <unordered_map>
+
+namespace rasm
+{
+    namespace
+    {
+        constexpr uint64_t MAX_SCENE_FILE_BYTES = 1ull << 30;
+        constexpr uint32_t MAX_NAMES_PER_PROBLEM = 8;
+
+        // What a save could not name: one line of the error (or a warning each with SceneSaveOptions::skipUnsaved). The
+        // entities of one mesh share a line, which names the first of them.
+        struct Unsaved
+        {
+            std::string what;
+            std::vector<std::string> entities;
+            uint32_t entityCount = 0;
+        };
+    }
+
+    namespace
+    {
+        // The path as a scene file holds it: relative to the asset root, with '/'.
+        bool toScenePath(const std::string &assetRoot, const std::string &resolved, std::string &path, std::string &error)
+        {
+            std::filesystem::path relative = pathFromUtf8(resolved);
+            if (!assetRoot.empty())
+                relative = relative.lexically_relative(pathFromUtf8(assetRoot).lexically_normal());
+            if (relative.empty())
+            {
+                error = fmt::format("'{}' is not inside the asset root '{}'", resolved, assetRoot);
+                return false;
+            }
+            return checkScenePath(pathToUtf8(relative), path, error);
+        }
+
+        bool readTextFile(const std::string &path, std::string &text, std::string &error)
+        {
+            std::FILE *file = openFileForReading(path);
+            if (file == nullptr)
+            {
+                error = "the file can't be opened";
+                return false;
+            }
+            text.clear();
+            char buffer[1 << 16];
+            bool ok = true;
+            for (size_t read = 0; ok && (read = std::fread(buffer, 1, sizeof(buffer), file)) > 0;)
+            {
+                text.append(buffer, read);
+                ok = text.size() <= MAX_SCENE_FILE_BYTES;
+            }
+            const bool readError = std::ferror(file) != 0;
+            std::fclose(file);
+            if (!ok)
+                error = fmt::format("the file is larger than {} MiB", MAX_SCENE_FILE_BYTES >> 20);
+            else if (readError)
+                error = "the file can't be read";
+            return ok && !readError;
+        }
+
+        // A temporary file renamed over the target, so a failed write never leaves half a file.
+        bool writeBinaryFile(const std::string &path, const void *data, size_t size)
+        {
+            const std::filesystem::path target = pathFromUtf8(path);
+            std::error_code error;
+            if (target.has_parent_path())
+                std::filesystem::create_directories(target.parent_path(), error);
+            std::filesystem::path temporary = target;
+            temporary += ".tmp";
+            {
+                std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+                file.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+                file.close();
+                if (!file)
+                {
+                    std::filesystem::remove(temporary, error);
+                    return false;
+                }
+            }
+            std::filesystem::rename(temporary, target, error);
+            if (!error)
+                return true;
+            std::error_code removeError;
+            std::filesystem::remove(temporary, removeError);
+            return false;
+        }
+
+        void addUnsavedEntity(Unsaved &unsaved, const std::string &name)
+        {
+            if (unsaved.entities.size() < MAX_NAMES_PER_PROBLEM)
+                unsaved.entities.push_back(name);
+            ++unsaved.entityCount;
+        }
+
+        std::string describe(const Unsaved &unsaved)
+        {
+            std::string text = unsaved.what;
+            if (unsaved.entityCount == 0)
+                return text;
+            text += fmt::format(", used by {} entit{}:", unsaved.entityCount, unsaved.entityCount == 1 ? "y" : "ies");
+            for (size_t i = 0; i < unsaved.entities.size(); ++i)
+                text += fmt::format("{} '{}'", i == 0 ? "" : ",", unsaved.entities[i]);
+            if (unsaved.entityCount > unsaved.entities.size())
+                text += fmt::format(" and {} more", unsaved.entityCount - unsaved.entities.size());
+            return text;
+        }
+    }
+
+    // saveScene and loadScene's access to the renderer's and the loader's state (both name it their friend): the scene's
+    // lists, the animation state and the source path of each load.
+    struct SceneFiles
+    {
+        static bool collect(const Renderer &renderer, const AssetLoader &loader, SceneHandle scene, const SceneSaveOptions &options, SceneFileData &data, std::string &error);
+        static bool make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, LoadedScene &fresh, std::string &error);
+        static void destroy(Renderer &renderer, LoadedScene &loaded);
+        static void destroyAssets(Renderer &renderer, const LoadedScene &fresh);
+        static bool attached(const Renderer &renderer, const AssetLoader &loader);
+    };
+
+    bool SceneFiles::attached(const Renderer &renderer, const AssetLoader &loader)
+    {
+        return loader.impl->renderer == &renderer;
+    }
+
+    bool SceneFiles::collect(const Renderer &renderer, const AssetLoader &loader, SceneHandle scene, const SceneSaveOptions &options, SceneFileData &data, std::string &error)
+    {
+        ZoneScoped;
+        if (!renderer.isLive(scene))
+        {
+            error = fmt::format("scene {{{}, {}}} is invalid or was destroyed", scene.index, scene.generation);
+            return false;
+        }
+        if (!attached(renderer, loader))
+        {
+            error = "the AssetLoader is not this renderer's";
+            return false;
+        }
+        if (options.meshFileCount > 0 && options.meshFiles == nullptr)
+        {
+            error = fmt::format("{} mesh files and no pointer to them", options.meshFileCount);
+            return false;
+        }
+        const AssetLoader::Impl &impl = *loader.impl;
+        const Renderer::Registry &registry = renderer.registry;
+        const std::string &assetRoot = impl.config.assetRoot;
+
+        std::unordered_map<MeshHandle, std::string, HandleHash> meshFiles;
+        for (uint32_t i = 0; i < options.meshFileCount; ++i)
+        {
+            std::string path;
+            if (!toScenePath(assetRoot, impl.resolveAssetPath(options.meshFiles[i].path), path, error))
+            {
+                error = fmt::format("mesh file {}: {}", i, error);
+                return false;
+            }
+            meshFiles[options.meshFiles[i].mesh] = path;
+        }
+
+        // Each mesh, texture and material gets its index in the file the first time an entity uses it; -1 when it has
+        // no index (none, or one the file can't name, which unsaved says).
+        std::unordered_map<MeshHandle, int32_t, HandleHash> meshIndices;
+        std::unordered_map<TextureHandle, int32_t, HandleHash> textureIndices;
+        std::unordered_map<MaterialHandle, int32_t, HandleHash> materialIndices;
+        std::vector<Unsaved> unsaved;
+        std::unordered_map<MeshHandle, size_t, HandleHash> unsavedMeshes;
+        std::unordered_map<MaterialHandle, size_t, HandleHash> unsavedMaterials;
+
+        auto findMesh = [&](MeshHandle mesh, const std::string &entityName, int32_t &index) -> bool
+        {
+            if (auto it = meshIndices.find(mesh); it != meshIndices.end())
+            {
+                index = it->second;
+                return true;
+            }
+            if (auto it = unsavedMeshes.find(mesh); it != unsavedMeshes.end())
+            {
+                addUnsavedEntity(unsaved[it->second], entityName);
+                return false;
+            }
+            std::string path;
+            std::string pathError;
+            const auto file = meshFiles.find(mesh);
+            const auto source = impl.meshSources.find(mesh);
+            if (file != meshFiles.end())
+                path = file->second;
+            else if (source != impl.meshSources.end() && !toScenePath(assetRoot, source->second, path, pathError))
+                path.clear();
+            if (path.empty())
+            {
+                const std::string reason = source != impl.meshSources.end() ? pathError : "made in code, with no file (SceneSaveOptions::meshFiles)";
+                unsavedMeshes[mesh] = unsaved.size();
+                unsaved.push_back({.what = fmt::format("mesh {{{}, {}}}: {}", mesh.index, mesh.generation, reason)});
+                addUnsavedEntity(unsaved.back(), entityName);
+                return false;
+            }
+            index = static_cast<int32_t>(data.meshes.size());
+            meshIndices[mesh] = index;
+            data.meshes.push_back(path);
+            return true;
+        };
+
+        auto findTexture = [&](TextureHandle texture, MaterialHandle material, int32_t &index) -> bool
+        {
+            if (auto it = textureIndices.find(texture); it != textureIndices.end())
+            {
+                index = it->second;
+                return index >= 0;
+            }
+            const auto source = impl.textureSources.find(texture);
+            std::string path;
+            std::string pathError = "made in code or by a model's import, with no file";
+            if (source == impl.textureSources.end() || !toScenePath(assetRoot, source->second.path, path, pathError))
+            {
+                // One line per texture, however many materials use it.
+                textureIndices[texture] = -1;
+                unsaved.push_back({.what = fmt::format("texture {{{}, {}}} of material {{{}, {}}}: {}", texture.index, texture.generation, material.index, material.generation, pathError)});
+                return false;
+            }
+            index = static_cast<int32_t>(data.textures.size());
+            textureIndices[texture] = index;
+            data.textures.push_back({.path = path, .format = source->second.format});
+            return true;
+        };
+
+        auto findMaterial = [&](MaterialHandle material, const std::string &entityName, int32_t &index) -> bool
+        {
+            if (auto it = materialIndices.find(material); it != materialIndices.end())
+            {
+                index = it->second;
+                return true;
+            }
+            if (auto it = unsavedMaterials.find(material); it != unsavedMaterials.end())
+            {
+                addUnsavedEntity(unsaved[it->second], entityName);
+                return false;
+            }
+            const Material &values = registry.materials[material.index];
+            const MeshHandle owner = material.index < registry.materialOwners.size() ? registry.materialOwners[material.index] : MeshHandle{};
+            std::string reason;
+            if (renderer.isLive(owner))
+                reason = fmt::format("made by the import of mesh {{{}, {}}}", owner.index, owner.generation);
+            else if (values.type != MaterialType::PBR && values.type != MaterialType::UNLIT)
+                reason = "a TERRAIN, VECTOR, POINTS or GLYPHS material, which scene files do not hold";
+            if (!reason.empty())
+            {
+                unsavedMaterials[material] = unsaved.size();
+                unsaved.push_back({.what = fmt::format("material {{{}, {}}}: {}", material.index, material.generation, reason)});
+                addUnsavedEntity(unsaved.back(), entityName);
+                return false;
+            }
+            ImportMaterial import = {.material = values};
+            for (uint32_t slot = 0; slot < MAX_TEXTURE_SLOTS; ++slot)
+            {
+                const TextureHandle texture = values.textures[slot];
+                if (texture.isValid() && renderer.ctx.isAlive(texture))
+                {
+                    int32_t textureIndex = -1;
+                    if (findTexture(texture, material, textureIndex))
+                        import.textures[slot] = textureIndex;
+                }
+            }
+            index = static_cast<int32_t>(data.materials.size());
+            materialIndices[material] = index;
+            data.materials.push_back(import);
+            return true;
+        };
+
+        const Scene &sceneRef = registry.scenes[scene.index];
+        const auto bit = static_cast<uint16_t>(1u << scene.index);
+        const GpuScene &gpuScene = *renderer.gpuScene;
+        const GpuAnimation &animation = *renderer.gpuAnimation;
+        // Removed and destroyed entities stay in Scene::entities until it is compacted, and a removed one added again may
+        // be there twice.
+        std::vector<uint8_t> seen(registry.entities.size(), 0);
+        for (const EntityHandle handle : sceneRef.entities)
+        {
+            if (!renderer.isLive(handle) || handle.index >= gpuScene.entities.size() || (gpuScene.entities[handle.index].scenes & bit) == 0 || seen[handle.index] != 0)
+                continue;
+            seen[handle.index] = 1;
+            const Entity &entity = registry.entities[handle.index];
+            SceneFileEntity saved = {.name = entity.name, .transform = entity.transform};
+            if (renderer.isLive(entity.mesh) && !findMesh(entity.mesh, entity.name, saved.mesh))
+                continue;
+            if (renderer.isLive(entity.material) && !findMaterial(entity.material, entity.name, saved.material))
+                saved.material = -1;
+            if (handle.index < animation.entityStates.size() && saved.mesh >= 0)
+            {
+                const EntityAnimation &state = animation.entityStates[handle.index];
+                saved.animated = state.playing || state.pending;
+                saved.play = state.play;
+                const Mesh &mesh = registry.meshes[entity.mesh.index];
+                if (saved.animated && state.play.clip < mesh.animations.size())
+                    saved.clip = mesh.animations[state.play.clip].name;
+                saved.morphed = state.morphOverride;
+                saved.morphWeights = state.morphWeights;
+            }
+            data.entities.push_back(std::move(saved));
+        }
+
+        std::vector<uint8_t> seenCameras(registry.cameras.size(), 0);
+        for (const CameraHandle handle : sceneRef.cameras)
+        {
+            if (!renderer.isLive(handle) || seenCameras[handle.index] != 0)
+                continue;
+            seenCameras[handle.index] = 1;
+            const Camera &camera = registry.cameras[handle.index];
+            data.cameras.push_back({.projection = camera.projection,
+                                    .transform = camera.rig.transform,
+                                    .hasController = true,
+                                    .controller = camera.rig.controller,
+                                    .exposure = camera.exposure,
+                                    .bloomStrength = camera.bloomStrength,
+                                    .grid = camera.grid});
+        }
+
+        const std::vector<uint16_t> &lightScenes = renderer.gpuLights->lightScenes;
+        std::vector<uint8_t> seenLights(registry.lights.size(), 0);
+        for (const LightHandle handle : sceneRef.lights)
+        {
+            if (!renderer.isLive(handle) || handle.index >= lightScenes.size() || (lightScenes[handle.index] & bit) == 0 || seenLights[handle.index] != 0)
+                continue;
+            seenLights[handle.index] = 1;
+            data.lights.push_back(registry.lights[handle.index]);
+        }
+
+        data.environment = sceneRef.environment;
+        const EnvironmentHandle environment = sceneRef.environment.environment;
+        data.environment.environment = {};
+        if (renderer.isLive(environment))
+        {
+            const auto source = impl.environmentSources.find(environment);
+            std::string pathError = "made in code, with no file";
+            if (source == impl.environmentSources.end() || !toScenePath(assetRoot, source->second, data.environmentPath, pathError))
+            {
+                data.environmentPath.clear();
+                unsaved.push_back({.what = fmt::format("environment {{{}, {}}}: {}", environment.index, environment.generation, pathError)});
+            }
+        }
+        data.animationTime = animation.clock;
+
+        if (unsaved.empty())
+            return true;
+        if (options.skipUnsaved)
+        {
+            for (const Unsaved &item : unsaved)
+                spdlog::warn("saveScene: left out {}.", describe(item));
+            return true;
+        }
+        error = fmt::format("{} thing{} can't be named by a scene file (SceneSaveOptions::skipUnsaved leaves them out):", unsaved.size(), unsaved.size() == 1 ? "" : "s");
+        for (const Unsaved &item : unsaved)
+            error += "\n  " + describe(item);
+        return false;
+    }
+
+    // fresh gets the meshes and textures this load added to the loader's cache, which a failed load destroys again; a
+    // path the cache held already keeps its handle.
+    bool SceneFiles::make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, LoadedScene &fresh, std::string &error)
+    {
+        ZoneScoped;
+        const AssetLoader::Impl &impl = *loader.impl;
+        for (const std::string &path : data.meshes)
+        {
+            const size_t known = impl.meshSources.size();
+            const MeshHandle mesh = loader.loadMesh(path);
+            if (!mesh.isValid())
+            {
+                error = fmt::format("mesh '{}' can't be loaded", path);
+                return false;
+            }
+            loaded.meshes.push_back(mesh);
+            if (impl.meshSources.size() > known)
+                fresh.meshes.push_back(mesh);
+        }
+        for (const SceneFileTexture &texture : data.textures)
+        {
+            const size_t known = impl.textureSources.size();
+            const TextureHandle handle = loader.loadTexture(texture.path, texture.format);
+            if (!handle.isValid())
+            {
+                error = fmt::format("texture '{}' can't be loaded", texture.path);
+                return false;
+            }
+            loaded.textures.push_back(handle);
+            if (impl.textureSources.size() > known)
+                fresh.textures.push_back(handle);
+        }
+        if (!data.environmentPath.empty())
+        {
+            loaded.environment = loader.loadEnvironment(data.environmentPath);
+            if (!loaded.environment.isValid())
+            {
+                error = fmt::format("environment '{}' can't be loaded", data.environmentPath);
+                return false;
+            }
+        }
+
+        loaded.scene = renderer.createScene();
+        if (!loaded.scene.isValid())
+        {
+            error = "no scene can be made (MAX_SCENES)";
+            return false;
+        }
+
+        for (size_t i = 0; i < data.materials.size(); ++i)
+        {
+            const Material &values = data.materials[i].material;
+            const MaterialHandle material = renderer.createMaterial(values.type, {}, values.doubleSided);
+            if (!material.isValid())
+            {
+                error = fmt::format("material {} can't be made", i);
+                return false;
+            }
+            loaded.materials.push_back(material);
+            Material updated = renderer.getMaterial(material);
+            std::copy(std::begin(values.params), std::end(values.params), std::begin(updated.params));
+            std::copy(std::begin(values.texCoords), std::end(values.texCoords), std::begin(updated.texCoords));
+            std::copy(std::begin(values.textureTransforms), std::end(values.textureTransforms), std::begin(updated.textureTransforms));
+            for (uint32_t slot = 0; slot < MAX_TEXTURE_SLOTS; ++slot)
+            {
+                const int32_t texture = data.materials[i].textures[slot];
+                updated.textures[slot] = texture >= 0 ? loaded.textures[static_cast<size_t>(texture)] : TextureHandle{};
+            }
+            updated.alphaMode = values.alphaMode;
+            updated.alphaCutoff = values.alphaCutoff;
+            updated.blendMethod = values.blendMethod;
+            renderer.updateMaterial(material, updated);
+        }
+
+        // The plays' start times move by the clocks' difference, so each goes on from the pose it was saved at.
+        const double clockShift = renderer.getAnimationTime() - data.animationTime;
+        loaded.entities.reserve(data.entities.size());
+        loaded.entityNames.reserve(data.entities.size());
+        for (const SceneFileEntity &saved : data.entities)
+        {
+            const MeshHandle mesh = saved.mesh >= 0 ? loaded.meshes[static_cast<size_t>(saved.mesh)] : MeshHandle{};
+            const MaterialHandle material = saved.material >= 0 ? loaded.materials[static_cast<size_t>(saved.material)] : MaterialHandle{};
+            const EntityHandle entity = renderer.createEntity(saved.name, mesh, material, saved.transform);
+            if (!entity.isValid())
+            {
+                error = fmt::format("entity '{}' can't be made (MAX_ENTITIES)", saved.name);
+                return false;
+            }
+            loaded.entities.push_back(entity);
+            loaded.entityNames.push_back(saved.name);
+            renderer.addEntityToScene(loaded.scene, entity);
+            if (!mesh.isValid())
+                continue;
+            if (saved.animated)
+            {
+                AnimationPlay play = saved.play;
+                play.startTime += clockShift;
+                // A clip is found by its name once the mesh is in; until then by its index, which the same file keeps.
+                if (!saved.clip.empty() && play.clip != ALL_ANIMATION_CLIPS && renderer.isLoaded(mesh))
+                {
+                    const int32_t clip = renderer.findAnimation(mesh, saved.clip);
+                    if (clip >= 0)
+                        play.clip = static_cast<uint32_t>(clip);
+                    else
+                        spdlog::warn("loadScene: entity '{}': its mesh has no clip '{}'; it plays clip {}.", saved.name, saved.clip, play.clip);
+                }
+                renderer.playAnimation(entity, play);
+            }
+            if (saved.morphed)
+                renderer.setMorphWeights(entity, saved.morphWeights.data(), static_cast<uint32_t>(saved.morphWeights.size()));
+        }
+
+        for (size_t i = 0; i < data.cameras.size(); ++i)
+        {
+            const SceneFileCamera &saved = data.cameras[i];
+            const CameraHandle camera = renderer.createCamera(saved.projection, saved.transform);
+            if (!camera.isValid())
+            {
+                error = fmt::format("camera {} can't be made", i);
+                return false;
+            }
+            loaded.cameras.push_back(camera);
+            if (saved.hasController)
+                renderer.setCameraController(camera, saved.controller);
+            renderer.setCameraExposure(camera, saved.exposure);
+            renderer.setCameraBloomStrength(camera, saved.bloomStrength);
+            if (saved.grid != Grid{} && !renderer.setCameraGrid(camera, saved.grid))
+            {
+                error = fmt::format("camera {}'s grid is not valid", i);
+                return false;
+            }
+            renderer.addCameraToScene(loaded.scene, camera);
+        }
+
+        for (size_t i = 0; i < data.lights.size(); ++i)
+        {
+            const Light &saved = data.lights[i];
+            const LightHandle light = renderer.createLight(saved.type, saved.color, saved.position, saved.direction, saved.intensity, saved.range, saved.innerConeAngle, saved.outerConeAngle);
+            if (!light.isValid())
+            {
+                error = fmt::format("light {} can't be made", i);
+                return false;
+            }
+            loaded.lights.push_back(light);
+            renderer.addLightToScene(loaded.scene, light);
+        }
+
+        SceneEnvironment environment = data.environment;
+        environment.environment = loaded.environment;
+        renderer.setSceneEnvironment(loaded.scene, environment);
+        return true;
+    }
+
+    // The environment is the load's own: the loader keeps no cache of environments.
+    void SceneFiles::destroy(Renderer &renderer, LoadedScene &loaded)
+    {
+        if (renderer.isLive(loaded.environment))
+            renderer.destroyEnvironment(loaded.environment);
+        if (renderer.isLive(loaded.scene))
+            renderer.destroyScene(loaded.scene);
+        for (const EntityHandle entity : loaded.entities)
+        {
+            if (renderer.isLive(entity))
+                renderer.destroyEntity(entity);
+        }
+        for (const CameraHandle camera : loaded.cameras)
+        {
+            if (renderer.isLive(camera))
+                renderer.destroyCamera(camera);
+        }
+        for (const LightHandle light : loaded.lights)
+        {
+            if (renderer.isLive(light))
+                renderer.destroyLight(light);
+        }
+        for (const MaterialHandle material : loaded.materials)
+        {
+            if (renderer.isLive(material))
+                renderer.destroyMaterial(material);
+        }
+        loaded = {};
+    }
+
+    void SceneFiles::destroyAssets(Renderer &renderer, const LoadedScene &fresh)
+    {
+        for (const MeshHandle mesh : fresh.meshes)
+        {
+            if (renderer.isLive(mesh))
+                renderer.destroyMesh(mesh);
+        }
+        for (const TextureHandle &texture : fresh.textures)
+        {
+            if (renderer.ctx.isAlive(texture))
+                renderer.destroyTexture(texture);
+        }
+    }
+
+    bool saveMeshFile(const std::string &path, const MeshBuild &build)
+    {
+        ZoneScoped;
+        if (!build.isValid())
+        {
+            spdlog::error("saveMeshFile: {}: the build is not valid (buildMesh refused it, or createMesh took it).", path);
+            return false;
+        }
+        const MeshBuild::Data &source = *build.data;
+        if (source.raw.pointCount > 0 || source.raw.glyphCount > 0 || !source.labels.empty())
+        {
+            spdlog::error("saveMeshFile: {}: a point cloud, glyph or label build has no .rmesh form.", path);
+            return false;
+        }
+        GLTFRaw raw;
+        raw.subGltfRaws.push_back({.objRaw = source.raw, .transform = glm::mat4(1.0f), .materialIndex = -1});
+        CookedModel model;
+        hashBytes(model.contentHash, source.raw.vertices.data(), source.raw.vertices.size() * sizeof(Vertex));
+        hashBytes(model.contentHash, source.raw.indices.data(), source.raw.indices.size() * sizeof(uint32_t));
+        hashBytes(model.contentHash, source.raw.colors.data(), source.raw.colors.size() * sizeof(uint32_t));
+        const std::vector<unsigned char> bytes = writeCookedMesh(raw, model);
+        if (!writeBinaryFile(path, bytes.data(), bytes.size()))
+        {
+            spdlog::error("saveMeshFile: {} can't be written.", path);
+            return false;
+        }
+        return true;
+    }
+
+    bool saveScene(const Renderer &renderer, const AssetLoader &loader, SceneHandle scene, const std::string &path, const SceneSaveOptions &options)
+    {
+        ZoneScoped;
+        SceneFileData data;
+        std::string text;
+        std::string error;
+        if (!SceneFiles::collect(renderer, loader, scene, options, data, error) || !writeSceneFile(data, text, error))
+        {
+            spdlog::error("saveScene: {}: {}", path, error);
+            return false;
+        }
+        const std::string file = loader.resolveAssetPath(path);
+        if (!writeBinaryFile(file, text.data(), text.size()))
+        {
+            spdlog::error("saveScene: {} can't be written.", file);
+            return false;
+        }
+        return true;
+    }
+
+    bool saveScene(Engine &engine, SceneHandle scene, const std::string &path, const SceneSaveOptions &options)
+    {
+        return saveScene(engine, engine.getAssetLoader(), scene, path, options);
+    }
+
+    bool loadScene(Renderer &renderer, AssetLoader &loader, const std::string &path, LoadedScene &loaded)
+    {
+        ZoneScoped;
+        loaded = {};
+        if (!SceneFiles::attached(renderer, loader))
+        {
+            spdlog::error("loadScene: {}: the AssetLoader is not this renderer's.", path);
+            return false;
+        }
+        const std::string file = loader.resolveAssetPath(path);
+        std::string text;
+        std::string error;
+        SceneFileData data;
+        if (!readTextFile(file, text, error) || !parseSceneFile(text, data, error))
+        {
+            spdlog::error("loadScene: {}: {}", file, error);
+            return false;
+        }
+        text = {};
+        LoadedScene fresh;
+        if (!SceneFiles::make(renderer, loader, data, loaded, fresh, error))
+        {
+            spdlog::error("loadScene: {}: {}; nothing of it was kept.", file, error);
+            SceneFiles::destroy(renderer, loaded);
+            SceneFiles::destroyAssets(renderer, fresh);
+            return false;
+        }
+        return true;
+    }
+
+    bool loadScene(Engine &engine, const std::string &path, LoadedScene &loaded)
+    {
+        return loadScene(engine, engine.getAssetLoader(), path, loaded);
+    }
+
+    EntityHandle findLoadedEntity(const LoadedScene &loaded, const std::string &name)
+    {
+        for (size_t i = 0; i < loaded.entityNames.size() && i < loaded.entities.size(); ++i)
+        {
+            if (loaded.entityNames[i] == name)
+                return loaded.entities[i];
+        }
+        return {};
+    }
+
+    void destroyLoadedScene(Renderer &renderer, LoadedScene &loaded)
+    {
+        SceneFiles::destroy(renderer, loaded);
+    }
+
+}
