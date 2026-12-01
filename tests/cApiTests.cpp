@@ -1392,3 +1392,43 @@ TEST_CASE("the 1.21 shader_pack starts NULL, after every field a 1.20 caller set
     CHECK(offsetof(rasm_renderer_config, shader_pack) >= offsetof(rasm_renderer_config, shader_threads) + sizeof(uint32_t));
     CHECK(offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *) == sizeof(rasm_renderer_config));
 }
+
+TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is written as a .rmesh")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 22);
+    rasm_scene_save_options options;
+    REQUIRE(rasm_scene_save_options_init(&options, sizeof(options)) == RASM_OK);
+    CHECK(options.size == sizeof(options));
+    CHECK(options.mesh_files == nullptr);
+    CHECK(options.mesh_file_count == 0);
+    CHECK(options.skip_unsaved == RASM_FALSE);
+    CHECK(rasm_scene_save_options_init(&options, 4) == RASM_ERROR_INVALID_ARGUMENT);
+
+    CHECK(rasm_scene_save(nullptr, nullptr, rasm_scene{}, "a.rscene", nullptr) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "is NULL"));
+    rasm_loaded_scene *loaded = reinterpret_cast<rasm_loaded_scene *>(1);
+    CHECK(rasm_scene_load(nullptr, nullptr, "a.rscene", &loaded) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(loaded == nullptr);
+    CHECK(rasm_loaded_scene_get_scene(nullptr).id == 0);
+    CHECK(rasm_loaded_scene_get_entities(nullptr, nullptr, 0) == 0);
+    CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
+    CHECK(rasm_loaded_scene_find_entity(nullptr, "a").id == 0);
+    CHECK(rasm_destroy_loaded_scene(nullptr, nullptr) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_loaded_scene_destroy(nullptr);
+    CHECK(rasm_get_animation_time(nullptr) == 0.0);
+
+    const rasm_vertex triangle[3] = {{.position = {0.0f, 0.0f, 0.0f}}, {.position = {1.0f, 0.0f, 0.0f}}, {.position = {0.0f, 1.0f, 0.0f}}};
+    const uint32_t indices[3] = {0, 1, 2};
+    rasm_mesh_build *build = nullptr;
+    REQUIRE(rasm_build_mesh(triangle, 3, indices, 3, nullptr, nullptr, &build) == RASM_OK);
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "rasm_c_scene_test.rmesh";
+    CHECK(rasm_save_mesh_file(nullptr, build) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_save_mesh_file(path.string().c_str(), nullptr) == RASM_ERROR_INVALID_ARGUMENT);
+    REQUIRE(rasm_save_mesh_file(path.string().c_str(), build) == RASM_OK);
+    std::ifstream file(path, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    CHECK(bytes.compare(0, 8, "RASMMESH") == 0);
+    std::filesystem::remove(path);
+    rasm_mesh_build_destroy(build);
+}

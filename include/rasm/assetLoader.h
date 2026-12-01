@@ -16,6 +16,7 @@ namespace rasm
 {
 
     class Renderer;
+    struct SceneFiles;
 
     // How a font file becomes a distance atlas (buildFontAtlas, AssetLoader::loadFont).
     struct FontLoadOptions
@@ -95,6 +96,7 @@ namespace rasm
         struct Impl;
 
     private:
+        friend struct SceneFiles;
         std::unique_ptr<Impl>       impl;
     };
 

@@ -148,6 +148,8 @@ target_sources(rasm PRIVATE
     "assets/ktxImage.cpp"
     "assets/cookedMesh.cpp"
     "assets/cookedAssets.cpp"
+    "assets/sceneFile.cpp"
+    "assets/sceneFormat.cpp"
 )
 
 # Dear ImGui: the UI renderer, the RASM window and its input from RASM's InputEvents. PUBLIC, so the application's ImGui calls use the same

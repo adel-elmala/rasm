@@ -39,6 +39,7 @@ namespace rasm
 {
 
     class GeometryPool;
+    struct SceneFiles;
     class LoadHooks;
     class Platform;
     struct InputState;
@@ -109,6 +110,7 @@ namespace rasm
         friend class ViewGraph;
         friend struct AssetLoader::Impl;
         friend struct TileStreamer::Impl;
+        friend struct SceneFiles;
 
     public:
         explicit                    Renderer(const RendererConfig& config);
@@ -144,6 +146,7 @@ namespace rasm
         LoadStats                   getLoadStats() const;
         void                        setSceneEnvironment(SceneHandle scene, const SceneEnvironment& environment);
         void                        setAnimationTime(double seconds);
+        double                      getAnimationTime() const;
         void                        playAnimation(EntityHandle entity, const AnimationPlay& play);
         void                        stopAnimation(EntityHandle entity);
         std::vector<AnimationClip>  getAnimations(MeshHandle mesh) const;

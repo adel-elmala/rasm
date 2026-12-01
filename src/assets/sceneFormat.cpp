@@ -1,0 +1,1259 @@
+#include "assets/sceneFormat.h"
+#include "rasm/sceneFile.h"
+#include "platform/paths.h"
+
+#include "nlohmann/json.hpp"
+#include "spdlog/spdlog.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cfloat>
+#include <cstdint>
+#include <clocale>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <iterator>
+
+namespace rasm
+{
+    namespace
+    {
+        using Json = nlohmann::json;
+
+        // Where a parse is, for its error: section[index].group.key. Built only when it fails.
+        struct Reader
+        {
+            const char *section = "";
+            size_t index = SIZE_MAX;
+            const char *group = nullptr;
+            std::string error;
+        };
+
+        struct EnumName
+        {
+            const char *name;
+            uint32_t value;
+        };
+
+        constexpr EnumName MATERIAL_TYPES[] = {{"PBR", static_cast<uint32_t>(MaterialType::PBR)}, {"UNLIT", static_cast<uint32_t>(MaterialType::UNLIT)}};
+        constexpr EnumName ALPHA_MODES[] = {{"NONE", static_cast<uint32_t>(AlphaMode::NONE)}, {"MASK", static_cast<uint32_t>(AlphaMode::MASK)}, {"BLEND", static_cast<uint32_t>(AlphaMode::BLEND)}};
+        constexpr EnumName BLEND_METHODS[] = {{"SORTED", static_cast<uint32_t>(BlendMethod::SORTED)},
+                                              {"WEIGHTED", static_cast<uint32_t>(BlendMethod::WEIGHTED)},
+                                              {"ADDITIVE", static_cast<uint32_t>(BlendMethod::ADDITIVE)}};
+        constexpr EnumName TEXTURE_FORMATS[] = {{"R8G8B8A8_SRGB", static_cast<uint32_t>(Format::R8G8B8A8_SRGB)}, {"R8G8B8A8_UNORM", static_cast<uint32_t>(Format::R8G8B8A8_UNORM)}};
+        constexpr EnumName LIGHT_TYPES[] = {{"DIRECTIONAL", static_cast<uint32_t>(LightType::DIRECTIONAL)},
+                                            {"POINT", static_cast<uint32_t>(LightType::POINT)},
+                                            {"SPOT", static_cast<uint32_t>(LightType::SPOT)}};
+        constexpr EnumName PROJECTION_TYPES[] = {{"PERSPECTIVE", static_cast<uint32_t>(CameraProjection::Type::PERSPECTIVE)},
+                                                 {"ORTHOGRAPHIC", static_cast<uint32_t>(CameraProjection::Type::ORTHOGRAPHIC)}};
+        constexpr EnumName CONTROLLER_TYPES[] = {{"TRACK_BALL", static_cast<uint32_t>(CameraController::Type::TRACK_BALL)},
+                                                 {"FREE_FLY", static_cast<uint32_t>(CameraController::Type::FREE_FLY)},
+                                                 {"NONE", static_cast<uint32_t>(CameraController::Type::NONE)}};
+        constexpr EnumName ORBIT_STYLES[] = {{"TURNTABLE", static_cast<uint32_t>(CameraController::OrbitStyle::TURNTABLE)},
+                                             {"ARCBALL", static_cast<uint32_t>(CameraController::OrbitStyle::ARCBALL)}};
+        // PbrSlot's order.
+        constexpr const char *TEXTURE_SLOTS[MAX_TEXTURE_SLOTS] = {"albedo", "metallic", "roughness", "normal", "occlusion", "emissive"};
+    }
+
+    namespace
+    {
+        // ---- writing ----
+
+        const char *getEnumName(const EnumName *names, size_t count, uint32_t value)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (names[i].value == value)
+                    return names[i].name;
+            }
+            return names[0].name;
+        }
+
+        // The number as JSON's parser reads it back, a double: from_chars where the library has it, otherwise strtod with
+        // the locale's decimal point, as nlohmann does.
+        double readBack(const char *begin, const char *end)
+        {
+#if defined(__cpp_lib_to_chars)
+            double value = 0.0;
+            std::from_chars(begin, end, value);
+            return value;
+#else
+            std::string local(begin, end);
+            const char point = std::localeconv()->decimal_point[0];
+            std::replace(local.begin(), local.end(), '.', point);
+            return std::strtod(local.c_str(), nullptr);
+#endif
+        }
+
+        // The shortest text that reads back to the same double. JSON reads "-0" as the integer 0, so -0 is written "-0.0".
+        void putDouble(std::string &out, double value)
+        {
+            if (value == 0.0 && std::signbit(value))
+                out += "-0.0";
+            else
+                fmt::format_to(std::back_inserter(out), "{}", value);
+        }
+
+        // The shortest text that reads back to the same float. Read as a double and then rounded to a float, two floats
+        // (+-7.038531e-26) of the shortest form land on another float; those take the double's form, which is exact.
+        void putFloat(std::string &out, float value)
+        {
+            if (value == 0.0f && std::signbit(value))
+            {
+                out += "-0.0";
+                return;
+            }
+            char text[32];
+            char *end = fmt::format_to_n(text, sizeof(text), "{}", value).out;
+            if (static_cast<float>(readBack(text, end)) != value)
+                end = fmt::format_to_n(text, sizeof(text), "{}", static_cast<double>(value)).out;
+            out.append(text, static_cast<size_t>(end - text));
+        }
+
+        // The length of the valid UTF-8 sequence at text, or 0.
+        size_t getUtf8Length(const unsigned char *text, size_t size)
+        {
+            const unsigned char c = text[0];
+            if (c < 0x80)
+                return 1;
+            size_t length = 0;
+            unsigned char low = 0x80;
+            unsigned char high = 0xBF;
+            if (c >= 0xC2 && c <= 0xDF)
+                length = 2;
+            else if (c >= 0xE0 && c <= 0xEF)
+            {
+                length = 3;
+                low = c == 0xE0 ? 0xA0 : 0x80;
+                high = c == 0xED ? 0x9F : 0xBF;
+            }
+            else if (c >= 0xF0 && c <= 0xF4)
+            {
+                length = 4;
+                low = c == 0xF0 ? 0x90 : 0x80;
+                high = c == 0xF4 ? 0x8F : 0xBF;
+            }
+            if (length == 0 || length > size || text[1] < low || text[1] > high)
+                return 0;
+            for (size_t i = 2; i < length; ++i)
+            {
+                if (text[i] < 0x80 || text[i] > 0xBF)
+                    return 0;
+            }
+            return length;
+        }
+
+        // Escaped as JSON wants; a byte that is not UTF-8 becomes U+FFFD, which JSON can hold.
+        void putString(std::string &out, const std::string &text)
+        {
+            out += '"';
+            const auto *bytes = reinterpret_cast<const unsigned char *>(text.data());
+            for (size_t i = 0; i < text.size();)
+            {
+                const unsigned char c = bytes[i];
+                const size_t length = getUtf8Length(bytes + i, text.size() - i);
+                if (length == 0)
+                {
+                    out += "\xEF\xBF\xBD";
+                    ++i;
+                    continue;
+                }
+                if (c == '"' || c == '\\')
+                {
+                    out += '\\';
+                    out += static_cast<char>(c);
+                }
+                else if (c < 0x20)
+                    fmt::format_to(std::back_inserter(out), "\\u{:04x}", c);
+                else
+                    out.append(text, i, length);
+                i += length;
+            }
+            out += '"';
+        }
+
+        void putKey(std::string &out, bool &first, const char *key)
+        {
+            out += first ? "" : ", ";
+            first = false;
+            out += '"';
+            out += key;
+            out += "\": ";
+        }
+
+        void putFloatKey(std::string &out, bool &first, const char *key, float value)
+        {
+            putKey(out, first, key);
+            putFloat(out, value);
+        }
+
+        void putDoubleKey(std::string &out, bool &first, const char *key, double value)
+        {
+            putKey(out, first, key);
+            putDouble(out, value);
+        }
+
+        void putBoolKey(std::string &out, bool &first, const char *key, bool value)
+        {
+            putKey(out, first, key);
+            out += value ? "true" : "false";
+        }
+
+        void putUintKey(std::string &out, bool &first, const char *key, uint64_t value)
+        {
+            putKey(out, first, key);
+            fmt::format_to(std::back_inserter(out), "{}", value);
+        }
+
+        void putStringKey(std::string &out, bool &first, const char *key, const std::string &value)
+        {
+            putKey(out, first, key);
+            putString(out, value);
+        }
+
+        void putEnumKey(std::string &out, bool &first, const char *key, const EnumName *names, size_t count, uint32_t value)
+        {
+            putKey(out, first, key);
+            out += '"';
+            out += getEnumName(names, count, value);
+            out += '"';
+        }
+
+        void putFloatsKey(std::string &out, bool &first, const char *key, const float *values, size_t count)
+        {
+            putKey(out, first, key);
+            out += '[';
+            for (size_t i = 0; i < count; ++i)
+            {
+                out += i == 0 ? "" : ", ";
+                putFloat(out, values[i]);
+            }
+            out += ']';
+        }
+
+        void putVec2Key(std::string &out, bool &first, const char *key, const glm::vec2 &value)
+        {
+            const float values[] = {value.x, value.y};
+            putFloatsKey(out, first, key, values, 2);
+        }
+
+        void putVec3Key(std::string &out, bool &first, const char *key, const glm::vec3 &value)
+        {
+            const float values[] = {value.x, value.y, value.z};
+            putFloatsKey(out, first, key, values, 3);
+        }
+
+        void putVec4Key(std::string &out, bool &first, const char *key, const glm::vec4 &value)
+        {
+            const float values[] = {value.x, value.y, value.z, value.w};
+            putFloatsKey(out, first, key, values, 4);
+        }
+
+        // x, y, z, w.
+        void putQuatKey(std::string &out, bool &first, const char *key, const glm::quat &value)
+        {
+            const float values[] = {value.x, value.y, value.z, value.w};
+            putFloatsKey(out, first, key, values, 4);
+        }
+
+        void putDvec3Key(std::string &out, bool &first, const char *key, const glm::dvec3 &value)
+        {
+            putKey(out, first, key);
+            out += '[';
+            putDouble(out, value.x);
+            out += ", ";
+            putDouble(out, value.y);
+            out += ", ";
+            putDouble(out, value.z);
+            out += ']';
+        }
+
+        void putTransform(std::string &out, bool &first, const Transform &transform)
+        {
+            putDvec3Key(out, first, "position", transform.position);
+            putQuatKey(out, first, "rotation", transform.rotation);
+            putVec3Key(out, first, "scale", transform.scale);
+        }
+
+        void putEnvironment(std::string &out, const SceneFileData &data)
+        {
+            const SceneEnvironment &environment = data.environment;
+            bool first = true;
+            out += '{';
+            if (!data.environmentPath.empty())
+                putStringKey(out, first, "path", data.environmentPath);
+            putFloatKey(out, first, "intensity", environment.intensity);
+            putFloatKey(out, first, "rotation", environment.rotation);
+            putBoolKey(out, first, "sky", environment.sky);
+            putQuatKey(out, first, "orientation", environment.orientation);
+            out += '}';
+        }
+
+        void putMaterial(std::string &out, const ImportMaterial &import)
+        {
+            const Material &material = import.material;
+            bool first = true;
+            out += '{';
+            putEnumKey(out, first, "type", MATERIAL_TYPES, std::size(MATERIAL_TYPES), static_cast<uint32_t>(material.type));
+            putFloatsKey(out, first, "albedo", material.params + static_cast<uint32_t>(PbrParam::ALBEDO), 4);
+            putFloatKey(out, first, "metallic", material.params[static_cast<uint32_t>(PbrParam::METALLIC)]);
+            putFloatKey(out, first, "roughness", material.params[static_cast<uint32_t>(PbrParam::ROUGHNESS)]);
+            putFloatKey(out, first, "normalScale", material.params[static_cast<uint32_t>(PbrParam::NORMAL_SCALE)]);
+            putFloatKey(out, first, "occlusionStrength", material.params[static_cast<uint32_t>(PbrParam::OCCLUSION_STRENGTH)]);
+            putFloatsKey(out, first, "emissive", material.params + static_cast<uint32_t>(PbrParam::EMISSIVE_FACTOR), 3);
+            putFloatKey(out, first, "emissiveStrength", material.params[static_cast<uint32_t>(PbrParam::EMISSIVE_STRENGTH)]);
+            putBoolKey(out, first, "doubleSided", material.doubleSided);
+            putEnumKey(out, first, "alphaMode", ALPHA_MODES, std::size(ALPHA_MODES), static_cast<uint32_t>(material.alphaMode));
+            putFloatKey(out, first, "alphaCutoff", material.alphaCutoff);
+            putEnumKey(out, first, "blendMethod", BLEND_METHODS, std::size(BLEND_METHODS), static_cast<uint32_t>(material.blendMethod));
+            // A slot is written when it samples a texture or has a texture coordinate set or a transform of its own.
+            putKey(out, first, "textures");
+            out += '{';
+            bool firstSlot = true;
+            const TextureTransform none = {};
+            for (uint32_t slot = 0; slot < MAX_TEXTURE_SLOTS; ++slot)
+            {
+                const TextureTransform &transform = material.textureTransforms[slot];
+                const bool moved = transform.offset != none.offset || transform.rotation != none.rotation || transform.scale != none.scale;
+                if (import.textures[slot] < 0 && material.texCoords[slot] == 0 && !moved)
+                    continue;
+                putKey(out, firstSlot, TEXTURE_SLOTS[slot]);
+                bool firstField = true;
+                out += '{';
+                if (import.textures[slot] >= 0)
+                    putUintKey(out, firstField, "texture", static_cast<uint64_t>(import.textures[slot]));
+                putUintKey(out, firstField, "texCoord", material.texCoords[slot]);
+                putVec2Key(out, firstField, "offset", transform.offset);
+                putFloatKey(out, firstField, "rotation", transform.rotation);
+                putVec2Key(out, firstField, "scale", transform.scale);
+                out += '}';
+            }
+            out += "}}";
+        }
+
+        void putEntity(std::string &out, const SceneFileEntity &entity)
+        {
+            bool first = true;
+            out += '{';
+            putStringKey(out, first, "name", entity.name);
+            if (entity.mesh >= 0)
+                putUintKey(out, first, "mesh", static_cast<uint64_t>(entity.mesh));
+            if (entity.material >= 0)
+                putUintKey(out, first, "material", static_cast<uint64_t>(entity.material));
+            putTransform(out, first, entity.transform);
+            if (entity.animated)
+            {
+                const AnimationPlay &play = entity.play;
+                putKey(out, first, "animation");
+                bool firstField = true;
+                out += '{';
+                if (play.clip == ALL_ANIMATION_CLIPS)
+                    putBoolKey(out, firstField, "allClips", true);
+                else
+                {
+                    if (!entity.clip.empty())
+                        putStringKey(out, firstField, "clip", entity.clip);
+                    putUintKey(out, firstField, "clipIndex", play.clip);
+                }
+                putDoubleKey(out, firstField, "startTime", play.startTime);
+                putFloatKey(out, firstField, "clipTime", play.clipTime);
+                putFloatKey(out, firstField, "speed", play.speed);
+                putBoolKey(out, firstField, "loop", play.loop);
+                out += '}';
+            }
+            if (entity.morphed)
+                putFloatsKey(out, first, "morphWeights", entity.morphWeights.data(), entity.morphWeights.size());
+            out += '}';
+        }
+
+        void putCamera(std::string &out, const SceneFileCamera &camera)
+        {
+            bool first = true;
+            out += '{';
+            putKey(out, first, "projection");
+            out += '{';
+            bool firstField = true;
+            const CameraProjection &projection = camera.projection;
+            putEnumKey(out, firstField, "type", PROJECTION_TYPES, std::size(PROJECTION_TYPES), static_cast<uint32_t>(projection.type));
+            if (projection.type == CameraProjection::Type::PERSPECTIVE)
+            {
+                putFloatKey(out, firstField, "fovY", projection.perspective.fovY);
+                putFloatKey(out, firstField, "aspect", projection.perspective.aspect);
+                putFloatKey(out, firstField, "nearZ", projection.perspective.nearZ);
+                // An infinite far plane is written as 0, which means the same (JSON has no infinity).
+                putFloatKey(out, firstField, "farZ", std::isinf(projection.perspective.farZ) ? 0.0f : projection.perspective.farZ);
+            }
+            else
+            {
+                putFloatKey(out, firstField, "left", projection.orthographic.left);
+                putFloatKey(out, firstField, "right", projection.orthographic.right);
+                putFloatKey(out, firstField, "bottom", projection.orthographic.bottom);
+                putFloatKey(out, firstField, "top", projection.orthographic.top);
+                putFloatKey(out, firstField, "nearZ", projection.orthographic.nearZ);
+                putFloatKey(out, firstField, "farZ", projection.orthographic.farZ);
+            }
+            out += '}';
+            putTransform(out, first, camera.transform);
+            if (camera.hasController)
+            {
+                const CameraController &controller = camera.controller;
+                putKey(out, first, "controller");
+                out += '{';
+                firstField = true;
+                putEnumKey(out, firstField, "type", CONTROLLER_TYPES, std::size(CONTROLLER_TYPES), static_cast<uint32_t>(controller.type));
+                if (controller.type == CameraController::Type::TRACK_BALL)
+                {
+                    putFloatKey(out, firstField, "radius", controller.trackBall.radius);
+                    putDvec3Key(out, firstField, "center", controller.trackBall.center);
+                    putFloatKey(out, firstField, "orbitSensitivity", controller.trackBall.orbitSensitivity);
+                    putEnumKey(out, firstField, "style", ORBIT_STYLES, std::size(ORBIT_STYLES), static_cast<uint32_t>(controller.trackBall.style));
+                    putVec3Key(out, firstField, "up", controller.trackBall.up);
+                }
+                else if (controller.type == CameraController::Type::FREE_FLY)
+                {
+                    putFloatKey(out, firstField, "yaw", controller.freeFly.yaw);
+                    putFloatKey(out, firstField, "pitch", controller.freeFly.pitch);
+                    putFloatKey(out, firstField, "speed", controller.freeFly.speed);
+                    putFloatKey(out, firstField, "lookSensitivity", controller.freeFly.lookSensitivity);
+                    putVec3Key(out, firstField, "up", controller.freeFly.up);
+                }
+                putFloatKey(out, firstField, "easingSpeed", controller.easingSpeed);
+                out += '}';
+            }
+            putFloatKey(out, first, "exposure", camera.exposure);
+            putFloatKey(out, first, "bloomStrength", camera.bloomStrength);
+            if (camera.grid != Grid{})
+            {
+                const Grid &grid = camera.grid;
+                putKey(out, first, "grid");
+                out += '{';
+                firstField = true;
+                putBoolKey(out, firstField, "enabled", grid.enabled);
+                putDvec3Key(out, firstField, "origin", grid.origin);
+                putQuatKey(out, firstField, "orientation", grid.orientation);
+                putDoubleKey(out, firstField, "cellSize", grid.cellSize);
+                putUintKey(out, firstField, "subdivisions", grid.subdivisions);
+                putVec2Key(out, firstField, "extent", grid.extent);
+                putVec4Key(out, firstField, "minorColor", grid.minorColor);
+                putVec4Key(out, firstField, "majorColor", grid.majorColor);
+                putFloatKey(out, firstField, "lineWidth", grid.lineWidth);
+                putFloatKey(out, firstField, "majorLineWidth", grid.majorLineWidth);
+                putBoolKey(out, firstField, "axes", grid.axes);
+                putVec4Key(out, firstField, "xAxisColor", grid.xAxisColor);
+                putVec4Key(out, firstField, "zAxisColor", grid.zAxisColor);
+                putFloatKey(out, firstField, "fadeDistance", grid.fadeDistance);
+                out += '}';
+            }
+            out += '}';
+        }
+
+        void putLight(std::string &out, const Light &light)
+        {
+            bool first = true;
+            out += '{';
+            putEnumKey(out, first, "type", LIGHT_TYPES, std::size(LIGHT_TYPES), static_cast<uint32_t>(light.type));
+            putVec3Key(out, first, "color", light.color);
+            putFloatKey(out, first, "intensity", light.intensity);
+            putFloatKey(out, first, "range", light.range);
+            putDvec3Key(out, first, "position", light.position);
+            putVec3Key(out, first, "direction", light.direction);
+            putFloatKey(out, first, "innerConeAngle", light.innerConeAngle);
+            putFloatKey(out, first, "outerConeAngle", light.outerConeAngle);
+            out += '}';
+        }
+
+        // ---- checking the data before it is written ----
+
+        bool isFinite(const float *values, size_t count)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (!std::isfinite(values[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        bool isFinite(const Transform &transform)
+        {
+            const float values[] = {transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w, transform.scale.x, transform.scale.y, transform.scale.z};
+            return std::isfinite(transform.position.x) && std::isfinite(transform.position.y) && std::isfinite(transform.position.z) && isFinite(values, std::size(values));
+        }
+
+        // Each failure names what holds the value; the saved data comes from the renderer, so this is rare.
+        bool checkFinite(const SceneFileData &data, std::string &error)
+        {
+            const SceneEnvironment &environment = data.environment;
+            const float environmentValues[] = {environment.intensity, environment.rotation, environment.orientation.x, environment.orientation.y, environment.orientation.z, environment.orientation.w};
+            if (!std::isfinite(data.animationTime) || !isFinite(environmentValues, std::size(environmentValues)))
+            {
+                error = "the animation time or the environment's settings are not finite";
+                return false;
+            }
+            for (size_t i = 0; i < data.materials.size(); ++i)
+            {
+                const Material &material = data.materials[i].material;
+                bool finite = isFinite(material.params, MAX_PARAM_SLOTS) && std::isfinite(material.alphaCutoff);
+                for (const TextureTransform &transform : material.textureTransforms)
+                {
+                    const float values[] = {transform.offset.x, transform.offset.y, transform.rotation, transform.scale.x, transform.scale.y};
+                    finite = finite && isFinite(values, std::size(values));
+                }
+                if (!finite)
+                {
+                    error = fmt::format("material {} has a value that is not finite", i);
+                    return false;
+                }
+            }
+            for (const SceneFileEntity &entity : data.entities)
+            {
+                const AnimationPlay &play = entity.play;
+                const bool playFinite = !entity.animated || (std::isfinite(play.startTime) && std::isfinite(play.clipTime) && std::isfinite(play.speed));
+                if (!isFinite(entity.transform) || !playFinite || !isFinite(entity.morphWeights.data(), entity.morphWeights.size()))
+                {
+                    error = fmt::format("entity '{}' has a transform, animation or morph weight that is not finite", entity.name);
+                    return false;
+                }
+            }
+            for (size_t i = 0; i < data.cameras.size(); ++i)
+            {
+                const SceneFileCamera &camera = data.cameras[i];
+                const CameraProjection &projection = camera.projection;
+                const Grid &grid = camera.grid;
+                float perspective[] = {projection.perspective.fovY, projection.perspective.aspect, projection.perspective.nearZ, projection.perspective.farZ};
+                if (std::isinf(perspective[3]))
+                    perspective[3] = 0.0f;
+                const float orthographic[] = {projection.orthographic.left, projection.orthographic.right, projection.orthographic.bottom, projection.orthographic.top, projection.orthographic.nearZ, projection.orthographic.farZ};
+                const bool projectionFinite = projection.type == CameraProjection::Type::PERSPECTIVE ? isFinite(perspective, std::size(perspective)) : isFinite(orthographic, std::size(orthographic));
+                const CameraController &controller = camera.controller;
+                bool controllerFinite = std::isfinite(controller.easingSpeed);
+                if (controller.type == CameraController::Type::TRACK_BALL)
+                {
+                    const float values[] = {controller.trackBall.radius, controller.trackBall.orbitSensitivity, controller.trackBall.up.x, controller.trackBall.up.y, controller.trackBall.up.z};
+                    const glm::dvec3 &center = controller.trackBall.center;
+                    controllerFinite = controllerFinite && isFinite(values, std::size(values)) && std::isfinite(center.x) && std::isfinite(center.y) && std::isfinite(center.z);
+                }
+                else if (controller.type == CameraController::Type::FREE_FLY)
+                {
+                    const float values[] = {controller.freeFly.yaw, controller.freeFly.pitch, controller.freeFly.speed, controller.freeFly.lookSensitivity, controller.freeFly.up.x, controller.freeFly.up.y, controller.freeFly.up.z};
+                    controllerFinite = controllerFinite && isFinite(values, std::size(values));
+                }
+                const float gridValues[] = {grid.orientation.x, grid.orientation.y, grid.orientation.z, grid.orientation.w, grid.extent.x, grid.extent.y, grid.minorColor.x, grid.minorColor.y,
+                                            grid.minorColor.z, grid.minorColor.w, grid.majorColor.x, grid.majorColor.y, grid.majorColor.z, grid.majorColor.w, grid.lineWidth, grid.majorLineWidth,
+                                            grid.xAxisColor.x, grid.xAxisColor.y, grid.xAxisColor.z, grid.xAxisColor.w, grid.zAxisColor.x, grid.zAxisColor.y, grid.zAxisColor.z, grid.zAxisColor.w,
+                                            grid.fadeDistance};
+                const bool gridFinite = isFinite(gridValues, std::size(gridValues)) && std::isfinite(grid.origin.x) && std::isfinite(grid.origin.y) && std::isfinite(grid.origin.z) && std::isfinite(grid.cellSize);
+                const float values[] = {camera.exposure, camera.bloomStrength};
+                if (!projectionFinite || !isFinite(camera.transform) || (camera.hasController && !controllerFinite) || !isFinite(values, std::size(values)) || !gridFinite)
+                {
+                    error = fmt::format("camera {} has a value that is not finite", i);
+                    return false;
+                }
+            }
+            for (size_t i = 0; i < data.lights.size(); ++i)
+            {
+                const Light &light = data.lights[i];
+                const float values[] = {light.color.x, light.color.y, light.color.z, light.intensity, light.range, light.direction.x, light.direction.y, light.direction.z, light.innerConeAngle, light.outerConeAngle};
+                if (!isFinite(values, std::size(values)) || !std::isfinite(light.position.x) || !std::isfinite(light.position.y) || !std::isfinite(light.position.z))
+                {
+                    error = fmt::format("light {} has a value that is not finite", i);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // ---- reading ----
+
+        bool fail(Reader &reader, const char *key, const std::string &message)
+        {
+            std::string where = reader.section;
+            if (reader.index != SIZE_MAX)
+                where += fmt::format("[{}]", reader.index);
+            if (reader.group != nullptr)
+                where += fmt::format(".{}", reader.group);
+            if (key != nullptr)
+                where += where.empty() ? key : fmt::format(".{}", key);
+            reader.error = where.empty() ? message : fmt::format("{}: {}", where, message);
+            return false;
+        }
+
+        // Null when the key is missing: the value keeps its default.
+        const Json *find(const Json &object, const char *key)
+        {
+            const auto it = object.find(key);
+            return it == object.end() ? nullptr : &*it;
+        }
+
+        bool readDouble(const Json &value, Reader &reader, const char *key, double &out)
+        {
+            if (!value.is_number())
+                return fail(reader, key, "expected a number");
+            const double number = value.get<double>();
+            if (!std::isfinite(number))
+                return fail(reader, key, "the number is not finite");
+            out = number;
+            return true;
+        }
+
+        bool readFloat(const Json &value, Reader &reader, const char *key, float &out)
+        {
+            double number = 0.0;
+            if (!readDouble(value, reader, key, number))
+                return false;
+            // From FLT_MAX and half its step up, a double rounds to infinity.
+            if (std::fabs(number) >= static_cast<double>(FLT_MAX) + std::ldexp(1.0, 103))
+                return fail(reader, key, "the number is too large for a float");
+            out = static_cast<float>(number);
+            return true;
+        }
+
+        bool readFloats(const Json &value, Reader &reader, const char *key, float *out, size_t count)
+        {
+            if (!value.is_array() || value.size() != count)
+                return fail(reader, key, fmt::format("expected an array of {} numbers", count));
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (!readFloat(value[i], reader, key, out[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        bool readUint(const Json &value, Reader &reader, const char *key, uint64_t limit, uint32_t &out)
+        {
+            if (!value.is_number_unsigned() && !(value.is_number_integer() && value.get<int64_t>() >= 0))
+                return fail(reader, key, "expected a whole number of 0 or more");
+            const uint64_t number = value.get<uint64_t>();
+            if (number >= limit)
+                return fail(reader, key, fmt::format("{} is out of range (less than {})", number, limit));
+            out = static_cast<uint32_t>(number);
+            return true;
+        }
+
+        bool readBool(const Json &value, Reader &reader, const char *key, bool &out)
+        {
+            if (!value.is_boolean())
+                return fail(reader, key, "expected true or false");
+            out = value.get<bool>();
+            return true;
+        }
+
+        bool readString(const Json &value, Reader &reader, const char *key, std::string &out)
+        {
+            if (!value.is_string())
+                return fail(reader, key, "expected a string");
+            const std::string &text = value.get_ref<const std::string &>();
+            if (text.size() > SCENE_FILE_MAX_STRING)
+                return fail(reader, key, fmt::format("the string is longer than {} bytes", SCENE_FILE_MAX_STRING));
+            out = text;
+            return true;
+        }
+
+        bool readEnum(const Json &value, Reader &reader, const char *key, const EnumName *names, size_t count, uint32_t &out)
+        {
+            if (!value.is_string())
+                return fail(reader, key, "expected a string");
+            const std::string &text = value.get_ref<const std::string &>();
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (text == names[i].name)
+                {
+                    out = names[i].value;
+                    return true;
+                }
+            }
+            std::string known;
+            for (size_t i = 0; i < count; ++i)
+                known += fmt::format("{}{}", i == 0 ? "" : ", ", names[i].name);
+            return fail(reader, key, fmt::format("unknown value (one of {})", known));
+        }
+
+        bool readPath(const Json &value, Reader &reader, const char *key, std::string &out)
+        {
+            std::string text;
+            std::string error;
+            if (!readString(value, reader, key, text))
+                return false;
+            if (!checkScenePath(text, out, error))
+                return fail(reader, key, error);
+            return true;
+        }
+
+        // The optional keys: a missing one keeps the value's default.
+        bool readOptional(const Json &object, Reader &reader, const char *key, float &out)
+        {
+            const Json *value = find(object, key);
+            return value == nullptr || readFloat(*value, reader, key, out);
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, double &out)
+        {
+            const Json *value = find(object, key);
+            return value == nullptr || readDouble(*value, reader, key, out);
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, bool &out)
+        {
+            const Json *value = find(object, key);
+            return value == nullptr || readBool(*value, reader, key, out);
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, glm::vec2 &out)
+        {
+            const Json *value = find(object, key);
+            float values[2] = {out.x, out.y};
+            if (value == nullptr)
+                return true;
+            if (!readFloats(*value, reader, key, values, 2))
+                return false;
+            out = glm::vec2(values[0], values[1]);
+            return true;
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, glm::vec3 &out)
+        {
+            const Json *value = find(object, key);
+            float values[3] = {};
+            if (value == nullptr)
+                return true;
+            if (!readFloats(*value, reader, key, values, 3))
+                return false;
+            out = glm::vec3(values[0], values[1], values[2]);
+            return true;
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, glm::vec4 &out)
+        {
+            const Json *value = find(object, key);
+            float values[4] = {};
+            if (value == nullptr)
+                return true;
+            if (!readFloats(*value, reader, key, values, 4))
+                return false;
+            out = glm::vec4(values[0], values[1], values[2], values[3]);
+            return true;
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, glm::quat &out)
+        {
+            const Json *value = find(object, key);
+            float values[4] = {};
+            if (value == nullptr)
+                return true;
+            if (!readFloats(*value, reader, key, values, 4))
+                return false;
+            out = glm::quat(values[3], values[0], values[1], values[2]);
+            return true;
+        }
+
+        bool readOptional(const Json &object, Reader &reader, const char *key, glm::dvec3 &out)
+        {
+            const Json *value = find(object, key);
+            if (value == nullptr)
+                return true;
+            if (!value->is_array() || value->size() != 3)
+                return fail(reader, key, "expected an array of 3 numbers");
+            for (glm::length_t i = 0; i < 3; ++i)
+            {
+                if (!readDouble((*value)[static_cast<size_t>(i)], reader, key, out[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        bool readOptionalEnum(const Json &object, Reader &reader, const char *key, const EnumName *names, size_t count, uint32_t &out)
+        {
+            const Json *value = find(object, key);
+            return value == nullptr || readEnum(*value, reader, key, names, count, out);
+        }
+
+        // An array of objects, at most limit long; a missing key is an empty array.
+        bool readList(const Json &root, Reader &reader, const char *key, size_t limit, const Json *&list)
+        {
+            list = find(root, key);
+            if (list == nullptr)
+                return true;
+            if (!list->is_array())
+                return fail(reader, key, "expected an array");
+            if (list->size() > limit)
+                return fail(reader, key, fmt::format("{} items, more than the {} a scene can hold", list->size(), limit));
+            for (size_t i = 0; i < list->size(); ++i)
+            {
+                if (!(*list)[i].is_object())
+                {
+                    reader.section = key;
+                    reader.index = i;
+                    return fail(reader, nullptr, "expected an object");
+                }
+            }
+            return true;
+        }
+
+        bool readObject(const Json &object, Reader &reader, const char *key, const Json *&out)
+        {
+            out = find(object, key);
+            if (out != nullptr && !out->is_object())
+                return fail(reader, key, "expected an object");
+            return true;
+        }
+
+        bool readTransform(const Json &object, Reader &reader, Transform &transform)
+        {
+            return readOptional(object, reader, "position", transform.position) && readOptional(object, reader, "rotation", transform.rotation) &&
+                   readOptional(object, reader, "scale", transform.scale);
+        }
+
+        bool readEnvironment(const Json &object, Reader &reader, SceneFileData &data)
+        {
+            reader.section = "environment";
+            const Json *path = find(object, "path");
+            if (path != nullptr && !readPath(*path, reader, "path", data.environmentPath))
+                return false;
+            SceneEnvironment &environment = data.environment;
+            if (!readOptional(object, reader, "intensity", environment.intensity) || !readOptional(object, reader, "rotation", environment.rotation) ||
+                !readOptional(object, reader, "sky", environment.sky) || !readOptional(object, reader, "orientation", environment.orientation))
+                return false;
+            if (environment.intensity < 0.0f)
+                return fail(reader, "intensity", "must be 0 or more");
+            return true;
+        }
+
+        bool readMaterial(const Json &object, Reader &reader, size_t textureCount, ImportMaterial &import)
+        {
+            Material &material = import.material;
+            material.type = MaterialType::PBR;
+            float *params = material.params;
+            params[static_cast<uint32_t>(PbrParam::ALBEDO)] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::ALBEDO) + 1] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::ALBEDO) + 2] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::ALBEDO) + 3] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::ROUGHNESS)] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::NORMAL_SCALE)] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::OCCLUSION_STRENGTH)] = 1.0f;
+            params[static_cast<uint32_t>(PbrParam::EMISSIVE_STRENGTH)] = 1.0f;
+
+            uint32_t type = static_cast<uint32_t>(material.type);
+            uint32_t alphaMode = static_cast<uint32_t>(material.alphaMode);
+            uint32_t blendMethod = static_cast<uint32_t>(material.blendMethod);
+            const Json *albedo = find(object, "albedo");
+            const Json *emissive = find(object, "emissive");
+            if (!readOptionalEnum(object, reader, "type", MATERIAL_TYPES, std::size(MATERIAL_TYPES), type) ||
+                (albedo != nullptr && !readFloats(*albedo, reader, "albedo", params + static_cast<uint32_t>(PbrParam::ALBEDO), 4)) ||
+                !readOptional(object, reader, "metallic", params[static_cast<uint32_t>(PbrParam::METALLIC)]) ||
+                !readOptional(object, reader, "roughness", params[static_cast<uint32_t>(PbrParam::ROUGHNESS)]) ||
+                !readOptional(object, reader, "normalScale", params[static_cast<uint32_t>(PbrParam::NORMAL_SCALE)]) ||
+                !readOptional(object, reader, "occlusionStrength", params[static_cast<uint32_t>(PbrParam::OCCLUSION_STRENGTH)]) ||
+                (emissive != nullptr && !readFloats(*emissive, reader, "emissive", params + static_cast<uint32_t>(PbrParam::EMISSIVE_FACTOR), 3)) ||
+                !readOptional(object, reader, "emissiveStrength", params[static_cast<uint32_t>(PbrParam::EMISSIVE_STRENGTH)]) ||
+                !readOptional(object, reader, "doubleSided", material.doubleSided) || !readOptionalEnum(object, reader, "alphaMode", ALPHA_MODES, std::size(ALPHA_MODES), alphaMode) ||
+                !readOptional(object, reader, "alphaCutoff", material.alphaCutoff) ||
+                !readOptionalEnum(object, reader, "blendMethod", BLEND_METHODS, std::size(BLEND_METHODS), blendMethod))
+                return false;
+            material.type = static_cast<MaterialType>(type);
+            material.alphaMode = static_cast<AlphaMode>(alphaMode);
+            material.blendMethod = static_cast<BlendMethod>(blendMethod);
+
+            const Json *textures = nullptr;
+            if (!readObject(object, reader, "textures", textures))
+                return false;
+            if (textures == nullptr)
+                return true;
+            for (uint32_t slot = 0; slot < MAX_TEXTURE_SLOTS; ++slot)
+            {
+                const Json *texture = nullptr;
+                reader.group = "textures";
+                if (!readObject(*textures, reader, TEXTURE_SLOTS[slot], texture))
+                    return false;
+                if (texture == nullptr)
+                    continue;
+                reader.group = TEXTURE_SLOTS[slot];
+                const Json *index = find(*texture, "texture");
+                uint32_t textureIndex = 0;
+                if (index != nullptr && !readUint(*index, reader, "texture", textureCount, textureIndex))
+                    return false;
+                import.textures[slot] = index != nullptr ? static_cast<int32_t>(textureIndex) : -1;
+                const Json *texCoord = find(*texture, "texCoord");
+                TextureTransform &transform = material.textureTransforms[slot];
+                if ((texCoord != nullptr && !readUint(*texCoord, reader, "texCoord", MAX_VERTEX_UV_SETS, material.texCoords[slot])) ||
+                    !readOptional(*texture, reader, "offset", transform.offset) || !readOptional(*texture, reader, "rotation", transform.rotation) ||
+                    !readOptional(*texture, reader, "scale", transform.scale))
+                    return false;
+            }
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readAnimation(const Json &object, Reader &reader, SceneFileEntity &entity)
+        {
+            reader.group = "animation";
+            AnimationPlay &play = entity.play;
+            bool allClips = false;
+            const Json *clip = find(object, "clip");
+            const Json *clipIndex = find(object, "clipIndex");
+            if (!readOptional(object, reader, "allClips", allClips) || (clip != nullptr && !readString(*clip, reader, "clip", entity.clip)) ||
+                (clipIndex != nullptr && !readUint(*clipIndex, reader, "clipIndex", ALL_ANIMATION_CLIPS, play.clip)) || !readOptional(object, reader, "startTime", play.startTime) ||
+                !readOptional(object, reader, "clipTime", play.clipTime) || !readOptional(object, reader, "speed", play.speed) || !readOptional(object, reader, "loop", play.loop))
+                return false;
+            if (allClips)
+                play.clip = ALL_ANIMATION_CLIPS;
+            entity.animated = true;
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readEntity(const Json &object, Reader &reader, const SceneFileData &data, SceneFileEntity &entity)
+        {
+            const Json *name = find(object, "name");
+            const Json *mesh = find(object, "mesh");
+            const Json *material = find(object, "material");
+            uint32_t index = 0;
+            if (name != nullptr && !readString(*name, reader, "name", entity.name))
+                return false;
+            if (mesh != nullptr)
+            {
+                if (!readUint(*mesh, reader, "mesh", data.meshes.size(), index))
+                    return false;
+                entity.mesh = static_cast<int32_t>(index);
+            }
+            if (material != nullptr)
+            {
+                if (!readUint(*material, reader, "material", data.materials.size(), index))
+                    return false;
+                entity.material = static_cast<int32_t>(index);
+            }
+            if (!readTransform(object, reader, entity.transform))
+                return false;
+            const Json *animation = nullptr;
+            if (!readObject(object, reader, "animation", animation) || (animation != nullptr && !readAnimation(*animation, reader, entity)))
+                return false;
+            const Json *weights = find(object, "morphWeights");
+            if (weights == nullptr)
+                return true;
+            if (!weights->is_array() || weights->size() > SCENE_FILE_MAX_MORPH_WEIGHTS)
+                return fail(reader, "morphWeights", fmt::format("expected an array of at most {} numbers", SCENE_FILE_MAX_MORPH_WEIGHTS));
+            entity.morphed = true;
+            entity.morphWeights.resize(weights->size());
+            return weights->empty() || readFloats(*weights, reader, "morphWeights", entity.morphWeights.data(), entity.morphWeights.size());
+        }
+
+        bool readProjection(const Json &object, Reader &reader, CameraProjection &projection)
+        {
+            reader.group = "projection";
+            uint32_t type = static_cast<uint32_t>(CameraProjection::Type::PERSPECTIVE);
+            if (!readOptionalEnum(object, reader, "type", PROJECTION_TYPES, std::size(PROJECTION_TYPES), type))
+                return false;
+            projection.type = static_cast<CameraProjection::Type>(type);
+            if (projection.type == CameraProjection::Type::PERSPECTIVE)
+            {
+                CameraProjection::Perspective &perspective = projection.perspective;
+                perspective = {.fovY = 45.0f, .aspect = 16.0f / 9.0f, .nearZ = 0.1f, .farZ = 0.0f};
+                if (!readOptional(object, reader, "fovY", perspective.fovY) || !readOptional(object, reader, "aspect", perspective.aspect) ||
+                    !readOptional(object, reader, "nearZ", perspective.nearZ) || !readOptional(object, reader, "farZ", perspective.farZ))
+                    return false;
+            }
+            else
+            {
+                CameraProjection::Orthographic &orthographic = projection.orthographic;
+                orthographic = {.left = -1.0f, .right = 1.0f, .bottom = -1.0f, .top = 1.0f, .nearZ = 0.1f, .farZ = 100.0f};
+                if (!readOptional(object, reader, "left", orthographic.left) || !readOptional(object, reader, "right", orthographic.right) ||
+                    !readOptional(object, reader, "bottom", orthographic.bottom) || !readOptional(object, reader, "top", orthographic.top) ||
+                    !readOptional(object, reader, "nearZ", orthographic.nearZ) || !readOptional(object, reader, "farZ", orthographic.farZ))
+                    return false;
+            }
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readController(const Json &object, Reader &reader, CameraController &controller)
+        {
+            reader.group = "controller";
+            uint32_t type = static_cast<uint32_t>(CameraController::Type::NONE);
+            if (!readOptionalEnum(object, reader, "type", CONTROLLER_TYPES, std::size(CONTROLLER_TYPES), type))
+                return false;
+            controller = {.type = static_cast<CameraController::Type>(type)};
+            if (controller.type == CameraController::Type::TRACK_BALL)
+            {
+                controller.trackBall = {.radius = 1.0f, .center = glm::dvec3(0.0), .orbitSensitivity = 1.0f, .style = CameraController::OrbitStyle::TURNTABLE, .up = glm::vec3(0.0f)};
+                uint32_t style = static_cast<uint32_t>(controller.trackBall.style);
+                if (!readOptional(object, reader, "radius", controller.trackBall.radius) || !readOptional(object, reader, "center", controller.trackBall.center) ||
+                    !readOptional(object, reader, "orbitSensitivity", controller.trackBall.orbitSensitivity) ||
+                    !readOptionalEnum(object, reader, "style", ORBIT_STYLES, std::size(ORBIT_STYLES), style) || !readOptional(object, reader, "up", controller.trackBall.up))
+                    return false;
+                controller.trackBall.style = static_cast<CameraController::OrbitStyle>(style);
+            }
+            else if (controller.type == CameraController::Type::FREE_FLY)
+            {
+                controller.freeFly = {.yaw = 0.0f, .pitch = 0.0f, .speed = 1.0f, .lookSensitivity = 1.0f, .up = glm::vec3(0.0f)};
+                if (!readOptional(object, reader, "yaw", controller.freeFly.yaw) || !readOptional(object, reader, "pitch", controller.freeFly.pitch) ||
+                    !readOptional(object, reader, "speed", controller.freeFly.speed) || !readOptional(object, reader, "lookSensitivity", controller.freeFly.lookSensitivity) ||
+                    !readOptional(object, reader, "up", controller.freeFly.up))
+                    return false;
+            }
+            if (!readOptional(object, reader, "easingSpeed", controller.easingSpeed))
+                return false;
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readGrid(const Json &object, Reader &reader, Grid &grid)
+        {
+            reader.group = "grid";
+            const Json *subdivisions = find(object, "subdivisions");
+            if (!readOptional(object, reader, "enabled", grid.enabled) || !readOptional(object, reader, "origin", grid.origin) ||
+                !readOptional(object, reader, "orientation", grid.orientation) || !readOptional(object, reader, "cellSize", grid.cellSize) ||
+                (subdivisions != nullptr && !readUint(*subdivisions, reader, "subdivisions", UINT32_MAX, grid.subdivisions)) || !readOptional(object, reader, "extent", grid.extent) ||
+                !readOptional(object, reader, "minorColor", grid.minorColor) || !readOptional(object, reader, "majorColor", grid.majorColor) ||
+                !readOptional(object, reader, "lineWidth", grid.lineWidth) || !readOptional(object, reader, "majorLineWidth", grid.majorLineWidth) ||
+                !readOptional(object, reader, "axes", grid.axes) || !readOptional(object, reader, "xAxisColor", grid.xAxisColor) ||
+                !readOptional(object, reader, "zAxisColor", grid.zAxisColor) || !readOptional(object, reader, "fadeDistance", grid.fadeDistance))
+                return false;
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readCamera(const Json &object, Reader &reader, SceneFileCamera &camera)
+        {
+            const Json *projection = nullptr;
+            const Json *controller = nullptr;
+            const Json *grid = nullptr;
+            if (!readObject(object, reader, "projection", projection) || (projection != nullptr && !readProjection(*projection, reader, camera.projection)) ||
+                !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
+                (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
+                !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "grid", grid) ||
+                (grid != nullptr && !readGrid(*grid, reader, camera.grid)))
+                return false;
+            camera.hasController = controller != nullptr;
+            if (!(camera.exposure > 0.0f))
+                return fail(reader, "exposure", "must be greater than 0");
+            if (!(camera.bloomStrength >= 0.0f && camera.bloomStrength <= 1.0f))
+                return fail(reader, "bloomStrength", "must be from 0 to 1");
+            return true;
+        }
+
+        bool readLight(const Json &object, Reader &reader, Light &light)
+        {
+            light = {.type = LightType::POINT};
+            uint32_t type = static_cast<uint32_t>(light.type);
+            if (!readOptionalEnum(object, reader, "type", LIGHT_TYPES, std::size(LIGHT_TYPES), type) || !readOptional(object, reader, "color", light.color) ||
+                !readOptional(object, reader, "intensity", light.intensity) || !readOptional(object, reader, "range", light.range) ||
+                !readOptional(object, reader, "position", light.position) || !readOptional(object, reader, "direction", light.direction) ||
+                !readOptional(object, reader, "innerConeAngle", light.innerConeAngle) || !readOptional(object, reader, "outerConeAngle", light.outerConeAngle))
+                return false;
+            light.type = static_cast<LightType>(type);
+            return true;
+        }
+
+        bool readScene(const Json &root, SceneFileData &data, Reader &reader)
+        {
+            if (!root.is_object())
+                return fail(reader, nullptr, "the file is not a JSON object");
+            const Json *format = find(root, "format");
+            if (format == nullptr || !format->is_string() || format->get_ref<const std::string &>() != "rasm-scene")
+                return fail(reader, "format", "not a RASM scene file (\"format\": \"rasm-scene\" is missing)");
+            const Json *version = find(root, "version");
+            if (version == nullptr || !version->is_number_integer() || version->get<int64_t>() != SCENE_FILE_VERSION)
+                return fail(reader, "version", fmt::format("this RASM reads version {} scene files only", SCENE_FILE_VERSION));
+            if (!readOptional(root, reader, "animationTime", data.animationTime))
+                return false;
+
+            const Json *environment = nullptr;
+            if (!readObject(root, reader, "environment", environment) || (environment != nullptr && !readEnvironment(*environment, reader, data)))
+                return false;
+
+            const Json *list = nullptr;
+            reader = {};
+            if (!readList(root, reader, "meshes", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "meshes";
+            for (size_t i = 0; list != nullptr && i < list->size(); ++i)
+            {
+                reader.index = i;
+                const Json *path = find((*list)[i], "path");
+                std::string normalized;
+                if (path == nullptr)
+                    return fail(reader, "path", "missing");
+                if (!readPath(*path, reader, "path", normalized))
+                    return false;
+                data.meshes.push_back(std::move(normalized));
+            }
+
+            reader = {};
+            if (!readList(root, reader, "textures", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "textures";
+            for (size_t i = 0; list != nullptr && i < list->size(); ++i)
+            {
+                reader.index = i;
+                SceneFileTexture texture;
+                const Json *path = find((*list)[i], "path");
+                uint32_t textureFormat = static_cast<uint32_t>(texture.format);
+                if (path == nullptr)
+                    return fail(reader, "path", "missing");
+                if (!readPath(*path, reader, "path", texture.path) || !readOptionalEnum((*list)[i], reader, "format", TEXTURE_FORMATS, std::size(TEXTURE_FORMATS), textureFormat))
+                    return false;
+                texture.format = static_cast<Format>(textureFormat);
+                data.textures.push_back(std::move(texture));
+            }
+
+            reader = {};
+            if (!readList(root, reader, "materials", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "materials";
+            data.materials.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.materials.size(); ++i)
+            {
+                reader.index = i;
+                if (!readMaterial((*list)[i], reader, data.textures.size(), data.materials[i]))
+                    return false;
+            }
+
+            reader = {};
+            if (!readList(root, reader, "entities", MAX_ENTITIES_PER_SCENE, list))
+                return false;
+            reader.section = "entities";
+            data.entities.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.entities.size(); ++i)
+            {
+                reader.index = i;
+                if (!readEntity((*list)[i], reader, data, data.entities[i]))
+                    return false;
+            }
+
+            reader = {};
+            if (!readList(root, reader, "cameras", MAX_CAMERAS_PER_SCENE, list))
+                return false;
+            reader.section = "cameras";
+            data.cameras.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.cameras.size(); ++i)
+            {
+                reader.index = i;
+                if (!readCamera((*list)[i], reader, data.cameras[i]))
+                    return false;
+            }
+
+            reader = {};
+            if (!readList(root, reader, "lights", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "lights";
+            data.lights.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.lights.size(); ++i)
+            {
+                reader.index = i;
+                if (!readLight((*list)[i], reader, data.lights[i]))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    bool checkScenePath(const std::string &path, std::string &normalized, std::string &error)
+    {
+        if (path.empty())
+        {
+            error = "the path is empty";
+            return false;
+        }
+        for (const char c : path)
+        {
+            if (static_cast<unsigned char>(c) < 0x20)
+            {
+                error = fmt::format("the path '{}' holds a control character", path);
+                return false;
+            }
+        }
+        std::string text = path;
+        std::replace(text.begin(), text.end(), '\\', '/');
+        const std::filesystem::path relative = pathFromUtf8(text);
+        if (relative.has_root_name() || relative.has_root_directory())
+        {
+            error = fmt::format("the path '{}' is absolute; a scene file names assets relative to the asset root", path);
+            return false;
+        }
+        const std::filesystem::path clean = relative.lexically_normal();
+        const std::string first = clean.empty() ? std::string() : pathToUtf8(*clean.begin());
+        if (clean.empty() || first == ".." || clean == ".")
+        {
+            error = fmt::format("the path '{}' leaves the asset root", path);
+            return false;
+        }
+        normalized = pathToUtf8(clean);
+        std::replace(normalized.begin(), normalized.end(), '\\', '/');
+        return true;
+    }
+
+    bool writeSceneFile(const SceneFileData &data, std::string &text, std::string &error)
+    {
+        if (!checkFinite(data, error))
+            return false;
+        text.clear();
+        text.reserve(256 + data.entities.size() * 200);
+        fmt::format_to(std::back_inserter(text), "{{\n  \"format\": \"rasm-scene\",\n  \"version\": {},\n  \"animationTime\": ", SCENE_FILE_VERSION);
+        putDouble(text, data.animationTime);
+        text += ",\n  \"environment\": ";
+        putEnvironment(text, data);
+        text += ",\n  \"meshes\": [";
+        for (size_t i = 0; i < data.meshes.size(); ++i)
+        {
+            text += i == 0 ? "\n    {\"path\": " : ",\n    {\"path\": ";
+            putString(text, data.meshes[i]);
+            text += '}';
+        }
+        text += data.meshes.empty() ? "],\n  \"textures\": [" : "\n  ],\n  \"textures\": [";
+        for (size_t i = 0; i < data.textures.size(); ++i)
+        {
+            bool first = true;
+            text += i == 0 ? "\n    {" : ",\n    {";
+            putStringKey(text, first, "path", data.textures[i].path);
+            putEnumKey(text, first, "format", TEXTURE_FORMATS, std::size(TEXTURE_FORMATS), static_cast<uint32_t>(data.textures[i].format));
+            text += '}';
+        }
+        text += data.textures.empty() ? "],\n  \"materials\": [" : "\n  ],\n  \"materials\": [";
+        for (size_t i = 0; i < data.materials.size(); ++i)
+        {
+            text += i == 0 ? "\n    " : ",\n    ";
+            putMaterial(text, data.materials[i]);
+        }
+        text += data.materials.empty() ? "],\n  \"entities\": [" : "\n  ],\n  \"entities\": [";
+        for (size_t i = 0; i < data.entities.size(); ++i)
+        {
+            text += i == 0 ? "\n    " : ",\n    ";
+            putEntity(text, data.entities[i]);
+        }
+        text += data.entities.empty() ? "],\n  \"cameras\": [" : "\n  ],\n  \"cameras\": [";
+        for (size_t i = 0; i < data.cameras.size(); ++i)
+        {
+            text += i == 0 ? "\n    " : ",\n    ";
+            putCamera(text, data.cameras[i]);
+        }
+        text += data.cameras.empty() ? "],\n  \"lights\": [" : "\n  ],\n  \"lights\": [";
+        for (size_t i = 0; i < data.lights.size(); ++i)
+        {
+            text += i == 0 ? "\n    " : ",\n    ";
+            putLight(text, data.lights[i]);
+        }
+        text += data.lights.empty() ? "]\n}\n" : "\n  ]\n}\n";
+        return true;
+    }
+
+    bool parseSceneFile(const std::string &text, SceneFileData &data, std::string &error)
+    {
+        data = {};
+        Reader reader;
+        try
+        {
+            const Json root = Json::parse(text);
+            if (readScene(root, data, reader))
+                return true;
+            error = reader.error;
+        }
+        catch (const std::exception &exception)
+        {
+            error = exception.what();
+        }
+        data = {};
+        return false;
+    }
+
+}

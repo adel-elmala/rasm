@@ -2,6 +2,7 @@
 
 #include "rasm/assetLoader.h"
 #include "rasm/engine.h"
+#include "rasm/sceneFile.h"
 
 #include <memory>
 
@@ -30,6 +31,11 @@ using namespace rasm;
 struct rasm_point_cloud
 {
     PointCloudData data;
+};
+
+struct rasm_loaded_scene
+{
+    LoadedScene loaded;
 };
 
 namespace
@@ -95,6 +101,41 @@ namespace
             return false;
         result = {.emSize = values.em_size, .distanceRange = values.distance_range, .codepoints = values.codepoints, .codepointCount = values.codepoint_count};
         return true;
+    }
+
+    uint32_t copyHandles(const std::vector<EntityHandle> &handles, rasm_entity *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
+    uint32_t copyHandles(const std::vector<CameraHandle> &handles, rasm_camera *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
+    uint32_t copyHandles(const std::vector<LightHandle> &handles, rasm_light *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
+    uint32_t copyHandles(const std::vector<MaterialHandle> &handles, rasm_material *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
+    uint32_t copyHandles(const std::vector<MeshHandle> &handles, rasm_mesh *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
     }
 
     bool checkPath(const char *path, const char *function)
@@ -381,6 +422,137 @@ void RASM_CALL rasm_point_cloud_destroy(rasm_point_cloud *cloud)
 try
 {
     delete cloud;
+}
+RASM_C_CATCH_VOID
+rasm_result RASM_CALL rasm_scene_save_options_init(rasm_scene_save_options *options, uint32_t size)
+try
+{
+    const rasm_scene_save_options defaults = {.size = sizeof(rasm_scene_save_options), .mesh_files = nullptr, .mesh_file_count = 0, .skip_unsaved = RASM_FALSE};
+    return c::initSized(options, size, c::SCENE_SAVE_OPTIONS_SIZE_1_22, &defaults, sizeof(defaults), __func__, "options");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_save_mesh_file(const char *path, const rasm_mesh_build *build)
+try
+{
+    c::initialize();
+    if (!checkPath(path, __func__) || !c::checkPointer(build, __func__, "build"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    return saveMeshFile(path, build->build) ? RASM_OK : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_scene_save(rasm_renderer *renderer, rasm_asset_loader *loader, rasm_scene scene, const char *path, const rasm_scene_save_options *options)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    AssetLoader *l = getLoader(loader, __func__);
+    if (r == nullptr || l == nullptr || !checkPath(path, __func__))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    rasm_scene_save_options values = {.size = sizeof(rasm_scene_save_options), .mesh_files = nullptr, .mesh_file_count = 0, .skip_unsaved = RASM_FALSE};
+    if (options != nullptr && !c::readSized(options, c::SCENE_SAVE_OPTIONS_SIZE_1_22, &values, sizeof(values), __func__, "options"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    if (values.mesh_file_count > 0 && !c::checkPointer(values.mesh_files, __func__, "options->mesh_files"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    std::vector<SceneMeshFile> meshFiles;
+    for (uint32_t i = 0; i < values.mesh_file_count; ++i)
+    {
+        if (!c::checkPointer(values.mesh_files[i].path, __func__, "options->mesh_files[i].path"))
+            return RASM_ERROR_INVALID_ARGUMENT;
+        meshFiles.push_back({.mesh = c::toCpp(values.mesh_files[i].mesh), .path = values.mesh_files[i].path});
+    }
+    const SceneSaveOptions saveOptions = {.meshFiles = meshFiles.data(), .meshFileCount = static_cast<uint32_t>(meshFiles.size()), .skipUnsaved = values.skip_unsaved != RASM_FALSE};
+    return saveScene(*r, *l, c::toCpp(scene), path, saveOptions) ? RASM_OK : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_scene_load(rasm_renderer *renderer, rasm_asset_loader *loader, const char *path, rasm_loaded_scene **loaded)
+try
+{
+    if (loaded == nullptr)
+    {
+        c::reportError(__func__, "loaded is NULL.");
+        return RASM_ERROR_INVALID_ARGUMENT;
+    }
+    *loaded = nullptr;
+    Renderer *r = c::getRenderer(renderer, __func__);
+    AssetLoader *l = getLoader(loader, __func__);
+    if (r == nullptr || l == nullptr || !checkPath(path, __func__))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    auto created = std::make_unique<rasm_loaded_scene>();
+    if (!loadScene(*r, *l, path, created->loaded))
+        return RASM_ERROR_FAILED;
+    *loaded = created.release();
+    return RASM_OK;
+}
+RASM_C_CATCH_RESULT
+
+rasm_scene RASM_CALL rasm_loaded_scene_get_scene(const rasm_loaded_scene *loaded)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? c::toC(loaded->loaded.scene) : rasm_scene{};
+}
+RASM_C_CATCH({})
+
+uint32_t RASM_CALL rasm_loaded_scene_get_entities(const rasm_loaded_scene *loaded, rasm_entity *entities, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.entities, entities, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_cameras(const rasm_loaded_scene *loaded, rasm_camera *cameras, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.cameras, cameras, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_lights(const rasm_loaded_scene *loaded, rasm_light *lights, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.lights, lights, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_materials(const rasm_loaded_scene *loaded, rasm_material *materials, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.materials, materials, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_meshes(const rasm_loaded_scene *loaded, rasm_mesh *meshes, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.meshes, meshes, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+rasm_entity RASM_CALL rasm_loaded_scene_find_entity(const rasm_loaded_scene *loaded, const char *name)
+try
+{
+    if (!c::checkPointer(loaded, __func__, "loaded") || !c::checkPointer(name, __func__, "name"))
+        return {};
+    return c::toC(findLoadedEntity(loaded->loaded, name));
+}
+RASM_C_CATCH({})
+
+rasm_result RASM_CALL rasm_destroy_loaded_scene(rasm_renderer *renderer, rasm_loaded_scene *loaded)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkPointer(loaded, __func__, "loaded"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    destroyLoadedScene(*r, loaded->loaded);
+    return RASM_OK;
+}
+RASM_C_CATCH_RESULT
+
+void RASM_CALL rasm_loaded_scene_destroy(rasm_loaded_scene *loaded)
+try
+{
+    delete loaded;
 }
 RASM_C_CATCH_VOID
 // NOLINTEND(readability-identifier-naming)

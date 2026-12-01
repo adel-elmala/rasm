@@ -29,6 +29,7 @@ rasm_add_example(29_point_streaming)
 rasm_add_example(30_glyphs)
 rasm_add_example(31_oit)
 rasm_add_example(32_export)
+rasm_add_example(35_scene_file)
 # Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
 # also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.
 if (TARGET rasm::cook)

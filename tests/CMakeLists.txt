@@ -61,6 +61,7 @@ add_executable(rasm_tests
             "workerPoolTests.cpp"
             "cookedMeshTests.cpp"
             "cookTests.cpp"
+            "sceneFileTests.cpp"
     )
 
 # The shader cache tests compile with Slang.

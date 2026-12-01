@@ -46,6 +46,12 @@ namespace rasm
             uint64_t                            uploadValue = 0;
         };
 
+        struct TextureSource
+        {
+            std::string                         path;
+            Format                              format      = Format::UNKNOWN;
+        };
+
         struct PendingEnvironmentLoad
         {
             EnvironmentHandle                   handle;
@@ -100,6 +106,9 @@ namespace rasm
         std::unordered_map<std::string, TextureHandle>                          loadedTextures;     // by resolved path and format
         std::vector<std::string>                                                textureCacheKeys;   // by texture index: its loadedTextures key
         std::vector<std::string>                                                meshPaths;          // by mesh index: its loadedMeshes key
+        std::unordered_map<MeshHandle, std::string, HandleHash>                 meshSources;        // the resolved source path each load was asked for (a scene file's reference)
+        std::unordered_map<TextureHandle, TextureSource, HandleHash>            textureSources;
+        std::unordered_map<EnvironmentHandle, std::string, HandleHash>          environmentSources;
         std::unordered_map<std::string, std::string>                            cookedPaths;        // cookedRoot's manifest: a source path (from assetRoot) to its cooked file
         bool                                                                    cookedManifestRead  = false;
         bool                                                                    blockTexturesLogged = false;    // a cooked file with BC textures on a device without BC: logged once

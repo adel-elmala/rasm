@@ -132,6 +132,7 @@ namespace rasm
     // the cache, so loading it again makes a new mesh.
     void AssetLoader::Impl::forget(MeshHandle mesh)
     {
+        meshSources.erase(mesh);
         for (auto it = pendingMeshes.begin(); it != pendingMeshes.end(); ++it)
         {
             if (it->handle == mesh)
@@ -154,6 +155,7 @@ namespace rasm
     // The load's bytes go back to the budget once a worker freed its data, from here or once it is filled (finishLoads).
     void AssetLoader::Impl::forget(TextureHandle texture)
     {
+        textureSources.erase(texture);
         if (auto it = pendingTextures.find(texture); it != pendingTextures.end())
         {
             if (it->second.job)
@@ -177,6 +179,7 @@ namespace rasm
 
     void AssetLoader::Impl::forget(EnvironmentHandle environment)
     {
+        environmentSources.erase(environment);
         for (auto it = pendingEnvironments.begin(); it != pendingEnvironments.end(); ++it)
         {
             if (it->handle == environment)
@@ -412,9 +415,13 @@ namespace rasm
 
     AssetLoader::~AssetLoader() = default;
 
+    // Each load keeps its source path (before cookedRoot maps it), which a scene file names it by.
     MeshHandle AssetLoader::loadMesh(const std::string &path)
     {
-        return impl->attached("loadMesh") ? impl->loadMesh(path) : MeshHandle{};
+        const MeshHandle mesh = impl->attached("loadMesh") ? impl->loadMesh(path) : MeshHandle{};
+        if (mesh.isValid())
+            impl->meshSources[mesh] = impl->resolveAssetPath(path);
+        return mesh;
     }
 
     MeshHandle AssetLoader::loadGLTF(const std::string &path)
@@ -424,12 +431,18 @@ namespace rasm
 
     TextureHandle AssetLoader::loadTexture(const std::string &path, Format format)
     {
-        return impl->attached("loadTexture") ? impl->loadTexture(path, format) : TextureHandle{};
+        const TextureHandle texture = impl->attached("loadTexture") ? impl->loadTexture(path, format) : TextureHandle{};
+        if (texture.isValid())
+            impl->textureSources[texture] = {.path = impl->resolveAssetPath(path), .format = format};
+        return texture;
     }
 
     EnvironmentHandle AssetLoader::loadEnvironment(const std::string &path)
     {
-        return impl->attached("loadEnvironment") ? impl->loadEnvironment(path) : EnvironmentHandle{};
+        const EnvironmentHandle environment = impl->attached("loadEnvironment") ? impl->loadEnvironment(path) : EnvironmentHandle{};
+        if (environment.isValid())
+            impl->environmentSources[environment] = impl->resolveAssetPath(path);
+        return environment;
     }
 
     void AssetLoader::waitForLoads()
