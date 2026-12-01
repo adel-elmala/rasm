@@ -489,7 +489,9 @@ namespace rasm
             {
                 if (obj.lodMeshletCounts.size() != obj.lods.size() + 1)
                     return "the meshlets' LODs";
+                // Each meshlet's data follows the one before, LOD after LOD (buildMeshlets), which dropCookedLods relies on.
                 size_t meshlet = 0;
+                uint64_t nextData = 0;
                 for (size_t lod = 0; lod < obj.lodMeshletCounts.size(); ++lod)
                 {
                     const size_t lodIndices = lod == 0 ? obj.indices.size() : obj.lods[lod - 1].indices.size();
@@ -499,10 +501,11 @@ namespace rasm
                             return "the meshlet counts";
                         const Meshlet &mesh = obj.meshlets[meshlet];
                         const uint64_t triangles = mesh.indexCount / 3;
-                        if (mesh.indexCount % 3 != 0 || mesh.vertexCount > MESHLET_MAX_VERTICES || triangles > MESHLET_MAX_TRIANGLES ||
+                        if (mesh.firstData != nextData || mesh.indexCount % 3 != 0 || mesh.vertexCount > MESHLET_MAX_VERTICES || triangles > MESHLET_MAX_TRIANGLES ||
                             static_cast<uint64_t>(mesh.firstIndex) + mesh.indexCount > lodIndices ||
                             static_cast<uint64_t>(mesh.firstData) + mesh.vertexCount + triangles > obj.meshletData.size())
                             return "a meshlet";
+                        nextData += mesh.vertexCount + triangles;
                         for (uint32_t v = 0; v < mesh.vertexCount; ++v)
                         {
                             if (obj.meshletData[mesh.firstData + v] >= vertexCount)
@@ -516,7 +519,7 @@ namespace rasm
                         }
                     }
                 }
-                if (meshlet != obj.meshlets.size())
+                if (meshlet != obj.meshlets.size() || nextData != obj.meshletData.size())
                     return "the meshlet counts";
             }
 
@@ -524,7 +527,7 @@ namespace rasm
             if (sub.animatedNode < -1 || sub.animatedNode >= static_cast<int32_t>(animation.nodes.size()))
                 return "a sub-mesh's node";
             if (static_cast<uint64_t>(sub.firstJoint) + sub.jointCount > animation.joints.size() || (sub.jointCount == 0 && !obj.skin.empty()) ||
-                (!sub.jointSpheres.empty() && sub.jointSpheres.size() != sub.jointCount))
+                sub.jointSpheres.size() != sub.jointCount)
                 return "a sub-mesh's joints";
             for (const SkinVertex &skin : obj.skin)
             {

@@ -258,3 +258,42 @@ TEST_CASE("rasm-cook refuses an input outside the source root, and two inputs co
     options.textureFiles = {{.path = "a.png"}, {.path = "a.jpg"}};
     CHECK(!cookAssets(options, stats));
 }
+
+TEST_CASE("a failed cook keeps the last good output, and a renamed source keeps its output")
+{
+    TempFolder temp("rasm_cook_tests_keep");
+    const fs::path source = temp.path / "source";
+    fs::create_directories(source / "models");
+    fs::create_directories(source / "textures");
+    writeQuad(source / "models", 1.0f);
+    writeImage(source / "models" / "albedo.png", 1);
+    writeImage(source / "models" / "normal.png", 2);
+    writeImage(source / "models" / "orm.png", 3);
+    writeImage(source / "textures" / "sky.png", 4);
+    const fs::path out = temp.path / "out";
+    CookStats stats;
+    REQUIRE(cookAssets(makeOptions(source, out, true), stats));
+    const std::vector<unsigned char> good = readAll(out / "models" / "quad.rmesh");
+
+    // An image the model names is missing: the cook fails, and the package keeps the model as it was.
+    fs::remove(source / "models" / "orm.png");
+    stats = {};
+    CHECK(!cookAssets(makeOptions(source, out, true), stats));
+    CHECK(stats.failed == 1);
+    CHECK(readAll(out / "models" / "quad.rmesh") == good);
+    const std::vector<unsigned char> manifest = readAll(out / "rasm-cook.json");
+    CHECK(std::string(manifest.begin(), manifest.end()).find("models/quad.gltf") != std::string::npos);
+
+    // sky.png becomes sky.jpg, which cooks to the same sky.ktx2: removing sky.png's output must not remove it.
+    writeImage(source / "models" / "orm.png", 3);
+    fs::rename(source / "textures" / "sky.png", source / "textures" / "sky.jpg");
+    CookOptions options = makeOptions(source, out, true);
+    options.textureFiles = {{.path = "textures/sky.jpg", .slot = KtxSlot::COLOR}};
+    stats = {};
+    REQUIRE(cookAssets(options, stats));
+    CHECK(fs::is_regular_file(out / "textures" / "sky.ktx2"));
+
+    // One texture for two slots is refused, instead of cooking one of them.
+    options.textureFiles.push_back({.path = "textures/sky.jpg", .slot = KtxSlot::DATA});
+    CHECK(!cookAssets(options, stats));
+}

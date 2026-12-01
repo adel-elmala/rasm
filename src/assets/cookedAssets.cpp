@@ -68,10 +68,13 @@ namespace rasm
                 cookedPaths[source] = pathToUtf8((pathFromUtf8(config.cookedRoot) / pathFromUtf8(entry["cooked"].get<std::string>())).lexically_normal());
         }
         // A package of BC textures on a device without them is said at once, not at its first load.
+        // The package is then not used: its sources load instead, or nothing under cookedOnly.
         if (manifest.value("textures", "") == "bc" && (getSupportedTextureFormats(renderer->ctx) & BLOCK_FORMATS) != BLOCK_FORMATS)
         {
-            spdlog::error("AssetLoader: {}", blockTexturesMessage("The cooked package " + config.cookedRoot));
+            spdlog::error("AssetLoader: {} {}.", blockTexturesMessage("The cooked package " + config.cookedRoot),
+                          config.cookedOnly ? "Every cookable load fails" : "The sources are loaded instead");
             blockTexturesLogged = true;
+            cookedBlocked = true;
         }
         spdlog::info("AssetLoader: {} cooked assets in {}.", cookedPaths.size(), config.cookedRoot);
     }
@@ -88,10 +91,15 @@ namespace rasm
         const std::filesystem::path relative = config.assetRoot.empty() ? pathFromUtf8(path).lexically_normal() : pathFromUtf8(path).lexically_relative(pathFromUtf8(config.assetRoot));
         std::string key = pathToUtf8(relative);
         std::replace(key.begin(), key.end(), '\\', '/');
-        if (auto it = cookedPaths.find(key); it != cookedPaths.end())
+        if (auto it = cookedPaths.find(key); it != cookedPaths.end() && !cookedBlocked)
         {
             path = it->second;
             return true;
+        }
+        if (cookedBlocked)
+        {
+            spdlog::debug("AssetLoader: {}: the cooked package's BC textures can't be sampled here.", key);
+            return !config.cookedOnly;
         }
         if (config.cookedOnly)
         {

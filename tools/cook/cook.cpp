@@ -65,6 +65,14 @@ namespace rasm
             CacheKey hash;
         };
 
+        // The encoded texture cache: an image's bytes, its kind of slot and the options give its KTX2 file, so a model
+        // whose geometry changed encodes nothing again.
+        struct TextureCache
+        {
+            std::filesystem::path folder;
+            CacheKey options;
+        };
+
         // A texture of a cooked model: one image read in one kind of slot (or a KTX2 image kept as it is).
         struct ModelTexture
         {
@@ -321,86 +329,6 @@ namespace rasm
             }
             return textures;
         }
-    }
-
-    bool encodeTexture(const TextureRaw &levels, KtxSlot slot, CookTextures textures, CookQuality quality, uint32_t threads, std::vector<unsigned char> &ktx2, std::string &error)
-    {
-        const uint32_t components = getComponents(slot);
-        ktxTextureCreateInfo info = {};
-        info.vkFormat = components == 1 ? VK_FORMAT_R8_UNORM : components == 2      ? VK_FORMAT_R8G8_UNORM
-                                                           : slot == KtxSlot::COLOR ? VK_FORMAT_R8G8B8A8_SRGB
-                                                                                    : VK_FORMAT_R8G8B8A8_UNORM;
-        info.baseWidth = levels.width;
-        info.baseHeight = levels.height;
-        info.baseDepth = 1;
-        info.numDimensions = 2;
-        info.numLevels = static_cast<uint32_t>(levels.levelSizes.size());
-        info.numLayers = 1;
-        info.numFaces = 1;
-        ktxTexture2 *texture = nullptr;
-        if (info.numLevels == 0 || levels.levels.size() != std::accumulate(levels.levelSizes.begin(), levels.levelSizes.end(), uint64_t{0}) ||
-            ktxTexture2_Create(&info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &texture) != KTX_SUCCESS)
-        {
-            error = "can't make a KTX2 texture of its levels";
-            return false;
-        }
-
-        // Each level as the slot keeps it: RGBA, x and y of a normal, or R.
-        uint64_t offset = 0;
-        std::vector<unsigned char> packed;
-        bool ok = true;
-        for (uint32_t level = 0; level < info.numLevels && ok; ++level)
-        {
-            const unsigned char *rgba = levels.levels.data() + offset;
-            const size_t texels = static_cast<size_t>(levels.levelSizes[level] / 4);
-            offset += levels.levelSizes[level];
-            packed.resize(texels * components);
-            for (size_t i = 0; i < texels; ++i)
-                std::memcpy(packed.data() + i * components, rgba + i * 4, components);
-            ok = ktxTexture_SetImageFromMemory(ktxTexture(texture), level, 0, 0, packed.data(), packed.size()) == KTX_SUCCESS;
-        }
-
-        ktxBasisParams params = {};
-        params.structSize = sizeof(params);
-        params.uastc = textures != CookTextures::ETC1S;
-        params.threadCount = std::max(1u, threads);
-        params.normalMap = slot == KtxSlot::NORMAL;
-        params.uastcFlags = UASTC_LEVELS[static_cast<uint32_t>(quality)];
-        params.compressionLevel = ETC1S_COMPRESSION_LEVELS[static_cast<uint32_t>(quality)];
-        params.qualityLevel = ETC1S_QUALITY_LEVELS[static_cast<uint32_t>(quality)];
-        ok = ok && ktxTexture2_CompressBasisEx(texture, &params) == KTX_SUCCESS;
-        // BC: transcoded once here, so a load only inflates it.
-        if (ok && textures == CookTextures::BC)
-        {
-            const ktx_transcode_fmt_e target = components == 1 ? KTX_TTF_BC4_R : components == 2 ? KTX_TTF_BC5_RG
-                                                                                                 : KTX_TTF_BC7_RGBA;
-            ok = ktxTexture2_TranscodeBasis(texture, target, 0) == KTX_SUCCESS;
-        }
-        if (ok && textures != CookTextures::ETC1S)
-            ok = ktxTexture2_DeflateZstd(texture, ZSTD_LEVEL) == KTX_SUCCESS;
-        ktx_uint8_t *bytes = nullptr;
-        ktx_size_t size = 0;
-        ok = ok && ktxTexture_WriteToMemory(ktxTexture(texture), &bytes, &size) == KTX_SUCCESS;
-        ktxTexture_Destroy(ktxTexture(texture));
-        if (!ok)
-        {
-            error = "libktx failed to encode it";
-            return false;
-        }
-        ktx2.assign(bytes, bytes + size);
-        std::free(bytes);
-        return true;
-    }
-
-    namespace
-    {
-        // The encoded texture cache: an image's bytes, its kind of slot and the options give its KTX2 file, so a model
-        // whose geometry changed encodes nothing again.
-        struct TextureCache
-        {
-            std::filesystem::path folder;
-            CacheKey options;
-        };
 
         CacheKey getTextureKey(const TextureCache &cache, const std::vector<unsigned char> &image, KtxSlot slot)
         {
@@ -678,8 +606,16 @@ namespace rasm
                 add(relative, input.slot, false);
             }
 
-            std::sort(jobs.begin(), jobs.end(), [](const CookJob &a, const CookJob &b)
-                      { return a.source < b.source; });
+            std::stable_sort(jobs.begin(), jobs.end(), [](const CookJob &a, const CookJob &b)
+                             { return a.source < b.source; });
+            for (size_t i = 1; i < jobs.size(); ++i)
+            {
+                if (jobs[i].source == jobs[i - 1].source && (jobs[i].slot != jobs[i - 1].slot || jobs[i].model != jobs[i - 1].model))
+                {
+                    spdlog::error("rasm-cook: {} is listed for two slots; a texture is cooked for one.", jobs[i].source);
+                    return false;
+                }
+            }
             jobs.erase(std::unique(jobs.begin(), jobs.end(), [](const CookJob &a, const CookJob &b)
                                    { return a.source == b.source; }),
                        jobs.end());
@@ -694,6 +630,75 @@ namespace rasm
             }
             return true;
         }
+    }
+
+    bool encodeTexture(const TextureRaw &levels, KtxSlot slot, CookTextures textures, CookQuality quality, uint32_t threads, std::vector<unsigned char> &ktx2, std::string &error)
+    {
+        const uint32_t components = getComponents(slot);
+        ktxTextureCreateInfo info = {};
+        info.vkFormat = components == 1 ? VK_FORMAT_R8_UNORM : components == 2      ? VK_FORMAT_R8G8_UNORM
+                                                           : slot == KtxSlot::COLOR ? VK_FORMAT_R8G8B8A8_SRGB
+                                                                                    : VK_FORMAT_R8G8B8A8_UNORM;
+        info.baseWidth = levels.width;
+        info.baseHeight = levels.height;
+        info.baseDepth = 1;
+        info.numDimensions = 2;
+        info.numLevels = static_cast<uint32_t>(levels.levelSizes.size());
+        info.numLayers = 1;
+        info.numFaces = 1;
+        ktxTexture2 *texture = nullptr;
+        if (info.numLevels == 0 || levels.levels.size() != std::accumulate(levels.levelSizes.begin(), levels.levelSizes.end(), uint64_t{0}) ||
+            ktxTexture2_Create(&info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &texture) != KTX_SUCCESS)
+        {
+            error = "can't make a KTX2 texture of its levels";
+            return false;
+        }
+
+        // Each level as the slot keeps it: RGBA, x and y of a normal, or R.
+        uint64_t offset = 0;
+        std::vector<unsigned char> packed;
+        bool ok = true;
+        for (uint32_t level = 0; level < info.numLevels && ok; ++level)
+        {
+            const unsigned char *rgba = levels.levels.data() + offset;
+            const size_t texels = static_cast<size_t>(levels.levelSizes[level] / 4);
+            offset += levels.levelSizes[level];
+            packed.resize(texels * components);
+            for (size_t i = 0; i < texels; ++i)
+                std::memcpy(packed.data() + i * components, rgba + i * 4, components);
+            ok = ktxTexture_SetImageFromMemory(ktxTexture(texture), level, 0, 0, packed.data(), packed.size()) == KTX_SUCCESS;
+        }
+
+        ktxBasisParams params = {};
+        params.structSize = sizeof(params);
+        params.uastc = textures != CookTextures::ETC1S;
+        params.threadCount = std::max(1u, threads);
+        params.normalMap = slot == KtxSlot::NORMAL;
+        params.uastcFlags = UASTC_LEVELS[static_cast<uint32_t>(quality)];
+        params.compressionLevel = ETC1S_COMPRESSION_LEVELS[static_cast<uint32_t>(quality)];
+        params.qualityLevel = ETC1S_QUALITY_LEVELS[static_cast<uint32_t>(quality)];
+        ok = ok && ktxTexture2_CompressBasisEx(texture, &params) == KTX_SUCCESS;
+        // BC: transcoded once here, so a load only inflates it.
+        if (ok && textures == CookTextures::BC)
+        {
+            const ktx_transcode_fmt_e target = components == 1 ? KTX_TTF_BC4_R : components == 2 ? KTX_TTF_BC5_RG
+                                                                                                 : KTX_TTF_BC7_RGBA;
+            ok = ktxTexture2_TranscodeBasis(texture, target, 0) == KTX_SUCCESS;
+        }
+        if (ok && textures != CookTextures::ETC1S)
+            ok = ktxTexture2_DeflateZstd(texture, ZSTD_LEVEL) == KTX_SUCCESS;
+        ktx_uint8_t *bytes = nullptr;
+        ktx_size_t size = 0;
+        ok = ok && ktxTexture_WriteToMemory(ktxTexture(texture), &bytes, &size) == KTX_SUCCESS;
+        ktxTexture_Destroy(ktxTexture(texture));
+        if (!ok)
+        {
+            error = "libktx failed to encode it";
+            return false;
+        }
+        ktx2.assign(bytes, bytes + size);
+        std::free(bytes);
+        return true;
     }
 
     bool cookAssets(const CookOptions &options, CookStats &stats)
@@ -717,7 +722,18 @@ namespace rasm
         const TextureCache cache{.folder = out / ".cache", .options = hashOptions(options, getKtxWriter())};
         nlohmann::json assets = nlohmann::json::object();
         std::set<std::string> depfileInputs;
+        std::set<std::string> outputs;
         bool ok = true;
+        // A job that fails keeps its last good output and entry, whose old hash makes the next run try again.
+        auto fail = [&](const CookJob &job)
+        {
+            ++stats.failed;
+            ok = false;
+            if (previous["assets"].contains(job.source))
+                assets[job.source] = previous["assets"][job.source];
+        };
+        for (const CookJob &job : jobs)
+            outputs.insert(job.cooked);
         for (CookJob &job : jobs)
         {
             const auto jobStart = std::chrono::steady_clock::now();
@@ -727,8 +743,7 @@ namespace rasm
             if (job.model && lowerExtension(sourcePath) != ".obj" && !getGltfFiles(sourcePath, files))
             {
                 spdlog::error("rasm-cook: can't read {}.", job.source);
-                ++stats.failed;
-                ok = false;
+                fail(job);
                 continue;
             }
             for (const std::filesystem::path &file : files)
@@ -739,8 +754,7 @@ namespace rasm
                 depfileInputs.insert(pathToUtf8(root / toPath(input)));
             if (!hashJob(root, job, cache.options))
             {
-                ++stats.failed;
-                ok = false;
+                fail(job);
                 continue;
             }
 
@@ -759,8 +773,7 @@ namespace rasm
             const bool cooked = job.model ? cookModel(root, out, job, options, threads, cache, stats) : cookTexture(root, out, job, options, threads, cache, stats);
             if (!cooked)
             {
-                ++stats.failed;
-                ok = false;
+                fail(job);
                 continue;
             }
             ++stats.cooked;
@@ -768,10 +781,12 @@ namespace rasm
             spdlog::info("rasm-cook: {} -> {} ({:.0f} ms)", job.source, job.cooked, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - jobStart).count());
         }
 
-        // The outputs of inputs that are gone go too; one out folder belongs to one input list.
+        // The outputs of inputs that are gone go too, unless an input of this run writes the same file (a.gltf replaced
+        // by a.glb); one out folder belongs to one input list.
         for (const auto &[source, entry] : previous["assets"].items())
         {
-            if (!assets.contains(source) && entry.is_object() && entry.contains("cooked") && entry["cooked"].is_string())
+            if (!assets.contains(source) && entry.is_object() && entry.contains("cooked") && entry["cooked"].is_string() &&
+                !outputs.contains(entry["cooked"].get<std::string>()))
             {
                 std::error_code error;
                 std::filesystem::remove(out / toPath(entry["cooked"].get<std::string>()), error);

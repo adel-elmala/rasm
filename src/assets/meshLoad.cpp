@@ -17,9 +17,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 #include <vector>
 
@@ -106,17 +108,14 @@ namespace rasm
 
         bool readWholeFile(const std::string &path, std::vector<unsigned char> &bytes)
         {
-            std::FILE *file = openFileForReading(path);
+            // file_size, not ftell, whose long is 32 bits on Windows: a package may pass 2 GiB.
+            std::error_code error;
+            const uintmax_t size = std::filesystem::file_size(pathFromUtf8(path), error);
+            std::FILE *file = error ? nullptr : openFileForReading(path);
             if (file == nullptr)
                 return false;
-            bool ok = std::fseek(file, 0, SEEK_END) == 0;
-            const long size = ok ? std::ftell(file) : -1;
-            ok = size >= 0 && std::fseek(file, 0, SEEK_SET) == 0;
-            if (ok)
-            {
-                bytes.resize(static_cast<size_t>(size));
-                ok = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size();
-            }
+            bytes.resize(static_cast<size_t>(size));
+            const bool ok = std::fread(bytes.data(), 1, bytes.size(), file) == bytes.size();
             std::fclose(file);
             return ok;
         }
@@ -299,13 +298,14 @@ namespace rasm
         // A cooked file whose header this RASM can't read, or whose textures the device can't sample, fails here.
         if (extension == "rmesh")
         {
+            unsigned char bytes[sizeof(CookedHeader)] = {};
             CookedHeader header = {};
             std::string headerError;
             std::FILE *file = openFileForReading(path);
-            const size_t read = file != nullptr ? std::fread(&header, 1, sizeof(header), file) : 0;
+            const size_t read = file != nullptr ? std::fread(bytes, 1, sizeof(bytes), file) : 0;
             if (file != nullptr)
                 std::fclose(file);
-            if (!checkCookedHeader(reinterpret_cast<const unsigned char *>(&header), read, header, headerError))
+            if (!checkCookedHeader(bytes, read, header, headerError))
             {
                 spdlog::error("Failed to load cooked mesh {}: {}", path, headerError);
                 return MeshHandle{};

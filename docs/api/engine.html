@@ -1012,7 +1012,7 @@ bool ok = engine.isLoaded(mesh); // false if the file failed to parse</code></pr
 <div class="api" id="rasm-cook">
   <pre class="sig">rasm-cook --source &lt;root&gt; --out &lt;dir&gt; [options] &lt;model or folder&gt;...</pre>
   <div class="body">
-    <p>The cook tool, <code>tools/cook/</code>, built with RASM when <code>RASM_BUILD_TOOLS</code> is on (the default at the top level) and installed as <code>rasm::cook</code>. It cooks each input whose files and options changed since the last cook into <samp>--out</samp>, skips the rest, deletes the outputs of inputs no longer listed, and writes the manifest. Exit code 0 when every input cooked, 1 when one failed, 2 for a bad command line.</p>
+    <p>The cook tool, <code>tools/cook/</code>, built with RASM when <code>RASM_BUILD_TOOLS</code> is on (the default at the top level) and installed as <code>rasm::cook</code>. It cooks each input whose files and options changed since the last cook into <samp>--out</samp>, skips the rest, deletes the outputs of inputs no longer listed, and writes the manifest. An input that fails keeps its last good output. A texture listed for two slots is refused. Exit code 0 when every input cooked, 1 when one failed, 2 for a bad command line.</p>
     <dl>
       <dt>--source</dt><dd><samp>&lt;root&gt;</samp>: the folder the inputs and the manifest's paths are relative to: the game's <code>assetRoot</code>. An input outside it is refused.</dd>
       <dt>--out</dt><dd><samp>&lt;dir&gt;</samp>: the package, and the game's <code>cookedRoot</code>. One folder belongs to one input list. Encoded textures are cached in <samp>&lt;dir&gt;/.cache</samp>.</dd>
@@ -1052,7 +1052,7 @@ add_dependencies(34_cooked_assets 34_cooked_assets_package)</code></pre>
     .cookedOnly = true};
 rasm::Engine engine(config);
 const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb"); // opens models/gltf/Fox/Fox.rmesh</code></pre>
-    <p>A load of a cooked file fails at the call, with an invalid handle and the reason, when the file was cooked in another format major or geometry layout (cook it again with this RASM's <samp>rasm-cook</samp>), and when it holds BC textures on a device that can't sample BC7, BC5 and BC4: that error is logged once, and says to cook with <samp>--textures uastc</samp>. The examples take <samp>--cooked &lt;dir&gt;</samp>, which sets <code>cookedRoot</code>.</p>
+    <p>A load of a cooked file fails at the call, with an invalid handle and the reason, when the file was cooked in another format major or geometry layout (cook it again with this RASM's <samp>rasm-cook</samp>), and when it holds BC textures on a device that can't sample BC7, BC5 and BC4: that error is logged once, and says to cook with <samp>--textures uastc</samp>. A <code>cookedRoot</code> package of BC textures on such a device is not used: its source paths load their sources, or fail under <code>cookedOnly</code>. The examples take <samp>--cooked &lt;dir&gt;</samp>, which sets <code>cookedRoot</code>.</p>
   </div>
 </div>
 

@@ -281,6 +281,21 @@ TEST_CASE("a cooked mesh whose indices point past its vertices is refused")
     makeModel(source, sourceModel);
     source.subGltfRaws[0].objRaw.meshletData[0] = 1u << 30;
     CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+
+    // A skinned sub-mesh needs a sphere per joint, and each meshlet's data follows the one before.
+    source = {};
+    sourceModel = {};
+    makeModel(source, sourceModel);
+    source.subGltfRaws[1].jointSpheres.clear();
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
+
+    source = {};
+    sourceModel = {};
+    makeModel(source, sourceModel);
+    ObjRaw &grid = source.subGltfRaws[0].objRaw;
+    REQUIRE(grid.lodMeshletCounts.size() > 1);
+    grid.meshlets[grid.lodMeshletCounts[0]].firstData = 0;
+    CHECK(!readBytes(writeCookedMesh(source, sourceModel), raw, model, error));
 }
 
 TEST_CASE("a section of a newer minor version is skipped")
@@ -345,7 +360,7 @@ TEST_CASE("a damaged cooked mesh is refused or read, never read out of range")
         // Damage past the header, or cut the file and make the header agree, so the sections are what is read.
         if (i % 4 == 3)
         {
-            bytes.resize(sizeof(CookedHeader) + (i * 97) % (good.size() - sizeof(CookedHeader)));
+            bytes.resize(sizeof(CookedHeader) + (static_cast<size_t>(i) * 97) % (good.size() - sizeof(CookedHeader)));
             CookedHeader header = getHeader(bytes);
             header.fileSize = bytes.size();
             setHeader(bytes, header);

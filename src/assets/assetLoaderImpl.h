@@ -103,6 +103,7 @@ namespace rasm
         std::unordered_map<std::string, std::string>                            cookedPaths;        // cookedRoot's manifest: a source path (from assetRoot) to its cooked file
         bool                                                                    cookedManifestRead  = false;
         bool                                                                    blockTexturesLogged = false;    // a cooked file with BC textures on a device without BC: logged once
+        bool                                                                    cookedBlocked       = false;    // cookedRoot's package has BC textures the device can't sample: not used
     };
 
 }

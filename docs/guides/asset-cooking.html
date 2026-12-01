@@ -689,8 +689,8 @@
   <ul>
     <li>Ship with <samp>--quality default</samp> (or <samp>best</samp>). <samp>--quality fast</samp> is for builds that run often: CI and the examples.</li>
     <li>A shipped game sets <code>cookedOnly</code>, so a path missing from the package fails with an error instead of looking for a source that is not there.</li>
-    <li>One output folder belongs to one input list: the cook deletes the outputs of inputs no longer listed, so two lists in one folder delete each other's files.</li>
-    <li>A BC package on a device without BC7, BC5 and BC4 logs one clear error, which says to cook with <samp>--textures uastc</samp> (<code>blockTexturesMessage</code>); its loads fail. Ship a UASTC package for such devices.</li>
+    <li>One output folder belongs to one input list: the cook deletes the outputs of inputs no longer listed (not one another input now writes, as <samp>a.glb</samp> after <samp>a.gltf</samp>), so two lists in one folder delete each other's files. An input that fails to cook keeps its last good output and manifest entry, and is tried again at the next run.</li>
+    <li>A BC package on a device without BC7, BC5 and BC4 logs one clear error, which says to cook with <samp>--textures uastc</samp> (<code>blockTexturesMessage</code>). The package is then not used: its sources load instead, or nothing under <code>cookedOnly</code>. Ship a UASTC package for such devices.</li>
     <li>A change to what the geometry means (the pool layout, the LODs, the meshlets) bumps <code>COOKED_LAYOUT_VERSION</code>. A cook change that writes other bytes from the same input bumps <code>COOK_VERSION</code>. A new encoder setting goes into <code>hashOptions</code>.</li>
     <li>A new section is a new <code>CookedSection</code> and a <code>COOKED_MESH_MINOR</code> bump; a section that changes or goes is a <code>COOKED_MESH_MAJOR</code> bump.</li>
     <li>Arrays are written as they are in memory: a struct written that way has no padding, and its size is asserted in <code>src/assets/cookedMesh.cpp</code>.</li>
