@@ -386,6 +386,8 @@ TEST_CASE("scene file: paths are relative, inside the root and use '/'")
     CHECK_FALSE(checkScenePath("/a.png", normalized, error));
     CHECK_FALSE(checkScenePath("\\\\server\\share\\a.png", normalized, error));
     CHECK_FALSE(checkScenePath("a/..", normalized, error));
+    CHECK_FALSE(checkScenePath("C:/a.png", normalized, error));
+    CHECK_FALSE(checkScenePath("c:a.png", normalized, error));
 }
 
 TEST_CASE("saveMeshFile writes a .rmesh that reads back to the same geometry")

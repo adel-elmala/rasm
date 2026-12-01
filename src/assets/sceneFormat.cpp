@@ -1168,6 +1168,12 @@ namespace rasm
                 error = fmt::format("the path '{}' holds a control character", path);
                 return false;
             }
+            // A drive (C:) or a stream (a:b) on Windows: refused everywhere, so a file means the same on every system.
+            if (c == ':')
+            {
+                error = fmt::format("the path '{}' holds a ':', which names a drive", path);
+                return false;
+            }
         }
         std::string text = path;
         std::replace(text.begin(), text.end(), '\\', '/');
