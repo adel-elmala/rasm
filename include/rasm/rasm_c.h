@@ -2100,7 +2100,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_imgui_allocator_functions(rasm_im
 RASM_C_API const char*      RASM_CALL rasm_get_imgui_version(uint32_t* version_num);
 RASM_C_API rasm_result      RASM_CALL rasm_check_imgui_layout(const char* version, uint64_t io_size, uint64_t style_size, uint64_t vec2_size, uint64_t vec4_size, uint64_t draw_vert_size, uint64_t draw_idx_size);
 
-/* Added in 1.22: scene files (rasm_c only). rasm_scene_save writes a scene as a .rscene file: its entities, application
+/* Added in 1.22: scene files (rasm_c only; rasm_get_animation_time is in both libraries). rasm_scene_save writes a scene as a .rscene file: its entities, application
  * materials, cameras, lights, environment, animations and morph weights, every asset named by its source path against
  * the loader's asset_root (and cooked_root maps it at load). It fails with RASM_ERROR_FAILED, and a last error that
  * names everything a file can't name (a mesh or texture made in code without a file), unless skip_unsaved. A mesh made
@@ -2108,7 +2108,8 @@ RASM_C_API rasm_result      RASM_CALL rasm_check_imgui_layout(const char* versio
  * the path the scene names it by. rasm_scene_load checks the whole file first, makes a new scene and gives the
  * objects it made in *loaded, in the file's order; a bad file or a missing asset makes nothing (RASM_ERROR_FAILED).
  * The get calls write up to capacity handles and return how many there are. rasm_destroy_loaded_scene destroys the
- * scene, entities, cameras, lights and materials the load made; rasm_loaded_scene_destroy frees the list only.
+ * scene, entities, cameras, lights, materials and environment the load made (the meshes and textures stay in the
+ * loader's cache); rasm_loaded_scene_destroy frees the list only.
  * rasm_get_animation_time gives the clock rasm_set_animation_time set. */
 typedef struct rasm_loaded_scene    rasm_loaded_scene;
 
@@ -2136,6 +2137,8 @@ RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_cameras(const rasm_l
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_lights(const rasm_loaded_scene* loaded, rasm_light* lights, uint32_t capacity);
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_materials(const rasm_loaded_scene* loaded, rasm_material* materials, uint32_t capacity);
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_meshes(const rasm_loaded_scene* loaded, rasm_mesh* meshes, uint32_t capacity);
+RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_textures(const rasm_loaded_scene* loaded, rasm_texture* textures, uint32_t capacity);
+RASM_C_API rasm_environment RASM_CALL rasm_loaded_scene_get_environment(const rasm_loaded_scene* loaded);
 RASM_C_API rasm_entity      RASM_CALL rasm_loaded_scene_find_entity(const rasm_loaded_scene* loaded, const char* name);
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_loaded_scene(rasm_renderer* renderer, rasm_loaded_scene* loaded);
 RASM_C_API void             RASM_CALL rasm_loaded_scene_destroy(rasm_loaded_scene* loaded);

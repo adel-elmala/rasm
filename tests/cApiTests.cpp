@@ -1413,6 +1413,8 @@ TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is 
     CHECK(rasm_loaded_scene_get_entities(nullptr, nullptr, 0) == 0);
     CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
     CHECK(rasm_loaded_scene_find_entity(nullptr, "a").id == 0);
+    CHECK(rasm_loaded_scene_get_textures(nullptr, nullptr, 0) == 0);
+    CHECK(rasm_loaded_scene_get_environment(nullptr).id == 0);
     CHECK(rasm_destroy_loaded_scene(nullptr, nullptr) == RASM_ERROR_INVALID_ARGUMENT);
     rasm_loaded_scene_destroy(nullptr);
     CHECK(rasm_get_animation_time(nullptr) == 0.0);

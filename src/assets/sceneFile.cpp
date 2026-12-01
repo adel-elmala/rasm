@@ -41,12 +41,12 @@ namespace rasm
             std::filesystem::path relative = pathFromUtf8(resolved);
             if (!assetRoot.empty())
                 relative = relative.lexically_relative(pathFromUtf8(assetRoot).lexically_normal());
-            if (relative.empty() || !checkScenePath(pathToUtf8(relative), path, error))
+            if (relative.empty())
             {
                 error = fmt::format("'{}' is not inside the asset root '{}'", resolved, assetRoot);
                 return false;
             }
-            return true;
+            return checkScenePath(pathToUtf8(relative), path, error);
         }
 
         bool readTextFile(const std::string &path, std::string &text, std::string &error)
@@ -94,9 +94,11 @@ namespace rasm
                 }
             }
             std::filesystem::rename(temporary, target, error);
-            if (error)
-                std::filesystem::remove(temporary, error);
-            return !error;
+            if (!error)
+                return true;
+            std::error_code removeError;
+            std::filesystem::remove(temporary, removeError);
+            return false;
         }
 
         void addUnsavedEntity(Unsaved &unsaved, const std::string &name)
@@ -125,8 +127,9 @@ namespace rasm
     struct SceneFiles
     {
         static bool collect(const Renderer &renderer, const AssetLoader &loader, SceneHandle scene, const SceneSaveOptions &options, SceneFileData &data, std::string &error);
-        static bool make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, std::string &error);
+        static bool make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, LoadedScene &fresh, std::string &error);
         static void destroy(Renderer &renderer, LoadedScene &loaded);
+        static void destroyAssets(Renderer &renderer, const LoadedScene &fresh);
         static bool attached(const Renderer &renderer, const AssetLoader &loader);
     };
 
@@ -365,11 +368,15 @@ namespace rasm
         return false;
     }
 
-    bool SceneFiles::make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, std::string &error)
+    // fresh gets the meshes and textures this load added to the loader's cache, which a failed load destroys again; a
+    // path the cache held already keeps its handle.
+    bool SceneFiles::make(Renderer &renderer, AssetLoader &loader, const SceneFileData &data, LoadedScene &loaded, LoadedScene &fresh, std::string &error)
     {
         ZoneScoped;
+        const AssetLoader::Impl &impl = *loader.impl;
         for (const std::string &path : data.meshes)
         {
+            const size_t known = impl.meshSources.size();
             const MeshHandle mesh = loader.loadMesh(path);
             if (!mesh.isValid())
             {
@@ -377,9 +384,12 @@ namespace rasm
                 return false;
             }
             loaded.meshes.push_back(mesh);
+            if (impl.meshSources.size() > known)
+                fresh.meshes.push_back(mesh);
         }
         for (const SceneFileTexture &texture : data.textures)
         {
+            const size_t known = impl.textureSources.size();
             const TextureHandle handle = loader.loadTexture(texture.path, texture.format);
             if (!handle.isValid())
             {
@@ -387,6 +397,8 @@ namespace rasm
                 return false;
             }
             loaded.textures.push_back(handle);
+            if (impl.textureSources.size() > known)
+                fresh.textures.push_back(handle);
         }
         if (!data.environmentPath.empty())
         {
@@ -509,8 +521,11 @@ namespace rasm
         return true;
     }
 
+    // The environment is the load's own: the loader keeps no cache of environments.
     void SceneFiles::destroy(Renderer &renderer, LoadedScene &loaded)
     {
+        if (renderer.isLive(loaded.environment))
+            renderer.destroyEnvironment(loaded.environment);
         if (renderer.isLive(loaded.scene))
             renderer.destroyScene(loaded.scene);
         for (const EntityHandle entity : loaded.entities)
@@ -534,6 +549,20 @@ namespace rasm
                 renderer.destroyMaterial(material);
         }
         loaded = {};
+    }
+
+    void SceneFiles::destroyAssets(Renderer &renderer, const LoadedScene &fresh)
+    {
+        for (const MeshHandle mesh : fresh.meshes)
+        {
+            if (renderer.isLive(mesh))
+                renderer.destroyMesh(mesh);
+        }
+        for (const TextureHandle &texture : fresh.textures)
+        {
+            if (renderer.ctx.isAlive(texture))
+                renderer.destroyTexture(texture);
+        }
     }
 
     bool saveMeshFile(const std::string &path, const MeshBuild &build)
@@ -609,10 +638,12 @@ namespace rasm
             return false;
         }
         text = {};
-        if (!SceneFiles::make(renderer, loader, data, loaded, error))
+        LoadedScene fresh;
+        if (!SceneFiles::make(renderer, loader, data, loaded, fresh, error))
         {
             spdlog::error("loadScene: {}: {}; nothing of it was kept.", file, error);
             SceneFiles::destroy(renderer, loaded);
+            SceneFiles::destroyAssets(renderer, fresh);
             return false;
         }
         return true;

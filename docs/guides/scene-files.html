@@ -487,11 +487,11 @@
     <path d="M465,76 C465,120 300,120 215,92" class="arrow bad" marker-end="url(#ah-bad)"/>
     <path d="M20,84 H410" class="arrow bad dashed"/>
     <text x="215" y="140" class="mid small t-bad">destroy all four: nothing of the file is kept</text>
-    <rect x="560" y="40" width="180" height="34" class="mem"/><text x="650" y="61" class="mid small">meshes, textures, sky</text>
-    <text x="650" y="96" class="mid small">stay in the loader's cache,</text>
-    <text x="650" y="112" class="mid small">shared with the program</text>
+    <rect x="560" y="40" width="180" height="34" class="mem"/><text x="650" y="61" class="mid small">meshes, textures</text>
+    <text x="650" y="96" class="mid small">the new ones go too; cached</text>
+    <text x="650" y="112" class="mid small">ones stay, shared</text>
   </svg>
-  <figcaption>A load that fails after it made things takes them all back, so the program is as it was. Assets are different: they belong to the loader's cache, and the program's own loads of the same paths share them, so they stay.</figcaption>
+  <figcaption>A load that fails after it made things takes them all back, so the program is as it was. The meshes and textures this load added to the loader's cache go too. One the cache held already stays: the program's own loads of that path share it.</figcaption>
 </figure>
 
 <div class="callout rule">
@@ -729,7 +729,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td>Data made in code</td><td>a file first, or one error</td><td>The renderer keeps no CPU copy of a mesh, so <code>saveMeshFile</code> writes the build as a <samp>.rmesh</samp> before <code>createMesh</code> takes it, and <code>SceneSaveOptions::meshFiles</code> names it (its path is a plain file path; the one in <code>SceneMeshFile</code> is resolved against <code>assetRoot</code>). Anything else without a name fails the save with one error, or is left out with a warning each under <code>skipUnsaved</code>.</td></tr>
   <tr><td>Numbers</td><td>shortest exact</td><td><code>putDouble</code> and <code>putFloat</code> use fmt's shortest form. <code>putFloat</code> reads its text back as nlohmann does (<code>readBack</code>) and writes the double's form for the two floats of section 5. <code>readFloat</code> refuses a number at or past <code>FLT_MAX</code> plus half its step.</td></tr>
   <tr><td>Checks</td><td>all before making</td><td>Files up to 1 GiB (<code>MAX_SCENE_FILE_BYTES</code>), strings up to <code>SCENE_FILE_MAX_STRING</code> (4096 bytes), assets, materials and lights up to <code>SCENE_FILE_MAX_ASSETS</code> (2<sup>20</sup>), entities up to <code>MAX_ENTITIES_PER_SCENE</code>, cameras up to <code>MAX_CAMERAS_PER_SCENE</code>, morph weights up to <code>SCENE_FILE_MAX_MORPH_WEIGHTS</code>. A failure logs <samp>loadScene: &lt;file&gt;: &lt;where&gt;: &lt;what&gt;</samp>.</td></tr>
-  <tr><td>Rollback</td><td>nothing kept</td><td><code>SceneFiles::make</code> adds each handle to the <code>LoadedScene</code> as it makes it; on a failure <code>SceneFiles::destroy</code> destroys the scene, entities, cameras, lights and materials, and the log ends with <samp>nothing of it was kept</samp>. Meshes, textures and the environment stay in the loader's cache.</td></tr>
+  <tr><td>Rollback</td><td>nothing kept</td><td><code>SceneFiles::make</code> adds each handle to the <code>LoadedScene</code> as it makes it; on a failure <code>SceneFiles::destroy</code> destroys the scene, entities, cameras, lights, materials and environment, and <code>SceneFiles::destroyAssets</code> the meshes and textures the load added to the loader's cache; the log ends with <samp>nothing of it was kept</samp>. A mesh or texture the cache held already stays.</td></tr>
   <tr><td>Animation</td><td>shift by the clocks</td><td><samp>animationTime</samp> is <code>getAnimationTime</code> at the save; <code>make</code> adds <code>getAnimationTime</code> − <samp>animationTime</samp> to each <code>startTime</code>. A clip is found with <code>findAnimation</code> by name when <code>isLoaded</code> says the mesh is in, else by <samp>clipIndex</samp>; <samp>allClips</samp> is <code>ALL_ANIMATION_CLIPS</code>.</td></tr>
   <tr><td>Finding objects</td><td>—</td><td>By file order in <code>LoadedScene</code>'s lists, or <code>findLoadedEntity</code> by name (the first match: names may repeat).</td></tr>
 </table>

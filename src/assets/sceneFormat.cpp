@@ -508,6 +508,12 @@ namespace rasm
             }
             for (const SceneFileEntity &entity : data.entities)
             {
+                // A reader refuses longer strings, so a save does too.
+                if (entity.name.size() > SCENE_FILE_MAX_STRING || entity.clip.size() > SCENE_FILE_MAX_STRING)
+                {
+                    error = fmt::format("entity '{}...' has a name or clip name longer than {} bytes", entity.name.substr(0, 32), SCENE_FILE_MAX_STRING);
+                    return false;
+                }
                 const AnimationPlay &play = entity.play;
                 const bool playFinite = !entity.animated || (std::isfinite(play.startTime) && std::isfinite(play.clipTime) && std::isfinite(play.speed));
                 if (!isFinite(entity.transform) || !playFinite || !isFinite(entity.morphWeights.data(), entity.morphWeights.size()))
@@ -1150,9 +1156,9 @@ namespace rasm
 
     bool checkScenePath(const std::string &path, std::string &normalized, std::string &error)
     {
-        if (path.empty())
+        if (path.empty() || path.size() > SCENE_FILE_MAX_STRING)
         {
-            error = "the path is empty";
+            error = path.empty() ? "the path is empty" : fmt::format("the path is longer than {} bytes", SCENE_FILE_MAX_STRING);
             return false;
         }
         for (const char c : path)

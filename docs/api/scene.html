@@ -1658,8 +1658,8 @@ bool saveScene(Engine&amp; engine, SceneHandle scene, const std::string&amp; pat
   <pre class="sig">bool loadScene(Renderer&amp; renderer, AssetLoader&amp; loader, const std::string&amp; path, LoadedScene&amp; loaded);
 bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp; loaded);</pre>
   <div class="body">
-    <p>Makes a <b>new</b> scene from the file at <code>path</code> (from <code>assetRoot</code>; <code>cookedRoot</code> does not map it) and fills <code>loaded</code> with what it made. First the whole file is read and checked: JSON, types, finite numbers, floats in range, every index against its list, list sizes, and every path, which must stay inside <code>assetRoot</code> (files may come from users). Then the meshes, textures and environment load through the loader, so <code>cookedRoot</code> maps them and a file that is missing fails the load. Then the scene, materials, entities, cameras and lights are made, and the environment set. Returns false and logs where and why (<samp>entities[3].mesh: 7 is out of range (less than 5)</samp>); then nothing of the file was kept: whatever it made is destroyed and <code>loaded</code> is empty.</p>
-    <p>The assets load in the background as usual (<a href="#loadMesh"><code>loadMesh</code></a>): the entities show once their meshes are in, and <code>waitForLoads</code> waits. They come from the loader's cache, shared with the application's own loads of the same paths. Each animation's <code>startTime</code> moves by <code>getAnimationTime()</code> minus the file's clock, so it goes on from the pose it was saved at; its clip is found by name when the mesh is already loaded, else by its index. Main thread.</p>
+    <p>Makes a <b>new</b> scene from the file at <code>path</code> (from <code>assetRoot</code>; <code>cookedRoot</code> does not map it) and fills <code>loaded</code> with what it made. First the whole file is read and checked: JSON, types, finite numbers, floats in range, every index against its list, list sizes, and every path, which must stay inside <code>assetRoot</code> (files may come from users). Then the meshes, textures and environment load through the loader, so <code>cookedRoot</code> maps them and a file that is missing fails the load. Then the scene, materials, entities, cameras and lights are made, and the environment set. Returns false and logs where and why (<samp>entities[3].mesh: 7 is out of range (less than 5)</samp>); then nothing of the file was kept: whatever it made is destroyed, with the meshes and textures it added to the loader's cache (a path the cache held already keeps its handle), and <code>loaded</code> is empty.</p>
+    <p>The assets load in the background as usual (<a href="#loadMesh"><code>loadMesh</code></a>): the entities show once their meshes are in, and <code>waitForLoads</code> waits. Meshes and textures come from the loader's cache, shared with the application's own loads of the same paths; the environment is loaded for this scene. Each animation's <code>startTime</code> moves by <code>getAnimationTime()</code> minus the file's clock, so it goes on from the pose it was saved at; its clip is found by name when the mesh is already loaded, else by its index. Main thread.</p>
   </div>
 </div>
 
@@ -1676,7 +1676,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
     std::vector&lt;TextureHandle&gt;  textures;
     EnvironmentHandle           environment;
 };</pre>
-  <div class="body"><p>What a load made, each list in the file's order: <code>entities[i]</code> is the file's entity <var>i</var>, named <code>entityNames[i]</code> (names may repeat); <code>meshes[i]</code> and <code>textures[i]</code> are the file's asset <var>i</var>. The scene, entities, cameras, lights and materials are the load's own; the meshes, textures and environment are the loader's.</p></div>
+  <div class="body"><p>What a load made, each list in the file's order: <code>entities[i]</code> is the file's entity <var>i</var>, named <code>entityNames[i]</code> (names may repeat); <code>meshes[i]</code> and <code>textures[i]</code> are the file's asset <var>i</var>. The scene, entities, cameras, lights, materials and environment are the load's own (the loader keeps no cache of environments); the meshes and textures are the loader's cache's, shared with the application's own loads of the same paths.</p></div>
 </div>
 
 <div class="api" id="findLoadedEntity">
@@ -1686,7 +1686,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
 
 <div class="api" id="destroyLoadedScene">
   <pre class="sig">void destroyLoadedScene(Renderer&amp; renderer, LoadedScene&amp; loaded);</pre>
-  <div class="body"><p>Destroys the scene, entities, cameras, lights and materials the load made (those still live) and empties <code>loaded</code>. The meshes, textures and environment stay: they belong to the loader's cache, and the application may use them too; destroy them yourself when nothing uses them.</p></div>
+  <div class="body"><p>Destroys the scene, entities, cameras, lights, materials and environment the load made (those still live) and empties <code>loaded</code>. The meshes and textures stay: they belong to the loader's cache, and the application may use them too; destroy them yourself when nothing uses them.</p></div>
 </div>
 
 <h2 id="timing"><span class="n">15</span>When changes reach the GPU</h2>

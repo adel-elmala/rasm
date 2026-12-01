@@ -138,6 +138,13 @@ namespace
         return static_cast<uint32_t>(handles.size());
     }
 
+    uint32_t copyHandles(const std::vector<TextureHandle> &handles, rasm_texture *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
     bool checkPath(const char *path, const char *function)
     {
         if (path != nullptr)
@@ -528,6 +535,20 @@ try
     return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.meshes, meshes, capacity) : 0;
 }
 RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_textures(const rasm_loaded_scene *loaded, rasm_texture *textures, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.textures, textures, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+rasm_environment RASM_CALL rasm_loaded_scene_get_environment(const rasm_loaded_scene *loaded)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? c::toC(loaded->loaded.environment) : rasm_environment{};
+}
+RASM_C_CATCH({})
 
 rasm_entity RASM_CALL rasm_loaded_scene_find_entity(const rasm_loaded_scene *loaded, const char *name)
 try

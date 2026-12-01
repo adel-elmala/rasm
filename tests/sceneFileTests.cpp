@@ -206,6 +206,22 @@ TEST_CASE("scene file: an infinite far plane is written as 0, and a value that i
     CHECK(error.find("nan") != std::string::npos);
 }
 
+TEST_CASE("scene file: a save refuses what a load would refuse")
+{
+    SceneFileData data;
+    data.entities.push_back({.name = std::string(SCENE_FILE_MAX_STRING + 1, 'a')});
+    std::string text;
+    std::string error;
+    CHECK_FALSE(writeSceneFile(data, text, error));
+    CHECK(error.find("longer than") != std::string::npos);
+    data.entities[0].name.resize(SCENE_FILE_MAX_STRING);
+    REQUIRE(writeSceneFile(data, text, error));
+    SceneFileData parsed;
+    CHECK(parseSceneFile(text, parsed, error));
+    std::string normalized;
+    CHECK_FALSE(checkScenePath(std::string(SCENE_FILE_MAX_STRING + 1, 'a'), normalized, error));
+}
+
 TEST_CASE("scene file: bytes that are not UTF-8 are written as U+FFFD")
 {
     SceneFileData data;
