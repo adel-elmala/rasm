@@ -34,7 +34,7 @@ namespace
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
         "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
         "\n"
-        "A shader the pack already holds, from the same Slang, is kept; an unchanged pack is not written again.\n";
+        "A shader the pack already holds, from the same Slang and options, is kept; an unchanged pack is not written again.\n";
 
     bool parseTextures(const char *text, rasm::CookTextures &textures)
     {

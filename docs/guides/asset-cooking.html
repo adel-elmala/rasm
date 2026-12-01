@@ -745,7 +745,7 @@
 <p><samp>rasm-cook shaders</samp> (<code>cookShaders</code> in <code>tools/cook/cookShaders.cpp</code>) cooks the pack of <a href="#shader-pack">section 8</a>, and <code>rasm_cook_shaders</code> makes it a build step. <code>RendererConfig::shaderPack</code> (and <code>EngineConfig</code>'s; C: <code class="lang-text">shader_pack</code>, 1.21) names it. The lists are the warm-up's own (<a href="shader-warmup.html#in-rasm">Shader warm-up</a>): <code>listPackShaders</code> runs <code>listWarmupShaders</code>, <code>listSceneShaders</code> and <code>listDebugShaders</code> over every case.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 16-byte header: magic RPAK, SHADER_PACK_VERSION, the index size. The index: the Slang release that cooked it, the count, then per shader its 16-byte key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the SPIR-V, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key, then reads one entry, checks its checksum and decodes it.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 16-byte header: magic RPAK, SHADER_PACK_VERSION, the index size. The index: the compiler that cooked it, the count, then per shader its 16-byte key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the SPIR-V, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key, then reads one entry, checks its checksum and decodes it.">
     <text x="20" y="22" class="title t-mem">shaders.rpak, little-endian</text>
     <rect x="20" y="34" width="70" height="44" rx="4" class="mem"/>
     <text x="55" y="53" class="mid small">header</text>
@@ -764,7 +764,7 @@
     <text x="102" y="158" class="small mono">key: 2 × uint64</text>
     <text x="102" y="174" class="small mono">module name, entry point</text>
     <text x="102" y="190" class="small mono">offset, size, checksum</text>
-    <text x="102" y="206" class="small t-faint">first: the Slang release, the count</text>
+    <text x="102" y="206" class="small t-faint">first: the compiler, the count</text>
     <line x1="200" y1="78" x2="200" y2="118" class="arrow thin" marker-end="url(#ah)"/>
     <rect x="420" y="122" width="320" height="94" rx="6" class="zone"/>
     <text x="432" y="140" class="small title">an entry, as a cache entry's payload</text>
@@ -784,9 +784,9 @@
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Lookup</td><td>pack, cache, compiler</td><td><code>ShaderCompiler::readStoredEntry</code>: <code>ShaderPack::find</code>, then the disk cache; a miss compiles. A pack hit is not copied to the disk cache. The shutdown line counts each: <samp>Shaders: N from the pack, N from the cache, N compiled</samp>.</td></tr>
   <tr><td>No compiler</td><td>an error names the shader</td><td>The CMake option <samp>RASM_SLANG</samp> (on by default) builds <code>src/renderer/slangCompiler.cpp</code> and links Slang. Off, <code>rasm::renderer</code> has no Slang: without a pack the renderer does not start, and a shader the pack lacks logs <samp>Shader '...' (entry point ...) is not in the shader pack</samp>.</td></tr>
-  <tr><td>Variants</td><td>every one the engine can ask for</td><td><code>listPackShaders</code>: the warm-up's list with every device feature on, for each case of sample rate shading and an encoded swapchain view (the only features that change a source rather than add shaders), each of the 8 kinds of scene target (motion, samples, export) and each debug variant: 230 shaders, 17 MB.</td></tr>
-  <tr><td>Application shaders</td><td>listed by the game</td><td><samp>--list &lt;file&gt;</samp> (<code>parseShaderList</code>): <samp>&lt;name&gt; &lt;stage&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the name given to <code>createPipeline</code>, <code>createComputePipeline</code> or <code>createShader</code>. The source must be the file's bytes.</td></tr>
-  <tr><td>Incremental</td><td>keep what is the same</td><td>An entry of the pack at <samp>--out</samp> is kept when its key is still asked for and the pack's Slang release is this one; a pack with nothing new is not written (its time is set, so the build step does not run again). Debug and Release cooks give the same bytes.</td></tr>
+  <tr><td>Variants</td><td>every one the engine can ask for</td><td><code>listPackShaders</code>: the warm-up's list with every device feature on, for each case of sample rate shading and an encoded swapchain view (the only features that change a source rather than add shaders), each of the 8 kinds of scene target (motion, samples, export) and each debug variant: 216 shaders, 16 MB.</td></tr>
+  <tr><td>Application shaders</td><td>listed by the game</td><td><samp>--list &lt;file&gt;</samp> (<code>parseShaderList</code>): <samp>&lt;name&gt; &lt;stage&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the name given to <code>createPipeline</code>, <code>createComputePipeline</code> or <code>createShader</code>. The source must be the file's text; the key leaves out carriage returns, so CRLF and LF files and text and binary reads give one key.</td></tr>
+  <tr><td>Incremental</td><td>keep what is the same</td><td>An entry of the pack at <samp>--out</samp> is kept when its key is still asked for and the pack was cooked by this compiler (<code>getCompilerVersion</code>: Slang's release and a hash of its library file and every compile option); a pack with nothing new is not written (its time is set, so the build step does not run again). Cooks on 3 and 24 threads give the same bytes; a Debug cook gives the same shaders, with its Debug Slang library named in the header.</td></tr>
 </table>
 </div>
 
@@ -830,10 +830,10 @@
 </div>
 
 <div class="stats">
-  <div><b>5.3 s</b><span>cook of the pack, Release</span><small>230 shaders on 24 threads; 8.5 s with a Debug <samp>rasm-cook</samp>, same bytes</small></div>
+  <div><b>2.5 s</b><span>cook of the pack, Release</span><small>216 shaders on 24 threads; the same cook again: 0.3 s, nothing written</small></div>
   <div><b>0 compiled</b><span>a first start with the pack</span><small>every example: the frame is the compiled one, pixel for pixel</small></div>
   <div><b>20 to 50 ms</b><span>saved on a warm start too</span><small>no Slang session is made until a shader must compile</small></div>
-  <div><b>17 MB</b><span>the pack on disk</span><small>uncompressed SPIR-V and layouts</small></div>
+  <div><b>16 MB</b><span>the pack on disk</span><small>uncompressed SPIR-V and layouts</small></div>
 </div>
 
 <p>A cold start with the pack is within 20 to 50 ms of a warm one: the rest is the driver filling its pipeline cache. A cold start without it is the start of <code>main</code> before this pack (1854 to 2699 ms on the same examples).</p>

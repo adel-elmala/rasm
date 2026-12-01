@@ -26,7 +26,7 @@ namespace rasm
 {
     namespace
     {
-        // The bytes as they are, with no newline conversion: an application passes its shader's file as it reads it.
+        // The bytes as they are; the key leaves out carriage returns, so an application may read the file in text mode.
         bool readText(const std::filesystem::path &path, std::string &text)
         {
             std::ifstream file(path, std::ios::binary);
@@ -93,13 +93,20 @@ namespace rasm
 
     // The keys are the renderer's (ShaderCompiler::getKey), so a shader is found at run time exactly when its source,
     // variant, entry point and lib/ files are the ones cooked. A shader the pack at out already holds, cooked by the same
-    // compiler, is kept as it is; when nothing changed the pack is not written again.
+    // compiler with the same options (getCompilerVersion), is kept as it is; when nothing changed the pack is not written
+    // again.
     bool cookShaders(const ShaderCookOptions &options, ShaderCookStats &stats)
     {
         const auto start = std::chrono::steady_clock::now();
         if (options.shaderDir.empty() || options.out.empty())
         {
             spdlog::error("rasm-cook shaders: needs --shaders and --out.");
+            return false;
+        }
+        // Without Slang there is no compiler to cook with, and no compiler version to keep a pack's shaders by.
+        if (!ShaderCompiler::hasSlang())
+        {
+            spdlog::error("rasm-cook shaders: this rasm-cook was built without Slang (RASM_SLANG off): cook the pack with a RASM built with it.");
             return false;
         }
         const std::filesystem::path shaderDir = pathFromUtf8(options.shaderDir);
@@ -150,8 +157,9 @@ namespace rasm
             std::vector<PackedShader> previous;
             ShaderPack pack;
             std::error_code error;
+            std::string packError;
             const std::string compilerVersion = ShaderCompiler::getCompilerVersion();
-            if (std::filesystem::exists(out, error) && pack.open(out) && pack.getCompiler() == compilerVersion && pack.readAll(previous))
+            if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getCompiler() == compilerVersion && pack.readAll(previous))
             {
                 for (size_t i = 0; i < previous.size(); ++i)
                     previousIndex.emplace(toHex(previous[i].key), i);
@@ -183,12 +191,6 @@ namespace rasm
         bool ok = true;
         if (!missing.empty())
         {
-            if (!ShaderCompiler::hasSlang())
-            {
-                spdlog::error("rasm-cook shaders: this rasm-cook was built without Slang (RASM_SLANG off), so it cannot compile the {} shaders {} lacks.", missing.size(),
-                              options.out);
-                return false;
-            }
             std::vector<CachedShader> compiled(missing.size());
             const std::unique_ptr<bool[]> packable = std::make_unique<bool[]>(missing.size());
             ok = compiler.compileShaders(missing.data(), static_cast<uint32_t>(missing.size()), compiled.data(), packable.get());

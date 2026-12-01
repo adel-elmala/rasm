@@ -110,6 +110,21 @@ namespace rasm
             return valid;
         }
 
+        // Text without its carriage returns: a file checked out with CRLF line ends (Windows) and one with LF give one key,
+        // and so do a source read in text mode and in binary mode. Slang makes the same SPIR-V from both.
+        void hashText(CacheKey &key, const std::string &text)
+        {
+            if (text.find('\r') == std::string::npos)
+            {
+                hashString(key, text);
+                return;
+            }
+            std::string lines = text;
+            lines.erase(std::remove(lines.begin(), lines.end(), '\r'), lines.end());
+            hashString(key, lines);
+        }
+
+        // Every file of the folder, by its path in the folder and its text, in path order. The shaders include these
         // files, so an edit of any of them gives every shader a new key.
         bool hashFolder(CacheKey &key, const std::filesystem::path &folder)
         {
@@ -132,7 +147,7 @@ namespace rasm
                     return false;
                 const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
                 hashString(key, pathToUtf8(file.lexically_relative(folder)));
-                hashString(key, bytes);
+                hashText(key, bytes);
             }
             return true;
         }
@@ -736,11 +751,12 @@ namespace rasm
         if (!packFile.empty())
         {
             pack = std::make_unique<ShaderPack>();
-            if (pack->open(pathFromUtf8(packFile)))
+            std::string error;
+            if (pack->open(pathFromUtf8(packFile), error))
                 spdlog::info("Shader pack {}: {} shaders", packFile, pack->getCount());
             else
             {
-                spdlog::error("Cannot read the shader pack {}; its shaders are compiled.", packFile);
+                spdlog::error("Cannot use the shader pack {}: {}; its shaders are compiled.", packFile, error);
                 pack.reset();
             }
         }
@@ -801,7 +817,7 @@ namespace rasm
         CacheKey key = baseKey;
         hashString(key, outputPath);
         hashString(key, entryPointName);
-        hashString(key, sourceCode);
+        hashText(key, sourceCode);
         return key;
     }
 
@@ -926,7 +942,7 @@ namespace rasm
         // An entry is never erased, so the reference outlives the unlocks. A failed one is queued again, first, so a
         // shader fixed on disk is picked up while the application runs; with wait, this thread then compiles it.
         Prefetch &entry = found->second;
-        if (entry.state == PrefetchState::FAILED)
+        if (entry.state == PrefetchState::FAILED && hasSlang())
         {
             entry.state = PrefetchState::QUEUED;
             ++openPrefetches;
@@ -1026,6 +1042,11 @@ namespace rasm
                 packable[i] = found->second.cacheable;
                 continue;
             }
+            if (found != prefetches.end() && found->second.state == PrefetchState::FAILED)
+            {
+                compiled = false;
+                continue;
+            }
             lock.unlock();
             packable[i] = true;
             if (!readStoredEntry(key, shaders[i]) && !compileEntry(*mainContext, key, request.source, request.outputPath, request.entryPoint, shaders[i], false, &packable[i]))
@@ -1039,10 +1060,15 @@ namespace rasm
         return RASM_SLANG != 0;
     }
 
+    // Slang's release and a hash of everything else of the compiler that changes the SPIR-V (hashSlangCompiler), which a
+    // shader's key leaves out: rasm-cook keeps a pack's shaders only when it is the same.
     std::string ShaderCompiler::getCompilerVersion()
     {
 #if RASM_SLANG
-        return getSlangVersion();
+        CacheKey key;
+        hashNumber(key, SHADER_CACHE_KEY_VERSION);
+        hashSlangCompiler(key, Target::SPIRV);
+        return getSlangVersion() + " " + toHex(key);
 #else
         return {};
 #endif
@@ -1096,7 +1122,7 @@ namespace rasm
             Prefetch &entry = *group[i];
             CachedShader shader;
             bool compiled = readStoredEntry(entry.key, shader);
-            if (!compiled && !context)
+            if (!compiled && !context && hasSlang())
             {
                 lock.lock();
                 if (!idleContexts.empty())
@@ -1107,8 +1133,8 @@ namespace rasm
                 lock.unlock();
                 if (!context)
                 {
-                    context = std::make_unique<SlangContext>();
 #if RASM_SLANG
+                    context = std::make_unique<SlangContext>();
                     if (!createSlangContext(*context, target, searchPath))
                         context.reset();
 #endif
@@ -1119,6 +1145,11 @@ namespace rasm
             }
             if (!compiled && context)
                 compiled = compileEntry(*context, entry.key, entry.request.source, entry.request.outputPath, entry.request.entryPoint, shader, true, &entry.cacheable);
+#if !RASM_SLANG
+            // No compiler: compileEntry only says which shader the pack lacks, and touches no context.
+            if (!compiled)
+                compileEntry(*mainContext, entry.key, entry.request.source, entry.request.outputPath, entry.request.entryPoint, shader, true);
+#endif
             lock.lock();
             // Back before the last entry ends, so the end of the last open prefetch frees it with the others.
             if (i + 1 == group.size() && context)

@@ -24,7 +24,7 @@ namespace rasm
     class ShaderPack
     {
     public:
-        bool                    open(const std::filesystem::path& file);
+        bool                    open(const std::filesystem::path& file, std::string& error);
         bool                    find(const CacheKey& key, CachedShader& shader) const;
         bool                    readAll(std::vector<PackedShader>& shaders) const;
         uint32_t                getCount() const;

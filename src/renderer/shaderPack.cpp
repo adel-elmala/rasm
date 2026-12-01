@@ -39,7 +39,7 @@ namespace rasm
     // A pack is the magic, the version, the index's size, the index (the compiler that made it, then each shader's key,
     // module name, entry point, and its bytes' offset (from the first shader's), size and checksum, in key order) and its checksum, then each
     // shader's bytes as a shader cache entry holds them. Only the index is read here; a shader is read when it is found.
-    bool ShaderPack::open(const std::filesystem::path &file)
+    bool ShaderPack::open(const std::filesystem::path &file, std::string &error)
     {
         ZoneScoped;
 
@@ -49,24 +49,35 @@ namespace rasm
         std::ifstream stream(file, std::ios::binary);
         std::vector<uint8_t> header;
         if (!stream || !readBytes(stream, 0, PACK_HEADER_BYTES, header))
+        {
+            error = "it cannot be read";
             return false;
+        }
         ByteReader reader = {.data = header.data(), .size = header.size()};
         const uint32_t magic = reader.getNumber();
         const uint32_t version = reader.getNumber();
         const uint64_t indexSize = reader.getNumber64();
-        if (magic != SHADER_PACK_MAGIC || version != SHADER_PACK_VERSION || indexSize > (64ull << 20))
+        if (magic != SHADER_PACK_MAGIC)
         {
-            spdlog::error("{} is not a shader pack of this RASM (version {}, the pack's {}).", pathToUtf8(file), SHADER_PACK_VERSION, version);
+            error = "it is not a shader pack";
+            return false;
+        }
+        if (version != SHADER_PACK_VERSION)
+        {
+            error = "its version is " + std::to_string(version) + ", this RASM's " + std::to_string(SHADER_PACK_VERSION) + ": cook it again";
             return false;
         }
         std::vector<uint8_t> index;
-        if (!readBytes(stream, PACK_HEADER_BYTES, indexSize + sizeof(uint64_t), index))
+        if (indexSize > (64ull << 20) || !readBytes(stream, PACK_HEADER_BYTES, indexSize + sizeof(uint64_t), index))
+        {
+            error = "it is damaged";
             return false;
+        }
         uint64_t storedChecksum = 0;
         std::memcpy(&storedChecksum, index.data() + indexSize, sizeof(storedChecksum));
         if (checksum(index.data(), indexSize) != storedChecksum)
         {
-            spdlog::error("The shader pack {} is damaged.", pathToUtf8(file));
+            error = "it is damaged";
             return false;
         }
 
@@ -87,7 +98,7 @@ namespace rasm
         if (reader.failed || reader.position != indexSize || !std::is_sorted(entries.begin(), entries.end(), [](const Entry &a, const Entry &b)
                                                                              { return keyLess(a.key, b.key); }))
         {
-            spdlog::error("The shader pack {} is damaged.", pathToUtf8(file));
+            error = "it is damaged";
             entries.clear();
             return false;
         }
@@ -188,6 +199,8 @@ namespace rasm
             if (!stream)
             {
                 spdlog::error("Cannot write the shader pack {}.", pathToUtf8(temporary));
+                stream.close();
+                std::filesystem::remove(temporary, error);
                 return false;
             }
         }

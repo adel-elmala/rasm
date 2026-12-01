@@ -96,7 +96,8 @@ TEST_CASE("a shader pack gives back each shader with its layouts, and the same s
     CHECK(PackFolder::read(first) == PackFolder::read(second));
 
     rasm::ShaderPack pack;
-    REQUIRE(pack.open(first));
+    std::string error;
+    REQUIRE(pack.open(first, error));
     CHECK(pack.getCount() == 3);
     CHECK(pack.getCompiler() == "slang 1");
     rasm::CachedShader shader;
@@ -127,14 +128,17 @@ TEST_CASE("a damaged shader pack is not used")
         bytes[20] = static_cast<char>(bytes[20] ^ 0x40);
         PackFolder::write(file, bytes);
         rasm::ShaderPack pack;
-        CHECK_FALSE(pack.open(file));
+        std::string error;
+        CHECK_FALSE(pack.open(file, error));
+        CHECK(error == "it is damaged");
     }
     SUBCASE("a changed byte in a shader: that shader is not found, the other is")
     {
         bytes[bytes.size() - 1] = static_cast<char>(bytes[bytes.size() - 1] ^ 0x40);
         PackFolder::write(file, bytes);
         rasm::ShaderPack pack;
-        REQUIRE(pack.open(file));
+        std::string error;
+        REQUIRE(pack.open(file, error));
         rasm::CachedShader shader;
         CHECK_FALSE(pack.find(makeShader(2, "", 0).key, shader));
         CHECK(pack.find(makeShader(1, "", 0).key, shader));
@@ -143,7 +147,17 @@ TEST_CASE("a damaged shader pack is not used")
     {
         PackFolder::write(file, bytes.substr(0, 12));
         rasm::ShaderPack pack;
-        CHECK_FALSE(pack.open(file));
+        std::string error;
+        CHECK_FALSE(pack.open(file, error));
+    }
+    SUBCASE("another version")
+    {
+        bytes[4] = static_cast<char>(bytes[4] + 1);
+        PackFolder::write(file, bytes);
+        rasm::ShaderPack pack;
+        std::string error;
+        CHECK_FALSE(pack.open(file, error));
+        CHECK(error.find("cook it again") != std::string::npos);
     }
 }
 
@@ -190,10 +204,25 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(RASM_TEST_SHADER_DIR, motion, false, shaderCaps, requests);
+                rasm::listDebugShaders(RASM_TEST_SHADER_DIR, motion, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
+}
+
+TEST_CASE("a shader's key does not depend on line ends, in its source or in lib/")
+{
+    PackFolder folder;
+    rasm::ShaderCompiler lf;
+    REQUIRE(lf.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), ""));
+    const rasm::CacheKey key = lf.getKey("a\nb\n", "test.comp.slang", "compMain");
+    CHECK(lf.getKey("a\r\nb\r\n", "test.comp.slang", "compMain") == key);
+    CHECK_FALSE(lf.getKey("a\nc\n", "test.comp.slang", "compMain") == key);
+
+    PackFolder::write(folder.root / "shaders" / "lib" / "common.slang", "uint scale(uint x) { return x * 2; }\r\n");
+    rasm::ShaderCompiler crlf;
+    REQUIRE(crlf.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), ""));
+    CHECK(crlf.getKey("a\nb\n", "test.comp.slang", "compMain") == key);
 }
 
 TEST_CASE("a shader in the pack is read, not compiled, until a file of lib/ changes")

@@ -169,8 +169,8 @@ namespace rasm
             listWarmupShaders(config, caps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
                 listSceneShaders(shaderDir, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
-            for (uint32_t kind = 0; kind < 3; ++kind)
-                listDebugShaders(shaderDir, kind == 1, kind == 2, caps, requests);
+            listDebugShaders(shaderDir, false, caps, requests);
+            listDebugShaders(shaderDir, true, caps, requests);
         }
     }
 
@@ -247,11 +247,11 @@ namespace rasm
             warmDebugPipelines(motion);
     }
 
-    // A debug view's shaders, for scene targets with a motion target or without, or an export's view.
-    void listDebugShaders(const std::string &shaderDir, bool motion, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view).
+    void listDebugShaders(const std::string &shaderDir, bool motion, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
         const std::filesystem::path folder = pathFromUtf8(shaderDir);
-        const std::string motionDefine = exported ? EXPORT_VIEW_DEFINE : (motion ? MOTION_DEFINE : "");
+        const std::string motionDefine = motion ? MOTION_DEFINE : "";
         const std::string defines = motionDefine + "#define RASM_DEBUG_VIEW 1\n";
         const std::string rasm = readFile(folder / "passes/rasm.slang");
         addGraphics(requests, "rasmDebug", getShaderVariant(defines, rasm), "vertMain", "fragMain");
@@ -278,7 +278,7 @@ namespace rasm
         warmedDebugVariants |= variant;
 
         std::vector<ShaderCompiler::Request> requests;
-        listDebugShaders(config.shaderDir, motion, false, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        listDebugShaders(config.shaderDir, motion, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 }
