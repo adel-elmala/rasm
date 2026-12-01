@@ -637,6 +637,7 @@ namespace rasm::c
             .preferredBackend = static_cast<Backend>(config.preferred_backend),
             .shaderDir = config.shader_dir != nullptr ? config.shader_dir : "",
             .cacheDir = config.cache_dir != nullptr ? config.cache_dir : "",
+            .shaderPack = config.shader_pack != nullptr ? config.shader_pack : "",
             .shaderThreads = config.shader_threads,
             .geometryPoolVertices = config.geometry_pool_vertices,
             .geometryPoolColors = config.geometry_pool_colors,
@@ -721,6 +722,7 @@ namespace rasm::c
             .geometry_pool_points = config.geometryPoolPoints,
             .compute_points = config.computePoints ? RASM_TRUE : RASM_FALSE,
             .shader_threads = config.shaderThreads,
+            .shader_pack = nullptr,
         };
     }
 

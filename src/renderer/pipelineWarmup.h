@@ -1,13 +1,32 @@
 // clang-format off
 #pragma once
 
+#include "rasm/types.h"
+#include "renderer/shaderCompiler.h"
+
 #include <string>
+#include <vector>
 
 namespace rasm
 {
     // The variant of the shaded pipelines an export's view draws with: its tile window and pixel scale (core.slang).
     constexpr const char*       EXPORT_VIEW_DEFINE      = "#define RASM_EXPORT_VIEW 1\n";
 
+    struct ShaderCaps
+    {
+        bool                    meshShaders             = false;    // Renderer::hasMeshShaderPipelines
+        bool                    bufferInt64Atomics      = false;
+        bool                    independentBlend        = false;
+        bool                    sampleRateShading       = false;
+        bool                    encodedSwapchain        = false;    // the UI draws through the swapchain's UNORM view
+    };
+
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);
+    void                        listWarmupShaders(const RendererConfig& config, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
+    void                        listSceneShaders(const std::string& shaderDir, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
+                                                 std::vector<ShaderCompiler::Request>& requests);
+    void                        listDebugShaders(const std::string& shaderDir, bool motion, bool exported, const ShaderCaps& caps,
+                                                 std::vector<ShaderCompiler::Request>& requests);
+    void                        listPackShaders(const std::string& shaderDir, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on

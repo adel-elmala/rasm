@@ -39,7 +39,7 @@ add_executable(rasm_tests
             "renderSpaceTests.cpp"
             "renderGraphTests.cpp"
             "resourceDescTests.cpp"
-            "shaderCacheTests.cpp"
+            "shaderPackTests.cpp"
             "shadowCascadesTests.cpp"
             "skinningTests.cpp"
             "taaTests.cpp"
@@ -63,6 +63,11 @@ add_executable(rasm_tests
             "cookTests.cpp"
     )
 
+# The shader cache tests compile with Slang.
+if (RASM_SLANG)
+    target_sources(rasm_tests PRIVATE "shaderCacheTests.cpp")
+endif()
+
 # The KTX tests encode small Basis images in memory with libktx, and the point cloud load tests write LAZ files with
 # LASzip, so they need no test files.
 find_package(laszip REQUIRED)
@@ -73,6 +78,7 @@ target_link_libraries(rasm_tests PRIVATE rasm::rasm rasm_cook doctest::doctest K
 target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(rasm_tests PRIVATE RASM_TEST_EXECUTABLE_DIR="$<TARGET_FILE_DIR:rasm_tests>"
                                               RASM_TEST_DEFAULT_SHADER_DIR="${RASM_SHADER_DIR}"
+                                              RASM_TEST_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders"
                                               RASM_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/Roboto-Medium.ttf")
 rasm_copy_runtime_dlls(rasm_tests)
 
@@ -80,7 +86,9 @@ add_test(NAME rasm_tests COMMAND rasm_tests)
 
 # The C API as a binding uses it: rasm_c_tests links only the rasm_c shared library (the C++ headers give the defaults to
 # compare with), and the header checks are C programs, built as strict C99 and C11 against rasm_c_renderer.
-if (RASM_C_API)
+# rasm_c_tests and the image tests render, so a RASM without Slang (RASM_SLANG off), which draws only from a shader pack,
+# builds neither.
+if (RASM_C_API AND RASM_SLANG)
     add_executable(rasm_c_tests "main.cpp" "cApiTests.cpp")
     target_link_libraries(rasm_c_tests PRIVATE rasm::c doctest::doctest glm::glm)
     target_include_directories(rasm_c_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
@@ -95,7 +103,9 @@ if (RASM_C_API)
     endif()
     rasm_copy_runtime_dlls(rasm_c_tests)
     add_test(NAME rasm_c_tests COMMAND rasm_c_tests)
+endif()
 
+if (RASM_C_API)
     foreach (rasm_c_standard 99 11)
         set(rasm_target rasm_c_header_c${rasm_c_standard})
         add_executable(${rasm_target} "cApiHeaderCheck.c")
@@ -105,6 +115,10 @@ if (RASM_C_API)
         rasm_copy_runtime_dlls(${rasm_target})
         add_test(NAME ${rasm_target} COMMAND ${rasm_target})
     endforeach()
+endif()
+
+if (NOT RASM_SLANG)
+    return()
 endif()
 
 # Golden-image tests: render scenes headless and compare them with tests/golden/lavapipe. The goldens are lavapipe's,

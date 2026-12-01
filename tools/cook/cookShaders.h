@@ -1,0 +1,38 @@
+// clang-format off
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace rasm
+{
+    struct ShaderCookOptions
+    {
+        std::string                 shaderDir;                              // the shaders the game ships (RendererConfig::shaderDir)
+        std::string                 out;                                    // the pack, like <package>/shaders.rpak
+        std::string                 list;                                   // empty: none. The application's own shaders, one per line
+        std::string                 depfile;                                // empty: none. Make syntax: the pack, then every file read
+        uint32_t                    threads         = 0;                    // 0: the hardware's
+    };
+
+    struct ShaderCookStats
+    {
+        uint32_t                    shaders         = 0;
+        uint32_t                    reused          = 0;                    // from the pack that was at out
+        uint32_t                    compiled        = 0;
+        bool                        written         = false;                // false: the pack at out had every shader already
+    };
+
+    struct ShaderListEntry
+    {
+        std::string                 name;
+        std::string                 stage;                                  // vert, frag, comp, task or mesh
+        std::string                 entryPoint;
+        std::string                 file;                                   // relative to the list's folder
+    };
+
+    bool                            parseShaderList(const std::string& text, std::vector<ShaderListEntry>& entries, std::string& error);
+    bool                            cookShaders(const ShaderCookOptions& options, ShaderCookStats& stats);
+}
+// clang-format on

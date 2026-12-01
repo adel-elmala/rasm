@@ -75,6 +75,8 @@ namespace rasm
                      config.appName, config.windowWidth, config.windowHeight, config.enableValidation);
 
         this->config.shaderDir = resolveFromBaseDir(config.shaderDir.empty() ? RASM_SHADER_DIR : config.shaderDir);
+        if (!config.shaderPack.empty())
+            this->config.shaderPack = resolveFromBaseDir(config.shaderPack);
 
         if (config.windowWidth <= 0 || config.windowHeight <= 0)
         {
@@ -154,7 +156,7 @@ namespace rasm
         // An application's own count is kept to the hardware threads.
         const uint32_t hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
         const uint32_t shaderThreads = this->config.shaderThreads > 0 ? std::min(this->config.shaderThreads, hardwareThreads) : std::clamp(hardwareThreads / 2, 1u, MAX_SHADER_THREADS);
-        if (!shaderCompiler->initialize(shaderTarget, this->config.shaderDir, this->config.cacheDir, shaderThreads))
+        if (!shaderCompiler->initialize(shaderTarget, this->config.shaderDir, this->config.cacheDir, shaderThreads, this->config.shaderPack))
         {
             spdlog::error("Failed to initialize shader compiler.");
             return;

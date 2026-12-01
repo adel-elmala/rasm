@@ -1,4 +1,5 @@
 #include "cook.h"
+#include "cookShaders.h"
 
 #include "spdlog/spdlog.h"
 
@@ -23,7 +24,17 @@ namespace
         "  --depfile <file>         writes the files read, for a build system (Make syntax)\n"
         "\n"
         "Models are .gltf, .glb and .obj files; a folder adds every model under it. A model or texture whose files and\n"
-        "options are unchanged since the last cook is skipped.\n";
+        "options are unchanged since the last cook is skipped.\n"
+        "\n"
+        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--depfile <file>] [--threads <n>]\n"
+        "\n"
+        "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
+        "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
+        "                           ask for, so a game starts without compiling and can ship a RASM built without Slang\n"
+        "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
+        "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
+        "\n"
+        "A shader the pack already holds, from the same Slang, is kept; an unchanged pack is not written again.\n";
 
     bool parseTextures(const char *text, rasm::CookTextures &textures)
     {
@@ -50,10 +61,44 @@ namespace
             return false;
         return true;
     }
+
+    int cookShaderPack(int argc, char **argv)
+    {
+        rasm::ShaderCookOptions options;
+        for (int i = 2; i < argc; ++i)
+        {
+            const char *arg = argv[i];
+            const bool hasValue = i + 1 < argc;
+            if (std::strcmp(arg, "--shaders") == 0 && hasValue)
+                options.shaderDir = argv[++i];
+            else if (std::strcmp(arg, "--out") == 0 && hasValue)
+                options.out = argv[++i];
+            else if (std::strcmp(arg, "--list") == 0 && hasValue)
+                options.list = argv[++i];
+            else if (std::strcmp(arg, "--depfile") == 0 && hasValue)
+                options.depfile = argv[++i];
+            else if (std::strcmp(arg, "--threads") == 0 && hasValue)
+                options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else
+            {
+                spdlog::error("rasm-cook shaders: unknown option {} (--help lists them).", arg);
+                return 2;
+            }
+        }
+        if (options.shaderDir.empty() || options.out.empty())
+        {
+            std::fputs(USAGE, stderr);
+            return 2;
+        }
+        rasm::ShaderCookStats stats;
+        return rasm::cookShaders(options, stats) ? 0 : 1;
+    }
 }
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && std::strcmp(argv[1], "shaders") == 0)
+        return cookShaderPack(argc, argv);
     rasm::CookOptions options;
     for (int i = 1; i < argc; ++i)
     {

@@ -24,6 +24,7 @@ TEST_CASE("The config conversions copy every field")
         .assetRoot = "assets here",
         .shaderDir = "shaders here",
         .cacheDir = "cache here",
+        .shaderPack = "pack here",
         .shaderThreads = 30,
         .geometryPoolVertices = 11,
         .geometryPoolColors = 12,
@@ -80,6 +81,7 @@ TEST_CASE("The config conversions copy every field")
     CHECK(renderer.preferredBackend == rasm::Backend::METAL);
     CHECK(renderer.shaderDir == "shaders here");
     CHECK(renderer.cacheDir == "cache here");
+    CHECK(renderer.shaderPack == "pack here");
     CHECK(renderer.geometryPoolVertices == 11);
     CHECK(renderer.geometryPoolColors == 12);
     CHECK(renderer.geometryPoolSkins == 13);

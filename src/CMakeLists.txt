@@ -16,7 +16,9 @@ find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
 find_path(EARCUT_HPP_INCLUDE_DIRS "mapbox/earcut.hpp" REQUIRED)
 find_package(tinyobjloader CONFIG REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
-find_package(slang CONFIG REQUIRED)
+if (RASM_SLANG)
+    find_package(slang CONFIG REQUIRED)
+endif()
 find_package(Ktx CONFIG REQUIRED)
 find_package(laszip REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -92,6 +94,7 @@ target_sources(rasm_renderer PRIVATE
     "renderer/pipelineWarmup.cpp"
     "renderer/shaderCache.cpp"
     "renderer/shaderCompiler.cpp"
+    "renderer/shaderPack.cpp"
     "renderer/localShadows.cpp"
     "renderer/msaaResolve.cpp"
     "renderer/picking.cpp"
@@ -168,7 +171,15 @@ target_compile_features(rasm_renderer PUBLIC cxx_std_20)
 target_link_libraries(rasm_renderer PUBLIC glm::glm)
 target_link_libraries(rasm_renderer PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)
 target_link_libraries(rasm_renderer PRIVATE vk-bootstrap::vk-bootstrap)
-target_link_libraries(rasm_renderer PRIVATE slang::slang)
+# Slang compiles the shaders at run time. Without it (RASM_SLANG off) every shader comes from a shader pack
+# (RendererConfig::shaderPack) that a build with Slang cooked, and a shader the pack lacks fails with an error naming it.
+if (RASM_SLANG)
+    target_sources(rasm_renderer PRIVATE "renderer/slangCompiler.cpp")
+    target_link_libraries(rasm_renderer PRIVATE slang::slang)
+    target_compile_definitions(rasm_renderer PRIVATE RASM_SLANG=1)
+else()
+    target_compile_definitions(rasm_renderer PRIVATE RASM_SLANG=0)
+endif()
 target_link_libraries(rasm_renderer PRIVATE meshoptimizer::meshoptimizer)
 # The export writes PNG and EXR files a band at a time through deflate (src/renderer/imageWriter.cpp).
 target_link_libraries(rasm_renderer PRIVATE ZLIB::ZLIB)

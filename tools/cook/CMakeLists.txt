@@ -10,7 +10,7 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
 
-add_library(rasm_cook STATIC "cook.cpp")
+add_library(rasm_cook STATIC "cook.cpp" "cookShaders.cpp")
 target_link_libraries(rasm_cook PUBLIC rasm::rasm PRIVATE KTX::ktx nlohmann_json::nlohmann_json meshoptimizer::meshoptimizer spdlog::spdlog)
 target_include_directories(rasm_cook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
 target_include_directories(rasm_cook SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${TINYGLTF_INCLUDE_DIRS})

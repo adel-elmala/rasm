@@ -42,6 +42,13 @@ if (TARGET rasm::cook)
                      COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg)
     add_dependencies(34_cooked_assets 34_cooked_assets_package)
     target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${CMAKE_CURRENT_BINARY_DIR}/cooked")
+    # The shader pack, cooked by a rasm-cook with Slang: any example also loads it with --shader-pack <file>, which a
+    # RASM built without Slang needs.
+    if (RASM_SLANG)
+        rasm_cook_shaders(34_cooked_assets_shaders SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.rpak)
+        add_dependencies(34_cooked_assets 34_cooked_assets_shaders)
+        target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_SHADER_PACK="${CMAKE_CURRENT_BINARY_DIR}/cooked/shaders.rpak")
+    endif()
 endif()
 # The renderer alone: no window, no SDL, no loaders. It links rasm::renderer only, so the build checks that the renderer
 # needs neither the SDL platform nor the file loaders.

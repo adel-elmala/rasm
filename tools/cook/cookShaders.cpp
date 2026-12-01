@@ -1,0 +1,227 @@
+#include "cookShaders.h"
+
+#include "cook.h"
+#include "core/cacheFile.h"
+#include "platform/paths.h"
+#include "renderer/pipelineWarmup.h"
+#include "renderer/shaderCompiler.h"
+#include "renderer/shaderPack.h"
+
+#include "spdlog/spdlog.h"
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace rasm
+{
+    namespace
+    {
+        // The bytes as they are, with no newline conversion: an application passes its shader's file as it reads it.
+        bool readText(const std::filesystem::path &path, std::string &text)
+        {
+            std::ifstream file(path, std::ios::binary);
+            if (!file)
+                return false;
+            text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            return true;
+        }
+
+        // Every file a shader can read: the passes, which the renderer reads as sources, and lib/, which they include.
+        void addShaderFiles(const std::filesystem::path &shaderDir, std::vector<std::string> &files)
+        {
+            for (const char *folder : {"lib", "passes"})
+            {
+                std::error_code error;
+                for (auto it = std::filesystem::recursive_directory_iterator(shaderDir / folder, error); !error && it != std::filesystem::recursive_directory_iterator();
+                     it.increment(error))
+                {
+                    std::error_code fileError;
+                    if (it->is_regular_file(fileError))
+                        files.push_back(pathToUtf8(it->path()));
+                }
+            }
+        }
+
+        bool isStage(const std::string &stage)
+        {
+            return stage == "vert" || stage == "frag" || stage == "comp" || stage == "task" || stage == "mesh";
+        }
+    }
+
+    // A line is "<name> <stage> <entry point> <file>": the name the application gives createPipeline,
+    // createComputePipeline or createShader, the stage (vert, frag, comp, task or mesh), the entry point (createPipeline's
+    // are vertMain and fragMain), and the file whose bytes are the source (the rest of the line, so it may hold spaces).
+    // Empty lines and lines that start with # are skipped.
+    bool parseShaderList(const std::string &text, std::vector<ShaderListEntry> &entries, std::string &error)
+    {
+        std::istringstream lines(text);
+        std::string line;
+        uint32_t number = 0;
+        while (std::getline(lines, line))
+        {
+            ++number;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            const size_t first = line.find_first_not_of(" \t");
+            if (first == std::string::npos || line[first] == '#')
+                continue;
+            std::istringstream words(line);
+            ShaderListEntry entry;
+            words >> entry.name >> entry.stage >> entry.entryPoint;
+            std::getline(words, entry.file);
+            const size_t fileStart = entry.file.find_first_not_of(" \t");
+            entry.file = fileStart == std::string::npos ? std::string() : entry.file.substr(fileStart);
+            if (entry.file.empty() || !isStage(entry.stage))
+            {
+                error = "line " + std::to_string(number) + ": expected <name> <vert|frag|comp|task|mesh> <entry point> <file>";
+                return false;
+            }
+            entries.push_back(entry);
+        }
+        return true;
+    }
+
+    // The keys are the renderer's (ShaderCompiler::getKey), so a shader is found at run time exactly when its source,
+    // variant, entry point and lib/ files are the ones cooked. A shader the pack at out already holds, cooked by the same
+    // compiler, is kept as it is; when nothing changed the pack is not written again.
+    bool cookShaders(const ShaderCookOptions &options, ShaderCookStats &stats)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        if (options.shaderDir.empty() || options.out.empty())
+        {
+            spdlog::error("rasm-cook shaders: needs --shaders and --out.");
+            return false;
+        }
+        const std::filesystem::path shaderDir = pathFromUtf8(options.shaderDir);
+        const std::filesystem::path out = pathFromUtf8(options.out);
+        const uint32_t threads = options.threads > 0 ? options.threads : std::max(1u, std::thread::hardware_concurrency());
+        ShaderCompiler compiler;
+        if (!compiler.initialize(ShaderCompiler::Target::SPIRV, options.shaderDir, "", threads))
+            return false;
+
+        std::vector<ShaderCompiler::Request> requests;
+        listPackShaders(options.shaderDir, requests);
+        std::vector<std::string> inputs;
+        addShaderFiles(shaderDir, inputs);
+        if (!options.list.empty())
+        {
+            const std::filesystem::path listPath = pathFromUtf8(options.list);
+            std::string text;
+            std::string error;
+            std::vector<ShaderListEntry> entries;
+            if (!readText(listPath, text) || !parseShaderList(text, entries, error))
+            {
+                spdlog::error("rasm-cook shaders: {}: {}", options.list, error.empty() ? "can't read it" : error);
+                return false;
+            }
+            inputs.push_back(pathToUtf8(listPath));
+            for (const ShaderListEntry &entry : entries)
+            {
+                const std::filesystem::path file = listPath.parent_path() / pathFromUtf8(entry.file);
+                ShaderCompiler::Request &request = requests.emplace_back();
+                if (!readText(file, request.source))
+                {
+                    spdlog::error("rasm-cook shaders: {}: can't read {}.", options.list, pathToUtf8(file));
+                    return false;
+                }
+                request.outputPath = entry.name + "." + entry.stage + ".slang";
+                request.entryPoint = entry.entryPoint;
+                inputs.push_back(pathToUtf8(file));
+            }
+        }
+
+        // A request listed twice (a variant the warm-up lists for several kinds of target) is one shader.
+        std::vector<PackedShader> shaders;
+        std::vector<ShaderCompiler::Request> missing;
+        std::vector<size_t> missingShaders;
+        {
+            std::unordered_map<std::string, size_t> seen;
+            std::unordered_map<std::string, size_t> previousIndex;
+            std::vector<PackedShader> previous;
+            ShaderPack pack;
+            std::error_code error;
+            const std::string compilerVersion = ShaderCompiler::getCompilerVersion();
+            if (std::filesystem::exists(out, error) && pack.open(out) && pack.getCompiler() == compilerVersion && pack.readAll(previous))
+            {
+                for (size_t i = 0; i < previous.size(); ++i)
+                    previousIndex.emplace(toHex(previous[i].key), i);
+            }
+            for (const ShaderCompiler::Request &request : requests)
+            {
+                const CacheKey key = compiler.getKey(request.source, request.outputPath, request.entryPoint);
+                if (!seen.emplace(toHex(key), shaders.size()).second)
+                    continue;
+                PackedShader &shader = shaders.emplace_back();
+                shader.key = key;
+                shader.name = request.outputPath;
+                shader.entryPoint = request.entryPoint;
+                const auto found = previousIndex.find(toHex(key));
+                if (found != previousIndex.end())
+                {
+                    shader.shader = std::move(previous[found->second].shader);
+                    ++stats.reused;
+                }
+                else
+                {
+                    missing.push_back(request);
+                    missingShaders.push_back(shaders.size() - 1);
+                }
+            }
+            stats.written = !missing.empty() || previous.size() != shaders.size();
+        }
+
+        bool ok = true;
+        if (!missing.empty())
+        {
+            if (!ShaderCompiler::hasSlang())
+            {
+                spdlog::error("rasm-cook shaders: this rasm-cook was built without Slang (RASM_SLANG off), so it cannot compile the {} shaders {} lacks.", missing.size(),
+                              options.out);
+                return false;
+            }
+            std::vector<CachedShader> compiled(missing.size());
+            const std::unique_ptr<bool[]> packable = std::make_unique<bool[]>(missing.size());
+            ok = compiler.compileShaders(missing.data(), static_cast<uint32_t>(missing.size()), compiled.data(), packable.get());
+            for (size_t i = 0; i < missing.size(); ++i)
+            {
+                if (!packable[i])
+                {
+                    spdlog::error("rasm-cook shaders: '{}' includes a file outside {}/lib, which a pack's key does not cover; it cannot be packed.", missing[i].outputPath,
+                                  options.shaderDir);
+                    ok = false;
+                }
+                shaders[missingShaders[i]].shader = std::move(compiled[i]);
+            }
+            stats.compiled = static_cast<uint32_t>(missing.size());
+        }
+        compiler.shutdown();
+        if (!ok)
+        {
+            spdlog::error("rasm-cook shaders: {} not written.", options.out);
+            return false;
+        }
+
+        stats.shaders = static_cast<uint32_t>(shaders.size());
+        std::error_code error;
+        if (stats.written && !writeShaderPack(out, ShaderCompiler::getCompilerVersion(), shaders))
+            return false;
+        // Up to date, but newer than its inputs, so a build does not run the cook again.
+        if (!stats.written)
+            std::filesystem::last_write_time(out, std::filesystem::file_time_type::clock::now(), error);
+        if (!options.depfile.empty() && !writeDepfile(options.depfile, out, inputs))
+            return false;
+        spdlog::info("rasm-cook shaders: {}: {} shaders, {} compiled, {} kept{} ({:.1f} s).", options.out, stats.shaders, stats.compiled, stats.reused,
+                     stats.written ? "" : ", up to date", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        return true;
+    }
+}

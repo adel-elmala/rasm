@@ -54,3 +54,50 @@ function(rasm_cook_assets target)
     endif()
     add_custom_target(${target} ${all} DEPENDS "${manifest}")
 endfunction()
+
+# rasm_cook_shaders: a build step that runs rasm-cook shaders, so a game's build makes the shader pack it ships
+# (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can ask for, which a RASM built without Slang
+# (RASM_SLANG off) needs. The step runs again when a shader file, the list, a file it names or the tool changed, and
+# rasm-cook keeps each shader the pack already holds (docs/guides/asset-cooking.html).
+#
+#   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [ALL])
+#
+# OUTPUT is the pack (relative: to the build folder), SHADER_DIR the shaders the game ships (default: the installed
+# package's, rasm_SHADER_DIR), LIST the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh>
+# <entry point> <file> (relative: to this CMakeLists.txt's folder; the files in it relative to the list's). ALL adds the
+# target to the default build.
+function(rasm_cook_shaders target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "ALL" "OUTPUT;SHADER_DIR;LIST" "")
+    if (NOT arg_OUTPUT)
+        message(FATAL_ERROR "rasm_cook_shaders(${target}) needs OUTPUT")
+    endif()
+    if (NOT TARGET rasm::cook)
+        message(FATAL_ERROR "rasm_cook_shaders(${target}) needs rasm-cook: build RASM with RASM_BUILD_TOOLS")
+    endif()
+    if (NOT arg_SHADER_DIR)
+        if (NOT DEFINED rasm_SHADER_DIR)
+            message(FATAL_ERROR "rasm_cook_shaders(${target}) needs SHADER_DIR")
+        endif()
+        set(arg_SHADER_DIR "${rasm_SHADER_DIR}")
+    endif()
+    cmake_path(ABSOLUTE_PATH arg_SHADER_DIR BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE shader_dir)
+    cmake_path(ABSOLUTE_PATH arg_OUTPUT BASE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" NORMALIZE OUTPUT_VARIABLE pack)
+
+    set(command shaders --shaders "${shader_dir}" --out "${pack}")
+    if (arg_LIST)
+        cmake_path(ABSOLUTE_PATH arg_LIST BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE list)
+        list(APPEND command --list "${list}")
+    endif()
+    set(depfile "${CMAKE_CURRENT_BINARY_DIR}/${target}.cook.d")
+    add_custom_command(OUTPUT "${pack}"
+                       COMMAND rasm::cook ${command} --depfile "${depfile}"
+                       DEPENDS rasm::cook
+                       DEPFILE "${depfile}"
+                       COMMENT "Cooking the shader pack ${pack}"
+                       VERBATIM)
+    set(all)
+    if (arg_ALL)
+        set(all ALL)
+    endif()
+    add_custom_target(${target} ${all} DEPENDS "${pack}")
+endfunction()

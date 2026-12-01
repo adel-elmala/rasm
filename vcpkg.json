@@ -18,7 +18,6 @@
         "tinyobjloader",
         "meshoptimizer",
         "ktx",
-        "shader-slang",
         "doctest",
         "earcut-hpp",
         "laszip",
@@ -26,6 +25,12 @@
         "zlib"
     ],
     "features": {
+        "slang": {
+            "description": "Slang, which compiles the shaders at run time (CMake option RASM_SLANG)",
+            "dependencies": [
+                "shader-slang"
+            ]
+        },
         "imgui": {
             "description": "Dear ImGui for the engine's debug window and the application's UI (CMake option RASM_IMGUI)",
             "dependencies": [

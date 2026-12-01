@@ -35,7 +35,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 19
+API_VERSION = (1 << 16) | 21
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -115,7 +115,9 @@ class RendererConfig(Structure):
                 ("lod_error_pixels", c_float), ("forced_lod", c_int32), ("meshlet_path", c_uint32),
                 ("max_view_meshlets", c_uint32), ("async_compute", c_uint32), ("transfer_queue", c_uint32),
                 ("clustered_lighting", c_uint32), ("host_image_copy", c_uint32), ("bloom", c_uint32),
-                ("ui", c_uint32), ("anti_aliasing", c_uint32)]
+                ("ui", c_uint32), ("anti_aliasing", c_uint32), ("max_bindless_textures", c_uint32),
+                ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
+                ("shader_pack", c_char_p)]
 
 
 class Vertex(Structure):
@@ -536,6 +538,7 @@ def main():
     parser.add_argument("--frames", type=int, default=8)
     parser.add_argument("--out")
     parser.add_argument("--validation", action="store_true")
+    parser.add_argument("--shader-pack", help="rasm-cook's shader pack: the renderer reads its shaders instead of compiling them")
     parser.add_argument("--slangc", help="also make the pass's pipeline from SPIR-V that this slangc compiles")
     parser.add_argument("--cimgui", help="a cimgui shared library: the UI callback draws a window with it")
     args = parser.parse_args()
@@ -564,10 +567,13 @@ def main():
     config.window_width = width
     config.window_height = height
     config.enable_validation = TRUE if args.validation else 0
+    check(config.shader_pack is None, "rasm_renderer_config_init's shader_pack (1.21) is NULL", lib)
     config.cache_dir = None
     config.ui = TRUE
     if args.shader_dir:
         config.shader_dir = os.path.abspath(args.shader_dir).encode("utf-8")
+    if args.shader_pack:
+        config.shader_pack = os.path.abspath(args.shader_pack).encode("utf-8")
     renderer = c_void_p()
     check(lib.rasm_renderer_create(API_VERSION, byref(config), byref(renderer)) == OK, "rasm_renderer_create", lib)
 

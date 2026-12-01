@@ -5,6 +5,10 @@ option(RASM_IMGUI "Build with Dear ImGui: EngineConfig::ui, the engine's debug w
 if (RASM_IMGUI)
     list(APPEND VCPKG_MANIFEST_FEATURES "imgui")
 endif()
+option(RASM_SLANG "Build with Slang, which compiles the shaders at run time; OFF: every shader comes from a shader pack (rasm-cook shaders)" ON)
+if (RASM_SLANG)
+    list(APPEND VCPKG_MANIFEST_FEATURES "slang")
+endif()
 
 project(rasm VERSION 0.1.0 LANGUAGES CXX)
 

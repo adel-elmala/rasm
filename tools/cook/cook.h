@@ -5,6 +5,7 @@
 #include "rasm/types.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,7 @@ namespace rasm
     // levels: RGBA8 with its mips (R8G8B8A8_SRGB for COLOR, else UNORM; a normal map's renormalized). The KTX2 file for slot.
     bool                            encodeTexture(const TextureRaw& levels, KtxSlot slot, CookTextures textures, CookQuality quality, uint32_t threads,
                                                   std::vector<unsigned char>& ktx2, std::string& error);
+    bool                            writeDepfile(const std::string& depfile, const std::filesystem::path& output, const std::vector<std::string>& inputs);
 
 }
 // clang-format on
