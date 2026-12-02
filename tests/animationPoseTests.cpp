@@ -173,3 +173,16 @@ TEST_CASE("getRootMotionStep follows layers: override by cover, additive adds, a
     layers[1].desc.maskNode = 1;
     CHECK(near(getRootMotionStep(keys, makeInput(twoLayers, 0, layers.data()), 0.0, 1.0), glm::dvec3(0.0)));
 }
+
+TEST_CASE("getRootMotionStep weighs a step by its middle, and a track whose clip the mesh lacks is left out")
+{
+    const AnimationKeys keys = buildAnimationKeys(makeAnimation());
+    // A ONCE walk that ends at 1 s inside a step from 0.98 s to 1.01 s still gives its last 0.02 s of travel (the bob
+    // comes down 4 mm too).
+    const std::vector<AnimationTrack> once = {makeTrack(0, AnimationLoop::ONCE, 1.0f)};
+    CHECK(near(getRootMotionStep(keys, makeInput(once, 0), 0.98, 1.01), glm::dvec3(0.0, -0.004, 0.02 * WALK_SPEED), 1e-4));
+    // Clip 7 of a mesh with 3 (a play made while the mesh loaded): no sample, no travel.
+    const std::vector<AnimationTrack> missing = {makeTrack(7, AnimationLoop::REPEAT, 1.0f)};
+    CHECK(getRootMotionStep(keys, makeInput(missing, 0), 0.0, 1.0) == glm::dvec3(0.0));
+    CHECK(near(glm::dvec3(getNodeWorld(keys, makeInput(missing), 1, 0.5)[3]), glm::dvec3(0.0, 1.0, 0.0)));
+}

@@ -48,6 +48,12 @@ namespace rasm
             return m;
         }
 
+        // A track waits for its mesh with a clip that is checked only once the mesh is in.
+        bool hasClip(const AnimationKeys &keys, uint32_t clip)
+        {
+            return clip == ALL_ANIMATION_CLIPS || clip < keys.clipCount;
+        }
+
         uint32_t getChannelRowIndex(const AnimationKeys &keys, uint32_t clip)
         {
             return clip == ALL_ANIMATION_CLIPS ? keys.clipCount : clip;
@@ -201,7 +207,7 @@ namespace rasm
             {
                 const AnimationTrack &track = input.tracks[t];
                 const float weight = getTrackWeight(track, clock);
-                if (weight <= 0.0f || !inside)
+                if (weight <= 0.0f || !inside || !hasClip(keys, track.play.clip))
                     continue;
                 const int32_t *channels = keys.channels.data() + size_t{getChannelRowIndex(keys, track.play.clip)} * keys.channelRow + size_t{node} * 3;
                 if (channels[0] < 0 && channels[1] < 0 && channels[2] < 0)
@@ -233,13 +239,15 @@ namespace rasm
     }
 
     // How far the root moved, in its parent's space, while the clock went from `from` to `to`: each track's travel along
-    // its clip, blended layer over layer by the weights at `to` as the pose is.
+    // its clip, blended layer over layer by the weights at the middle of the step as the pose is.
     glm::dvec3 getRootMotionStep(const AnimationKeys &keys, const AnimationPoseInput &input, double from, double to)
     {
         glm::dvec3 motion(0.0);
         if (input.rootNode < 0 || from == to)
             return motion;
         const auto node = static_cast<uint32_t>(input.rootNode);
+        // The weights at the middle of the step: a track that ends or fades in within it still counts for its part.
+        const double middle = 0.5 * (from + to);
         uint32_t t = 0;
         while (t < input.trackCount)
         {
@@ -251,8 +259,8 @@ namespace rasm
             for (; t < input.trackCount && input.tracks[t].play.layer == layer; ++t)
             {
                 const AnimationTrack &track = input.tracks[t];
-                const float weight = getTrackWeight(track, to);
-                if (weight <= 0.0f || !inside)
+                const float weight = getTrackWeight(track, middle);
+                if (weight <= 0.0f || !inside || !hasClip(keys, track.play.clip))
                     continue;
                 const int32_t *channels = keys.channels.data() + size_t{getChannelRowIndex(keys, track.play.clip)} * keys.channelRow + size_t{node} * 3;
                 if (channels[0] < 0 && channels[1] < 0 && channels[2] < 0)
@@ -264,7 +272,7 @@ namespace rasm
                 }
                 sumWeight += weight;
             }
-            const double cover = std::min(sumWeight, 1.0) * getLayerWeight(layerState, to);
+            const double cover = std::min(sumWeight, 1.0) * getLayerWeight(layerState, middle);
             if (sumWeight <= 0.0 || cover <= 0.0)
                 continue;
             const glm::dvec3 average = sum / sumWeight;
@@ -350,6 +358,12 @@ namespace rasm
         if (animation.entityStates.size() <= entity.index)
             animation.entityStates.resize(entity.index + 1);
         EntityAnimation &state = animation.entityStates[entity.index];
+        if (entity.index < animation.attachments.size() && animation.attachments[entity.index].parent.isValid() && node >= 0)
+        {
+            spdlog::error("setRootMotion: entity {} is attached to entity {}, and an attached entity has no animation of its own.", entity.index,
+                          animation.attachments[entity.index].parent.index);
+            return;
+        }
         if (state.rootNode == node)
             return;
         state.rootNode = node;

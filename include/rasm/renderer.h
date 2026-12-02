@@ -597,6 +597,8 @@ namespace rasm
         void                        startAttachments(EntityHandle entity, uint32_t firstSync);
         bool                        activateAttachment(EntityHandle child, uint32_t firstSync);
         void                        deactivateAttachment(EntityHandle child);
+        void                        dropAttachment(EntityHandle child);
+        bool                        isAttachmentWaiting(EntityHandle entity) const;
         void                        writeAttachmentRows(EntityHandle child);
         bool                        attachmentCanMirror(EntityHandle child) const;
         void                        releaseEntityAttachments(EntityHandle entity);

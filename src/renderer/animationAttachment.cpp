@@ -96,16 +96,15 @@ namespace rasm
         if (attachment.parent.isValid())
         {
             deactivateAttachment(child);
-            const EntityHandle old = attachment.parent;
-            attachment = {};
-            --animation.childCounts[old.index];
-            std::erase(animation.attachedEntities, static_cast<uint32_t>(child.index));
+            dropAttachment(child);
         }
         animation.attachments[child.index] = {.parent = parent, .node = static_cast<uint32_t>(node)};
         ++animation.childCounts[parent.index];
         animation.attachedEntities.push_back(static_cast<uint32_t>(child.index));
-        activateAttachment(child, gpuScene->syncCount + 1);
-        return true;
+        // A child that waits for its parent is not drawn: its transform is not a world transform yet.
+        if (!activateAttachment(child, gpuScene->syncCount + 1) && hasInstanceRows(*gpuScene, child))
+            markDrawListsDirty(child);
+        return animation.attachments[child.index].parent.isValid();
     }
 
     // The child keeps the place it has now (the CPU sampler at the clock now), as its world transform.
@@ -133,10 +132,19 @@ namespace rasm
             }
             deactivateAttachment(child);
         }
+        else if (hasInstanceRows(*gpuScene, child))
+            markDrawListsDirty(child);
+        dropAttachment(child);
+    }
+
+    // The child leaves its parent's list. The last child gone, a parent that plays nothing and has no skeleton is no
+    // longer posed.
+    void Renderer::dropAttachment(EntityHandle child)
+    {
+        GpuAnimation &animation = *gpuAnimation;
+        const EntityHandle parent = animation.attachments[child.index].parent;
         animation.attachments[child.index] = {};
         std::erase(animation.attachedEntities, static_cast<uint32_t>(child.index));
-        const EntityHandle parent = attachment.parent;
-        // The last child gone, a parent that plays nothing and has no skeleton is no longer posed.
         if (--animation.childCounts[parent.index] == 0 && isLive(parent) && parent.index < animation.entityStates.size())
         {
             EntityAnimation &state = animation.entityStates[parent.index];
@@ -158,14 +166,24 @@ namespace rasm
         return true;
     }
 
-    // A skinned mesh, and an entity that has attached entities, is posed at rest when it plays nothing.
+    // A skinned mesh, and an entity with animation nodes that has attached entities, is posed at rest when it plays
+    // nothing. A mesh with no nodes has nothing to pose: its children wait, and are detached once its rows come.
     bool Renderer::needsRestPose(EntityHandle entity) const
     {
         const GpuAnimation &animation = *gpuAnimation;
         const MeshHandle mesh = registry.entities[entity.index].mesh;
-        if (mesh.index < animation.meshes.size() && animation.meshes[mesh.index].skinnedVertexCount > 0)
+        if (mesh.index >= animation.meshes.size() || animation.meshes[mesh.index].nodeCount == 0)
+            return false;
+        if (animation.meshes[mesh.index].skinnedVertexCount > 0)
             return true;
         return entity.index < animation.childCounts.size() && animation.childCounts[entity.index] > 0;
+    }
+
+    // An attached child that waits for its parent is left out of the draw lists.
+    bool Renderer::isAttachmentWaiting(EntityHandle entity) const
+    {
+        const GpuAnimation &animation = *gpuAnimation;
+        return entity.index < animation.attachments.size() && animation.attachments[entity.index].parent.isValid() && !animation.attachments[entity.index].active;
     }
 
     // From syncGpuScene, once the entity has its instance rows: its own attachment, and those of its children.
@@ -264,6 +282,7 @@ namespace rasm
         attachment.count = count;
         attachment.resetSync = firstSync;
         writeInstanceRows(child, false);
+        markDrawListsDirty(child);
         return true;
     }
 
@@ -316,8 +335,11 @@ namespace rasm
         const EntityAttachment &attachment = animation.attachments[child.index];
         const MeshAnimation &parentMesh = animation.meshes[registry.entities[attachment.parent.index].mesh.index];
         const Transform &parentTransform = registry.entities[attachment.parent.index].transform;
-        return (attachment.node < parentMesh.nodeMirrors.size() && parentMesh.nodeMirrors[attachment.node] != 0) ||
-               parentTransform.scale.x * parentTransform.scale.y * parentTransform.scale.z < 0.0f;
+        if (attachment.node >= parentMesh.keys.nodes.size())
+            return false;
+        // A clip that can flip the node, a node mirrored at rest (a negative scale in its chain), a mirrored parent.
+        const bool restMirrored = glm::determinant(glm::mat3(getNodeWorld(parentMesh.keys, {}, attachment.node, 0.0))) < 0.0f;
+        return parentMesh.nodeMirrors[attachment.node] != 0 || restMirrored || parentTransform.scale.x * parentTransform.scale.y * parentTransform.scale.z < 0.0f;
     }
 
     // Before the entity or its mesh goes: it leaves its parent, and its children leave it, where they are now.

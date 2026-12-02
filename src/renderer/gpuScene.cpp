@@ -632,6 +632,8 @@ namespace rasm
             if (hasMesh && (!isLive(entityRef.mesh) || registry.meshes[entityRef.mesh.index].state != MeshState::READY))
             {
                 spdlog::warn("Entity {} is not drawn: its mesh failed to load.", entity.index);
+                // Its children wait for nothing, and it hangs on nothing.
+                releaseEntityAttachments(entity);
             }
             else if (hasMesh && registry.meshes[entityRef.mesh.index].subMeshes[0].geometry.glyphCount > 0 && !isGlyphShape(shape))
             {
@@ -994,7 +996,7 @@ namespace rasm
         for (auto entity : registry.scenes[scene.index].entities)
         {
             const EntityDrawState &state = gpuScene->entities[entity.index];
-            if (state.instanceCount == 0 || state.waitingForTextures)
+            if (state.instanceCount == 0 || state.waitingForTextures || isAttachmentWaiting(entity))
                 continue;
 
             const Mesh &mesh = registry.meshes[registry.entities[entity.index].mesh.index];
