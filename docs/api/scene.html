@@ -1171,18 +1171,23 @@ enum class ColormapPreset : uint32_t
 
 <h2 id="animation"><span class="n">10</span>Animation</h2>
 
-<p>A glTF model's clips move its nodes, and the GPU poses them (<a href="../guides/keyframe-animation.html">Keyframe animation</a>). A skinned model's clips move its joints, and the GPU skins its vertices once per frame for every view (<a href="../guides/skinning.html">Skinning</a>); it plays the same way. A morphed model's clips move its weights too (<a href="#morph-targets">Morph targets</a>). The application owns the clock: it calls <code>setAnimationTime</code> once per frame, and starts a clip on an entity with <code>playAnimation</code>. Nothing else runs per frame on the CPU, however many entities play.</p>
+<p>A glTF model's clips move its nodes, and the GPU poses them (<a href="../guides/keyframe-animation.html">Keyframe animation</a>). A skinned model's clips move its joints, and the GPU skins its vertices once per frame for every view (<a href="../guides/skinning.html">Skinning</a>); it plays the same way. A morphed model's clips move its weights too (<a href="#morph-targets">Morph targets</a>). The application owns the clock: it calls <code>setAnimationTime</code> once per frame, and starts a clip on an entity with <code>playAnimation</code>. An entity plays up to <code>MAX_ANIMATION_TRACKS</code> clips at once, on up to <code>MAX_ANIMATION_LAYERS</code> layers, which cross-fade, blend and add on the GPU (<a href="../guides/animation-blending.html">Animation blending</a>). Nothing runs per frame on the CPU for a playing entity, however many play; only entities whose clips have events, or whose tracks end, are looked at.</p>
 
-<pre><code>const rasm::MeshHandle box = engine.loadGLTF("models/gltf/BoxAnimated/BoxAnimated.glb");
-const rasm::EntityHandle entity = engine.createEntity("box", box);
+<pre><code>const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
+const rasm::EntityHandle entity = engine.createEntity("fox", fox);
 engine.addEntityToScene(scene, entity);
-engine.playAnimation(entity, rasm::AnimationPlay{.clip = 0});
+engine.waitForLoads();
+const uint32_t walk = static_cast&lt;uint32_t&gt;(engine.findAnimation(fox, "Walk"));
+const uint32_t run = static_cast&lt;uint32_t&gt;(engine.findAnimation(fox, "Run"));
+engine.playAnimation(entity, rasm::AnimationPlay{.clip = walk});
 
 double seconds = 0.0;
 while (engine.running())
 {
     seconds += 1.0 / 60.0;
     engine.setAnimationTime(seconds);
+    if (wantsToRun)
+        engine.playAnimation(entity, rasm::AnimationPlay{.clip = run, .fadeTime = 0.3f});
     engine.render(scene, camera);
 }</code></pre>
 
@@ -1190,8 +1195,9 @@ while (engine.running())
 <table>
   <tr><th>The entity...</th><th>What <code>playAnimation</code> does</th></tr>
   <tr><td>plays nothing</td><td>Starts the clip. The next frame draws its pose.</td></tr>
-  <tr><td>plays a clip</td><td>Replaces it: the new play starts over from its own <code>startTime</code> and <code>clipTime</code>, also for the same clip. That frame has no motion from the frame before, so TAA does not smear the jump.</td></tr>
-  <tr><td>waits for its mesh</td><td>Keeps the play (a later play replaces it) and starts it when the mesh is ready. A clip the mesh does not have is refused then, with an error.</td></tr>
+  <tr><td>plays on the same layer</td><td>With <code>crossFade</code> (the default) the layer's tracks fade out over <code>fadeTime</code> from where their fades are, while the new one fades in; with <code>fadeTime</code> 0 they go at once, and that frame has no motion from the frame before, so TAA does not smear the jump. Without <code>crossFade</code> the clip plays beside them (a blend of walk and run by speed).</td></tr>
+  <tr><td>plays <code>MAX_ANIMATION_TRACKS</code> tracks</td><td>Drops the layer's track with the lowest weight now. With no track on that layer, refuses it with an error.</td></tr>
+  <tr><td>waits for its mesh</td><td>Keeps the tracks and starts them when the mesh is ready. A clip the mesh does not have is dropped then, with an error.</td></tr>
   <tr><td>has a mesh that failed, or no mesh</td><td>Refuses it with an error.</td></tr>
   <tr><td>would be one too many</td><td>Refuses it with an error that names <code>EngineConfig::maxAnimatedEntities</code>. An entity takes its row at its first play and keeps it.</td></tr>
 </table>
@@ -1199,7 +1205,7 @@ while (engine.running())
 
 <div class="api" id="setAnimationTime">
   <pre class="sig">void setAnimationTime(double seconds);</pre>
-  <div class="body"><p>Sets the animation clock, which every playing entity reads. Call it once per frame, before <code>render</code> or <code>RenderGraph::execute</code>; the frame uses the last value. It may go back (to replay) and starts at 0. The engine never reads a wall clock for animation, so a frame with the same clock is the same on every run. A value that is not finite is refused. The GPU gets the seconds since a base that moves every 64 s, so the clip time stays exact to 0.1 ms after a day.</p></div>
+  <div class="body"><p>Sets the animation clock, which every playing entity reads. Call it once per frame, before <code>render</code> or <code>RenderGraph::execute</code>; the frame uses the last value. It may go back (to replay) and starts at 0. The engine never reads a wall clock for animation, so a frame with the same clock is the same on every run. A value that is not finite is refused. The GPU gets the seconds since a base that moves every 64 s, so the clip time stays exact to 0.1 ms after a day. A step forwards fills the list of <a href="#getAnimationEvents"><code>getAnimationEvents</code></a>; a step back fills none.</p></div>
 </div>
 
 <div class="api" id="getAnimationTime">
@@ -1209,12 +1215,65 @@ while (engine.running())
 
 <div class="api" id="playAnimation">
   <pre class="sig">void playAnimation(EntityHandle entity, const AnimationPlay&amp; play);</pre>
-  <div class="body"><p>Plays a clip of the entity's mesh on that entity (table above). The clip time is <code class="lang-text">play.clipTime + (clock − play.startTime) · play.speed</code>, wrapped into the clip for a loop, held at the ends otherwise. Each entity of a shared mesh plays on its own.</p></div>
+  <div class="body"><p>Plays a clip of the entity's mesh on that entity, on <code>play.layer</code> (table above). The clip time is <code class="lang-text">play.clipTime + (clock − play.startTime) · play.speed</code>, wrapped, held or turned around as <code>play.loop</code> says. A fade starts at the clock now, or at <code>startTime</code> when that is later. Each entity of a shared mesh plays on its own. A layer past <code>MAX_ANIMATION_LAYERS</code> − 1, a negative fade time or weight, or a value that is not finite is refused with an error.</p></div>
 </div>
 
 <div class="api" id="stopAnimation">
   <pre class="sig">void stopAnimation(EntityHandle entity);</pre>
-  <div class="body"><p>Puts the entity back in its rest pose from the next frame, or cancels a play that waits for the mesh. Nothing happens when it plays nothing. A skinned mesh goes back to its skeleton's rest pose (the nodes' own translation, rotation and scale), with no motion from the frame before; one that never played stands in that pose from the start, also when its file has no clips.</p></div>
+  <div class="body"><p>Drops every track at once: the entity is back in its rest pose from the next frame, or a play that waits for the mesh is cancelled. Nothing happens when it plays nothing. A skinned mesh goes back to its skeleton's rest pose (the nodes' own translation, rotation and scale), with no motion from the frame before; one that never played stands in that pose from the start, also when its file has no clips. The layers keep their settings.</p></div>
+</div>
+
+<div class="api" id="stopAnimationLayer">
+  <pre class="sig">void stopAnimationLayer(EntityHandle entity, uint32_t layer, float fadeTime);</pre>
+  <div class="body"><p>Fades the layer's tracks out over <code>fadeTime</code> seconds, from where their fades are, and drops them at the end; 0 drops them at once (a jump with no motion). When the last track goes, the entity stops as with <code>stopAnimation</code>, smoothly after a fade.</p></div>
+</div>
+
+<div class="api" id="setAnimationLayer">
+  <pre class="sig">void setAnimationLayer(EntityHandle entity, uint32_t layer, const AnimationLayer&amp; desc);</pre>
+  <div class="body"><p>Sets how a layer goes over the layers below it. Its weight fades to <code>desc.weight</code> over <code>desc.fadeTime</code> from the weight it has now; the blend and the mask change at once (a jump with no motion). Every layer starts at weight 1, <code>OVERRIDE</code>, no mask. It may be set before the layer plays or while the mesh loads; a mask node past the mesh's nodes is refused once it is ready.</p></div>
+</div>
+
+<div class="api" id="setAnimationSpeed">
+  <pre class="sig">void setAnimationSpeed(EntityHandle entity, uint32_t layer, float speed);</pre>
+  <div class="body"><p>Every track of the layer goes on at <code>speed</code> from the clip time it has now, so the pose does not jump: 0 pauses, the old speed resumes, below 0 plays backwards. An error when the layer plays nothing.</p></div>
+</div>
+
+<div class="api" id="seekAnimation">
+  <pre class="sig">void seekAnimation(EntityHandle entity, uint32_t layer, float clipTime);</pre>
+  <div class="body"><p>Moves the layer's newest track to <code>clipTime</code> at the clock now, as a jump: that frame has no motion from the frame before, and the events between the two times do not fire.</p></div>
+</div>
+
+<div class="api" id="setAnimationWeight">
+  <pre class="sig">void setAnimationWeight(EntityHandle entity, uint32_t layer, uint32_t clip, float weight, float fadeTime);</pre>
+  <div class="body"><p>Fades the layer's newest track of <code>clip</code> to <code>weight</code> over <code>fadeTime</code> (0: at once). A clip cross-faded into itself (a restart) has two tracks: the newest is the one that changes. A track at weight 0 stays until it is dropped, so a blend can raise it again; calling it every frame is fine, and keeps the motion vectors.</p></div>
+</div>
+
+<div class="api" id="getAnimationState">
+  <pre class="sig">bool getAnimationState(EntityHandle entity, uint32_t layer, AnimationState&amp; state) const;</pre>
+  <div class="body"><p>The layer's newest track at the clock now, worked out on the CPU from the same rules the GPU uses. False, with a default <code>state</code>, when the layer has no track.</p></div>
+</div>
+
+<div class="api" id="setAnimationEvents">
+  <pre class="sig">void setAnimationEvents(MeshHandle mesh, uint32_t clip, const AnimationEvent* events, uint32_t count);</pre>
+  <div class="body"><p>Gives a clip of the mesh its events, replacing the ones it had (0 clears them); the engine keeps a copy. Every entity of the mesh fires them. A time below 0 or not finite is refused; a clip past the mesh's clips is refused once the mesh is in (while it loads, any index is kept).</p></div>
+</div>
+
+<div class="api" id="getAnimationEvents">
+  <pre class="sig">const AnimationEventHit* getAnimationEvents(uint32_t&amp; count) const;</pre>
+  <div class="body"><p>The events the last <code>setAnimationTime</code> step passed: every track whose weight (times its layer's) is above 0 then, the step's start included and its end left for the next step. They come by entity, then layer, then clock, the same on every run. Valid until the next <code>setAnimationTime</code>. A jump of the clock fires the last <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops of a clip at most. The list keeps its capacity, so a steady game makes no allocation.</p>
+<pre><code>uint32_t count = 0;
+const rasm::AnimationEventHit *hits = engine.getAnimationEvents(count);
+for (uint32_t i = 0; i &lt; count; ++i)
+{
+    if (hits[i].id == FOOTSTEP &amp;&amp; hits[i].weight &gt; 0.5f)
+        playFootstep(hits[i].entity);
+}</code></pre></div>
+</div>
+
+<div class="api" id="findAnimationNode">
+  <pre class="sig">std::vector&lt;std::string&gt; getAnimationNodeNames(MeshHandle mesh) const;
+int32_t                  findAnimationNode(MeshHandle mesh, const std::string&amp; name) const;</pre>
+  <div class="body"><p>The nodes a clip can move (every joint, and every node a clip moves or that holds a moved one), by their names in the file, and the index of the first with that name, or −1. A node RASM added to hold static parents has an empty name. <code>AnimationLayer::maskNode</code> takes the index.</p></div>
 </div>
 
 <div class="api" id="getAnimations">
@@ -1230,19 +1289,105 @@ while (engine.running())
 <div class="api" id="AnimationPlay">
   <pre class="sig">struct AnimationPlay
 {
-    uint32_t clip      = 0;
-    double   startTime = 0.0;
-    float    clipTime  = 0.0f;
-    float    speed     = 1.0f;
-    bool     loop      = true;
+    uint32_t      clip      = 0;
+    double        startTime = 0.0;
+    float         clipTime  = 0.0f;
+    float         speed     = 1.0f;
+    AnimationLoop loop      = AnimationLoop::REPEAT;
+    uint32_t      layer     = 0;
+    float         fadeTime  = 0.0f;
+    float         weight    = 1.0f;
+    bool          crossFade = true;
 };</pre>
   <div class="body"><dl>
     <dt>clip</dt><dd>An index of <code>getAnimations</code>, or <code>ALL_ANIMATION_CLIPS</code>.</dd>
-    <dt>startTime</dt><dd>The clock time at which the clip is at <code>clipTime</code>. A start in the future holds the first pose until then (a looping clip wraps back instead).</dd>
+    <dt>startTime</dt><dd>The clock time at which the clip is at <code>clipTime</code>. A start in the future holds the first pose until then (a repeating clip wraps back instead).</dd>
     <dt>clipTime</dt><dd>Where in the clip to be at <code>startTime</code>: a phase, so a crowd does not move in step.</dd>
-    <dt>speed</dt><dd>Clip seconds per clock second. 0 holds <code>clipTime</code> (pause, or scrub by playing again); below 0 plays backwards.</dd>
-    <dt>loop</dt><dd>Wraps the time into the clip; <code>false</code> holds the first or the last pose past the ends.</dd>
+    <dt>speed</dt><dd>Clip seconds per clock second. 0 holds <code>clipTime</code>; below 0 plays backwards. <code>setAnimationSpeed</code> changes it later without a jump.</dd>
+    <dt>loop</dt><dd>What happens at the clip's ends (<code>AnimationLoop</code>).</dd>
+    <dt>layer</dt><dd>Below <code>MAX_ANIMATION_LAYERS</code>. Layers go over each other from 0 up (<code>setAnimationLayer</code>).</dd>
+    <dt>fadeTime</dt><dd>Seconds of cross-fade: the new track's weight goes from 0 to <code>weight</code>, the layer's other tracks to 0. A <code>ONCE</code> clip also fades out over it before its end.</dd>
+    <dt>weight</dt><dd>The track's weight in its layer: the layer's tracks blend by their weights, and cover the layers below by their sum (at most 1).</dd>
+    <dt>crossFade</dt><dd><code>false</code> keeps the layer's other tracks: two clips blended by weights (<code>setAnimationWeight</code>).</dd>
   </dl></div>
+</div>
+
+<div class="api" id="AnimationLoop">
+  <pre class="sig">enum class AnimationLoop : uint32_t
+{
+    REPEAT,
+    CLAMP,
+    ONCE,
+    PING_PONG,
+};</pre>
+  <div class="body"><dl>
+    <dt>REPEAT</dt><dd>Wraps around (the default).</dd>
+    <dt>CLAMP</dt><dd>Holds the last pose past the end (the first one, played backwards).</dd>
+    <dt>ONCE</dt><dd>Plays to the end, fades out over <code>fadeTime</code> to what lies below, and ends: a one-shot on an upper layer.</dd>
+    <dt>PING_PONG</dt><dd>Forwards, then backwards, then forwards.</dd>
+  </dl></div>
+</div>
+
+<div class="api" id="AnimationLayer">
+  <pre class="sig">struct AnimationLayer
+{
+    float          weight   = 1.0f;
+    float          fadeTime = 0.0f;
+    AnimationBlend blend    = AnimationBlend::OVERRIDE;
+    int32_t        maskNode = -1;
+};
+
+enum class AnimationBlend : uint32_t
+{
+    OVERRIDE,
+    ADDITIVE,
+};</pre>
+  <div class="body"><dl>
+    <dt>weight</dt><dd>0 to 1: how much the layer covers the layers below it.</dd>
+    <dt>fadeTime</dt><dd>Seconds to reach <code>weight</code> from the weight the layer has now.</dd>
+    <dt>blend</dt><dd><code>OVERRIDE</code> replaces the pose below; <code>ADDITIVE</code> adds the layer's clips' change from their first key to it (a lean, a breath).</dd>
+    <dt>maskNode</dt><dd>The layer moves only this node and the nodes below it (<code>findAnimationNode</code>); -1 moves every node. Morph weights are not masked.</dd>
+  </dl></div>
+</div>
+
+<div class="api" id="AnimationEvent">
+  <pre class="sig">struct AnimationEvent
+{
+    float    time = 0.0f;
+    uint32_t id   = 0;
+};
+
+struct AnimationEventHit
+{
+    EntityHandle entity;
+    uint32_t     layer    = 0;
+    uint32_t     clip     = 0;
+    uint32_t     id       = 0;
+    float        clipTime = 0.0f;
+    double       clock    = 0.0;
+    float        weight   = 0.0f;
+};</pre>
+  <div class="body"><p>An event is a clip time and the application's id (a left foot, a right foot, a sound). A hit says which entity, layer and clip passed it, the clock time when it did, and the track's weight times its layer's at that time, so a blend can keep only the clip that shows most.</p></div>
+</div>
+
+<div class="api" id="AnimationState">
+  <pre class="sig">struct AnimationState
+{
+    bool          playing    = false;
+    uint32_t      clip       = 0;
+    float         clipTime   = 0.0f;
+    float         speed      = 0.0f;
+    float         weight     = 0.0f;
+    AnimationLoop loop       = AnimationLoop::REPEAT;
+    uint32_t      trackCount = 0;
+};</pre>
+  <div class="body"><p><code>playing</code> is false once the track ended (<code>ONCE</code>) or faded out for good. <code>clipTime</code> is folded into the clip (a ping-pong on its way back counts down). <code>weight</code> is the track's weight times its layer's; <code>trackCount</code> counts the layer's tracks, the fading ones too.</p></div>
+</div>
+
+<div class="api" id="MAX_ANIMATION_LAYERS">
+  <pre class="sig">constexpr uint32_t MAX_ANIMATION_LAYERS = 4;
+constexpr uint32_t MAX_ANIMATION_TRACKS = 8;</pre>
+  <div class="body"><p>Per entity. A track is one playing clip, fading ones included; an entity that blends gets a row of the blend table (496 B) while it blends, and the <code>Animate</code> pass blends its tracks in a group's shared memory before it walks the nodes. An entity that plays one clip at full weight needs no such row.</p></div>
 </div>
 
 <div class="api" id="ALL_ANIMATION_CLIPS">
@@ -1267,6 +1412,7 @@ while (engine.running())
     std::vector&lt;AnimationJoint&gt;   joints;
     std::vector&lt;float&gt;            morphWeights;
     std::vector&lt;std::string&gt;      morphTargetNames;
+    std::vector&lt;std::string&gt;      nodeNames;
 };
 
 struct AnimationJoint
@@ -1606,7 +1752,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td><samp>environment</samp></td><td>the <samp>.hdr</samp> path and the <a href="#SceneEnvironment"><code>SceneEnvironment</code></a> values</td></tr>
   <tr><td><samp>meshes</samp>, <samp>textures</samp></td><td>a path each (a texture with its <code>Format</code>), listed once; entities and materials hold their index</td></tr>
   <tr><td><samp>materials</samp></td><td><code>PBR</code> and <code>UNLIT</code> materials whole: albedo, metallic, roughness, normal scale, occlusion, emissive, double sided, alpha and blend modes, and per texture slot its texture index, texture coordinate and transform</td></tr>
-  <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name, morph weights</td></tr>
+  <tr><td><samp>entities</samp></td><td>name, mesh, material, position (doubles), rotation <samp>[x, y, z, w]</samp>, scale, the tracks (each <a href="#AnimationPlay"><code>AnimationPlay</code></a> with its clip's name and its fade) and the layers (with their mask node's name), morph weights</td></tr>
   <tr><td><samp>cameras</samp>, <samp>lights</samp></td><td>projection, transform, controller, exposure, bloom and grid; every field of <a href="#Light"><code>Light</code></a></td></tr>
 </table>
 </div>

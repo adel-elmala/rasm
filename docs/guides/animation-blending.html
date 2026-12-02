@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animation Blending · RASM</title>
+<meta name="description" content="How a game plays several clips on one character: tracks and cross-fades, blending rotations with nlerp and the hemisphere fix, layers with masks, additive layers, loop modes, and clip events swept from the clock, then how RASM does it on the GPU with no work per entity on the CPU.">
+<meta name="rasm-sources" content="src/renderer/animationPlayback.h src/renderer/animationPlayback.cpp shaders/passes/animate.slang include/rasm/animation.h examples/36_animation_player/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/animation-blending.js"></script>
+</head>
+<body data-root="../" data-page="guides/animation-blending.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Animation blending: tracks, layers and events</h1>
+<p class="lead">A character walks, then runs. It looks around while it walks. It waves while it runs. Its feet make a sound when they touch the ground. One clip at a time cannot do this. A game plays several clips at once and mixes their poses by <b>weights</b>. This page explains cross-fades, how to mix rotations, layers with masks, additive layers, loop modes and clip events. The <a href="#in-rasm">last part</a> shows how RASM does it on the GPU.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A <b>track</b> is one clip that plays: its time, its speed, its loop mode and its <b>weight</b>.</li>
+    <li>A <b>cross-fade</b> moves the weight from the old clip to the new one over a short time. The weights add up to 1 the whole time, so the pose never sags.</li>
+    <li>Mix rotations (quaternions) by a weighted sum, then normalize: <b>nlerp</b>. First turn each quaternion to the same <b>hemisphere</b>, or the mix goes the long way round.</li>
+    <li>A <b>layer</b> lays its tracks' pose over the layers below. Its <b>cover</b> is min(sum of weights, 1) times the layer's weight. A <b>mask</b> limits it to one node and the nodes below it.</li>
+    <li>An <b>additive</b> layer adds its clip's change from the clip's first key, on top of what lies below.</li>
+    <li><b>Events</b> are times in a clip. Each step of the clock fires the events the clip passed in that step, once each.</li>
+  </ul>
+</div>
+
+<h2 id="tracks"><span class="n">1</span>Tracks: more than one clip at a time</h2>
+
+<p>A track holds one clip and how it plays. Each track has a weight that can change over time. Here a walk fades into a run:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="Two tracks over the clock. The Walk track has weight 1 until 2 seconds, then falls to 0 at 2.5 seconds. The Run track starts at 2 seconds with weight 0 and rises to 1 at 2.5 seconds. Under the graph, the sum of the two weights is 1 at every time.">
+    <text x="20" y="22" class="title">Two tracks, one cross-fade</text>
+    <line x1="70" y1="170" x2="720" y2="170" class="arrow" marker-end="url(#ah)"/>
+    <text x="726" y="174" class="small">clock</text>
+    <line x1="70" y1="170" x2="70" y2="40" class="arrow" marker-end="url(#ah)"/>
+    <text x="62" y="64" class="end small">1</text>
+    <text x="62" y="174" class="end small">0</text>
+    <rect x="330" y="40" width="130" height="130" class="zone"/>
+    <path d="M70,60 L330,60 L460,170 L700,170" class="arrow cpu thick"/>
+    <path d="M330,170 L460,60 L700,60" class="arrow gpu thick"/>
+    <text x="160" y="52" class="small t-cpu">Walk: weight 1</text>
+    <text x="520" y="52" class="small t-gpu">Run: weight 1</text>
+    <text x="395" y="190" class="mid small">fade, 0.5 s</text>
+    <text x="330" y="208" class="mid small t-hot">play Run</text>
+    <line x1="330" y1="196" x2="330" y2="172" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="395" y="226" class="mid small">sum of the weights: 1 at every time</text>
+  </svg>
+  <figcaption>The new track fades in while the old one fades out. When the fade ends, the old track has weight 0 for good and can go.</figcaption>
+</figure>
+
+<p>At a node, the tracks' poses mix by their weights. A translation or a scale is a weighted mean:</p>
+
+<div class="formula">
+  <p class="eq">pose = (w<sub>1</sub> · p<sub>1</sub> + w<sub>2</sub> · p<sub>2</sub> + …) / (w<sub>1</sub> + w<sub>2</sub> + …)</p>
+  <dl>
+    <dt>p<sub>i</sub></dt><dd>track <var>i</var>'s sampled value at this node: its clip at its own time</dd>
+    <dt>w<sub>i</sub></dt><dd>track <var>i</var>'s weight now, 0 or more</dd>
+  </dl>
+</div>
+
+<h2 id="cross-fade"><span class="n">2</span>Cross-fades</h2>
+
+<p>A new clip starts at weight 0 and rises to its target. Every other track of the same set falls to 0 over the same time. Each fade starts <b>from the weight the track has now</b>, not from 1: a clip played in the middle of another fade does not jump.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A cut: the walk's weight drops from 1 to 0 at one instant and the run's weight jumps from 0 to 1. The pose jumps in one frame.">
+      <line x1="20" y1="110" x2="300" y2="110" class="arrow" marker-end="url(#ah)"/>
+      <path d="M20,30 L160,30 L160,110 L290,110" class="arrow cpu thick"/>
+      <path d="M160,110 L160,30 L290,30" class="arrow gpu thick dashed"/>
+      <text x="160" y="130" class="mid small t-bad">the pose jumps here</text>
+    </svg>
+    <h4>Cut</h4>
+    <p>The new clip replaces the old one at once. Fine for a teleport, a pop for a walk that turns into a run.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A cross-fade: the walk's weight falls from 1 to 0 over a short time while the run's weight rises from 0 to 1. The pose moves smoothly.">
+      <line x1="20" y1="110" x2="300" y2="110" class="arrow" marker-end="url(#ah)"/>
+      <path d="M20,30 L130,30 L200,110 L290,110" class="arrow cpu thick"/>
+      <path d="M130,110 L200,30 L290,30" class="arrow gpu thick"/>
+      <text x="165" y="130" class="mid small t-ok">fade time</text>
+    </svg>
+    <h4>Cross-fade</h4>
+    <p>Both clips play during the fade. The weights add up to 1, so the pose moves from one clip to the other.</p>
+  </div>
+</div>
+
+<figure class="lab" data-lab="cross-fade" data-title="Fade a walk into a reach">
+  <figcaption>Move the clock through the fade, then set the fade time to 0 and see the arm jump at 1.5 s.</figcaption>
+</figure>
+
+<p>Weights that are not a fade also work. A <b>blend by speed</b> plays a walk and a run side by side and sets their weights from the character's speed every frame (0.7 walk, 0.3 run). Give the two clips speeds that make their cycles equally long, or their feet go out of step.</p>
+
+<h2 id="rotations"><span class="n">3</span>Mixing rotations: nlerp and the hemisphere fix</h2>
+
+<p>A rotation is a unit quaternion <var>q</var>, and <var>−q</var> is the same rotation. Their plain mean is about 0: a quaternion of no length, which turns any way. The fix: before adding a quaternion, turn it to the same side as the sum so far (or as the pose below). If the dot product is negative, use <var>−q</var>.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A circle with two arrows from its center: q pointing up-right and minus q pointing down-left, nearly opposite. Their mean is a tiny arrow near the center.">
+      <circle cx="160" cy="70" r="55" class="box"/>
+      <line x1="160" y1="70" x2="200" y2="30" class="arrow cpu thick" marker-end="url(#ah-cpu)"/>
+      <line x1="160" y1="70" x2="116" y2="104" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <circle cx="166" cy="66" r="4" class="hot"/>
+      <text x="206" y="28" class="small t-cpu">q₁</text>
+      <text x="96" y="122" class="small t-gpu">−q₂</text>
+      <text x="230" y="80" class="small t-bad">mean ≈ 0</text>
+    </svg>
+    <h4>Plain mean</h4>
+    <p>Two nearly equal turns, written with opposite signs, cancel out. The node spins to a random pose.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same circle: minus q2 is flipped to q2, next to q1. Their mean points between them; normalized, it lies on the circle.">
+      <circle cx="160" cy="62" r="48" class="box"/>
+      <line x1="160" y1="62" x2="194" y2="28" class="arrow cpu thick" marker-end="url(#ah-cpu)"/>
+      <line x1="160" y1="62" x2="200" y2="36" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="160" y1="62" x2="196" y2="26" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+      <text x="212" y="46" class="small t-gpu">q₂ (flipped)</text>
+      <text x="160" y="132" class="mid small t-ok">dot &lt; 0 → use −q, then normalize</text>
+    </svg>
+    <h4>nlerp with the hemisphere fix</h4>
+    <p>Flip, add by weight, normalize. The blend takes the short way, and it costs a few multiplies.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">q = normalize( Σ w<sub>i</sub> · s<sub>i</sub> q<sub>i</sub> ),&nbsp;&nbsp; s<sub>i</sub> = sign( q<sub>i</sub> · sum so far )</p>
+  <dl>
+    <dt>nlerp</dt><dd>not the same as slerp between two keys: it does not move at a constant angle speed. For weights that change smoothly over a fade, nobody can see the difference.</dd>
+    <dt>one track</dt><dd>with weight 1 the sum is the sample itself (or <var>−q</var>, the same turn), so a single clip is not changed by the blend.</dd>
+  </dl>
+</div>
+
+<h2 id="layers"><span class="n">4</span>Layers and masks</h2>
+
+<p>Tracks are grouped in <b>layers</b>. The pose starts at the rest pose; each layer, from the lowest, mixes its tracks and lays the result over what lies below:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A stack of three layers over the rest pose. Layer 0 holds a walk and a run in a cross-fade and covers the whole body. Layer 1 holds a look-around clip masked at the neck: only the neck and head. Layer 2 is additive: a breathing clip adds its change on top. An arrow goes up through the stack to the final pose.">
+    <rect x="40" y="166" width="520" height="30" rx="6" class="box"/>
+    <text x="300" y="186" class="mid small">rest pose: every node's own translation, rotation, scale</text>
+    <rect x="40" y="122" width="520" height="34" rx="6" class="gpu"/>
+    <text x="300" y="144" class="mid small">layer 0: Walk 0.4 + Run 0.6 → cover 1 · the whole body</text>
+    <rect x="40" y="78" width="520" height="34" rx="6" class="shader"/>
+    <text x="300" y="100" class="mid small">layer 1: Look, override, mask = neck → neck and head only</text>
+    <rect x="40" y="34" width="520" height="34" rx="6" class="accent"/>
+    <text x="300" y="56" class="mid small">layer 2: Breathe, additive, weight 0.5 → + half its change</text>
+    <line x1="600" y1="190" x2="600" y2="40" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="614" y="110" class="small">applied from</text>
+    <text x="614" y="125" class="small">the bottom up</text>
+    <text x="614" y="30" class="small t-hot">final pose</text>
+  </svg>
+  <figcaption>Each layer sees the pose of the layers below it. An override layer at full cover replaces it; a weaker cover mixes toward it.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">cover = min( Σ w<sub>i</sub>, 1 ) · layer weight</p>
+  <p class="eq">pose = mix( pose below, layer's mean pose, cover )</p>
+  <dl>
+    <dt>Σ w<sub>i</sub></dt><dd>the layer's tracks' weights. A clip fading in from nothing on an empty layer has a small sum, so it covers little at first: the pose below shows through and the clip grows in.</dd>
+    <dt>layer weight</dt><dd>0 to 1, set by the application, with its own fade.</dd>
+  </dl>
+</div>
+
+<p>A <b>mask</b> names one node. The layer moves that node and every node below it in the tree, and leaves the others as the layers below set them. A node is in the mask when the mask node is the node itself or one of its parents:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A stick figure with every joint highlighted: no mask, the layer moves the whole body.">
+      <path d="M120,70 L120,30 L120,16 M120,30 L150,50 M120,70 L105,120 M120,70 L135,120" class="arrow thick"/>
+      <circle cx="120" cy="12" r="8" class="hot"/><circle cx="120" cy="30" r="4" class="hot"/><circle cx="120" cy="70" r="4" class="hot"/>
+      <circle cx="150" cy="50" r="4" class="hot"/><circle cx="105" cy="120" r="4" class="hot"/><circle cx="135" cy="120" r="4" class="hot"/>
+    </svg>
+    <h4>No mask</h4>
+    <p>The layer takes every node: an override at full cover hides the walk entirely.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same figure: the spine, the arm, the neck and the head are highlighted; the hips and legs are not.">
+      <path d="M120,70 L120,30 L120,16 M120,30 L150,50 M120,70 L105,120 M120,70 L135,120" class="arrow thick"/>
+      <circle cx="120" cy="12" r="8" class="hot"/><circle cx="120" cy="30" r="4" class="hot"/><circle cx="120" cy="70" r="4" class="solid"/>
+      <circle cx="150" cy="50" r="4" class="hot"/><circle cx="105" cy="120" r="4" class="solid"/><circle cx="135" cy="120" r="4" class="solid"/>
+    </svg>
+    <h4>Mask at the spine</h4>
+    <p>The upper body waves; the legs keep walking from the layer below.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same figure: only the neck and head are highlighted.">
+      <path d="M120,70 L120,30 L120,16 M120,30 L150,50 M120,70 L105,120 M120,70 L135,120" class="arrow thick"/>
+      <circle cx="120" cy="12" r="8" class="hot"/><circle cx="120" cy="30" r="4" class="solid"/><circle cx="120" cy="70" r="4" class="solid"/>
+      <circle cx="150" cy="50" r="4" class="solid"/><circle cx="105" cy="120" r="4" class="solid"/><circle cx="135" cy="120" r="4" class="solid"/>
+    </svg>
+    <h4>Mask at the neck</h4>
+    <p>The head looks around while the body does anything else.</p>
+  </div>
+</div>
+
+<p>A track that does not animate a node at all leaves that node to the layers below. A track that animates only some of a node's paths uses the node's rest value for the others.</p>
+
+<h2 id="additive"><span class="n">5</span>Additive layers</h2>
+
+<p>An override layer says "be in this pose". An <b>additive</b> layer says "change the pose by this much". The change is the clip's pose now against its own <b>first key</b>, so a clip made as a small motion (a breath, a lean, a flinch) adds on top of any clip below:</p>
+
+<div class="formula">
+  <p class="eq">Δt = t − t₀ &nbsp;&nbsp; Δr = r · r₀⁻¹ &nbsp;&nbsp; Δs = s / s₀</p>
+  <p class="eq">t += cover · Δt</p>
+  <p class="eq">r = nlerp(1, Δr, cover) · r</p>
+  <p class="eq">s ·= mix(1, Δs, cover)</p>
+  <dl>
+    <dt>t₀, r₀, s₀</dt><dd>the clip's translation, rotation and scale at its first key (its time 0)</dd>
+    <dt>at the first key</dt><dd>the change is nothing: Δt = 0, Δr = the identity, Δs = 1</dd>
+    <dt>on its own first pose</dt><dd>added to the clip's first pose at cover 1, it gives the clip's own pose</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="layer-stack" data-title="Lay a layer over a walk">
+  <figcaption>Pick a mask and a blend. With no mask and override at weight 1, the legs stop walking; with a mask at the spine they keep going.</figcaption>
+</figure>
+
+<h2 id="loops"><span class="n">6</span>Loop modes and speed</h2>
+
+<p>A track's position in its clip is <code class="lang-text">clipTime + (clock − startTime) · speed</code>. The loop mode turns that position into a time inside the clip:</p>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A saw-tooth: the clip time rises to the clip's end and drops back to 0, again and again.">
+      <path d="M20,110 L80,30 L80,110 L140,30 L140,110 L200,30 L200,110" class="arrow gpu thick"/>
+      <line x1="20" y1="110" x2="225" y2="110" class="arrow" marker-end="url(#ah)"/>
+    </svg>
+    <h4>Repeat</h4>
+    <p>Wraps around at the end: a walk cycle.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The clip time rises to the end and stays there.">
+      <path d="M20,110 L80,30 L220,30" class="arrow gpu thick"/>
+      <line x1="20" y1="110" x2="225" y2="110" class="arrow" marker-end="url(#ah)"/>
+    </svg>
+    <h4>Clamp</h4>
+    <p>Holds the last pose after the end: a character that sits down and stays seated.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The clip time rises to the end; the track's weight, drawn below, falls to 0 over the last part and the track ends.">
+      <path d="M20,110 L120,30" class="arrow gpu thick"/>
+      <path d="M20,60 L90,60 L120,110" class="arrow hot thick"/>
+      <line x1="20" y1="110" x2="225" y2="110" class="arrow" marker-end="url(#ah)"/>
+      <text x="130" y="58" class="small t-hot">weight fades out</text>
+    </svg>
+    <h4>Once</h4>
+    <p>Plays to the end, fading out over its fade time, then ends: what lies below shows again. A one-shot attack on an upper layer.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A triangle wave: the clip time rises to the end, then falls back to 0, then rises again.">
+      <path d="M20,110 L80,30 L140,110 L200,30 L225,63" class="arrow gpu thick"/>
+      <line x1="20" y1="110" x2="225" y2="110" class="arrow" marker-end="url(#ah)"/>
+    </svg>
+    <h4>Ping-pong</h4>
+    <p>Forwards, then backwards: a pendulum, a breathing chest.</p>
+  </div>
+</div>
+
+<p>A <b>negative speed</b> plays the same rules backwards: a repeat wraps from 0 to the end, a clamp holds the first pose, a once ends at its first key. Speed 0 pauses. To change the speed without a jump, start the track again at the clock now with the clip time it has now, then give it the new speed.</p>
+
+<h2 id="events"><span class="n">7</span>Events: times in a clip</h2>
+
+<p>A footstep, a sword's hit, a sound: the game wants to know when a clip passes a time. Between two frames the clock moves by a step. Each step fires the events whose position the clip passed <b>in that step</b>, once each:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="The clip's position over the clock as a rising line that wraps at the clip's end. Two dashed lines mark the events at 0.25 and 0.75 seconds. A shaded band marks one step of the clock, from 0.9 to 1.4 seconds; inside it the line crosses the event at 0.25 once, after the wrap: that event fires. The event at 0.75 was crossed in an earlier step.">
+    <text x="20" y="22" class="title">One step of the clock: [from, to)</text>
+    <rect x="304" y="40" width="110" height="140" class="zone"/>
+    <line x1="60" y1="180" x2="720" y2="180" class="arrow" marker-end="url(#ah)"/>
+    <text x="726" y="184" class="small">clock</text>
+    <line x1="60" y1="180" x2="60" y2="40" class="arrow" marker-end="url(#ah)"/>
+    <line x1="60" y1="145" x2="700" y2="145" class="arrow mem dashed"/>
+    <line x1="60" y1="75" x2="700" y2="75" class="arrow mem dashed"/>
+    <text x="52" y="149" class="end small t-mem">0.25</text>
+    <text x="52" y="79" class="end small t-mem">0.75</text>
+    <path d="M60,180 L280,40 L280,180 L500,40 L500,180 L700,53" class="arrow gpu thick"/>
+    <circle cx="335" cy="145" r="6" class="hot"/>
+    <circle cx="225" cy="75" r="6" class="ok"/>
+    <text x="359" y="198" class="mid small">this step</text>
+    <text x="335" y="132" class="mid small t-hot">fires</text>
+    <text x="225" y="62" class="mid small t-ok">an earlier step</text>
+  </svg>
+  <figcaption>The step includes its start and not its end. An event exactly at <var>to</var> fires in the next step, so contiguous steps fire every event exactly once.</figcaption>
+</figure>
+
+<ol class="flow">
+  <li><b>Positions</b> The clip's position at the step's start and end. A repeat passes event <var>e</var> at e + k · d for every whole <var>k</var>; a ping-pong also at 2d − e, on its way back; a clamp or once only at <var>e</var>.</li>
+  <li><b>Fire</b> Every such position inside the step, while the track's weight is above 0, in the order the clock reaches them. Report the clock time and the weight, so the game can ignore a clip that is only 5 % visible.</li>
+  <li class="cpu"><b>Deliver</b> After the clock moves, as a list the game reads. No callback runs inside the engine, so the game can do anything with them.</li>
+</ol>
+
+<div class="callout">
+  <strong>Jumps and steps back</strong>
+  <p>A clock that goes back fires nothing. A clock that jumps hours ahead would fire thousands of footsteps: fire only the last few loops (16 here), the ones close to now.</p>
+</div>
+
+<figure class="lab" data-lab="event-sweep" data-title="Sweep a step of the clock">
+  <figcaption>Move the step over a wrap, switch to ping-pong to see each event twice per period, and try clamp and once after the end.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>A limb spins all the way round in the middle of a fade</dt><dd>Quaternions added without the hemisphere fix: flip each to the side of the sum first.</dd></div>
+  <div><dt>The character sags toward its rest pose during a fade</dt><dd>The weights do not add up to 1: the new clip fades in, but the old one was dropped instead of fading out.</dd></div>
+  <div><dt>A clip played during another fade pops</dt><dd>The fade-out starts from 1 instead of from the weight the track has now.</dd></div>
+  <div><dt>A blended walk and run trip over their feet</dt><dd>Their cycles have different lengths. Give them speeds that make the cycles equal.</dd></div>
+  <div><dt>An upper-body layer freezes the legs</dt><dd>No mask, or a mask on the hips: an override layer then covers the whole body.</dd></div>
+  <div><dt>An additive clip bends the body far away</dt><dd>The clip was made as a full pose, not as a change from its first key: its first key is not a neutral pose.</dd></div>
+  <div><dt>A footstep sounds twice, or never</dt><dd>The step is closed at both ends (twice) or open at both (never). Make it half-open: [from, to).</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>An entity plays up to <code>MAX_ANIMATION_TRACKS</code> (8) tracks on <code>MAX_ANIMATION_LAYERS</code> (4) layers. The CPU keeps each track's play and fade, in doubles on the animation clock. An entity that plays one clip at full weight is posed by the <code>Animate</code> pass as before, bit for bit (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>). An entity that blends gets a row of the blend table, and a blend dispatch (<code>blendMain</code>) in the same <code>Animate</code> pass writes its local matrices and weights first, once per frame for every view. The CPU does nothing per frame per playing entity: only the entities whose clips have events, and those whose tracks end or whose fades are over, are looked at.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 360" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, the Blend dispatch runs one group per blend row: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose. Then the Animate dispatch runs one group per entity row: it samples the one clip of an entity that does not blend, then walks the parents and writes joints and transforms for all.">
+    <text x="20" y="22" class="title t-cpu">CPU, on a change</text>
+    <rect x="20" y="32" width="340" height="56" rx="6" class="cpu"/>
+    <text x="190" y="52" class="mid mono small">playAnimation · setAnimationLayer</text>
+    <text x="190" y="68" class="mid mono small">setAnimationWeight · setAnimationSpeed</text>
+    <text x="190" y="83" class="mid mono small">seekAnimation · stopAnimationLayer</text>
+    <rect x="400" y="32" width="340" height="56" rx="6" class="cpu"/>
+    <text x="570" y="52" class="mid mono small">setAnimationTime</text>
+    <text x="570" y="68" class="mid small">moves the clock, sweeps the events of</text>
+    <text x="570" y="83" class="mid small">eventEntities → getAnimationEvents</text>
+    <line x1="110" y1="88" x2="110" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="290" y1="88" x2="470" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="20" y="114" width="300" height="40" rx="6" class="mem"/>
+    <text x="170" y="132" class="mid small">AnimatedEntity, 120 B: one clip</text>
+    <text x="170" y="147" class="mid small">blendRow: its blend row, or none</text>
+    <rect x="400" y="114" width="340" height="40" rx="6" class="mem"/>
+    <text x="570" y="132" class="mid small">AnimationBlendData, 496 B: 4 layers, 8 tracks</text>
+    <text x="570" y="147" class="mid small">only while the entity blends</text>
+    <line x1="570" y1="154" x2="570" y2="186" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="170" y1="154" x2="170" y2="276" class="arrow mem" marker-end="url(#ah-mem)"/>
+
+    <text x="200" y="180" class="title t-gpu">GPU · blendMain, a group per blend row</text>
+    <rect x="200" y="188" width="540" height="76" rx="6" class="gpu"/>
+    <circle cx="224" cy="212" r="10" class="badge"/><text x="224" y="216" class="badge-n">1</text>
+    <text x="242" y="208" class="small">threads 0–7: each track's time and weight; 0–3: each layer's</text>
+    <text x="242" y="222" class="small">→ shared memory, barrier</text>
+    <circle cx="224" cy="246" r="10" class="badge"/><text x="224" y="250" class="badge-n">2</text>
+    <text x="242" y="243" class="small">per node, layer by layer: weighted sum (rotations aligned),</text>
+    <text x="242" y="257" class="small">cover, override or additive → local matrix and weights</text>
+
+    <text x="20" y="296" class="title t-gpu">GPU · then animateMain, a group per entity row</text>
+    <rect x="20" y="304" width="720" height="44" rx="6" class="gpu"/>
+    <circle cx="44" cy="326" r="10" class="badge"/><text x="44" y="330" class="badge-n">3</text>
+    <text x="62" y="322" class="small">one clip: sample it as before; a blending entity keeps what blendMain wrote</text>
+    <text x="62" y="337" class="small">then for all: walk up the parents, joint matrices, the sub-meshes' transforms and bounds</text>
+  </svg>
+  <figcaption>A node that no track moves keeps its rest matrix. Skinned bounds come from the blended joints, so a fading crowd is culled where it is.</figcaption>
+</figure>
+
+<p>The application plays, fades and listens:</p>
+
+<pre><code>engine.setAnimationTime(seconds);
+engine.playAnimation(fox, {.clip = run, .fadeTime = 0.4f});
+const int32_t neck = engine.findAnimationNode(foxMesh, "b_Neck_04");
+engine.setAnimationLayer(fox, 1, {.maskNode = neck});
+engine.playAnimation(fox, {.clip = survey, .layer = 1});
+
+uint32_t count = 0;
+const rasm::AnimationEventHit *hits = engine.getAnimationEvents(count);
+for (uint32_t i = 0; i &lt; count; ++i)
+{
+    if (hits[i].weight &gt; 0.5f)
+        playFootstep(hits[i].entity, hits[i].id);
+}</code></pre>
+
+<h3>Where RASM follows the textbook, and where it differs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
+  <tr><td>Tracks</td><td>any number</td><td>At most 8 per entity (<code>MAX_ANIMATION_TRACKS</code>), kept by layer, then by play order. A play on a full entity first drops the tracks whose weight stays 0 for good, then the track of its own layer with the lowest weight; with none on its layer it is refused with an error.</td></tr>
+  <tr><td>Who blends</td><td>every pose</td><td>Only an entity with more than one track, a fade, a ONCE end or a layer that is not plain gets a blend row (<code>writeAnimationRow</code>). When its fades are over, <code>syncAnimationEnds</code> settles them and drops the tracks that faded out, and the entity goes back to the one-clip path. A settled fade stays settled when the clock goes back, as a dropped track stays dropped.</td></tr>
+  <tr><td>Cross-fade</td><td>from the current weight</td><td><code>AnimationPlay::fadeTime</code> with <code>crossFade</code> (the default) fades the layer's other tracks out from where their fades are (<code>getFadeWeight</code>); 0 is a cut. <code>crossFade</code> false plays beside them, for a blend by speed.</td></tr>
+  <tr><td>Track identity</td><td>—</td><td><code>setAnimationWeight</code>, <code>seekAnimation</code> and <code>getAnimationState</code> name a track by its layer and clip: the newest such track wins, also for a clip cross-faded into itself (a restart).</td></tr>
+  <tr><td>Rotations</td><td>nlerp, hemisphere fix</td><td><code>alignRotation</code> and <code>addToLayer</code>; the first track turns to the pose below it, an additive one to the identity.</td></tr>
+  <tr><td>Layers</td><td>cover, override, additive</td><td><code>applyLayer</code>: cover = min(sum, 1) × the layer's weight, which fades too (<code>AnimationLayer::fadeTime</code>). With one track of weight 1 the pose is the sample to the bit: one clip alone draws exactly its own pose.</td></tr>
+  <tr><td>Masks</td><td>a node and those below it</td><td><code>AnimationLayer::maskNode</code>, an index from <code>findAnimationNode</code> (the glTF node's name). Masks do not filter morph weights: a weight blends on every layer.</td></tr>
+  <tr><td>Additive</td><td>change from the first key</td><td><code>AnimationBlend::ADDITIVE</code>: the reference is the clip sampled at time 0 (<code>getAdditiveDelta</code>).</td></tr>
+  <tr><td>Loop modes</td><td>repeat, clamp, once, ping-pong</td><td><code>AnimationLoop</code>. A ONCE track fades out over its <code>fadeTime</code> before its end (<code>getTrackEndClock</code>), then goes. <code>setAnimationSpeed</code> starts the layer's tracks again at the clock now (<code>rephaseTrack</code>).</td></tr>
+  <tr><td>Events</td><td>half-open steps, delivered later</td><td><code>setAnimationEvents</code> per clip of a mesh; <code>setAnimationTime</code> sweeps them (<code>collectTrackEvents</code>) and <code>getAnimationEvents</code> lists them until the next call, by entity, then layer, then clock (<code>isEarlierHit</code>). A step of more than <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops fires the last 16. The list keeps its capacity: no allocation in a steady game.</td></tr>
+  <tr><td>Motion vectors</td><td>—</td><td>A cut, a seek, a new blend or mask start the motion again for one frame. A weight change, a fade or a new speed do not: they move the pose smoothly.</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>496 B</b><span>a row of the blend table, only while an entity blends</span><small>16 B + 4 · 24 B + 8 · 48 B</small></div>
+  <div><b>0</b><span>CPU work per frame per playing entity</span><small>only entities with events or an ending track</small></div>
+  <div><b>8</b><span>threads of a group that compute track times and weights</span><small>then shared by the node threads</small></div>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The public types</td><td><code>AnimationPlay</code>, <code>AnimationLoop</code>, <code>AnimationBlend</code>, <code>AnimationLayer</code>, <code>AnimationEvent</code>, <code>AnimationEventHit</code>, <code>AnimationState</code> in <code>include/rasm/animation.h</code></td></tr>
+  <tr><td>The rules (pure CPU, tested)</td><td><code>getTrackWeight</code>, <code>getTrackClipTime</code>, <code>getTrackDeadline</code>, <code>collectTrackEvents</code>, <code>applyLayer</code> in <code>src/renderer/animationPlayback.cpp</code>; <code>tests/animationPlaybackTests.cpp</code></td></tr>
+  <tr><td>The calls</td><td><code>Renderer::playAnimation</code>, <code>Renderer::setAnimationLayer</code>, <code>Renderer::addAnimationTrack</code>, <code>Renderer::syncAnimationEnds</code>, <code>Renderer::sweepAnimationEvents</code> in <code>src/renderer/animationPlayback.cpp</code>; the row in <code>Renderer::writeAnimationRow</code> (<code>src/renderer/animation.cpp</code>)</td></tr>
+  <tr><td>The GPU blend</td><td><code>blendMain</code>, <code>getTrackTime</code>, <code>getNodeLayers</code>, then <code>animateMain</code> in <code>shaders/passes/animate.slang</code>; <code>AnimationBlendData</code>, <code>AnimationTrackData</code>, <code>AnimationLayerData</code> in <code>shaders/lib/animationTypes.slang</code>; the blend table <code>GpuAnimation::blends</code>, grown ×2 by <code>GpuTable::grow</code></td></tr>
+  <tr><td>Scene files</td><td>The tracks and layers, with their fades, in <code>saveScene</code> / <code>loadScene</code> (<a href="scene-files.html">Scene files</a>)</td></tr>
+  <tr><td>Example</td><td><code>examples/36_animation_player</code>: cross-fades, a blend by speed, a masked and an additive layer, a one-shot, a ping-pong, footstep markers</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li><code>animate.slang</code> and <code>animationPlayback.cpp</code> follow the same rules. A change to one changes the other, and the unit tests.</li>
+    <li>One clip at full weight never goes through <code>blendMain</code>: <code>animateMain</code> samples it as it did before blending existed, and the existing golden images prove it. The blend of one track at weight 1 gives the same bits too (<code>tests/animationPlaybackTests.cpp</code>).</li>
+    <li>A weight change is not a jump: only a cut, a seek, a new blend or a new mask reset the motion.</li>
+    <li>Times on the GPU are floats since the clock's base; every playing row is written again when the base moves.</li>
+    <li>Events are read after <code>setAnimationTime</code>, never delivered by a callback inside the engine.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Jason Gregory, <i>Game Engine Architecture</i>, chapter "Animation Systems": blending, partial-skeleton and additive blends.</li>
+  <li>Unreal Engine documentation, <i>Animation Blueprints</i> (blend nodes, layered blend per bone, additive animations).</li>
+  <li>Jonathan Blow, <i>Understanding Slerp, Then Not Using It</i>, The Inner Product, 2004: nlerp.</li>
+  <li><a href="keyframe-animation.html">Keyframe animation</a>, <a href="skinning.html">Skinning</a>, <a href="morph-targets.html">Morph targets</a>, <a href="taa.html">TAA</a>.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

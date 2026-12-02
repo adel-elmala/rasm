@@ -184,7 +184,7 @@
   "entities": [
     {"name": "ground", "mesh": 0, "material": 0, "position": [...], ...},
     {"name": "helmet", "mesh": 1, "position": [...], ...},
-    {"name": "fox", "mesh": 2, ..., "animation": {"clip": "Run", ...}},
+    {"name": "fox", "mesh": 2, ..., "tracks": [{"clip": "Run", ...}]},
     ...
   ],
   "cameras": [...],
@@ -505,7 +505,7 @@
 
 <h2 id="animation"><span class="n">8</span>Animations go on from the saved pose</h2>
 
-<p>A playing clip is a start time on the program's clock, a speed and a phase: the clip time is <code class="lang-text">clipTime + (clock − startTime) · speed</code>. The file keeps each play as it is, and the clock at the save. The loading program's clock can show any time, so the loader moves each start time by the difference:</p>
+<p>A playing clip is a start time on the program's clock, a speed and a phase: the clip time is <code class="lang-text">clipTime + (clock − startTime) · speed</code>. The file keeps each play as it is, and the clock at the save. The loading program's clock can show any time, so the loader moves each start time, and each fade's start and end, by the difference:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 220" role="img" aria-label="Two clock lines. The saving program: a play starts at 0.4 s with speed 0.8; it is saved at 1.25 s, when the clip time is 0.68 s. The loading program's clock is at 5.0 s. The start time moves by 5.0 minus 1.25 to 4.15 s, so at 5.0 s the clip time is again 0.68 s: the same pose.">
@@ -604,13 +604,13 @@
 {"name": "fox", "mesh": 2, "position": [1.4500000476837158, 0, 0],
  "rotation": [-0.0, -0.43496552, -0.0, 0.90044713],
  "scale": [0.009, 0.009, 0.009],
- "animation": {"clip": "Run", "clipIndex": 2, "startTime": 0.4, "clipTime": 0,
-               "speed": 0.8, "loop": true}}</code></pre>
+ "tracks": [{"clip": "Run", "clipIndex": 2, "startTime": 0.4, "clipTime": 0,
+             "speed": 0.8, "loop": "REPEAT"}]}</code></pre>
 
 <ul>
   <li>The ground's height is <samp>-0.05000000074505806</samp>, not <samp>-0.05</samp>. The program gave the position as a float, <samp>-0.05f</samp>, which is that double. The file keeps the exact value the level has, so the second program puts the ground at the same height.</li>
   <li>The fox's rotation is a float: <samp>-0.43496552</samp> has 8 digits, the most a float needs here. Its two zeros are <samp>-0.0</samp>: negative zeros, kept.</li>
-  <li>The fox plays clip <samp>Run</samp>, index 2, from 0.4 s at speed 0.8; the file's clock is 1.25 s.</li>
+  <li>The fox plays clip <samp>Run</samp>, index 2, from 0.4 s at speed 0.8; the file's clock is 1.25 s. A track writes only what differs from a play's defaults: a second layer, a fade under way (its weights and times), a weight other than 1. The layers' settings, when the application set any, follow as <samp>layers</samp>, a mask by its node's name.</li>
 </ul>
 
 <div class="stats">
@@ -730,7 +730,7 @@ rasm::destroyLoadedScene(engine, loaded);</code></pre>
   <tr><td>Numbers</td><td>shortest exact</td><td><code>putDouble</code> and <code>putFloat</code> use fmt's shortest form. <code>putFloat</code> reads its text back as nlohmann does (<code>readBack</code>) and writes the double's form for the two floats of section 5. <code>readFloat</code> refuses a number at or past <code>FLT_MAX</code> plus half its step.</td></tr>
   <tr><td>Checks</td><td>all before making</td><td>Files up to 1 GiB (<code>MAX_SCENE_FILE_BYTES</code>), strings up to <code>SCENE_FILE_MAX_STRING</code> (4096 bytes), assets, materials and lights up to <code>SCENE_FILE_MAX_ASSETS</code> (2<sup>20</sup>), entities up to <code>MAX_ENTITIES_PER_SCENE</code>, cameras up to <code>MAX_CAMERAS_PER_SCENE</code>, morph weights up to <code>SCENE_FILE_MAX_MORPH_WEIGHTS</code>. A failure logs <samp>loadScene: &lt;file&gt;: &lt;where&gt;: &lt;what&gt;</samp>.</td></tr>
   <tr><td>Rollback</td><td>nothing kept</td><td><code>SceneFiles::make</code> adds each handle to the <code>LoadedScene</code> as it makes it; on a failure <code>SceneFiles::destroy</code> destroys the scene, entities, cameras, lights, materials and environment, and <code>SceneFiles::destroyAssets</code> the meshes and textures the load added to the loader's cache; the log ends with <samp>nothing of it was kept</samp>. A mesh or texture the cache held already stays.</td></tr>
-  <tr><td>Animation</td><td>shift by the clocks</td><td><samp>animationTime</samp> is <code>getAnimationTime</code> at the save; <code>make</code> adds <code>getAnimationTime</code> − <samp>animationTime</samp> to each <code>startTime</code>. A clip is found with <code>findAnimation</code> by name when <code>isLoaded</code> says the mesh is in, else by <samp>clipIndex</samp>; <samp>allClips</samp> is <code>ALL_ANIMATION_CLIPS</code>.</td></tr>
+  <tr><td>Animation</td><td>shift by the clocks</td><td><samp>animationTime</samp> is <code>getAnimationTime</code> at the save; <code>make</code> adds <code>getAnimationTime</code> − <samp>animationTime</samp> to each <code>startTime</code>. A clip is found with <code>findAnimation</code> by name when <code>isLoaded</code> says the mesh is in, else by <samp>clipIndex</samp>; <samp>allClips</samp> is <code>ALL_ANIMATION_CLIPS</code>. Every track (<samp>tracks</samp>) keeps its fade, moved like its start; the layers (<samp>layers</samp>) keep their weight, fade, blend and mask, a mask node found with <code>findAnimationNode</code> by name. The older <samp>animation</samp> key, one clip, is still read.</td></tr>
   <tr><td>Finding objects</td><td>—</td><td>By file order in <code>LoadedScene</code>'s lists, or <code>findLoadedEntity</code> by name (the first match: names may repeat).</td></tr>
 </table>
 </div>
