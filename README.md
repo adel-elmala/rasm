@@ -55,12 +55,15 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 - Cascaded shadow maps for directional lights, and shadows for spot and point lights.
 - Clustered forward lighting: 16K lights by default, and more if you raise the limit.
 - HDR rendering with AgX tone mapping and exposure, bloom, MSAA and TAA.
+- Order-independent transparency (weighted blended), GPU particles and projected decals.
+- Animation playback with layers, cross-fades and events, attachments to animated nodes, and root motion.
 - Debug views (normals, overdraw, LODs, culling, light counts) and a GPU buffer inspector.
 
 **Assets and streaming**
 - glTF 2.0 (skinning, morph targets, node animation), OBJ, KTX2 textures, Radiance HDR environments, and LAS/LAZ point clouds.
 - Background loading on a worker pool, with uploads on the transfer queue.
 - Tile streaming under a GPU memory budget, with a parent tile shown while a finer one loads.
+- An asset cooking tool, `rasm-cook`, for models, textures, environments and precompiled shader packs, and scene files that save and load a scene.
 
 **Large worlds and maps**
 - Double-precision positions, camera-relative rendering and reversed-Z: geometry thousands of kilometres from the origin renders without jitter.
@@ -74,6 +77,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 - Instanced glyphs (arrows, spheres or any mesh), culled per instance on the GPU, for vector fields and markers in the millions.
 - Colormaps (viridis, turbo, magma and more) for points, glyphs and data lines.
 - Orthographic views with pan and zoom at the cursor, and anti-aliased reference grids that stay sharp at any zoom.
+- Image export at any size, drawn in tiles, to PNG or EXR.
 
 **Embedding**
 - Use the whole `Engine`, or only the `Renderer` on your own window and event loop, without SDL or the file loaders.
@@ -185,7 +189,7 @@ int main()
 
 ## Examples
 
-The [`examples/`](examples) folder has 34 programs, each built around one feature. Some highlights:
+The [`examples/`](examples) folder has 40 programs, each built around one feature. Some highlights:
 
 | Example | Shows |
 |---|---|
@@ -218,13 +222,9 @@ The documentation is a set of HTML pages in [`docs/`](docs). Open [`docs/index.h
 
 ## Status and roadmap
 
-Development follows a phased [development plan](docs/development_plan.md). Phases 0 to 4 are complete: stabilization, foundations, the GPU-driven scene, the render graph and the core rendering features. Phase 5, integration for the target audiences, is in progress: embedding and map-engine support are done, and most of the visualization tools are done.
+Development follows a phased [development plan](docs/development_plan.md). Phases 0 to 5 are complete: stabilization, foundations, the GPU-driven scene, the render graph, the core rendering features, and integration for the target audiences (embedding, map engines, visualization tools and games). Version 0.1.0 is the first release; the [changelog](CHANGELOG.md) lists what it contains.
 
-Next:
-- Order-independent transparency, and image export at any resolution.
-- The rest of the C++ API in the C API.
-- Scene serialization, an asset cooking step, particles and decals.
-- New backends: Metal, Direct3D 12 and WebGPU.
+Next, phase 6: new backends, Metal, Direct3D 12 and WebGPU.
 
 Known issues and design notes are tracked in [`docs/code_review.md`](docs/code_review.md).
 
@@ -243,7 +243,7 @@ CI builds and tests every pull request on Windows and macOS. On Windows it also 
 
 ## Acknowledgements
 
-RASM builds on these open-source projects: [volk](https://github.com/zeux/volk), [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator), [Slang](https://github.com/shader-slang/slang), [SDL](https://github.com/libsdl-org/SDL), [glm](https://github.com/g-truc/glm), [meshoptimizer](https://github.com/zeux/meshoptimizer), [tinygltf](https://github.com/syoyo/tinygltf), [tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), [KTX-Software](https://github.com/KhronosGroup/KTX-Software), [LASzip](https://github.com/LASzip/LASzip), [earcut.hpp](https://github.com/mapbox/earcut.hpp), [stb](https://github.com/nothings/stb), [Dear ImGui](https://github.com/ocornut/imgui), [Tracy](https://github.com/wolfpld/tracy), [spdlog](https://github.com/gabime/spdlog) and [doctest](https://github.com/doctest/doctest).
+RASM builds on these open-source projects: [volk](https://github.com/zeux/volk), [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator), [Slang](https://github.com/shader-slang/slang), [SDL](https://github.com/libsdl-org/SDL), [glm](https://github.com/g-truc/glm), [meshoptimizer](https://github.com/zeux/meshoptimizer), [tinygltf](https://github.com/syoyo/tinygltf), [tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), [KTX-Software](https://github.com/KhronosGroup/KTX-Software), [LASzip](https://github.com/LASzip/LASzip), [earcut.hpp](https://github.com/mapbox/earcut.hpp), [stb](https://github.com/nothings/stb), [Dear ImGui](https://github.com/ocornut/imgui), [Tracy](https://github.com/wolfpld/tracy), [spdlog](https://github.com/gabime/spdlog), [JSON for Modern C++](https://github.com/nlohmann/json), [zlib](https://zlib.net) and [doctest](https://github.com/doctest/doctest).
 
 Sample models come from the [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) and other sources, each under its own license. The Venice Sunset environment is by Greg Zaal, from [Poly Haven](https://polyhaven.com/a/venice_sunset) (CC0).
 
