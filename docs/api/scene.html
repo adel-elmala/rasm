@@ -1456,6 +1456,35 @@ enum class AnimationInterpolation : uint32_t { STEP, LINEAR, CUBICSPLINE };</pre
   <div class="body"><p>What the import keeps of a glTF file's animations, in <code>GLTFRaw::animation</code>. <code>nodes</code> holds only the nodes a clip can move, parents before children, with their rest pose (a node below static parents hangs below an extra node whose <code>rest</code> is their world matrix). Each sampler's values are vec4s: a quaternion x, y, z, w, or a translation or scale with w = 0; <code>CUBICSPLINE</code> stores an in-tangent, the value and an out-tangent per key. A sampler that does not parse is skipped with a warning, and its clip keeps its index. <code>joints</code> holds every skin a sub-mesh uses, one skin after another: each joint's node in <code>nodes</code> (a joint is always kept, moved or not) and its inverse bind matrix (the identity when the file has none). <code>morphWeights</code> holds the rest weights of every node that draws a morphed mesh, one node after another (the node's, else the mesh's, else 0), and <code>morphTargetNames</code> one name per weight. A glTF weights sampler becomes one sampler per target, its value in x, and one <code>AnimationPath::WEIGHTS</code> channel per weight, whose <code>node</code> is the weight's index in <code>morphWeights</code>.</p></div>
 </div>
 
+<h3 id="attachments">Attachments, pose queries and root motion</h3>
+
+<p>An entity can hang on a node of an animated one, the CPU can ask where a node is, and a clip can move its entity (<a href="../guides/attachments-root-motion.html">Attachments and root motion</a>).</p>
+
+<div class="api" id="attachEntity">
+  <pre class="sig">bool attachEntity(EntityHandle child, EntityHandle parent, int32_t node);
+void detachEntity(EntityHandle child);
+bool getAttachment(EntityHandle child, EntityHandle&amp; parent, int32_t&amp; node) const;</pre>
+  <div class="body"><p>Makes the child's <code>Transform</code> local to the parent's <var>node</var> (<code>findAnimationNode</code>): the <code>Animate</code> pass places it every frame at parent entity · node world · child, on the GPU, after the parent's pose, so it never lags the node, is culled and shadowed where it hangs, and has motion vectors. A parent that plays nothing is posed at rest. The child must play no animation and its mesh must not be skinned or morphed; a parent cannot be attached itself, and a child cannot have children. False with an error for a bad handle or node, or such an entity. A child whose mesh, or whose parent's mesh, still loads is placed once both are in (a node it then lacks detaches it with an error). Attaching an attached child moves it to the new node, its transform now local to that one. <code>updateTransform</code> on the child changes its local transform. <code>detachEntity</code> leaves the child where it is now, as its world transform (position, rotation and scale of the matrix <code>getAnimationNodeTransform</code> gives, times its local one); destroying the parent or either mesh does the same. A child cannot play a clip while attached. <code>getAttachment</code> gives the parent and node, false for an entity that is not attached.</p>
+  <pre><code>const int32_t hand = engine.findAnimationNode(foxMesh, "b_RightHand_08");
+engine.attachEntity(sword, fox, hand);</code></pre></div>
+</div>
+
+<div class="api" id="getAnimationNodeTransform">
+  <pre class="sig">bool getAnimationNodeTransform(EntityHandle entity, int32_t node, glm::dmat4&amp; world) const;</pre>
+  <div class="body"><p>The node's world matrix at the animation clock now: the entity's matrix times the node's matrix in the mesh's space, sampled on the CPU from the mesh's keyframes by the rules the GPU poses with (its tracks, fades, layers, masks, additive layers and root motion; the rest pose when it plays nothing). In doubles, so it is exact far from the origin. Only the node and its parents are sampled: a few microseconds, for gameplay (a spark at a sword's tip, a shot from a hand), not for every node every frame. False with an error while the mesh loads, for a mesh with no animation nodes, or for a node out of range.</p></div>
+</div>
+
+<div class="api" id="setRootMotion">
+  <pre class="sig">void       setRootMotion(EntityHandle entity, int32_t node);
+glm::dvec3 takeRootMotion(EntityHandle entity);</pre>
+  <div class="body"><p><code>setRootMotion</code> makes <var>node</var> (<code>findAnimationNode</code>, −1 for none) the entity's root: its pose keeps the node's translation at each clip's first key, and each <code>setAnimationTime</code> adds the node's travel since the last one, across loops, blended by the tracks' and layers' weights as the pose is, and turned into world space by the node's parents and the entity's transform. <code>takeRootMotion</code> gives that sum and starts a new one; the application moves the entity by it. A clip that does not move the node holds it still by its weight, so a cross-fade to an idle slows the entity down. Translation only: a turn of the node stays in the pose (<code>D64</code>). Setting it is a jump: the pose has no motion from the frame before for one frame.</p>
+  <pre><code>engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"));
+engine.setAnimationTime(seconds);
+rasm::Transform transform = engine.getTransform(walker);
+transform.position += engine.takeRootMotion(walker);
+engine.updateTransform(walker, transform);</code></pre></div>
+</div>
+
 <h2 id="morph-targets"><span class="n">11</span>Morph targets</h2>
 
 <p>A glTF mesh with morph targets has a list of weights per entity. The GPU adds each target's deltas, times its weight, to the vertices once per frame, before the skin, for every view (<a href="../guides/morph-targets.html">Morph targets</a>). A weight comes from the application when it set one, else from the playing clip's weights channel, else from the mesh's rest weights.</p>
