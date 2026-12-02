@@ -666,7 +666,7 @@ python tools/dxil_check.py</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>DXIL is compiled but never run: the D3D12 device comes next in phase 6, and then the image tests show whether it reads what Vulkan reads. Examples 01 and 06 push arrays of words, which a D3D12 constant buffer spreads over 16-byte rows: they change when D3D12 runs them. WGSL follows with WebGPU's storage pools.</p>
+  <p>DXIL is compiled but never run: the D3D12 device comes next in phase 6, and then the image tests show whether it reads what Vulkan reads. Examples 01 and 06 push arrays of words, which a D3D12 constant buffer spreads over 16-byte rows, and TAA packs two texture indices in one word, leaving no bits for their samplers: they change when D3D12 runs them. WGSL follows with WebGPU's storage pools.</p>
 </div>
 
 <h3>Further reading</h3>

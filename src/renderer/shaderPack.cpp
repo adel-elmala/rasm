@@ -21,7 +21,7 @@ namespace rasm
         constexpr uint32_t SHADER_PACK_MAGIC = 0x4b415052;   // "RPAK"
         constexpr uint32_t SHADER_RECORD_MAGIC = 0x43455252; // "RREC"
         constexpr uint32_t SHADER_RECORD_VERSION = 1;
-        // The magic, the version and the index's size.
+        // The magic, the version, the target and the index's size.
         constexpr size_t PACK_HEADER_BYTES = 20;
     }
 

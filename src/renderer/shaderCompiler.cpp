@@ -877,7 +877,6 @@ namespace rasm
             return valid;
         }
 
-        // A source's variant: its first lines when they are #define lines, which getShaderVariant puts before a file.
         const char *getTargetName(ShaderCompiler::Target target)
         {
             switch (target)
@@ -907,6 +906,7 @@ namespace rasm
             return false;
         }
 
+        // A source's variant: its first lines when they are #define lines, which getShaderVariant puts before a file.
         std::string getVariantDefines(const std::string &source)
         {
             size_t end = 0;

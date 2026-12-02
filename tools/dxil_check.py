@@ -6,7 +6,8 @@ D3D12 device yet.
 
 It runs rasm-cook shaders --target dxil in N processes, each with --shard i/N and one thread: DXC, which Slang runs
 inside the process, gets little faster with more threads of one process, and as much faster with more processes. Each
-shard writes build/dxil/shard-<i>.rpak. rasm-cook needs DXC beside it: build with -DRASM_D3D12=ON. The exit code is 1
+shard writes build/dxil/shard-<i>.rpak, from nothing: a pack kept from a run before would skip the struct checks of
+the shaders it already holds. rasm-cook needs DXC beside it: build with -DRASM_D3D12=ON. The exit code is 1
 when any shader does not compile or its structs do not match.
 """
 
@@ -47,6 +48,7 @@ def main():
     start = time.monotonic()
 
     def run(index):
+        (OUT / f"shard-{index}.rpak").unlink(missing_ok=True)
         command = [str(cook), "shaders", "--shaders", args.shaders, "--out", str(OUT / f"shard-{index}.rpak"), "--target", "dxil",
                    "--threads", "1", "--shard", f"{index}/{jobs}"]
         return subprocess.run(command, capture_output=True, text=True, errors="replace")

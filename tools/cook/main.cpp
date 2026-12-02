@@ -101,10 +101,24 @@ namespace
                 options.depfile = argv[++i];
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
-            else if (std::strcmp(arg, "--shard") == 0 && hasValue && parseShard(argv[i + 1], options.shardIndex, options.shardCount))
-                ++i;
-            else if (std::strcmp(arg, "--target") == 0 && hasValue && (std::strcmp(argv[i + 1], "spirv") == 0 || std::strcmp(argv[i + 1], "dxil") == 0))
-                options.target = std::strcmp(argv[++i], "dxil") == 0 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+            else if (std::strcmp(arg, "--shard") == 0 && hasValue)
+            {
+                if (!parseShard(argv[++i], options.shardIndex, options.shardCount))
+                {
+                    spdlog::error("rasm-cook shaders: --shard {}: expected <i>/<n> with i < n.", argv[i]);
+                    return 2;
+                }
+            }
+            else if (std::strcmp(arg, "--target") == 0 && hasValue)
+            {
+                const char *target = argv[++i];
+                if (std::strcmp(target, "spirv") != 0 && std::strcmp(target, "dxil") != 0)
+                {
+                    spdlog::error("rasm-cook shaders: --target {}: expected spirv or dxil.", target);
+                    return 2;
+                }
+                options.target = std::strcmp(target, "dxil") == 0 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+            }
             else
             {
                 spdlog::error("rasm-cook shaders: unknown option {} (--help lists them).", arg);
