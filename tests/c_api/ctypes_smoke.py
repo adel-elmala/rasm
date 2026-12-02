@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 23
+API_VERSION = (1 << 16) | 24
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -236,6 +236,24 @@ class SceneSaveOptions(Structure):
     _fields_ = [("size", c_uint32), ("mesh_files", POINTER(SceneMeshFile)), ("mesh_file_count", c_uint32), ("skip_unsaved", c_uint32)]
 
 
+class AnimationPlay(Structure):
+    _fields_ = [("size", c_uint32), ("clip", c_uint32), ("start_time", c_double), ("clip_time", c_float), ("speed", c_float), ("loop", c_uint32),
+                ("loop_mode", c_uint32), ("layer", c_uint32), ("fade_time", c_float), ("weight", c_float), ("cross_fade", c_uint32)]
+
+
+class AnimationLayer(Structure):
+    _fields_ = [("size", c_uint32), ("weight", c_float), ("fade_time", c_float), ("blend", c_uint32), ("mask_node", c_int32)]
+
+
+class AnimationState(Structure):
+    _fields_ = [("size", c_uint32), ("playing", c_uint32), ("clip", c_uint32), ("clip_time", c_float), ("speed", c_float), ("weight", c_float),
+                ("loop_mode", c_uint32), ("track_count", c_uint32)]
+
+
+class AnimationEvent(Structure):
+    _fields_ = [("time", c_float), ("id", c_uint32)]
+
+
 class ImageData(Structure):
     _fields_ = [("width", c_uint32), ("height", c_uint32), ("format", c_uint32), ("pixels", POINTER(c_uint8)),
                 ("byte_size", c_uint64)]
@@ -334,6 +352,15 @@ def declare(lib):
         "rasm_destroy_loaded_scene": (c_int32, [c_void_p, c_void_p]),
         "rasm_loaded_scene_destroy": (None, [c_void_p]),
         "rasm_get_animation_time": (c_double, [c_void_p]),
+        "rasm_animation_play_init": (c_int32, [POINTER(AnimationPlay), c_uint32]),
+        "rasm_play_animation": (c_int32, [c_void_p, Handle, POINTER(AnimationPlay)]),
+        "rasm_animation_layer_init": (c_int32, [POINTER(AnimationLayer), c_uint32]),
+        "rasm_set_animation_layer": (c_int32, [c_void_p, Handle, c_uint32, POINTER(AnimationLayer)]),
+        "rasm_get_animation_state": (c_int32, [c_void_p, Handle, c_uint32, POINTER(AnimationState)]),
+        "rasm_set_animation_events": (c_int32, [c_void_p, Handle, c_uint32, POINTER(AnimationEvent), c_uint32]),
+        "rasm_get_animation_event_count": (c_uint32, [c_void_p]),
+        "rasm_get_animation_node_count": (c_uint32, [c_void_p, Handle]),
+        "rasm_find_animation_node": (c_int32, [c_void_p, Handle, c_char_p]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -758,6 +785,26 @@ def main():
 
         placed = far(0.0, 0.0, 0.0)
         check(lib.rasm_update_transform_d(renderer, entity, byref(placed)) == OK, "rasm_update_transform_d", lib)
+
+        # Animation playback (1.24) on a mesh without clips: the structs' defaults, and calls that find nothing.
+        play = AnimationPlay()
+        check(lib.rasm_animation_play_init(byref(play), ctypes.sizeof(play)) == OK and play.loop == TRUE and play.loop_mode == 0 and
+              play.layer == 0 and play.weight == 1.0 and play.cross_fade == TRUE, "rasm_animation_play_init's 1.24 defaults", lib)
+        layer = AnimationLayer()
+        check(lib.rasm_animation_layer_init(byref(layer), ctypes.sizeof(layer)) == OK and layer.weight == 1.0 and layer.blend == 0 and layer.mask_node == -1,
+              "rasm_animation_layer_init", lib)
+        state = AnimationState()
+        state.size = ctypes.sizeof(state)
+        check(lib.rasm_get_animation_state(renderer, entity, 0, byref(state)) == ERROR_FAILED and state.track_count == 0, "a quad plays no track", lib)
+        check(lib.rasm_get_animation_node_count(renderer, mesh) == 0 and lib.rasm_find_animation_node(renderer, mesh, b"hand") == -1, "a quad has no nodes", lib)
+        check(lib.rasm_get_animation_event_count(renderer) == 0, "no event before the clock moves", lib)
+        expected = len(errors)
+        check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "a quad has no clip to play", lib)
+        step = AnimationEvent(0.5, 7)
+        check(lib.rasm_set_animation_events(renderer, mesh, 0, byref(step), 1) == ERROR_FAILED, "a quad has no clip to hear", lib)
+        play.layer = 4
+        check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "layer 4 is past RASM_MAX_ANIMATION_LAYERS", lib)
+        del errors[expected:]
         back = TransformD()
         check(lib.rasm_get_transform_d(renderer, entity, byref(back)) == OK and same(back.position, placed.position),
               "the entity's position comes back bit for bit", lib)

@@ -11,6 +11,17 @@
 static const uint   INTERPOLATION_STEP          = 0;
 static const uint   INTERPOLATION_LINEAR        = 1;
 static const uint   INTERPOLATION_CUBICSPLINE   = 2;
+// Must match rasm::AnimationLoop and rasm::AnimationBlend.
+static const uint   LOOP_REPEAT                 = 0;
+static const uint   LOOP_CLAMP                  = 1;
+static const uint   LOOP_ONCE                   = 2;
+static const uint   LOOP_PING_PONG              = 3;
+static const uint   BLEND_OVERRIDE              = 0;
+static const uint   BLEND_ADDITIVE              = 1;
+// Must match rasm::MAX_ANIMATION_LAYERS and MAX_ANIMATION_TRACKS.
+static const uint   MAX_ANIMATION_LAYERS        = 4;
+static const uint   MAX_ANIMATION_TRACKS        = 8;
+static const uint   NO_BLEND_ROW                = 0xFFFFFFFF;
 // Must match NO_WEIGHT_OVERRIDE in src/renderer/animation.cpp: a quiet NaN, compared by its bits, where setMorphWeights
 // sets no weight.
 static const uint   NO_WEIGHT_OVERRIDE          = 0x7FC00000;
@@ -90,6 +101,33 @@ struct AnimationMeshData
     uint32_t                padding;
 };
 
+// A clip that plays on an animated entity. Times are on the animation clock since its base.
+struct AnimationTrackData
+{
+    int32_t             clip;               // its channel row in AnimationMeshData::channels
+    uint32_t            loop;               // LOOP_*
+    uint32_t            layer;              // the tracks come sorted by layer
+    float               phase;              // the clip's time at the clock's base
+    float               speed;
+    float               duration;
+    float               weightFrom;         // the weight goes from weightFrom at fadeStart to weightTo at fadeEnd
+    float               weightTo;
+    float               fadeStart;
+    float               fadeEnd;
+    float               endClock;           // ONCE: the weight reaches 0 here, fading over endFade
+    float               endFade;            // < 0: no end
+};
+
+struct AnimationLayerData
+{
+    float               weightFrom;
+    float               weightTo;
+    float               fadeStart;
+    float               fadeEnd;
+    int32_t             maskNode;           // -1: every node
+    uint32_t            blend;              // BLEND_*
+};
+
 // A row of the animated entity table, written by the CPU when an entity plays, stops or moves.
 struct AnimatedEntity
 {
@@ -97,18 +135,28 @@ struct AnimatedEntity
     float3              translationLow;
     uint32_t            rowPadding;
     AnimationMeshData*  mesh;
-    float               phase;              // the clip's time at the clock's base
+    float               phase;              // one track: the clip's time at the clock's base
     float               speed;
     float               duration;
-    int32_t             clip;               // -1: no clip plays
-    uint32_t            loop;
+    int32_t             clip;               // its channel row; -1: the passes skip the row
+    uint32_t            loop;               // LOOP_*
     uint32_t            firstTransform;     // its first row in AnimationFrame::transforms
     uint32_t            firstNode;          // its first node in AnimationFrame::pose
     uint32_t            resetSync;          // the sync whose frame has no motion from the frame before
     uint32_t            firstJoint;         // its first joint matrix in AnimationFrame::joints
     uint32_t            firstSkinnedVertex; // its first vertex in AnimationFrame::skinnedVertices
     uint32_t            firstWeight;        // its first weight in AnimationFrame::weights and weightOverrides
-    uint32_t            padding;
+    uint32_t            blendRow;           // its row in AnimationFrame::blends, NO_BLEND_ROW: one track, no blend
+};
+
+// The tracks and layers of an entity that blends, which the Blend pass poses.
+struct AnimationBlendData
+{
+    uint32_t            entityRow;          // in AnimationFrame::entities, NO_BLEND_ROW: a free row
+    uint32_t            trackCount;
+    uint32_t            padding[2];
+    AnimationLayerData  layers[MAX_ANIMATION_LAYERS];
+    AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
 };
 
 struct AnimationFrame
@@ -129,6 +177,9 @@ struct AnimationFrame
     float*              weights;            // this slot's morph weights, written by the Animate pass
     float*              weightOverrides;    // this slot's setMorphWeights values, NO_WEIGHT_OVERRIDE where the clip's count
     MorphDelta*         morphs;             // the geometry pool's morph stream
+    AnimationBlendData* blends;             // this slot's blend table
+    uint32_t            blendCount;
+    uint32_t            padding;
 };
 
 struct AnimatePushConstants

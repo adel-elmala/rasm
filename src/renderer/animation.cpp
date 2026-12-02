@@ -42,6 +42,7 @@ namespace rasm
         constexpr uint32_t FIRST_POSE_CAPACITY = 256;
         constexpr uint32_t FIRST_JOINT_CAPACITY = 256;
         constexpr uint32_t FIRST_SKINNED_CAPACITY = 4096;
+        constexpr uint32_t FIRST_BLEND_CAPACITY = 64;
         // A joint matrix, three rows.
         constexpr uint64_t JOINT_BYTES = 3 * sizeof(glm::vec4);
         // The Skin pass's group: 64 of an entity's skinned vertices.
@@ -191,6 +192,20 @@ namespace rasm
             return count;
         }
 
+        // One track whose weight stays 1, on a layer that covers it all with no mask: its pose is its clip's, which the
+        // Animate pass samples itself. Anything else blends in the Blend pass.
+        bool playsOneClip(const EntityAnimation &state)
+        {
+            if (!state.playing)
+                return true;
+            if (state.tracks.size() != 1)
+                return false;
+            const AnimationTrack &track = state.tracks[0];
+            const AnimationLayerState layer = state.layers.empty() ? AnimationLayerState{} : state.layers[track.play.layer];
+            return track.weightFrom == 1.0f && track.weightTo == 1.0f && getTrackEndClock(track) == std::numeric_limits<double>::infinity() &&
+                   layer.weightFrom == 1.0f && layer.desc.weight == 1.0f && layer.desc.blend == AnimationBlend::OVERRIDE && layer.desc.maskNode < 0;
+        }
+
         uint32_t countMorphRadii(const GLTFRaw &raw)
         {
             uint32_t count = 0;
@@ -313,6 +328,11 @@ namespace rasm
                           config.maxAnimatedEntities, sizeof(gfx::AnimatedEntity));
             return false;
         }
+        if (!animation.blends.create(ctx, "Animation Blend Table", sizeof(gfx::AnimationBlendData), FIRST_BLEND_CAPACITY))
+        {
+            spdlog::error("Failed to create the animation blend table.");
+            return false;
+        }
         if (!animation.weightOverrides.create(ctx, "Morph Weight Override Table", sizeof(float), config.maxMorphWeights))
         {
             spdlog::error("Failed to create the morph weight table of RendererConfig::maxMorphWeights = {} rows (4 B each, one copy per frame slot).", config.maxMorphWeights);
@@ -424,85 +444,6 @@ namespace rasm
             animation.meshes.resize(mesh.index + 1);
         animation.meshes[mesh.index] = std::move(info);
         return true;
-    }
-
-    void Renderer::setAnimationTime(double seconds)
-    {
-        if (!std::isfinite(seconds))
-        {
-            spdlog::error("setAnimationTime: {} is not a time; the clock stays at {}.", seconds, gpuAnimation->clock);
-            return;
-        }
-        gpuAnimation->clock = seconds;
-    }
-
-    double Renderer::getAnimationTime() const
-    {
-        return gpuAnimation->clock;
-    }
-
-    void Renderer::playAnimation(EntityHandle entity, const AnimationPlay &play)
-    {
-        if (!isLive(entity))
-        {
-            spdlog::error("playAnimation: invalid entity handle.");
-            return;
-        }
-        if (!std::isfinite(play.startTime) || !std::isfinite(play.clipTime) || !std::isfinite(play.speed))
-        {
-            spdlog::error("playAnimation: entity {} gets a start time, clip time or speed that is not finite; it keeps what it plays.", entity.index);
-            return;
-        }
-        const MeshHandle mesh = registry.entities[entity.index].mesh;
-        if (!isLive(mesh))
-        {
-            spdlog::error("playAnimation: entity {} has no mesh.", entity.index);
-            return;
-        }
-        GpuAnimation &animation = *gpuAnimation;
-        if (animation.entityStates.size() <= entity.index)
-            animation.entityStates.resize(entity.index + 1);
-        EntityAnimation &state = animation.entityStates[entity.index];
-
-        // Before the entity has its instance rows, the play waits for them: syncGpuScene starts it then.
-        const bool hasRows = entity.index < gpuScene->entities.size() && gpuScene->entities[entity.index].instanceCount > 0;
-        if (registry.meshes[mesh.index].state == MeshState::LOADING || !hasRows)
-        {
-            if (registry.meshes[mesh.index].state == MeshState::FAILED)
-            {
-                spdlog::error("playAnimation: entity {} has no animation, its mesh failed to load.", entity.index);
-                return;
-            }
-            state.pending = true;
-            state.play = play;
-            return;
-        }
-        // The next frame is the first to draw the new pose.
-        startAnimation(entity, play, gpuScene->syncCount + 1);
-    }
-
-    void Renderer::stopAnimation(EntityHandle entity)
-    {
-        if (!isLive(entity))
-        {
-            spdlog::error("stopAnimation: invalid entity handle.");
-            return;
-        }
-        if (gpuAnimation->entityStates.size() <= entity.index)
-            return;
-        EntityAnimation &state = gpuAnimation->entityStates[entity.index];
-        state.pending = false;
-        if (!state.playing)
-            return;
-        state.playing = false;
-        // A skinned or morphed mesh goes back to its rest pose from the next frame, a jump with no motion from the frame
-        // before.
-        if (gpuAnimation->meshes[registry.entities[entity.index].mesh.index].skinnedVertexCount > 0)
-        {
-            state.rest = true;
-            state.resetSync = gpuScene->syncCount + 1;
-        }
-        writeInstanceRows(entity, false);
     }
 
     std::vector<AnimationClip> Renderer::getAnimations(MeshHandle mesh) const
@@ -617,37 +558,6 @@ namespace rasm
         }
     }
 
-    // From syncGpuScene, once the entity has its instance rows: the frame of this sync draws the pose first.
-    void Renderer::startPendingAnimation(EntityHandle entity)
-    {
-        if (gpuAnimation->entityStates.size() <= entity.index || !gpuAnimation->entityStates[entity.index].pending)
-            return;
-        EntityAnimation &state = gpuAnimation->entityStates[entity.index];
-        state.pending = false;
-        startAnimation(entity, state.play, gpuScene->syncCount);
-    }
-
-    // A play takes the entity's row on its first pose (takeAnimationRow).
-    void Renderer::startAnimation(EntityHandle entity, const AnimationPlay &play, uint32_t firstSync)
-    {
-        GpuAnimation &animation = *gpuAnimation;
-        const MeshHandle mesh = registry.entities[entity.index].mesh;
-        const std::vector<AnimationClip> &clips = registry.meshes[mesh.index].animations;
-        if (play.clip >= clips.size() && (play.clip != ALL_ANIMATION_CLIPS || clips.empty()))
-        {
-            spdlog::error("playAnimation: entity {} cannot play clip {}: its mesh has {} clips.", entity.index, play.clip, clips.size());
-            return;
-        }
-        if (!takeAnimationRow(entity, firstSync))
-            return;
-        EntityAnimation &state = animation.entityStates[entity.index];
-        state.play = play;
-        state.playing = true;
-        state.rest = false;
-        state.resetSync = firstSync;
-        writeInstanceRows(entity, false);
-    }
-
     // From syncGpuScene, once the entity has its instance rows: an entity of a skinned or morphed mesh that does not start
     // a play is posed by its skeleton's rest pose and its rest weights (glTF), so it takes its row now.
     void Renderer::poseAtRest(EntityHandle entity, uint32_t firstSync)
@@ -756,6 +666,12 @@ namespace rasm
             const MeshAnimation &info = animation.meshes[registry.entities[entity.index].mesh.index];
             const gfx::AnimatedEntity stopped{.clip = -1};
             animation.entities.setRow(state.row, &stopped);
+            if (state.blendRow != UINT32_MAX)
+            {
+                const gfx::AnimationBlendData freed{.entityRow = UINT32_MAX};
+                animation.blends.setRow(state.blendRow, &freed);
+                animation.freeBlendRows.push_back(state.blendRow);
+            }
             animation.freeRows.push_back(state.row);
             animation.transformRanges.free(state.firstTransform, info.transformCount);
             animation.poseRanges.free(state.firstNode, info.nodeCount);
@@ -770,6 +686,8 @@ namespace rasm
     void Renderer::releaseMeshAnimation(MeshHandle mesh)
     {
         GpuAnimation &animation = *gpuAnimation;
+        if (mesh.index < animation.meshEvents.size())
+            animation.meshEvents[mesh.index] = {};
         if (mesh.index >= animation.meshes.size())
             return;
         const MeshAnimation &info = animation.meshes[mesh.index];
@@ -875,48 +793,115 @@ namespace rasm
         return transform < 0 ? -1 : static_cast<int32_t>(state.firstTransform) + transform;
     }
 
+    // An entity that plays one clip at full weight gets it in its row, as the Animate pass samples it. One that blends
+    // gets a row of the blend table with its tracks and layers, whose times go to the GPU as floats since the clock's
+    // base, so the row is written again when the base moves.
     void Renderer::writeAnimationRow(EntityHandle entity)
     {
-        const GpuAnimation &animation = *gpuAnimation;
+        GpuAnimation &animation = *gpuAnimation;
         if (animation.entityStates.size() <= entity.index || animation.entityStates[entity.index].row == UINT32_MAX)
             return;
-        const EntityAnimation &state = animation.entityStates[entity.index];
+        EntityAnimation &state = animation.entityStates[entity.index];
         const Entity &entityRef = registry.entities[entity.index];
-        const std::vector<AnimationClip> &clips = registry.meshes[entityRef.mesh.index].animations;
-        float duration = 0.0f;
-        for (size_t i = 0; state.playing && i < clips.size(); ++i)
+        const auto clipCount = static_cast<int32_t>(registry.meshes[entityRef.mesh.index].animations.size());
+        const double base = animation.base;
+        const auto sinceBase = [base](double clock)
+        { return static_cast<float>(clock - base); };
+        const auto channelRow = [clipCount](uint32_t clip)
+        { return clip == ALL_ANIMATION_CLIPS ? clipCount : static_cast<int32_t>(clip); };
+
+        const bool blends = !playsOneClip(state);
+        if (blends && state.blendRow == UINT32_MAX)
         {
-            if (state.play.clip == ALL_ANIMATION_CLIPS || state.play.clip == i)
-                duration = std::max(duration, clips[i].duration);
+            if (animation.freeBlendRows.empty() && animation.blendRows == animation.blends.capacity() && !animation.blends.grow(ctx, animation.blendRows * 2))
+                spdlog::error("The animation blend table cannot grow past {} rows: entity {} plays its newest clip alone.", animation.blendRows, entity.index);
+            else if (animation.freeBlendRows.empty())
+                state.blendRow = animation.blendRows++;
+            else
+            {
+                state.blendRow = animation.freeBlendRows.back();
+                animation.freeBlendRows.pop_back();
+            }
         }
+        else if (!blends && state.blendRow != UINT32_MAX)
+        {
+            const gfx::AnimationBlendData freed{.entityRow = UINT32_MAX};
+            animation.blends.setRow(state.blendRow, &freed);
+            animation.freeBlendRows.push_back(state.blendRow);
+            state.blendRow = UINT32_MAX;
+        }
+
         // The rest pose is the channel row after ALL_ANIMATION_CLIPS's, with no channel: every node at its rest TRS.
         int32_t clip = -1;
+        AnimationPlay single = {};
+        float duration = 0.0f;
         if (state.playing)
-            clip = static_cast<int32_t>(state.play.clip == ALL_ANIMATION_CLIPS ? clips.size() : state.play.clip);
+        {
+            const AnimationTrack &track = state.tracks.back();
+            single = track.play;
+            duration = std::max(track.duration, 0.0f);
+            clip = channelRow(single.clip);
+        }
         else if (state.rest)
-            clip = static_cast<int32_t>(clips.size() + 1);
+            clip = clipCount + 1;
         gfx::AnimatedEntity row{.rowPadding = 0,
                                 .mesh = animation.meshes[entityRef.mesh.index].address,
-                                .phase = getAnimationPhase(state.play, duration, animation.base),
-                                .speed = state.play.speed,
+                                .phase = getAnimationPhase(single, duration, base),
+                                .speed = single.speed,
                                 .duration = duration,
                                 .clip = clip,
-                                .loop = state.play.loop ? 1u : 0u,
+                                .loop = static_cast<uint32_t>(single.loop),
                                 .firstTransform = state.firstTransform,
                                 .firstNode = state.firstNode,
                                 .resetSync = state.resetSync,
                                 .firstJoint = state.firstJoint,
                                 .firstSkinnedVertex = state.firstSkinnedVertex,
                                 .firstWeight = state.firstWeight,
-                                .padding = 0};
+                                .blendRow = state.blendRow};
         writeWorldRows(entityRef.transform.toMatrix(), row.entity, row.translationLow);
-        gpuAnimation->entities.setRow(state.row, &row);
+        animation.entities.setRow(state.row, &row);
+        if (state.blendRow == UINT32_MAX)
+            return;
+
+        gfx::AnimationBlendData blend{.entityRow = state.row, .trackCount = static_cast<uint32_t>(state.tracks.size()), .padding = {0, 0}, .layers = {}, .tracks = {}};
+        for (uint32_t l = 0; l < MAX_ANIMATION_LAYERS; ++l)
+        {
+            const AnimationLayerState layer = state.layers.empty() ? AnimationLayerState{} : state.layers[l];
+            blend.layers[l] = {.weightFrom = layer.weightFrom,
+                               .weightTo = layer.desc.weight,
+                               .fadeStart = sinceBase(layer.fadeStart),
+                               .fadeEnd = sinceBase(layer.fadeEnd),
+                               .maskNode = layer.desc.maskNode,
+                               .blend = static_cast<uint32_t>(layer.desc.blend)};
+        }
+        for (uint32_t t = 0; t < blend.trackCount; ++t)
+        {
+            const AnimationTrack &track = state.tracks[t];
+            const float trackDuration = std::max(track.duration, 0.0f);
+            const double end = getTrackEndClock(track);
+            const bool ends = end != std::numeric_limits<double>::infinity();
+            blend.tracks[t] = {.clip = channelRow(track.play.clip),
+                               .loop = static_cast<uint32_t>(track.play.loop),
+                               .layer = track.play.layer,
+                               .phase = getAnimationPhase(track.play, trackDuration, base),
+                               .speed = track.play.speed,
+                               .duration = trackDuration,
+                               .weightFrom = track.weightFrom,
+                               .weightTo = track.weightTo,
+                               .fadeStart = sinceBase(track.fadeStart),
+                               .fadeEnd = sinceBase(track.fadeEnd),
+                               .endClock = ends ? sinceBase(end) : 0.0f,
+                               .endFade = ends ? track.play.fadeTime : -1.0f};
+        }
+        animation.blends.setRow(state.blendRow, &blend);
     }
 
-    // The clock's base moves when the clock leaves its window, and the playing rows get their phase at the new base.
+    // The clock's base moves when the clock leaves its window, and the playing rows get their times at the new base.
+    // Tracks whose weight stays 0 from now on go.
     void Renderer::syncGpuAnimation()
     {
         GpuAnimation &animation = *gpuAnimation;
+        syncAnimationEnds();
         const double base = getAnimationBase(animation.base, animation.clock);
         if (base != animation.base)
         {
@@ -928,6 +913,7 @@ namespace rasm
             }
         }
         animation.entities.upload(ctx, static_cast<uint32_t>(frameCount));
+        animation.blends.upload(ctx, static_cast<uint32_t>(frameCount));
         animation.weightOverrides.upload(ctx, static_cast<uint32_t>(frameCount));
     }
 
@@ -974,7 +960,10 @@ namespace rasm
             animation.pipeline = createComputePipeline("animate", readShaderFile(config, "passes/animate.slang"), "animateMain");
         if (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid())
             animation.skinPipeline = createComputePipeline("skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
-        if (!animation.pipeline.isValid() || (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid()))
+        if (animation.blendRows > 0 && !animation.blendPipeline.isValid())
+            animation.blendPipeline = createComputePipeline("animation blend", readShaderFile(config, "passes/animate.slang"), "blendMain");
+        if (!animation.pipeline.isValid() || (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid()) ||
+            (animation.blendRows > 0 && !animation.blendPipeline.isValid()))
         {
             spdlog::error("Failed to create the animation pipelines; animated meshes are not posed until they compile.");
             return;
@@ -997,13 +986,24 @@ namespace rasm
                                        .skinnedVertices = ctx.getBufferDeviceAddress(animation.skinnedVertices[frame]),
                                        .weights = ctx.getBufferDeviceAddress(animation.weights[frame]),
                                        .weightOverrides = ctx.getBufferDeviceAddress(animation.weightOverrides.buffer(frame)),
-                                       .morphs = ctx.getBufferDeviceAddress(geometryPool->morphBuffer())};
+                                       .morphs = ctx.getBufferDeviceAddress(geometryPool->morphBuffer()),
+                                       .blends = ctx.getBufferDeviceAddress(animation.blends.buffer(frame)),
+                                       .blendCount = animation.blendRows,
+                                       .padding = 0};
         if (!ctx.fillBuffer(animation.frames[frame], &data, sizeof(data)))
             return;
         animation.recordedSync = gpuScene->syncCount;
 
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const gfx::AnimatePushConstants pushConstants{.frame = ctx.getBufferDeviceAddress(animation.frames[frame]), .zero = 0, .padding = 0};
+        // The entities that blend get their local matrices and weights first.
+        if (animation.blendRows > 0)
+        {
+            ctx.bindPipeline(commandBuffer, animation.blendPipeline);
+            ctx.pushConstants(commandBuffer, animation.blendPipeline, &pushConstants, sizeof(pushConstants), 0);
+            ctx.dispatch(commandBuffer, animation.blendRows);
+            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+        }
         ctx.bindPipeline(commandBuffer, animation.pipeline);
         ctx.pushConstants(commandBuffer, animation.pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, animation.entityRows);

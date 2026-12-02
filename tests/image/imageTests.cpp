@@ -349,6 +349,40 @@ namespace
         return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
     }
 
+    // Four foxes at clock 1.25: Walk half faded into Run (the fade runs from 1.0 to 1.5), Walk with Survey on a layer
+    // masked at the neck, Run with Survey added at 0.7, and Run played forwards and back, past its first turn.
+    bool buildAnimationBlend(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
+        engine.waitForLoads();
+        const int32_t survey = engine.findAnimation(fox, "Survey");
+        const int32_t walk = engine.findAnimation(fox, "Walk");
+        const int32_t run = engine.findAnimation(fox, "Run");
+        const int32_t neck = engine.findAnimationNode(fox, "b_Neck_04");
+        if (!engine.isLoaded(fox) || survey < 0 || walk < 0 || run < 0 || neck < 0)
+            return false;
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.55f));
+        // A fade starts at the clock of the play or at its start time, whichever is later: the tests before this one moved
+        // the clock.
+        engine.setAnimationTime(0.0);
+        const rasm::EntityHandle fading = addModel(engine, content, "Fox fading", fox, makeTransform(glm::vec3(-1.2f, 0.0f, 0.6f), 0.012f, 0.9f));
+        engine.playAnimation(fading, {.clip = static_cast<uint32_t>(walk)});
+        engine.playAnimation(fading, {.clip = static_cast<uint32_t>(run), .startTime = 1.0, .fadeTime = 0.5f});
+        const rasm::EntityHandle masked = addModel(engine, content, "Fox masked", fox, makeTransform(glm::vec3(0.4f, 0.0f, 0.8f), 0.012f, 0.9f));
+        engine.playAnimation(masked, {.clip = static_cast<uint32_t>(walk)});
+        engine.setAnimationLayer(masked, 1, {.maskNode = neck});
+        engine.playAnimation(masked, {.clip = static_cast<uint32_t>(survey), .clipTime = 1.0f, .layer = 1});
+        const rasm::EntityHandle added = addModel(engine, content, "Fox additive", fox, makeTransform(glm::vec3(-0.8f, 0.0f, -1.0f), 0.012f, -0.6f));
+        engine.playAnimation(added, {.clip = static_cast<uint32_t>(run)});
+        engine.setAnimationLayer(added, 1, {.weight = 0.7f, .blend = rasm::AnimationBlend::ADDITIVE});
+        engine.playAnimation(added, {.clip = static_cast<uint32_t>(survey), .clipTime = 1.5f, .layer = 1});
+        const rasm::EntityHandle pingPong = addModel(engine, content, "Fox ping-pong", fox, makeTransform(glm::vec3(0.9f, 0.0f, -0.9f), 0.012f, -0.6f));
+        engine.playAnimation(pingPong, {.clip = static_cast<uint32_t>(run), .speed = 0.8f, .loop = rasm::AnimationLoop::PING_PONG});
+        content.eye = glm::vec3(0.0f, 1.6f, 4.6f);
+        content.center = glm::vec3(0.0f, 0.4f, 0.0f);
+        return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
+    }
+
     // MorphStressTest with fixed weights, set by the application: no clip plays.
     bool buildMorph(rasm::Engine &engine, const Assets &assets, Content &content)
     {
@@ -1386,6 +1420,7 @@ namespace
         {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS},
         {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
         {.name = "skinning",      .build = buildSkinning,      .time = 1.25},
+        {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25},
         {.name = "morph",         .build = buildMorph},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3},
         {.name = "materials",     .build = buildMaterials},

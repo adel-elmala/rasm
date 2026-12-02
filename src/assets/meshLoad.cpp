@@ -441,6 +441,8 @@ namespace rasm
         for (const AnimationClipRaw &clip : raw.animation.clips)
             mesh.animations.push_back(clip.info);
         mesh.morphTargetNames = raw.animation.morphTargetNames;
+        mesh.animationNodeNames = raw.animation.nodeNames;
+        mesh.animationNodeNames.resize(raw.animation.nodes.size());
         // What the import made belongs to the mesh, and goes with it (destroyMesh).
         renderer->registry.materialOwners.resize(renderer->registry.materials.size());
         for (const auto &[index, material] : cache.materials)

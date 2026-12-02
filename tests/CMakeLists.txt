@@ -7,6 +7,7 @@ find_package(Ktx CONFIG REQUIRED)
 add_executable(rasm_tests
             "main.cpp"
             "animationTests.cpp"
+            "animationPlaybackTests.cpp"
             "blendSortTests.cpp"
             "exportTests.cpp"
             "cApiHandleTests.cpp"

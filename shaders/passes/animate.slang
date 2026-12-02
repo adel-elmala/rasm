@@ -2,23 +2,96 @@
 #include "animationTypes.slang"
 #include "renderSpace.slang"
 
-// The Animate pass: one group per row of the animated entity table. It samples the entity's clip at the frame's time
-// into each node's local matrix and each morph weight, walks up the parents to each node's world matrix, writes each
-// skin joint's matrix, and writes the matrices of the entity's animated sub-meshes, and a posed one's bounds. The
+// The Blend and Animate passes. Blend (blendMain): one group per row of the blend table, an entity that plays more than
+// one track, or one that fades: it samples the tracks at the frame's time and blends them, layer over layer, into each
+// node's local matrix and each morph weight (the rules of src/renderer/animationPlayback.cpp). Animate (animateMain):
+// one group per row of the animated entity table. It samples an entity's one clip into each node's local matrix and
+// morph weight (an entity that blends has them from Blend), walks up the parents to each node's world matrix, writes
+// each skin joint's matrix, and writes the matrices of the entity's animated sub-meshes, and a posed one's bounds. The
 // threads go over the nodes, weights, joints and sub-meshes in strides, so a mesh may have any number of them.
 
 static const uint ANIMATE_GROUP_SIZE = 64;
+static const float4 IDENTITY_ROTATION = float4(0.0, 0.0, 0.0, 1.0);
 
 [[vk::push_constant]]
 ConstantBuffer<AnimatePushConstants> pc;
 
+// Each track's clip time and weight, and each layer's weight, at the frame's time.
+groupshared float trackTimes[MAX_ANIMATION_TRACKS];
+groupshared float trackWeights[MAX_ANIMATION_TRACKS];
+groupshared int trackClips[MAX_ANIMATION_TRACKS];
+groupshared uint trackLayers[MAX_ANIMATION_TRACKS];
+groupshared float layerWeights[MAX_ANIMATION_LAYERS];
+groupshared uint layerBlends[MAX_ANIMATION_LAYERS];
+groupshared int layerMasks[MAX_ANIMATION_LAYERS];
+
+// A node's local pose, or an additive layer's change of it.
+struct NodePose
+{
+    float3 translation;
+    float4 rotation;
+    float3 scale;
+};
+
+// The weighted sum of a layer's tracks at a node.
+struct LayerSum
+{
+    float3 translation;
+    float4 rotation;
+    float3 scale;
+    float weight;
+};
+
+float getFade(float from, float to, float start, float end, float clock)
+{
+    if (clock >= end)
+        return to;
+    if (clock <= start)
+        return from;
+    return from + (to - from) * ((clock - start) / (end - start));
+}
+
+// A repeating clip wraps, a ping-pong goes forwards then back, the others hold their ends.
+float getTrackTime(AnimationTrackData track, float clock)
+{
+    float time = track.phase + clock * track.speed;
+    float duration = track.duration;
+    if (duration <= 0.0)
+        return 0.0;
+    if (track.loop == LOOP_REPEAT)
+        return time - floor(time / duration) * duration;
+    if (track.loop == LOOP_PING_PONG)
+    {
+        float position = time - floor(time / (2.0 * duration)) * (2.0 * duration);
+        return position <= duration ? position : 2.0 * duration - position;
+    }
+    return clamp(time, 0.0, duration);
+}
+
+// Its fade, and for a ONCE track the fade out that reaches 0 at its end.
+float getTrackWeight(AnimationTrackData track, float clock)
+{
+    float weight = getFade(track.weightFrom, track.weightTo, track.fadeStart, track.fadeEnd, clock);
+    if (track.endFade < 0.0)
+        return weight;
+    if (track.endFade > 0.0)
+        return weight * saturate((track.endClock - clock) / track.endFade);
+    return clock < track.endClock ? weight : 0.0;
+}
+
+// One track's clip time: a repeating clip wraps, a ping-pong goes forwards then back, the others hold their ends.
 float getClipTime(AnimatedEntity entity, float clock)
 {
     float time = entity.phase + clock * entity.speed;
     if (entity.duration <= 0.0)
         return 0.0;
-    if (entity.loop != 0)
+    if (entity.loop == LOOP_REPEAT)
         return time - floor(time / entity.duration) * entity.duration;
+    if (entity.loop == LOOP_PING_PONG)
+    {
+        float position = time - floor(time / (2.0 * entity.duration)) * (2.0 * entity.duration);
+        return position <= entity.duration ? position : 2.0 * entity.duration - position;
+    }
     return clamp(time, 0.0, entity.duration);
 }
 
@@ -87,6 +160,98 @@ float4 sampleChannel(AnimationMeshData *mesh, int samplerIndex, float time, bool
     float4 value1 = loadValue(mesh, sampler, high * 3 + 1);
     float4 value = (2.0 * t3 - 3.0 * t2 + 1.0) * value0 + (t3 - 2.0 * t2 + t) * span * out0 + (-2.0 * t3 + 3.0 * t2) * value1 + (t3 - t2) * span * in1;
     return rotation ? normalize(value) : value;
+}
+
+// q or -q, whichever is nearer `to`: both turn the same way, and a blend never goes the long way round.
+float4 alignRotation(float4 rotation, float4 to)
+{
+    return dot(rotation, to) < 0.0 ? -rotation : rotation;
+}
+
+// The quaternion a * b: b's turn, then a's.
+float4 multiplyRotation(float4 a, float4 b)
+{
+    return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+
+// What an additive clip adds: its pose's change from its first key.
+NodePose getAdditiveDelta(NodePose pose, NodePose reference)
+{
+    float4 inverse = float4(-reference.rotation.xyz, reference.rotation.w) / max(dot(reference.rotation, reference.rotation), 1e-30);
+    NodePose delta;
+    delta.translation = pose.translation - reference.translation;
+    delta.rotation = multiplyRotation(pose.rotation, inverse);
+    for (uint i = 0; i < 3; ++i)
+        delta.scale[i] = abs(reference.scale[i]) > 1e-12 ? pose.scale[i] / reference.scale[i] : 1.0;
+    return delta;
+}
+
+// The first track's rotation is turned to the pose below it (an additive one to no turn), the next ones to the sum.
+void addToLayer(inout LayerSum sum, NodePose pose, float weight, float4 reference)
+{
+    float4 rotation = alignRotation(pose.rotation, sum.weight > 0.0 ? sum.rotation : reference);
+    sum.translation += weight * pose.translation;
+    sum.rotation += weight * rotation;
+    sum.scale += weight * pose.scale;
+    sum.weight += weight;
+}
+
+// The layer's tracks blend by their weights; the layer covers the pose below by min(their sum, 1) times its weight
+// (cover > 0). With one track of weight 1 the pose is the track's sample, to the bit.
+void applyLayer(inout NodePose pose, LayerSum sum, float cover, uint blend)
+{
+    float3 translation = sum.translation / sum.weight;
+    float4 rotation = sum.rotation / sum.weight;
+    float3 scale = sum.scale / sum.weight;
+    if (blend == BLEND_ADDITIVE)
+    {
+        float4 turn = normalize(lerp(IDENTITY_ROTATION, alignRotation(rotation, IDENTITY_ROTATION), cover));
+        pose.translation += cover * translation;
+        pose.rotation = normalize(multiplyRotation(turn, pose.rotation));
+        pose.scale *= lerp(float3(1.0), scale, cover);
+        return;
+    }
+    if (cover >= 1.0)
+    {
+        pose.translation = translation;
+        pose.rotation = rotation;
+        pose.scale = scale;
+        return;
+    }
+    float4 below = normalize(pose.rotation);
+    pose.translation = lerp(pose.translation, translation, cover);
+    pose.rotation = normalize(lerp(below, alignRotation(normalize(rotation), below), cover));
+    pose.scale = lerp(pose.scale, scale, cover);
+}
+
+// A track's pose of a node: its clip's paths, the node's rest values for the others.
+NodePose sampleNode(AnimationMeshData *mesh, AnimationNodeData node, int translation, int rotation, int scale, float time)
+{
+    NodePose pose;
+    pose.translation = translation >= 0 ? sampleChannel(mesh, translation, time, false).xyz : node.translation;
+    pose.rotation = rotation >= 0 ? sampleChannel(mesh, rotation, time, true) : node.rotation;
+    pose.scale = scale >= 0 ? sampleChannel(mesh, scale, time, false).xyz : node.scale;
+    return pose;
+}
+
+// The bits of the layers whose mask holds the node: its mask node is the node or one above it. Layers without a mask
+// hold every node.
+uint getNodeLayers(AnimationMeshData *mesh, uint node, uint maskedLayers)
+{
+    if (maskedLayers == 0)
+        return 0xF;
+    uint inside = 0;
+    int current = int(node);
+    while (current >= 0)
+    {
+        for (uint l = 0; l < MAX_ANIMATION_LAYERS; ++l)
+        {
+            if (layerMasks[l] == current)
+                inside |= 1u << l;
+        }
+        current = mesh->nodes[current].parent;
+    }
+    return ~maskedLayers | inside;
 }
 
 // The rows of translate * rotate * scale.
@@ -204,6 +369,140 @@ float3x3 getNormalMatrix(float3x3 m)
 
 [shader("compute")]
 [numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
+void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
+{
+    AnimationFrame *frame = pc.frame;
+    // Uniform over the group, so no thread is left waiting at a barrier.
+    if (groupId.x >= frame->blendCount)
+        return;
+    AnimationBlendData *blend = frame->blends + groupId.x;
+    if (blend->entityRow == NO_BLEND_ROW)
+        return;
+    AnimatedEntity entity = frame->entities[blend->entityRow];
+    if (entity.clip < 0)
+        return;
+
+    AnimationMeshData *mesh = entity.mesh;
+    uint nodeCount = mesh->nodeCount;
+    uint weightCount = mesh->weightCount;
+    uint trackCount = blend->trackCount;
+    uint channelRow = nodeCount * 3 + weightCount;
+    float4 *locals = frame->pose + entity.firstNode * 6;
+
+    // Each track's time and weight and each layer's weight, once for the group.
+    if (threadId.x < trackCount)
+    {
+        AnimationTrackData track = blend->tracks[threadId.x];
+        trackTimes[threadId.x] = getTrackTime(track, frame->clock);
+        trackWeights[threadId.x] = getTrackWeight(track, frame->clock);
+        trackClips[threadId.x] = track.clip;
+        trackLayers[threadId.x] = track.layer;
+    }
+    if (threadId.x < MAX_ANIMATION_LAYERS)
+    {
+        AnimationLayerData layer = blend->layers[threadId.x];
+        layerWeights[threadId.x] = getFade(layer.weightFrom, layer.weightTo, layer.fadeStart, layer.fadeEnd, frame->clock);
+        layerBlends[threadId.x] = layer.blend;
+        layerMasks[threadId.x] = layer.maskNode;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint maskedLayers = 0;
+    for (uint l = 0; l < MAX_ANIMATION_LAYERS; ++l)
+    {
+        if (layerMasks[l] >= 0)
+            maskedLayers |= 1u << l;
+    }
+
+    // Layer over layer, from the rest pose up. A node that no track moves keeps its rest matrix.
+    for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
+    {
+        AnimationNodeData node = mesh->nodes[n];
+        uint nodeLayers = getNodeLayers(mesh, n, maskedLayers);
+        NodePose pose;
+        pose.translation = node.translation;
+        pose.rotation = node.rotation;
+        pose.scale = node.scale;
+        bool moved = false;
+        uint t = 0;
+        while (t < trackCount)
+        {
+            uint layer = trackLayers[t];
+            bool additive = layerBlends[layer] == BLEND_ADDITIVE;
+            LayerSum sum = {};
+            for (; t < trackCount && trackLayers[t] == layer; ++t)
+            {
+                if (trackWeights[t] <= 0.0 || ((nodeLayers >> layer) & 1) == 0)
+                    continue;
+                int *channels = mesh->channels + uint(trackClips[t]) * channelRow + n * 3;
+                int translation = channels[0];
+                int rotation = channels[1];
+                int scale = channels[2];
+                if (translation < 0 && rotation < 0 && scale < 0)
+                    continue;
+                NodePose sample = sampleNode(mesh, node, translation, rotation, scale, trackTimes[t]);
+                if (additive)
+                    sample = getAdditiveDelta(sample, sampleNode(mesh, node, translation, rotation, scale, 0.0));
+                addToLayer(sum, sample, trackWeights[t], additive ? IDENTITY_ROTATION : pose.rotation);
+            }
+            float cover = min(sum.weight, 1.0) * layerWeights[layer];
+            if (sum.weight > 0.0 && cover > 0.0)
+            {
+                applyLayer(pose, sum, cover, layerBlends[layer]);
+                moved = true;
+            }
+        }
+        float3x4 local;
+        if (moved)
+            local = composeTrs(pose.translation, normalize(pose.rotation), pose.scale);
+        else
+        {
+            local[0] = node.rest[0];
+            local[1] = node.rest[1];
+            local[2] = node.rest[2];
+        }
+        storeRows(locals + n * 3, local);
+    }
+    // A weight is setMorphWeights's, else its tracks' blended as the nodes' are (masks aside), else its rest weight.
+    for (uint w = threadId.x; w < weightCount; w += ANIMATE_GROUP_SIZE)
+    {
+        float weight = frame->weightOverrides[entity.firstWeight + w];
+        if (asuint(weight) == NO_WEIGHT_OVERRIDE)
+        {
+            weight = mesh->weights[w];
+            uint t = 0;
+            while (t < trackCount)
+            {
+                uint layer = trackLayers[t];
+                bool additive = layerBlends[layer] == BLEND_ADDITIVE;
+                float sum = 0.0;
+                float sumWeight = 0.0;
+                for (; t < trackCount && trackLayers[t] == layer; ++t)
+                {
+                    int sampler = mesh->channels[uint(trackClips[t]) * channelRow + nodeCount * 3 + w];
+                    if (trackWeights[t] <= 0.0 || sampler < 0)
+                        continue;
+                    float value = sampleChannel(mesh, sampler, trackTimes[t], false).x;
+                    if (additive)
+                        value -= sampleChannel(mesh, sampler, 0.0, false).x;
+                    sum += trackWeights[t] * value;
+                    sumWeight += trackWeights[t];
+                }
+                float cover = min(sumWeight, 1.0) * layerWeights[layer];
+                if (sumWeight <= 0.0 || cover <= 0.0)
+                    continue;
+                float value = sum / sumWeight;
+                if (additive)
+                    weight += cover * value;
+                else
+                    weight = cover >= 1.0 ? value : lerp(weight, value, cover);
+            }
+        }
+        frame->weights[entity.firstWeight + w] = weight;
+    }
+}
+
+[shader("compute")]
+[numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
 void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     AnimationFrame *frame = pc.frame;
@@ -221,8 +520,11 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     int32_t *channels = mesh->channels + uint(entity.clip) * (nodeCount * 3 + weightCount);
     float4 *locals = frame->pose + entity.firstNode * 6;
     float4 *worlds = locals + nodeCount * 3;
+    // An entity that blends has its local matrices and weights from the Blend pass.
+    uint sampledNodes = entity.blendRow == NO_BLEND_ROW ? nodeCount : 0;
+    uint sampledWeights = entity.blendRow == NO_BLEND_ROW ? weightCount : 0;
 
-    for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
+    for (uint n = threadId.x; n < sampledNodes; n += ANIMATE_GROUP_SIZE)
     {
         AnimationNodeData node = mesh->nodes[n];
         int translation = channels[n * 3];
@@ -245,7 +547,7 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         storeRows(locals + n * 3, local);
     }
     // A weight is setMorphWeights's, else its clip's, else its rest weight.
-    for (uint w = threadId.x; w < weightCount; w += ANIMATE_GROUP_SIZE)
+    for (uint w = threadId.x; w < sampledWeights; w += ANIMATE_GROUP_SIZE)
     {
         float weight = frame->weightOverrides[entity.firstWeight + w];
         if (asuint(weight) == NO_WEIGHT_OVERRIDE)

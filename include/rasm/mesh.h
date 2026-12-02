@@ -104,6 +104,7 @@ namespace rasm
         std::vector<SubMesh>        subMeshes;
         std::vector<AnimationClip>  animations;
         std::vector<std::string>    morphTargetNames;   // one per weight of an entity (setMorphWeights)
+        std::vector<std::string>    animationNodeNames; // one per node a clip can move (findAnimationNode)
         std::vector<MaterialHandle> ownedMaterials;     // made by its glTF import: destroyed with it
         std::vector<TextureHandle>  ownedTextures;
         std::vector<MeshLabel>      labels;             // its labels, each a slot of every entity drawn with it

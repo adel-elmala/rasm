@@ -80,13 +80,19 @@ namespace
         fox.transform.position = glm::dvec3(6378137.123456789, -0.1, 1e-300);
         fox.transform.rotation = glm::quat(0.70710677f, 0.0f, 0.70710677f, 0.0f);
         fox.transform.scale = glm::vec3(0.009f);
-        fox.animated = true;
-        fox.clip = "Run";
-        fox.play = {.clip = 2, .startTime = 1.0 / 3.0, .clipTime = 0.25f, .speed = -1.5f, .loop = false};
+        AnimationTrack run = {.play = {.clip = 2, .startTime = 1.0 / 3.0, .clipTime = 0.25f, .speed = -1.5f, .loop = AnimationLoop::PING_PONG, .layer = 1, .fadeTime = 0.3f},
+                              .weightFrom = 0.25f,
+                              .weightTo = 0.75f,
+                              .fadeStart = 1.0 / 7.0,
+                              .fadeEnd = 2.5,
+                              .fadingOut = true};
+        fox.tracks.push_back({.track = run, .clip = "Run"});
+        fox.hasLayers = true;
+        fox.layers[1] = {.state = {.desc = {.weight = 0.5f, .fadeTime = 0.2f, .blend = AnimationBlend::ADDITIVE, .maskNode = 7}, .weightFrom = 0.125f, .fadeStart = 3.0, .fadeEnd = 3.25},
+                         .maskNode = "b_Neck_04"};
         data.entities.push_back(fox);
         SceneFileEntity cube = {.name = "cube", .mesh = 1};
-        cube.animated = true;
-        cube.play = {.clip = ALL_ANIMATION_CLIPS};
+        cube.tracks.push_back({.track = {.play = {.clip = ALL_ANIMATION_CLIPS}, .weightFrom = 1.0f, .weightTo = 1.0f}});
         cube.morphed = true;
         cube.morphWeights = {0.5f, 1.0f / 3.0f};
         data.entities.push_back(cube);
@@ -151,14 +157,32 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(bitsOf(transform.position.z) == bitsOf(1e-300));
     CHECK(bitsOf(transform.scale.x) == bitsOf(0.009f));
     CHECK(parsed.entities[0].name == data.entities[0].name);
-    CHECK(parsed.entities[0].clip == "Run");
-    CHECK(parsed.entities[0].play.clip == 2);
-    CHECK(bitsOf(parsed.entities[0].play.startTime) == bitsOf(1.0 / 3.0));
-    CHECK(parsed.entities[0].play.loop == false);
-    CHECK(parsed.entities[1].play.clip == ALL_ANIMATION_CLIPS);
+    REQUIRE(parsed.entities[0].tracks.size() == 1);
+    const SceneFileTrack &track = parsed.entities[0].tracks[0];
+    CHECK(track.clip == "Run");
+    CHECK(track.track.play.clip == 2);
+    CHECK(bitsOf(track.track.play.startTime) == bitsOf(1.0 / 3.0));
+    CHECK(track.track.play.loop == AnimationLoop::PING_PONG);
+    CHECK(track.track.play.layer == 1);
+    CHECK(track.track.play.fadeTime == 0.3f);
+    CHECK(track.track.weightFrom == 0.25f);
+    CHECK(track.track.weightTo == 0.75f);
+    CHECK(bitsOf(track.track.fadeStart) == bitsOf(1.0 / 7.0));
+    CHECK(track.track.fadingOut);
+    REQUIRE(parsed.entities[0].hasLayers);
+    const SceneFileLayer &layer = parsed.entities[0].layers[1];
+    CHECK(layer.maskNode == "b_Neck_04");
+    CHECK(layer.state.desc.maskNode == 7);
+    CHECK(layer.state.desc.blend == AnimationBlend::ADDITIVE);
+    CHECK(layer.state.desc.weight == 0.5f);
+    CHECK(layer.state.weightFrom == 0.125f);
+    CHECK(bitsOf(layer.state.fadeEnd) == bitsOf(3.25));
+    CHECK(parsed.entities[0].layers[0].state.desc.maskNode == -1);
+    REQUIRE(parsed.entities[1].tracks.size() == 1);
+    CHECK(parsed.entities[1].tracks[0].track.play.clip == ALL_ANIMATION_CLIPS);
     CHECK(parsed.entities[1].morphWeights.size() == 2);
     CHECK(parsed.entities[2].mesh == -1);
-    CHECK(parsed.entities[2].animated == false);
+    CHECK(parsed.entities[2].tracks.empty());
     CHECK(parsed.entities[3].morphed);
     CHECK(parsed.entities[3].morphWeights.empty());
     CHECK(parsed.materials[0].textures[3] == 1);
@@ -291,6 +315,11 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"name": 7}]})", "entities[0].name: expected a string"},
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"animation": {"clipIndex": 4294967295}}]})", "out of range"},
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"animation": {"speed": true}}]})", "entities[0].animation.speed: expected a number"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{"tracks": [{"loop": "SOMETIMES"}]}]})", "unknown value"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{"tracks": [{"layer": 4}]}]})", "out of range"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{"tracks": [{"weight": -1}]}]})", "below 0"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{"layers": [{"weight": 2}]}]})", "outside 0 to 1"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{"layers": [{}, {}, {}, {}, {}]}]})", "more than"},
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"morphWeights": 1}]})", "morphWeights"},
         {R"({"format": "rasm-scene", "version": 1, "materials": [{"type": "TERRAIN"}]})", "materials[0].type: unknown value"},
         {R"({"format": "rasm-scene", "version": 1, "materials": [{"textures": {"albedo": {"texture": 0}}}]})", "materials[0].albedo.texture: 0 is out of range"},

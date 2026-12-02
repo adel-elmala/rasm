@@ -25,6 +25,7 @@ namespace rasm
     {
     public:
         bool                    create(RenderContext& ctx, const std::string& name, uint32_t bytesPerRow, uint32_t capacity);
+        bool                    grow(RenderContext& ctx, uint32_t capacity);
         void                    setRow(uint32_t row, const void* data);
         bool                    upload(RenderContext& ctx, uint32_t frame);
         BufferHandle            buffer(uint32_t frame) const;

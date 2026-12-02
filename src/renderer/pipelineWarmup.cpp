@@ -122,6 +122,7 @@ namespace rasm
         for (const char *entryPoint : {"sortKeysMain", "sortMergeMain", "sortLocalMergeMain", "sortWriteMain"})
             addCompute(requests, "blendSort", sort, entryPoint);
         addCompute(requests, "animate", readShaderFile(config, "passes/animate.slang"), "animateMain");
+        addCompute(requests, "animation blend", readShaderFile(config, "passes/animate.slang"), "blendMain");
         addCompute(requests, "skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
         addCompute(requests, "labelDepth", readShaderFile(config, "passes/labelDepth.slang"), "labelDepthMain");
         const std::string bloom = readShaderFile(config, "passes/bloom.slang");

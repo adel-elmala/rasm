@@ -304,11 +304,24 @@ namespace rasm
             if (handle.index < animation.entityStates.size() && saved.mesh >= 0)
             {
                 const EntityAnimation &state = animation.entityStates[handle.index];
-                saved.animated = state.playing || state.pending;
-                saved.play = state.play;
                 const Mesh &mesh = registry.meshes[entity.mesh.index];
-                if (saved.animated && state.play.clip < mesh.animations.size())
-                    saved.clip = mesh.animations[state.play.clip].name;
+                if (state.playing || state.pending)
+                {
+                    for (const AnimationTrack &track : state.tracks)
+                    {
+                        SceneFileTrack savedTrack = {.track = track};
+                        if (track.play.clip < mesh.animations.size())
+                            savedTrack.clip = mesh.animations[track.play.clip].name;
+                        saved.tracks.push_back(std::move(savedTrack));
+                    }
+                }
+                saved.hasLayers = !state.layers.empty();
+                for (size_t l = 0; l < state.layers.size(); ++l)
+                {
+                    const int32_t node = state.layers[l].desc.maskNode;
+                    saved.layers[l] = {.state = state.layers[l],
+                                       .maskNode = node >= 0 && static_cast<size_t>(node) < mesh.animationNodeNames.size() ? mesh.animationNodeNames[node] : std::string()};
+                }
                 saved.morphed = state.morphOverride;
                 saved.morphWeights = state.morphWeights;
             }
@@ -463,20 +476,46 @@ namespace rasm
             renderer.addEntityToScene(loaded.scene, entity);
             if (!mesh.isValid())
                 continue;
-            if (saved.animated)
+            if (!saved.tracks.empty() || saved.hasLayers)
             {
-                AnimationPlay play = saved.play;
-                play.startTime += clockShift;
-                // A clip is found by its name once the mesh is in; until then by its index, which the same file keeps.
-                if (!saved.clip.empty() && play.clip != ALL_ANIMATION_CLIPS && renderer.isLoaded(mesh))
+                // Clips and mask nodes are found by their names once the mesh is in; until then by their indices, which
+                // the same file keeps. Every time moves by the clocks' difference.
+                const bool loadedMesh = renderer.isLoaded(mesh);
+                AnimationTrack tracks[MAX_ANIMATION_TRACKS];
+                uint32_t trackCount = 0;
+                for (const SceneFileTrack &savedTrack : saved.tracks)
                 {
-                    const int32_t clip = renderer.findAnimation(mesh, saved.clip);
-                    if (clip >= 0)
-                        play.clip = static_cast<uint32_t>(clip);
-                    else
-                        spdlog::warn("loadScene: entity '{}': its mesh has no clip '{}'; it plays clip {}.", saved.name, saved.clip, play.clip);
+                    AnimationTrack track = savedTrack.track;
+                    track.play.startTime += clockShift;
+                    track.fadeStart += clockShift;
+                    track.fadeEnd += clockShift;
+                    if (!savedTrack.clip.empty() && track.play.clip != ALL_ANIMATION_CLIPS && loadedMesh)
+                    {
+                        const int32_t clip = renderer.findAnimation(mesh, savedTrack.clip);
+                        if (clip >= 0)
+                            track.play.clip = static_cast<uint32_t>(clip);
+                        else
+                            spdlog::warn("loadScene: entity '{}': its mesh has no clip '{}'; it plays clip {}.", saved.name, savedTrack.clip, track.play.clip);
+                    }
+                    tracks[trackCount++] = track;
                 }
-                renderer.playAnimation(entity, play);
+                AnimationLayerState layers[MAX_ANIMATION_LAYERS];
+                for (uint32_t l = 0; l < MAX_ANIMATION_LAYERS; ++l)
+                {
+                    layers[l] = saved.layers[l].state;
+                    layers[l].fadeStart += clockShift;
+                    layers[l].fadeEnd += clockShift;
+                    if (!saved.layers[l].maskNode.empty() && loadedMesh)
+                    {
+                        const int32_t node = renderer.findAnimationNode(mesh, saved.layers[l].maskNode);
+                        if (node >= 0)
+                            layers[l].desc.maskNode = node;
+                        else
+                            spdlog::warn("loadScene: entity '{}': its mesh has no node '{}'; layer {} masks node {}.", saved.name, saved.layers[l].maskNode, l,
+                                         layers[l].desc.maskNode);
+                    }
+                }
+                renderer.restoreAnimation(entity, tracks, trackCount, saved.hasLayers ? layers : nullptr);
             }
             if (saved.morphed)
                 renderer.setMorphWeights(entity, saved.morphWeights.data(), static_cast<uint32_t>(saved.morphWeights.size()));
