@@ -9,6 +9,7 @@
 #include "renderer/geometryPool.h"
 #include "renderer/frameStats.h"
 #include "renderer/gpuScene.h"
+#include "renderer/decals.h"
 #include "renderer/particles.h"
 #include "renderer/inspector.h"
 #include "renderer/lightClusters.h"
@@ -166,7 +167,7 @@ namespace rasm
             return;
         }
 
-        if (!geometryPool->create(ctx, this->config) || !createGpuScene() || !createGpuLights() || !createGpuAnimation() || !createGpuParticles())
+        if (!geometryPool->create(ctx, this->config) || !createGpuScene() || !createGpuLights() || !createGpuAnimation() || !createGpuParticles() || !createGpuDecals())
             return;
         createFrameStats();
         // Queued before the first pipelines below are made, so the shader workers start on them during startup.

@@ -78,6 +78,10 @@ namespace rasm::gfx
     constexpr int32_t       VECTOR_ORDER_SCENE          = 128;
     // SceneData::viewFlags. Must match shaders/lib/core.slang.
     constexpr uint32_t      VIEW_DEPTH_ONLY             = 1u << 0;  // a shadow map's view: it draws no VECTOR material
+    // InstanceData::flags. Must match shaders/lib/core.slang.
+    constexpr uint32_t      INSTANCE_NO_DECALS          = 1u << 0;  // its surfaces take no decal (Entity::receivesDecals)
+    // Decal::flags. Must match shaders/lib/core.slang.
+    constexpr uint32_t      DECAL_NORMAL_XY             = 1u << 0;  // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
 
     // TerrainData::heightKind. Must match shaders/lib/terrain.slang.
     constexpr uint32_t      TERRAIN_HEIGHTS_UNORM16     = 0;        // a sample is its integer, 0 to 65535
@@ -112,6 +116,26 @@ namespace rasm::gfx
         uint32_t    light;          // its row in the light table
         uint32_t    firstMap;
         uint32_t    mapCount;       // its cascades, or 1 for a spot or a point light (a cube)
+    };
+
+    // A row of the decal table, at the decal's handle index. Must match shaders/lib/core.slang.
+    struct Decal
+    {
+        glm::vec3   centerHigh;     // the box's center is centerHigh + centerLow (splitPosition)
+        uint32_t    albedo;         // bindless; INVALID_TEXTURE_INDEX: the tint alone
+        glm::vec3   centerLow;
+        uint32_t    normal;         // bindless; INVALID_TEXTURE_INDEX: the surface's normal
+        glm::vec3   rows[3];        // dot(rows[i], p - center) is in -1..1 inside the box: its axes over their half extents
+        uint32_t    orm;            // bindless; INVALID_TEXTURE_INDEX: the surface's occlusion, roughness and metallic
+        glm::vec4   tint;           // linear color times the albedo; a: how much of it covers the surface
+        float       opacity;
+        float       normalStrength;
+        float       ormStrength;
+        float       angleScale;     // the angle fade: saturate(dot(normal, Z) * angleScale + angleOffset)
+        float       angleOffset;
+        float       fadeScale;      // the distance fade: saturate(distance * fadeScale + fadeOffset); 0 and 1 without one
+        float       fadeOffset;
+        uint32_t    flags;          // DECAL_*
     };
 
     struct ShadowMap
@@ -300,6 +324,7 @@ namespace rasm::gfx
         glm::vec4       previousWorld[3];           // the rows the frame before drew, for motion; w: its translation minus this one
         int32_t         animationRow;               // its InstanceTransform in SceneData::animatedTransformsPtr, -1: the matrices above
         int32_t         meshletVisibility;          // its first word in each view's meshlet visibility bits, -1: none; a VECTOR mesh with labels (no meshlets): its first label slot; a point chunk: its PointChunkLod (lib/points.slang)
+        uint32_t        flags;                      // INSTANCE_*
     };
 
     struct InstanceTransform
@@ -814,6 +839,11 @@ namespace rasm::gfx
         uint32_t         weightedCoverage;          // bindless: the coverage, 1 - the product of (1 - alpha), in r; with motion in a, after the motion sums
         uint32_t         weightedSamples;           // samples per pixel of the two
         float            pixelScale;                // output pixels per pixel of a size given in pixels (widths, text, points, the grid's lines) and of the LOD error: 1, or an export's ExportDesc::pixelScale
+        uint64_t         decalsPtr;                 // the decal table
+        uint64_t         sceneDecalsPtr;            // the scene's decal rows, the topmost first
+        uint64_t         decalClustersPtr;          // the view's decal clusters (lightClusters.slang); 0: every pixel tests every decal
+        uint32_t         decalCount;                // rows at sceneDecalsPtr; 0: no pixel looks for a decal
+        uint32_t         decalPadding;
     };
 
     struct PushConstants
@@ -1032,7 +1062,11 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, weightedRangePtr) == 2408, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, weightedDepths) == 2416, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, weightedSamples) == 2432, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2440, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, decalsPtr) == 2440, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, decalCount) == 2464, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2472, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
+    static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");
     static_assert(sizeof(GlyphCullHeader) == 32, "GlyphCullHeader must match shaders/lib/core.slang");
     static_assert(offsetof(GlyphCullHeader, commandCount) == 16, "GlyphCullHeader must match shaders/lib/core.slang");
@@ -1051,7 +1085,8 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, runChunkFirst) == 1928, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, runMeshletBudget) == 2008, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, coneRuns) == 2052, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(InstanceData) == 160, "InstanceData must match the shader's scalar layout");
+    static_assert(sizeof(InstanceData) == 164, "InstanceData must match the shader's scalar layout");
+    static_assert(offsetof(InstanceData, flags) == 160, "InstanceData must match the shader's scalar layout");
     static_assert(offsetof(InstanceData, previousWorld) == 104, "InstanceData must match the shader's scalar layout");
     static_assert(offsetof(InstanceData, animationRow) == 152, "InstanceData must match the shader's scalar layout");
     static_assert(offsetof(InstanceData, meshletVisibility) == 156, "InstanceData must match the shader's scalar layout");

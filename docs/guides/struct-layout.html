@@ -637,7 +637,7 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
     <text x="132" y="42" class="mid title">uberMaterialTypes.h</text>
     <text x="132" y="58" class="mid small">C++, glm default packing</text>
     <text x="28" y="84" class="small">struct SceneData { … }</text>
-    <text x="28" y="104" class="small">static_assert(sizeof(SceneData) == 2440)</text>
+    <text x="28" y="104" class="small">static_assert(sizeof(SceneData) == 2472)</text>
     <text x="28" y="124" class="small">static_assert(offsetof(…) == …)</text>
     <text x="28" y="146" class="small">compile time: pins the C++ side</text>
 
@@ -674,12 +674,13 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
 <table>
   <tr><th>Struct</th><th>Bytes</th><th>Read through</th></tr>
   <tr><td><code>PushConstants</code></td><td>16</td><td>the push constant <code>pc</code></td></tr>
-  <tr><td><code>SceneData</code></td><td>2440</td><td><code>pc.scene</code></td></tr>
+  <tr><td><code>SceneData</code></td><td>2472</td><td><code>pc.scene</code></td></tr>
   <tr><td><code>Light</code></td><td>68</td><td><code>lightsPtr</code>, the light table</td></tr>
   <tr><td><code>ShadowMap</code></td><td>72</td><td><code>SceneData::shadowMaps</code>, 16 of them</td></tr>
   <tr><td><code>VertexFull</code></td><td>64</td><td><code>vertsPtr</code>; also tied to <code>rasm::Vertex</code></td></tr>
   <tr><td><code>DrawInfo</code></td><td>20</td><td><code>drawInfoPtr</code>, <code>allDrawsPtr</code>; also the indirect draw command</td></tr>
-  <tr><td><code>InstanceData</code></td><td>160</td><td><code>instancesPtr</code></td></tr>
+  <tr><td><code>InstanceData</code></td><td>164</td><td><code>instancesPtr</code></td></tr>
+  <tr><td><code>Decal</code></td><td>120</td><td><code>decalsPtr</code>, the decal table (<a href="decals.html#in-rasm">decals</a>)</td></tr>
   <tr><td><code>GeometryData</code>, <code>GeometryLod</code>, <code>MorphDelta</code></td><td>200, 20, 24</td><td><code>geometryPtr</code>; <code>MorphDelta</code> through <code>AnimationFrame::morphs</code></td></tr>
   <tr><td><code>MaterialData</code>, <code>Material</code>, <code>TextureTransform</code></td><td>312, 84, 24</td><td><code>materialsPtr</code></td></tr>
   <tr><td><code>MetallicRoughnessMaterial</code>, <code>NormalMaterial</code>, <code>OcclusionMaterial</code>, <code>EmissiveMaterial</code></td><td>40, 12, 12, 20</td><td>the four parts of <code>Material</code></td></tr>
@@ -692,50 +693,52 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
 <table>
   <tr><th>Struct</th><th>Scalar (used)</th><th>std430 would give</th><th>Where the difference comes from</th></tr>
   <tr><td><code>GeometryData</code></td><td>200 bytes</td><td>224 bytes</td><td><code>boundsCenter</code> (a <var>float3</var> at offset 4) would move to 16, and the size would round up to 16</td></tr>
-  <tr><td><code>InstanceData</code></td><td>156 bytes</td><td>176 bytes</td><td><code>normalMatrix</code> (a <var>float3x3</var>) would be 48 bytes, not 36, and <code>previousWorld</code> (three <var>float4</var>s) would move from 108 to 128</td></tr>
+  <tr><td><code>InstanceData</code></td><td>164 bytes</td><td>192 bytes</td><td><code>normalMatrix</code> (a <var>float3x3</var>) would be 48 bytes, not 36, <code>previousWorld</code> (three <var>float4</var>s) would move from 104 to 128, and the size would round up to 16</td></tr>
 </table>
 </div>
 
 <h3>SceneData, byte by byte</h3>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 116" role="img" aria-label="SceneData is 2440 bytes: two matrices, the view's origin (high part) and shadowedLightCount to 144, eighteen 8-byte pointers to 288, six frustum planes, 4-byte counts, run starts, sizes and LOD values to 468, sixteen 72-byte shadow maps to 1620, the LOD camera, the environment's slots, the shadowed lights, the light counts, nearZ and depthSamples to 1736, the last view-projection, the jitter, the texture mip bias and the debug view to 1816, three pointers to 1840, nine pointers of meshlet culling to 1912, the meshlet culling's view point, run arrays, masks and view flags to 2064, the meshlet data pointer to 2072, the origin's low part, the zero and the environment's orientation to 2104, the labels pointer to 2112, the camera's grid to 2280, the label probes and fades to 2304, the point raster's pointers and capacity to 2344, the glyph cull's pointers and capacities to 2400, and the weighted runs, range, depths, targets, samples and pixel scale to 2440.">
-    <rect x="20.0" y="30" width="41.3" height="40" rx="2" class="mem"/>
-    <rect x="61.3" y="30" width="41.3" height="40" rx="2" class="hot"/>
-    <rect x="102.6" y="30" width="51.6" height="40" rx="2" class="mem"/>
-    <rect x="154.3" y="30" width="330.5" height="40" rx="2" class="mem"/>
-    <rect x="484.8" y="30" width="33.3" height="40" rx="2" class="mem"/>
-    <rect x="518.0" y="30" width="23.0" height="40" rx="2" class="mem"/>
-    <rect x="541.0" y="30" width="6.9" height="40" rx="2" class="hot"/>
-    <rect x="547.9" y="30" width="20.7" height="40" rx="2" class="hot"/>
-    <rect x="568.5" y="30" width="43.6" height="40" rx="2" class="mem"/>
-    <rect x="612.1" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="614.4" y="30" width="9.2" height="40" rx="2" class="mem"/>
-    <rect x="623.6" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="625.9" y="30" width="48.2" height="40" rx="2" class="mem"/>
-    <rect x="674.1" y="30" width="4.6" height="40" rx="2" class="hot"/>
-    <rect x="678.7" y="30" width="2.3" height="40" rx="2" class="mem"/>
-    <rect x="681.0" y="30" width="9.2" height="40" rx="2" class="hot"/>
-    <rect x="690.2" y="30" width="2.3" height="40" rx="2" class="mem"/>
-    <rect x="692.5" y="30" width="13.8" height="40" rx="2" class="hot"/>
-    <rect x="706.2" y="30" width="4.6" height="40" rx="2" class="mem"/>
-    <rect x="710.8" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="713.1" y="30" width="6.9" height="40" rx="2" class="mem"/>
-    <text x="319.5" y="54" class="mid small">shadowMaps[16] · 16 × 72</text>
-    <text x="650.0" y="54" class="mid small">grid</text>
+  <svg viewBox="0 0 760 116" role="img" aria-label="SceneData is 2472 bytes: two matrices, the view's origin (high part) and shadowedLightCount to 144, eighteen 8-byte pointers to 288, six frustum planes, 4-byte counts, run starts, sizes and LOD values to 468, sixteen 72-byte shadow maps to 1620, the LOD camera, the environment's slots, the shadowed lights, the light counts, nearZ and depthSamples to 1736, the last view-projection, the jitter, the texture mip bias and the debug view to 1816, three pointers to 1840, nine pointers of meshlet culling to 1912, the meshlet culling's view point, run arrays, masks and view flags to 2064, the meshlet data pointer to 2072, the origin's low part, the zero and the environment's orientation to 2104, the labels pointer to 2112, the camera's grid to 2280, the label probes and fades to 2304, the point raster's pointers and capacity to 2344, the glyph cull's pointers and capacities to 2400, the weighted runs, range, depths, targets, samples and pixel scale to 2440, and the decal table, the scene's decal list, the view's decal clusters and the decal count to 2472.">
+    <rect x="20.0" y="30" width="40.8" height="40" rx="2" class="mem"/>
+    <rect x="60.8" y="30" width="40.8" height="40" rx="2" class="hot"/>
+    <rect x="101.5" y="30" width="50.9" height="40" rx="2" class="mem"/>
+    <rect x="152.6" y="30" width="326.2" height="40" rx="2" class="mem"/>
+    <rect x="478.8" y="30" width="32.9" height="40" rx="2" class="mem"/>
+    <rect x="511.6" y="30" width="22.7" height="40" rx="2" class="mem"/>
+    <rect x="534.3" y="30" width="6.8" height="40" rx="2" class="hot"/>
+    <rect x="541.1" y="30" width="20.4" height="40" rx="2" class="hot"/>
+    <rect x="561.4" y="30" width="43.0" height="40" rx="2" class="mem"/>
+    <rect x="604.4" y="30" width="2.3" height="40" rx="2" class="hot"/>
+    <rect x="606.7" y="30" width="9.1" height="40" rx="2" class="mem"/>
+    <rect x="615.8" y="30" width="2.3" height="40" rx="2" class="hot"/>
+    <rect x="618.1" y="30" width="47.6" height="40" rx="2" class="mem"/>
+    <rect x="665.6" y="30" width="4.5" height="40" rx="2" class="hot"/>
+    <rect x="670.2" y="30" width="2.3" height="40" rx="2" class="mem"/>
+    <rect x="672.4" y="30" width="9.1" height="40" rx="2" class="hot"/>
+    <rect x="681.5" y="30" width="2.3" height="40" rx="2" class="mem"/>
+    <rect x="683.8" y="30" width="13.6" height="40" rx="2" class="hot"/>
+    <rect x="697.3" y="30" width="4.5" height="40" rx="2" class="mem"/>
+    <rect x="701.9" y="30" width="2.3" height="40" rx="2" class="hot"/>
+    <rect x="704.1" y="30" width="6.8" height="40" rx="2" class="mem"/>
+    <rect x="710.9" y="30" width="6.8" height="40" rx="2" class="hot"/>
+    <rect x="717.7" y="30" width="2.3" height="40" rx="2" class="mem"/>
+    <text x="315.6" y="54" class="mid small">shadowMaps[16] · 16 × 72</text>
+    <text x="641.8" y="54" class="mid small">grid</text>
     <text x="20.0" y="88" class="mid mono small">0</text>
-    <text x="61.3" y="88" class="mid mono small">144</text>
-    <text x="102.6" y="88" class="mid mono small">288</text>
-    <text x="154.3" y="88" class="mid mono small">468</text>
-    <text x="547.9" y="88" class="mid mono small">1840</text>
-    <text x="720.0" y="88" class="mid mono small">2440</text>
+    <text x="60.8" y="88" class="mid mono small">144</text>
+    <text x="101.5" y="88" class="mid mono small">288</text>
+    <text x="152.6" y="88" class="mid mono small">468</text>
+    <text x="541.1" y="88" class="mid mono small">1840</text>
+    <text x="720.0" y="88" class="mid mono small">2472</text>
     <text x="20"  y="22" class="small">matrices, origin</text>
-    <text x="82.0" y="106" class="mid small">pointers</text>
+    <text x="81.2" y="106" class="mid small">pointers</text>
     <text x="150" y="22" class="small">planes, counts, runs, sizes, LOD →</text>
-    <text x="740" y="22" class="end small">meshlets, grid, points, glyphs, weighted ↓</text>
-    <text x="740" y="106" class="end small">1620 to 2440: LOD camera, lights, last frame, meshlets, labels, grid, points, glyphs, weighted</text>
+    <text x="740" y="22" class="end small">meshlets, grid, points, glyphs, weighted, decals ↓</text>
+    <text x="740" y="106" class="end small">1620 to 2472: LOD camera, lights, last frame, meshlets, labels, grid, points, glyphs, weighted, decals</text>
   </svg>
-  <figcaption>Scale: 700 px for 2440 bytes. The pointers (outlined) start at 144, a multiple of 8, so no hidden padding is needed before them; the last three of that run are the light table, the scene's light list and the view's light clusters. The frustum planes fill 288 to 384; the 4-byte values from 384 (the seven run starts and the blend run among them) end with <code>forcedLod</code> at 468. <code>shadowMaps</code> (sixteen <code>ShadowMap</code>s of 72 bytes: a <var>float4x4</var>, a texture index and a split) fills 468 to 1620. The LOD camera, the environment's slots, the four <code>ShadowedLight</code>s (12 bytes each), the two light counts, <code>nearZ</code> and <code>depthSamples</code> end at 1736. TAA's fields follow: <code>previousViewProjection</code> (a <var>float4x4</var>), <code>jitter</code>, <code>textureLodBias</code> and the 4-byte <code>debugView</code> end at 1816, so the next three pointers, <code>animatedTransformsPtr</code> (the Animate pass's matrices), <code>skinnedVertsPtr</code> and <code>previousSkinnedVertsPtr</code> (the Skin pass's vertices of this frame and the frame before), sit 8-aligned from 1816 and end at 1840. The nine pointers of <a href="meshlets.html#in-rasm">meshlet culling</a> follow, 1840 to 1912, then <code>cullViewPoint</code>, the three per-run arrays, <code>meshletRuns</code>, <code>coneRuns</code>, <code>viewFlags</code> and a <code>padding</code> word to 2064, and <code>meshletDataPtr</code> to 2072. The render space's <code>originLow</code> and the 4-byte <code>zero</code> (<a href="large-world-precision.html">large worlds</a>) end at 2088, and <code>environmentOrientation</code>, a <var>float4</var>, at 2104. <code>labelsPtr</code>, the view's label alphas (<a href="text-and-labels.html#in-rasm">labels</a>), ends at 2112. The camera's <code>GridData</code> (<a href="reference-grid.html#in-rasm">reference grid</a>, 168 bytes of 4-byte values, its own <code>zero</code> last) ends at 2280. The label probes and fades, the point raster's pointers and the glyph cull's pointers (<a href="instanced-glyphs.html#in-rasm">instanced glyphs</a>) each come with their 4-byte counts, a padding word keeping the next pointer 8-aligned; the weighted runs, range pointer, depths, targets, samples and <code>pixelScale</code> end at 2440, a multiple of 8: the next view's <code>SceneData</code> keeps its pointers aligned too (a <code>static_assert</code> checks it).</figcaption>
+  <figcaption>Scale: 700 px for 2472 bytes. The pointers (outlined) start at 144, a multiple of 8, so no hidden padding is needed before them; the last three of that run are the light table, the scene's light list and the view's light clusters. The frustum planes fill 288 to 384; the 4-byte values from 384 (the seven run starts and the blend run among them) end with <code>forcedLod</code> at 468. <code>shadowMaps</code> (sixteen <code>ShadowMap</code>s of 72 bytes: a <var>float4x4</var>, a texture index and a split) fills 468 to 1620. The LOD camera, the environment's slots, the four <code>ShadowedLight</code>s (12 bytes each), the two light counts, <code>nearZ</code> and <code>depthSamples</code> end at 1736. TAA's fields follow: <code>previousViewProjection</code> (a <var>float4x4</var>), <code>jitter</code>, <code>textureLodBias</code> and the 4-byte <code>debugView</code> end at 1816, so the next three pointers, <code>animatedTransformsPtr</code> (the Animate pass's matrices), <code>skinnedVertsPtr</code> and <code>previousSkinnedVertsPtr</code> (the Skin pass's vertices of this frame and the frame before), sit 8-aligned from 1816 and end at 1840. The nine pointers of <a href="meshlets.html#in-rasm">meshlet culling</a> follow, 1840 to 1912, then <code>cullViewPoint</code>, the three per-run arrays, <code>meshletRuns</code>, <code>coneRuns</code>, <code>viewFlags</code> and a <code>padding</code> word to 2064, and <code>meshletDataPtr</code> to 2072. The render space's <code>originLow</code> and the 4-byte <code>zero</code> (<a href="large-world-precision.html">large worlds</a>) end at 2088, and <code>environmentOrientation</code>, a <var>float4</var>, at 2104. <code>labelsPtr</code>, the view's label alphas (<a href="text-and-labels.html#in-rasm">labels</a>), ends at 2112. The camera's <code>GridData</code> (<a href="reference-grid.html#in-rasm">reference grid</a>, 168 bytes of 4-byte values, its own <code>zero</code> last) ends at 2280. The label probes and fades, the point raster's pointers and the glyph cull's pointers (<a href="instanced-glyphs.html#in-rasm">instanced glyphs</a>) each come with their 4-byte counts, a padding word keeping the next pointer 8-aligned; the weighted runs, range pointer, depths, targets, samples and <code>pixelScale</code> end at 2440. The three decal pointers (<code>decalsPtr</code>, <code>sceneDecalsPtr</code>, <code>decalClustersPtr</code>, <a href="decals.html#in-rasm">decals</a>), <code>decalCount</code> and a padding word end at 2472, a multiple of 8: the next view's <code>SceneData</code> keeps its pointers aligned too (a <code>static_assert</code> checks it).</figcaption>
 </figure>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>

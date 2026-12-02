@@ -6,6 +6,7 @@
 #include "rasm/pointCloudOctree.h"
 #include "rasm/export.h"
 #include "rasm/glyphs.h"
+#include "rasm/decal.h"
 #include "rasm/particles.h"
 #include "rasm/grid.h"
 #include "rasm/cameraInput.h"
@@ -1514,5 +1515,42 @@ TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_part
     CHECK(rasm_destroy_particle_emitter(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
     rasm_particle_emitter listed[2] = {};
     CHECK(rasm_loaded_scene_get_emitters(nullptr, listed, 2) == 0);
+    CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
+}
+
+TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end with the decals, and the calls check their arguments")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 27);
+    const rasm::DecalDesc defaults;
+    rasm_decal_desc desc;
+    REQUIRE(rasm_decal_desc_init(&desc, sizeof(desc)) == RASM_OK);
+    CHECK(desc.size == sizeof(desc));
+    CHECK(desc.half_extents.x == defaults.halfExtents.x);
+    CHECK(desc.rotation.w == 1.0f);
+    CHECK(desc.tint.w == 1.0f);
+    CHECK(desc.opacity == defaults.opacity);
+    CHECK(desc.angle_fade_start == defaults.angleFadeStart);
+    CHECK(desc.angle_fade_end == defaults.angleFadeEnd);
+    CHECK(desc.fade_end == 0.0f);
+    CHECK(desc.priority == 0);
+    CHECK(desc.albedo.id == 0);
+    CHECK(offsetof(rasm_decal_desc, priority) + sizeof(int32_t) == sizeof(rasm_decal_desc));
+    CHECK(rasm_decal_desc_init(&desc, 4) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(offsetof(rasm_frame_stats, decals_dropped) + sizeof(uint32_t) == sizeof(rasm_frame_stats));
+
+    const rasm_decal none = {0};
+    const rasm_scene scene = {0};
+    const rasm_entity entity = {0};
+    rasm_decal made = {9};
+    CHECK(rasm_create_decal(nullptr, scene, &desc, &made) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
+    CHECK(rasm_update_decal(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_get_decal(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_destroy_decal(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_set_receives_decals(nullptr, entity, RASM_DECAL_RECEIVE_OFF) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_bool receives = RASM_TRUE;
+    CHECK(rasm_get_receives_decals(nullptr, entity, &receives) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_decal listed[2] = {};
+    CHECK(rasm_loaded_scene_get_decals(nullptr, listed, 2) == 0);
     CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
 }

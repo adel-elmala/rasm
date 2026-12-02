@@ -552,3 +552,59 @@ TEST_CASE("saveMeshFile writes a .rmesh that reads back to the same geometry")
     MeshBuild empty;
     CHECK_FALSE(saveMeshFile(path.string(), empty));
 }
+
+TEST_CASE("scene file: decals round-trip by their desc, their textures by index, and an entity's receivesDecals")
+{
+    SceneFileData data = makeScene();
+    SceneFileDecal decal;
+    decal.desc.position = glm::dvec3(6378137.25, 1.0 / 3.0, -2.0);
+    decal.desc.rotation = glm::quat(0.5f, 0.5f, -0.5f, 0.5f);
+    decal.desc.halfExtents = glm::vec3(0.25f, 2.0f, 1.0f / 3.0f);
+    decal.desc.tint = glm::vec4(1.0f, 0.5f, 0.25f, 0.75f);
+    decal.desc.opacity = 0.5f;
+    decal.desc.normalStrength = 2.0f;
+    decal.desc.ormStrength = 0.25f;
+    decal.desc.angleFadeStart = 0.5f;
+    decal.desc.angleFadeEnd = 1.0f;
+    decal.desc.fadeStart = 10.0f;
+    decal.desc.fadeEnd = 20.0f;
+    decal.desc.priority = -7;
+    decal.albedo = 1;
+    decal.orm = 0;
+    data.decals.push_back(decal);
+    data.decals.push_back(SceneFileDecal{});
+    data.entities[0].receivesDecals = DecalReceive::OFF;
+
+    const std::string text = writeText(data);
+    SceneFileData parsed;
+    std::string error;
+    REQUIRE_MESSAGE(parseSceneFile(text, parsed, error), error);
+    CHECK(writeText(parsed) == text);
+    REQUIRE(parsed.decals.size() == 2);
+    const SceneFileDecal &read = parsed.decals[0];
+    CHECK(bitsOf(read.desc.position.y) == bitsOf(1.0 / 3.0));
+    CHECK(read.desc.rotation.x == 0.5f);
+    CHECK(read.desc.rotation.y == -0.5f);
+    CHECK(bitsOf(read.desc.halfExtents.z) == bitsOf(1.0f / 3.0f));
+    CHECK(read.desc.tint.w == 0.75f);
+    CHECK(read.desc.opacity == 0.5f);
+    CHECK(read.desc.normalStrength == 2.0f);
+    CHECK(read.desc.ormStrength == 0.25f);
+    CHECK(read.desc.angleFadeEnd == 1.0f);
+    CHECK(read.desc.fadeEnd == 20.0f);
+    CHECK(read.desc.priority == -7);
+    CHECK(read.albedo == 1);
+    CHECK(read.normal == -1);
+    CHECK(read.orm == 0);
+    CHECK(parsed.decals[1].desc.priority == 0);
+    CHECK(parsed.entities[0].receivesDecals == DecalReceive::OFF);
+    CHECK(parsed.entities[1].receivesDecals == DecalReceive::AUTO);
+
+    // A scene without decals has no key, so its file stays as it was.
+    CHECK(writeText(makeScene()).find("decals") == std::string::npos);
+    // A texture the file does not have, or a priority that is not a whole number, is refused.
+    CHECK_FALSE(parses(R"({"format": "rasm-scene", "version": 1, "decals": [{"albedo": 0}]})", error));
+    CHECK(error.find("decals[0].albedo") != std::string::npos);
+    CHECK_FALSE(parses(R"({"format": "rasm-scene", "version": 1, "decals": [{"priority": 1.5}]})", error));
+    CHECK_FALSE(parses(R"({"format": "rasm-scene", "version": 1, "entities": [{"receivesDecals": "MAYBE"}]})", error));
+}

@@ -17,6 +17,7 @@
 #include "rasm/mesh.h"
 #include "rasm/animation.h"
 #include "rasm/particles.h"
+#include "rasm/decal.h"
 #include "rasm/colormap.h"
 #include "rasm/picking.h"
 #include "rasm/pointCloud.h"

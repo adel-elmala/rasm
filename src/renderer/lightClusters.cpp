@@ -1,5 +1,6 @@
 #include "renderer/lightClusters.h"
 #include "rasm/renderer.h"
+#include "renderer/decals.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
 #include "renderer/uberMaterialTypes.h"
@@ -15,6 +16,7 @@ namespace rasm
     namespace
     {
         constexpr uint32_t CLUSTER_GROUP_SIZE = 64; // numthreads of clustersMain in lightClusters.slang
+        constexpr uint32_t TILE_GROUP_SIZE = 64;    // numthreads of tilesMain and decalClustersMain
         constexpr uint32_t FIRST_LIGHT_CAPACITY = 32;
 
         // The cone's falloff of a spot light, and none for another light.
@@ -61,12 +63,23 @@ namespace rasm
 
     // The header, a light count per cluster, MAX_CLUSTER_LIGHTS rows per cluster, a light count per tile and
     // CLUSTER_SLICES * MAX_CLUSTER_LIGHTS lights per tile, then the visible local lights' spheres in view space and
-    // their visible bits. Must match lightClusters.slang.
-    uint64_t getClusterBufferSize(uint32_t lightCapacity)
+    // their visible bits. The decal part starts at the next 16 bytes. Must match lightClusters.slang.
+    uint64_t getClusterDecalOffset(uint32_t lightCapacity)
     {
         const uint64_t tiles = uint64_t{CLUSTER_TILES_X} * CLUSTER_TILES_Y;
         const uint64_t words = CLUSTER_HEADER_WORDS + CLUSTER_COUNT + static_cast<uint64_t>(CLUSTER_COUNT) * MAX_CLUSTER_LIGHTS + tiles + tiles * CLUSTER_SLICES * MAX_CLUSTER_LIGHTS;
-        return words * sizeof(uint32_t) + static_cast<uint64_t>(lightCapacity) * 4 * sizeof(float) + (lightCapacity + 31) / 32 * sizeof(uint32_t);
+        const uint64_t bytes = words * sizeof(uint32_t) + static_cast<uint64_t>(lightCapacity) * 4 * sizeof(float) + (lightCapacity + 31) / 32 * sizeof(uint32_t);
+        return (bytes + 15) / 16 * 16;
+    }
+
+    // A buffer that bins no decal has no decal part.
+    uint64_t getClusterBufferSize(uint32_t lightCapacity, uint32_t decalCapacity)
+    {
+        if (decalCapacity == 0)
+            return getClusterDecalOffset(lightCapacity);
+        const uint64_t words = DECAL_CLUSTER_HEADER_WORDS + CLUSTER_COUNT + static_cast<uint64_t>(CLUSTER_COUNT) * MAX_CLUSTER_DECALS +
+                               static_cast<uint64_t>(decalCapacity) * DECAL_CLUSTER_BOX_WORDS + (decalCapacity + 31) / 32;
+        return getClusterDecalOffset(lightCapacity) + words * sizeof(uint32_t);
     }
 
     // Slice k starts at this view depth. The slices cut sliceNear..sliceFar evenly for an orthographic camera, and
@@ -203,7 +216,7 @@ namespace rasm
             return;
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
-            clusters.buffers[i] = ctx.createBuffer({.name = "Light Cluster Buffer", .usage = BufferUsage::STORAGE, .size = getClusterBufferSize(FIRST_LIGHT_CAPACITY)});
+            clusters.buffers[i] = ctx.createBuffer({.name = "Light Cluster Buffer", .usage = BufferUsage::STORAGE, .size = getClusterBufferSize(FIRST_LIGHT_CAPACITY, 0)});
             clusters.lightCapacity[i] = FIRST_LIGHT_CAPACITY;
             if (!clusters.buffers[i].isValid())
             {
@@ -225,13 +238,15 @@ namespace rasm
         clusters = {};
     }
 
-    // The scene's lights in the view's SceneData, and whether its clusters are built this frame. Shadowed lights are
-    // already in it: the clusters leave them out, since the view shades them with their shadows.
+    // The scene's lights in the view's SceneData, and whether its clusters are built this frame: for its local lights, or
+    // its decals (writeSceneDecals, before). Shadowed lights are already in it: the clusters leave them out, since the
+    // view shades them with their shadows.
     void Renderer::writeSceneLights(uint32_t viewIndex, SceneHandle scene, gfx::SceneData &sceneData)
     {
         const auto frame = static_cast<uint32_t>(frameCount);
         ViewClusters &clusters = gpuLights->views[viewIndex];
         clusters.active = false;
+        clusters.decals = false;
 
         // A list that this slot could not upload leaves the view without its lights for a frame.
         const SceneLightList &list = gpuLights->lists[scene.index];
@@ -240,18 +255,20 @@ namespace rasm
         // with no lane on, and its loads of a uniform address still read memory. Row 0 of the light table is zero, so
         // the row it gives is 0 too.
         sceneData.sceneLightsPtr = sceneData.lightsPtr;
-        if ((list.staleSlots & (1u << frame)) != 0 || list.rows.empty())
-            return;
-        sceneData.sceneLightsPtr = getAddress(ctx, list.buffers[frame]);
-        sceneData.globalLightCount = list.globalCount;
-        sceneData.localLightCount = static_cast<uint32_t>(list.rows.size()) - list.globalCount;
         LightTotals &totals = gpuLights->totals[frame];
-        totals.global += sceneData.globalLightCount;
+        if ((list.staleSlots & (1u << frame)) == 0 && !list.rows.empty())
+        {
+            sceneData.sceneLightsPtr = getAddress(ctx, list.buffers[frame]);
+            sceneData.globalLightCount = list.globalCount;
+            sceneData.localLightCount = static_cast<uint32_t>(list.rows.size()) - list.globalCount;
+            totals.global += sceneData.globalLightCount;
+        }
 
         const uint32_t localCount = sceneData.localLightCount;
-        if (localCount == 0)
+        const uint32_t decalCount = sceneData.decalCount;
+        if (localCount == 0 && decalCount == 0)
             return;
-        // A shader error retries every frame; meanwhile the pixels shade every light.
+        // A shader error retries every frame; meanwhile the pixels shade every light and test every decal.
         if (clusters.buffers[frame].isValid() && (!gpuLights->lightsPipeline.isValid() || !gpuLights->tilesPipeline.isValid() || !gpuLights->clustersPipeline.isValid()))
         {
             const std::string source = readShaderFile(config, "passes/lightClusters.slang");
@@ -261,25 +278,47 @@ namespace rasm
             if (!gpuLights->lightsPipeline.isValid() || !gpuLights->tilesPipeline.isValid() || !gpuLights->clustersPipeline.isValid())
                 spdlog::error("Failed to create the light cluster pipelines; every pixel shades every light.");
         }
-        uint32_t &capacity = clusters.lightCapacity[frame];
-        if (clusters.buffers[frame].isValid() && capacity < localCount)
+        PipelineHandle &decalPipeline = gpuDecals->clustersPipeline;
+        if (clusters.buffers[frame].isValid() && decalCount > 0 && !decalPipeline.isValid())
         {
-            const uint32_t grown = std::max(localCount, capacity * 2);
-            if (ctx.resizeBuffer(clusters.buffers[frame], getClusterBufferSize(grown)))
-                capacity = grown;
-            else
-                spdlog::error("Failed to grow a light cluster buffer to {} lights; every pixel shades every light.", grown);
+            decalPipeline = createComputePipeline("decalClusters", readShaderFile(config, "passes/lightClusters.slang"), "decalClustersMain");
+            if (!decalPipeline.isValid())
+                spdlog::error("Failed to create the decal cluster pipeline; every pixel tests every decal.");
         }
-        clusters.active = clusters.buffers[frame].isValid() && capacity >= localCount && gpuLights->lightsPipeline.isValid() && gpuLights->tilesPipeline.isValid() &&
-                          gpuLights->clustersPipeline.isValid();
+        uint32_t &lightCapacity = clusters.lightCapacity[frame];
+        uint32_t &decalCapacity = clusters.decalCapacity[frame];
+        if (clusters.buffers[frame].isValid() && (lightCapacity < localCount || decalCapacity < decalCount))
+        {
+            const uint32_t lights = lightCapacity < localCount ? std::max(localCount, lightCapacity * 2) : lightCapacity;
+            const uint32_t decals = decalCapacity < decalCount ? std::max(decalCount, decalCapacity * 2) : decalCapacity;
+            if (ctx.resizeBuffer(clusters.buffers[frame], getClusterBufferSize(lights, decals)))
+            {
+                lightCapacity = lights;
+                decalCapacity = decals;
+            }
+            else
+                spdlog::error("Failed to grow a light cluster buffer to {} lights and {} decals; every pixel shades every light and tests every decal.", lights, decals);
+        }
+        // A decal part that fails leaves the lights clustered, and the other way round as far as it can.
+        const bool lightsReady = clusters.buffers[frame].isValid() && lightCapacity >= localCount && gpuLights->lightsPipeline.isValid() &&
+                                 gpuLights->tilesPipeline.isValid() && gpuLights->clustersPipeline.isValid();
+        const bool decalsReady = decalCount > 0 && decalCapacity >= decalCount && decalPipeline.isValid();
+        clusters.active = lightsReady && (localCount > 0 || decalsReady);
+        clusters.decals = clusters.active && decalsReady;
         if (clusters.active)
             sceneData.clustersPtr = ctx.getBufferDeviceAddress(clusters.buffers[frame]);
-        else
+        if (clusters.decals)
+            sceneData.decalClustersPtr = sceneData.clustersPtr + getClusterDecalOffset(lightCapacity);
+        if (!clusters.active)
             totals.unclustered += localCount;
+        if (!clusters.decals)
+            totals.unclusteredDecals += decalCount;
     }
 
     // lightsMain puts each local light's sphere in view space and keeps those in the frustum, tilesMain lists the
     // spheres that touch each screen tile's column, and clustersMain the ones of its tile that touch each cluster's box.
+    // With decals, lightsMain also puts their boxes in view space, and decalClustersMain, a group per tile, lists the ones
+    // that touch each cluster's box; the slices span the lights' and the decals' depths.
     void Renderer::recordLightClusters(uint32_t viewIndex, uint64_t sceneDataAddress)
     {
         if (!gpuLights->views[viewIndex].active)
@@ -298,8 +337,16 @@ namespace rasm
         ctx.bindPipeline(commandBuffer, gpuLights->clustersPipeline);
         ctx.pushConstants(commandBuffer, gpuLights->clustersPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, CLUSTER_COUNT / CLUSTER_GROUP_SIZE);
+        // The decals' clusters read only what lightsMain wrote, so they need no barrier after the lights' clusters.
+        if (gpuLights->views[viewIndex].decals)
+        {
+            ctx.bindPipeline(commandBuffer, gpuDecals->clustersPipeline);
+            ctx.pushConstants(commandBuffer, gpuDecals->clustersPipeline, &pushConstants, sizeof(pushConstants), 0);
+            ctx.dispatch(commandBuffer, CLUSTER_TILES_X * CLUSTER_TILES_Y);
+        }
         endGpuTimer(commandBuffer, timer);
     }
 
     static_assert(CLUSTER_COUNT % CLUSTER_GROUP_SIZE == 0, "clustersMain has a thread per cluster in whole groups");
+    static_assert(CLUSTER_SLICES <= TILE_GROUP_SIZE, "decalClustersMain has a thread per slice of its tile");
 }

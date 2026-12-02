@@ -38,7 +38,7 @@ struct VSOutput
     float2 uv1            : TEXCOORD1;
     float2 uv2            : TEXCOORD2;
     nointerpolation uint materialIndex;
-    nointerpolation float handedness;   // -1 when the model matrix mirrors the mesh
+    nointerpolation float handedness;   // -1 when the model matrix mirrors the mesh; twice that when its surface takes no decal
 #if defined(RASM_MOTION_VECTORS)
     float4 currentClip   : TEXCOORD4;   // without jitter
     float4 previousClip  : TEXCOORD5;   // where the frame before drew the same point
@@ -191,6 +191,11 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
     output.uv2                  = vert.uv[2];
     output.materialIndex        = instance->materialIndex;
     output.handedness           = handedness;
+#if defined(RASM_DECALS)
+    // An entity whose surfaces take no decal says so through the handedness's size, which costs no varying.
+    if ((instance->flags & INSTANCE_NO_DECALS) != 0)
+        output.handedness       = 2.0 * handedness;
+#endif
 #if defined(RASM_MOTION_VECTORS)
     // The point where the frame before drew it: its last position, world matrix and view.
 #if defined(RASM_GLYPHS)
@@ -483,6 +488,9 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     }
     info.vertexColor            = input.color;
     info.pixel                  = input.clipPosition.xy;
+#if defined(RASM_DECALS)
+    info.decals                 = abs(input.handedness) < 1.5;
+#endif
     info.material               = material;
     info.normalXY               = (model->flags & MATERIAL_NORMAL_XY) != 0;
     info.environment.specular       = pc.scene->environmentSpecular;

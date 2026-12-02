@@ -3,6 +3,7 @@
 
 #include "core.slang"
 #include "brdf.slang"
+#include "decals.slang"
 #include "environment.slang"
 #include "lightClusters.slang"
 #include "shadow.slang"
@@ -73,6 +74,7 @@ struct PBRInfo
     float2      emissiveUV;          // UV coordinates for the emissive texture
     float4      vertexColor;         // COLOR_0, linear; white without one
     float2      pixel;               // SV_Position.xy, which picks the light cluster
+    bool        decals;              // RASM_DECALS: the surface takes decals, by its entity's receivesDecals
     Material    material;            // material properties
     bool        normalXY;            // the normal map has x and y only (MATERIAL_NORMAL_XY)
     EnvironmentLight environment;    // the scene's environment; specular is INVALID_TEXTURE_INDEX without one
@@ -182,6 +184,24 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     // glTF: a double-sided back face is lit with the reversed normal (the front's T, B and N all negated).
     if (pbrInfo.backFace)
         n = -n;
+
+#if defined(RASM_DECALS)
+    // 2b. The decals paint over the material (lib/decals.slang). Only a scene with decals compiles this
+    // (RASM_DECALS), so the others keep their registers.
+    if (pbrInfo.decals)
+    {
+        float3 faceNormal = normalize(pbrInfo.vNormal);
+        DecalFootprint footprint = { pbrInfo.vPosition, ddx(pbrInfo.vPosition), ddy(pbrInfo.vPosition), pbrInfo.backFace ? -faceNormal : faceNormal,
+                                     exp2(pc.scene->textureLodBias) };
+        DecalSurface surface = { baseColor, roughness, metallic, ao, n };
+        applyDecals(gTextures, pc.scene, pbrInfo.pixel, footprint, surface);
+        baseColor   = surface.baseColor;
+        roughness   = surface.roughness;
+        metallic    = surface.metallic;
+        ao          = surface.ao;
+        n           = surface.normal;
+    }
+#endif
 
     float3 v    = normalize(pbrInfo.cameraPosition - pbrInfo.vPosition);
     float  NoV  = max(dot(n, v), 1e-5);

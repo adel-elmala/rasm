@@ -153,6 +153,7 @@ namespace rasm::c
     inline BufferHandle     toCpp(rasm_buffer h)            { return {unpackIndex(h.id), unpackGeneration(h.id)}; }
     inline PipelineHandle   toCpp(rasm_pipeline h)          { return {unpackIndex(h.id), unpackGeneration(h.id)}; }
     inline ParticleEmitterHandle toCpp(rasm_particle_emitter h) { return {unpackIndex(h.id), unpackGeneration(h.id)}; }
+    inline DecalHandle      toCpp(rasm_decal h)             { return {unpackIndex(h.id), unpackGeneration(h.id)}; }
 
     inline rasm_scene       toC(SceneHandle h)              { return {packHandle(h.index, h.generation)}; }
     inline rasm_entity      toC(EntityHandle h)             { return {packHandle(h.index, h.generation)}; }
@@ -172,6 +173,7 @@ namespace rasm::c
     inline rasm_buffer      toC(BufferHandle h)             { return {packHandle(h.index, h.generation)}; }
     inline rasm_pipeline    toC(PipelineHandle h)           { return {packHandle(h.index, h.generation)}; }
     inline rasm_particle_emitter toC(ParticleEmitterHandle h) { return {packHandle(h.index, h.generation)}; }
+    inline rasm_decal       toC(DecalHandle h)              { return {packHandle(h.index, h.generation)}; }
 
     inline glm::vec2        toCpp(const rasm_vec2& v)       { return {v.x, v.y}; }
     inline glm::vec3        toCpp(const rasm_vec3& v)       { return {v.x, v.y, v.z}; }
@@ -298,6 +300,7 @@ namespace rasm::c
     constexpr size_t        ANIMATION_PLAY_SIZE_1_1         = offsetof(rasm_animation_play, loop) + sizeof(rasm_bool);
     constexpr size_t        ANIMATION_LAYER_SIZE_1_24       = offsetof(rasm_animation_layer, mask_node) + sizeof(int32_t);
     constexpr size_t        PARTICLE_EMITTER_DESC_SIZE_1_26 = offsetof(rasm_particle_emitter_desc, stretch) + sizeof(float);
+    constexpr size_t        DECAL_DESC_SIZE_1_27            = offsetof(rasm_decal_desc, priority) + sizeof(int32_t);
     constexpr size_t        ANIMATION_EVENT_HIT_SIZE_1_24   = offsetof(rasm_animation_event_hit, weight) + sizeof(float);
     constexpr size_t        ANIMATION_STATE_SIZE_1_24       = offsetof(rasm_animation_state, track_count) + sizeof(uint32_t);
     constexpr size_t        FRAME_STATS_SIZE_1_1            = offsetof(rasm_frame_stats, lights_dropped) + sizeof(uint32_t);

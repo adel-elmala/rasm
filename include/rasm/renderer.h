@@ -14,6 +14,7 @@
 #include "rasm/input.h"
 #include "rasm/light.h"
 #include "rasm/mesh.h"
+#include "rasm/decal.h"
 #include "rasm/particles.h"
 #include "rasm/picking.h"
 #include "rasm/pointCloud.h"
@@ -50,6 +51,7 @@ namespace rasm
     struct GpuLights;
     struct GpuAnimation;
     struct GpuParticles;
+    struct GpuDecals;
     struct ParticleEmitterState;
     struct AnimationTrack;
     struct AnimationLayerState;
@@ -102,6 +104,8 @@ namespace rasm
         uint32_t                    lightsDropped               = 0;    // lights left out of a full cluster (MAX_CLUSTER_LIGHTS) or screen tile
         uint32_t                    glyphs                      = 0;
         uint32_t                    glyphsVisible               = 0;
+        uint32_t                    decalsVisible               = 0;    // decals in a view's frustum and fade distance
+        uint32_t                    decalsDropped               = 0;    // decals left out of a full cluster (MAX_CLUSTER_DECALS)
         VRAMStats                   memory                      = {};
     };
 
@@ -189,6 +193,16 @@ namespace rasm
         bool                        getParticleEmitter(ParticleEmitterHandle emitter, ParticleEmitterDesc& desc) const;
         // Its particles go at once.
         void                        destroyParticleEmitter(ParticleEmitterHandle emitter);
+
+        // A decal of a scene (rasm/decal.h): an oriented box that paints the opaque and MASK surfaces in it, binned into the
+        // light clusters. Invalid for a bad desc or scene.
+        DecalHandle                 createDecal(SceneHandle scene, const DecalDesc& desc);
+        bool                        updateDecal(DecalHandle decal, const DecalDesc& desc);
+        bool                        getDecal(DecalHandle decal, DecalDesc& desc) const;
+        void                        destroyDecal(DecalHandle decal);
+        // Whether the entity's surfaces take decals (Entity::receivesDecals); receivesDecals gives what AUTO resolves to.
+        void                        setReceivesDecals(EntityHandle entity, DecalReceive receive);
+        bool                        receivesDecals(EntityHandle entity) const;
         void                        setMorphWeights(EntityHandle entity, const float* weights, uint32_t count);
         void                        clearMorphWeights(EntityHandle entity);
         std::vector<std::string>    getMorphTargetNames(MeshHandle mesh) const;
@@ -496,6 +510,7 @@ namespace rasm
         std::unique_ptr<GpuLights>                                  gpuLights                               = {};
         std::unique_ptr<GpuAnimation>                               gpuAnimation                            = {};
         std::unique_ptr<GpuParticles>                               gpuParticles                            = {};
+        std::unique_ptr<GpuDecals>                                  gpuDecals                               = {};
         std::unique_ptr<Environments>                               environments                            = {};
         std::unique_ptr<FrameStatsCollector>                        frameStats                              = {};
         std::unique_ptr<StatsOverlay>                               statsOverlay                            = {};
@@ -632,6 +647,12 @@ namespace rasm
         void                        writeParticleEmitterRow(uint32_t row);
         bool                        setParticleEmitterMesh(ParticleEmitterState& state, const ParticleEmitterDesc& desc);
         void                        destroySceneParticleEmitters(SceneHandle scene);
+        bool                        createGpuDecals();
+        void                        writeDecalRow(uint32_t row);
+        void                        destroySceneDecals(SceneHandle scene);
+        void                        detachDecalTexture(const TextureHandle& texture);
+        void                        syncDecals();
+        void                        writeSceneDecals(SceneHandle scene, gfx::SceneData& sceneData);
         void                        syncParticles();
         bool                        particleKernelsReady();
         void                        recordParticleSimulation();
@@ -716,6 +737,7 @@ namespace rasm
         bool                        isLive(const CameraHandle& camera) const;
         bool                        isLive(const LightHandle& light) const;
         bool                        isLive(const ParticleEmitterHandle& emitter) const;
+        bool                        isLive(const DecalHandle& decal) const;
         bool                        isLive(const SceneHandle& scene) const;
         bool                        isLive(const EnvironmentHandle& environment) const;
         bool                        isLive(const FontHandle& font) const;

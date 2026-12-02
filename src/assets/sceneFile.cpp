@@ -6,6 +6,7 @@
 #include "assets/sceneFormat.h"
 #include "platform/paths.h"
 #include "renderer/animation.h"
+#include "renderer/decals.h"
 #include "renderer/gpuScene.h"
 #include "renderer/lightClusters.h"
 #include "renderer/particles.h"
@@ -299,7 +300,7 @@ namespace rasm
                 continue;
             seen[handle.index] = 1;
             const Entity &entity = registry.entities[handle.index];
-            SceneFileEntity saved = {.name = entity.name, .transform = entity.transform};
+            SceneFileEntity saved = {.name = entity.name, .transform = entity.transform, .receivesDecals = entity.receivesDecals};
             if (renderer.isLive(entity.mesh) && !findMesh(entity.mesh, entity.name, saved.mesh))
                 continue;
             if (renderer.isLive(entity.material) && !findMaterial(entity.material, entity.name, saved.material))
@@ -415,6 +416,44 @@ namespace rasm
             if (saved.parent < 0)
                 saved.desc.node = -1;
             data.emitters.push_back(std::move(saved));
+        }
+
+        // Decals by their desc, in the order they were made (which orders the same priorities), their textures by path. One
+        // whose albedo has no file, or was destroyed, is left out: without it the decal would paint its whole box.
+        std::vector<const DecalState *> decals;
+        for (const DecalState &state : renderer.gpuDecals->decals)
+        {
+            if (state.alive && state.scene == scene)
+                decals.push_back(&state);
+        }
+        std::sort(decals.begin(), decals.end(), [](const DecalState *a, const DecalState *b)
+                  { return a->serial < b->serial; });
+        for (const DecalState *decal : decals)
+        {
+            const DecalState &state = *decal;
+            const std::string user = fmt::format("a decal of scene {{{}, {}}}", scene.index, scene.generation);
+            if (state.albedoLost)
+            {
+                unsaved.push_back({.what = fmt::format("{}: its albedo was destroyed", user)});
+                continue;
+            }
+            SceneFileDecal saved = {.desc = state.desc};
+            saved.desc.albedo = {};
+            saved.desc.normal = {};
+            saved.desc.orm = {};
+            const struct
+            {
+                TextureHandle texture;
+                int32_t *index;
+            } textures[] = {{state.desc.albedo, &saved.albedo}, {state.desc.normal, &saved.normal}, {state.desc.orm, &saved.orm}};
+            for (const auto &texture : textures)
+            {
+                if (texture.texture.isValid() && renderer.ctx.isAlive(texture.texture))
+                    findTexture(texture.texture, user, *texture.index);
+            }
+            if (state.desc.albedo.isValid() && saved.albedo < 0)
+                continue;
+            data.decals.push_back(saved);
         }
 
         data.environment = sceneRef.environment;
@@ -587,6 +626,8 @@ namespace rasm
                 const int32_t node = saved.rootNodeName.empty() || !renderer.isLoaded(mesh) ? -1 : renderer.findAnimationNode(mesh, saved.rootNodeName);
                 renderer.setRootMotion(entity, node >= 0 ? node : saved.rootNode);
             }
+            if (saved.receivesDecals != DecalReceive::AUTO)
+                renderer.setReceivesDecals(entity, saved.receivesDecals);
         }
         // Attachments once every entity is made: a parent may come later in the file. Nodes by name once the mesh is in.
         for (size_t i = 0; i < data.entities.size(); ++i)
@@ -668,6 +709,22 @@ namespace rasm
             loaded.emitters.push_back(emitter);
         }
 
+        for (size_t i = 0; i < data.decals.size(); ++i)
+        {
+            const SceneFileDecal &saved = data.decals[i];
+            DecalDesc desc = saved.desc;
+            desc.albedo = saved.albedo >= 0 ? loaded.textures[static_cast<size_t>(saved.albedo)] : TextureHandle{};
+            desc.normal = saved.normal >= 0 ? loaded.textures[static_cast<size_t>(saved.normal)] : TextureHandle{};
+            desc.orm = saved.orm >= 0 ? loaded.textures[static_cast<size_t>(saved.orm)] : TextureHandle{};
+            const DecalHandle decal = renderer.createDecal(loaded.scene, desc);
+            if (!decal.isValid())
+            {
+                error = fmt::format("decal {} can't be made", i);
+                return false;
+            }
+            loaded.decals.push_back(decal);
+        }
+
         SceneEnvironment environment = data.environment;
         environment.environment = loaded.environment;
         renderer.setSceneEnvironment(loaded.scene, environment);
@@ -683,6 +740,11 @@ namespace rasm
         {
             if (renderer.isLive(emitter))
                 renderer.destroyParticleEmitter(emitter);
+        }
+        for (const DecalHandle decal : loaded.decals)
+        {
+            if (renderer.isLive(decal))
+                renderer.destroyDecal(decal);
         }
         if (renderer.isLive(loaded.scene))
             renderer.destroyScene(loaded.scene);

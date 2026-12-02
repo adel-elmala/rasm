@@ -1,6 +1,7 @@
 // clang-format off
 #pragma once
 
+#include "rasm/decal.h"
 #include "rasm/types.h"
 #include "rasm/transform.h"
 
@@ -19,6 +20,7 @@ namespace rasm
         MeshHandle mesh{};
         MaterialHandle material{};
         Transform transform{};
+        DecalReceive receivesDecals = DecalReceive::AUTO;
     };
 
 }

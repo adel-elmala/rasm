@@ -97,6 +97,7 @@ namespace rasm
         addCompute(requests, "lightCull", lights, "lightsMain");
         addCompute(requests, "lightTiles", lights, "tilesMain");
         addCompute(requests, "lightClusters", lights, "clustersMain");
+        addCompute(requests, "decalClusters", lights, "decalClustersMain");
 
         const AntiAliasing antiAliasing = config.antiAliasing;
         listSceneShaders(config, antiAliasing == AntiAliasing::TAA, antiAliasing == AntiAliasing::MSAA_2X || antiAliasing == AntiAliasing::MSAA_4X || antiAliasing == AntiAliasing::MSAA_8X,
@@ -239,6 +240,16 @@ namespace rasm
         addGraphics(requests, "particlesSorted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_SORTED 1\n", particles), "vertMain", "fragMain");
         if (caps.meshShaders)
             addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
+        // A scene with decals draws its opaque and MASK runs with these (decals.cpp).
+        const std::string decalDefines = motionDefine + DECALS_DEFINE;
+        const std::string decalMaskDefines = decalDefines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
+        addGraphics(requests, "rasmDecals", getShaderVariant(decalDefines, rasm), "vertMain", "fragMain");
+        addGraphics(requests, "rasmDecalsMask", getShaderVariant(decalMaskDefines, rasm), "vertMain", "fragMain");
+        if (caps.meshShaders)
+        {
+            addMesh(requests, "rasmDecalsMesh", getShaderVariant(decalDefines, rasm), "meshMain", "fragMain");
+            addMesh(requests, "rasmDecalsMeshMask", getShaderVariant(decalMaskDefines, rasm), "meshMain", "fragMain");
+        }
         if (motion)
             addCompute(requests, "taa", readShaderFile(config, "passes/taa.slang"), "taaMain");
         if (multisampled)

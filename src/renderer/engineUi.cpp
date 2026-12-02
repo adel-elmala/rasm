@@ -86,6 +86,10 @@ namespace rasm
             ImGui::Text("Lights     %s visible, %s global", formatCount(stats.lightsVisible).c_str(), formatCount(stats.lightsGlobal).c_str());
             if (stats.lightsDropped > 0)
                 ImGui::Text("Dropped    %s (full clusters)", formatCount(stats.lightsDropped).c_str());
+            if (stats.decalsVisible > 0)
+                ImGui::Text("Decals     %s visible", formatCount(stats.decalsVisible).c_str());
+            if (stats.decalsDropped > 0)
+                ImGui::Text("Dropped    %s decals (full clusters)", formatCount(stats.decalsDropped).c_str());
             ImGui::Text("VRAM       %llu / %llu MiB, %llu allocated", static_cast<unsigned long long>(stats.memory.vramUsage >> 20), static_cast<unsigned long long>(stats.memory.vramBudget >> 20),
                         static_cast<unsigned long long>(stats.memory.vramAllocated >> 20));
         }

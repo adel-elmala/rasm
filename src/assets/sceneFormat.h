@@ -4,6 +4,7 @@
 #include "assets/meshImport.h"
 #include "rasm/animation.h"
 #include "rasm/camera.h"
+#include "rasm/decal.h"
 #include "rasm/light.h"
 #include "rasm/particles.h"
 #include "rasm/scene.h"
@@ -56,6 +57,7 @@ namespace rasm
         std::string                 parentNodeName;                 // and by name, found again at load
         int32_t                     rootNode        = -1;           // the root motion node (setRootMotion), -1: none
         std::string                 rootNodeName;
+        DecalReceive                receivesDecals  = DecalReceive::AUTO;
     };
 
     struct SceneFileCamera
@@ -81,6 +83,15 @@ namespace rasm
         std::vector<uint32_t>       meshIndices;
     };
 
+    // A decal by its desc: its textures by their index in the file.
+    struct SceneFileDecal
+    {
+        DecalDesc                   desc            = {};           // its texture handles are not used
+        int32_t                     albedo          = -1;           // a texture of the file, -1: none
+        int32_t                     normal          = -1;
+        int32_t                     orm             = -1;
+    };
+
     struct SceneFileData
     {
         double                          animationTime   = 0.0;
@@ -93,6 +104,7 @@ namespace rasm
         std::vector<SceneFileCamera>    cameras;
         std::vector<Light>              lights;
         std::vector<SceneFileEmitter>   emitters;
+        std::vector<SceneFileDecal>     decals;
     };
 
     bool                        writeSceneFile(const SceneFileData& data, std::string& text, std::string& error);

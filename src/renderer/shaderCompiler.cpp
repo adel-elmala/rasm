@@ -658,7 +658,29 @@ namespace rasm
                                      {"weightedAccum", offsetof(gfx::SceneData, weightedAccum)},
                                      {"weightedCoverage", offsetof(gfx::SceneData, weightedCoverage)},
                                      {"weightedSamples", offsetof(gfx::SceneData, weightedSamples)},
-                                     {"pixelScale", offsetof(gfx::SceneData, pixelScale)}});
+                                     {"pixelScale", offsetof(gfx::SceneData, pixelScale)},
+                                     {"decalsPtr", offsetof(gfx::SceneData, decalsPtr)},
+                                     {"sceneDecalsPtr", offsetof(gfx::SceneData, sceneDecalsPtr)},
+                                     {"decalClustersPtr", offsetof(gfx::SceneData, decalClustersPtr)},
+                                     {"decalCount", offsetof(gfx::SceneData, decalCount)},
+                                     {"decalPadding", offsetof(gfx::SceneData, decalPadding)}});
+
+            valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
+                                    {{"centerHigh", offsetof(gfx::Decal, centerHigh)},
+                                     {"albedo", offsetof(gfx::Decal, albedo)},
+                                     {"centerLow", offsetof(gfx::Decal, centerLow)},
+                                     {"normal", offsetof(gfx::Decal, normal)},
+                                     {"rows", offsetof(gfx::Decal, rows)},
+                                     {"orm", offsetof(gfx::Decal, orm)},
+                                     {"tint", offsetof(gfx::Decal, tint)},
+                                     {"opacity", offsetof(gfx::Decal, opacity)},
+                                     {"normalStrength", offsetof(gfx::Decal, normalStrength)},
+                                     {"ormStrength", offsetof(gfx::Decal, ormStrength)},
+                                     {"angleScale", offsetof(gfx::Decal, angleScale)},
+                                     {"angleOffset", offsetof(gfx::Decal, angleOffset)},
+                                     {"fadeScale", offsetof(gfx::Decal, fadeScale)},
+                                     {"fadeOffset", offsetof(gfx::Decal, fadeOffset)},
+                                     {"flags", offsetof(gfx::Decal, flags)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "pointRasterPtr"), "PointRasterHeader", sizeof(gfx::PointRasterHeader),
                                     {{"rasterGroups", offsetof(gfx::PointRasterHeader, rasterGroups)},
@@ -765,7 +787,8 @@ namespace rasm
                                      {"materialIndex", offsetof(gfx::InstanceData, materialIndex)},
                                      {"previousWorld", offsetof(gfx::InstanceData, previousWorld)},
                                      {"animationRow", offsetof(gfx::InstanceData, animationRow)},
-                                     {"meshletVisibility", offsetof(gfx::InstanceData, meshletVisibility)}});
+                                     {"meshletVisibility", offsetof(gfx::InstanceData, meshletVisibility)},
+                                     {"flags", offsetof(gfx::InstanceData, flags)}});
 
             valid &= validateGeometryData(fieldStruct(layouts, scene, "geometryPtr"));
 

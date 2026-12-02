@@ -32,7 +32,9 @@ namespace rasm
     constexpr uint32_t                  CULL_STATS_LOD_TRIANGLES                                            = CULL_STATS_MESHLETS_WHOLE + 1;    // low, high: before meshlet culling
     constexpr uint32_t                  CULL_STATS_GLYPHS                                                   = CULL_STATS_LOD_TRIANGLES + 2;
     constexpr uint32_t                  CULL_STATS_GLYPHS_VISIBLE                                           = CULL_STATS_GLYPHS + 1;
-    constexpr uint32_t                  CULL_STATS_WORDS                                                    = CULL_STATS_GLYPHS_VISIBLE + 1;
+    constexpr uint32_t                  CULL_STATS_DECALS_VISIBLE                                           = CULL_STATS_GLYPHS_VISIBLE + 1;    // lightClusters.slang
+    constexpr uint32_t                  CULL_STATS_DECALS_DROPPED                                           = CULL_STATS_DECALS_VISIBLE + 1;
+    constexpr uint32_t                  CULL_STATS_WORDS                                                    = CULL_STATS_DECALS_DROPPED + 1;
 
     constexpr uint8_t                   POINT_RUN_NONE                                                      = 0;
     constexpr uint8_t                   POINT_RUN_POINTS                                                    = 1;
@@ -142,6 +144,7 @@ namespace rasm
         bool                            sky                                                                 = false;    // this frame's SceneData names a sky to draw
         bool                            grid                                                                = false;    // and a grid (its camera's)
         bool                            drawMask                                                            = false;    // this frame's pipelines for the MASK runs, or the depth-only MASK and BLEND runs, exist
+        bool                            decals                                                              = false;    // its scene has decals this frame, and its opaque and MASK runs draw them (RASM_DECALS)
         bool                            drawBlend                                                           = false;    // a shaded view's Transparent pass has a run and a pipeline
         bool                            sortBlend                                                           = false;    // the cull pass sorts the blend run
         uint32_t                        blendRun                                                            = gfx::MAX_DRAW_RUNS;
@@ -198,6 +201,15 @@ namespace rasm
         PipelineHandle                  meshMaskPipeline                                                    = {};
     };
 
+    // The opaque and MASK pipelines with RASM_DECALS, for a view whose scene has decals.
+    struct DecalPipelines
+    {
+        PipelineHandle                  pipeline                                                            = {};
+        PipelineHandle                  maskPipeline                                                        = {};
+        PipelineHandle                  meshPipeline                                                        = {};
+        PipelineHandle                  meshMaskPipeline                                                    = {};
+    };
+
     struct ShadedPipelines
     {
         PipelineHandle                  pipeline                                                            = {};
@@ -215,6 +227,7 @@ namespace rasm
         PipelineHandle                  particlePipelines[gfx::PARTICLE_LISTS]                              = {};       // by ParticleBlend (particles.cpp)
         PipelineHandle                  meshPipeline                                                        = {};       // the opaque and MASK runs' meshlets, with mesh shaders
         PipelineHandle                  meshMaskPipeline                                                    = {};
+        DecalPipelines                  decals;
         DebugPipelines                  debug;
         DebugPipelines                  overdraw;
         PipelineHandle                  ghostPipeline                                                       = {};

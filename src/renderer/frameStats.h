@@ -32,6 +32,8 @@ namespace rasm
         bool                                    timersFullLogged    = false;
         bool                                    lightsDroppedLogged = false;
         std::chrono::steady_clock::time_point   lightsDroppedTime   = {};
+        bool                                    decalsDroppedLogged = false;
+        std::chrono::steady_clock::time_point   decalsDroppedTime   = {};
     };
 
     // 1234, 12.3K, 1.23M: a count short enough for the stats overlay and the RASM window.
