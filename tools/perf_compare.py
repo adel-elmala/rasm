@@ -16,8 +16,8 @@ frames; a revision's value is the median of its runs, with their spread (IQR, th
 
 Three times per example: the GPU frame (FrameStats::gpuFrameMs), the CPU work (FrameStats::cpuWorkMs, the frame without
 the CPU's waits for the GPU and the swapchain) and the CPU thread (FrameStats::cpuThreadMs, the CPU time the thread that
-runs the frames was scheduled for: other processes and the waits the scheduler parks it in add none, so it is the
-quietest CPU time). A revision older than cpuThreadMs (phase 6 PR 2) shows n/a for it. Flags:
+runs the frames was scheduled for: other processes and the waits the scheduler parks it in add none; measured, it
+moves like the CPU work, so it checks it). A revision older than cpuThreadMs (phase 6 PR 2) shows n/a for it. Flags:
 - REGRESSION: head slower than base by more than max(1 % of base, base's IQR);
 - DRIFT: head slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first
   commit with this script: the v0.1.0 engine plus this harness, with no rendering change. Losses too small to flag one

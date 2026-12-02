@@ -749,7 +749,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 
 <p>Which time to compare matters too. When the GPU is the slow side (section 1), the CPU spends most of the frame <b>waiting</b> for it, so the CPU's frame time equals the GPU's. A change that doubles the CPU's work then shows nowhere. Measure the waits (for a fence, for the swapchain) and subtract them: what is left is the CPU's own work, which a CPU change does move.</p>
 
-<p>The operating system can give a quieter number still: the <b>thread's CPU time</b>, the time the scheduler really ran the thread. It counts nothing while the thread sleeps in a wait, and nothing while another program has its core.</p>
+<p>The operating system gives one more number: the <b>thread's CPU time</b>, the time the scheduler really ran the thread. It counts nothing while the thread sleeps in a wait, and nothing while another program has its core.</p>
 
 <div class="split">
   <div>
@@ -767,7 +767,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
       <text x="160" y="110" class="mid small">still holds the other program's time</text>
     </svg>
     <h4>The clock, less the waits</h4>
-    <p>Easy to measure, and it sees a CPU change. But a busy machine adds to it, so its noise is larger.</p>
+    <p>Easy to measure, and it sees a CPU change. Another program on the thread's core adds to it.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 120" role="img" aria-label="The same frame. The thread's CPU time adds only the three blue parts, the time the thread really ran.">
@@ -782,7 +782,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
       <text x="160" y="110" class="mid small">asked from the operating system</text>
     </svg>
     <h4>The thread's CPU time</h4>
-    <p>Only this thread's own running time. Work moved to another thread leaves it, so compare it next to the other times.</p>
+    <p>Only this thread's own running time. Work moved to another thread leaves it, so compare it next to the other times. On a quiet machine both read the same, and both move by a few percent from run to run: that noise is the work itself.</p>
   </div>
 </div>
 
