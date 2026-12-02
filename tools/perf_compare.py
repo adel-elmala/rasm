@@ -17,9 +17,12 @@ frames; a revision's value is the median of its runs, with their spread (IQR, th
 Two times per example: the GPU frame (FrameStats::gpuFrameMs) and the CPU work (FrameStats::cpuWorkMs, the frame without
 the CPU's waits for the GPU and the swapchain). Flags:
 - REGRESSION: head slower than base by more than max(1 % of base, base's IQR);
-- DRIFT: head slower than the reference by more than 1 %. The reference is the first commit with this script: the
-  v0.1.0 engine plus this harness, with no rendering change. Losses too small to flag one change at a time show here
-  once they add up.
+- DRIFT: head slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first
+  commit with this script: the v0.1.0 engine plus this harness, with no rendering change. Losses too small to flag one
+  change at a time show here once they add up.
+The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/development_plan.md, phase 6): the GPU
+frame of one build varies by about 0.2 % between runs, so 1 % decides; the CPU work, a few tenths of a millisecond,
+varies by 5 to 10 %, so for it only a larger loss is seen.
 The table is printed, and written as Markdown with --out (for the PR body). The exit code is 1 when anything is flagged.
 Delete build/perf and run `git worktree prune` to free the space.
 """
@@ -37,8 +40,7 @@ PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work")]
-REGRESSION_PERCENT = 1.0
-DRIFT_PERCENT = 1.0
+LIMIT_PERCENT = 1.0
 
 
 def git(*args):
@@ -152,12 +154,12 @@ def main():
             base, base_iqr = summary(results[("base", example)][key])
             head, head_iqr = summary(results[("head", example)][key])
             flags = []
-            if head - base > max(base * REGRESSION_PERCENT / 100.0, base_iqr):
+            if head - base > max(base * LIMIT_PERCENT / 100.0, base_iqr):
                 flags.append("REGRESSION")
             row = f"| {example} | {label} | {base:.3f} ({base_iqr:.3f}) | {head:.3f} ({head_iqr:.3f}) | {percent(head, base):+.1f} % |"
             if has_reference:
                 ref, ref_iqr = summary(results[("reference", example)][key])
-                if percent(head, ref) > DRIFT_PERCENT:
+                if head - ref > max(ref * LIMIT_PERCENT / 100.0, ref_iqr):
                     flags.append("DRIFT")
                 row += f" {ref:.3f} ({ref_iqr:.3f}) | {percent(head, ref):+.1f} % |"
             flagged += len(flags)
