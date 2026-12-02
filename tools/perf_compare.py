@@ -93,8 +93,9 @@ def run(sha, example, args):
                "--stats", str(stats), "--stats-warmup", str(args.warmup)]
     try:
         proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900)
-    except subprocess.TimeoutExpired:
-        sys.exit(f"{example} ({sha[:12]}) did not end within 900 s")
+    except subprocess.TimeoutExpired as e:
+        output = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        sys.exit(f"{example} ({sha[:12]}) did not end within 900 s; its last output:\n{output[-3000:]}")
     if proc.returncode == 0 and not stats.exists():
         sys.exit(f"{example} ({sha[:12]}) wrote no stats: that revision is older than the examples' --stats (phase 6 PR 1), so it cannot be measured")
     if proc.returncode != 0:
