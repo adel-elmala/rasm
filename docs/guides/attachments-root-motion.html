@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attachments and Root Motion · RASM</title>
+<meta name="description" content="How a game hangs a sword on an animated hand, asks where a node is for gameplay, and lets a clip move the character itself: sockets placed after the pose, a CPU sampler of the same rules, and root motion taken out of the pose, then how RASM does it on the GPU.">
+<meta name="rasm-sources" content="src/renderer/animationAttachment.cpp src/renderer/animationPose.h src/renderer/animationPose.cpp shaders/passes/animate.slang shaders/lib/animationTypes.slang include/rasm/renderer.h examples/37_attachments/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/attachments-root-motion.js"></script>
+</head>
+<body data-root="../" data-page="guides/attachments-root-motion.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Attachments and root motion</h1>
+<p class="lead">A character holds a sword in its hand. A gun fires from the tip of its barrel. A walk clip moves the character forward by the length of its steps. All three need to know where a <b>node</b> of the animated pose is: to hang an object on it, to start a shot there, or to move the whole character with it. This page explains <b>attachments</b> (sockets), <b>pose queries</b> and <b>root motion</b>. The <a href="#in-rasm">last part</a> shows how RASM does them with the pose on the GPU.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>An <b>attachment</b> is an object whose transform is local to a node: its world matrix is parent · node · local, every frame.</li>
+    <li>It must be placed <b>after</b> the pose of the same frame. With the pose of the frame before, it trails behind the hand.</li>
+    <li>A <b>pose query</b> samples the same clips with the same rules on the CPU, for gameplay: where is the hand now?</li>
+    <li><b>Root motion</b> takes the root node's travel out of the pose and gives it to the game, which moves the character by it.</li>
+    <li>Across a loop's wrap, the travel adds one loop's distance (last key minus first) per whole loop. Blends weigh it like the pose.</li>
+  </ul>
+</div>
+
+<h2 id="sockets"><span class="n">1</span>Sockets: an object on a node</h2>
+
+<p>A skeleton is a tree of nodes. Each frame the clips give every node a local matrix, and the pose walks up the tree to give each node its matrix in the model's space. A sword in the hand is not part of the model. It is its own object, and its transform is given <b>in the hand node's space</b>: a small offset and turn that put the grip in the palm.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The chain of matrices of an attached sword: the world from the character's entity matrix, times the hand node's matrix in the model's space, from the pose, times the sword's local matrix in the hand's space. The pose changes the middle matrix every frame; the other two change only when the game moves the character or the sword.">
+    <line x1="20" y1="210" x2="740" y2="210" class="surface"/>
+    <rect x="60" y="80" width="110" height="120" rx="8" class="cpu o-50"/>
+    <text x="115" y="140" class="mid small">character</text>
+    <path d="M150,110 L230,80 L300,96" class="arrow gpu thick"/>
+    <circle cx="300" cy="96" r="6" class="gpu"/>
+    <text x="300" y="80" class="mid small t-gpu">hand node</text>
+    <path d="M300,96 L380,40" class="arrow hot thick"/>
+    <path d="M290,104 L310,88" class="arrow hot"/>
+    <text x="388" y="40" class="small t-hot">sword</text>
+
+    <rect x="440" y="40" width="300" height="140" rx="8" class="paper"/>
+    <text x="590" y="64" class="mid title">world = parent · node · local</text>
+    <text x="456" y="94" class="small t-cpu">parent: the character's entity matrix</text>
+    <text x="456" y="114" class="small t-gpu">node: the hand in the model's space,</text>
+    <text x="470" y="130" class="small t-gpu">from this frame's pose</text>
+    <text x="456" y="152" class="small t-hot">local: the sword in the hand's space</text>
+    <text x="456" y="170" class="small t-faint">only the middle one changes every frame</text>
+  </svg>
+  <figcaption>The game sets the sword's local transform once. The pose moves the hand, and the sword follows with no work by the game.</figcaption>
+</figure>
+
+<p>The local transform holds everything that is not the node: the grip's offset, the blade's turn, and also the inverse of any scale above the node. A model exported in centimetres and scaled down by 0.01 scales the sword too, so its local transform is 100 times larger. An easy way to get it right: take the node's world matrix at rest, and solve <code class="lang-text">local = inverse(node world) · where the sword should be</code>.</p>
+
+<h2 id="when"><span class="n">2</span>When: after the pose, in the same frame</h2>
+
+<p>The sword's matrix uses the hand's matrix of <b>this</b> frame. A pose computed on the GPU is ready only after the GPU ran it. A game that reads it back and places the sword on the CPU gets it one or two frames later, and the sword trails behind the hand by the distance the hand moved meanwhile.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Wrong: the sword is placed from the hand of the frame before, so its grip is a gap behind the moving hand.">
+      <line x1="20" y1="120" x2="300" y2="120" class="surface"/>
+      <path d="M80,120 L150,70 L220,60" class="arrow cpu thick"/>
+      <circle cx="220" cy="60" r="5" class="gpu"/>
+      <path d="M190,74 L250,20" class="arrow bad thick"/>
+      <line x1="196" y1="70" x2="216" y2="62" class="arrow hot dashed"/>
+      <text x="160" y="104" class="mid small">a gap of one frame's motion</text>
+    </svg>
+    <p><b>A frame late.</b> The pose of frame <i>n</i>, read back, places the sword in frame <i>n</i> + 1.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Right: the sword is placed from this frame's hand, after the pose, so its grip is in the hand.">
+      <line x1="20" y1="120" x2="300" y2="120" class="surface"/>
+      <path d="M80,120 L150,70 L220,60" class="arrow cpu thick"/>
+      <circle cx="220" cy="60" r="5" class="gpu"/>
+      <path d="M220,60 L280,8" class="arrow ok thick"/>
+      <text x="160" y="104" class="mid small">grip in the hand</text>
+    </svg>
+    <p><b>Same frame.</b> A step right after the pose places it, before anything draws.</p>
+  </div>
+</div>
+
+<figure class="lab" data-lab="socket" data-title="Hold a sword in a swinging hand">
+  <figcaption>Move the clock, then place the sword from the frame before: the grip leaves the hand. Raise the swing speed and watch the gap grow.</figcaption>
+</figure>
+
+<p>Motion blur and TAA need one more thing: the matrix the object had in the frame before. For an attached object it is last frame's parent · node · local, so it is kept from the step that placed it then, like the pose's own nodes.</p>
+
+<h2 id="queries"><span class="n">3</span>Pose queries: where is the hand now?</h2>
+
+<p>Gameplay asks too: spawn a spark at the sword's tip, aim a shot from the hand, check whether a foot touches the ground. A query does not need every node of every character every frame. It needs one node of one character, now. So the CPU samples the same clips with the same rules: the clip time from the clock, the keys around it, the blend of the tracks and layers, then the walk up the node's parents.</p>
+
+<ol class="flow">
+  <li class="cpu">the clock → each track's clip time and weight</li>
+  <li class="cpu">sample the node and its parents only (not the whole skeleton)</li>
+  <li class="cpu">blend layer over layer, as the pose does</li>
+  <li class="cpu">parents' locals · the node's local → node world; entity · node world → world</li>
+</ol>
+
+<div class="callout rule">
+  <strong>Same rules, or the spark misses the tip</strong>
+  The query must give the matrix the GPU draws. Every rule of the pose (interpolation, the hemisphere fix of rotations, layer cover, masks, additive deltas, root motion) is the same code, or a mirror of it that tests compare.
+</div>
+
+<h2 id="root-motion"><span class="n">4</span>Root motion: the clip moves the character</h2>
+
+<p>An animator makes a walk where the body moves forward with the steps, so the feet do not slide. If the game plays it as it is, the body walks away from the character's position and jumps back at the end of each loop. <b>Root motion</b> takes the travel out of the pose and gives it to the game: the pose stays over the character, and the game moves the character by the travel, so collision and AI see where it really is.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Without root motion the body walks ahead of the character's position and jumps back at each loop.">
+      <line x1="20" y1="110" x2="300" y2="110" class="surface"/>
+      <path d="M60,112 l-6,10 h12 z" class="hot"/>
+      <rect x="54" y="60" width="16" height="44" rx="3" class="cpu o-25"/>
+      <rect x="114" y="60" width="16" height="44" rx="3" class="cpu o-50"/>
+      <rect x="174" y="60" width="16" height="44" rx="3" class="cpu"/>
+      <path d="M182,50 C150,20 90,20 62,50" class="arrow bad dashed" marker-end="url(#ah-hot)"/>
+      <text x="160" y="134" class="mid small">the body jumps back each loop</text>
+    </svg>
+    <p><b>In place.</b> The character stays at its position; the body runs ahead of it.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="With root motion the character moves by the root's travel and the body stays over it.">
+      <line x1="20" y1="110" x2="300" y2="110" class="surface"/>
+      <path d="M60,112 l-6,10 h12 z" class="hot o-25"/>
+      <path d="M150,112 l-6,10 h12 z" class="hot o-50"/>
+      <path d="M240,112 l-6,10 h12 z" class="hot"/>
+      <rect x="52" y="60" width="16" height="44" rx="3" class="cpu o-25"/>
+      <rect x="142" y="60" width="16" height="44" rx="3" class="cpu o-50"/>
+      <rect x="232" y="60" width="16" height="44" rx="3" class="cpu"/>
+      <line x1="70" y1="40" x2="226" y2="40" class="arrow ok" marker-end="url(#ah)"/>
+      <text x="160" y="134" class="mid small">the character moves by the travel</text>
+    </svg>
+    <p><b>Root motion.</b> The pose keeps the root over the character, which moves.</p>
+  </div>
+</div>
+
+<p>A clip has one node, the <b>root</b>, whose translation is the travel. Each step of the clock, the game gets how far the root went, in the root's parent space, turned into world space by the character's transform:</p>
+
+<div class="formula">
+  <p class="eq">travel = root(u₁) − root(u₀)</p>
+  <p class="eq">root(u) = sample(u − k·d) + k · (last − first)</p>
+  <p class="eq">k = ⌊u / d⌋</p>
+  <dl>
+    <dt>u₀, u₁</dt><dd>the clip's time before and after the step, not wrapped: it grows past the clip's length d.</dd>
+    <dt>k</dt><dd>how many whole loops lie before u. Each adds one loop's travel (the last key minus the first), so a step across the end of the clip is not a jump back.</dd>
+    <dt>ping-pong, clamp</dt><dd>the root goes back with the clip, or holds at an end: root(u) is the sample at the folded time.</dd>
+  </dl>
+</div>
+
+<p>In the pose, the root's translation stays at the clip's first key. When clips blend, the travel blends the same way as the pose: by the tracks' weights in a layer, then layer over layer. A clip that does not move the root (an idle) holds it still, so a cross-fade from walk to idle slows the character down smoothly.</p>
+
+<figure class="lab" data-lab="root-motion" data-title="Walk with and without root motion">
+  <figcaption>Turn root motion off: the root runs ahead and jumps back at each loop. Turn it on and lower the walk's weight: the walker slows down, as a blend with an idle does.</figcaption>
+</figure>
+
+<div class="callout warn">
+  <strong>Translation only</strong>
+  A clip whose root also turns (a turn in place, a walk on a curve) has a second part, the turn about the up axis. Without it the body turns but the character does not, and after a loop it faces where the clip ends while the character faces where it began. Games take that yaw out too, with the same loop and blend rules.
+</div>
+
+<h2 id="pitfalls"><span class="n">5</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>The sword lags behind the hand when the character runs</dt><dd>It is placed from the pose of an earlier frame. Place it in the same frame, after the pose.</dd></div>
+  <div><dt>The sword is tiny, huge, or far away</dt><dd>The local transform is in the node's space, which has the model's scale and the node's turn. Solve it from the node's world matrix at rest.</dd></div>
+  <div><dt>The sword smears under TAA for one frame</dt><dd>Its previous matrix is missing or wrong in its first frame: an attachment that just started has no motion, not the motion from where it was before.</dd></div>
+  <div><dt>A spark spawns next to the tip, not on it</dt><dd>The pose query uses other rules than the GPU (another interpolation, no blend, the clock of another frame).</dd></div>
+  <div><dt>The character jumps back once a loop</dt><dd>The travel was taken as the clip time's change, which wraps. Add a loop's travel per wrap.</dd></div>
+  <div><dt>The character slides when the clips cross-fade</dt><dd>The travel and the pose blend by different weights.</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">6</span>In RASM</h2>
+
+<p>The pose lives on the GPU (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>, <a href="animation-blending.html#in-rasm">Animation blending</a>). <code>attachEntity</code> makes an entity's <code>Transform</code> local to a node of another entity. Each attached sub-mesh takes a transform row, as an animated sub-mesh does, and a row of the attachment table. In the <code>Animate</code> pass, after <code>animateMain</code> and <code>blendMain</code> posed every parent, a barrier and a third dispatch, <code>attachMain</code>, run one thread per attached sub-mesh: parent entity · node world · local, split in a high and a low part like the pose, and <code>previousWorld</code> from the other frame slot. Every view of the frame reads it, so the sword is culled, shadowed and drawn where the hand is, in the same frame. The CPU does nothing per frame: it writes a row when the child or its local transform changes, and the parent's row when the parent moves.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="On the CPU, attachEntity writes the attachment table: per attached sub-mesh its local rows, the parent's row of the animated entity table, the node, its transform row and its reset sync. On the GPU, the Animate pass runs animateMain and blendMain, which write each node's world matrix to the pose buffer; then a barrier; then attachMain, one thread per attachment row, reads the parent's entity row and its node's world matrix and writes the child's InstanceTransform, with previousWorld from the other slot's transforms. Every view reads the transforms.">
+    <text x="20" y="22" class="title t-cpu">CPU, on a change</text>
+    <rect x="20" y="32" width="330" height="56" rx="6" class="cpu"/>
+    <text x="185" y="54" class="mid mono small">attachEntity · detachEntity</text>
+    <text x="185" y="72" class="mid small">a move of the child: its rows again</text>
+    <line x1="185" y1="88" x2="185" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="20" y="114" width="330" height="54" rx="6" class="mem"/>
+    <text x="185" y="134" class="mid small">AnimationAttachmentData, 64 B per sub-mesh</text>
+    <text x="185" y="152" class="mid small">local rows · parentRow · node · transformRow</text>
+
+    <text x="400" y="22" class="title t-gpu">GPU · the Animate pass</text>
+    <rect x="400" y="32" width="340" height="48" rx="6" class="gpu"/>
+    <text x="570" y="52" class="mid small">animateMain, blendMain: every parent's pose</text>
+    <text x="570" y="68" class="mid small">→ each node's world matrix in the pose buffer</text>
+    <line x1="400" y1="94" x2="740" y2="94" class="arrow hot dashed"/>
+    <text x="570" y="90" class="mid small t-hot halo">barrier</text>
+    <rect x="400" y="104" width="340" height="64" rx="6" class="gpu"/>
+    <text x="570" y="124" class="mid small">attachMain, a thread per attachment row</text>
+    <text x="570" y="142" class="mid small">parent entity · node world · local</text>
+    <text x="570" y="158" class="mid small">previousWorld from the other slot</text>
+    <line x1="350" y1="141" x2="398" y2="141" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="570" y1="168" x2="570" y2="206" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="400" y="208" width="340" height="40" rx="6" class="mem"/>
+    <text x="570" y="232" class="mid small">InstanceTransform: the child's sub-meshes</text>
+    <line x1="400" y1="228" x2="352" y2="228" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="20" y="208" width="330" height="40" rx="6" class="gpu o-50"/>
+    <text x="185" y="232" class="mid small">every view: cull, shadows, draw, picks</text>
+    <text x="20" y="284" class="small t-faint">No attachment: no dispatch and no barrier, so the pass costs what it did.</text>
+  </svg>
+  <figcaption>A parent that plays nothing is posed at rest (it takes a row, as a skinned mesh does), so its nodes are always in the pose buffer.</figcaption>
+</figure>
+
+<p>The application attaches, asks and moves:</p>
+
+<pre><code>const int32_t hand = engine.findAnimationNode(foxMesh, "b_RightHand_08");
+const rasm::EntityHandle sword = engine.createEntity("sword", swordMesh, steel, swordLocal);
+engine.attachEntity(sword, fox, hand);
+
+glm::dmat4 node(1.0);
+if (engine.getAnimationNodeTransform(fox, hand, node))
+{
+    const glm::dvec4 tip = node * swordLocal.toMatrix() * glm::dvec4(0.0, 0.8, 0.0, 1.0);
+    spawnSpark(glm::dvec3(tip));
+}
+
+engine.setRootMotion(walker, engine.findAnimationNode(walkerMesh, "root"));
+engine.setAnimationTime(seconds);
+rasm::Transform transform = engine.getTransform(walker);
+transform.position += engine.takeRootMotion(walker);
+engine.updateTransform(walker, transform);</code></pre>
+
+<h3>Where RASM follows the textbook, and where it differs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
+  <tr><td>Sockets</td><td>parent · node · local</td><td><code>attachEntity(child, parent, node)</code>; the node is an index from <code>findAnimationNode</code>. Only nodes a clip can move, their parents, skin joints and morphed nodes are kept by the import, so a socket node that no clip moves and that holds no mesh has no index: attach to its parent with an offset. The parent entity's scale applies to the child.</td></tr>
+  <tr><td>Who can be attached</td><td>anything</td><td>An entity that plays no animation and whose mesh is not skinned or morphed. Attachments do not chain: a parent is not attached itself, and a child has no children. A child cannot play a clip until <code>detachEntity</code>.</td></tr>
+  <tr><td>When</td><td>after the pose, same frame</td><td><code>attachMain</code> in the <code>Animate</code> pass, after a compute barrier. An attachment waits for both entities' meshes and instance rows, not drawn meanwhile, then starts with no motion from the frame before. A parent whose mesh fails, or lacks the node, detaches it with an error.</td></tr>
+  <tr><td>Detach</td><td>—</td><td><code>detachEntity</code>, a destroyed parent or a destroyed mesh leave the child where it is now: its transform becomes the world matrix of the CPU sampler at the clock now (position, rotation, scale; no shear), with no motion for that frame.</td></tr>
+  <tr><td>Culling</td><td>—</td><td>The child's rows read the placed transform, so it is culled, given a LOD and shadowed where it hangs. Its face culling turns off when a clip can mirror the node, the node is mirrored at rest, or the parent is mirrored when the child is placed or moved; a parent mirrored later is not followed.</td></tr>
+  <tr><td>Pose queries</td><td>the same rules on the CPU</td><td><code>getAnimationNodeTransform(entity, node, world)</code>: the mesh's keyframes kept on the CPU (<code>AnimationKeys</code>), the clock in doubles, the tracks, layers, masks, additive layers and root motion of the GPU, only the node's chain. A <code>glm::dmat4</code> in world space, exact far from the origin.</td></tr>
+  <tr><td>Root motion</td><td>travel out of the pose, blended</td><td><code>setRootMotion(entity, node)</code>: the pose keeps the node's translation at each track's first key (the entity always goes through <code>blendMain</code>); each <code>setAnimationTime</code> adds the blended travel (<code>getRootMotionStep</code>, weights at the middle of the step), turned by the node's parents at the clock now and the entity's transform, and <code>takeRootMotion</code> gives the sum since its last call. Translation only: the yaw is <code>D64</code>.</td></tr>
+  <tr><td>Scene files</td><td>—</td><td>A child saves its parent's index in the file and the node by name and index; one whose parent is not saved is saved where it is. The root motion node is saved by name and index.</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>64 B</b><span>a row of the attachment table, per attached sub-mesh</span><small>3 local rows + 4 numbers</small></div>
+  <div><b>0</b><span>CPU work per frame per attachment</span><small>rows change only when the child moves</small></div>
+  <div><b>0</b><span>dispatches and barriers without an attachment</span><small>the pass is what it was</small></div>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The calls</td><td><code>Renderer::attachEntity</code>, <code>Renderer::detachEntity</code>, <code>Renderer::getAttachment</code>, <code>Renderer::activateAttachment</code>, <code>Renderer::writeAttachmentRows</code>, <code>Renderer::releaseEntityAttachments</code> in <code>src/renderer/animationAttachment.cpp</code></td></tr>
+  <tr><td>The CPU sampler and root motion (pure, tested)</td><td><code>buildAnimationKeys</code>, <code>sampleKeys</code>, <code>getNodeLocal</code>, <code>getNodeWorld</code>, <code>getRootMotionStep</code> in <code>src/renderer/animationPose.cpp</code>; <code>Renderer::getAnimationNodeTransform</code>, <code>Renderer::setRootMotion</code>, <code>Renderer::takeRootMotion</code>, <code>Renderer::sweepRootMotion</code>; <code>tests/animationPoseTests.cpp</code></td></tr>
+  <tr><td>The GPU</td><td><code>attachMain</code> and the root's first key in <code>blendMain</code> (<code>shaders/passes/animate.slang</code>); <code>AnimationAttachmentData</code>, <code>AnimationBlendData::rootNode</code> in <code>shaders/lib/animationTypes.slang</code>; the dispatch in <code>Renderer::recordAnimation</code></td></tr>
+  <tr><td>Checked on the GPU</td><td>The image tests <code>attachments</code>, <code>attachments_taa</code> and <code>far_attachments</code> pick each attached cube at the point <code>getAnimationNodeTransform</code> gives (<code>tests/image/imageTests.cpp</code>)</td></tr>
+  <tr><td>Example</td><td><code>examples/37_attachments</code>: swords on running foxes, sparks from the CPU sampler at the tip, a drop and pick-up, a walker with root motion beside one without, a lantern on a walker that plays nothing</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li><code>animationPose.cpp</code> samples and blends as <code>animate.slang</code> does. A change to one changes the other, and the tests.</li>
+    <li>An application with no attachment runs no <code>attachMain</code> and no barrier, and one with no root motion keeps every one-clip entity on <code>animateMain</code>: <code>animateMain</code> is not touched.</li>
+    <li>The CPU writes attachment rows only on a change, through <code>GpuTable::setRow</code>; nothing runs per frame per child.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Jason Gregory, <i>Game Engine Architecture</i>, chapter "Animation Systems": attachments, extracting root motion.</li>
+  <li>Unreal Engine documentation, <i>Sockets</i> and <i>Root Motion</i>.</li>
+  <li><a href="animation-blending.html">Animation blending</a>, <a href="keyframe-animation.html">Keyframe animation</a>, <a href="skinning.html">Skinning</a>, <a href="large-world-precision.html">Large-world precision</a>, <a href="taa.html">TAA</a>.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

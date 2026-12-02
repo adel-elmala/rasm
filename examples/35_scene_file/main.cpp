@@ -1,4 +1,5 @@
 #include "glm/glm.hpp"
+#include "glm/gtc/matrix_transform.hpp"
 #include "glm/gtc/quaternion.hpp"
 
 #include "rasm/rasm.h"
@@ -19,7 +20,8 @@
 
 // Scene files. A first engine builds a small level in code: models and a texture from files, a ground mesh made in code
 // (saveMeshFile writes it as a .rmesh beside the level, and SceneSaveOptions::meshFiles names it), an application
-// material, three lights, a camera with a controller and a grid, the environment, a clip that plays and morph weights.
+// material, three lights, a camera with a controller and a grid, the environment, a clip that plays with root motion, a
+// helmet attached to the fox's head and morph weights.
 // saveScene writes it to assets/generated/35_scene_file/level.rscene. A second engine starts fresh, loadScene makes the
 // level again from the file, and the two frames are compared pixel by pixel; the second engine saves the level again
 // and the two files are compared byte by byte. Every asset is named by its source path, so with --cooked <dir> the
@@ -154,9 +156,24 @@ namespace
         // The clips are known once the meshes are in.
         engine.waitForLoads();
         const int32_t run = engine.findAnimation(fox, "Run");
-        if (run < 0)
+        const int32_t head = engine.findAnimationNode(fox, "b_Head_05");
+        const int32_t root = engine.findAnimationNode(fox, "b_Root_00");
+        if (run < 0 || head < 0 || root < 0)
             return false;
+        // A small helmet on the fox's head, its transform local to the head (attachEntity): the node's matrix at rest,
+        // inverted, times where the helmet goes.
+        glm::dmat4 node(1.0);
+        engine.getAnimationNodeTransform(foxEntity, head, node);
+        const glm::dmat4 local = glm::inverse(node) * glm::translate(glm::dmat4(1.0), glm::dvec3(node[3]) + glm::dvec3(0.0, 0.08, 0.0)) * glm::scale(glm::dmat4(1.0), glm::dvec3(0.09));
+        const glm::dvec3 scale(glm::length(glm::dvec3(local[0])), glm::length(glm::dvec3(local[1])), glm::length(glm::dvec3(local[2])));
+        const glm::dmat3 rotation(glm::dvec3(local[0]) / scale.x, glm::dvec3(local[1]) / scale.y, glm::dvec3(local[2]) / scale.z);
+        const rasm::EntityHandle hat = engine.createEntity("fox helmet", helmet, {}, rasm::Transform{glm::dvec3(local[3]), glm::quat(glm::quat_cast(rotation)), glm::vec3(scale)});
+        engine.addEntityToScene(level.scene, hat);
+        engine.attachEntity(hat, foxEntity, head);
         engine.setAnimationTime(ANIMATION_TIME);
+        // The fox's root node has no clip of its own: root motion only takes the fox through the blend path, which a file
+        // keeps too.
+        engine.setRootMotion(foxEntity, root);
         engine.playAnimation(foxEntity, rasm::AnimationPlay{.clip = static_cast<uint32_t>(run), .startTime = 0.4, .speed = 0.8f});
         const float weights[] = {0.7f, 0.35f};
         engine.setMorphWeights(cubeEntity, weights, 2);

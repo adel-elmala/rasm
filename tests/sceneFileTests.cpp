@@ -90,6 +90,8 @@ namespace
         fox.hasLayers = true;
         fox.layers[1] = {.state = {.desc = {.weight = 0.5f, .fadeTime = 0.2f, .blend = AnimationBlend::ADDITIVE, .maskNode = 7}, .weightFrom = 0.125f, .fadeStart = 3.0, .fadeEnd = 3.25},
                          .maskNode = "b_Neck_04"};
+        fox.rootNode = 3;
+        fox.rootNodeName = "b_Root_00";
         data.entities.push_back(fox);
         SceneFileEntity cube = {.name = "cube", .mesh = 1};
         cube.tracks.push_back({.track = {.play = {.clip = ALL_ANIMATION_CLIPS}, .weightFrom = 1.0f, .weightTo = 1.0f}});
@@ -99,6 +101,7 @@ namespace
         data.entities.push_back({.name = "empty"});
         SceneFileEntity unweighted = {.name = "no weights", .mesh = 1, .morphed = true};
         data.entities.push_back(unweighted);
+        data.entities.push_back({.name = "sword", .mesh = 1, .parent = 0, .parentNode = 11, .parentNodeName = "b_RightHand_08"});
 
         SceneFileCamera perspective;
         perspective.transform.position = glm::dvec3(1.0 / 7.0, 2.0, 3.0);
@@ -185,6 +188,13 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.entities[2].tracks.empty());
     CHECK(parsed.entities[3].morphed);
     CHECK(parsed.entities[3].morphWeights.empty());
+    CHECK(parsed.entities[0].rootNode == 3);
+    CHECK(parsed.entities[0].rootNodeName == "b_Root_00");
+    CHECK(parsed.entities[0].parent == -1);
+    CHECK(parsed.entities[4].parent == 0);
+    CHECK(parsed.entities[4].parentNode == 11);
+    CHECK(parsed.entities[4].parentNodeName == "b_RightHand_08");
+    CHECK(parsed.entities[4].rootNode == -1);
     CHECK(parsed.materials[0].textures[3] == 1);
     CHECK(parsed.materials[0].material.texCoords[3] == 1);
     CHECK(parsed.materials[0].material.blendMethod == BlendMethod::WEIGHTED);
@@ -321,6 +331,11 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"layers": [{"weight": 2}]}]})", "outside 0 to 1"},
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"layers": [{}, {}, {}, {}, {}]}]})", "more than"},
         {R"({"format": "rasm-scene", "version": 1, "entities": [{"morphWeights": 1}]})", "morphWeights"},
+        {R"({"format": "rasm-scene", "version": 1, "meshes": [{"path": "a.glb"}], "entities": [{"mesh": 0, "parent": 0, "parentNodeIndex": 1}]})", "entities[0].parent"},
+        {R"({"format": "rasm-scene", "version": 1, "meshes": [{"path": "a.glb"}], "entities": [{"mesh": 0, "parent": 1, "parentNodeIndex": 1}]})", "entities[0].parent"},
+        {R"({"format": "rasm-scene", "version": 1, "meshes": [{"path": "a.glb"}], "entities": [{"mesh": 0}, {"parent": 0}]})", "parentNodeIndex"},
+        {R"({"format": "rasm-scene", "version": 1, "entities": [{}, {"parent": 0, "parentNodeIndex": 1}]})", "entities[1].parent"},
+        {R"({"format": "rasm-scene", "version": 1, "meshes": [{"path": "a.glb"}], "entities": [{"mesh": 0}, {"mesh": 0, "parent": 0, "parentNodeIndex": 1}, {"parent": 1, "parentNodeIndex": 2}]})", "entities[2].parent"},
         {R"({"format": "rasm-scene", "version": 1, "materials": [{"type": "TERRAIN"}]})", "materials[0].type: unknown value"},
         {R"({"format": "rasm-scene", "version": 1, "materials": [{"textures": {"albedo": {"texture": 0}}}]})", "materials[0].albedo.texture: 0 is out of range"},
         {R"({"format": "rasm-scene", "version": 1, "materials": [{"textures": {"normal": {"texCoord": 3}}}]})", "texCoord"},

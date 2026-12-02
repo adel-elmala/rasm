@@ -1450,3 +1450,21 @@ TEST_CASE("the 1.22 scene file calls check their arguments, and a mesh build is 
     std::filesystem::remove(path);
     rasm_mesh_build_destroy(build);
 }
+
+TEST_CASE("the 1.25 attachment, node transform and root motion calls check their arguments")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 25);
+    const rasm_entity none = {0};
+    CHECK(rasm_attach_entity(nullptr, none, none, 0) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
+    CHECK(rasm_detach_entity(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_entity parent = {7};
+    int32_t node = 3;
+    CHECK(rasm_get_attachment(nullptr, none, &parent, &node) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_dmat4 world = {};
+    CHECK(rasm_get_animation_node_transform(nullptr, none, 0, &world) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_set_root_motion(nullptr, none, -1) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_dvec3 motion = {1.0, 2.0, 3.0};
+    CHECK(rasm_take_root_motion(nullptr, none, &motion) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(sizeof(rasm_dmat4) == 16 * sizeof(double));
+}

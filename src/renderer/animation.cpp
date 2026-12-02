@@ -56,6 +56,8 @@ namespace rasm
         constexpr uint64_t POSE_BYTES_PER_NODE = 6 * sizeof(glm::vec4);
         // The Animate pass dispatches a group per table row in x only.
         constexpr uint32_t MAX_ANIMATE_GROUPS = 65535;
+        // attachMain's group: 64 attached sub-meshes.
+        constexpr uint32_t ATTACH_GROUP_SIZE = 64;
         // A morph weight that setMorphWeights does not set: the clip's, or the rest weight, counts. A quiet NaN, which
         // the Animate pass compares by its bits (animationTypes.slang), so no fast-math rule can drop the test.
         constexpr uint32_t NO_WEIGHT_OVERRIDE = 0x7FC00000;
@@ -201,7 +203,7 @@ namespace rasm
         {
             if (!state.playing)
                 return true;
-            if (state.tracks.size() != 1)
+            if (state.tracks.size() != 1 || state.rootNode >= 0)
                 return false;
             const AnimationTrack &track = state.tracks[0];
             const AnimationLayerState layer = state.layers.empty() ? AnimationLayerState{} : state.layers[track.play.layer];
@@ -266,15 +268,11 @@ namespace rasm
 
         // A row of channels per clip, then one with every clip's channels for ALL_ANIMATION_CLIPS, then one with none:
         // the rest pose (getRestClip).
-        const size_t clipCount = animation.clips.size();
-        const uint64_t channelRow = getChannelRow(animation);
-        std::vector<int32_t> channels((clipCount + 2) * channelRow, -1);
+        const std::vector<int32_t> channels = buildChannelTable(animation);
         std::vector<float> keys;
         uint32_t samplerIndex = 0;
-        for (size_t c = 0; c < animation.clips.size(); ++c)
+        for (const AnimationClipRaw &clip : animation.clips)
         {
-            const AnimationClipRaw &clip = animation.clips[c];
-            const uint32_t firstSampler = samplerIndex;
             for (const AnimationSampler &sampler : clip.samplers)
             {
                 const gfx::AnimationSamplerData data{.firstTime = static_cast<uint32_t>(keys.size()),
@@ -286,13 +284,6 @@ namespace rasm
                     keys.insert(keys.end(), {value.x, value.y, value.z, value.w});
                 std::memcpy(bytes.data() + layout.samplers + samplerIndex * sizeof(data), &data, sizeof(data));
                 ++samplerIndex;
-            }
-            // Two channels on one path of a node: the later one wins.
-            for (const AnimationChannel &channel : clip.channels)
-            {
-                const uint64_t slot = channel.path == AnimationPath::WEIGHTS ? nodeCount * 3 + channel.node : channel.node * 3 + static_cast<uint32_t>(channel.path);
-                channels[c * channelRow + slot] = static_cast<int32_t>(firstSampler + channel.sampler);
-                channels[clipCount * channelRow + slot] = static_cast<int32_t>(firstSampler + channel.sampler);
             }
         }
         std::memcpy(bytes.data() + layout.channels, channels.data(), channels.size() * sizeof(int32_t));
@@ -423,6 +414,8 @@ namespace rasm
                 info.skinnedVertexCount = firstSkinnedVertex + subMeshes[i].geometry.vertexCount;
         }
         info.transformCount = static_cast<uint32_t>(animated.size());
+        info.nodeMirrors = mirrors;
+        info.keys = buildAnimationKeys(raw.animation);
         // Every range is a multiple of 16 B, so every offset is too.
         if (!animation.poolRanges.allocate(bytes, info.poolOffset))
         {
@@ -563,7 +556,7 @@ namespace rasm
     {
         GpuAnimation &animation = *gpuAnimation;
         const MeshHandle mesh = registry.entities[entity.index].mesh;
-        if (mesh.index >= animation.meshes.size() || animation.meshes[mesh.index].skinnedVertexCount == 0)
+        if (mesh.index >= animation.meshes.size() || !needsRestPose(entity))
             return;
         if (animation.entityStates.size() <= entity.index)
             animation.entityStates.resize(entity.index + 1);
@@ -656,6 +649,7 @@ namespace rasm
     // anew each frame for the entity that holds them, whose first frame has no motion from the frame before (resetSync).
     void Renderer::releaseEntityAnimation(EntityHandle entity)
     {
+        releaseEntityAttachments(entity);
         GpuAnimation &animation = *gpuAnimation;
         if (entity.index >= animation.entityStates.size())
             return;
@@ -785,6 +779,8 @@ namespace rasm
     int32_t Renderer::getAnimationRow(EntityHandle entity, uint32_t subMesh) const
     {
         const GpuAnimation &animation = *gpuAnimation;
+        if (entity.index < animation.attachments.size() && animation.attachments[entity.index].active)
+            return static_cast<int32_t>(animation.attachments[entity.index].firstTransform + subMesh);
         if (animation.entityStates.size() <= entity.index || (!animation.entityStates[entity.index].playing && !animation.entityStates[entity.index].rest))
             return -1;
         const EntityAnimation &state = animation.entityStates[entity.index];
@@ -871,7 +867,12 @@ namespace rasm
         if (state.blendRow == UINT32_MAX)
             return;
 
-        gfx::AnimationBlendData blend{.entityRow = state.row, .trackCount = static_cast<uint32_t>(state.tracks.size()), .padding = {0, 0}, .layers = {}, .tracks = {}};
+        gfx::AnimationBlendData blend{.entityRow = state.row,
+                                      .trackCount = static_cast<uint32_t>(state.tracks.size()),
+                                      .rootNode = state.rootNode,
+                                      .padding = 0,
+                                      .layers = {},
+                                      .tracks = {}};
         for (uint32_t l = 0; l < MAX_ANIMATION_LAYERS; ++l)
         {
             const AnimationLayerState layer = state.layers.empty() ? AnimationLayerState{} : state.layers[l];
@@ -922,6 +923,7 @@ namespace rasm
         }
         animation.entities.upload(ctx, static_cast<uint32_t>(frameCount));
         animation.blends.upload(ctx, static_cast<uint32_t>(frameCount));
+        animation.attachmentTable.upload(ctx, static_cast<uint32_t>(frameCount));
         animation.weightOverrides.upload(ctx, static_cast<uint32_t>(frameCount));
     }
 
@@ -970,8 +972,11 @@ namespace rasm
             animation.skinPipeline = createComputePipeline("skin", readShaderFile(config, "passes/skin.slang"), "skinMain");
         if (animation.blendRows > 0 && !animation.blendPipeline.isValid())
             animation.blendPipeline = createComputePipeline("animation blend", readShaderFile(config, "passes/animate.slang"), "blendMain");
+        const auto attachmentCount = static_cast<uint32_t>(animation.attachmentRanges.end());
+        if (attachmentCount > 0 && !animation.attachPipeline.isValid())
+            animation.attachPipeline = createComputePipeline("animation attach", readShaderFile(config, "passes/animate.slang"), "attachMain");
         if (!animation.pipeline.isValid() || (animation.skinnedRanges.used() > 0 && !animation.skinPipeline.isValid()) ||
-            (animation.blendRows > 0 && !animation.blendPipeline.isValid()))
+            (animation.blendRows > 0 && !animation.blendPipeline.isValid()) || (attachmentCount > 0 && !animation.attachPipeline.isValid()))
         {
             spdlog::error("Failed to create the animation pipelines; animated meshes are not posed until they compile.");
             return;
@@ -997,7 +1002,8 @@ namespace rasm
                                        .morphs = ctx.getBufferDeviceAddress(geometryPool->morphBuffer()),
                                        .blends = animation.blendRows > 0 ? ctx.getBufferDeviceAddress(animation.blends.buffer(frame)) : 0,
                                        .blendCount = animation.blendRows,
-                                       .padding = 0};
+                                       .attachmentCount = attachmentCount,
+                                       .attachments = attachmentCount > 0 ? ctx.getBufferDeviceAddress(animation.attachmentTable.buffer(frame)) : 0};
         if (!ctx.fillBuffer(animation.frames[frame], &data, sizeof(data)))
             return;
         animation.recordedSync = gpuScene->syncCount;
@@ -1013,6 +1019,14 @@ namespace rasm
             ctx.bindPipeline(commandBuffer, animation.blendPipeline);
             ctx.pushConstants(commandBuffer, animation.blendPipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.dispatch(commandBuffer, animation.blendRows);
+        }
+        // The attached sub-meshes read their parents' poses, which the dispatches above wrote.
+        if (attachmentCount > 0)
+        {
+            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+            ctx.bindPipeline(commandBuffer, animation.attachPipeline);
+            ctx.pushConstants(commandBuffer, animation.attachPipeline, &pushConstants, sizeof(pushConstants), 0);
+            ctx.dispatch(commandBuffer, (attachmentCount + ATTACH_GROUP_SIZE - 1) / ATTACH_GROUP_SIZE);
         }
     }
 

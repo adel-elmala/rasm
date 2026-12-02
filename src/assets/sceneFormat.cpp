@@ -424,6 +424,19 @@ namespace rasm
             }
             if (entity.morphed)
                 putFloatsKey(out, first, "morphWeights", entity.morphWeights.data(), entity.morphWeights.size());
+            if (entity.parent >= 0)
+            {
+                putUintKey(out, first, "parent", static_cast<uint64_t>(entity.parent));
+                if (!entity.parentNodeName.empty())
+                    putStringKey(out, first, "parentNode", entity.parentNodeName);
+                putUintKey(out, first, "parentNodeIndex", static_cast<uint64_t>(entity.parentNode));
+            }
+            if (entity.rootNode >= 0)
+            {
+                if (!entity.rootNodeName.empty())
+                    putStringKey(out, first, "rootMotionNode", entity.rootNodeName);
+                putUintKey(out, first, "rootMotionNodeIndex", static_cast<uint64_t>(entity.rootNode));
+            }
             out += '}';
         }
 
@@ -1099,6 +1112,26 @@ namespace rasm
                 if (!readLayer((*layers)[l], reader, entity.layers[l]))
                     return false;
             }
+            // An attachment's parent is checked once every entity is read (readAttachments).
+            uint32_t parent = UINT32_MAX;
+            uint32_t parentNode = UINT32_MAX;
+            uint32_t rootNode = UINT32_MAX;
+            const Json *parentKey = find(object, "parent");
+            const Json *parentNodeName = find(object, "parentNode");
+            const Json *parentNodeIndex = find(object, "parentNodeIndex");
+            const Json *rootNodeName = find(object, "rootMotionNode");
+            const Json *rootNodeIndex = find(object, "rootMotionNodeIndex");
+            if ((parentKey != nullptr && !readUint(*parentKey, reader, "parent", MAX_ENTITIES_PER_SCENE, parent)) ||
+                (parentNodeName != nullptr && !readString(*parentNodeName, reader, "parentNode", entity.parentNodeName)) ||
+                (parentNodeIndex != nullptr && !readUint(*parentNodeIndex, reader, "parentNodeIndex", INT32_MAX, parentNode)) ||
+                (rootNodeName != nullptr && !readString(*rootNodeName, reader, "rootMotionNode", entity.rootNodeName)) ||
+                (rootNodeIndex != nullptr && !readUint(*rootNodeIndex, reader, "rootMotionNodeIndex", INT32_MAX, rootNode)))
+                return false;
+            if ((parent == UINT32_MAX) != (parentNode == UINT32_MAX))
+                return fail(reader, "parent", "an attachment needs both parent and parentNodeIndex");
+            entity.parent = parent == UINT32_MAX ? -1 : static_cast<int32_t>(parent);
+            entity.parentNode = parentNode == UINT32_MAX ? -1 : static_cast<int32_t>(parentNode);
+            entity.rootNode = rootNode == UINT32_MAX ? -1 : static_cast<int32_t>(rootNode);
             const Json *weights = find(object, "morphWeights");
             if (weights == nullptr)
                 return true;
@@ -1290,6 +1323,15 @@ namespace rasm
                 reader.index = i;
                 if (!readEntity((*list)[i], reader, data, data.entities[i]))
                     return false;
+            }
+            // A parent is another entity of the file, with a mesh, attached to none.
+            for (size_t i = 0; i < data.entities.size(); ++i)
+            {
+                reader.index = i;
+                const int32_t parent = data.entities[i].parent;
+                if (parent >= 0 && (static_cast<size_t>(parent) >= data.entities.size() || static_cast<size_t>(parent) == i || data.entities[parent].parent >= 0 ||
+                                    data.entities[parent].mesh < 0))
+                    return fail(reader, "parent", "not another entity of the file with a mesh, or one that is attached itself");
             }
 
             reader = {};

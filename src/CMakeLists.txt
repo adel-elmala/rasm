@@ -86,6 +86,8 @@ target_sources(rasm_renderer PRIVATE
     "renderer/lightClusters.cpp"
     "renderer/animation.cpp"
     "renderer/animationPlayback.cpp"
+    "renderer/animationAttachment.cpp"
+    "renderer/animationPose.cpp"
     "renderer/animationTime.cpp"
     "renderer/gpuTable.cpp"
     "renderer/labelPlacement.cpp"

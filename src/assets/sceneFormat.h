@@ -50,6 +50,11 @@ namespace rasm
         SceneFileLayer              layers[MAX_ANIMATION_LAYERS];
         bool                        morphed         = false;
         std::vector<float>          morphWeights;
+        int32_t                     parent          = -1;           // attached to this entity of the file (attachEntity), -1: none
+        int32_t                     parentNode      = -1;           // its node, by index
+        std::string                 parentNodeName;                 // and by name, found again at load
+        int32_t                     rootNode        = -1;           // the root motion node (setRootMotion), -1: none
+        std::string                 rootNodeName;
     };
 
     struct SceneFileCamera

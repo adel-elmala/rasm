@@ -164,6 +164,17 @@ namespace rasm
         int32_t                     findAnimation(MeshHandle mesh, const std::string& name) const;
         std::vector<std::string>    getAnimationNodeNames(MeshHandle mesh) const;
         int32_t                     findAnimationNode(MeshHandle mesh, const std::string& name) const;
+        // The child's transform becomes local to the parent's node (findAnimationNode), which the Animate pass follows on
+        // the GPU. A child plays no animation of its own; detachEntity leaves it where it is now.
+        bool                        attachEntity(EntityHandle child, EntityHandle parent, int32_t node);
+        void                        detachEntity(EntityHandle child);
+        bool                        getAttachment(EntityHandle child, EntityHandle& parent, int32_t& node) const;
+        // The node's world matrix at the animation clock now, sampled on the CPU by the rules the GPU poses with.
+        bool                        getAnimationNodeTransform(EntityHandle entity, int32_t node, glm::dmat4& world) const;
+        // The pose keeps the node's translation at each clip's first key; takeRootMotion gives its travel since the last
+        // call, in world space, for the application to move the entity by. -1: no root motion.
+        void                        setRootMotion(EntityHandle entity, int32_t node);
+        glm::dvec3                  takeRootMotion(EntityHandle entity);
         void                        setMorphWeights(EntityHandle entity, const float* weights, uint32_t count);
         void                        clearMorphWeights(EntityHandle entity);
         std::vector<std::string>    getMorphTargetNames(MeshHandle mesh) const;
@@ -580,6 +591,17 @@ namespace rasm
         void                        syncAnimationEnds();
         void                        watchAnimationEvents(EntityHandle entity);
         void                        sweepAnimationEvents(double from, double to);
+        void                        sweepRootMotion(double from, double to);
+        bool                        sampleNodeTransform(EntityHandle entity, uint32_t node, glm::dmat4& world) const;
+        bool                        needsRestPose(EntityHandle entity) const;
+        void                        startAttachments(EntityHandle entity, uint32_t firstSync);
+        bool                        activateAttachment(EntityHandle child, uint32_t firstSync);
+        void                        deactivateAttachment(EntityHandle child);
+        void                        dropAttachment(EntityHandle child);
+        bool                        isAttachmentWaiting(EntityHandle entity) const;
+        void                        writeAttachmentRows(EntityHandle child);
+        bool                        attachmentCanMirror(EntityHandle child) const;
+        void                        releaseEntityAttachments(EntityHandle entity);
         void                        restoreAnimation(EntityHandle entity, const AnimationTrack* tracks, uint32_t trackCount, const AnimationLayerState* layers);
         void                        poseAtRest(EntityHandle entity, uint32_t firstSync);
         bool                        takeAnimationRow(EntityHandle entity, uint32_t firstSync);

@@ -210,7 +210,14 @@ namespace rasm
                                      {"morphs", offsetof(gfx::AnimationFrame, morphs)},
                                      {"blends", offsetof(gfx::AnimationFrame, blends)},
                                      {"blendCount", offsetof(gfx::AnimationFrame, blendCount)},
-                                     {"padding", offsetof(gfx::AnimationFrame, padding)}});
+                                     {"attachmentCount", offsetof(gfx::AnimationFrame, attachmentCount)},
+                                     {"attachments", offsetof(gfx::AnimationFrame, attachments)}});
+            valid &= validateStruct(fieldStruct(layouts, frame, "attachments"), "AnimationAttachmentData", sizeof(gfx::AnimationAttachmentData),
+                                    {{"local", offsetof(gfx::AnimationAttachmentData, local)},
+                                     {"parentRow", offsetof(gfx::AnimationAttachmentData, parentRow)},
+                                     {"node", offsetof(gfx::AnimationAttachmentData, node)},
+                                     {"transformRow", offsetof(gfx::AnimationAttachmentData, transformRow)},
+                                     {"resetSync", offsetof(gfx::AnimationAttachmentData, resetSync)}});
             valid &= validateStruct(entity, "AnimatedEntity", sizeof(gfx::AnimatedEntity),
                                     {{"entity", offsetof(gfx::AnimatedEntity, entity)},
                                      {"translationLow", offsetof(gfx::AnimatedEntity, translationLow)},
@@ -232,6 +239,7 @@ namespace rasm
             valid &= validateStruct(blend, "AnimationBlendData", sizeof(gfx::AnimationBlendData),
                                     {{"entityRow", offsetof(gfx::AnimationBlendData, entityRow)},
                                      {"trackCount", offsetof(gfx::AnimationBlendData, trackCount)},
+                                     {"rootNode", offsetof(gfx::AnimationBlendData, rootNode)},
                                      {"padding", offsetof(gfx::AnimationBlendData, padding)},
                                      {"layers", offsetof(gfx::AnimationBlendData, layers)},
                                      {"tracks", offsetof(gfx::AnimationBlendData, tracks)}});

@@ -474,6 +474,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint trackCount = blend->trackCount;
     uint channelRow = nodeCount * 3 + weightCount;
     float4 *locals = frame->pose + entity.firstNode * 6;
+    int rootNode = blend->rootNode;
 
     // Each track's time and weight and each layer's weight, once for the group.
     if (threadId.x < trackCount)
@@ -526,6 +527,9 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 if (translation < 0 && rotation < 0 && scale < 0)
                     continue;
                 NodePose sample = sampleNode(mesh, node, translation, rotation, scale, trackTimes[t]);
+                // Root motion: the root's translation stays at the first key, and the application moves the entity.
+                if (int(n) == rootNode && translation >= 0)
+                    sample.translation = sampleChannel(mesh, translation, 0.0, false).xyz;
                 if (additive)
                     sample = getAdditiveDelta(sample, sampleNode(mesh, node, translation, rotation, scale, 0.0));
                 addToLayer(sum, sample, trackWeights[t], additive ? IDENTITY_ROTATION : pose.rotation);
@@ -586,6 +590,49 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         frame->weights[entity.firstWeight + w] = weight;
     }
     poseFromLocals(frame, entity, mesh, locals, threadId.x);
+}
+
+// A thread per attached sub-mesh, after animateMain and blendMain posed the parents: the parent entity's matrix, times
+// its node's world matrix, times the child's local rows, split in a high and a low part as animateMain does.
+[shader("compute")]
+[numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
+void attachMain(uint3 dispatchId : SV_DispatchThreadID)
+{
+    AnimationFrame *frame = pc.frame;
+    if (dispatchId.x >= frame->attachmentCount)
+        return;
+    AnimationAttachmentData attachment = frame->attachments[dispatchId.x];
+    if (attachment.parentRow == NO_PARENT_ROW)
+        return;
+    AnimatedEntity parent = frame->entities[attachment.parentRow];
+    AnimationMeshData *mesh = parent.mesh;
+    float4 *worlds = frame->pose + parent.firstNode * 6 + mesh->nodeCount * 3;
+    float3x4 local;
+    local[0] = attachment.local[0];
+    local[1] = attachment.local[1];
+    local[2] = attachment.local[2];
+    float3x4 offset = mulAffine(loadRows(worlds + attachment.node * 3), local);
+
+    InstanceTransform transform;
+    float4x4 world = float4x4(float4(parent.entity[0].xyz, 0.0), float4(parent.entity[1].xyz, 0.0), float4(parent.entity[2].xyz, 0.0), float4(0.0, 0.0, 0.0, 1.0));
+    world = mul(world, float4x4(offset[0], offset[1], offset[2], float4(0.0, 0.0, 0.0, 1.0)));
+    transform.boundsCenter = float3(0.0);
+    transform.boundsRadius = -1.0;
+    transform.skinnedVertex = -1;
+    transform.skinnedMotion = 0;
+    for (uint i = 0; i < 3; ++i)
+        transform.world[i] = float4(world[i].xyz, parent.entity[i].w);
+    transform.translationLow = parent.translationLow + float3(world[0].w, world[1].w, world[2].w);
+    transform.normalMatrix = getNormalMatrix((float3x3)world);
+    // The other slot holds the frame before only when that frame ran this pass, with the child and its parent posed.
+    uint resetSync = max(attachment.resetSync, parent.resetSync);
+    bool reset = frame->previousSync + 1 != frame->sync || resetSync > frame->previousSync;
+    InstanceTransform previous = reset ? transform : frame->previousTransforms[attachment.transformRow];
+    float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
+                                 float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
+    for (uint i = 0; i < 3; ++i)
+        transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
+    frame->transforms[attachment.transformRow] = transform;
 }
 
 [shader("compute")]
