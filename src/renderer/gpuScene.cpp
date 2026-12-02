@@ -12,6 +12,7 @@
 #include "renderer/lightClusters.h"
 #include "renderer/animation.h"
 #include "renderer/localShadows.h"
+#include "renderer/particles.h"
 #include "renderer/picking.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
@@ -760,6 +761,7 @@ namespace rasm
 
         const auto frame = static_cast<uint32_t>(frameCount);
         syncGpuAnimation();
+        syncParticles();
         picks->owners.sync(frame);
         gpuScene->instances.upload(ctx, frame);
         gpuScene->materials.upload(ctx, frame);
@@ -1357,9 +1359,11 @@ namespace rasm
         // this frame's draws on the other queue. A shaded view's culling also sorts the blend run, in the late pass,
         // or in the early one in a frame without a Hi-Z.
         const GpuAnimation &animation = *gpuAnimation;
-        auto writeCulling = [&sceneView, &animation](PassBuilder &builder)
+        const GpuParticles &particles = *gpuParticles;
+        auto writeCulling = [&sceneView, &animation, &particles](PassBuilder &builder)
         {
             builder.read(animation.transforms);
+            builder.read(particles.pools);
             builder.write(sceneView.visibleDraws);
             if (!sceneView.depthOnly)
                 builder.write(sceneView.sortBuffers);
@@ -1367,13 +1371,16 @@ namespace rasm
                 builder.write(sceneView.pointRaster);
             if (sceneView.glyphCull[0].isValid())
                 builder.write(sceneView.glyphCull);
+            if (sceneView.particleDraws[0].isValid())
+                builder.write(sceneView.particleDraws);
         };
         // A shaded view's draws also read where the frame before drew a skinned vertex, for motion.
-        auto drawScenePass = [&sceneView, &clusters, &animation, renderTarget, face, sampled, sampledCount](PassBuilder &builder)
+        auto drawScenePass = [&sceneView, &clusters, &animation, &particles, renderTarget, face, sampled, sampledCount](PassBuilder &builder)
         {
             for (uint32_t i = 0; i < sampledCount; ++i)
                 builder.read(sampled[i]);
             builder.read(animation.transforms);
+            builder.read(particles.pools);
             builder.read(animation.skinnedVertices);
             if (!sceneView.depthOnly)
                 builder.readPrevious(animation.skinnedVertices);
@@ -1382,6 +1389,8 @@ namespace rasm
                 builder.read(sceneView.pointRaster);
             if (sceneView.glyphCull[0].isValid())
                 builder.read(sceneView.glyphCull);
+            if (sceneView.particleDraws[0].isValid())
+                builder.read(sceneView.particleDraws);
             if (clusters.buffers[0].isValid())
                 builder.read(clusters.buffers);
             for (uint32_t s = 0; !sceneView.depthOnly && s < sceneView.shadowCount; ++s)
@@ -1410,6 +1419,7 @@ namespace rasm
                 recordSceneCulling(view, CULL_EARLY);
                 if (gpuScene->views[view].ready)
                     recordLightClusters(view, getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), view));
+                recordParticleCull(view);
             });
         // The sky goes behind what the view's last draw pass of the frame drew: the late pass, unless this frame has
         // none (no Hi-Z, or frozen culling).
@@ -1458,24 +1468,32 @@ namespace rasm
                         builder.write(sceneView.labelBuffers);
                         builder.readPrevious(sceneView.labelFades);
                         builder.write(sceneView.labelFades);
+                        builder.write(sceneView.particleDepth);
                     },
                     [this, view](RenderContext &)
-                    { recordLabelDepth(view); });
+                    {
+                        recordLabelDepth(view);
+                        recordParticleDepth(view);
+                    });
             graph.addPass(
                 "Transparent",
                 [&](PassBuilder &builder)
                 {
                     drawScenePass(builder);
                     builder.read(sceneView.labelBuffers);
+                    builder.read(sceneView.particleDepth);
                     if (occlusion)
                         builder.read(sceneView.visibility);
                 },
                 [this, view](RenderContext &)
                 {
                     drawGrid(view);
+                    drawWeightedParticles(view);
                     drawWeightedComposite(view);
                     drawAdditive(view);
+                    drawParticles(view, ParticleBlend::ADDITIVE);
                     drawTransparent(view);
+                    drawParticles(view, ParticleBlend::SORTED);
                     drawCullingGhosts(view);
                 });
         };
@@ -1635,6 +1653,15 @@ namespace rasm
                 break;
             }
         }
+        // A shaded view's particles: its lists and draws, and its depth copy, start a few bytes each and grow once its
+        // scene has emitters (prepareParticleView). The graph names them from the start.
+        for (uint32_t i = 0; !depthOnly && i < MAX_FRAMES_IN_FLIGHT; ++i)
+        {
+            view.particleDraws[i] = ctx.createBuffer({.name = "Particle View Buffer", .usage = BufferUsage::INDIRECT, .size = sizeof(gfx::ParticleDraws)});
+            view.particleDrawBytes[i] = sizeof(gfx::ParticleDraws);
+            view.particleDepth[i] = ctx.createBuffer({.name = "Particle Depth Buffer", .usage = BufferUsage::STORAGE, .size = sizeof(float)});
+            view.particleDepthBytes[i] = sizeof(float);
+        }
         if (!depthOnly)
         {
             view.labelFades = ctx.createBuffer({.name = "Label Fade Buffer", .usage = BufferUsage::STORAGE, .size = sizeof(float)});
@@ -1716,6 +1743,8 @@ namespace rasm
             destroyViewBuffer(ctx, view.pointRaster[i]);
             destroyViewBuffer(ctx, view.glyphCull[i]);
             destroyViewBuffer(ctx, view.weightedRange[i]);
+            destroyViewBuffer(ctx, view.particleDraws[i]);
+            destroyViewBuffer(ctx, view.particleDepth[i]);
         }
         if (view.weightedTarget.isValid())
             destroyRenderTarget(view.weightedTarget);
@@ -1755,6 +1784,8 @@ namespace rasm
         view.meshShaders = false;
         view.rasterPoints = false;
         view.drawGlyphs = false;
+        view.drawParticles = false;
+        view.particleDepthCopy = false;
 
         const auto &drawList = gpuScene->drawLists[view.scene.index];
         const auto frame = static_cast<uint32_t>(frameCount);
@@ -2308,6 +2339,7 @@ namespace rasm
             placeViewLabels(viewIndex, cameraProjection, worldCameraView, cameraWidth, cameraHeight, sceneData);
         preparePointRaster(viewIndex, sceneData);
         prepareGlyphCull(viewIndex, sceneData);
+        prepareParticleView(viewIndex, sceneData);
         prepareWeightedBlend(viewIndex, sceneData);
         ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * sizeof(gfx::SceneData));
         view.sceneData = sceneData;

@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    25
+#define RASM_C_API_VERSION_MINOR    26
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -334,6 +334,7 @@ typedef struct rasm_renderer_config
     const char*                     shader_pack;                               /* 1.21: rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder. NULL or "": none */
     rasm_bool                       shader_pack_only;                          /* 1.23: with shader_pack, every shader comes from the pack, found by its name, entry point and defines; shader_dir is not read. The pack must be this RASM's (RASM_FALSE by default) */
     const char*                     shader_record;                             /* 1.23: a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
+    uint32_t                        max_particles;                             /* 1.26: the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config
@@ -2250,6 +2251,121 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_attachment(rasm_renderer* rendere
 RASM_C_API rasm_result      RASM_CALL rasm_get_animation_node_transform(rasm_renderer* renderer, rasm_entity entity, int32_t node, rasm_dmat4* world);
 RASM_C_API rasm_result      RASM_CALL rasm_set_root_motion(rasm_renderer* renderer, rasm_entity entity, int32_t node);
 RASM_C_API rasm_result      RASM_CALL rasm_take_root_motion(rasm_renderer* renderer, rasm_entity entity, rasm_dvec3* motion);
+
+/* Added in 1.26: GPU particles (both libraries). An emitter spawns particles in a scene on the animation clock
+ * (rasm_set_animation_time), by rate and bursts, from a point, a ball, a box, a cone or a mesh's triangles (by area),
+ * each particle at its own time inside the frame where the emitter was then. Its ring of capacity slots (rounded up to
+ * groups of 256) is part of one pool of rasm_renderer_config::max_particles: when it is full, the oldest go first. The GPU
+ * moves them (gravity, drag, curl noise, a bounce off or an end at the depth the scene's first view saw two frames
+ * before) and draws camera-facing quads: ADDITIVE, WEIGHTED (with the see-through surfaces) or SORTED (back to front
+ * with the view's other sorted particles), soft where they meet the scene. The same desc and clock give the same
+ * particles on every run. rasm_update_particle_emitter keeps the live particles (a new capacity starts it over; a new
+ * transform or parent is a jump); rasm_set_particle_emitter_transform moves it along, so its next step spawns on the
+ * way. With a parent the transform is local to the parent's node (-1: the entity), sampled on the CPU each frame. The
+ * mesh arrays are copied; rasm_get_particle_emitter's point at that copy, valid until the emitter changes or goes. */
+#define RASM_MAX_PARTICLE_BURSTS        8
+#define RASM_MAX_PARTICLE_CURVE_KEYS    8
+
+typedef struct rasm_particle_emitter { uint64_t id; } rasm_particle_emitter;
+
+typedef uint32_t                    rasm_particle_shape;
+enum
+{
+    RASM_PARTICLE_SHAPE_POINT       = 0,
+    RASM_PARTICLE_SHAPE_SPHERE      = 1,                                       /* in a ball of radius shape_size.x */
+    RASM_PARTICLE_SHAPE_BOX         = 2,                                       /* in a box of half sizes shape_size */
+    RASM_PARTICLE_SHAPE_CONE        = 3,                                       /* on a disc of radius shape_size.x, up +Y inside cone_angle */
+    RASM_PARTICLE_SHAPE_MESH        = 4,                                       /* on mesh_positions / mesh_indices, by area */
+};
+
+typedef uint32_t                    rasm_particle_blend;
+enum
+{
+    RASM_PARTICLE_BLEND_ADDITIVE    = 0,
+    RASM_PARTICLE_BLEND_WEIGHTED    = 1,
+    RASM_PARTICLE_BLEND_SORTED      = 2,
+};
+
+typedef uint32_t                    rasm_particle_collision;
+enum
+{
+    RASM_PARTICLE_COLLISION_NONE    = 0,
+    RASM_PARTICLE_COLLISION_BOUNCE  = 1,
+    RASM_PARTICLE_COLLISION_DIE     = 2,
+};
+
+typedef struct rasm_particle_burst
+{
+    float                           time;                                      /* seconds after the emitter starts */
+    uint32_t                        count;
+    uint32_t                        cycles;                                    /* 0: forever */
+    float                           interval;
+} rasm_particle_burst;
+
+typedef struct rasm_particle_color_key
+{
+    float                           time;                                      /* 0 at birth, 1 at death */
+    rasm_vec4                       color;                                     /* linear color and alpha */
+} rasm_particle_color_key;
+
+typedef struct rasm_particle_size_key
+{
+    float                           time;
+    float                           size;                                      /* times the start size */
+} rasm_particle_size_key;
+
+typedef struct rasm_particle_emitter_desc
+{
+    uint32_t                        size;
+    rasm_transform_d                transform;                                 /* world, or local to the parent's node */
+    rasm_entity                     parent;                                    /* 0: none */
+    int32_t                         node;                                      /* -1 (the default): the parent entity itself */
+    uint32_t                        capacity;                                  /* 1024 by default */
+    uint32_t                        seed;
+    float                           rate;                                      /* particles per second, 10 by default */
+    rasm_particle_burst             bursts[RASM_MAX_PARTICLE_BURSTS];
+    uint32_t                        burst_count;
+    rasm_particle_shape             shape;
+    rasm_vec3                       shape_size;
+    float                           cone_angle;                                /* radians from +Y */
+    const rasm_vec3*                mesh_positions;
+    uint32_t                        mesh_vertex_count;
+    const uint32_t*                 mesh_indices;                              /* three per triangle */
+    uint32_t                        mesh_index_count;
+    rasm_vec2                       speed;                                     /* m/s, min and max */
+    rasm_vec2                       lifetime;                                  /* seconds, min and max */
+    rasm_vec2                       particle_size;                             /* m, the quad's width at birth, min and max */
+    rasm_vec2                       spin;                                      /* radians per second, min and max */
+    rasm_bool                       random_rotation;
+    float                           inherit_velocity;
+    rasm_vec3                       gravity;
+    float                           drag;
+    float                           noise_strength;
+    float                           noise_scale;
+    float                           noise_speed;
+    rasm_particle_collision         collision;
+    float                           bounce;
+    rasm_particle_blend             blend;
+    rasm_texture                    texture;                                   /* sRGB color and alpha; 0: a soft round dot */
+    uint32_t                        flipbook_columns;
+    uint32_t                        flipbook_rows;
+    uint32_t                        flipbook_frames;                           /* 0: columns * rows */
+    float                           flipbook_fps;                              /* 0: the frames span the particle's life */
+    rasm_particle_color_key         colors[RASM_MAX_PARTICLE_CURVE_KEYS];
+    uint32_t                        color_count;                               /* 0: white */
+    rasm_particle_size_key          sizes[RASM_MAX_PARTICLE_CURVE_KEYS];
+    uint32_t                        size_count;                                /* 0: 1 over the whole life */
+    float                           intensity;
+    float                           softness;                                  /* m; 0: hard */
+    float                           stretch;                                   /* s: along the velocity, speed * stretch */
+} rasm_particle_emitter_desc;
+
+RASM_C_API rasm_result      RASM_CALL rasm_particle_emitter_desc_init(rasm_particle_emitter_desc* desc, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_create_particle_emitter(rasm_renderer* renderer, rasm_scene scene, const rasm_particle_emitter_desc* desc, rasm_particle_emitter* emitter);
+RASM_C_API rasm_result      RASM_CALL rasm_update_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_particle_emitter_desc* desc);
+RASM_C_API rasm_result      RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_transform_d* transform);
+RASM_C_API rasm_result      RASM_CALL rasm_get_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter, rasm_particle_emitter_desc* desc);
+RASM_C_API rasm_result      RASM_CALL rasm_destroy_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter);
 
 #ifdef __cplusplus
 }

@@ -14,6 +14,7 @@
 #include "rasm/input.h"
 #include "rasm/light.h"
 #include "rasm/mesh.h"
+#include "rasm/particles.h"
 #include "rasm/picking.h"
 #include "rasm/pointCloud.h"
 #include "rasm/readback.h"
@@ -48,6 +49,8 @@ namespace rasm
     struct GpuScene;
     struct GpuLights;
     struct GpuAnimation;
+    struct GpuParticles;
+    struct ParticleEmitterState;
     struct AnimationTrack;
     struct AnimationLayerState;
     struct Environments;
@@ -175,6 +178,17 @@ namespace rasm
         // call, in world space, for the application to move the entity by. -1: no root motion.
         void                        setRootMotion(EntityHandle entity, int32_t node);
         glm::dvec3                  takeRootMotion(EntityHandle entity);
+        // An emitter of particles in a scene (rasm/particles.h), simulated on the GPU on the animation clock. Invalid for a
+        // bad desc or scene, or when RendererConfig::maxParticles has no free ring of its capacity.
+        ParticleEmitterHandle       createParticleEmitter(SceneHandle scene, const ParticleEmitterDesc& desc);
+        // Its live particles stay and take the new rules; a new capacity starts it over. A new transform or parent is a jump:
+        // the next step spawns there, with no trail from where it was.
+        bool                        updateParticleEmitter(ParticleEmitterHandle emitter, const ParticleEmitterDesc& desc);
+        // Moves it (local to its parent's node when it has one): the next step spawns along the way, each at its own time.
+        void                        setParticleEmitterTransform(ParticleEmitterHandle emitter, const Transform& transform);
+        bool                        getParticleEmitter(ParticleEmitterHandle emitter, ParticleEmitterDesc& desc) const;
+        // Its particles go at once.
+        void                        destroyParticleEmitter(ParticleEmitterHandle emitter);
         void                        setMorphWeights(EntityHandle entity, const float* weights, uint32_t count);
         void                        clearMorphWeights(EntityHandle entity);
         std::vector<std::string>    getMorphTargetNames(MeshHandle mesh) const;
@@ -481,6 +495,7 @@ namespace rasm
         std::unique_ptr<GpuScene>                                   gpuScene                                = {};
         std::unique_ptr<GpuLights>                                  gpuLights                               = {};
         std::unique_ptr<GpuAnimation>                               gpuAnimation                            = {};
+        std::unique_ptr<GpuParticles>                               gpuParticles                            = {};
         std::unique_ptr<Environments>                               environments                            = {};
         std::unique_ptr<FrameStatsCollector>                        frameStats                              = {};
         std::unique_ptr<StatsOverlay>                               statsOverlay                            = {};
@@ -612,6 +627,20 @@ namespace rasm
         void                        writeMorphWeightRows(EntityHandle entity);
         void                        syncGpuAnimation();
         void                        addAnimationPass(RenderGraph& graph);
+        bool                        createGpuParticles();
+        void                        placeParticleEmitter(const ParticleEmitterDesc& desc, glm::dvec3& position, glm::quat& orientation, glm::vec3& scale) const;
+        void                        writeParticleEmitterRow(uint32_t row);
+        bool                        setParticleEmitterMesh(ParticleEmitterState& state, const ParticleEmitterDesc& desc);
+        void                        destroySceneParticleEmitters(SceneHandle scene);
+        void                        syncParticles();
+        bool                        particleKernelsReady();
+        void                        recordParticleSimulation();
+        uint64_t                    getParticleViewAddress(uint32_t view);
+        void                        prepareParticleView(uint32_t view, const gfx::SceneData& sceneData);
+        void                        recordParticleCull(uint32_t view);
+        void                        recordParticleDepth(uint32_t view);
+        void                        drawParticles(uint32_t view, ParticleBlend blend);
+        void                        drawWeightedParticles(uint32_t view);
         void                        recordAnimation();
         void                        recordSkinning();
         SceneShadow                 addShadowPasses(RenderGraph& graph, SceneHandle scene, CameraHandle camera, const ShadowDesc& desc, const RenderTargetHandle* maps);
@@ -686,6 +715,7 @@ namespace rasm
         bool                        isLive(const MaterialHandle& material) const;
         bool                        isLive(const CameraHandle& camera) const;
         bool                        isLive(const LightHandle& light) const;
+        bool                        isLive(const ParticleEmitterHandle& emitter) const;
         bool                        isLive(const SceneHandle& scene) const;
         bool                        isLive(const EnvironmentHandle& environment) const;
         bool                        isLive(const FontHandle& font) const;

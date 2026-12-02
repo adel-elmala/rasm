@@ -4,6 +4,7 @@
 #include "renderer/animationTime.h"
 #include "renderer/geometryPool.h"
 #include "renderer/gpuScene.h"
+#include "renderer/particles.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
 #include "renderer/uberMaterialTypes.h"
@@ -941,9 +942,14 @@ namespace rasm
                 builder.write(gpuAnimation->pose);
                 builder.write(gpuAnimation->joints);
                 builder.write(gpuAnimation->weights);
+                builder.write(gpuParticles->pools);
+                builder.readPrevious(gpuParticles->pools);
             },
             [this](RenderContext &)
-            { recordAnimation(); });
+            {
+                recordAnimation();
+                recordParticleSimulation();
+            });
         // Once per frame, before every view: they all draw the vertices it writes.
         graph.addAsyncComputePass(
             "Skin",

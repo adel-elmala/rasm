@@ -8,6 +8,7 @@
 #include "renderer/animation.h"
 #include "renderer/gpuScene.h"
 #include "renderer/lightClusters.h"
+#include "renderer/particles.h"
 
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
@@ -217,7 +218,7 @@ namespace rasm
             return true;
         };
 
-        auto findTexture = [&](TextureHandle texture, MaterialHandle material, int32_t &index) -> bool
+        auto findTexture = [&](TextureHandle texture, const std::string &user, int32_t &index) -> bool
         {
             if (auto it = textureIndices.find(texture); it != textureIndices.end())
             {
@@ -231,7 +232,7 @@ namespace rasm
             {
                 // One line per texture, however many materials use it.
                 textureIndices[texture] = -1;
-                unsaved.push_back({.what = fmt::format("texture {{{}, {}}} of material {{{}, {}}}: {}", texture.index, texture.generation, material.index, material.generation, pathError)});
+                unsaved.push_back({.what = fmt::format("texture {{{}, {}}} of {}: {}", texture.index, texture.generation, user, pathError)});
                 return false;
             }
             index = static_cast<int32_t>(data.textures.size());
@@ -273,7 +274,7 @@ namespace rasm
                 if (texture.isValid() && renderer.ctx.isAlive(texture))
                 {
                     int32_t textureIndex = -1;
-                    if (findTexture(texture, material, textureIndex))
+                    if (findTexture(texture, fmt::format("material {{{}, {}}}", material.index, material.generation), textureIndex))
                         import.textures[slot] = textureIndex;
                 }
             }
@@ -384,6 +385,35 @@ namespace rasm
                 continue;
             seenLights[handle.index] = 1;
             data.lights.push_back(registry.lights[handle.index]);
+        }
+
+        // Emitters by their desc, in row order; one on an entity the file leaves out loses its parent.
+        const GpuParticles &particles = *renderer.gpuParticles;
+        for (const ParticleEmitterState &state : particles.emitters)
+        {
+            if (!state.alive || state.scene != scene)
+                continue;
+            SceneFileEmitter saved = {.desc = state.desc, .meshPositions = state.meshPositions, .meshIndices = state.meshIndices};
+            saved.desc.texture = {};
+            saved.desc.parent = {};
+            saved.desc.meshPositions = nullptr;
+            saved.desc.meshIndices = nullptr;
+            const std::string user = fmt::format("a particle emitter of scene {{{}, {}}}", scene.index, scene.generation);
+            if (state.desc.texture.isValid() && renderer.ctx.isAlive(state.desc.texture))
+                findTexture(state.desc.texture, user, saved.texture);
+            const EntityHandle parent = state.desc.parent;
+            if (renderer.isLive(parent))
+            {
+                saved.parent = parent.index < fileIndices.size() ? fileIndices[parent.index] : -1;
+                if (saved.parent < 0)
+                    unsaved.push_back({.what = fmt::format("{}: its parent entity '{}' is not in the file", user, registry.entities[parent.index].name)});
+                const Mesh &parentMesh = registry.meshes[registry.entities[parent.index].mesh.index];
+                if (saved.parent >= 0 && state.desc.node >= 0 && static_cast<size_t>(state.desc.node) < parentMesh.animationNodeNames.size())
+                    saved.parentNodeName = parentMesh.animationNodeNames[static_cast<size_t>(state.desc.node)];
+            }
+            if (saved.parent < 0)
+                saved.desc.node = -1;
+            data.emitters.push_back(std::move(saved));
         }
 
         data.environment = sceneRef.environment;
@@ -610,6 +640,33 @@ namespace rasm
             renderer.addLightToScene(loaded.scene, light);
         }
 
+        // Emitters last: their parents are made, and their nodes found by name once the parent's mesh is in.
+        for (size_t i = 0; i < data.emitters.size(); ++i)
+        {
+            const SceneFileEmitter &saved = data.emitters[i];
+            ParticleEmitterDesc desc = saved.desc;
+            desc.texture = saved.texture >= 0 ? loaded.textures[static_cast<size_t>(saved.texture)] : TextureHandle{};
+            desc.meshPositions = saved.meshPositions.data();
+            desc.meshVertexCount = static_cast<uint32_t>(saved.meshPositions.size());
+            desc.meshIndices = saved.meshIndices.data();
+            desc.meshIndexCount = static_cast<uint32_t>(saved.meshIndices.size());
+            if (saved.parent >= 0)
+            {
+                desc.parent = loaded.entities[static_cast<size_t>(saved.parent)];
+                const MeshHandle parentMesh = renderer.registry.entities[desc.parent.index].mesh;
+                const int32_t node = saved.parentNodeName.empty() || !renderer.isLoaded(parentMesh) ? -1 : renderer.findAnimationNode(parentMesh, saved.parentNodeName);
+                if (node >= 0)
+                    desc.node = node;
+            }
+            const ParticleEmitterHandle emitter = renderer.createParticleEmitter(loaded.scene, desc);
+            if (!emitter.isValid())
+            {
+                error = fmt::format("particle emitter {} can't be made", i);
+                return false;
+            }
+            loaded.emitters.push_back(emitter);
+        }
+
         SceneEnvironment environment = data.environment;
         environment.environment = loaded.environment;
         renderer.setSceneEnvironment(loaded.scene, environment);
@@ -621,6 +678,11 @@ namespace rasm
     {
         if (renderer.isLive(loaded.environment))
             renderer.destroyEnvironment(loaded.environment);
+        for (const ParticleEmitterHandle emitter : loaded.emitters)
+        {
+            if (renderer.isLive(emitter))
+                renderer.destroyParticleEmitter(emitter);
+        }
         if (renderer.isLive(loaded.scene))
             renderer.destroyScene(loaded.scene);
         for (const EntityHandle entity : loaded.entities)

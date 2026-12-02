@@ -126,6 +126,7 @@ namespace rasm
             return;
         if (viewGraph)
             viewGraph->release(scene, {});
+        destroySceneParticleEmitters(scene);
 
         // Its index goes to the next scene, so no entity or light may keep its bit.
         const auto bit = static_cast<uint16_t>(1u << scene.index);

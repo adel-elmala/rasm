@@ -6,6 +6,7 @@
 #include "rasm/pointCloudOctree.h"
 #include "rasm/export.h"
 #include "rasm/glyphs.h"
+#include "rasm/particles.h"
 #include "rasm/grid.h"
 #include "rasm/cameraInput.h"
 #include "rasm/light.h"
@@ -1402,7 +1403,7 @@ TEST_CASE("the 1.23 shader_pack_only and shader_record start off, after every fi
     CHECK(config.shader_record == nullptr);
     CHECK(offsetof(rasm_renderer_config, shader_pack_only) >= offsetof(rasm_renderer_config, shader_pack) + sizeof(const char *));
     CHECK(offsetof(rasm_renderer_config, shader_record) > offsetof(rasm_renderer_config, shader_pack_only));
-    CHECK(offsetof(rasm_renderer_config, shader_record) + sizeof(const char *) == sizeof(rasm_renderer_config));
+    CHECK(offsetof(rasm_renderer_config, shader_record) + sizeof(const char *) <= offsetof(rasm_renderer_config, max_particles));
 
     rasm_renderer_config older;
     REQUIRE(rasm_renderer_config_init(&older, offsetof(rasm_renderer_config, shader_pack_only)) == RASM_OK);
@@ -1467,4 +1468,48 @@ TEST_CASE("the 1.25 attachment, node transform and root motion calls check their
     rasm_dvec3 motion = {1.0, 2.0, 3.0};
     CHECK(rasm_take_root_motion(nullptr, none, &motion) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(sizeof(rasm_dmat4) == 16 * sizeof(double));
+}
+
+TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_particles is last, and the calls check their arguments")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 26);
+    const rasm::ParticleEmitterDesc defaults;
+    rasm_particle_emitter_desc desc;
+    REQUIRE(rasm_particle_emitter_desc_init(&desc, sizeof(desc)) == RASM_OK);
+    CHECK(desc.size == sizeof(desc));
+    CHECK(desc.capacity == defaults.capacity);
+    CHECK(desc.rate == defaults.rate);
+    CHECK(desc.node == -1);
+    CHECK(desc.parent.id == 0);
+    CHECK(desc.texture.id == 0);
+    CHECK(desc.shape == RASM_PARTICLE_SHAPE_POINT);
+    CHECK(desc.blend == RASM_PARTICLE_BLEND_ADDITIVE);
+    CHECK(desc.collision == RASM_PARTICLE_COLLISION_NONE);
+    CHECK(desc.random_rotation == RASM_TRUE);
+    CHECK(desc.lifetime.x == defaults.lifetime.x);
+    CHECK(desc.particle_size.y == defaults.size.y);
+    CHECK(desc.flipbook_columns == 1);
+    CHECK(desc.softness == defaults.softness);
+    CHECK(desc.noise_scale == defaults.noiseScale);
+    CHECK(desc.transform.scale.x == 1.0f);
+    CHECK(desc.transform.rotation.w == 1.0f);
+    CHECK(sizeof(rasm_particle_color_key) == 5 * sizeof(float));
+    CHECK(sizeof(rasm_particle_burst) == 4 * sizeof(uint32_t));
+    CHECK(rasm_particle_emitter_desc_init(&desc, 4) == RASM_ERROR_INVALID_ARGUMENT);
+
+    rasm_renderer_config config;
+    REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
+    CHECK(config.max_particles == rasm::RendererConfig{}.maxParticles);
+    CHECK(offsetof(rasm_renderer_config, max_particles) + sizeof(uint32_t) <= sizeof(rasm_renderer_config));
+
+    const rasm_particle_emitter none = {0};
+    const rasm_scene scene = {0};
+    rasm_particle_emitter made = {9};
+    CHECK(rasm_create_particle_emitter(nullptr, scene, &desc, &made) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
+    CHECK(rasm_update_particle_emitter(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
+    const rasm_transform_d transform = {};
+    CHECK(rasm_set_particle_emitter_transform(nullptr, none, &transform) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_get_particle_emitter(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(rasm_destroy_particle_emitter(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
 }

@@ -166,9 +166,10 @@ namespace rasm
 
         const bool weightedRun = view.weightedRun < gfx::MAX_DRAW_RUNS;
         const bool weightedGlyphs = view.drawGlyphs && drawList.weightedGlyphChunks > 0;
+        const bool weightedParticles = view.drawParticles && view.particleLists[static_cast<uint32_t>(ParticleBlend::WEIGHTED)];
         // A frame that measures nothing still empties its slot's words, so the next weighted frame of the slot reads only
         // what its own cull wrote.
-        if (!weightedRun && !weightedGlyphs)
+        if (!weightedRun && !weightedGlyphs && !weightedParticles)
         {
             if (view.weightedRange[frame].isValid())
                 ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
@@ -264,7 +265,7 @@ namespace rasm
         sceneData.weightedCoverage = getBindlessTextureIndex(weighted.attachments[frame].color[1]);
         sceneData.weightedSamples = weighted.samples;
         view.drawWeightedGlyphs = weightedGlyphs && shaded.weightedGlyphPipeline.isValid();
-        view.drawWeighted = weightedRun || view.drawWeightedGlyphs;
+        view.drawWeighted = weightedRun || view.drawWeightedGlyphs || weightedParticles;
     }
 
     // At the end of the view's last draw pass, after its sky: the pass's rendering stops, the weighted draws go into the

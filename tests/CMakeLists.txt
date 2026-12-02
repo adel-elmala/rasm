@@ -10,6 +10,7 @@ add_executable(rasm_tests
             "animationPlaybackTests.cpp"
             "animationPoseTests.cpp"
             "blendSortTests.cpp"
+            "particleRulesTests.cpp"
             "exportTests.cpp"
             "cApiHandleTests.cpp"
             "bloomTests.cpp"

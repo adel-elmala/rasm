@@ -67,6 +67,9 @@ namespace rasm::c
         constexpr uint32_t asNumber(PlatformType value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(AnimationLoop value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(AnimationBlend value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(ParticleShape value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(ParticleBlend value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(ParticleCollision value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(NativeWindowType value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(Backend value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(AntiAliasing value) { return static_cast<uint32_t>(value); }
@@ -103,6 +106,19 @@ namespace rasm::c
         static_assert(RASM_ANIMATION_LOOP_PING_PONG == asNumber(AnimationLoop::PING_PONG) + 1);
         static_assert(RASM_ANIMATION_BLEND_OVERRIDE == asNumber(AnimationBlend::OVERRIDE));
         static_assert(RASM_ANIMATION_BLEND_ADDITIVE == asNumber(AnimationBlend::ADDITIVE));
+        static_assert(RASM_PARTICLE_SHAPE_POINT == asNumber(ParticleShape::POINT));
+        static_assert(RASM_PARTICLE_SHAPE_SPHERE == asNumber(ParticleShape::SPHERE));
+        static_assert(RASM_PARTICLE_SHAPE_BOX == asNumber(ParticleShape::BOX));
+        static_assert(RASM_PARTICLE_SHAPE_CONE == asNumber(ParticleShape::CONE));
+        static_assert(RASM_PARTICLE_SHAPE_MESH == asNumber(ParticleShape::MESH));
+        static_assert(RASM_PARTICLE_BLEND_ADDITIVE == asNumber(ParticleBlend::ADDITIVE));
+        static_assert(RASM_PARTICLE_BLEND_WEIGHTED == asNumber(ParticleBlend::WEIGHTED));
+        static_assert(RASM_PARTICLE_BLEND_SORTED == asNumber(ParticleBlend::SORTED));
+        static_assert(RASM_PARTICLE_COLLISION_NONE == asNumber(ParticleCollision::NONE));
+        static_assert(RASM_PARTICLE_COLLISION_BOUNCE == asNumber(ParticleCollision::BOUNCE));
+        static_assert(RASM_PARTICLE_COLLISION_DIE == asNumber(ParticleCollision::DIE));
+        static_assert(RASM_MAX_PARTICLE_BURSTS == MAX_PARTICLE_BURSTS);
+        static_assert(RASM_MAX_PARTICLE_CURVE_KEYS == MAX_PARTICLE_CURVE_KEYS);
         static_assert(RASM_FORMAT_UNKNOWN == asNumber(Format::UNKNOWN));
         static_assert(RASM_FORMAT_R8G8B8A8_UNORM == asNumber(Format::R8G8B8A8_UNORM));
         static_assert(RASM_FORMAT_R8G8B8A8_SRGB == asNumber(Format::R8G8B8A8_SRGB));
@@ -667,6 +683,7 @@ namespace rasm::c
             .maxAnimatedEntities = config.max_animated_entities,
             .animationPoolBytes = config.animation_pool_bytes,
             .maxMorphWeights = config.max_morph_weights,
+            .maxParticles = config.max_particles,
             .showStats = config.show_stats != 0,
             .fixedDeltaTime = config.fixed_delta_time,
             .occlusionCulling = config.occlusion_culling != 0,
@@ -737,6 +754,7 @@ namespace rasm::c
             .shader_pack = nullptr,
             .shader_pack_only = config.shaderPackOnly ? RASM_TRUE : RASM_FALSE,
             .shader_record = nullptr,
+            .max_particles = config.maxParticles,
         };
     }
 

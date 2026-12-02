@@ -5,6 +5,7 @@
 
 #include "rasm/light.h"
 #include "rasm/mesh.h"
+#include "rasm/particles.h"
 #include "rasm/scene.h"
 
 #include <cstddef>
@@ -519,6 +520,157 @@ namespace rasm::gfx
         uint32_t        padding;
     };
 
+    // The particles (src/renderer/particles.cpp). Each must match its struct in shaders/lib/particleTypes.slang.
+    constexpr uint32_t      PARTICLE_LISTS              = 3;        // a view's entries by rasm::ParticleBlend: ADDITIVE, WEIGHTED, SORTED
+    constexpr uint32_t      PARTICLE_BURST_EVENTS       = 4;        // burst firings one step spawns at their own times; more join the last
+    // ParticleEmitterData::flags. Must match shaders/lib/particleTypes.slang.
+    constexpr uint32_t      PARTICLE_SHAPE_MASK         = 0xFu;     // rasm::ParticleShape
+    constexpr uint32_t      PARTICLE_BLEND_SHIFT        = 4;        // rasm::ParticleBlend, 2 bits
+    constexpr uint32_t      PARTICLE_COLLISION_SHIFT    = 6;        // rasm::ParticleCollision, 2 bits
+    constexpr uint32_t      PARTICLE_RANDOM_ROTATION    = 1u << 8;
+    constexpr uint32_t      PARTICLE_SCENE_SHIFT        = 16;       // the emitter's scene index, 8 bits
+
+    // A slot of the pool: a particle, in its emitter's ring.
+    struct ParticleData
+    {
+        glm::vec3       position;                   // from its emitter's anchor
+        uint32_t        index;                      // its spawn index: with the emitter's seed, the seed of its random numbers
+        glm::vec3       velocity;                   // m/s, world
+        float           age;                        // seconds; dead at its lifetime or past it
+    };
+
+    // The particles of a group of PARTICLE_GROUP_SIZE slots, from the emitter's anchor; min > max: none alive.
+    struct ParticleBounds
+    {
+        glm::vec3       min;
+        glm::vec3       max;
+    };
+
+    // A triangle of a MESH emitter, in the emitter's space, with its column of the area alias table (Vose).
+    struct ParticleTriangle
+    {
+        glm::vec3       corners[3];
+        float           probability;                // keep this triangle below it, else take alias
+        uint32_t        alias;
+        uint32_t        padding;
+    };
+
+    // What an emitter keeps until updateParticleEmitter: its ring, its rules and its curves.
+    struct ParticleEmitterData
+    {
+        uint32_t        first;                      // its ring's first slot in the pool
+        uint32_t        capacity;                   // a whole number of groups
+        uint32_t        seed;
+        uint32_t        flags;                      // PARTICLE_*
+        glm::vec3       shapeSize;
+        float           coneAngle;
+        glm::vec2       speed;                      // min, max
+        glm::vec2       lifetime;
+        glm::vec2       size;
+        glm::vec2       spin;
+        glm::vec3       gravity;
+        float           drag;
+        float           noiseStrength;
+        float           noiseScale;
+        float           noiseSpeed;
+        float           bounce;
+        float           inheritVelocity;
+        float           stretch;
+        float           softness;
+        float           intensity;
+        uint32_t        texture;                    // bindless, INVALID_TEXTURE_INDEX: a soft round dot
+        uint32_t        flipbook;                   // columns | rows << 8 | frames << 16
+        float           flipbookFps;                // 0: over life
+        uint32_t        triangleCount;
+        uint64_t        triangles;                  // ParticleTriangle[triangleCount] of a MESH emitter
+        glm::vec4       colors[PARTICLE_CURVE_SAMPLES];
+        float           sizes[PARTICLE_CURVE_SAMPLES];
+    };
+
+    // An emitter's step, written every frame: where it was and is, what it spawns and what it collides with.
+    struct ParticleEmitterFrame
+    {
+        glm::vec3       anchorHigh;                 // the world point the positions are from (splitPosition)
+        glm::vec3       anchorLow;
+        glm::vec3       shift;                      // added to every live position this step: the anchor moved
+        glm::vec3       previousPosition;           // the emitter at the step's start, from the anchor
+        glm::vec3       position;                   // and at its end
+        glm::vec4       previousOrientation;        // quaternion x, y, z, w
+        glm::vec4       orientation;
+        glm::vec3       scale;
+        glm::vec3       velocity;                   // the emitter's, m/s, times inheritVelocity
+        uint32_t        spawnFirst;                 // the step's first spawn index
+        uint32_t        spawnSlot;                  // its slot in the ring
+        uint32_t        written;                    // slots spawned into since the start, at most the capacity
+        uint32_t        rateCount;                  // spawned by the rate, the first ones
+        float           rateAge;                    // the first one's age at the step's end
+        float           rateSpacing;                // seconds between two
+        float           dt;                         // the step
+        float           time;                       // the emitter's clock at the step's end
+        uint32_t        burstCounts[PARTICLE_BURST_EVENTS];
+        float           burstAges[PARTICLE_BURST_EVENTS];
+        glm::mat4       depthViewProjection;        // the collision view's, in its render space; depth: what it saw
+        glm::mat4       depthInverse;
+        glm::vec4       depthViewRow;               // -dot(row, p): a render-space point's view depth
+        glm::vec3       depthAnchor;                // the anchor in that view's render space
+        uint32_t        depthWidth;
+        uint32_t        depthHeight;
+        uint64_t        depth;                      // its linear depth, a float per pixel; 0: no collision
+    };
+
+    struct ParticleGroup
+    {
+        uint32_t        emitter;                    // its row
+        uint32_t        first;                      // its first slot in the pool
+    };
+
+    // A frame slot's particles: the tables, the pool the step reads and the one it writes.
+    struct ParticleFrame
+    {
+        uint64_t        emitters;                   // ParticleEmitterData, this slot's table
+        uint64_t        emitterFrames;              // ParticleEmitterFrame by emitter row
+        uint64_t        groups;                     // ParticleGroup[groupCount]
+        uint64_t        particles;                  // this slot's pool
+        uint64_t        previousParticles;          // the other slot's: what the frame before left
+        uint64_t        bounds;                     // ParticleBounds per group, this slot's
+        uint32_t        groupCount;
+        uint32_t        zero;                       // always 0 (renderSpace.slang)
+    };
+
+    // The draws of a view's particles, at the start of its particle buffer: an instanced quad per list. The shaders see
+    // ParticleView::draws as a DrawInfo pointer (lavapipe loses a store into an array field through a pointer).
+    struct ParticleDraws
+    {
+        DrawInfo        draws[PARTICLE_LISTS];
+        uint32_t        padding;
+    };
+
+    // What a view's particle kernels and draws read; the simulation's has no scene.
+    struct ParticleView
+    {
+        uint64_t        scene;                      // SceneData
+        uint64_t        frame;                      // ParticleFrame
+        uint64_t        draws;                      // ParticleDraws, DrawInfo[PARTICLE_LISTS] to the shaders
+        uint64_t        groupCounts;                // per group: its live particles in view
+        uint64_t        groupPlaces;                // per group: its first entry in its list
+        uint64_t        entries;                    // group << 8 | thread, list after list
+        uint64_t        sortKeys;                   // uint2 per entry of the SORTED list
+        uint64_t        depth;                      // this view's linear depth, a float per pixel; 0: hard particles
+        uint32_t        listFirst[PARTICLE_LISTS];
+        uint32_t        sortCapacity;               // a power of two, at least BLEND_SORT_BLOCK; 0: nothing to sort
+        uint32_t        depthWidth;
+        uint32_t        depthHeight;
+        uint32_t        groupCount;
+        uint32_t        sceneIndex;                 // the scene whose emitters it draws
+    };
+
+    struct ParticlePushConstants
+    {
+        uint64_t        view;                       // ParticleView
+        uint32_t        argument;
+        uint32_t        zero;                       // always 0
+    };
+
     struct GeometryLod
     {
         uint32_t        firstIndex;
@@ -1000,6 +1152,22 @@ namespace rasm::gfx
     static_assert(sizeof(ExportParams) == 64, "ExportParams must match the shader's scalar layout");
     static_assert(offsetof(ExportParams, source) == 16, "ExportParams must match the shader's scalar layout");
     static_assert(offsetof(ExportParams, padding) == 60, "ExportParams must match the shader's scalar layout");
+    static_assert(sizeof(ParticleData) == 32, "ParticleData must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleBounds) == 24, "ParticleBounds must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleTriangle) == 48, "ParticleTriangle must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleEmitterData, triangles) == 128, "ParticleEmitterData must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleEmitterData, sizes) == 1160, "ParticleEmitterData must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleEmitterData) == 1416, "ParticleEmitterData must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleEmitterFrame, spawnFirst) == 116, "ParticleEmitterFrame must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleEmitterFrame, depthViewProjection) == 180, "ParticleEmitterFrame must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleEmitterFrame, depth) == 344, "ParticleEmitterFrame must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleEmitterFrame) == 352, "ParticleEmitterFrame must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleGroup) == 8, "ParticleGroup must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleFrame) == 56, "ParticleFrame must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleDraws) == 64, "ParticleDraws must match shaders/lib/particleTypes.slang");
+    static_assert(offsetof(ParticleView, listFirst) == 64, "ParticleView must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticleView) == 96, "ParticleView must match shaders/lib/particleTypes.slang");
+    static_assert(sizeof(ParticlePushConstants) == PUSH_CONSTANTS_SIZE, "ParticlePushConstants must fill the push-constant range");
 
 
 } // namespace rasm::gfx
