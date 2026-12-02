@@ -4,6 +4,8 @@
 // mean of the samples after a reversible tone curve (x / (1 + x)), turned back: a bright sample can no longer outweigh
 // the others, so an edge between a bright sky and a dark roof keeps its in-between shade after tone mapping.
 
+#include "gpuPtr.slang"
+
 // Must match gfx::ResolvePushConstants in src/renderer/uberMaterialTypes.h; validateRasmStructs checks it by name.
 struct ResolvePushConstants
 {
@@ -16,13 +18,6 @@ struct ResolvePushConstants
 [[vk::push_constant]]
 ConstantBuffer<ResolvePushConstants> pc;
 
-[[vk::binding(0, 0)]]
-Sampler2DMS<float4> gMsTextures[];
-
-[[vk::binding(1, 0)]]
-[format("rgba16f")]
-RWTexture2DArray<float4> gStorageImages[];
-
 float getLuma(float3 color)
 {
     return dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -33,10 +28,10 @@ float getLuma(float3 color)
 void resolveMain(uint3 id : SV_DispatchThreadID)
 {
     uint width, height, layers;
-    gStorageImages[pc.target].GetDimensions(width, height, layers);
+    getStorageImage(pc.target).GetDimensions(width, height, layers);
     if (id.x >= width || id.y >= height)
         return;
-    Sampler2DMS<float4> source = gMsTextures[pc.source];
+    var source = getMsTexture(pc.source);
     float3 sum = float3(0.0);
     float weights = 0.0;
     for (uint sample = 0; sample < pc.samples; ++sample)
@@ -46,7 +41,7 @@ void resolveMain(uint3 id : SV_DispatchThreadID)
         sum += color * weight;
         weights += weight;
     }
-    gStorageImages[pc.target][uint3(id.xy, 0)] = float4(sum / weights, 1.0);
+    getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(sum / weights, 1.0);
 }
 
 // clang-format on

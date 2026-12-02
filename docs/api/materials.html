@@ -550,6 +550,8 @@ ctx.bindDescriptorSet(commandBuffer, overlayPipeline,
                       engine.getBindlessDescriptorSet(), 0);
 ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(textureIndex), 0);</code></pre>
 
+<p>A shader that includes the engine's <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> already has <code>gTextures</code> and the other arrays (and <code>getTexture</code>): it must not declare them again.</p>
+
 <div class="table-wrap">
 <table>
   <tr><th>Who adds textures</th><th>Sampler</th></tr>

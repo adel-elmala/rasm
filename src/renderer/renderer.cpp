@@ -1,4 +1,5 @@
 #include "rasm/renderer.h"
+#include "core/threadClock.h"
 #include "core/utils.h"
 #include "renderer/loadHooks.h"
 #include "platform/input.h"
@@ -358,6 +359,11 @@ namespace rasm
         const float waitMs = ctx.takeCpuWaitMs();
         frameWorkMs = elapsed > 0.0f ? std::max(0.0f, elapsed * 1000.0f - waitMs) : 0.0f;
         lastFrameTime = now;
+        // The thread's own CPU time: a wait the scheduler parks it in, and another process taking its core, add none.
+        const uint64_t threadTicks = getThreadCpuTicks();
+        // A frame run on another thread than the last one has no span to measure.
+        frameThreadMs = elapsed > 0.0f && threadTicks >= lastThreadTicks ? static_cast<float>(static_cast<double>(threadTicks - lastThreadTicks) / getThreadCpuTicksPerMs()) : 0.0f;
+        lastThreadTicks = threadTicks;
 
         // The application's events, queued since the last poll, then the platform's. The last frame's stay readable
         // (getInputEvents) until here; both vectors keep their capacity. All go to the UI only while it builds frames,

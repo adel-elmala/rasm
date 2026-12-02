@@ -25,9 +25,9 @@ groupshared MeshletPayload taskPayload;
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
 void taskMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene    = pc.scene;
-    MeshletChunk chunk  = getMeshletChunk(scene, groupId);
-    uint count          = 0;
+    GpuPtr<SceneData> scene = pc.scene;
+    MeshletChunk chunk      = getMeshletChunk(scene, groupId);
+    uint count              = 0;
     if (chunk.valid)
     {
         uint2 mask      = cullMeshletChunk(scene, chunk, threadId.x);
@@ -44,24 +44,24 @@ void taskMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 // What a mesh workgroup draws: one visible meshlet of the payload's chunk.
 struct MeshletDraw
 {
-    DrawInfo        draw;
-    InstanceData*   instance;
-    uint            lod;
-    uint            firstIndex;                         // its index range's start, for the MESHLETS debug view's key
-    uint            firstData;
-    uint            vertexCount;
-    uint            triangleCount;
+    DrawInfo              draw;
+    GpuPtr<InstanceData>  instance;
+    uint                  lod;
+    uint                  firstIndex;                         // its index range's start, for the MESHLETS debug view's key
+    uint                  firstData;
+    uint                  vertexCount;
+    uint                  triangleCount;
 };
 
-MeshletDraw getMeshletDraw(SceneData *scene, MeshletPayload payload, uint group)
+MeshletDraw getMeshletDraw(GpuPtr<SceneData> scene, MeshletPayload payload, uint group)
 {
-    uint4 entry         = scene->meshletChunksPtr[payload.chunk];
+    uint4 entry         = (*scene).meshletChunksPtr[payload.chunk];
     MeshletDraw meshlet;
-    meshlet.draw        = scene->allDrawsPtr[entry.x];
-    meshlet.instance    = scene->instancesPtr + meshlet.draw.firstInstance;
+    meshlet.draw        = (*scene).allDrawsPtr[entry.x];
+    meshlet.instance    = (*scene).instancesPtr + meshlet.draw.firstInstance;
     meshlet.lod         = entry.y & CHUNK_LOD_MASK;
-    GeometryLod lod     = scene->geometryPtr[meshlet.instance->geometryIndex].lods[meshlet.lod];
-    GeometryMeshlet geometry = scene->meshletsPtr[lod.firstMeshlet + entry.z + payload.lanes[group]];
+    GeometryLod lod     = (*scene).geometryPtr[(*meshlet.instance).geometryIndex].lods[meshlet.lod];
+    GeometryMeshlet geometry = (*scene).meshletsPtr[lod.firstMeshlet + entry.z + payload.lanes[group]];
     meshlet.firstIndex  = geometry.firstIndex;
     meshlet.firstData   = geometry.firstData;
     meshlet.vertexCount = geometry.vertexCount;
@@ -70,15 +70,15 @@ MeshletDraw getMeshletDraw(SceneData *scene, MeshletPayload payload, uint group)
 }
 
 // The meshlet's vertex i: a vertex of its sub-mesh, as an index buffer would name it.
-uint getMeshletVertex(SceneData *scene, MeshletDraw meshlet, uint i)
+uint getMeshletVertex(GpuPtr<SceneData> scene, MeshletDraw meshlet, uint i)
 {
-    return scene->meshletDataPtr[meshlet.firstData + i];
+    return (*scene).meshletDataPtr[meshlet.firstData + i];
 }
 
 // The meshlet's triangle t: three of its own vertices, a byte each.
-uint3 getMeshletTriangle(SceneData *scene, MeshletDraw meshlet, uint t)
+uint3 getMeshletTriangle(GpuPtr<SceneData> scene, MeshletDraw meshlet, uint t)
 {
-    uint packed         = scene->meshletDataPtr[meshlet.firstData + meshlet.vertexCount + t];
+    uint packed         = (*scene).meshletDataPtr[meshlet.firstData + meshlet.vertexCount + t];
     return uint3(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF);
 }
 // clang-format on

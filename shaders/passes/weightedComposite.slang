@@ -11,12 +11,6 @@
 
 #include "core.slang"
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-[[vk::binding(0, 0)]]
-Sampler2DMS<float4> gMsTextures[];
-
 struct VSOutput
 {
     float4 pos : SV_POSITION;

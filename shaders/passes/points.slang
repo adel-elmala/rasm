@@ -12,9 +12,6 @@
 // point of POINT_PIXELS_MAX_SIZE pixels or less: it covers the whole pixels whose centre it holds, as the compute path
 // (pointRaster.slang) writes it, so the two paths draw the same pixels.
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
 struct PointVertex
 {
     float4 clipPosition                 : SV_POSITION;

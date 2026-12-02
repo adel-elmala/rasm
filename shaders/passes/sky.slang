@@ -6,9 +6,6 @@
 #include "core.slang"
 #include "environment.slang"
 
-[[vk::binding(0, 0)]]
-SamplerCube gCubeTextures[];
-
 struct VSOutput
 {
     float4 pos : SV_POSITION;
@@ -42,11 +39,11 @@ FragmentOutput fragMain(VSOutput input)
 float4 fragMain(VSOutput input) : SV_TARGET
 #endif
 {
-    float4x4 projection = pc.scene->projection;
+    float4x4 projection = (*pc.scene).projection;
     // The view-space ray through the pixel. An orthographic camera looks the same way from every pixel. The ray
     // takes out the projection's TAA jitter (jitter), so the sky moves with the scene.
     float3 viewRay      = float3(0.0, 0.0, -1.0);
-    float2 ndc          = input.ndc - pc.scene->jitter;
+    float2 ndc          = input.ndc - (*pc.scene).jitter;
 #if defined(RASM_EXPORT_VIEW)
     // An export tile's window: the projection's off-center terms (its jitter is in them too, and SceneData::jitter is 0).
     ndc                 = input.ndc + float2(projection[0][2], projection[1][2]);
@@ -54,9 +51,9 @@ float4 fragMain(VSOutput input) : SV_TARGET
     if (projection[3][3] == 0.0)
         viewRay         = float3(ndc.x / projection[0][0], ndc.y / projection[1][1], -1.0);
     // The view matrix's 3x3 is a rotation, so its transpose turns view space back into world space.
-    float3 direction    = normalize(mul(transpose((float3x3)pc.scene->view), viewRay));
-    float3 color        = gCubeTextures[pc.scene->environmentSky].SampleLevel(toEnvironment(direction, pc.scene->environmentRotation, pc.scene->environmentOrientation), 0.0).rgb;
-    float4 sky          = float4(color * pc.scene->environmentIntensity, 1.0);
+    float3 direction    = normalize(mul(transpose((float3x3)(*pc.scene).view), viewRay));
+    float3 color        = getCubeTexture((*pc.scene).environmentSky).SampleLevel(toEnvironment(direction, (*pc.scene).environmentRotation, (*pc.scene).environmentOrientation), 0.0).rgb;
+    float4 sky          = float4(color * (*pc.scene).environmentIntensity, 1.0);
 #if defined(RASM_MOTION_VECTORS)
     // A direction has w = 0, so the camera's move drops out and only its turn moves the sky. An orthographic camera
     // shows one direction at every pixel, so its sky has no motion.
@@ -65,7 +62,7 @@ float4 fragMain(VSOutput input) : SV_TARGET
     output.motion       = float4(0.0);
     if (projection[3][3] == 0.0)
     {
-        float4 previousClip = mul(pc.scene->previousViewProjection, float4(direction, 0.0));
+        float4 previousClip = mul((*pc.scene).previousViewProjection, float4(direction, 0.0));
         output.motion   = float4(getMotion(float4(ndc, 0.0, 1.0), previousClip), 0.0, 0.0);
     }
     return output;

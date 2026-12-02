@@ -12,26 +12,23 @@ struct VSInput
     uint vertexID : SV_VertexID;
 };
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-float4 getDepthPosition(InstanceData *instance, int vertexOffset, uint vertexID)
+float4 getDepthPosition(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
 {
-    VertexFull vert         = getVertex(pc.scene, instance, vertexOffset, vertexID);
-    float4x4 world          = getWorldMatrix(pc.scene, instance);
-    MaterialData *model     = pc.scene->materialsPtr + instance->materialIndex;
-    if (model->materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex(gTextures, model->terrain, world, vert).position;
-    return mul(pc.scene->projection, mul(pc.scene->view, mul(world, float4(vert.pos, 1.0))));
+    VertexFull vert            = getVertex(pc.scene, instance, vertexOffset, vertexID);
+    float4x4 world             = getWorldMatrix(pc.scene, instance);
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
+    if ((*model).materialId == MaterialId.TERRAIN)
+        vert.pos            = getTerrainVertex(gTextures, (*model).terrain, world, vert).position;
+    return mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
 }
 
 [shader("vertex")]
 float4 vertMain(VSInput input) : SV_POSITION
 {
-    DrawInfo *draw          = pc.scene->drawInfoPtr + getDrawIndex();
-    InstanceData *instance  = pc.scene->instancesPtr + draw->firstInstance;
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     // SV_VertexID is the raw index-buffer value, as in rasm.slang.
-    return getDepthPosition(instance, draw->vertexOffset, input.vertexID);
+    return getDepthPosition(instance, (*draw).vertexOffset, input.vertexID);
 }
 
 struct DepthVertex
@@ -69,31 +66,31 @@ struct MaskOutput
     nointerpolation uint materialIndex;
 };
 
-MaskOutput getMaskOutput(InstanceData *instance, int vertexOffset, uint vertexID)
+MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
 {
-    VertexFull vert         = getVertex(pc.scene, instance, vertexOffset, vertexID);
-    float4x4 world          = getWorldMatrix(pc.scene, instance);
-    MaterialData *model     = pc.scene->materialsPtr + instance->materialIndex;
-    if (model->materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex(gTextures, model->terrain, world, vert).position;
+    VertexFull vert            = getVertex(pc.scene, instance, vertexOffset, vertexID);
+    float4x4 world             = getWorldMatrix(pc.scene, instance);
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
+    if ((*model).materialId == MaterialId.TERRAIN)
+        vert.pos            = getTerrainVertex(gTextures, (*model).terrain, world, vert).position;
 
     MaskOutput output       = {};
-    output.clipPosition     = mul(pc.scene->projection, mul(pc.scene->view, mul(world, float4(vert.pos, 1.0))));
+    output.clipPosition     = mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
     output.objectPosition   = vert.pos;
-    output.vertexAlpha      = getVertexColor(pc.scene, instance->geometryIndex, vertexID).a;
+    output.vertexAlpha      = getVertexColor(pc.scene, (*instance).geometryIndex, vertexID).a;
     output.uv0              = vert.uv[0];
     output.uv1              = vert.uv[1];
     output.uv2              = vert.uv[2];
-    output.materialIndex    = instance->materialIndex;
+    output.materialIndex    = (*instance).materialIndex;
     return output;
 }
 
 [shader("vertex")]
 MaskOutput vertMask(VSInput input)
 {
-    DrawInfo *draw          = pc.scene->drawInfoPtr + getDrawIndex();
-    InstanceData *instance  = pc.scene->instancesPtr + draw->firstInstance;
-    return getMaskOutput(instance, draw->vertexOffset, input.vertexID);
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
+    return getMaskOutput(instance, (*draw).vertexOffset, input.vertexID);
 }
 
 [shader("mesh")]
@@ -149,9 +146,9 @@ float getHashedAlphaThreshold(float3 objectPosition)
 [shader("fragment")]
 void fragMask(MaskOutput input)
 {
-    MaterialData *model = pc.scene->materialsPtr + input.materialIndex;
-    float alpha         = getBaseAlpha(gTextures, model, input.uv0, input.uv1, input.uv2, input.vertexAlpha);
-    float threshold     = model->alphaMode == AlphaMode.BLEND ? getHashedAlphaThreshold(input.objectPosition) : model->alphaCutoff;
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
+    float alpha                = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.vertexAlpha);
+    float threshold            = (*model).alphaMode == AlphaMode.BLEND ? getHashedAlphaThreshold(input.objectPosition) : (*model).alphaCutoff;
     if (alpha < threshold)
         discard;
 }

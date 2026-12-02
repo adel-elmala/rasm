@@ -1559,7 +1559,13 @@ TEST_CASE("the 1.28 frame stats end with the CPU's work time")
 {
     CHECK(RASM_C_API_VERSION_MINOR >= 28);
     CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) <= sizeof(rasm_frame_stats));
-    CHECK(sizeof(rasm_frame_stats) - offsetof(rasm_frame_stats, cpu_work_ms) < sizeof(uint64_t) + sizeof(float));
     rasm_frame_stats stats = {.size = sizeof(rasm_frame_stats)};
     CHECK(rasm_get_frame_stats(nullptr, &stats) == RASM_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_CASE("the 1.29 frame stats end with the frame thread's CPU time")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 29);
+    CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) == offsetof(rasm_frame_stats, cpu_thread_ms));
+    CHECK(sizeof(rasm_frame_stats) - offsetof(rasm_frame_stats, cpu_thread_ms) < sizeof(uint64_t) + sizeof(float));
 }

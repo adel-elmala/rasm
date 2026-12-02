@@ -10,7 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `FrameStats::cpuWorkMs` (C API 1.28 `cpu_work_ms`): the frame's CPU time without its waits for the GPU and the swapchain, which `RenderContext::takeCpuWaitMs` sums. A frame bound by the GPU waits most of `cpuFrameMs`, which hid the CPU's own work.
 - Examples take `--stats <file.json>` and `--stats-warmup N`: no validation or UI, 1920 x 1080, and each frame's GPU frame, CPU frame and CPU work times written as JSON.
+- `FrameStats::cpuThreadMs` (C API 1.29 `cpu_thread_ms`): the CPU time the thread that runs the frames was scheduled for since the last frame, so waits and other processes add none; `--stats` writes it and `perf_compare.py` reports it.
+- `shaders/lib/gpuPtr.slang`: `GpuPtr<T>`, the 64-bit GPU reference each graphics API reads its own way (`T*` on Vulkan, with the same SPIR-V), and per-API helpers for the draw and instance index and the bindless textures (phase 6, `D12` part 1). `tools/spirv_compare.py` proves a shader refactor leaves every Vulkan shader as it was.
 - `tools/perf_compare.py`: Release frame times of `main`, a branch and the v0.1.0 reference, built clean in worktrees and run interleaved, with regressions and drift flagged. The plan for phase 6 (D3D12 and WebGPU backends) is in `docs/development_plan.md`.
+
+### Changed
+
+- Shaders that include `shaders/lib/core.slang`: it now declares the bindless arrays (`gTextures`, `gCubeTextures`, `gMsTextures`, `gMsDepthTextures`, `gStorageImages`, in `gpuPtr.slang`), so such a shader declares none of its own; `sampleBaseColor` and `getBaseAlpha` no longer take the texture array, and `getInstanceIndex` takes the entry point's `SV_InstanceID`.
 
 ## [0.1.0] - 2026-12-02
 

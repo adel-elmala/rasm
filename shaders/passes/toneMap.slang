@@ -1,6 +1,7 @@
 // clang-format off
 #include "agx.slang"
 #include "heat.slang"
+#include "gpuPtr.slang"
 
 // The tone-map pass: one full-screen triangle that maps the HDR scene color to display range with AgX, after mixing
 // in the bloom and multiplying by the camera's exposure. The sRGB swapchain does the final encoding.
@@ -18,9 +19,6 @@ static const uint INVALID_TEXTURE_INDEX = 0xFFFFFFFF;
 
 [[vk::push_constant]]
 ConstantBuffer<ToneMapPushConstants> pc;
-
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
 
 struct VSOutput
 {
@@ -41,11 +39,11 @@ VSOutput vertMain(uint vertexID : SV_VertexID)
 [shader("fragment")]
 float4 fragMain(VSOutput input) : SV_TARGET
 {
-    float3 color = gTextures[pc.source].Sample(input.uv).rgb;
+    float3 color = getTexture(pc.source).Sample(input.uv).rgb;
     // The bloom is the image blurred at every scale, with the image's energy, so mixing it in keeps the light's total.
     // It is half the size, so the bilinear lookup also scales it up.
     if (pc.bloom != INVALID_TEXTURE_INDEX)
-        color = lerp(color, gTextures[pc.bloom].Sample(input.uv).rgb, pc.bloomStrength);
+        color = lerp(color, getTexture(pc.bloom).Sample(input.uv).rgb, pc.bloomStrength);
     return float4(agx(color * pc.exposure), 1.0);
 }
 
@@ -62,7 +60,7 @@ float3 decodeSrgb(float3 value)
 [shader("fragment")]
 float4 fragDebug(VSOutput input) : SV_TARGET
 {
-    return float4(decodeSrgb(gTextures[pc.source].Sample(input.uv).rgb), 1.0);
+    return float4(decodeSrgb(getTexture(pc.source).Sample(input.uv).rgb), 1.0);
 }
 
 // The count is rounded: a resolved or blended edge holds a share of each side, and the target's clear color is
@@ -70,7 +68,7 @@ float4 fragDebug(VSOutput input) : SV_TARGET
 [shader("fragment")]
 float4 fragDebugHeat(VSOutput input) : SV_TARGET
 {
-    return float4(decodeSrgb(getHeatColor(round(gTextures[pc.source].Sample(input.uv).r))), 1.0);
+    return float4(decodeSrgb(getHeatColor(round(getTexture(pc.source).Sample(input.uv).r))), 1.0);
 }
 
 // clang-format on

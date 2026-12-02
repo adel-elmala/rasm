@@ -53,20 +53,6 @@ struct InspectPushConstants
 [[vk::push_constant]]
 ConstantBuffer<InspectPushConstants> pc;
 
-// One bindless array, declared once per kind of texture: a slot is read only through the declaration that matches it.
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-[[vk::binding(0, 0)]]
-Sampler2DMS<float4> gMsTextures[];
-
-[[vk::binding(0, 0)]]
-SamplerCube gCubeTextures[];
-
-[[vk::binding(1, 0)]]
-[format("rgba16f")]
-RWTexture2DArray<float4> gStorageImages[];
-
 // The UI shows a float texture's numbers as display values, so linear light is encoded first.
 float3 encodeSrgb(float3 linear)
 {

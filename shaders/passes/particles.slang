@@ -22,13 +22,6 @@
 [[vk::push_constant]]
 ConstantBuffer<ParticlePushConstants> pc;
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-// The same bindless array, for a multisampled depth.
-[[vk::binding(0, 0)]]
-Sampler2DMS<float> gMsTextures[];
-
 static const float  PARTICLE_DEAD       = 3.0e38;   // the age of a slot with no particle
 static const uint   DEPTH_GROUP_SIZE    = 8;        // Must match PARTICLE_DEPTH_GROUP_SIZE in particles.cpp.
 static const uint   SORT_BLOCK          = 1024;     // Must match BLEND_SORT_BLOCK and BLEND_SORT_GROUP_SIZE (blendSort.h).
@@ -386,7 +379,7 @@ float loadSceneDepth(SceneData *scene, int2 pixel)
 {
     if (scene->depthSamples <= 1)
         return gTextures[scene->depthTexture].Load(int3(pixel, 0)).r;
-    Sampler2DMS<float> depth = gMsTextures[scene->depthTexture];
+    Sampler2DMS<float> depth = gMsDepthTextures[scene->depthTexture];
     float farthest = 1.0;
     for (uint sample = 0; sample < scene->depthSamples; ++sample)
         farthest = min(farthest, depth.Load(pixel, int(sample)));

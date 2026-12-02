@@ -147,7 +147,7 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     // glTF defaults keep the render correct when a texture is absent: baseColor = factor only,
     // roughness/metallic = factors, occlusion = 1, emissive = 0, geometric normal.
 
-    float4 baseColorTex = sampleBaseColor(gTextures, pbrInfo.material.metallicRoughness, pbrInfo.baseColorUV, pbrInfo.vertexColor);
+    float4 baseColorTex = sampleBaseColor(pbrInfo.material.metallicRoughness, pbrInfo.baseColorUV, pbrInfo.vertexColor);
     float3 baseColor = baseColorTex.rgb;
 
     // glTF packs roughness in the G channel (green) and metallic in the B channel (blue)
