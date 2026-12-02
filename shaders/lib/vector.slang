@@ -85,30 +85,30 @@ float3 getAcross(float3 along, float3 up)
 
 // A clip w no smaller than the near plane's: a vertex behind the camera gets the sizes of one at the near plane, not
 // sizes that grow without bound. An orthographic view's w is 1.
-float getSafeW(SceneData *scene, float w)
+float getSafeW(GpuPtr<SceneData> scene, float w)
 {
-    return scene->projection[3][3] == 0.0 ? max(w, scene->nearZ) : w;
+    return (*scene).projection[3][3] == 0.0 ? max(w, (*scene).nearZ) : w;
 }
 
 // A clip position in pixels from the screen's centre (not flipped: only differences are used).
-float2 toPixels(SceneData *scene, float4 clip)
+float2 toPixels(GpuPtr<SceneData> scene, float4 clip)
 {
-    return clip.xy / getSafeW(scene, clip.w) * float2(scene->viewportWidth, scene->viewportHeight) * 0.5;
+    return clip.xy / getSafeW(scene, clip.w) * float2((*scene).viewportWidth, (*scene).viewportHeight) * 0.5;
 }
 
 // World units per pixel at a point of the given clip w (a perspective view's depth; 1 for an orthographic one).
-float getPixelWorld(SceneData *scene, float w)
+float getPixelWorld(GpuPtr<SceneData> scene, float w)
 {
-    return 2.0 * getSafeW(scene, w) / (abs(scene->projection[1][1]) * float(scene->viewportHeight));
+    return 2.0 * getSafeW(scene, w) / (abs((*scene).projection[1][1]) * float((*scene).viewportHeight));
 }
 
-float getViewDepth(SceneData *scene, float3 position)
+float getViewDepth(GpuPtr<SceneData> scene, float3 position)
 {
-    return -mul(scene->view, float4(position, 1.0)).z;
+    return -mul((*scene).view, float4(position, 1.0)).z;
 }
 
 // A 3D direction at the anchor, seen on screen; fallback when it points at the camera.
-float2 getScreenDirection(SceneData *scene, float4x4 viewProjection, float3 anchor, float2 base, float3 direction, float step, float2 fallback)
+float2 getScreenDirection(GpuPtr<SceneData> scene, float4x4 viewProjection, float3 anchor, float2 base, float3 direction, float step, float2 fallback)
 {
     float4 ahead    = mul(viewProjection, float4(anchor + direction * step, 1.0));
     float2 delta    = toPixels(scene, ahead) - base;
@@ -116,7 +116,7 @@ float2 getScreenDirection(SceneData *scene, float4x4 viewProjection, float3 anch
 }
 
 // A segment's along (xy) and across (zw) on screen: across is perpendicular to along, on the side of getAcross.
-float4 getScreenFrame(SceneData *scene, float4x4 viewProjection, float3 anchor, float2 base, float3 along, float3 up, float step)
+float4 getScreenFrame(GpuPtr<SceneData> scene, float4x4 viewProjection, float3 anchor, float2 base, float3 along, float3 up, float step)
 {
     float2 screenAlong  = getScreenDirection(scene, viewProjection, anchor, base, along, step, float2(1.0, 0.0));
     float2 screenAcross = float2(-screenAlong.y, screenAlong.x);
@@ -134,7 +134,7 @@ float wrapAngle(float angle)
 // the other's, plus 8 times the outer side); across the screen the turn looks wider or narrower, so each rim offset
 // keeps its share of the turn, and a miter's tip takes its length for the screen's turn (past MAX_VECTOR_MITER: the
 // middle of the bevel).
-float2 getScreenJoinOffset(SceneData *scene, float4x4 viewProjection, float3 anchor, float2 base, float3 along, float3 up, float step, float4 frame, float2 offset, float encodedTurn)
+float2 getScreenJoinOffset(GpuPtr<SceneData> scene, float4x4 viewProjection, float3 anchor, float2 base, float3 along, float3 up, float step, float4 frame, float2 offset, float encodedTurn)
 {
     float side          = encodedTurn > 0.0 ? 1.0 : -1.0;
     float turn          = encodedTurn - 8.0 * side;
@@ -163,7 +163,7 @@ float2 getScreenJoinOffset(SceneData *scene, float4x4 viewProjection, float3 anc
 
 // The point of the ground plane at the anchor under the pixel offset from it, found through the plane's screen
 // Jacobian at the anchor. w = 0 when the plane is seen edge-on.
-float4 getGroundPoint(SceneData *scene, float4x4 viewProjection, float3 anchor, float3 up, float2 base, float2 offset, float pixelWorld)
+float4 getGroundPoint(GpuPtr<SceneData> scene, float4x4 viewProjection, float3 anchor, float3 up, float2 base, float2 offset, float pixelWorld)
 {
     float3 axisX    = getGroundAxis(up);
     float3 axisZ    = cross(axisX, up);
@@ -184,9 +184,9 @@ float4 getGroundPoint(SceneData *scene, float4x4 viewProjection, float3 anchor, 
 
 // firstLabel: the instance's first label slot (InstanceData::meshletVisibility of a mesh with labels), -1 when its
 // entity found no slots.
-VectorVertex getVectorVertex(SceneData *scene, VectorData style, float4x4 world, VertexFull vert, int firstLabel)
+VectorVertex getVectorVertex(GpuPtr<SceneData> scene, VectorData style, float4x4 world, VertexFull vert, int firstLabel)
 {
-    float4x4 viewProjection = mul(scene->projection, scene->view);
+    float4x4 viewProjection = mul((*scene).projection, (*scene).view);
     float3x3 world3         = (float3x3)world;
     float3 anchor           = mul(world, float4(vert.pos, 1.0)).xyz;
     float3 up               = safeNormalize(mul(world3, vert.normal), float3(0.0, 1.0, 0.0));
@@ -215,8 +215,8 @@ VectorVertex getVectorVertex(SceneData *scene, VectorData style, float4x4 world,
         // from this view's placement (0: placed nowhere, the quad collapses; an entity that found no label slots shows
         // none). metric is 1 on the halo's quads, which collapse without a halo; dash carries the halo in pixels.
         float alpha         = firstLabel >= 0 ? 1.0 : 0.0;
-        if (scene->labelsPtr != nullptr && firstLabel >= 0)
-            alpha           = scene->labelsPtr[uint(firstLabel) + asuint(vert.tangent.x)];
+        if (notNull((*scene).labelsPtr) && firstLabel >= 0)
+            alpha           = (*scene).labelsPtr[uint(firstLabel) + asuint(vert.tangent.x)];
         float pixelWorld    = getPixelWorld(scene, output.clipPosition.w);
         bool metres         = (style.flags & VECTOR_METRES) != 0;
         float textPixels    = metres ? style.width / pixelWorld : style.width * getPixelScale(scene);
@@ -232,12 +232,12 @@ VectorVertex getVectorVertex(SceneData *scene, VectorData style, float4x4 world,
         float2 pixels       = vert.uv[0] * textPixels;
         // The Label Depth pass tested the anchor against the depth and put the answer in alpha, so the label is drawn
         // over everything, whole (passes/labelDepth.slang). Without it each corner takes the ground's depth under it.
-        if (scene->labelProbesPtr != nullptr)
+        if (notNull((*scene).labelProbesPtr))
             over            = true;
         float4 ground       = over ? float4(0.0) : getGroundPoint(scene, viewProjection, anchor, up, base, pixels, pixelWorld);
         if (ground.w > 0.0 && getViewDepth(scene, ground.xyz) < getViewDepth(scene, anchor))
             depthPoint      = ground.xyz;
-        output.clipPosition.xy += pixels / (float2(scene->viewportWidth, scene->viewportHeight) * 0.5) * getSafeW(scene, output.clipPosition.w);
+        output.clipPosition.xy += pixels / (float2((*scene).viewportWidth, (*scene).viewportHeight) * 0.5) * getSafeW(scene, output.clipPosition.w);
         // Without TAA's jitter: a still label is drawn on the same pixels every frame, so the history stays sharp.
         output.clipPosition = removeJitter(scene, output.clipPosition);
     }
@@ -321,7 +321,7 @@ VectorVertex getVectorVertex(SceneData *scene, VectorData style, float4x4 world,
             // width in the world, as on the ground's plane.
             if (!metres)
                 lift            = halfPixels * pixelWorld;
-            output.clipPosition.xy += pixels / (float2(scene->viewportWidth, scene->viewportHeight) * 0.5) * getSafeW(scene, output.clipPosition.w);
+            output.clipPosition.xy += pixels / (float2((*scene).viewportWidth, (*scene).viewportHeight) * 0.5) * getSafeW(scene, output.clipPosition.w);
         }
     }
     output.depthPoint = depthPoint;
@@ -335,7 +335,7 @@ VectorVertex getVectorVertex(SceneData *scene, VectorData style, float4x4 world,
     else
     {
         float distance      = max(abs(getViewDepth(scene, depthPoint)), 1e-3);
-        float4 biased       = mul(viewProjection, float4(depthPoint + scene->view[2].xyz * (VECTOR_DEPTH_BIAS * distance + lift), 1.0));
+        float4 biased       = mul(viewProjection, float4(depthPoint + (*scene).view[2].xyz * (VECTOR_DEPTH_BIAS * distance + lift), 1.0));
         if (biased.w != 0.0)
             output.clipPosition.z = biased.z / biased.w * output.clipPosition.w;
     }
@@ -390,7 +390,7 @@ float4 shadeVector(VectorData style, float4 vertexColor, float2 edge, float metr
 // A glyph's color with its coverage in alpha, from the atlas's distances (0.5 + distance / distanceRange), smooth over
 // one pixel at any size. A label draws its halo's quads first (haloPass: the outline color, halo pixels past the edge,
 // at most what the atlas stores), then its fill's, so a glyph's halo never covers its neighbour's fill.
-float4 shadeGlyph(Sampler2D atlas, VectorData style, float4 vertexColor, float2 uv, float halo, float fade, bool haloPass)
+float4 shadeGlyph(BindlessTexture atlas, VectorData style, float4 vertexColor, float2 uv, float halo, float fade, bool haloPass)
 {
     uint width;
     uint height;
@@ -409,23 +409,23 @@ float4 shadeGlyph(Sampler2D atlas, VectorData style, float4 vertexColor, float2 
 // Culling's pad for a VECTOR draw: its offsets reach VECTOR_MAX_OFFSET half widths (a label's VECTOR_LABEL_REACH ems and
 // its halo) and a pixel past its anchors, in world units at the far side of its sphere for this view (perspective: the
 // pixel grows with depth).
-float getVectorPadding(SceneData *scene, VectorData style, float3 center, float radius)
+float getVectorPadding(GpuPtr<SceneData> scene, VectorData style, float3 center, float radius)
 {
-    bool orthographic   = dot(scene->lodDepthPlane, scene->lodDepthPlane) == 0.0;
-    float depth         = orthographic ? 1.0 : max(dot(scene->lodDepthPlane, float4(center, 1.0)) + radius, 0.0);
-    float pixelWorld    = depth / max(scene->lodPixelsPerUnit, 1e-6);
+    bool orthographic   = dot((*scene).lodDepthPlane, (*scene).lodDepthPlane) == 0.0;
+    float depth         = orthographic ? 1.0 : max(dot((*scene).lodDepthPlane, float4(center, 1.0)) + radius, 0.0);
+    float pixelWorld    = depth / max((*scene).lodPixelsPerUnit, 1e-6);
     bool metres         = (style.flags & VECTOR_METRES) != 0;
     float halfWidths    = (style.flags & VECTOR_TEXT) != 0 ? VECTOR_LABEL_REACH * style.width + style.outlineWidth : VECTOR_MAX_OFFSET * 0.5 * style.width;
     return (metres ? halfWidths : 0.0) + ((metres ? 0.0 : halfWidths) + VECTOR_MAX_OFFSET + 1.0) * pixelWorld;
 }
 
 // The order of a blended draw in the Transparent pass, 1 to 255: the scene's see-through draws at VECTOR_ORDER_SCENE.
-uint getBlendOrder(SceneData *scene, InstanceData *instance)
+uint getBlendOrder(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance)
 {
-    MaterialData *material = scene->materialsPtr + instance->materialIndex;
-    if (material->materialId != MaterialId.VECTOR)
+    GpuPtr<MaterialData> material = (*scene).materialsPtr + (*instance).materialIndex;
+    if ((*material).materialId != MaterialId.VECTOR)
         return uint(VECTOR_ORDER_SCENE);
-    return uint(clamp(VECTOR_ORDER_SCENE + material->vector.drawOrder, 1, 255));
+    return uint(clamp(VECTOR_ORDER_SCENE + (*material).vector.drawOrder, 1, 255));
 }
 
 // clang-format on

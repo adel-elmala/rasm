@@ -186,8 +186,7 @@ int main(int argc, char **argv)
             return output;
         }
 
-        [[vk::binding(0, 0)]]
-        Sampler2D gTextures[];
+        #include "gpuPtr.slang"
 
         struct PushConstants
         {
@@ -200,7 +199,7 @@ int main(int argc, char **argv)
         [shader("fragment")]
         float4 fragMain(VSOutput input) : SV_TARGET
         {
-            float3 color = gTextures[pc.sceneColor].Sample(input.UV).rgb;
+            float3 color = getTexture(pc.sceneColor).Sample(input.UV).rgb;
             float2 centered = input.UV - 0.5;
             float vignette = saturate(1.0 - dot(centered, centered) * 1.2);
             return float4(color * vignette, 1.0);
@@ -241,8 +240,7 @@ int main(int argc, char **argv)
             return float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
         }
 
-        [[vk::binding(0, 0)]]
-        Sampler2D gTextures[];
+        #include "gpuPtr.slang"
 
         struct PushConstants
         {
@@ -271,7 +269,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < 4; ++i)
             {
                 if (i == cascade)
-                    depth = gTextures[pc.cascades[i]].SampleLevel(inset, 0.0).r;
+                    depth = getTexture(pc.cascades[i]).SampleLevel(inset, 0.0).r;
             }
             return float4(depth.xxx, 1.0);
         }

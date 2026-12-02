@@ -76,7 +76,8 @@ namespace rasm
             MSL,
             HLSL,
             GLSL,
-            WGSL
+            WGSL,
+            DXIL,
         };
 
         struct CompiledShader
@@ -118,7 +119,7 @@ namespace rasm
         CacheKey            getVariantKey(const std::string& sourceCode, const std::string& outputPath, const std::string& entryPointName) const;
         static std::string  getEngineVersion();
         static bool         hasSlang();
-        static std::string  getCompilerVersion();
+        static std::string  getCompilerVersion(Target target);
         // The layout of a struct some compiled program reached, or nullptr.
         const std::vector<StructField>* findStructLayout(const std::string& name) const;
         Stats               getStats() const;

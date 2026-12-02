@@ -36,6 +36,15 @@
             "dependencies": [
                 "imgui"
             ]
+        },
+        "d3d12": {
+            "description": "D3D12 (CMake option RASM_D3D12). So far DXC, which Slang compiles the shaders to DXIL with",
+            "dependencies": [
+                {
+                    "name": "directx-dxc",
+                    "platform": "windows"
+                }
+            ]
         }
     }
 }

@@ -856,7 +856,7 @@ write+read  83 MB per frame     × 60 frames/s ≈ 5.0 GB/s</code></pre>
 Targets fragMain(VSOutput input)
 {
     Targets targets;
-    targets.color = gTextures[pc.indices[0]].Sample(input.UV);
+    targets.color = getTexture(pc.indices[0]).Sample(input.UV);
     targets.mask = float4(targets.color.a < 0.5 ? 0.0 : 1.0);
     return targets;
 }</code></pre>

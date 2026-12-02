@@ -11,6 +11,12 @@
 //
 // Shaders read a reference only in the forms every target has: (*p).field, p[i], p + n, isNull(p), notNull(p) and the
 // atomic functions below. 0 is null, and adding to a reference adds to its offset.
+//
+// A store to one field, or an atomic on one, goes through storeField and the atomic*Field forms below: DXIL has no
+// reference to a field. On it Slang 2026.2 makes p[i].field = v a load and a store of the whole element (a store another
+// thread made to the element in between is lost), stops with an internal error on p[i].array[j] = v, and (*p).field is
+// no l-value. Each form takes the field's name, for SPIR-V, and its byte offset in the struct, for DXIL: a *_OFFSET
+// constant beside the struct.
 
 #if defined(RASM_DXIL)
 
@@ -30,12 +36,12 @@ struct GpuPtr<T>
 
     __subscript(uint index) -> T
     {
-        get                 { return getReadBuffer(bits).Load<T>(uint(bits) + index * sizeof(T)); }
+        [ForceInline] get   { return getReadBuffer(bits).Load<T>(uint(bits) + index * sizeof(T)); }
         [nonmutating] set   { getWriteBuffer(bits).Store<T>(uint(bits) + index * sizeof(T), newValue); }
     }
 }
 
-__generic<T> __prefix T operator*(GpuPtr<T> p)                  { return p[0]; }
+[ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> result = { p.bits + count * sizeof(T) }; return result; }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
@@ -56,6 +62,18 @@ void atomicCompareExchange(GpuPtr<uint> p, uint index, uint compare, uint value,
 {
     getWriteBuffer(p.bits).InterlockedCompareExchange(getWordOffset(p, index), compare, value, original);
 }
+void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  { getWriteBuffer(p.bits).InterlockedMax64(uint(p.bits) + index * 8, value); }
+
+#define storeField(p, field, offset, value)                     getWriteBuffer((p).bits).Store(uint((p).bits) + (offset), value)
+#define atomicAddField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedAdd(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicMinField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedMin(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicMaxField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedMax(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicCompareExchangeField(p, field, offset, ...)       getWriteBuffer((p).bits).InterlockedCompareExchange(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
+
+// Two words of padding in push constants. DXIL's push constants are a constant buffer, which puts each element of an
+// array in a 16-byte row of its own, so there they are a uint2.
+typealias PushConstantPadding2 = uint2;
 
 // The ExecuteIndirect command's two root constants: the draw's index in its call and its first instance.
 struct DrawConstants
@@ -69,10 +87,47 @@ ConstantBuffer<DrawConstants> gDrawConstants : register(b1);
 uint getCallDrawIndex()                 { return gDrawConstants.drawIndex; }
 uint getInstanceIndex(uint instanceId)  { return gDrawConstants.firstInstance + instanceId; }
 
+// A sampled texture is a texture and a sampler of its own, not a Sampler2D: Slang 2026.2 passes a Sampler2D's sampler to
+// GetDimensions and Load, which take none, and DXC refuses them. These have the methods the shaders call.
+struct BindlessTexture
+{
+    Texture2D<float4>   texture;
+    SamplerState        sampler;
+
+    float4 Sample(float2 uv)                                                        { return texture.Sample(sampler, uv); }
+    float4 SampleBias(float2 uv, float bias)                                        { return texture.SampleBias(sampler, uv, bias); }
+    float4 SampleGrad(float2 uv, float2 dx, float2 dy)                              { return texture.SampleGrad(sampler, uv, dx, dy); }
+    float4 SampleLevel(float2 uv, float lod)                                        { return texture.SampleLevel(sampler, uv, lod); }
+    float4 Gather(float2 uv)                                                        { return texture.Gather(sampler, uv); }
+    float4 Load(int3 location)                                                      { return texture.Load(location); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+};
+
+struct BindlessCubeTexture
+{
+    TextureCube<float4> texture;
+    SamplerState        sampler;
+
+    float4 SampleLevel(float3 direction, float lod)                                 { return texture.SampleLevel(sampler, direction, lod); }
+    float4 Gather(float3 direction)                                                 { return texture.Gather(sampler, direction); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+    void GetDimensions(uint mip, out uint width, out uint height, out uint levels)  { texture.GetDimensions(mip, width, height, levels); }
+};
+
 // A sampled texture's index holds its sampler's in the high 16 bits. A multisampled texture is read with Load, with no
 // sampler, so callers keep it in a var: Sampler2DMS on SPIR-V, Texture2DMS here.
-Sampler2D getTexture(uint index)                    { return *DescriptorHandle<Sampler2D>(uint2(index & 0xFFFF, index >> 16)); }
-SamplerCube getCubeTexture(uint index)              { return *DescriptorHandle<SamplerCube>(uint2(index & 0xFFFF, index >> 16)); }
+BindlessTexture getTexture(uint index)
+{
+    BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
+    return result;
+}
+
+BindlessCubeTexture getCubeTexture(uint index)
+{
+    BindlessCubeTexture result = { *DescriptorHandle<TextureCube<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
+    return result;
+}
+
 Texture2DMS<float4> getMsTexture(uint index)        { return *DescriptorHandle<Texture2DMS<float4>>(uint2(index & 0xFFFF, 0)); }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return *DescriptorHandle<Texture2DMS<float>>(uint2(index & 0xFFFF, 0)); }
 RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<RWTexture2DArray<float4>>(uint2(index, 0)); }
@@ -94,6 +149,15 @@ typealias GpuPtr<T> = T*;
 #define atomicMin(p, index, ...)                InterlockedMin((p)[index], __VA_ARGS__)
 #define atomicMax(p, index, ...)                InterlockedMax((p)[index], __VA_ARGS__)
 #define atomicCompareExchange(p, index, ...)    InterlockedCompareExchange((p)[index], __VA_ARGS__)
+
+#define storeField(p, field, offset, value)                     ((*(p)).field = (value))
+#define atomicAddField(p, field, offset, ...)                   InterlockedAdd((*(p)).field, __VA_ARGS__)
+#define atomicMinField(p, field, offset, ...)                   InterlockedMin((*(p)).field, __VA_ARGS__)
+#define atomicMaxField(p, field, offset, ...)                   InterlockedMax((*(p)).field, __VA_ARGS__)
+#define atomicCompareExchangeField(p, field, offset, ...)       InterlockedCompareExchange((*(p)).field, __VA_ARGS__)
+#define atomicAddElementField(p, index, field, offset, ...)     InterlockedAdd((p)[index].field, __VA_ARGS__)
+
+typealias PushConstantPadding2 = uint[2];
 
 // The draw's index in its indirect call: Vulkan's DrawIndex.
 uint getCallDrawIndex()
@@ -131,6 +195,10 @@ Sampler2DMS<float> gMsDepthTextures[];
 [[vk::binding(1, 0)]]
 [format("rgba16f")]
 RWTexture2DArray<float4> gStorageImages[];
+
+// The types a texture of getTexture and getCubeTexture has, for the functions that take one.
+typealias BindlessTexture = Sampler2D;
+typealias BindlessCubeTexture = SamplerCube;
 
 Sampler2D getTexture(uint index)                    { return gTextures[index]; }
 SamplerCube getCubeTexture(uint index)              { return gCubeTextures[index]; }

@@ -6,6 +6,7 @@
 // own.
 
 #include "geometryTypes.slang"
+#include "gpuPtr.slang"
 
 // Must match rasm::AnimationInterpolation.
 static const uint   INTERPOLATION_STEP          = 0;
@@ -88,21 +89,21 @@ struct AnimationJointData
 // One mesh's animations, in the animation pool.
 struct AnimationMeshData
 {
-    AnimationNodeData*      nodes;
-    AnimationSamplerData*   samplers;
-    int32_t*                channels;       // per clip: per node the sampler of translation, rotation, scale, then per weight its sampler; -1: rest
-    AnimationSubMeshData*   subMeshes;      // per animated sub-mesh
-    float*                  keys;
-    AnimationJointData*     joints;
-    float4*                 jointSpheres;   // center and radius around the vertices a joint moves, object space; radius < 0: none
-    float*                  weights;        // the morph weights at rest, weightCount of them
-    float*                  morphRadii;     // per morph target of each sub-mesh: its largest position change
-    uint32_t                nodeCount;
-    uint32_t                subMeshCount;
-    uint32_t                jointCount;
-    uint32_t                skinnedVertexCount; // per entity
-    uint32_t                weightCount;    // per entity
-    uint32_t                padding;
+    GpuPtr<AnimationNodeData>    nodes;
+    GpuPtr<AnimationSamplerData> samplers;
+    GpuPtr<int32_t>              channels;           // per clip: per node the sampler of translation, rotation, scale, then per weight its sampler; -1: rest
+    GpuPtr<AnimationSubMeshData> subMeshes;          // per animated sub-mesh
+    GpuPtr<float>                keys;
+    GpuPtr<AnimationJointData>   joints;
+    GpuPtr<float4>               jointSpheres;       // center and radius around the vertices a joint moves, object space; radius < 0: none
+    GpuPtr<float>                weights;            // the morph weights at rest, weightCount of them
+    GpuPtr<float>                morphRadii;         // per morph target of each sub-mesh: its largest position change
+    uint32_t                     nodeCount;
+    uint32_t                     subMeshCount;
+    uint32_t                     jointCount;
+    uint32_t                     skinnedVertexCount; // per entity
+    uint32_t                     weightCount;        // per entity
+    uint32_t                     padding;
 };
 
 // A clip that plays on an animated entity. Times are on the animation clock since its base.
@@ -135,22 +136,22 @@ struct AnimationLayerData
 // A row of the animated entity table, written by the CPU when an entity plays, stops or moves.
 struct AnimatedEntity
 {
-    float4              entity[3];          // the rows of the entity's matrix; w: the translation's high part
-    float3              translationLow;
-    uint32_t            rowPadding;
-    AnimationMeshData*  mesh;
-    float               phase;              // one track: the clip's time at the clock's base
-    float               speed;
-    float               duration;
-    int32_t             clip;               // its channel row; STOPPED_CLIP: the passes skip the row; BLENDED_CLIP: blendMain poses it
-    uint32_t            loop;               // 1: the one clip repeats, 0: it holds its ends
-    uint32_t            firstTransform;     // its first row in AnimationFrame::transforms
-    uint32_t            firstNode;          // its first node in AnimationFrame::pose
-    uint32_t            resetSync;          // the sync whose frame has no motion from the frame before
-    uint32_t            firstJoint;         // its first joint matrix in AnimationFrame::joints
-    uint32_t            firstSkinnedVertex; // its first vertex in AnimationFrame::skinnedVertices
-    uint32_t            firstWeight;        // its first weight in AnimationFrame::weights and weightOverrides
-    uint32_t            padding;
+    float4                    entity[3];          // the rows of the entity's matrix; w: the translation's high part
+    float3                    translationLow;
+    uint32_t                  rowPadding;
+    GpuPtr<AnimationMeshData> mesh;
+    float                     phase;              // one track: the clip's time at the clock's base
+    float                     speed;
+    float                     duration;
+    int32_t                   clip;               // its channel row; STOPPED_CLIP: the passes skip the row; BLENDED_CLIP: blendMain poses it
+    uint32_t                  loop;               // 1: the one clip repeats, 0: it holds its ends
+    uint32_t                  firstTransform;     // its first row in AnimationFrame::transforms
+    uint32_t                  firstNode;          // its first node in AnimationFrame::pose
+    uint32_t                  resetSync;          // the sync whose frame has no motion from the frame before
+    uint32_t                  firstJoint;         // its first joint matrix in AnimationFrame::joints
+    uint32_t                  firstSkinnedVertex; // its first vertex in AnimationFrame::skinnedVertices
+    uint32_t                  firstWeight;        // its first weight in AnimationFrame::weights and weightOverrides
+    uint32_t                  padding;
 };
 
 // The tracks and layers of an entity that blends, which the Blend pass poses.
@@ -177,32 +178,32 @@ struct AnimationAttachmentData
 
 struct AnimationFrame
 {
-    AnimatedEntity*     entities;           // this slot's table
-    InstanceTransform*  transforms;         // this slot's
-    InstanceTransform*  previousTransforms; // the other slot's, written by the frame before
-    float4*             pose;               // 3 rows per local matrix, then 3 per world matrix of each node
-    float               clock;              // seconds since the clock's base
-    uint32_t            sync;
-    uint32_t            entityCount;
-    uint32_t            previousSync;       // the sync of the last frame that ran the pass
-    float4*             joints;             // this slot's: 3 rows per joint matrix, global * inverse bind
-    VertexFull*         vertices;           // the geometry pool
-    SkinVertex*         skins;              // the geometry pool's skin stream
-    GeometryData*       geometry;           // the geometry table
-    VertexFull*         skinnedVertices;    // this slot's, written by the Skin pass
-    float*              weights;            // this slot's morph weights, written by the Animate pass
-    float*              weightOverrides;    // this slot's setMorphWeights values, NO_WEIGHT_OVERRIDE where the clip's count
-    MorphDelta*         morphs;             // the geometry pool's morph stream
-    AnimationBlendData* blends;             // this slot's blend table
-    uint32_t            blendCount;
-    uint32_t            attachmentCount;
-    AnimationAttachmentData* attachments;   // this slot's attachment table
+    GpuPtr<AnimatedEntity>          entities;           // this slot's table
+    GpuPtr<InstanceTransform>       transforms;         // this slot's
+    GpuPtr<InstanceTransform>       previousTransforms; // the other slot's, written by the frame before
+    GpuPtr<float4>                  pose;               // 3 rows per local matrix, then 3 per world matrix of each node
+    float                           clock;              // seconds since the clock's base
+    uint32_t                        sync;
+    uint32_t                        entityCount;
+    uint32_t                        previousSync;       // the sync of the last frame that ran the pass
+    GpuPtr<float4>                  joints;             // this slot's: 3 rows per joint matrix, global * inverse bind
+    GpuPtr<VertexFull>              vertices;           // the geometry pool
+    GpuPtr<SkinVertex>              skins;              // the geometry pool's skin stream
+    GpuPtr<GeometryData>            geometry;           // the geometry table
+    GpuPtr<VertexFull>              skinnedVertices;    // this slot's, written by the Skin pass
+    GpuPtr<float>                   weights;            // this slot's morph weights, written by the Animate pass
+    GpuPtr<float>                   weightOverrides;    // this slot's setMorphWeights values, NO_WEIGHT_OVERRIDE where the clip's count
+    GpuPtr<MorphDelta>              morphs;             // the geometry pool's morph stream
+    GpuPtr<AnimationBlendData>      blends;             // this slot's blend table
+    uint32_t                        blendCount;
+    uint32_t                        attachmentCount;
+    GpuPtr<AnimationAttachmentData> attachments;        // this slot's attachment table
 };
 
 struct AnimatePushConstants
 {
-    AnimationFrame*     frame;
-    uint32_t            zero;               // 0, which the shader compiler cannot know (renderSpace.slang)
-    uint32_t            padding;
+    GpuPtr<AnimationFrame> frame;
+    uint32_t               zero;            // 0, which the shader compiler cannot know (renderSpace.slang)
+    uint32_t               padding;
 };
 // clang-format on

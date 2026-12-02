@@ -4,6 +4,8 @@
 // back, each adding a tent-blurred copy of the level below to its own level. Each thread writes one texel of the
 // target, which is a storage image the pass only writes; every input is sampled, bilinear and clamped.
 
+#include "gpuPtr.slang"
+
 // Must match gfx::BloomPushConstants in src/renderer/uberMaterialTypes.h; validateRasmStructs checks it by name.
 struct BloomPushConstants
 {
@@ -16,27 +18,20 @@ struct BloomPushConstants
 [[vk::push_constant]]
 ConstantBuffer<BloomPushConstants> pc;
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-[[vk::binding(1, 0)]]
-[format("rgba16f")]
-RWTexture2DArray<float4> gStorageImages[];
-
 static const uint INVALID_TEXTURE_INDEX = 0xFFFFFFFF;
 
 // The target texel's center in UV, or false for a thread past the target's edge.
 bool getTargetUV(uint3 id, out float2 uv)
 {
     uint width, height, layers;
-    gStorageImages[pc.target].GetDimensions(width, height, layers);
+    getStorageImage(pc.target).GetDimensions(width, height, layers);
     uv = (float2(id.xy) + 0.5) / float2(width, height);
     return id.x < width && id.y < height;
 }
 
 float3 sampleSource(uint texture, float2 uv)
 {
-    return gTextures[texture].SampleLevel(uv, 0.0).rgb;
+    return getTexture(texture).SampleLevel(uv, 0.0).rgb;
 }
 
 float getLuma(float3 color)
@@ -62,7 +57,7 @@ float getKarisWeight(float3 box)
 float3 downsample(float2 uv, bool karis)
 {
     uint width, height;
-    gTextures[pc.source].GetDimensions(width, height);
+    getTexture(pc.source).GetDimensions(width, height);
     float2 t = 1.0 / float2(width, height);
     float3 a = sampleSource(pc.source, uv + t * float2(-2.0, -2.0));
     float3 b = sampleSource(pc.source, uv + t * float2( 0.0, -2.0));
@@ -99,7 +94,7 @@ void firstDownsampleMain(uint3 id : SV_DispatchThreadID)
 {
     float2 uv;
     if (getTargetUV(id, uv))
-        gStorageImages[pc.target][uint3(id.xy, 0)] = float4(downsample(uv, true), 1.0);
+        getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(downsample(uv, true), 1.0);
 }
 
 [shader("compute")]
@@ -108,7 +103,7 @@ void downsampleMain(uint3 id : SV_DispatchThreadID)
 {
     float2 uv;
     if (getTargetUV(id, uv))
-        gStorageImages[pc.target][uint3(id.xy, 0)] = float4(downsample(uv, false), 1.0);
+        getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(downsample(uv, false), 1.0);
 }
 
 // A 3x3 tent of the level below, one of its texels apart, added to this level of the down chain.
@@ -126,7 +121,7 @@ void upsampleMain(uint3 id : SV_DispatchThreadID)
     if (pc.source != INVALID_TEXTURE_INDEX)
     {
         uint width, height;
-        gTextures[pc.source].GetDimensions(width, height);
+        getTexture(pc.source).GetDimensions(width, height);
         float2 t = 1.0 / float2(width, height);
         float3 tent = sampleSource(pc.source, uv) * 4.0;
         tent += (sampleSource(pc.source, uv + float2(-t.x, 0.0)) + sampleSource(pc.source, uv + float2(t.x, 0.0)) +
@@ -135,7 +130,7 @@ void upsampleMain(uint3 id : SV_DispatchThreadID)
                 sampleSource(pc.source, uv + float2(-t.x, t.y)) + sampleSource(pc.source, uv + float2(t.x, t.y));
         color += tent / 16.0;
     }
-    gStorageImages[pc.target][uint3(id.xy, 0)] = float4(color * pc.scale, 1.0);
+    getStorageImage(pc.target)[uint3(id.xy, 0)] = float4(color * pc.scale, 1.0);
 }
 
 // clang-format on

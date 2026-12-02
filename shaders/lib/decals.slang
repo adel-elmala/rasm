@@ -28,26 +28,26 @@ struct DecalFootprint
     float       lodScale;       // 2^SceneData::textureLodBias, times the gradients
 };
 
-float4 sampleDecal(Sampler2D texture, float2 uv, float2 dx, float2 dy)
+float4 sampleDecal(BindlessTexture texture, float2 uv, float2 dx, float2 dy)
 {
     return texture.SampleGrad(uv, dx, dy);
 }
 
 // One decal on the surface: nothing outside its box, or where the fades leave nothing.
-void applyDecal(Sampler2D gTextures[], SceneData *scene, uint row, DecalFootprint footprint, inout DecalSurface surface)
+void applyDecal(GpuPtr<SceneData> scene, uint row, DecalFootprint footprint, inout DecalSurface surface)
 {
-    Decal *decal        = scene->decalsPtr + row;
-    float3 offset       = footprint.position - toRenderSpace(scene, decal->centerHigh, decal->centerLow);
-    float3 rowX         = decal->rows[0];
-    float3 rowY         = decal->rows[1];
-    float3 rowZ         = decal->rows[2];
+    GpuPtr<Decal> decal        = (*scene).decalsPtr + row;
+    float3 offset       = footprint.position - toRenderSpace(scene, (*decal).centerHigh, (*decal).centerLow);
+    float3 rowX         = (*decal).rows[0];
+    float3 rowY         = (*decal).rows[1];
+    float3 rowZ         = (*decal).rows[2];
     float3 local        = float3(dot(rowX, offset), dot(rowY, offset), dot(rowZ, offset));
     if (any(abs(local) > 1.0))
         return;
     // The angle fade: the surface's normal against the box's Z, the axis it is projected along.
     float3 axisZ        = normalize(rowZ);
-    float mask          = decal->opacity * saturate(dot(footprint.faceNormal, axisZ) * decal->angleScale + decal->angleOffset) *
-                          saturate(length(footprint.position) * decal->fadeScale + decal->fadeOffset);
+    float mask          = (*decal).opacity * saturate(dot(footprint.faceNormal, axisZ) * (*decal).angleScale + (*decal).angleOffset) *
+                          saturate(length(footprint.position) * (*decal).fadeScale + (*decal).fadeOffset);
     if (mask <= 0.0)
         return;
 
@@ -55,34 +55,34 @@ void applyDecal(Sampler2D gTextures[], SceneData *scene, uint row, DecalFootprin
     float2 uv           = float2(local.x, -local.y) * 0.5 + 0.5;
     float2 uvDx         = float2(dot(rowX, footprint.dx), -dot(rowY, footprint.dx)) * (0.5 * footprint.lodScale);
     float2 uvDy         = float2(dot(rowX, footprint.dy), -dot(rowY, footprint.dy)) * (0.5 * footprint.lodScale);
-    float4 color        = decal->tint;
-    uint albedo         = decal->albedo;
+    float4 color        = (*decal).tint;
+    uint albedo         = (*decal).albedo;
     if (hasTexture(albedo))
     {
-        float4 texel    = sampleDecal(gTextures[albedo], uv, uvDx, uvDy);
+        float4 texel    = sampleDecal(getTexture(albedo), uv, uvDx, uvDy);
         color.rgb      *= texel.rgb;
         mask           *= texel.a;
     }
     surface.baseColor   = lerp(surface.baseColor, color.rgb, mask * color.a);
 
-    uint orm            = decal->orm;
+    uint orm            = (*decal).orm;
     if (hasTexture(orm))
     {
-        float3 texel    = sampleDecal(gTextures[orm], uv, uvDx, uvDy).rgb;
-        float weight    = saturate(mask * decal->ormStrength);
+        float3 texel    = sampleDecal(getTexture(orm), uv, uvDx, uvDy).rgb;
+        float weight    = saturate(mask * (*decal).ormStrength);
         surface.ao      = lerp(surface.ao, surface.ao * texel.r, weight);
         surface.roughness = clamp(lerp(surface.roughness, texel.g, weight), 0.045, 1.0);
         surface.metallic = saturate(lerp(surface.metallic, texel.b, weight));
     }
 
     // The normal map in the box's frame: its X and Y, laid on the surface, are the tangent and the bitangent.
-    uint normal         = decal->normal;
+    uint normal         = (*decal).normal;
     if (hasTexture(normal))
     {
-        float3 tangentNormal = sampleDecal(gTextures[normal], uv, uvDx, uvDy).xyz * 2.0 - 1.0;
-        if ((decal->flags & DECAL_NORMAL_XY) != 0)
+        float3 tangentNormal = sampleDecal(getTexture(normal), uv, uvDx, uvDy).xyz * 2.0 - 1.0;
+        if (((*decal).flags & DECAL_NORMAL_XY) != 0)
             tangentNormal.z = sqrt(saturate(1.0 - dot(tangentNormal.xy, tangentNormal.xy)));
-        tangentNormal.xy *= decal->normalStrength;
+        tangentNormal.xy *= (*decal).normalStrength;
         float3 n        = surface.normal;
         float3 t        = rowX - n * dot(n, rowX);
         float3 b        = rowY - n * dot(n, rowY);
@@ -97,24 +97,24 @@ void applyDecal(Sampler2D gTextures[], SceneData *scene, uint row, DecalFootprin
 }
 
 // The pixel's decals, the bottom one first: its cluster's list, or without clusters every decal of the scene.
-void applyDecals(Sampler2D gTextures[], SceneData *scene, float2 pixel, DecalFootprint footprint, inout DecalSurface surface)
+void applyDecals(GpuPtr<SceneData> scene, float2 pixel, DecalFootprint footprint, inout DecalSurface surface)
 {
-    uint32_t *decals    = scene->decalClustersPtr;
-    if (decals != nullptr)
+    GpuPtr<uint32_t> decals    = (*scene).decalClustersPtr;
+    if (notNull(decals))
     {
-        float viewDepth = -mul(scene->view, float4(footprint.position, 1.0)).z;
+        float viewDepth = -mul((*scene).view, float4(footprint.position, 1.0)).z;
         int cluster     = getCluster(scene, pixel, viewDepth);
         if (cluster < 0)
             return;
         uint count      = min(decals[DECAL_COUNTS + cluster], MAX_CLUSTER_DECALS);
         uint list       = DECAL_LISTS + uint(cluster) * MAX_CLUSTER_DECALS;
         for (uint i = count; i > 0; --i)
-            applyDecal(gTextures, scene, decals[list + i - 1], footprint, surface);
+            applyDecal(scene, decals[list + i - 1], footprint, surface);
     }
     else
     {
-        for (uint i = scene->decalCount; i > 0; --i)
-            applyDecal(gTextures, scene, scene->sceneDecalsPtr[i - 1], footprint, surface);
+        for (uint i = (*scene).decalCount; i > 0; --i)
+            applyDecal(scene, (*scene).sceneDecalsPtr[i - 1], footprint, surface);
     }
 }
 // clang-format on

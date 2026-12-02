@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portable GPU References · RASM</title>
 <meta name="description" content="One 64-bit GPU reference that each graphics API reads its own way: a buffer device address on Vulkan, a descriptor heap index and a byte offset on D3D12, a storage pool and an offset on WebGPU. Pointer math on every target, the shader forms every target can read, the draw index and textures per target, how to prove the Vulkan code did not change, and how RASM does it.">
-<meta name="rasm-sources" content="shaders/lib/gpuPtr.slang shaders/lib/core.slang shaders/lib/meshletTask.slang shaders/passes/rasm.slang shaders/passes/cull.slang shaders/passes/hiz.slang shaders/passes/shadow.slang shaders/passes/lightClusters.slang shaders/passes/sky.slang shaders/passes/toneMap.slang shaders/passes/msaaResolve.slang tools/spirv_compare.py src/renderer/uberMaterialTypes.h">
+<meta name="rasm-sources" content="shaders/lib/gpuPtr.slang shaders/lib/core.slang shaders/lib/glyphs.slang shaders/passes/rasm.slang tools/spirv_compare.py tools/dxil_check.py tests/gpuPtrTests.cpp src/renderer/slangCompiler.cpp src/renderer/shaderPack.cpp tools/cook/cookShaders.cpp src/renderer/uberMaterialTypes.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -41,7 +41,7 @@
     <li>A struct on the CPU keeps a plain <b>64-bit number</b>. Only the meaning of its bits changes per API.</li>
     <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset.</li>
     <li>Adding <var>n</var> elements adds <var>n</var> × the element size on every API. Buffers stay under <b>4 GB</b>, so the offset fits in the low 32 bits. 0 is null.</li>
-    <li>In the shader, <var>Ref</var>&lt;<var>T</var>&gt; is a plain pointer on Vulkan (the same code as before) and a small struct elsewhere. Shaders write only the forms both can read: <b>(*p).field</b>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, a null test and atomic functions.</li>
+    <li>In the shader, <var>Ref</var>&lt;<var>T</var>&gt; is a plain pointer on Vulkan (the same code as before) and a small struct elsewhere. Shaders write only the forms both can read: <b>(*p).field</b>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, a null test and atomic functions. A store to one field, or an atomic on one, names the field and its byte offset.</li>
     <li>The draw index, the instance index and texture access differ per API too, so they get the same treatment: one helper, written once per API.</li>
     <li>Prove the Vulkan code did not change: compile every shader before and after, and compare the disassembly with names removed and ids renumbered.</li>
   </ul>
@@ -357,6 +357,46 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
   </div>
 </div>
 
+<h3>A store to one field: by its byte offset</h3>
+
+<p>Reading one field works on both: D3D12 loads the whole struct and the compiler drops the loads nobody uses. Writing one field does not. D3D12 has no reference to one field of a buffer, so <code>(*p).count = 0</code> has nothing to write through. What the compiler makes instead is wrong or missing:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 150" role="img" aria-label="p index i dot count equals v on D3D12: the whole element is loaded, one field changed, and the whole element stored back. A store another thread made to a neighbouring field in between is written over with the old value.">
+      <text x="160" y="18" class="mid mono small">p[i].count = v</text>
+      <text x="10" y="40" class="small">the element in memory</text>
+      <rect x="10" y="46" width="60" height="24" class="mem"/><text x="40" y="62" class="mid mono small">first</text>
+      <rect x="70" y="46" width="60" height="24" class="hot"/><text x="100" y="62" class="mid mono small">count</text>
+      <rect x="130" y="46" width="60" height="24" class="mem"/><text x="160" y="62" class="mid mono small">size</text>
+      <rect x="190" y="46" width="60" height="24" class="mem"/><text x="220" y="62" class="mid mono small">pad</text>
+      <path d="M10,80 H250" class="arrow" marker-end="url(#ah)"/>
+      <text x="130" y="96" class="mid small">load all 4 words, change one, store all 4</text>
+      <text x="160" y="118" class="mid small t-bad">another thread's store to "size" in between is lost</text>
+      <text x="160" y="138" class="mid small t-faint">and p[i].list[j] = v stops Slang 2026.2: "unimplemented"</text>
+    </svg>
+    <h4><var>p</var>[<var>i</var>].<var>field</var> = <var>v</var> on D3D12</h4>
+    <p>The compiler loads the whole element, changes one field and stores the whole element back. A store to a field of an array element does not compile at all, and (*<var>p</var>).<var>field</var> is not even something you can assign to.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 150" role="img" aria-label="storeField of p, count, the offset 4, and v: on D3D12 one 4-byte store at the reference's offset plus 4. On SPIR-V the macro is the line the shader had before.">
+      <text x="160" y="18" class="mid mono small">storeField(p, count, COUNT_OFFSET, v)</text>
+      <text x="10" y="40" class="small">the element in memory</text>
+      <rect x="10" y="46" width="60" height="24" class="mem"/><text x="40" y="62" class="mid mono small">first</text>
+      <rect x="70" y="46" width="60" height="24" class="ok"/><text x="100" y="62" class="mid mono small">count</text>
+      <rect x="130" y="46" width="60" height="24" class="mem"/><text x="160" y="62" class="mid mono small">size</text>
+      <rect x="190" y="46" width="60" height="24" class="mem"/><text x="220" y="62" class="mid mono small">pad</text>
+      <text x="40" y="88" class="mid small t-faint">+0</text><text x="100" y="88" class="mid small t-ok">+4</text><text x="160" y="88" class="mid small t-faint">+8</text>
+      <text x="10" y="112" class="small title">D3D12</text><text x="66" y="112" class="small">one store of 4 bytes at offset + 4</text>
+      <text x="10" y="134" class="small title">Vulkan</text><text x="66" y="134" class="mono small">(*p).count = v</text>
+    </svg>
+    <h4>The field's name and its byte offset</h4>
+    <p>A macro takes both: Vulkan uses the name and gets the line it had before; D3D12 uses the offset and writes the 4 bytes of that field only. Atomics on one field work the same way.</p>
+  </div>
+</div>
+
+<p>The offset is a constant written beside the struct. It must stay the field's real offset, so a test compares each constant with the C++ struct's <var>offsetof</var>, and the C++ struct is checked against the shader's layout at every start.</p>
+
 <p>So the portable forms are:</p>
 
 <div class="table-wrap">
@@ -367,6 +407,9 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
   <tr><td><var>p</var> == null, <var>p</var> != null</td><td><var>isNull</var>(<var>p</var>), <var>notNull</var>(<var>p</var>)</td></tr>
   <tr><td>an atomic add, min or max on <var>p</var>[<var>i</var>]</td><td><var>atomicAdd</var>(<var>p</var>, <var>i</var>, <var>v</var>), <var>atomicMin</var>, <var>atomicMax</var>; a fourth argument receives the value before the add</td></tr>
   <tr><td>a compare-exchange on <var>p</var>[<var>i</var>]</td><td><var>atomicCompareExchange</var>(<var>p</var>, <var>i</var>, <var>compare</var>, <var>value</var>, <var>original</var>)</td></tr>
+  <tr><td>(*<var>p</var>).<var>field</var> = <var>v</var></td><td><var>storeField</var>(<var>p</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>)</td></tr>
+  <tr><td>an atomic on (*<var>p</var>).<var>field</var></td><td><var>atomicAddField</var>(<var>p</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>), <var>atomicMinField</var>, <var>atomicMaxField</var>, <var>atomicCompareExchangeField</var></td></tr>
+  <tr><td>an atomic add on <var>p</var>[<var>i</var>].<var>field</var></td><td><var>atomicAddElementField</var>(<var>p</var>, <var>i</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>)</td></tr>
   <tr><td>an atomic on a group-shared variable</td><td>no change: it is not reached through a reference</td></tr>
 </table>
 </div>
@@ -430,6 +473,8 @@ if (notNull((*scene).stats))
   </div>
 </div>
 
+<p>A function that takes a texture needs a type name that works on both. On Vulkan it is the texture-and-sampler pair the array holds. On D3D12 it is a small struct with the texture and the sampler side by side, and the methods the shaders call (<var>Sample</var>, <var>Load</var>, <var>GetDimensions</var>, ...): a method that needs no sampler then calls the texture alone.</p>
+
 <h2 id="proof"><span class="n">7</span>Prove that Vulkan did not change</h2>
 
 <p>Rewriting every shader is a big change. "The images look the same" is not enough proof. A better one is that the compiled code is the same. Compile every shader variant before and after, and compare:</p>
@@ -478,26 +523,22 @@ if (notNull((*scene).stats))
   <div><dt>A reference far into a buffer reads another buffer</dt><dd>The offset passed 4 GB and the add carried into the high bits: another heap index or pool. Keep buffers under 4 GB.</dd></div>
   <div><dt>A null test works on Vulkan only</dt><dd>A comparison with the language's null pointer. Use the null test functions, which compare the bits with 0 on the other APIs.</dd></div>
   <div><dt>"Redefinition" of the texture array</dt><dd>A shader declares the bindless arrays and also includes the file that declares them. Declare them in one place.</dd></div>
+  <div><dt>"Not an l-value" on D3D12, or one field's store loses another's</dt><dd>A store to one field through a reference. Write it with the field's byte offset, as in <a href="#forms">section 5</a>.</dd></div>
+  <div><dt>The D3D12 compiler refuses <var>GetDimensions</var> or <var>Load</var> on a texture</dt><dd>A combined texture-and-sampler was handed to it, and these methods take no sampler. Keep the texture and the sampler apart on D3D12.</dd></div>
+  <div><dt>"Semantic must be defined" on D3D12</dt><dd>Every value a vertex shader passes to the pixel shader needs a semantic name on D3D12; Vulkan numbers them by their order. Adding the names leaves the SPIR-V as it was.</dd></div>
 </dl>
 
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>RASM's reference type is <code>GpuPtr</code>&lt;<var>T</var>&gt; in <code>shaders/lib/gpuPtr.slang</code>. The C++ structs in <code>src/renderer/uberMaterialTypes.h</code> keep their <code>uint64_t</code> fields: about 97 pointer fields in 17 GPU structs, 48 of them in <code>SceneData</code>. Only Vulkan exists today, so every reference is a buffer device address. <code>core.slang</code> and the scene passes are written in the portable forms; the other passes follow in the next step of <code>D12</code>.</p>
-
-<div class="legend">
-  <span><i class="shader"></i>the per-API file</span>
-  <span><i class="ok"></i>written in the portable forms</span>
-  <span><i></i>still writes <var>-&gt;</var>: SPIR-V only</span>
-</div>
+<p>RASM's reference type is <code>GpuPtr</code>&lt;<var>T</var>&gt; in <code>shaders/lib/gpuPtr.slang</code>. The C++ structs in <code>src/renderer/uberMaterialTypes.h</code> keep their <code>uint64_t</code> fields: about 97 pointer fields in 17 GPU structs, 48 of them in <code>SceneData</code>. Only Vulkan runs today, so every reference is a buffer device address. Every shader is written in the portable forms, and the shader compiler has a DXIL target: each of the 291 shader variants compiles to the same SPIR-V as before, and to DXIL.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="gpuPtr.slang holds GpuPtr, the atomics, the draw and instance index and the texture helpers. core.slang includes it, and the C++ structs in uberMaterialTypes.h mirror core.slang with uint64_t fields; and so do toneMap.slang and msaaResolve.slang. The passes rasm, cull, hiz, shadow, lightClusters and sky and the library meshletTask include core.slang and use the portable forms. 13 other passes and 13 libraries still write the arrow form.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="gpuPtr.slang holds GpuPtr, the atomics and field forms, the draw and instance index and the texture helpers. core.slang and the type files include it; the C++ structs in uberMaterialTypes.h mirror them with uint64_t fields. Every pass, 26 files, every library, 29 files, and the inline shaders of examples 01, 04, 06 and 33 use only the portable forms. The same files compile twice: to SPIR-V with no RASM_DXIL, 291 variants the same as before, and to DXIL shader model 6.6 with RASM_DXIL, 291 variants, structs checked, compile only.">
     <rect x="250" y="14" width="260" height="58" rx="6" class="shader"/>
     <text x="380" y="36" class="mid mono">shaders/lib/gpuPtr.slang</text>
-    <text x="380" y="56" class="mid small">GpuPtr, atomics, draw index, textures</text>
+    <text x="380" y="56" class="mid small">GpuPtr, atomics, field forms, draw index, textures</text>
 
     <line x1="380" y1="72" x2="380" y2="104" class="arrow shader" marker-end="url(#ah-shader)"/>
-    <path d="M510,43 H620 V104" class="arrow shader" marker-end="url(#ah-shader)"/>
     <line x1="240" y1="126" x2="300" y2="126" class="dashed"/>
     <text x="270" y="120" class="mid small">mirror</text>
     <text x="140" y="164" class="mid small">C++: uint64_t fields</text>
@@ -505,45 +546,40 @@ if (notNull((*scene).stats))
     <rect x="40" y="106" width="200" height="40" rx="6" class="cpu"/>
     <text x="140" y="131" class="mid mono small">uberMaterialTypes.h</text>
     <rect x="300" y="106" width="160" height="40" rx="6" class="ok"/>
-    <text x="380" y="131" class="mid mono">core.slang</text>
-    <rect x="540" y="106" width="200" height="40" rx="6" class="ok"/>
-    <text x="640" y="124" class="mid mono small">toneMap.slang</text>
-    <text x="640" y="140" class="mid mono small">msaaResolve.slang</text>
-    <text x="640" y="166" class="mid small t-ok">compile for DXIL today</text>
+    <text x="380" y="124" class="mid mono small">core.slang</text>
+    <text x="380" y="140" class="mid small">+ the type files</text>
 
-    <line x1="380" y1="146" x2="380" y2="184" class="arrow" marker-end="url(#ah)"/>
-    <text x="388" y="170" class="small">included by</text>
+    <line x1="380" y1="146" x2="380" y2="176" class="arrow" marker-end="url(#ah)"/>
+    <rect x="90" y="178" width="580" height="44" rx="6" class="ok"/>
+    <text x="380" y="197" class="mid small">every pass (26 files), every library (29 files)</text>
+    <text x="380" y="213" class="mid small">and the inline shaders of examples 01, 04, 06, 33</text>
 
-    <text x="20" y="200" class="small title">portable</text>
-    <rect x="90"  y="186" width="70"  height="26" rx="3" class="ok"/><text x="125" y="203" class="mid mono small">rasm</text>
-    <rect x="166" y="186" width="70"  height="26" rx="3" class="ok"/><text x="201" y="203" class="mid mono small">cull</text>
-    <rect x="242" y="186" width="70"  height="26" rx="3" class="ok"/><text x="277" y="203" class="mid mono small">hiz</text>
-    <rect x="318" y="186" width="70"  height="26" rx="3" class="ok"/><text x="353" y="203" class="mid mono small">shadow</text>
-    <rect x="394" y="186" width="110" height="26" rx="3" class="ok"/><text x="449" y="203" class="mid mono small">lightClusters</text>
-    <rect x="510" y="186" width="70"  height="26" rx="3" class="ok"/><text x="545" y="203" class="mid mono small">sky</text>
-    <rect x="586" y="186" width="154" height="26" rx="3" class="ok"/><text x="663" y="203" class="mid mono small">lib/meshletTask</text>
-
-    <text x="20" y="248" class="small title">not yet</text>
-    <rect x="90"  y="234" width="650" height="26" rx="3" class="ghost"/>
-    <text x="415" y="251" class="mid small">13 passes: particles, points, pointRaster, glyphCull, sort, inspect, animate, skin, ...</text>
-    <rect x="90"  y="266" width="650" height="26" rx="3" class="ghost"/>
-    <text x="415" y="283" class="mid small">13 libraries: pbr, shadow, decals, debugViews, glyphs, points, vector, frustumCulling, ...</text>
-    <text x="415" y="316" class="mid small t-faint">the portable passes call some of these libraries, so on DXIL they wait for them</text>
+    <path d="M250,222 V258" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M510,222 V258" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <rect x="110" y="260" width="280" height="56" rx="6" class="gpu"/>
+    <text x="250" y="282" class="mid">SPIR-V</text>
+    <text x="250" y="302" class="mid small">291 variants: the same code as before</text>
+    <rect x="410" y="260" width="280" height="56" rx="6" class="shader"/>
+    <text x="550" y="282" class="mid">DXIL sm_6_6 (RASM_DXIL)</text>
+    <text x="550" y="302" class="mid small">291 variants compile, structs checked</text>
   </svg>
-  <figcaption>On SPIR-V, a file that still writes <code>-&gt;</code> works as before: <code>GpuPtr</code>&lt;<var>T</var>&gt; is <var>T</var>*, so both forms mix freely. On DXIL only <code>toneMap.slang</code> and <code>msaaResolve.slang</code> compile today (<code>slangc -D RASM_DXIL -target dxil -profile sm_6_6</code>, compile only: there is no D3D12 device yet).</figcaption>
+  <figcaption>One set of files, two builds. Vulkan's build is checked by comparing the SPIR-V with <samp>main</samp>'s; the DXIL build by compiling it (there is no D3D12 device yet) and checking each shader's structs against the C++ ones.</figcaption>
 </figure>
 
 <h3>What gpuPtr.slang holds</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Name</th><th>SPIR-V (today)</th><th>DXIL (<code>RASM_DXIL</code>)</th></tr>
+  <tr><th>Name</th><th>SPIR-V (Vulkan)</th><th>DXIL (<code>RASM_DXIL</code>)</th></tr>
   <tr><td><code>GpuPtr</code>&lt;<var>T</var>&gt;</td><td><code>typealias GpuPtr&lt;T&gt; = T*</code></td><td>a struct holding <code>bits</code>, with <var>[i]</var> (get: <var>Load</var>&lt;<var>T</var>&gt; from <code>getReadBuffer</code>; set: <var>Store</var>&lt;<var>T</var>&gt; through <code>getWriteBuffer</code>), a prefix <var>*</var>, and <var>+</var></td></tr>
   <tr><td><code>isNull</code>, <code>notNull</code></td><td>compare with <code>nullptr</code></td><td>compare <code>bits</code> with 0</td></tr>
-  <tr><td><code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code></td><td>macros: <code>atomicAdd(p, i, v)</code> is <code>InterlockedAdd((p)[i], v)</code></td><td>functions on the UAV, at the offset + <var>i</var> × 4 (<code>getWordOffset</code>)</td></tr>
+  <tr><td><code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code></td><td>macros: <code>atomicAdd(p, i, v)</code> is <code>InterlockedAdd((p)[i], v)</code></td><td>functions on the UAV, at the offset + <var>i</var> × 4 (<code>getWordOffset</code>); <code>atomicMax</code> on a <code>GpuPtr&lt;uint64_t&gt;</code> is <var>InterlockedMax64</var></td></tr>
+  <tr><td><code>storeField</code>, <code>atomicAddField</code>, <code>atomicMinField</code>, <code>atomicMaxField</code>, <code>atomicCompareExchangeField</code>, <code>atomicAddElementField</code></td><td>macros: <code>storeField(p, count, OFFSET, v)</code> is <code>(*(p)).count = (v)</code></td><td>a store or an atomic on the UAV at the reference's offset + the field's byte offset</td></tr>
   <tr><td><code>getCallDrawIndex</code></td><td><var>DrawIndex</var>, through <code>spirv_asm</code></td><td><code>gDrawConstants</code>, a root constant of the <var>ExecuteIndirect</var> command</td></tr>
   <tr><td><code>getInstanceIndex</code>(<var>instanceId</var>)</td><td><var>InstanceIndex</var>, which includes the draw's <var>firstInstance</var></td><td><var>SV_InstanceID</var> + the command's <code>firstInstance</code> root constant</td></tr>
   <tr><td><code>getTexture</code>, <code>getCubeTexture</code>, <code>getMsTexture</code>, <code>getMsDepthTexture</code>, <code>getStorageImage</code></td><td>the bindless arrays <code>gTextures</code>, <code>gCubeTextures</code>, <code>gMsTextures</code>, <code>gMsDepthTextures</code> (binding 0) and <code>gStorageImages</code> (binding 1), declared only here</td><td>the descriptor heap: the low 16 bits of a sampled texture's index pick the texture, the high 16 bits its sampler</td></tr>
+  <tr><td><code>BindlessTexture</code>, <code>BindlessCubeTexture</code></td><td><code>Sampler2D</code>, <code>SamplerCube</code></td><td>a texture and a sampler side by side, with the methods the shaders call: Slang 2026.2 hands a <code>Sampler2D</code>'s sampler to <var>GetDimensions</var> and <var>Load</var>, which DXC refuses</td></tr>
+  <tr><td><code>PushConstantPadding2</code></td><td><code>uint[2]</code></td><td><code>uint2</code>: push constants are a constant buffer on DXIL, which puts each array element in a 16-byte row</td></tr>
   <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">not written yet: an <code>#error</code> until WebGPU's storage pools exist (phase 6, PR 10)</td></tr>
 </table>
 </div>
@@ -554,22 +590,38 @@ if (notNull((*scene).stats))
 GpuPtr&lt;InstanceData&gt; instance =
     (*pc.scene).instancesPtr + (*draw).firstInstance;</code></pre>
 
-<p>And <code>countMain</code> in <code>cull.slang</code> adds to the frame statistics with the portable atomic:</p>
+<p>And <code>appendGlyphChunk</code> in <code>glyphs.slang</code> takes a slot in the view's glyph buffer with an atomic on one field of its header; <code>GLYPH_CULL_CHUNK_COUNT_OFFSET</code> sits beside <code>GlyphCullHeader</code> in <code>core.slang</code>:</p>
 
-<pre><code class="lang-slang">atomicAdd((*scene).cullStatsPtr, STATS_DRAWS, draws);</code></pre>
+<pre><code class="lang-slang">atomicAddField(header, chunkCount, GLYPH_CULL_CHUNK_COUNT_OFFSET, 1u, slot);</code></pre>
+
+<p>The <code>*_OFFSET</code> constants (<code>PointRasterHeader</code>, <code>GlyphCullHeader</code>, <code>GlyphChunkSlot</code>) are checked by <code>tests/gpuPtrTests.cpp</code>, which reads them from <code>core.slang</code> and compares each with <var>offsetof</var> of the C++ struct; the C++ structs are checked against the shaders' layout at every start (<code>validateRasmStructs</code>).</p>
+
+<h3>The DXIL target</h3>
+
+<p><code>ShaderCompiler::Target::DXIL</code> compiles with the <samp>sm_6_6</samp> profile and <code>RASM_DXIL</code> defined. Slang hands the HLSL to DXC, which it loads from beside its own library: the CMake option <code>RASM_D3D12</code> (the <code>d3d12</code> vcpkg feature, <code>directx-dxc</code>) copies <samp>dxcompiler.dll</samp> and <samp>dxil.dll</samp> there. The reflection reports a DXIL <code>GpuPtr</code>&lt;<var>T</var>&gt; as a pointer to <var>T</var>, laid out as <var>Load</var>&lt;<var>T</var>&gt; reads it, so <code>validateRasmStructs</code> checks the same structs on both targets.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>What runs</th></tr>
+  <tr><td>Compile every variant</td><td><samp>rasm-cook shaders --target dxil</samp>: the warm-up list, each shader's structs checked; the shader pack's header names the target, and a renderer refuses a pack of another one</td></tr>
+  <tr><td>The CI check</td><td><samp>python tools/dxil_check.py</samp>: the same cook in a process per hardware thread (<samp>--shard i/n</samp>)</td></tr>
+  <tr><td>Why processes</td><td>DXC spends most of its time inlining the loads of whole structs (5 s for the uber shader's fragment stage), and many threads of one process compile hardly faster than one: one process on 16 threads had not finished after 19 minutes, 24 processes take about 4</td></tr>
+</table>
+</div>
 
 <h3>The proof</h3>
 
 <div class="stats">
   <div><b>291</b><span>shader variants compared</span><small>the warm-up list, cooked by <samp>rasm-cook</samp></small></div>
-  <div><b>291</b><span>the same after the change</span><small>debug names left out, ids renumbered</small></div>
-  <div><b>2</b><span>passes that compile for DXIL</span><small>toneMap, msaaResolve</small></div>
+  <div><b>291</b><span>the same SPIR-V after the change</span><small>debug names left out, ids renumbered</small></div>
+  <div><b>291</b><span>compile to DXIL sm_6_6</span><small>structs checked against C++</small></div>
 </div>
 
 <p><code>tools/spirv_compare.py</code> cooks every variant of the warm-up list (the shader pack's list, <code>src/renderer/pipelineWarmup.cpp</code>) for <samp>main</samp> and for the working tree, disassembles each with <samp>spirv-dis</samp>, and compares them as section 7 does. It also compares the struct layouts the pack keeps for the startup checks. Its exit code is 1 when any shader differs or is missing.</p>
 
 <pre><code class="lang-shell">python tools/spirv_compare.py
-python tools/spirv_compare.py --base main --head shaders --show 40</code></pre>
+python tools/spirv_compare.py --base main --head shaders --show 40
+python tools/dxil_check.py</code></pre>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
 
@@ -578,10 +630,10 @@ python tools/spirv_compare.py --base main --head shaders --show 40</code></pre>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>The 64 bits</td><td>address, or index and offset</td><td>Vulkan only today: a buffer device address (<code>RenderContext::getBufferDeviceAddress</code>). D3D12's index and offset come with its backend (development plan, phase 6); the RHI will make the number, so the CPU code stays the same.</td></tr>
   <tr><td>The type's name</td><td><var>Ref</var>&lt;<var>T</var>&gt;</td><td><code>GpuPtr</code>&lt;<var>T</var>&gt;: the only generic type RASM's shaders define.</td></tr>
-  <tr><td>Converted code</td><td>every shader</td><td><code>core.slang</code>, <code>meshletTask.slang</code> and the passes <code>rasm</code>, <code>cull</code>, <code>hiz</code>, <code>shadow</code>, <code>lightClusters</code>, <code>sky</code>, <code>toneMap</code>, <code>msaaResolve</code>. The rest still writes <code>-&gt;</code> (<code>D12</code> part 2).</td></tr>
-  <tr><td>Textures</td><td>one helper per kind</td><td>Converted passes use <code>getTexture</code> and the other helpers, but still pass <code>gTextures</code> to library functions not converted yet (<code>shadePBR</code>, <code>getTerrainVertex</code>, <code>getDebugColor</code>, ...).</td></tr>
-  <tr><td>Atomics</td><td>on a reference: functions or macros</td><td>The same. Group-shared atomics (<code>InterlockedMin</code> on <code>groupNearest</code> in <code>cull.slang</code>) stay as they are.</td></tr>
-  <tr><td>The proof</td><td>compare normalized disassembly</td><td><code>tools/spirv_compare.py</code>, over all 291 variants of the warm-up list.</td></tr>
+  <tr><td>Converted code</td><td>every shader</td><td>Every pass and library, and the inline shaders of examples 01, 04, 06 and 33. The other shaders of tests and the C API's Python test are an application's own and still write the Vulkan forms.</td></tr>
+  <tr><td>One field</td><td>name and byte offset</td><td>The same, with the offsets as constants beside the three structs that need them, checked by a test.</td></tr>
+  <tr><td>Textures</td><td>one helper per kind</td><td>The same; a function that takes a texture names its type <code>BindlessTexture</code> or <code>BindlessCubeTexture</code>.</td></tr>
+  <tr><td>The proof</td><td>compare normalized disassembly</td><td><code>tools/spirv_compare.py</code> over all 291 variants of the warm-up list, and <code>tools/dxil_check.py</code> for DXIL.</td></tr>
 </table>
 </div>
 
@@ -590,28 +642,31 @@ python tools/spirv_compare.py --base main --head shaders --show 40</code></pre>
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The reference type, atomics, draw and instance index, texture helpers</td><td><code>shaders/lib/gpuPtr.slang</code></td></tr>
-  <tr><td>The GPU structs with <code>GpuPtr</code> fields; <code>getDrawIndex</code></td><td><code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>The reference type, atomics, field forms, draw and instance index, texture helpers</td><td><code>shaders/lib/gpuPtr.slang</code></td></tr>
+  <tr><td>The GPU structs with <code>GpuPtr</code> fields, the <code>*_OFFSET</code> constants; <code>getDrawIndex</code></td><td><code>shaders/lib/core.slang</code></td></tr>
   <tr><td>The same structs with <code>uint64_t</code> fields</td><td><code>src/renderer/uberMaterialTypes.h</code></td></tr>
-  <tr><td>Converted passes</td><td><code>shaders/passes/rasm.slang</code>, <code>cull.slang</code>, <code>hiz.slang</code>, <code>shadow.slang</code>, <code>lightClusters.slang</code>, <code>sky.slang</code>, <code>toneMap.slang</code>, <code>msaaResolve.slang</code>; <code>shaders/lib/meshletTask.slang</code></td></tr>
-  <tr><td>The SPIR-V compare</td><td><code>tools/spirv_compare.py</code></td></tr>
+  <tr><td>The DXIL target, DXC's path, <code>GpuPtr</code> in the reflection</td><td><code>src/renderer/slangCompiler.cpp</code> (<code>getTargetDesc</code>, <code>createSlangContext</code>, <code>getPointee</code>)</td></tr>
+  <tr><td>The pack's target, <samp>--target</samp> and <samp>--shard</samp></td><td><code>src/renderer/shaderPack.cpp</code>, <code>tools/cook/cookShaders.cpp</code>, <code>tools/cook/main.cpp</code></td></tr>
+  <tr><td>The checks</td><td><code>tools/spirv_compare.py</code>, <code>tools/dxil_check.py</code>, <code>tests/gpuPtrTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>In a converted file, write only the portable forms: <code>(*p).field</code>, <code>p[i]</code>, <code>p + n</code>, <code>isNull</code>, <code>notNull</code>, <code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code>. Never <code>-&gt;</code>, <code>nullptr</code> or <code>InterlockedAdd</code> on a reference.</li>
-    <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays itself.</li>
+    <li>Write only the portable forms: <code>(*p).field</code>, <code>p[i]</code>, <code>p + n</code>, <code>isNull</code>, <code>notNull</code>, the <code>atomic*</code> macros, and <code>storeField</code> and the <code>atomic*Field</code> forms for one field. Never <code>-&gt;</code>, <code>nullptr</code>, <code>InterlockedAdd</code> on a reference, or <code>(*p).field = v</code>.</li>
+    <li>A new <code>*_OFFSET</code> constant gets its line in <code>tests/gpuPtrTests.cpp</code>.</li>
+    <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays itself; a function takes a texture as <code>BindlessTexture</code>.</li>
+    <li>Every value a vertex or mesh shader passes on has a semantic, and push constants have no arrays but <code>PushConstantPadding2</code>.</li>
     <li>The C++ side keeps <code>uint64_t</code> fields. A struct change still follows <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
-    <li>A shader refactor that must not change Vulkan's code runs <code>tools/spirv_compare.py</code> and shows "same" for every variant.</li>
+    <li>A shader change that must not change Vulkan's code runs <code>tools/spirv_compare.py</code> and shows "same" for every variant; any shader change runs <code>tools/dxil_check.py</code>.</li>
     <li>Buffers stay under 4 GB, so an offset fits in 32 bits on every API.</li>
   </ul>
 </div>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p><code>D12</code>: 13 passes, 13 libraries and the examples' own shaders still write <code>-&gt;</code> or <code>[[vk::]]</code> bindings, so only Vulkan runs. The next step converts them and makes the shader compiler target DXIL; WGSL follows with WebGPU's storage pools.</p>
+  <p>DXIL is compiled but never run: the D3D12 device comes next in phase 6, and then the image tests show whether it reads what Vulkan reads. Examples 01 and 06 push arrays of words, which a D3D12 constant buffer spreads over 16-byte rows, and TAA packs two texture indices in one word, leaving no bits for their samplers: they change when D3D12 runs them. WGSL follows with WebGPU's storage pools.</p>
 </div>
 
 <h3>Further reading</h3>

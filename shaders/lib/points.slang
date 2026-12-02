@@ -50,13 +50,13 @@ struct PointChunk
     float           spacing;            // between neighbouring points, in its entity's units; 0: unknown
 };
 
-PointChunk loadPointChunk(SceneData *scene, uint base)
+PointChunk loadPointChunk(GpuPtr<SceneData> scene, uint base)
 {
-    uint2 u0            = scene->pointsPtr[base];
-    uint2 u1            = scene->pointsPtr[base + 1];
-    uint2 u2            = scene->pointsPtr[base + 2];
-    uint2 u3            = scene->pointsPtr[base + 3];
-    uint2 u4            = scene->pointsPtr[base + 4];
+    uint2 u0            = (*scene).pointsPtr[base];
+    uint2 u1            = (*scene).pointsPtr[base + 1];
+    uint2 u2            = (*scene).pointsPtr[base + 2];
+    uint2 u3            = (*scene).pointsPtr[base + 3];
+    uint2 u4            = (*scene).pointsPtr[base + 4];
     PointChunk chunk;
     chunk.boxMin        = asfloat(uint3(u0.x, u0.y, u1.x));
     chunk.pointCount    = u1.y;
@@ -64,8 +64,8 @@ PointChunk loadPointChunk(SceneData *scene, uint base)
     chunk.flags         = u3.y;
     chunk.scalarMin     = asfloat(u4.x);
     chunk.scalarStep    = asfloat(u4.y);
-    chunk.colorOffset   = scene->pointsPtr[base + 5].x;
-    chunk.spacing       = asfloat(scene->pointsPtr[base + 5].y);
+    chunk.colorOffset   = (*scene).pointsPtr[base + 5].x;
+    chunk.spacing       = asfloat((*scene).pointsPtr[base + 5].y);
     return chunk;
 }
 
@@ -74,9 +74,9 @@ float getPointMaxSize(PointData style)
     return float(style.flags >> POINT_MAX_SIZE_SHIFT) / 16.0;
 }
 
-float loadPointSpacing(SceneData *scene, uint base)
+float loadPointSpacing(GpuPtr<SceneData> scene, uint base)
 {
-    return asfloat(scene->pointsPtr[base + 5].y);
+    return asfloat((*scene).pointsPtr[base + 5].y);
 }
 
 // A chunk's spacing is in its entity's units: in the world it is that times the entity's scale (its matrix's first
@@ -113,9 +113,9 @@ float getPointFinerShare(int lod, float3 local)
 // drawn share of a finer chunk over the point (getPointFinerShare), takes it back to the size: as that chunk fades in,
 // its points cover its share and these the square of what is left of their growth, which together never cover less.
 // The triangle and the compute path both size a point here, and the cull pass a chunk, with finer 0 (its largest).
-float getPointDiameter(SceneData *scene, PointData style, float spacing, float finer, float w)
+float getPointDiameter(GpuPtr<SceneData> scene, PointData style, float spacing, float finer, float w)
 {
-    float pixelWorld    = 2.0 * max(abs(w), 1e-6) / (abs(scene->projection[1][1]) * float(scene->viewportHeight));
+    float pixelWorld    = 2.0 * max(abs(w), 1e-6) / (abs((*scene).projection[1][1]) * float((*scene).viewportHeight));
     bool metres         = (style.flags & POINT_METRES) != 0;
     float size          = max(metres ? style.size / pixelWorld : style.size * getPixelScale(scene), 1.0);
     if ((style.flags & POINT_ADAPTIVE) == 0 || !(spacing > 0.0))
@@ -188,11 +188,11 @@ float2 getColormapCoordinate(float t)
 
 // The point's color before its colormap: PointData::color, times the point's own color when it has one and is not
 // colored by its scalar.
-float4 getPointBaseColor(SceneData *scene, PointData style, PointChunk chunk, uint base, uint point)
+float4 getPointBaseColor(GpuPtr<SceneData> scene, PointData style, PointChunk chunk, uint base, uint point)
 {
     if ((style.flags & POINT_SCALAR) != 0 || (chunk.flags & POINT_CHUNK_COLORS) == 0)
         return style.color;
-    uint2 pair      = scene->pointsPtr[base + chunk.colorOffset / 2 + point / 2];
+    uint2 pair      = (*scene).pointsPtr[base + chunk.colorOffset / 2 + point / 2];
     uint packed     = (point & 1) != 0 ? pair.y : pair.x;
     float4 decoded  = float4(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF, packed >> 24) / 255.0;
     // Points are opaque: the colors' alpha is not read, so colors packed without one (0) still draw.
@@ -201,11 +201,11 @@ float4 getPointBaseColor(SceneData *scene, PointData style, PointChunk chunk, ui
 
 // How far a point's triangle reaches past the chunk's sphere: half its size and a pixel, in this view's pixels at the
 // sphere's far side (as getVectorPadding), so culling keeps a chunk whose points reach into the view.
-float getPointPadding(SceneData *scene, PointData style, float3 center, float radius)
+float getPointPadding(GpuPtr<SceneData> scene, PointData style, float3 center, float radius)
 {
-    bool orthographic   = dot(scene->lodDepthPlane, scene->lodDepthPlane) == 0.0;
-    float depth         = orthographic ? 1.0 : max(dot(scene->lodDepthPlane, float4(center, 1.0)) + radius, 0.0);
-    float pixelWorld    = depth / max(scene->lodPixelsPerUnit, 1e-6);
+    bool orthographic   = dot((*scene).lodDepthPlane, (*scene).lodDepthPlane) == 0.0;
+    float depth         = orthographic ? 1.0 : max(dot((*scene).lodDepthPlane, float4(center, 1.0)) + radius, 0.0);
+    float pixelWorld    = depth / max((*scene).lodPixelsPerUnit, 1e-6);
     bool metres         = (style.flags & POINT_METRES) != 0;
     float pixels        = metres ? 0.0 : 0.5 * style.size;
     // An adaptive point reaches up to maxSize pixels.
@@ -220,22 +220,22 @@ float getPointPadding(SceneData *scene, PointData style, float3 center, float ra
 // the camera, as selectLod does, so a camera inside the sphere draws them all; a size in metres cancels the distance. A
 // forced LOD k (F2) draws total >> k; lodErrorPixels 0 or density 0 draws all. Then drawn, the chunk's drawn share
 // (getPointDrawnShare), keeps that share of them, 0 none, so a chunk fades in and out by its prefix.
-uint selectPointCount(SceneData *scene, PointData style, uint total, float drawn, float3 center, float radius)
+uint selectPointCount(GpuPtr<SceneData> scene, PointData style, uint total, float drawn, float3 center, float radius)
 {
     uint count          = selectPointPrefix(scene, style, total, center, radius);
     return drawn >= 1.0 ? count : uint(float(count) * max(drawn, 0.0) + 0.5);
 }
 
-uint selectPointPrefix(SceneData *scene, PointData style, uint total, float3 center, float radius)
+uint selectPointPrefix(GpuPtr<SceneData> scene, PointData style, uint total, float3 center, float radius)
 {
-    if (scene->forcedLod >= 0)
-        return max(total >> min(uint(scene->forcedLod), 16u), 1u);
-    if (scene->lodErrorPixels <= 0.0 || style.density <= 0.0)
+    if ((*scene).forcedLod >= 0)
+        return max(total >> min(uint((*scene).forcedLod), 16u), 1u);
+    if ((*scene).lodErrorPixels <= 0.0 || style.density <= 0.0)
         return total;
-    float pixelsPerUnit = scene->lodPixelsPerUnit;
-    if (any(scene->lodDepthPlane != float4(0.0)))
+    float pixelsPerUnit = (*scene).lodPixelsPerUnit;
+    if (any((*scene).lodDepthPlane != float4(0.0)))
     {
-        float depth     = dot(scene->lodDepthPlane, float4(center, 1.0)) - radius;
+        float depth     = dot((*scene).lodDepthPlane, float4(center, 1.0)) - radius;
         if (depth <= 0.0)
             return total;
         pixelsPerUnit  /= depth;
@@ -263,21 +263,21 @@ uint selectPointPrefix(SceneData *scene, PointData style, uint total, float3 cen
 // much more over a triangle. A chunk the camera is inside of, or one partly behind it, goes to the triangles. rect is
 // the pixels its points can reach: its box's corners on screen, and a point's reach past them, a whole largest
 // diameter (a SPHERE point's front moves its centre).
-bool isRasterChunk(SceneData *scene, PointData style, float spacing, float3 center, float radius, uint count, out uint4 rect)
+bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, float3 center, float radius, uint count, out uint4 rect)
 {
     rect                = uint4(0);
-    float4x4 viewProjection = mul(scene->projection, scene->view);
-    bool orthographic   = scene->projection[3][3] != 0.0;
+    float4x4 viewProjection = mul((*scene).projection, (*scene).view);
+    bool orthographic   = (*scene).projection[3][3] != 0.0;
     float middle        = mul(viewProjection, float4(center, 1.0)).w;
     float w             = orthographic ? middle : middle - radius;
     if (w <= 0.0)
         return false;
     float diameter      = getPointDiameter(scene, style, spacing, 0.0, w);
     float typical       = getPointDiameter(scene, style, spacing, 0.0, middle);
-    if (scene->depthSamples > 1 ? diameter > POINT_PIXELS_MAX_SIZE
+    if ((*scene).depthSamples > 1 ? diameter > POINT_PIXELS_MAX_SIZE
                                 : (orthographic ? diameter > POINT_RASTER_MAX_ORTHO : typical > POINT_RASTER_MAX_SIZE || diameter > POINT_RASTER_MAX_NEAR))
         return false;
-    float2 size         = float2(scene->viewportWidth, scene->viewportHeight);
+    float2 size         = float2((*scene).viewportWidth, (*scene).viewportHeight);
     float2 low          = size;
     float2 high         = float2(0.0);
     for (uint corner = 0; corner < 8; ++corner)
@@ -304,18 +304,18 @@ bool isRasterChunk(SceneData *scene, PointData style, float spacing, float3 cent
 // taken with a compare-exchange that adds only what fits, so every batch below the final count is written; a chunk
 // that does not fit goes to the triangles. The clear runs as many groups as the largest chunk's rect needs, and its
 // threads loop over the whole rect.
-bool appendPointBatches(SceneData *scene, uint row, uint count, bool thinned, uint4 rect)
+bool appendPointBatches(GpuPtr<SceneData> scene, uint row, uint count, bool thinned, uint4 rect)
 {
-    PointRasterHeader *header = scene->pointRasterPtr;
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
     uint batches        = (count + POINT_BATCH_POINTS - 1) / POINT_BATCH_POINTS;
     uint first          = 0;
-    InterlockedAdd(header->rasterGroups, 0u, first);
+    atomicAddField(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, 0u, first);
     for (;;)
     {
-        if (first + batches > scene->pointBatchCapacity)
+        if (first + batches > (*scene).pointBatchCapacity)
             return false;
         uint seen       = 0;
-        InterlockedCompareExchange(header->rasterGroups, first, first + batches, seen);
+        atomicCompareExchangeField(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, first, first + batches, seen);
         if (seen == first)
             break;
         first           = seen;
@@ -323,14 +323,14 @@ bool appendPointBatches(SceneData *scene, uint row, uint count, bool thinned, ui
     for (uint b = 0; b < batches; ++b)
     {
         uint start      = b * POINT_BATCH_POINTS;
-        scene->pointBatchesPtr[first + b] = uint2(row, start | min(POINT_BATCH_POINTS, count - start) << 16 | (thinned ? POINT_BATCH_THINNED : 0));
+        (*scene).pointBatchesPtr[first + b] = uint2(row, start | min(POINT_BATCH_POINTS, count - start) << 16 | (thinned ? POINT_BATCH_THINNED : 0));
     }
-    InterlockedMin(header->rectMinX, rect.x);
-    InterlockedMin(header->rectMinY, rect.y);
-    InterlockedMax(header->rectMaxX, rect.z);
-    InterlockedMax(header->rectMaxY, rect.w);
+    atomicMinField(header, rectMinX, POINT_RASTER_RECT_MIN_X_OFFSET, rect.x);
+    atomicMinField(header, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET, rect.y);
+    atomicMaxField(header, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET, rect.z);
+    atomicMaxField(header, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET, rect.w);
     uint pixels         = (rect.z - rect.x + 1) * (rect.w - rect.y + 1);
-    InterlockedMax(header->clearGroups, min((pixels + POINT_CLEAR_GROUP_SIZE - 1) / POINT_CLEAR_GROUP_SIZE, POINT_MAX_CLEAR_GROUPS));
+    atomicMaxField(header, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET, min((pixels + POINT_CLEAR_GROUP_SIZE - 1) / POINT_CLEAR_GROUP_SIZE, POINT_MAX_CLEAR_GROUPS));
     return true;
 }
 // clang-format on

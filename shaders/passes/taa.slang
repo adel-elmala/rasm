@@ -5,6 +5,8 @@
 // disocclusion) is cut back. The blend works on colors compressed by c / (1 + luminance), so a bright sample cannot
 // outweigh the others (Karis's weights), and turns the result back to HDR.
 
+#include "gpuPtr.slang"
+
 // Must match gfx::TaaPushConstants in src/renderer/uberMaterialTypes.h; validateRasmStructs checks it by name.
 struct TaaPushConstants
 {
@@ -16,13 +18,6 @@ struct TaaPushConstants
 
 [[vk::push_constant]]
 ConstantBuffer<TaaPushConstants> pc;
-
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-[[vk::binding(1, 0)]]
-[format("rgba16f")]
-RWTexture2DArray<float4> gStorageImages[];
 
 // The share of this frame in the blend: about 10 frames of history at rest, fewer when the pixel moves fast, where the
 // history is resampled more and blurs.
@@ -60,7 +55,7 @@ float3 fromYCoCg(float3 c)
 
 // The history at uv with a Catmull-Rom filter: sharper than bilinear, so resampling every frame does not blur. Five
 // bilinear taps instead of 16 loads (the corner taps of the 4x4 weigh little and are left out).
-float3 sampleHistory(Sampler2D history, float2 uv, float2 size)
+float3 sampleHistory(BindlessTexture history, float2 uv, float2 size)
 {
     float2 position = uv * size;
     float2 center   = floor(position - 0.5) + 0.5;
@@ -100,12 +95,12 @@ void taaMain(uint3 id : SV_DispatchThreadID)
 {
     uint target     = pc.targetAndReset & 0xFFFF;
     uint width, height, layers;
-    gStorageImages[target].GetDimensions(width, height, layers);
+    getStorageImage(target).GetDimensions(width, height, layers);
     if (id.x >= width || id.y >= height)
         return;
-    Sampler2D color = gTextures[pc.colorAndMotion & 0xFFFF];
-    Sampler2D motion = gTextures[pc.colorAndMotion >> 16];
-    Sampler2D depth = gTextures[pc.depthAndHistory & 0xFFFF];
+    BindlessTexture color = getTexture(pc.colorAndMotion & 0xFFFF);
+    BindlessTexture motion = getTexture(pc.colorAndMotion >> 16);
+    BindlessTexture depth = getTexture(pc.depthAndHistory & 0xFFFF);
     int2 pixel      = int2(id.xy);
     int2 last       = int2(width, height) - 1;
 
@@ -146,18 +141,18 @@ void taaMain(uint3 id : SV_DispatchThreadID)
     bool reset      = (pc.targetAndReset & 0x10000) != 0;
     if (reset || any(previousUV < 0.0) || any(previousUV > 1.0))
     {
-        gStorageImages[target][uint3(id.xy, 0)] = float4(decompress(fromYCoCg(current)), 1.0);
+        getStorageImage(target)[uint3(id.xy, 0)] = float4(decompress(fromYCoCg(current)), 1.0);
         return;
     }
 
     float3 mean     = sum / 9.0;
     float3 sigma    = sqrt(max(squares / 9.0 - mean * mean, 0.0));
-    float3 history  = toYCoCg(compress(sampleHistory(gTextures[pc.depthAndHistory >> 16], previousUV, size)));
+    float3 history  = toYCoCg(compress(sampleHistory(getTexture(pc.depthAndHistory >> 16), previousUV, size)));
     history         = clipToBox(history, mean - CLIP_SIGMAS * sigma, mean + CLIP_SIGMAS * sigma);
 
     float currentWeight = lerp(CURRENT_WEIGHT_STILL, CURRENT_WEIGHT_MOVING, saturate(length(pixelMotion * size) / MOVING_PIXELS));
     float3 blended  = lerp(history, current, currentWeight);
-    gStorageImages[target][uint3(id.xy, 0)] = float4(decompress(fromYCoCg(blended)), 1.0);
+    getStorageImage(target)[uint3(id.xy, 0)] = float4(decompress(fromYCoCg(blended)), 1.0);
 }
 
 // clang-format on

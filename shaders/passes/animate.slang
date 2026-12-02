@@ -91,9 +91,9 @@ float getClipTime(AnimatedEntity entity, float clock)
     return clamp(time, 0.0, entity.duration);
 }
 
-float4 loadValue(AnimationMeshData *mesh, AnimationSamplerData sampler, uint value)
+float4 loadValue(GpuPtr<AnimationMeshData> mesh, AnimationSamplerData sampler, uint value)
 {
-    float *v = mesh->keys + sampler.firstValue + value * 4;
+    GpuPtr<float> v = (*mesh).keys + sampler.firstValue + value * 4;
     return float4(v[0], v[1], v[2], v[3]);
 }
 
@@ -114,10 +114,10 @@ float4 slerp(float4 a, float4 b, float t)
 
 // glTF's sampling rules: before the first key the first value, after the last the last; STEP holds a key's value,
 // LINEAR mixes two keys (slerp for a rotation), CUBICSPLINE is a Hermite curve with the keys' tangents.
-float4 sampleChannel(AnimationMeshData *mesh, int samplerIndex, float time, bool rotation)
+float4 sampleChannel(GpuPtr<AnimationMeshData> mesh, int samplerIndex, float time, bool rotation)
 {
-    AnimationSamplerData sampler = mesh->samplers[samplerIndex];
-    float *times = mesh->keys + sampler.firstTime;
+    AnimationSamplerData sampler = (*mesh).samplers[samplerIndex];
+    GpuPtr<float> times = (*mesh).keys + sampler.firstTime;
     bool cubic = sampler.interpolation == INTERPOLATION_CUBICSPLINE;
     uint last = sampler.keyCount - 1;
     if (last == 0 || time <= times[0])
@@ -221,7 +221,7 @@ void applyLayer(inout NodePose pose, LayerSum sum, float cover, uint blend)
 }
 
 // A track's pose of a node: its clip's paths, the node's rest values for the others.
-NodePose sampleNode(AnimationMeshData *mesh, AnimationNodeData node, int translation, int rotation, int scale, float time)
+NodePose sampleNode(GpuPtr<AnimationMeshData> mesh, AnimationNodeData node, int translation, int rotation, int scale, float time)
 {
     NodePose pose;
     pose.translation = translation >= 0 ? sampleChannel(mesh, translation, time, false).xyz : node.translation;
@@ -232,7 +232,7 @@ NodePose sampleNode(AnimationMeshData *mesh, AnimationNodeData node, int transla
 
 // The bits of the layers whose mask holds the node: its mask node is the node or one above it. Layers without a mask
 // hold every node.
-uint getNodeLayers(AnimationMeshData *mesh, uint node, uint maskedLayers)
+uint getNodeLayers(GpuPtr<AnimationMeshData> mesh, uint node, uint maskedLayers)
 {
     if (maskedLayers == 0)
         return 0xF;
@@ -245,7 +245,7 @@ uint getNodeLayers(AnimationMeshData *mesh, uint node, uint maskedLayers)
             if (layerMasks[l] == current)
                 inside |= 1u << l;
         }
-        current = mesh->nodes[current].parent;
+        current = (*mesh).nodes[current].parent;
     }
     return ~maskedLayers | inside;
 }
@@ -272,7 +272,7 @@ float3x4 mulAffine(float3x4 a, float3x4 b)
     return m;
 }
 
-float3x4 loadRows(float4 *rows)
+float3x4 loadRows(GpuPtr<float4> rows)
 {
     float3x4 m;
     m[0] = rows[0];
@@ -281,7 +281,7 @@ float3x4 loadRows(float4 *rows)
     return m;
 }
 
-void storeRows(float4 *rows, float3x4 m)
+void storeRows(GpuPtr<float4> rows, float3x4 m)
 {
     rows[0] = m[0];
     rows[1] = m[1];
@@ -302,32 +302,32 @@ float getStretch(float3x4 m)
 
 // How far the sub-mesh's morph targets can move a vertex: target t moves it by at most |w_t| times its longest
 // position change, and the moves add up.
-float getMorphGrowth(AnimationFrame *frame, AnimationMeshData *mesh, AnimatedEntity entity, AnimationSubMeshData subMesh)
+float getMorphGrowth(GpuPtr<AnimationFrame> frame, GpuPtr<AnimationMeshData> mesh, AnimatedEntity entity, AnimationSubMeshData subMesh)
 {
-    GeometryData morphed = frame->geometry[subMesh.geometryIndex];
+    GeometryData morphed = (*frame).geometry[subMesh.geometryIndex];
     if (morphed.morphOffset < 0)
         return 0.0;
     float growth = 0.0;
     for (uint t = 0; t < morphed.morphTargetCount; ++t)
-        growth += abs(frame->weights[entity.firstWeight + subMesh.firstWeight + t]) * mesh->morphRadii[subMesh.firstMorphRadius + t];
+        growth += abs((*frame).weights[entity.firstWeight + subMesh.firstWeight + t]) * (*mesh).morphRadii[subMesh.firstMorphRadius + t];
     return growth;
 }
 
 // A joint's sphere, grown by the morph targets' moves, then moved by its joint matrix. A sphere with radius < 0 has no
 // vertex.
-float4 getPosedSphere(AnimationFrame *frame, AnimationMeshData *mesh, AnimatedEntity entity, AnimationSubMeshData subMesh, uint joint, float growth)
+float4 getPosedSphere(GpuPtr<AnimationFrame> frame, GpuPtr<AnimationMeshData> mesh, AnimatedEntity entity, AnimationSubMeshData subMesh, uint joint, float growth)
 {
-    float4 sphere = mesh->jointSpheres[subMesh.firstSphere + joint];
+    float4 sphere = (*mesh).jointSpheres[subMesh.firstSphere + joint];
     if (sphere.w < 0.0)
         return sphere;
-    float3x4 matrix = loadRows(frame->joints + (entity.firstJoint + subMesh.firstJoint + joint) * 3);
+    float3x4 matrix = loadRows((*frame).joints + (entity.firstJoint + subMesh.firstJoint + joint) * 3);
     return float4(mul(matrix, float4(sphere.xyz, 1.0)), (sphere.w + growth) * getStretch(matrix));
 }
 
 // A skinned vertex is a weighted mix of its joints' matrices applied to it, and each of them puts it inside that
 // joint's posed sphere. A sphere around all the posed spheres is convex, so it holds every mix: the center of their
 // box, the radius to the farthest edge.
-float4 getSkinnedBounds(AnimationFrame *frame, AnimationMeshData *mesh, AnimatedEntity entity, AnimationSubMeshData subMesh, float growth)
+float4 getSkinnedBounds(GpuPtr<AnimationFrame> frame, GpuPtr<AnimationMeshData> mesh, AnimatedEntity entity, AnimationSubMeshData subMesh, float growth)
 {
     float3 low = float3(1e30);
     float3 high = float3(-1e30);
@@ -366,21 +366,21 @@ float3x3 getNormalMatrix(float3x3 m)
 // From the local matrices and weights on: each node's world matrix, the joint matrices, and the animated sub-meshes'
 // transforms and bounds, with the frame before's from the other slot. The same as animateMain's second half, which stays
 // written out as it is so the one-clip path compiles to what it did before blending: change both together.
-void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshData *mesh, float4 *locals, uint thread)
+void poseFromLocals(GpuPtr<AnimationFrame> frame, AnimatedEntity entity, GpuPtr<AnimationMeshData> mesh, GpuPtr<float4> locals, uint thread)
 {
-    uint nodeCount = mesh->nodeCount;
-    float4 *worlds = locals + nodeCount * 3;
+    uint nodeCount = (*mesh).nodeCount;
+    GpuPtr<float4> worlds = locals + nodeCount * 3;
     AllMemoryBarrierWithGroupSync();
 
     // Each node walks up its own parents, so no node waits for another's world matrix.
     for (uint n = thread; n < nodeCount; n += ANIMATE_GROUP_SIZE)
     {
         float3x4 world = loadRows(locals + n * 3);
-        int parent = mesh->nodes[n].parent;
+        int parent = (*mesh).nodes[n].parent;
         while (parent >= 0)
         {
             world = mulAffine(loadRows(locals + uint(parent) * 3), world);
-            parent = mesh->nodes[parent].parent;
+            parent = (*mesh).nodes[parent].parent;
         }
         storeRows(worlds + n * 3, world);
     }
@@ -388,22 +388,22 @@ void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshD
 
     // A joint's matrix moves a bind-pose vertex with the joint: the node's world matrix now, times the inverse of the
     // one it had in the bind pose.
-    for (uint j = thread; j < mesh->jointCount; j += ANIMATE_GROUP_SIZE)
+    for (uint j = thread; j < (*mesh).jointCount; j += ANIMATE_GROUP_SIZE)
     {
-        AnimationJointData joint = mesh->joints[j];
+        AnimationJointData joint = (*mesh).joints[j];
         float3x4 inverseBind;
         inverseBind[0] = joint.inverseBind[0];
         inverseBind[1] = joint.inverseBind[1];
         inverseBind[2] = joint.inverseBind[2];
-        storeRows(frame->joints + (entity.firstJoint + j) * 3, mulAffine(loadRows(worlds + joint.node * 3), inverseBind));
+        storeRows((*frame).joints + (entity.firstJoint + j) * 3, mulAffine(loadRows(worlds + joint.node * 3), inverseBind));
     }
     AllMemoryBarrierWithGroupSync();
 
     // The other slot holds the frame before only when that frame ran this pass, and this entity's pose then.
-    bool reset = frame->previousSync + 1 != frame->sync || entity.resetSync > frame->previousSync;
-    for (uint k = thread; k < mesh->subMeshCount; k += ANIMATE_GROUP_SIZE)
+    bool reset = (*frame).previousSync + 1 != (*frame).sync || entity.resetSync > (*frame).previousSync;
+    for (uint k = thread; k < (*mesh).subMeshCount; k += ANIMATE_GROUP_SIZE)
     {
-        AnimationSubMeshData subMesh = mesh->subMeshes[k];
+        AnimationSubMeshData subMesh = (*mesh).subMeshes[k];
         uint row = entity.firstTransform + k;
 
         // A skinned sub-mesh ignores its node (glTF): its joints place its vertices, and the entity places them all. A
@@ -423,7 +423,7 @@ void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshD
             world = mul(world, float4x4(node[0], node[1], node[2], float4(0.0, 0.0, 0.0, 1.0)));
             if (subMesh.vertexCount > 0)
             {
-                GeometryData base = frame->geometry[subMesh.geometryIndex];
+                GeometryData base = (*frame).geometry[subMesh.geometryIndex];
                 transform.boundsCenter = base.boundsCenter;
                 transform.boundsRadius = base.boundsRadius + growth;
             }
@@ -444,12 +444,12 @@ void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshD
         transform.translationLow = entity.translationLow + float3(world[0].w, world[1].w, world[2].w);
         transform.normalMatrix = getNormalMatrix((float3x3)world);
         // The frame before's rows, with its translation minus this one's (renderSpace.slang).
-        InstanceTransform previous = reset ? transform : frame->previousTransforms[row];
+        InstanceTransform previous = reset ? transform : (*frame).previousTransforms[row];
         float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                      float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
         for (uint i = 0; i < 3; ++i)
             transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
-        frame->transforms[row] = transform;
+        (*frame).transforms[row] = transform;
     }
 }
 
@@ -457,38 +457,38 @@ void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshD
 [numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
 void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    AnimationFrame *frame = pc.frame;
+    GpuPtr<AnimationFrame> frame = pc.frame;
     // Uniform over the group, so no thread is left waiting at a barrier.
-    if (groupId.x >= frame->blendCount)
+    if (groupId.x >= (*frame).blendCount)
         return;
-    AnimationBlendData *blend = frame->blends + groupId.x;
-    if (blend->entityRow == NO_BLEND_ROW)
+    GpuPtr<AnimationBlendData> blend = (*frame).blends + groupId.x;
+    if ((*blend).entityRow == NO_BLEND_ROW)
         return;
-    AnimatedEntity entity = frame->entities[blend->entityRow];
+    AnimatedEntity entity = (*frame).entities[(*blend).entityRow];
     if (entity.clip != BLENDED_CLIP)
         return;
 
-    AnimationMeshData *mesh = entity.mesh;
-    uint nodeCount = mesh->nodeCount;
-    uint weightCount = mesh->weightCount;
-    uint trackCount = blend->trackCount;
+    GpuPtr<AnimationMeshData> mesh = entity.mesh;
+    uint nodeCount = (*mesh).nodeCount;
+    uint weightCount = (*mesh).weightCount;
+    uint trackCount = (*blend).trackCount;
     uint channelRow = nodeCount * 3 + weightCount;
-    float4 *locals = frame->pose + entity.firstNode * 6;
-    int rootNode = blend->rootNode;
+    GpuPtr<float4> locals = (*frame).pose + entity.firstNode * 6;
+    int rootNode = (*blend).rootNode;
 
     // Each track's time and weight and each layer's weight, once for the group.
     if (threadId.x < trackCount)
     {
-        AnimationTrackData track = blend->tracks[threadId.x];
-        trackTimes[threadId.x] = getTrackTime(track, frame->clock);
-        trackWeights[threadId.x] = getTrackWeight(track, frame->clock);
+        AnimationTrackData track = (*blend).tracks[threadId.x];
+        trackTimes[threadId.x] = getTrackTime(track, (*frame).clock);
+        trackWeights[threadId.x] = getTrackWeight(track, (*frame).clock);
         trackClips[threadId.x] = track.clip;
         trackLayers[threadId.x] = track.layer;
     }
     if (threadId.x < MAX_ANIMATION_LAYERS)
     {
-        AnimationLayerData layer = blend->layers[threadId.x];
-        layerWeights[threadId.x] = getFade(layer.weightFrom, layer.weightTo, layer.fadeStart, layer.fadeEnd, frame->clock);
+        AnimationLayerData layer = (*blend).layers[threadId.x];
+        layerWeights[threadId.x] = getFade(layer.weightFrom, layer.weightTo, layer.fadeStart, layer.fadeEnd, (*frame).clock);
         layerBlends[threadId.x] = layer.blend;
         layerMasks[threadId.x] = layer.maskNode;
     }
@@ -503,7 +503,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // Layer over layer, from the rest pose up. A node that no track moves keeps its rest matrix.
     for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
     {
-        AnimationNodeData node = mesh->nodes[n];
+        AnimationNodeData node = (*mesh).nodes[n];
         uint nodeLayers = getNodeLayers(mesh, n, maskedLayers);
         NodePose pose;
         pose.translation = node.translation;
@@ -520,7 +520,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             {
                 if (trackWeights[t] <= 0.0 || ((nodeLayers >> layer) & 1) == 0)
                     continue;
-                int *channels = mesh->channels + uint(trackClips[t]) * channelRow + n * 3;
+                GpuPtr<int> channels = (*mesh).channels + uint(trackClips[t]) * channelRow + n * 3;
                 int translation = channels[0];
                 int rotation = channels[1];
                 int scale = channels[2];
@@ -555,10 +555,10 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // A weight is setMorphWeights's, else its tracks' blended as the nodes' are (masks aside), else its rest weight.
     for (uint w = threadId.x; w < weightCount; w += ANIMATE_GROUP_SIZE)
     {
-        float weight = frame->weightOverrides[entity.firstWeight + w];
+        float weight = (*frame).weightOverrides[entity.firstWeight + w];
         if (asuint(weight) == NO_WEIGHT_OVERRIDE)
         {
-            weight = mesh->weights[w];
+            weight = (*mesh).weights[w];
             uint t = 0;
             while (t < trackCount)
             {
@@ -568,7 +568,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 float sumWeight = 0.0;
                 for (; t < trackCount && trackLayers[t] == layer; ++t)
                 {
-                    int sampler = mesh->channels[uint(trackClips[t]) * channelRow + nodeCount * 3 + w];
+                    int sampler = (*mesh).channels[uint(trackClips[t]) * channelRow + nodeCount * 3 + w];
                     if (trackWeights[t] <= 0.0 || sampler < 0)
                         continue;
                     float value = sampleChannel(mesh, sampler, trackTimes[t], false).x;
@@ -587,7 +587,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                     weight = cover >= 1.0 ? value : lerp(weight, value, cover);
             }
         }
-        frame->weights[entity.firstWeight + w] = weight;
+        (*frame).weights[entity.firstWeight + w] = weight;
     }
     poseFromLocals(frame, entity, mesh, locals, threadId.x);
 }
@@ -598,15 +598,15 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 [numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
 void attachMain(uint3 dispatchId : SV_DispatchThreadID)
 {
-    AnimationFrame *frame = pc.frame;
-    if (dispatchId.x >= frame->attachmentCount)
+    GpuPtr<AnimationFrame> frame = pc.frame;
+    if (dispatchId.x >= (*frame).attachmentCount)
         return;
-    AnimationAttachmentData attachment = frame->attachments[dispatchId.x];
+    AnimationAttachmentData attachment = (*frame).attachments[dispatchId.x];
     if (attachment.parentRow == NO_PARENT_ROW)
         return;
-    AnimatedEntity parent = frame->entities[attachment.parentRow];
-    AnimationMeshData *mesh = parent.mesh;
-    float4 *worlds = frame->pose + parent.firstNode * 6 + mesh->nodeCount * 3;
+    AnimatedEntity parent = (*frame).entities[attachment.parentRow];
+    GpuPtr<AnimationMeshData> mesh = parent.mesh;
+    GpuPtr<float4> worlds = (*frame).pose + parent.firstNode * 6 + (*mesh).nodeCount * 3;
     float3x4 local;
     local[0] = attachment.local[0];
     local[1] = attachment.local[1];
@@ -626,38 +626,38 @@ void attachMain(uint3 dispatchId : SV_DispatchThreadID)
     transform.normalMatrix = getNormalMatrix((float3x3)world);
     // The other slot holds the frame before only when that frame ran this pass, with the child and its parent posed.
     uint resetSync = max(attachment.resetSync, parent.resetSync);
-    bool reset = frame->previousSync + 1 != frame->sync || resetSync > frame->previousSync;
-    InstanceTransform previous = reset ? transform : frame->previousTransforms[attachment.transformRow];
+    bool reset = (*frame).previousSync + 1 != (*frame).sync || resetSync > (*frame).previousSync;
+    InstanceTransform previous = reset ? transform : (*frame).previousTransforms[attachment.transformRow];
     float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                  float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
     for (uint i = 0; i < 3; ++i)
         transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
-    frame->transforms[attachment.transformRow] = transform;
+    (*frame).transforms[attachment.transformRow] = transform;
 }
 
 [shader("compute")]
 [numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
 void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    AnimationFrame *frame = pc.frame;
+    GpuPtr<AnimationFrame> frame = pc.frame;
     // Uniform over the group, so no thread is left waiting at a barrier.
-    if (groupId.x >= frame->entityCount)
+    if (groupId.x >= (*frame).entityCount)
         return;
-    AnimatedEntity entity = frame->entities[groupId.x];
+    AnimatedEntity entity = (*frame).entities[groupId.x];
     if (entity.clip < 0)
         return;
 
-    AnimationMeshData *mesh = entity.mesh;
-    uint nodeCount = mesh->nodeCount;
-    float time = getClipTime(entity, frame->clock);
-    uint weightCount = mesh->weightCount;
-    int32_t *channels = mesh->channels + uint(entity.clip) * (nodeCount * 3 + weightCount);
-    float4 *locals = frame->pose + entity.firstNode * 6;
-    float4 *worlds = locals + nodeCount * 3;
+    GpuPtr<AnimationMeshData> mesh = entity.mesh;
+    uint nodeCount = (*mesh).nodeCount;
+    float time = getClipTime(entity, (*frame).clock);
+    uint weightCount = (*mesh).weightCount;
+    GpuPtr<int32_t> channels = (*mesh).channels + uint(entity.clip) * (nodeCount * 3 + weightCount);
+    GpuPtr<float4> locals = (*frame).pose + entity.firstNode * 6;
+    GpuPtr<float4> worlds = locals + nodeCount * 3;
 
     for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
     {
-        AnimationNodeData node = mesh->nodes[n];
+        AnimationNodeData node = (*mesh).nodes[n];
         int translation = channels[n * 3];
         int rotation = channels[n * 3 + 1];
         int scale = channels[n * 3 + 2];
@@ -680,13 +680,13 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // A weight is setMorphWeights's, else its clip's, else its rest weight.
     for (uint w = threadId.x; w < weightCount; w += ANIMATE_GROUP_SIZE)
     {
-        float weight = frame->weightOverrides[entity.firstWeight + w];
+        float weight = (*frame).weightOverrides[entity.firstWeight + w];
         if (asuint(weight) == NO_WEIGHT_OVERRIDE)
         {
             int sampler = channels[nodeCount * 3 + w];
-            weight = sampler >= 0 ? sampleChannel(mesh, sampler, time, false).x : mesh->weights[w];
+            weight = sampler >= 0 ? sampleChannel(mesh, sampler, time, false).x : (*mesh).weights[w];
         }
-        frame->weights[entity.firstWeight + w] = weight;
+        (*frame).weights[entity.firstWeight + w] = weight;
     }
     AllMemoryBarrierWithGroupSync();
 
@@ -694,11 +694,11 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
     {
         float3x4 world = loadRows(locals + n * 3);
-        int parent = mesh->nodes[n].parent;
+        int parent = (*mesh).nodes[n].parent;
         while (parent >= 0)
         {
             world = mulAffine(loadRows(locals + uint(parent) * 3), world);
-            parent = mesh->nodes[parent].parent;
+            parent = (*mesh).nodes[parent].parent;
         }
         storeRows(worlds + n * 3, world);
     }
@@ -706,22 +706,22 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     // A joint's matrix moves a bind-pose vertex with the joint: the node's world matrix now, times the inverse of the
     // one it had in the bind pose.
-    for (uint j = threadId.x; j < mesh->jointCount; j += ANIMATE_GROUP_SIZE)
+    for (uint j = threadId.x; j < (*mesh).jointCount; j += ANIMATE_GROUP_SIZE)
     {
-        AnimationJointData joint = mesh->joints[j];
+        AnimationJointData joint = (*mesh).joints[j];
         float3x4 inverseBind;
         inverseBind[0] = joint.inverseBind[0];
         inverseBind[1] = joint.inverseBind[1];
         inverseBind[2] = joint.inverseBind[2];
-        storeRows(frame->joints + (entity.firstJoint + j) * 3, mulAffine(loadRows(worlds + joint.node * 3), inverseBind));
+        storeRows((*frame).joints + (entity.firstJoint + j) * 3, mulAffine(loadRows(worlds + joint.node * 3), inverseBind));
     }
     AllMemoryBarrierWithGroupSync();
 
     // The other slot holds the frame before only when that frame ran this pass, and this entity's pose then.
-    bool reset = frame->previousSync + 1 != frame->sync || entity.resetSync > frame->previousSync;
-    for (uint k = threadId.x; k < mesh->subMeshCount; k += ANIMATE_GROUP_SIZE)
+    bool reset = (*frame).previousSync + 1 != (*frame).sync || entity.resetSync > (*frame).previousSync;
+    for (uint k = threadId.x; k < (*mesh).subMeshCount; k += ANIMATE_GROUP_SIZE)
     {
-        AnimationSubMeshData subMesh = mesh->subMeshes[k];
+        AnimationSubMeshData subMesh = (*mesh).subMeshes[k];
         uint row = entity.firstTransform + k;
 
         // A skinned sub-mesh ignores its node (glTF): its joints place its vertices, and the entity places them all. A
@@ -741,7 +741,7 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             world = mul(world, float4x4(node[0], node[1], node[2], float4(0.0, 0.0, 0.0, 1.0)));
             if (subMesh.vertexCount > 0)
             {
-                GeometryData base = frame->geometry[subMesh.geometryIndex];
+                GeometryData base = (*frame).geometry[subMesh.geometryIndex];
                 transform.boundsCenter = base.boundsCenter;
                 transform.boundsRadius = base.boundsRadius + growth;
             }
@@ -762,12 +762,12 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         transform.translationLow = entity.translationLow + float3(world[0].w, world[1].w, world[2].w);
         transform.normalMatrix = getNormalMatrix((float3x3)world);
         // The frame before's rows, with its translation minus this one's (renderSpace.slang).
-        InstanceTransform previous = reset ? transform : frame->previousTransforms[row];
+        InstanceTransform previous = reset ? transform : (*frame).previousTransforms[row];
         float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                      float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
         for (uint i = 0; i < 3; ++i)
             transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
-        frame->transforms[row] = transform;
+        (*frame).transforms[row] = transform;
     }
 }
 // clang-format on

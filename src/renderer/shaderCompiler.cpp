@@ -877,6 +877,35 @@ namespace rasm
             return valid;
         }
 
+        const char *getTargetName(ShaderCompiler::Target target)
+        {
+            switch (target)
+            {
+            case ShaderCompiler::Target::SPIRV:
+                return "SPIR-V";
+            case ShaderCompiler::Target::DXIL:
+                return "DXIL";
+            case ShaderCompiler::Target::MSL:
+                return "MSL";
+            case ShaderCompiler::Target::HLSL:
+                return "HLSL";
+            case ShaderCompiler::Target::GLSL:
+                return "GLSL";
+            case ShaderCompiler::Target::WGSL:
+                return "WGSL";
+            }
+            return "an unknown target";
+        }
+
+        // A pack's code is for one target: a renderer for another cannot use it.
+        bool checkPackTarget(const ShaderPack &pack, ShaderCompiler::Target target, std::string &error)
+        {
+            if (pack.getTarget() == target)
+                return true;
+            error = std::string("it holds ") + getTargetName(pack.getTarget()) + " code, and this renderer needs " + getTargetName(target);
+            return false;
+        }
+
         // A source's variant: its first lines when they are #define lines, which getShaderVariant puts before a file.
         std::string getVariantDefines(const std::string &source)
         {
@@ -943,7 +972,7 @@ namespace rasm
         {
             pack = std::make_unique<ShaderPack>();
             std::string error;
-            if (pack->open(pathFromUtf8(packFile), error))
+            if (pack->open(pathFromUtf8(packFile), error) && checkPackTarget(*pack, target, error))
                 spdlog::info("Shader pack {}: {} shaders", packFile, pack->getCount());
             else
             {
@@ -988,7 +1017,7 @@ namespace rasm
         }
         pack = std::make_unique<ShaderPack>();
         std::string error;
-        if (!pack->open(pathFromUtf8(packFile), error))
+        if (!pack->open(pathFromUtf8(packFile), error) || !checkPackTarget(*pack, target, error))
         {
             spdlog::error("Cannot use the shader pack {}: {}.", packFile, error);
             return false;
@@ -1289,6 +1318,7 @@ namespace rasm
 
     // For rasm-cook: each request read or compiled like a prefetch (on the workers, or here without them), with what a
     // cache entry holds of it. packable is false for a shader that includes a file outside lib/, which its key misses.
+    // Its structs are checked against the C++ ones as a renderer checks them, so a pack of any target is known to match.
     bool ShaderCompiler::compileShaders(const Request *requests, uint32_t count, CachedShader *shaders, bool *packable)
     {
         prefetch(requests, count, false);
@@ -1298,23 +1328,33 @@ namespace rasm
         {
             const Request &request = requests[i];
             const CacheKey key = getRequestKey(request.source, request.outputPath, request.entryPoint);
+            packable[i] = true;
             std::unique_lock lock(mutex);
             const auto found = prefetches.find(toHex(key));
-            if (found != prefetches.end() && found->second.state == PrefetchState::DONE)
-            {
-                shaders[i] = found->second.shader;
-                packable[i] = found->second.cacheable;
-                continue;
-            }
             if (found != prefetches.end() && found->second.state == PrefetchState::FAILED)
             {
                 compiled = false;
                 continue;
             }
-            lock.unlock();
-            packable[i] = true;
-            if (!readStoredEntry(key, shaders[i]) && !compileEntry(*mainContext, key, request.source, request.outputPath, request.entryPoint, shaders[i], false, &packable[i]))
+            if (found != prefetches.end() && found->second.state == PrefetchState::DONE)
+            {
+                shaders[i] = found->second.shader;
+                packable[i] = found->second.cacheable;
+            }
+            else
+            {
+                lock.unlock();
+                if (!readStoredEntry(key, shaders[i]) && !compileEntry(*mainContext, key, request.source, request.outputPath, request.entryPoint, shaders[i], false, &packable[i]))
+                {
+                    compiled = false;
+                    continue;
+                }
+            }
+            if (!validateRasmStructs(shaders[i].pushConstants, shaders[i].layouts))
+            {
+                spdlog::error("The C++ structs do not match the structs of '{}' (entry point {}).", request.outputPath, request.entryPoint);
                 compiled = false;
+            }
         }
         return compiled;
     }
@@ -1329,16 +1369,17 @@ namespace rasm
         return RASM_SLANG != 0;
     }
 
-    // Slang's release and a hash of everything else of the compiler that changes the SPIR-V (hashSlangCompiler), which a
-    // shader's key leaves out: rasm-cook keeps a pack's shaders only when it is the same.
-    std::string ShaderCompiler::getCompilerVersion()
+    // Slang's release and a hash of everything else of the compiler that changes the target's code (hashSlangCompiler: for
+    // DXIL, DXC too), which a shader's key leaves out: rasm-cook keeps a pack's shaders only when it is the same.
+    std::string ShaderCompiler::getCompilerVersion(Target target)
     {
 #if RASM_SLANG
         CacheKey key;
         hashNumber(key, SHADER_CACHE_KEY_VERSION);
-        hashSlangCompiler(key, Target::SPIRV);
+        hashSlangCompiler(key, target);
         return getSlangVersion() + " " + toHex(key);
 #else
+        (void)target;
         return {};
 #endif
     }

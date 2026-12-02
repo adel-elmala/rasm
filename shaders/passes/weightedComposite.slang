@@ -36,14 +36,14 @@ struct FragmentOutput
 float4 loadWeighted(uint texture, int2 pixel, uint sample)
 {
 #if defined(RASM_PER_SAMPLE)
-    return gMsTextures[texture].Load(pixel, int(sample));
+    return getMsTexture(texture).Load(pixel, int(sample));
 #elif defined(RASM_MULTISAMPLED)
     float4 sum = float4(0.0);
-    for (uint s = 0; s < pc.scene->weightedSamples; ++s)
-        sum += gMsTextures[texture].Load(pixel, int(s));
-    return sum / float(pc.scene->weightedSamples);
+    for (uint s = 0; s < (*pc.scene).weightedSamples; ++s)
+        sum += getMsTexture(texture).Load(pixel, int(s));
+    return sum / float((*pc.scene).weightedSamples);
 #else
-    return gTextures[texture].Load(int3(pixel, 0));
+    return getTexture(texture).Load(int3(pixel, 0));
 #endif
 }
 
@@ -64,10 +64,10 @@ float4 fragMain(VSOutput input
 #if !defined(RASM_PER_SAMPLE)
     uint sample         = 0;
 #endif
-    SceneData *scene    = pc.scene;
+    GpuPtr<SceneData> scene    = pc.scene;
     int2 pixel          = int2(input.pos.xy);
     // With motion the coverage is the alpha of the target that sums the motion in rg (BlendMode::WEIGHTED_MOTION).
-    float4 sums         = loadWeighted(scene->weightedCoverage, pixel, sample);
+    float4 sums         = loadWeighted((*scene).weightedCoverage, pixel, sample);
 #if defined(RASM_MOTION_VECTORS)
     float coverage      = saturate(sums.a);
 #else
@@ -76,7 +76,7 @@ float4 fragMain(VSOutput input
     // Nothing weighted here: the blend keeps what is behind.
     if (coverage <= 0.0)
         discard;
-    float4 accum        = loadWeighted(scene->weightedAccum, pixel, sample);
+    float4 accum        = loadWeighted((*scene).weightedAccum, pixel, sample);
     float3 mean         = accum.rgb / max(accum.a, 1e-6);
     float4 color        = float4(mean * coverage, coverage);
 #if defined(RASM_MOTION_VECTORS)

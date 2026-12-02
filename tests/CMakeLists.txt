@@ -19,6 +19,7 @@ add_executable(rasm_tests
             "cameraTests.cpp"
             "environmentTests.cpp"
             "gltfImportTests.cpp"
+            "gpuPtrTests.cpp"
             "gpuTableTests.cpp"
             "handleTests.cpp"
             "importMeshText.cpp"

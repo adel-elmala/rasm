@@ -85,8 +85,8 @@ float4 blendOver(float4 below, float3 color, float alpha)
 [shader("fragment")]
 FragmentOutput fragMain(VSOutput input)
 {
-    GridData grid       = pc.scene->grid;
-    float4x4 projection = pc.scene->projection;
+    GridData grid       = (*pc.scene).grid;
+    float4x4 projection = (*pc.scene).projection;
     // The pixel's ray in view space, as sky.slang finds it. An orthographic ray starts across the near plane; its
     // jitter is in the projection's offset, a perspective one's comes off the pixel's NDC.
     bool perspective    = projection[3][3] == 0.0;
@@ -94,7 +94,7 @@ FragmentOutput fragMain(VSOutput input)
     float3 viewRay      = float3(0.0, 0.0, -1.0);
     if (perspective)
     {
-        float2 ndc      = input.ndc - pc.scene->jitter;
+        float2 ndc      = input.ndc - (*pc.scene).jitter;
 #if defined(RASM_EXPORT_VIEW)
         // An export tile's window: the projection's off-center terms (its jitter is in them too).
         ndc             = input.ndc + float2(projection[0][2], projection[1][2]);
@@ -104,7 +104,7 @@ FragmentOutput fragMain(VSOutput input)
     else
         viewOrigin      = float3((input.ndc.x - projection[0][3]) / projection[0][0], (input.ndc.y - projection[1][3]) / projection[1][1], 0.0);
     // Render space has the world's axes, and the view's origin at the camera: the view matrix is its turn alone.
-    float3x3 toWorld    = transpose((float3x3)pc.scene->view);
+    float3x3 toWorld    = transpose((float3x3)(*pc.scene).view);
     float3 origin       = mul(toWorld, viewOrigin);
     float3 direction    = mul(toWorld, viewRay);
     float facing        = dot(direction, grid.normal);
@@ -118,7 +118,7 @@ FragmentOutput fragMain(VSOutput input)
     float2 dy           = ddy(cells);
     float2 derivative   = float2(length(float2(dx.x, dy.x)), length(float2(dx.y, dy.y)));
 
-    float4 clip         = mul(projection, mul(pc.scene->view, float4(hit, 1.0)));
+    float4 clip         = mul(projection, mul((*pc.scene).view, float4(hit, 1.0)));
     float depth         = clip.z / clip.w;
     if (grid.levelCount == 0 || !(clip.w > 0.0) || !(depth >= 0.0 && depth <= 1.0) || !all(isfinite(derivative)))
         discard;
@@ -165,7 +165,7 @@ FragmentOutput fragMain(VSOutput input)
     output.depth        = depth;
 #if defined(RASM_MOTION_VECTORS)
     // The plane stands still in the world: only the camera moves it. Premultiplied like the color, as the blend run's.
-    float4 previousClip = mul(pc.scene->previousViewProjection, float4(hit, 1.0));
+    float4 previousClip = mul((*pc.scene).previousViewProjection, float4(hit, 1.0));
     output.motion       = float4(getMotion(removeJitter(pc.scene, clip), previousClip) * color.a, 0.0, color.a);
 #endif
     return output;

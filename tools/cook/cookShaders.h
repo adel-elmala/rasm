@@ -1,6 +1,8 @@
 // clang-format off
 #pragma once
 
+#include "renderer/shaderCompiler.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,6 +17,9 @@ namespace rasm
         std::string                 record;                                 // empty: none. The application's shaders made in code (RendererConfig::shaderRecord)
         std::string                 depfile;                                // empty: none. Make syntax: the pack, then every file read
         uint32_t                    threads         = 0;                    // 0: the hardware's
+        ShaderCompiler::Target      target          = ShaderCompiler::Target::SPIRV;    // SPIRV or DXIL (needs DXC beside Slang: RASM_D3D12)
+        uint32_t                    shardIndex      = 0;                    // with shardCount > 1, only every shardCount-th shader from this one
+        uint32_t                    shardCount      = 1;
     };
 
     struct ShaderCookStats

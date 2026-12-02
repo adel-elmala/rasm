@@ -9,6 +9,12 @@ option(RASM_SLANG "Build with Slang, which compiles the shaders at run time; OFF
 if (RASM_SLANG)
     list(APPEND VCPKG_MANIFEST_FEATURES "slang")
 endif()
+# Phase 6 of the development plan builds the D3D12 backend in steps. So far the option brings DXC, which Slang needs to
+# compile the shaders to DXIL (rasm-cook shaders --target dxil), and puts its DLLs next to each executable.
+option(RASM_D3D12 "Build for D3D12 (Windows). So far: DXC, for the DXIL shader target" OFF)
+if (RASM_D3D12)
+    list(APPEND VCPKG_MANIFEST_FEATURES "d3d12")
+endif()
 
 project(rasm VERSION 0.1.0 LANGUAGES CXX)
 
@@ -50,6 +56,15 @@ if (RASM_ENABLE_AVX2)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
+
+if (RASM_D3D12)
+    if (NOT WIN32)
+        message(FATAL_ERROR "RASM_D3D12 is for Windows")
+    endif()
+    # Slang loads dxcompiler.dll, which loads dxil.dll; nothing links them. The port names dxil.dll's Release path wrong,
+    # so both are found beside dxcompiler.dll.
+    find_package(directx-dxc CONFIG REQUIRED)
+endif()
 
 include(GNUInstallDirs)
 include(RasmAnalysis)

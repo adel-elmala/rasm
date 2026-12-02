@@ -47,7 +47,7 @@ namespace rasm
             case Backend::VULKAN:
                 return ShaderCompiler::Target::SPIRV;
             case Backend::DX12:
-                return ShaderCompiler::Target::HLSL;
+                return ShaderCompiler::Target::DXIL;
             case Backend::METAL:
                 return ShaderCompiler::Target::MSL;
             case Backend::WEBGPU:

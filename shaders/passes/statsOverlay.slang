@@ -2,11 +2,13 @@
 // The stats overlay: an opaque panel in the top-left corner with a grid of characters in an 8x8 bitmap font.
 // Two triangles cover the panel, and the fragment shader looks up each pixel's character and glyph bit.
 
+#include "gpuPtr.slang"
+
 struct PushConstants
 {
-    uint*   textPtr;    // columns * rows characters, row by row, 4 per uint with the first in the low byte
-    uint    grid;       // columns | rows << 8 | scale << 16, scale being screen pixels per font pixel
-    uint    screen;     // width | height << 16, in pixels
+    GpuPtr<uint> textPtr; // columns * rows characters, row by row, 4 per uint with the first in the low byte
+    uint         grid;    // columns | rows << 8 | scale << 16, scale being screen pixels per font pixel
+    uint         screen;  // width | height << 16, in pixels
 };
 
 [[vk::push_constant]]

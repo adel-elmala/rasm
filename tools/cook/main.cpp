@@ -27,11 +27,15 @@ namespace
         "Models are .gltf, .glb and .obj files; a folder adds every model under it. A model or texture whose files and\n"
         "options are unchanged since the last cook is skipped.\n"
         "\n"
-        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--list <file>] [--record <file>] [--depfile <file>] [--threads <n>]\n"
+        "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--target spirv|dxil] [--list <file>] [--record <file>] [--depfile <file>]\n"
+        "                    [--threads <n>] [--shard <i>/<n>]\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
         "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
         "                           ask for, so a game starts without compiling and can ship a RASM built without Slang\n"
+        "  --target spirv|dxil      spirv (default): Vulkan's code; dxil: D3D12's, shader model 6.6, which needs DXC beside\n"
+        "                           Slang (a build with RASM_D3D12)\n"
+        "  --shard <i>/<n>          only every n-th shader, from the i-th (0 to n - 1), so n processes share a cook\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
         "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
         "  --record <file>          the application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them\n"
@@ -66,6 +70,18 @@ namespace
         return true;
     }
 
+    // "<i>/<n>", with i < n.
+    bool parseShard(const char *text, uint32_t &index, uint32_t &count)
+    {
+        char *end = nullptr;
+        index = static_cast<uint32_t>(std::strtoul(text, &end, 10));
+        if (end == text || *end != '/')
+            return false;
+        const char *countText = end + 1;
+        count = static_cast<uint32_t>(std::strtoul(countText, &end, 10));
+        return end != countText && *end == '\0' && index < count;
+    }
+
     int cookShaderPack(int argc, char **argv)
     {
         rasm::ShaderCookOptions options;
@@ -85,6 +101,24 @@ namespace
                 options.depfile = argv[++i];
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else if (std::strcmp(arg, "--shard") == 0 && hasValue)
+            {
+                if (!parseShard(argv[++i], options.shardIndex, options.shardCount))
+                {
+                    spdlog::error("rasm-cook shaders: --shard {}: expected <i>/<n> with i < n.", argv[i]);
+                    return 2;
+                }
+            }
+            else if (std::strcmp(arg, "--target") == 0 && hasValue)
+            {
+                const char *target = argv[++i];
+                if (std::strcmp(target, "spirv") != 0 && std::strcmp(target, "dxil") != 0)
+                {
+                    spdlog::error("rasm-cook shaders: --target {}: expected spirv or dxil.", target);
+                    return 2;
+                }
+                options.target = std::strcmp(target, "dxil") == 0 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+            }
             else
             {
                 spdlog::error("rasm-cook shaders: unknown option {} (--help lists them).", arg);

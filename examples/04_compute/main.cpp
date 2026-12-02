@@ -58,9 +58,11 @@ int main(int argc, char **argv)
     const uint64_t particlesAddress = engine.getRenderContext().getBufferDeviceAddress(particles);
 
     auto animatePipeline = engine.createComputePipeline("animate", R"(
+        #include "gpuPtr.slang"
+
         struct PushConstants
         {
-            float2* positions;
+            GpuPtr<float2> positions;
             uint count;
             float time;
         };
@@ -85,9 +87,11 @@ int main(int argc, char **argv)
 
     // Three vertices per particle, read from the buffer the compute pass wrote.
     auto drawPipeline = engine.createPipeline("particles", R"(
+        #include "gpuPtr.slang"
+
         struct PushConstants
         {
-            float2* positions;
+            GpuPtr<float2> positions;
             float aspect;
             uint count;
         };

@@ -37,20 +37,20 @@ struct VSOutput
     float2 uv0            : TEXCOORD0;
     float2 uv1            : TEXCOORD1;
     float2 uv2            : TEXCOORD2;
-    nointerpolation uint materialIndex;
-    nointerpolation float handedness;   // -1 when the model matrix mirrors the mesh; twice that when its surface takes no decal
+    nointerpolation uint materialIndex : MATERIAL;
+    nointerpolation float handedness : HANDEDNESS;   // -1 when the model matrix mirrors the mesh; twice that when its surface takes no decal
 #if defined(RASM_MOTION_VECTORS)
     float4 currentClip   : TEXCOORD4;   // without jitter
     float4 previousClip  : TEXCOORD5;   // where the frame before drew the same point
 #endif
 #if defined(RASM_DEBUG_VIEW)
-    nointerpolation uint lod;           // the LOD the draw draws, for DEBUG_VIEW_LODS
-    nointerpolation uint meshlet;       // the draw's key, for DEBUG_VIEW_MESHLETS
+    nointerpolation uint lod : LOD;           // the LOD the draw draws, for DEBUG_VIEW_LODS
+    nointerpolation uint meshlet : MESHLET;       // the draw's key, for DEBUG_VIEW_MESHLETS
 #endif
 #if defined(RASM_PICK)
-    nointerpolation uint pickRow;       // the instance row
-    nointerpolation uint pickFeature;   // a vector feature's id
-    nointerpolation uint pickFlags;     // PICK_HIT_*
+    nointerpolation uint pickRow : PICK_ROW;       // the instance row
+    nointerpolation uint pickFeature : PICK_FEATURE;   // a vector feature's id
+    nointerpolation uint pickFlags : PICK_FLAGS;     // PICK_HIT_*
 #endif
 };
 
@@ -119,7 +119,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
     if ((*model).materialId == MaterialId.TERRAIN)
     {
-        TerrainVertex terrain   = getTerrainVertex(gTextures, (*model).terrain, modelMat, vert);
+        TerrainVertex terrain   = getTerrainVertex((*model).terrain, modelMat, vert);
         vert.pos                = terrain.position;
         vert.normal             = terrain.normal;
     }
@@ -232,7 +232,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     GpuPtr<MaterialData> material = (*pc.scene).materialsPtr + (*instance).materialIndex;
     gGlyph.matrix                 = getGlyphMatrix(glyph);
     gGlyph.normalMatrix           = getGlyphNormalMatrix(glyph);
-    gGlyph.color                  = getGlyphColor(gTextures, (*material).points, chunk, glyph);
+    gGlyph.color                  = getGlyphColor((*material).points, chunk, glyph);
     gGlyph.index                  = entry & 0xFFFF;
     VSOutput output               = getVertexOutput(instance, (*slot).row, (*shape).vertexOffset, input.vertexID, 0, 0);
     if (gGlyph.color.a < 0.0)
@@ -259,7 +259,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
 void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
-              out indices uint3 triangles[MESHLET_MAX_TRIANGLES], out vertices VSOutput vertices[MESHLET_MAX_VERTICES])
+              OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<VSOutput, MESHLET_MAX_VERTICES> vertices)
 {
     MeshletDraw meshlet = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
@@ -431,7 +431,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
 #endif
 #if defined(RASM_DEBUG_VIEW)
     // A debug view (Engine::setDebugView) shows a value of the fragment instead of its shading; cut-outs still cut.
-    return TO_OUTPUT(getDebugColor(gTextures, pc.scene, model, input.worldPosition, input.worldNormal, input.worldTangent, input.uv0, input.uv1, input.uv2,
+    return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, input.worldNormal, input.worldTangent, input.uv0, input.uv1, input.uv2,
                                    input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
 #else
     if ((*model).materialId == MaterialId.VECTOR)
@@ -452,7 +452,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     {
         MetallicRoughnessMaterial metallicRoughness = (*model).material.metallicRoughness;
         float2 uv = getTextureUV(model, TRANSFORM_BASE_COLOR, metallicRoughness.baseColorTextureCoordinate, input.uv0, input.uv1, input.uv2);
-        return TO_OUTPUT(toTarget(shadeUnlit(gTextures, metallicRoughness, uv, input.color), coverage));
+        return TO_OUTPUT(toTarget(shadeUnlit(metallicRoughness, uv, input.color), coverage));
     }
 
     Material material = (*model).material;
@@ -493,7 +493,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     info.environment.rotation       = (*pc.scene).environmentRotation;
     info.environment.orientation    = (*pc.scene).environmentOrientation;
 
-    return TO_OUTPUT(toTarget(shadePBR(gTextures, gCubeTextures, info), coverage));
+    return TO_OUTPUT(toTarget(shadePBR(info), coverage));
 #endif
 }
 

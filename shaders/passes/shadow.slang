@@ -18,7 +18,7 @@ float4 getDepthPosition(GpuPtr<InstanceData> instance, int vertexOffset, uint ve
     float4x4 world             = getWorldMatrix(pc.scene, instance);
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
     if ((*model).materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex(gTextures, (*model).terrain, world, vert).position;
+        vert.pos            = getTerrainVertex((*model).terrain, world, vert).position;
     return mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
 }
 
@@ -31,16 +31,19 @@ float4 vertMain(VSInput input) : SV_POSITION
     return getDepthPosition(instance, (*draw).vertexOffset, input.vertexID);
 }
 
+// unused is never written, so SPIR-V has no such output: it is there for DXIL, since Slang 2026.2 leaves "out vertices"
+// off a mesh shader's output of a struct with one field, which DXC then refuses.
 struct DepthVertex
 {
     float4 clipPosition     : SV_POSITION;
+    nointerpolation uint unused : UNUSED;
 };
 
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
 void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
-              out indices uint3 triangles[MESHLET_MAX_TRIANGLES], out vertices DepthVertex vertices[MESHLET_MAX_VERTICES])
+              OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<DepthVertex, MESHLET_MAX_VERTICES> vertices)
 {
     MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
@@ -63,7 +66,7 @@ struct MaskOutput
     float2 uv0              : TEXCOORD0;
     float2 uv1              : TEXCOORD1;
     float2 uv2              : TEXCOORD2;
-    nointerpolation uint materialIndex;
+    nointerpolation uint materialIndex : MATERIAL;
 };
 
 MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
@@ -72,7 +75,7 @@ MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint v
     float4x4 world             = getWorldMatrix(pc.scene, instance);
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
     if ((*model).materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex(gTextures, (*model).terrain, world, vert).position;
+        vert.pos            = getTerrainVertex((*model).terrain, world, vert).position;
 
     MaskOutput output       = {};
     output.clipPosition     = mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
@@ -97,7 +100,7 @@ MaskOutput vertMask(VSInput input)
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
 void meshMask(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
-              out indices uint3 triangles[MESHLET_MAX_TRIANGLES], out vertices MaskOutput vertices[MESHLET_MAX_VERTICES])
+              OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<MaskOutput, MESHLET_MAX_VERTICES> vertices)
 {
     MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);

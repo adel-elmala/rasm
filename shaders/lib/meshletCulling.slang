@@ -29,13 +29,13 @@ static const uint   STATS_MESHLETS_WHOLE = STATS_MESHLETS + 2;
 
 // Adds a 64-bit count, low word first, to counter[0] (low) and counter[1] (high). Not every backend has 64-bit
 // atomics, so a carry out of the low word goes into the high one.
-void addCount64(uint32_t *counter, uint low, uint high)
+void addCount64(GpuPtr<uint32_t> counter, uint low, uint high)
 {
     uint previousLow;
-    InterlockedAdd(counter[0], low, previousLow);
+    atomicAdd(counter, 0, low, previousLow);
     high += previousLow + low < previousLow ? 1 : 0;
     if (high > 0)
-        InterlockedAdd(counter[1], high);
+        atomicAdd(counter, 1, high);
 }
 
 // A meshlet's back-face test: meshoptimizer's cone test (meshopt_computeMeshletBounds), done in the instance's own
@@ -43,12 +43,12 @@ void addCount64(uint32_t *counter, uint low, uint high)
 // unevenly or mirrors, so the camera is moved into object space instead of the cone into world space. The test holds
 // only for runs culled by face (SceneData::coneRuns): a mirroring instance is drawn with FRONT culling, which drops the
 // same triangles.
-bool isMeshletBackFacing(SceneData *scene, InstanceData *instance, GeometryMeshlet meshlet)
+bool isMeshletBackFacing(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, GeometryMeshlet meshlet)
 {
     float4x4 world          = getWorldMatrix(scene, instance);
     // The normal matrix is the inverse transpose of the world matrix's 3x3, so its transpose is the inverse.
     float3x3 toObject       = transpose(getNormalMatrix(scene, instance));
-    float4 viewPoint        = scene->cullViewPoint;
+    float4 viewPoint        = (*scene).cullViewPoint;
     if (viewPoint.w == 0.0)
     {
         // An orthographic view looks the same way from everywhere.
@@ -61,9 +61,9 @@ bool isMeshletBackFacing(SceneData *scene, InstanceData *instance, GeometryMeshl
 }
 
 // A meshlet's place among an instance's visibility bits: the bit of meshlet m of the instance's LOD.
-bool readMeshletBit(SceneData *scene, InstanceData *instance, uint meshlet)
+bool readMeshletBit(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, uint meshlet)
 {
-    return (scene->meshletVisibilityPtr[uint(instance->meshletVisibility) + meshlet / 32] & (1u << (meshlet % 32))) != 0;
+    return ((*scene).meshletVisibilityPtr[uint((*instance).meshletVisibility) + meshlet / 32] & (1u << (meshlet % 32))) != 0;
 }
 
 struct MeshletChunk
@@ -75,14 +75,14 @@ struct MeshletChunk
 };
 
 // The chunk of a meshlet dispatch's or task draw's group: the run in pc.argument, the group among the run's chunks.
-MeshletChunk getMeshletChunk(SceneData *scene, uint3 groupId)
+MeshletChunk getMeshletChunk(GpuPtr<SceneData> scene, uint3 groupId)
 {
     MeshletChunk chunk;
     chunk.run           = pc.argument >> MESHLET_RUN_SHIFT;
     uint index          = groupId.y * MESHLET_DISPATCH_WIDTH + groupId.x;
-    chunk.valid         = index < scene->meshletArgsPtr[chunk.run].w;
-    chunk.index         = scene->runChunkFirst[chunk.run] + index;
-    chunk.entry         = chunk.valid ? scene->meshletChunksPtr[chunk.index] : uint4(0);
+    chunk.valid         = index < (*scene).meshletArgsPtr[chunk.run].w;
+    chunk.index         = (*scene).runChunkFirst[chunk.run] + index;
+    chunk.entry         = chunk.valid ? (*scene).meshletChunksPtr[chunk.index] : uint4(0);
     return chunk;
 }
 
@@ -94,15 +94,15 @@ groupshared uint    chunkCulled;
 // Tests a chunk's meshlets, a thread each, and returns the ones to draw in this phase as a 64-bit mask. Every thread of
 // the group calls it. The late phase also writes the chunk's visibility bits: each chunk holds 64 meshlets from a
 // multiple of 64, so its two words are its own. The meshlets drawn, their triangles and those culled go into the stats.
-uint2 cullMeshletChunk(SceneData *scene, MeshletChunk chunk, uint lane)
+uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
 {
     uint phase          = pc.argument & 1;
     uint4 entry         = chunk.entry;
-    DrawInfo draw       = scene->allDrawsPtr[entry.x];
-    InstanceData *instance = scene->instancesPtr + draw.firstInstance;
-    GeometryLod lod     = scene->geometryPtr[instance->geometryIndex].lods[entry.y & CHUNK_LOD_MASK];
-    bool late           = scene->hizLevelCount > 0 && phase == CULL_LATE;
-    bool hasBits        = scene->hizLevelCount > 0 && scene->meshletVisibilityPtr != nullptr && instance->meshletVisibility >= 0;
+    DrawInfo draw       = (*scene).allDrawsPtr[entry.x];
+    GpuPtr<InstanceData> instance = (*scene).instancesPtr + draw.firstInstance;
+    GeometryLod lod     = (*scene).geometryPtr[(*instance).geometryIndex].lods[entry.y & CHUNK_LOD_MASK];
+    bool late           = (*scene).hizLevelCount > 0 && phase == CULL_LATE;
+    bool hasBits        = (*scene).hizLevelCount > 0 && notNull((*scene).meshletVisibilityPtr) && (*instance).meshletVisibility >= 0;
     if (lane < 2)
     {
         chunkMask[lane] = 0;
@@ -128,15 +128,15 @@ uint2 cullMeshletChunk(SceneData *scene, MeshletChunk chunk, uint lane)
         else
         {
             uint index      = entry.z + lane;
-            GeometryMeshlet meshlet = scene->meshletsPtr[lod.firstMeshlet + index];
+            GeometryMeshlet meshlet = (*scene).meshletsPtr[lod.firstMeshlet + index];
             Sphere sphere   = getInstanceSphere(scene, instance, meshlet.center, meshlet.radius);
-            bool facing     = !(((scene->coneRuns >> chunk.run) & 1) != 0 && isMeshletBackFacing(scene, instance, meshlet));
+            bool facing     = !((((*scene).coneRuns >> chunk.run) & 1) != 0 && isMeshletBackFacing(scene, instance, meshlet));
             bool tested     = isInFrustum(scene, sphere) && facing;
             bool lastSeen   = !hasBits || readMeshletBit(scene, instance, index);
             // A meshlet the early phase leaves out is not culled yet: the late one decides. The last phase of the
             // frame counts the culled ones.
             bool culled     = false;
-            if (scene->hizLevelCount == 0)
+            if ((*scene).hizLevelCount == 0)
             {
                 visible     = tested;
                 culled      = !tested;
@@ -169,18 +169,18 @@ uint2 cullMeshletChunk(SceneData *scene, MeshletChunk chunk, uint lane)
 
     // The words past the LOD's meshlets belong to no meshlet: the instance's words cover only its LOD's.
     if (late && hasBits && (entry.y & CHUNK_WHOLE) == 0 && lane < 2 && entry.z + lane * 32 < lod.meshletCount)
-        scene->meshletVisibilityPtr[uint(instance->meshletVisibility) + entry.z / 32 + lane] = chunkBits[lane];
+        (*scene).meshletVisibilityPtr[uint((*instance).meshletVisibility) + entry.z / 32 + lane] = chunkBits[lane];
     uint2 mask          = uint2(chunkMask[0], chunkMask[1]);
     if (lane == 0)
     {
         uint visibleCount = countbits(mask.x) + countbits(mask.y);
         if (visibleCount > 0)
         {
-            InterlockedAdd(scene->cullStatsPtr[STATS_MESHLETS], visibleCount);
-            addCount64(scene->cullStatsPtr + STATS_TRIANGLES, chunkTriangles, 0);
+            atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS, visibleCount);
+            addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, chunkTriangles, 0);
         }
         if (chunkCulled > 0)
-            InterlockedAdd(scene->cullStatsPtr[STATS_MESHLETS_CULLED], chunkCulled);
+            atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_CULLED, chunkCulled);
     }
     return mask;
 }

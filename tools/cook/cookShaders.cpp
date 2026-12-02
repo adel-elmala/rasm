@@ -114,7 +114,7 @@ namespace rasm
         const std::filesystem::path out = pathFromUtf8(options.out);
         const uint32_t threads = options.threads > 0 ? options.threads : std::max(1u, std::thread::hardware_concurrency());
         ShaderCompiler compiler;
-        if (!compiler.initialize(ShaderCompiler::Target::SPIRV, options.shaderDir, "", threads))
+        if (!compiler.initialize(options.target, options.shaderDir, "", threads))
             return false;
 
         std::vector<ShaderCompiler::Request> requests;
@@ -177,9 +177,10 @@ namespace rasm
             ShaderPack pack;
             std::error_code error;
             std::string packError;
-            const std::string compilerVersion = ShaderCompiler::getCompilerVersion();
+            const std::string compilerVersion = ShaderCompiler::getCompilerVersion(options.target);
             bool sameEngine = true;
-            if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getCompiler() == compilerVersion && pack.readAll(previous))
+            uint32_t shardSlot = 0;
+            if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getTarget() == options.target && pack.getCompiler() == compilerVersion && pack.readAll(previous))
             {
                 sameEngine = pack.getEngine() == engine;
                 for (size_t i = 0; i < previous.size(); ++i)
@@ -207,6 +208,9 @@ namespace rasm
                     }
                     continue;
                 }
+                // A shard cooks every shardCount-th shader, so processes can share the work (tools/dxil_check.py).
+                if (options.shardCount > 1 && shardSlot++ % options.shardCount != options.shardIndex)
+                    continue;
                 PackedShader &shader = shaders.emplace_back();
                 shader.key = key;
                 shader.variantKey = variantKey;
@@ -253,7 +257,7 @@ namespace rasm
 
         stats.shaders = static_cast<uint32_t>(shaders.size());
         std::error_code error;
-        if (stats.written && !writeShaderPack(out, ShaderCompiler::getCompilerVersion(), engine, shaders))
+        if (stats.written && !writeShaderPack(out, options.target, ShaderCompiler::getCompilerVersion(options.target), engine, shaders))
             return false;
         // Up to date, but newer than its inputs, so a build does not run the cook again.
         if (!stats.written)

@@ -26,11 +26,11 @@ struct VSOutput
 [shader("vertex")]
 VSOutput vertMain(uint vertexID : SV_VertexID, uint drawIndex : SV_InstanceID)
 {
-    SceneData *scene        = pc.scene;
-    DrawInfo draw           = scene->allDrawsPtr[drawIndex];
+    GpuPtr<SceneData> scene        = pc.scene;
+    DrawInfo draw           = (*scene).allDrawsPtr[drawIndex];
     Sphere sphere           = getWorldSphere(scene, draw);
     bool inFrustum          = isInFrustum(scene, sphere);
-    bool drawn              = scene->hizLevelCount > 0 ? inFrustum && scene->visibilityPtr[draw.firstInstance] != 0 : scene->cullSlotsPtr[drawIndex] != CULLED;
+    bool drawn              = (*scene).hizLevelCount > 0 ? inFrustum && (*scene).visibilityPtr[draw.firstInstance] != 0 : (*scene).cullSlotsPtr[drawIndex] != CULLED;
 
     VSOutput output         = {};
     // Behind the near plane (z < 0), so the drawn draws' triangles are clipped away.
@@ -40,7 +40,7 @@ VSOutput vertMain(uint vertexID : SV_VertexID, uint drawIndex : SV_InstanceID)
     uint corner             = BOX_CORNERS[vertexID];
     float3 side             = float3(float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1)) * 2.0 - 1.0;
     float3 position         = sphere.center + side * sphere.radius;
-    output.clipPosition     = mul(scene->projection, mul(scene->view, float4(position, 1.0)));
+    output.clipPosition     = mul((*scene).projection, mul((*scene).view, float4(position, 1.0)));
     output.color            = inFrustum ? OCCLUDED_COLOR : OUTSIDE_COLOR;
     return output;
 }

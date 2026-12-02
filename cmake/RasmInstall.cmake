@@ -40,6 +40,11 @@ if (RASM_BUILD_TOOLS)
                 POST_EXCLUDE_REGEXES ${rasm_system_libraries}
                 DIRECTORIES ${rasm_vcpkg_libraries}
             FRAMEWORK DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    # Loaded by Slang at run time, so RUNTIME_DEPENDENCIES does not see them: rasm-cook shaders --target dxil needs them.
+    if (RASM_D3D12)
+        install(FILES $<TARGET_FILE:Microsoft::DirectXShaderCompiler> $<TARGET_FILE_DIR:Microsoft::DirectXShaderCompiler>/dxil.dll
+                DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    endif()
     install(EXPORT rasmCookTargets NAMESPACE rasm:: DESTINATION "${RASM_INSTALL_CONFIG_DIR}")
 endif()
 

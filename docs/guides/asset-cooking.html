@@ -859,11 +859,11 @@
 <p><samp>rasm-cook shaders</samp> (<code>cookShaders</code> in <code>tools/cook/cookShaders.cpp</code>) cooks the pack of <a href="#shader-pack">section 8</a>, and <code>rasm_cook_shaders</code> makes it a build step. <code>RendererConfig::shaderPack</code> (and <code>EngineConfig</code>'s; C: <code class="lang-text">shader_pack</code>, 1.21) names it; <code>RendererConfig::shaderPackOnly</code> (C: <code class="lang-text">shader_pack_only</code>, 1.23) makes it the only source of shaders, found by the <a href="#no-text">second key</a>, so a game ships no <samp>.slang</samp> file. The lists are the warm-up's own (<a href="shader-warmup.html#in-rasm">Shader warm-up</a>): <code>listPackShaders</code> runs <code>listWarmupShaders</code>, <code>listSceneShaders</code> and <code>listDebugShaders</code> over every case.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 16-byte header: magic RPAK, SHADER_PACK_VERSION, the index size. The index: the compiler that cooked it, the engine version, the struct layouts per push constant struct, the count, then per shader its 16-byte key, its 16-byte variant key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the SPIR-V, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key (findVariant by variant key, in a second order made at open), then reads one entry, checks its checksum and decodes it.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="The bytes of a .rpak file. A 20-byte header: magic RPAK, SHADER_PACK_VERSION, the target of its code (SPIR-V or DXIL), the index size. The index: the compiler that cooked it, the engine version, the struct layouts per push constant struct, the count, then per shader its 16-byte key, its 16-byte variant key, module name, entry point, offset, size and checksum, sorted by key, then the index's checksum. Then the entries, each the code, the push constants' struct name and the struct layouts. At startup ShaderPack::open reads the header and the index only; ShaderPack::find binary-searches the index by key (findVariant by variant key, in a second order made at open), then reads one entry, checks its checksum and decodes it.">
     <text x="20" y="22" class="title t-mem">shaders.rpak, little-endian</text>
     <rect x="20" y="34" width="70" height="44" rx="4" class="mem"/>
     <text x="55" y="53" class="mid small">header</text>
-    <text x="55" y="69" class="mid small mono">16 B</text>
+    <text x="55" y="69" class="mid small mono">20 B</text>
     <rect x="90" y="34" width="220" height="44" rx="4" class="mem o-75"/>
     <text x="200" y="53" class="mid small">index, sorted by key</text>
     <text x="200" y="69" class="mid small">+ its checksum</text>
@@ -871,7 +871,7 @@
     <path d="M370,34 V78 M440,34 V78 M520,34 V78 M600,34 V78 M680,34 V78" class="grid"/>
     <text x="525" y="61" class="mid small">entries: one per shader</text>
 
-    <text x="20" y="108" class="small">RPAK · version · index size</text>
+    <text x="20" y="108" class="small">RPAK · version · target · index size</text>
     <line x1="55" y1="78" x2="55" y2="96" class="arrow thin" marker-end="url(#ah)"/>
     <rect x="90" y="122" width="300" height="94" rx="6" class="zone"/>
     <text x="102" y="140" class="small title">an index row</text>
@@ -882,7 +882,7 @@
     <line x1="200" y1="78" x2="200" y2="118" class="arrow thin" marker-end="url(#ah)"/>
     <rect x="420" y="122" width="320" height="94" rx="6" class="zone"/>
     <text x="432" y="140" class="small title">an entry, as a cache entry's payload</text>
-    <text x="432" y="158" class="small mono">SPIR-V</text>
+    <text x="432" y="158" class="small mono">SPIR-V or DXIL</text>
     <text x="432" y="174" class="small mono">push constants' struct name</text>
     <text x="432" y="190" class="small mono">StructLayouts, in name order</text>
     <text x="432" y="206" class="small t-faint">checked by validateRasmStructs at use</text>
@@ -901,7 +901,8 @@
   <tr><td>No compiler</td><td>an error names the shader</td><td>The CMake option <samp>RASM_SLANG</samp> (on by default) builds <code>src/renderer/slangCompiler.cpp</code> and links Slang. Off, <code>rasm::renderer</code> has no Slang: without a pack the renderer does not start, and a shader the pack lacks logs <samp>Shader '...' (entry point ...) is not in the shader pack</samp>.</td></tr>
   <tr><td>Variants</td><td>every one the engine can ask for</td><td><code>listPackShaders</code>: the warm-up's list with every device feature on, for each case of sample rate shading and an encoded swapchain view (the only features that change a source rather than add shaders), each of the 8 kinds of scene target (motion, samples, export) and each debug variant: 216 shaders, 16 MB.</td></tr>
   <tr><td>Application shaders</td><td>listed by the game, or recorded</td><td><samp>--list &lt;file&gt;</samp> (<code>parseShaderList</code>): <samp>&lt;name&gt; &lt;stage&gt; &lt;entry point&gt; &lt;file&gt;</samp>, the name given to <code>createPipeline</code>, <code>createComputePipeline</code> or <code>createShader</code>. The source must be the file's text; the key leaves out carriage returns, so CRLF and LF files and text and binary reads give one key. Shaders made in code: <code>RendererConfig::shaderRecord</code> (C: <code class="lang-text">shader_record</code>, 1.23) names a file to which <code>ShaderCompiler::writeRecord</code> adds, at shutdown, each request the pack did not hold (<code>writeShaderRecord</code>; a request with the variant key of one in the file replaces it), and <samp>--record &lt;file&gt;</samp> (<samp>RECORD</samp> in <code>rasm_cook_shaders</code>) cooks them. A recorded shader with the variant key of one the engine lists is left out with a warning.</td></tr>
-  <tr><td>Incremental</td><td>keep what is the same</td><td>An entry of the pack at <samp>--out</samp> is kept when its key is still asked for and the pack was cooked by this compiler (<code>getCompilerVersion</code>: Slang's release and a hash of its library file and every compile option); a pack with nothing new is not written (its time is set, so the build step does not run again). Cooks on 3 and 24 threads give the same bytes; a Debug cook gives the same shaders, with its Debug Slang library named in the header.</td></tr>
+  <tr><td>Targets</td><td>one pack per graphics API</td><td><samp>--target spirv</samp> (the default) or <samp>dxil</samp> (shader model 6.6, with <code>RASM_DXIL</code> defined; it needs the DXC a build with <code>RASM_D3D12</code> puts beside Slang). The header names the target (<code>ShaderPack::getTarget</code>), and a renderer refuses a pack of another target: <samp>it holds DXIL code, and this renderer needs SPIR-V</samp>. The cook checks every compiled shader's structs against the C++ ones (<code>validateRasmStructs</code>), so a DXIL pack is checked before any D3D12 device reads it.</td></tr>
+  <tr><td>Incremental</td><td>keep what is the same</td><td>An entry of the pack at <samp>--out</samp> is kept when its key is still asked for and the pack was cooked by this compiler for this target (<code>getCompilerVersion(target)</code>: Slang's release and a hash of its library file, every compile option and, for DXIL, DXC's library files); a pack with nothing new is not written (its time is set, so the build step does not run again). Cooks on 3 and 24 threads give the same bytes; a Debug cook gives the same shaders, with its Debug Slang library named in the header.</td></tr>
 </table>
 </div>
 

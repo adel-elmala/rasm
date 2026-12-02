@@ -32,6 +32,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "spirv"
 PACK_MAGIC = 0x4B415052
+TARGET_SPIRV = 0  # ShaderCompiler::Target, in the header from version 3
 DEBUG_OPS = {"OpName", "OpMemberName", "OpSource", "OpSourceContinued", "OpSourceExtension", "OpString", "OpLine",
              "OpNoLine", "OpModuleProcessed"}
 ID = re.compile(r"%(\w+)")
@@ -82,7 +83,8 @@ def read_pack(path):
     header = Reader(data)
     if header.number() != PACK_MAGIC:
         sys.exit(f"{path}: not a shader pack")
-    header.number()
+    if header.number() >= 3 and header.number() != TARGET_SPIRV:
+        sys.exit(f"{path}: not a SPIR-V pack")
     index_size = header.number64()
     payload_start = header.position + index_size + 8
     index = Reader(data, header.position)
