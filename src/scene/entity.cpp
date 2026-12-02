@@ -105,6 +105,7 @@ namespace rasm
             spdlog::error("destroyEntity: entity handle {{{}, {}}} is invalid or was destroyed.", entity.index, entity.generation);
             return;
         }
+        releaseEntityAttachments(entity);
         releaseEntityRows(entity);
         EntityDrawState &state = gpuScene->entities[entity.index];
         // Only an entity that moved can be on the motion lists, which syncGpuScene walks every frame without checks.

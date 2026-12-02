@@ -290,6 +290,8 @@ namespace rasm
         // Removed and destroyed entities stay in Scene::entities until it is compacted, and a removed one added again may
         // be there twice.
         std::vector<uint8_t> seen(registry.entities.size(), 0);
+        std::vector<int32_t> fileIndices(registry.entities.size(), -1);
+        std::vector<EntityHandle> savedHandles;
         for (const EntityHandle handle : sceneRef.entities)
         {
             if (!renderer.isLive(handle) || handle.index >= gpuScene.entities.size() || (gpuScene.entities[handle.index].scenes & bit) == 0 || seen[handle.index] != 0)
@@ -324,8 +326,38 @@ namespace rasm
                 }
                 saved.morphed = state.morphOverride;
                 saved.morphWeights = state.morphWeights;
+                if (state.rootNode >= 0)
+                {
+                    saved.rootNode = state.rootNode;
+                    if (static_cast<size_t>(state.rootNode) < mesh.animationNodeNames.size())
+                        saved.rootNodeName = mesh.animationNodeNames[state.rootNode];
+                }
             }
+            fileIndices[handle.index] = static_cast<int32_t>(data.entities.size());
+            savedHandles.push_back(handle);
             data.entities.push_back(std::move(saved));
+        }
+        // An attached entity names its parent in the file; one whose parent is not in it is saved where it is now.
+        for (size_t i = 0; i < savedHandles.size(); ++i)
+        {
+            const EntityHandle handle = savedHandles[i];
+            if (handle.index >= animation.attachments.size() || !animation.attachments[handle.index].parent.isValid())
+                continue;
+            const EntityAttachment &attachment = animation.attachments[handle.index];
+            SceneFileEntity &saved = data.entities[i];
+            const int32_t parent = fileIndices[attachment.parent.index];
+            if (parent >= 0)
+            {
+                const Mesh &parentMesh = registry.meshes[registry.entities[attachment.parent.index].mesh.index];
+                saved.parent = parent;
+                saved.parentNode = static_cast<int32_t>(attachment.node);
+                if (attachment.node < parentMesh.animationNodeNames.size())
+                    saved.parentNodeName = parentMesh.animationNodeNames[attachment.node];
+                continue;
+            }
+            glm::dmat4 node(1.0);
+            if (renderer.sampleNodeTransform(attachment.parent, attachment.node, node))
+                saved.transform = toTransform(node * saved.transform.toMatrix());
         }
 
         std::vector<uint8_t> seenCameras(registry.cameras.size(), 0);
@@ -519,6 +551,28 @@ namespace rasm
             }
             if (saved.morphed)
                 renderer.setMorphWeights(entity, saved.morphWeights.data(), static_cast<uint32_t>(saved.morphWeights.size()));
+            if (saved.rootNode >= 0)
+            {
+                const int32_t node = saved.rootNodeName.empty() || !renderer.isLoaded(mesh) ? -1 : renderer.findAnimationNode(mesh, saved.rootNodeName);
+                renderer.setRootMotion(entity, node >= 0 ? node : saved.rootNode);
+            }
+        }
+        // Attachments once every entity is made: a parent may come later in the file. Nodes by name once the mesh is in.
+        for (size_t i = 0; i < data.entities.size(); ++i)
+        {
+            const SceneFileEntity &saved = data.entities[i];
+            if (saved.parent < 0)
+                continue;
+            const EntityHandle parent = loaded.entities[static_cast<size_t>(saved.parent)];
+            const MeshHandle parentMesh = renderer.registry.entities[parent.index].mesh;
+            int32_t node = saved.parentNodeName.empty() || !renderer.isLoaded(parentMesh) ? -1 : renderer.findAnimationNode(parentMesh, saved.parentNodeName);
+            if (node < 0)
+                node = saved.parentNode;
+            if (!renderer.attachEntity(loaded.entities[i], parent, node))
+            {
+                error = fmt::format("entity '{}' can't be attached to entity '{}'", saved.name, data.entities[static_cast<size_t>(saved.parent)].name);
+                return false;
+            }
         }
 
         for (size_t i = 0; i < data.cameras.size(); ++i)

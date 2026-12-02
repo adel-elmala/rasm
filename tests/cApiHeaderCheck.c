@@ -21,6 +21,8 @@ static void RASM_CALL drawUi(void *userData)
 int main(void)
 {
     rasm_renderer_config config;
+    rasm_dmat4 nodeWorld;
+    rasm_dvec3 rootMotion;
     rasm_texture_desc texture;
     rasm_light_desc light;
     rasm_scene_environment environment;
@@ -205,6 +207,9 @@ int main(void)
     if (rasm_set_ui_callback(NULL, drawUi, NULL) != RASM_ERROR_INVALID_ARGUMENT || rasm_get_imgui_context(NULL) != NULL || rasm_get_ui_texture(NULL, uiTexture) != 0 ||
         rasm_check_imgui_layout(NULL, 0, 0, 0, 0, 0, 0) != RASM_ERROR_INVALID_ARGUMENT)
         return 36;
+    if (rasm_attach_entity(NULL, entity, entity, 0) != RASM_ERROR_INVALID_ARGUMENT || rasm_get_animation_node_transform(NULL, entity, 0, &nodeWorld) != RASM_ERROR_INVALID_ARGUMENT ||
+        rasm_take_root_motion(NULL, entity, &rootMotion) != RASM_ERROR_INVALID_ARGUMENT || sizeof(nodeWorld.m) != 16 * sizeof(double))
+        return 38;
     /* With Dear ImGui (RASM_IMGUI) the library has a version and allocators; without, neither. */
     imguiVersion = rasm_get_imgui_version(&imguiVersionNum);
     if (rasm_get_imgui_allocator_functions(&imguiAlloc, &imguiFree, &imguiUserData) != (imguiVersion != NULL ? RASM_OK : RASM_ERROR_FAILED) || (imguiVersion != NULL) != (imguiAlloc != NULL) ||

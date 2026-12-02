@@ -709,6 +709,7 @@ namespace rasm
                     writeInstanceRows(entity, false);
                     startPendingAnimation(entity);
                     poseAtRest(entity, gpuScene->syncCount);
+                    startAttachments(entity, gpuScene->syncCount);
                     if (state.waitingForTextures)
                         gpuScene->entitiesWaitingForTextures.push_back(entity);
                     else
@@ -814,8 +815,10 @@ namespace rasm
             gpuScene->instances.setRow(state.firstInstance + i, &row);
         }
 
-        // An animated entity's matrix also goes to its row of the animated entity table.
+        // An animated entity's matrix also goes to its row of the animated entity table, an attached one's to its rows
+        // of the attachment table.
         writeAnimationRow(entity);
+        writeAttachmentRows(entity);
         // A transform can start or stop mirroring the entity (D8).
         updateDrawModes(entity);
     }
@@ -832,7 +835,7 @@ namespace rasm
         {
             const SubMesh &subMesh = mesh.subMeshes[i];
             const Material &material = getSubMeshMaterial(*this, entityRef, subMesh);
-            const CullMode cullMode = getCullMode(material, entityRef.transform, subMesh.transform, animationCanMirror(entityRef.mesh, i));
+            const CullMode cullMode = getCullMode(material, entityRef.transform, subMesh.transform, animationCanMirror(entityRef.mesh, i) || attachmentCanMirror(entity));
             CullMode &storedCullMode = gpuScene->instanceCullModes[state.firstInstance + i];
             AlphaMode &storedAlphaMode = gpuScene->instanceAlphaModes[state.firstInstance + i];
             // A point cloud chunk is drawn only with a POINTS material, by the point run, which is not culled by face. A

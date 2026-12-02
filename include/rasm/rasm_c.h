@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    24
+#define RASM_C_API_VERSION_MINOR    25
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -2234,6 +2234,22 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_animation_event(rasm_renderer* re
 RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_count(rasm_renderer* renderer, rasm_mesh mesh);
 RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_name(rasm_renderer* renderer, rasm_mesh mesh, uint32_t index, char* buffer, uint32_t capacity);
 RASM_C_API int32_t          RASM_CALL rasm_find_animation_node(rasm_renderer* renderer, rasm_mesh mesh, const char* name);
+
+/* Added in 1.25: attachments, pose queries and root motion (both libraries). rasm_attach_entity makes the child's
+ * transform local to a node of the parent (rasm_find_animation_node), which the Animate pass follows on the GPU every
+ * frame; a child plays no animation of its own, and attachments do not chain. rasm_detach_entity leaves the child where
+ * it is now, as does destroying the parent. rasm_get_animation_node_transform gives a node's world matrix at the
+ * animation clock now, sampled on the CPU by the rules the GPU poses with. rasm_set_root_motion keeps a node's
+ * translation at each clip's first key in the pose (-1: none); rasm_take_root_motion gives its travel since the last
+ * call, in world space, for the caller to move the entity by. */
+typedef struct rasm_dmat4           { double m[16]; } rasm_dmat4;               /* column-major */
+
+RASM_C_API rasm_result      RASM_CALL rasm_attach_entity(rasm_renderer* renderer, rasm_entity child, rasm_entity parent, int32_t node);
+RASM_C_API rasm_result      RASM_CALL rasm_detach_entity(rasm_renderer* renderer, rasm_entity child);
+RASM_C_API rasm_result      RASM_CALL rasm_get_attachment(rasm_renderer* renderer, rasm_entity child, rasm_entity* parent, int32_t* node);
+RASM_C_API rasm_result      RASM_CALL rasm_get_animation_node_transform(rasm_renderer* renderer, rasm_entity entity, int32_t node, rasm_dmat4* world);
+RASM_C_API rasm_result      RASM_CALL rasm_set_root_motion(rasm_renderer* renderer, rasm_entity entity, int32_t node);
+RASM_C_API rasm_result      RASM_CALL rasm_take_root_motion(rasm_renderer* renderer, rasm_entity entity, rasm_dvec3* motion);
 
 #ifdef __cplusplus
 }

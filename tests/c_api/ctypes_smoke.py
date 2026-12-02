@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 24
+API_VERSION = (1 << 16) | 25
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -93,6 +93,10 @@ class Vec4(Structure):
 
 class Transform(Structure):
     _fields_ = [("position", Vec3), ("rotation", Vec4), ("scale", Vec3)]
+
+
+class DMat4(Structure):
+    _fields_ = [("m", c_double * 16)]
 
 
 class DVec3(Structure):
@@ -361,6 +365,12 @@ def declare(lib):
         "rasm_get_animation_event_count": (c_uint32, [c_void_p]),
         "rasm_get_animation_node_count": (c_uint32, [c_void_p, Handle]),
         "rasm_find_animation_node": (c_int32, [c_void_p, Handle, c_char_p]),
+        "rasm_attach_entity": (c_int32, [c_void_p, Handle, Handle, c_int32]),
+        "rasm_detach_entity": (c_int32, [c_void_p, Handle]),
+        "rasm_get_attachment": (c_int32, [c_void_p, Handle, POINTER(Handle), POINTER(c_int32)]),
+        "rasm_get_animation_node_transform": (c_int32, [c_void_p, Handle, c_int32, POINTER(DMat4)]),
+        "rasm_set_root_motion": (c_int32, [c_void_p, Handle, c_int32]),
+        "rasm_take_root_motion": (c_int32, [c_void_p, Handle, POINTER(DVec3)]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -798,12 +808,22 @@ def main():
         check(lib.rasm_get_animation_state(renderer, entity, 0, byref(state)) == ERROR_FAILED and state.track_count == 0, "a quad plays no track", lib)
         check(lib.rasm_get_animation_node_count(renderer, mesh) == 0 and lib.rasm_find_animation_node(renderer, mesh, b"hand") == -1, "a quad has no nodes", lib)
         check(lib.rasm_get_animation_event_count(renderer) == 0, "no event before the clock moves", lib)
+        # Attachments, node transforms and root motion (1.25) on a quad: it has no node to attach to or to ask about.
+        parent = Handle(5)
+        node = c_int32(4)
+        check(lib.rasm_get_attachment(renderer, entity, byref(parent), byref(node)) == ERROR_FAILED and parent.id == 0 and node.value == -1, "a quad is attached to nothing", lib)
+        motion = DVec3(1.0, 2.0, 3.0)
+        check(lib.rasm_take_root_motion(renderer, entity, byref(motion)) == OK and (motion.x, motion.y, motion.z) == (0.0, 0.0, 0.0), "a quad has no root motion", lib)
+        check(lib.rasm_detach_entity(renderer, entity) == OK, "detaching an entity that is not attached", lib)
         expected = len(errors)
         check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "a quad has no clip to play", lib)
         step = AnimationEvent(0.5, 7)
         check(lib.rasm_set_animation_events(renderer, mesh, 0, byref(step), 1) == ERROR_FAILED, "a quad has no clip to hear", lib)
         play.layer = 4
         check(lib.rasm_play_animation(renderer, entity, byref(play)) == ERROR_FAILED, "layer 4 is past RASM_MAX_ANIMATION_LAYERS", lib)
+        world = DMat4()
+        check(lib.rasm_get_animation_node_transform(renderer, entity, 0, byref(world)) == ERROR_FAILED, "a quad has no node 0", lib)
+        check(lib.rasm_attach_entity(renderer, entity, entity, 0) == ERROR_FAILED, "an entity is not its own parent", lib)
         del errors[expected:]
         back = TransformD()
         check(lib.rasm_get_transform_d(renderer, entity, byref(back)) == OK and same(back.position, placed.position),

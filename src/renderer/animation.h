@@ -3,9 +3,11 @@
 
 #include "rasm/animation.h"
 #include "rasm/handle.h"
+#include "rasm/transform.h"
 #include "rasm/types.h"
 #include "core/rangeAllocator.h"
 #include "renderer/animationPlayback.h"
+#include "renderer/animationPose.h"
 #include "renderer/gpuTable.h"
 #include "renderer/uberMaterialTypes.h"
 
@@ -30,6 +32,8 @@ namespace rasm
         uint32_t                        jointCount                                      = 0;
         uint32_t                        skinnedVertexCount                              = 0;        // its skinned and morphed sub-meshes' vertices
         uint32_t                        weightCount                                     = 0;        // its morph weights
+        std::vector<uint8_t>            nodeMirrors;                                                // per node: 1 when a clip can mirror it
+        AnimationKeys                   keys;                                                       // its keyframes, for the CPU sampler
     };
 
     struct EntityAnimation
@@ -51,6 +55,19 @@ namespace rasm
         std::vector<AnimationLayerState> layers;                                                    // MAX_ANIMATION_LAYERS once one is set, else every layer's default
         uint32_t                        nextSerial                                      = 0;
         double                          deadline                                        = std::numeric_limits<double>::infinity();  // a track ends then (GpuAnimation::endingEntities)
+        int32_t                         rootNode                                        = -1;       // root motion: the node whose translation the pose leaves out
+        glm::dvec3                      rootMotion                                      = glm::dvec3(0.0);  // world space, since takeRootMotion
+    };
+    // An entity attached to a node of an animated one (attachEntity). Its rows are taken once both have instance rows.
+    struct EntityAttachment
+    {
+        EntityHandle                    parent                                          = {};       // invalid: not attached
+        uint32_t                        node                                            = 0;
+        bool                            active                                          = false;    // its transforms and attachment rows are taken
+        uint32_t                        firstTransform                                  = 0;        // in GpuAnimation::transformRanges, one per sub-mesh
+        uint32_t                        firstRow                                        = 0;        // in GpuAnimation::attachmentTable, one per sub-mesh
+        uint32_t                        count                                           = 0;        // its sub-meshes
+        uint32_t                        resetSync                                       = 0;
     };
 
     // The events of a mesh's clips, by clip, each list by time.
@@ -91,6 +108,13 @@ namespace rasm
         PipelineHandle                  pipeline                                        = {};
         PipelineHandle                  skinPipeline                                    = {};
         PipelineHandle                  blendPipeline                                   = {};
+        PipelineHandle                  attachPipeline                                  = {};
+        std::vector<EntityAttachment>   attachments;                                                // by child entity index
+        std::vector<uint32_t>           attachedEntities;                                           // the children's indices
+        std::vector<uint32_t>           childCounts;                                                // by parent entity index
+        GpuTable                        attachmentTable;                                            // made by the first attachment
+        RangeAllocator                  attachmentRanges;
+        std::vector<uint32_t>           rootMotionEntities;                                         // sorted: the entities with a root motion node
         double                          clock                                           = 0.0;
         double                          base                                            = 0.0;
         std::vector<MeshEvents>         meshEvents;                                                 // by mesh index
@@ -100,6 +124,8 @@ namespace rasm
         uint32_t                        recordedSync                                    = UINT32_MAX;   // the last sync whose frame ran the pass
     };
 
+    // A matrix's position, rotation and scale (no shear).
+    Transform                           toTransform(const glm::dmat4& matrix);
     // Per morph target: the longest position change, which bounds how far a weight w moves any vertex (|w| times it).
     std::vector<float>                  getMorphRadii(const ObjRaw& raw);
     uint64_t                            getAnimationPoolBytes(const AnimationRaw& animation, uint32_t subMeshCount, uint32_t sphereCount, uint32_t radiusCount);

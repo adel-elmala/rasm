@@ -471,7 +471,8 @@ namespace rasm::gfx
     {
         uint32_t        entityRow;                  // in AnimationFrame::entities, UINT32_MAX: a free row
         uint32_t        trackCount;
-        uint32_t        padding[2];
+        int32_t         rootNode;                   // its translation stays at each track's first key (root motion), -1: none
+        uint32_t        padding;
         AnimationLayerData  layers[MAX_ANIMATION_LAYERS];
         AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
     };
@@ -496,7 +497,19 @@ namespace rasm::gfx
         uint64_t        morphs;                     // MorphDelta: the geometry pool's morph stream
         uint64_t        blends;                     // AnimationBlendData[blendCount], this slot's table
         uint32_t        blendCount;
-        uint32_t        padding;
+        uint32_t        attachmentCount;
+        uint64_t        attachments;                // AnimationAttachmentData[attachmentCount], this slot's table
+    };
+
+    // A sub-mesh of an entity attached to a node of an animated one: its transform is the parent entity's matrix, times
+    // the node's world matrix, times local.
+    struct AnimationAttachmentData
+    {
+        glm::vec4       local[3];                   // the rows of the child's transform times its sub-mesh's, in the node's space
+        uint32_t        parentRow;                  // in AnimationFrame::entities, UINT32_MAX: a free row
+        uint32_t        node;                       // the parent's node
+        uint32_t        transformRow;               // in AnimationFrame::transforms
+        uint32_t        resetSync;                  // the sync whose frame has no motion from the frame before
     };
 
     struct AnimatePushConstants
@@ -915,7 +928,11 @@ namespace rasm::gfx
     static_assert(offsetof(AnimatedEntity, translationLow) == 48, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(InstanceTransform, translationLow) == 48, "InstanceTransform must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, resetSync) == 100, "AnimatedEntity must match the shader's scalar layout");
-    static_assert(sizeof(AnimationFrame) == 128, "AnimationFrame must match the shader's scalar layout");
+    static_assert(sizeof(AnimationFrame) == 136, "AnimationFrame must match the shader's scalar layout");
+    static_assert(offsetof(AnimationFrame, attachments) == 128, "AnimationFrame must match the shader's scalar layout");
+    static_assert(sizeof(AnimationAttachmentData) == 64, "AnimationAttachmentData must match the shader's scalar layout");
+    static_assert(offsetof(AnimationAttachmentData, parentRow) == 48, "AnimationAttachmentData must match the shader's scalar layout");
+    static_assert(offsetof(AnimationBlendData, rootNode) == 8, "AnimationBlendData must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, blendCount) == 120, "AnimationFrame must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, morphs) == 104, "AnimationFrame must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, joints) == 48, "AnimationFrame must match the shader's scalar layout");

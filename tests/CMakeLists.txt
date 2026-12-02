@@ -8,6 +8,7 @@ add_executable(rasm_tests
             "main.cpp"
             "animationTests.cpp"
             "animationPlaybackTests.cpp"
+            "animationPoseTests.cpp"
             "blendSortTests.cpp"
             "exportTests.cpp"
             "cApiHandleTests.cpp"

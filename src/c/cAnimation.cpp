@@ -318,4 +318,86 @@ try
     return r->findAnimationNode(c::toCpp(mesh), name);
 }
 RASM_C_CATCH(-1)
+rasm_result RASM_CALL rasm_attach_entity(rasm_renderer *renderer, rasm_entity child, rasm_entity parent, int32_t node)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(child.id, __func__, "child") || !c::checkHandle(parent.id, __func__, "parent"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const bool attached = r->attachEntity(c::toCpp(child), c::toCpp(parent), node);
+    return attached ? errors.result() : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_detach_entity(rasm_renderer *renderer, rasm_entity child)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(child.id, __func__, "child"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->detachEntity(c::toCpp(child));
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_attachment(rasm_renderer *renderer, rasm_entity child, rasm_entity *parent, int32_t *node)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(child.id, __func__, "child") || !c::checkPointer(parent, __func__, "parent") || !c::checkPointer(node, __func__, "node"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    EntityHandle found;
+    int32_t foundNode = -1;
+    const bool attached = r->getAttachment(c::toCpp(child), found, foundNode);
+    *parent = attached ? c::toC(found) : rasm_entity{0};
+    *node = foundNode;
+    return attached ? RASM_OK : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_animation_node_transform(rasm_renderer *renderer, rasm_entity entity, int32_t node, rasm_dmat4 *world)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(world, __func__, "world"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    glm::dmat4 matrix(1.0);
+    if (!r->getAnimationNodeTransform(c::toCpp(entity), node, matrix))
+        return RASM_ERROR_FAILED;
+    for (int column = 0; column < 4; ++column)
+    {
+        for (int row = 0; row < 4; ++row)
+            world->m[column * 4 + row] = matrix[column][row];
+    }
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_root_motion(rasm_renderer *renderer, rasm_entity entity, int32_t node)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setRootMotion(c::toCpp(entity), node);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_take_root_motion(rasm_renderer *renderer, rasm_entity entity, rasm_dvec3 *motion)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(motion, __func__, "motion"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const glm::dvec3 taken = r->takeRootMotion(c::toCpp(entity));
+    *motion = {taken.x, taken.y, taken.z};
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
 // NOLINTEND(readability-identifier-naming)

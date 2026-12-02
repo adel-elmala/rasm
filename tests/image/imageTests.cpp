@@ -1,5 +1,6 @@
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
+#include "glm/gtc/matrix_transform.hpp"
 
 #include "rasm/rasm.h"
 
@@ -379,6 +380,68 @@ namespace
         const rasm::EntityHandle pingPong = addModel(engine, content, "Fox ping-pong", fox, makeTransform(glm::vec3(0.9f, 0.0f, -0.9f), 0.012f, -0.6f));
         engine.playAnimation(pingPong, {.clip = static_cast<uint32_t>(run), .speed = 0.8f, .loop = rasm::AnimationLoop::PING_PONG});
         content.eye = glm::vec3(0.0f, 1.6f, 4.6f);
+        content.center = glm::vec3(0.0f, 0.4f, 0.0f);
+        return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
+    }
+
+    // A cube attached to a node, 15 cm over it in world space at the clock now: the local transform comes from the CPU
+    // sampler (getAnimationNodeTransform), and a pick probe at the cube's centre checks that the GPU placed it there.
+    // The cubes are not in content.entities: moveContent moves the parents, and the cubes follow them.
+    void attachCube(rasm::Engine &engine, Content &content, rasm::MeshHandle cube, rasm::MaterialHandle material, rasm::EntityHandle parent, int32_t node, const char *name)
+    {
+        glm::dmat4 world(1.0);
+        engine.getAnimationNodeTransform(parent, node, world);
+        const glm::dvec3 point = glm::dvec3(world[3]) + glm::dvec3(0.0, 0.15, 0.0);
+        const glm::dmat4 local = glm::inverse(world) * glm::translate(glm::dmat4(1.0), point) * glm::scale(glm::dmat4(1.0), glm::dvec3(0.04));
+        const glm::dvec3 scale(glm::length(glm::dvec3(local[0])), glm::length(glm::dvec3(local[1])), glm::length(glm::dvec3(local[2])));
+        const glm::dmat3 rotation(glm::dvec3(local[0]) / scale.x, glm::dvec3(local[1]) / scale.y, glm::dvec3(local[2]) / scale.z);
+        const rasm::EntityHandle child = engine.createEntity(name, cube, material, rasm::Transform{glm::dvec3(local[3]), glm::quat(glm::quat_cast(rotation)), glm::vec3(scale)});
+        engine.addEntityToScene(content.scene, child);
+        engine.attachEntity(child, parent, node);
+        content.probes.push_back({.name = name, .point = point, .entity = child, .metres = 0.04});
+    }
+
+    // Entities attached to animated nodes at clock 0.6: on the paw of a running fox, on the head of a fox that
+    // cross-fades Walk into Run under a masked Survey, on the hand of a walker whose root motion the pose leaves out, and
+    // of one that plays nothing (posed at rest).
+    bool buildAttachments(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
+        const rasm::MeshHandle walker = engine.loadGLTF("models/gltf/RootMotionWalker/RootMotionWalker.gltf");
+        engine.waitForLoads();
+        const int32_t survey = engine.findAnimation(fox, "Survey");
+        const int32_t walk = engine.findAnimation(fox, "Walk");
+        const int32_t run = engine.findAnimation(fox, "Run");
+        const int32_t neck = engine.findAnimationNode(fox, "b_Neck_04");
+        const int32_t paw = engine.findAnimationNode(fox, "b_RightHand_08");
+        const int32_t head = engine.findAnimationNode(fox, "b_Head_05");
+        const int32_t walkerWalk = engine.findAnimation(walker, "Walk");
+        const int32_t root = engine.findAnimationNode(walker, "root");
+        const int32_t hand = engine.findAnimationNode(walker, "hand_R");
+        if (!engine.isLoaded(fox) || !engine.isLoaded(walker) || survey < 0 || walk < 0 || run < 0 || neck < 0 || paw < 0 || head < 0 || walkerWalk < 0 || root < 0 ||
+            hand < 0)
+            return false;
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.55f));
+        engine.setAnimationTime(0.0);
+        const rasm::EntityHandle runner = addModel(engine, content, "Fox run", fox, makeTransform(glm::vec3(-1.0f, 0.0f, 0.5f), 0.012f, 0.9f));
+        engine.playAnimation(runner, {.clip = static_cast<uint32_t>(run)});
+        const rasm::EntityHandle blended = addModel(engine, content, "Fox blended", fox, makeTransform(glm::vec3(0.6f, 0.0f, 0.7f), 0.012f, -0.4f));
+        engine.playAnimation(blended, {.clip = static_cast<uint32_t>(walk)});
+        engine.playAnimation(blended, {.clip = static_cast<uint32_t>(run), .startTime = 0.4, .fadeTime = 0.5f});
+        engine.setAnimationLayer(blended, 1, {.maskNode = neck});
+        engine.playAnimation(blended, {.clip = static_cast<uint32_t>(survey), .clipTime = 1.0f, .layer = 1});
+        const rasm::EntityHandle moving = addModel(engine, content, "Walker", walker, makeTransform(glm::vec3(-0.6f, 0.0f, -1.0f), 1.0f, 0.5f));
+        engine.setRootMotion(moving, root);
+        engine.playAnimation(moving, {.clip = static_cast<uint32_t>(walkerWalk)});
+        const rasm::EntityHandle still = addModel(engine, content, "Walker at rest", walker, makeTransform(glm::vec3(1.0f, 0.0f, -1.2f), 1.0f, -0.5f));
+        engine.setAnimationTime(0.6);
+        const rasm::MaterialHandle red = createColorMaterial(engine, glm::vec3(0.9f, 0.1f, 0.1f), 0.5f);
+        const rasm::MaterialHandle yellow = createColorMaterial(engine, glm::vec3(0.95f, 0.8f, 0.1f), 0.5f);
+        attachCube(engine, content, assets.cube, red, runner, paw, "running paw");
+        attachCube(engine, content, assets.cube, yellow, blended, head, "blended head");
+        attachCube(engine, content, assets.cube, red, moving, hand, "root motion hand");
+        attachCube(engine, content, assets.cube, yellow, still, hand, "resting hand");
+        content.eye = glm::vec3(0.0f, 1.5f, 4.0f);
         content.center = glm::vec3(0.0f, 0.4f, 0.0f);
         return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
     }
@@ -1421,6 +1484,9 @@ namespace
         {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
         {.name = "skinning",      .build = buildSkinning,      .time = 1.25},
         {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25},
+        // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
+        {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true},
+        {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true},
         {.name = "morph",         .build = buildMorph},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3},
         {.name = "materials",     .build = buildMaterials},
@@ -1499,6 +1565,7 @@ namespace
         // move by part of a texel, so a few shadow edge pixels differ.
         {.name = "far_shadows",   .build = buildLocalShadows,  .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "local_shadows"},
         {.name = "far_skinning",  .build = buildSkinning,      .time = 1.25, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "skinning"},
+        {.name = "far_attachments", .build = buildAttachments, .time = 0.6, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "attachments", .picks = true},
         {.name = "far_taa",       .build = buildHelmet,        .taa = true, .frames = 16, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "taa"},
         {.name = "far_terrain",   .build = buildTerrain,       .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "terrain"},
         {.name = "far_labels",    .build = buildLabels,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "labels"},

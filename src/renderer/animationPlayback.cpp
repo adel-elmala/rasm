@@ -353,6 +353,7 @@ namespace rasm
         const double previous = gpuAnimation->clock;
         gpuAnimation->clock = seconds;
         sweepAnimationEvents(previous, seconds);
+        sweepRootMotion(previous, seconds);
     }
 
     double Renderer::getAnimationTime() const
@@ -392,6 +393,12 @@ namespace rasm
             return;
         }
         GpuAnimation &animation = *gpuAnimation;
+        if (entity.index < animation.attachments.size() && animation.attachments[entity.index].parent.isValid())
+        {
+            spdlog::error("playAnimation: entity {} is attached to entity {}, and an attached entity plays no animation (detachEntity first).", entity.index,
+                          animation.attachments[entity.index].parent.index);
+            return;
+        }
         if (animation.entityStates.size() <= entity.index)
             animation.entityStates.resize(entity.index + 1);
         if (!addAnimationTrack(entity, play))
@@ -708,6 +715,12 @@ namespace rasm
                 state.layers[l].desc.maskNode = -1;
             }
         }
+        // As is a root motion node.
+        if (state.rootNode >= 0 && static_cast<uint32_t>(state.rootNode) >= nodeCount)
+        {
+            spdlog::error("setRootMotion: entity {} has root node {}, and its mesh has {} animation nodes; it has no root motion.", entity.index, state.rootNode, nodeCount);
+            state.rootNode = -1;
+        }
         if (state.tracks.empty())
             return;
         if (!takeAnimationRow(entity, firstSync))
@@ -807,7 +820,7 @@ namespace rasm
     {
         EntityAnimation &state = gpuAnimation->entityStates[entity.index];
         state.playing = false;
-        if (gpuAnimation->meshes[registry.entities[entity.index].mesh.index].skinnedVertexCount > 0)
+        if (needsRestPose(entity))
         {
             state.rest = true;
             if (jump)
