@@ -395,7 +395,7 @@
 <p><code>createDecal(scene, desc)</code> makes a decal from a <code>DecalDesc</code>: a box (<code>position</code> in doubles, <code>rotation</code>, <code>halfExtents</code>), up to three textures (<code>albedo</code>, <code>normal</code>, <code>orm</code>), a <code>tint</code>, an <code>opacity</code>, <code>normalStrength</code> and <code>ormStrength</code>, the angle fade, the distance fade and a <code>priority</code>. An entity takes decals as <code>Entity::receivesDecals</code> says (<code>setReceivesDecals</code>): <code>DecalReceive::AUTO</code> is on, except for a skinned, morphed or animated mesh.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="A frame with decals. On the CPU, syncDecals writes changed rows of the decal table and the scene's list, sorted by priority. On the GPU, the Cull 1 pass runs the light cluster work: lightsMain puts each light's sphere and each decal's box in view space and finds the slices' depth range over both; tilesMain and clustersMain bin the lights; decalClustersMain bins the decals, a thread per cluster. The Scene passes draw the opaque and MASK runs with the RASM_DECALS pipelines: each pixel reads its cluster's decal count and list and paints the material before f0.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="A frame with decals. On the CPU, syncDecals writes changed rows of the decal table and the scene's list, sorted by priority. On the GPU, the Cull 1 pass runs the light cluster work: lightsMain puts each light's sphere and each decal's box in view space and finds the slices' depth range over both; tilesMain and clustersMain bin the lights; decalClustersMain bins the decals, a group per tile. The Scene passes draw the opaque and MASK runs with the RASM_DECALS pipelines: each pixel reads its cluster's decal count and list and paints the material before f0.">
     <text x="20" y="22" class="title t-cpu">CPU, when decals change</text>
     <rect x="20" y="32" width="230" height="74" rx="6" class="cpu"/>
     <text x="135" y="52" class="mid small mono">syncDecals</text>
@@ -407,7 +407,7 @@
     <text x="300" y="52" class="small"><tspan class="mono">Cull 1</tspan>, the light cluster work:</text>
     <text x="300" y="72" class="small mono">lightsMain: spheres + decal boxes, slice range of both</text>
     <text x="300" y="92" class="small mono">tilesMain · clustersMain: the lights</text>
-    <text x="300" y="112" class="small mono">decalClustersMain: the decals, a thread per cluster</text>
+    <text x="300" y="112" class="small mono">decalClustersMain: the decals, a group per tile</text>
     <rect x="290" y="140" width="450" height="76" rx="6" class="shader"/>
     <text x="300" y="160" class="small"><tspan class="mono">Scene 1 / 2</tspan>: opaque and MASK runs, <tspan class="mono">RASM_DECALS</tspan> pipelines</text>
     <text x="300" y="180" class="small mono">shadePBR: material → applyDecals → f0 → lights</text>
