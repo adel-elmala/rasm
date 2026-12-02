@@ -328,11 +328,6 @@ namespace rasm
                           config.maxAnimatedEntities, sizeof(gfx::AnimatedEntity));
             return false;
         }
-        if (!animation.blends.create(ctx, "Animation Blend Table", sizeof(gfx::AnimationBlendData), FIRST_BLEND_CAPACITY))
-        {
-            spdlog::error("Failed to create the animation blend table.");
-            return false;
-        }
         if (!animation.weightOverrides.create(ctx, "Morph Weight Override Table", sizeof(float), config.maxMorphWeights))
         {
             spdlog::error("Failed to create the morph weight table of RendererConfig::maxMorphWeights = {} rows (4 B each, one copy per frame slot).", config.maxMorphWeights);
@@ -813,8 +808,14 @@ namespace rasm
         const bool blends = !playsOneClip(state);
         if (blends && state.blendRow == UINT32_MAX)
         {
-            if (animation.freeBlendRows.empty() && animation.blendRows == animation.blends.capacity() && !animation.blends.grow(ctx, animation.blendRows * 2))
-                spdlog::error("The animation blend table cannot grow past {} rows: entity {} plays its newest clip alone.", animation.blendRows, entity.index);
+            // The table is made by the first entity that blends, so an application that never blends has none.
+            bool room = true;
+            if (animation.blends.capacity() == 0)
+                room = animation.blends.create(ctx, "Animation Blend Table", sizeof(gfx::AnimationBlendData), FIRST_BLEND_CAPACITY);
+            else if (animation.freeBlendRows.empty() && animation.blendRows == animation.blends.capacity())
+                room = animation.blends.grow(ctx, animation.blendRows * 2);
+            if (!room)
+                spdlog::error("The animation blend table cannot hold more than {} rows: entity {} plays its newest clip alone.", animation.blendRows, entity.index);
             else if (animation.freeBlendRows.empty())
                 state.blendRow = animation.blendRows++;
             else
@@ -987,7 +988,7 @@ namespace rasm
                                        .weights = ctx.getBufferDeviceAddress(animation.weights[frame]),
                                        .weightOverrides = ctx.getBufferDeviceAddress(animation.weightOverrides.buffer(frame)),
                                        .morphs = ctx.getBufferDeviceAddress(geometryPool->morphBuffer()),
-                                       .blends = ctx.getBufferDeviceAddress(animation.blends.buffer(frame)),
+                                       .blends = animation.blendRows > 0 ? ctx.getBufferDeviceAddress(animation.blends.buffer(frame)) : 0,
                                        .blendCount = animation.blendRows,
                                        .padding = 0};
         if (!ctx.fillBuffer(animation.frames[frame], &data, sizeof(data)))
