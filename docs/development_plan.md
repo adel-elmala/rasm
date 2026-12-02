@@ -292,7 +292,7 @@ Measured 2026-12-02 on the PR 1 branch: RTX 3060, Windows 11, Release, headless 
 | 36_animation_player | 1.242 (0.003) | 0.266 (0.132) | −0.1 % | −6.2 % |
 | 39_decals | 1.436 (0.002) | 0.314 (0.030) | +0.0 % | +2.6 % |
 
-"A/A" is the same build measured twice, interleaved: the noise. The GPU frame stays within 0.1 %; the CPU work moves by up to 6 %. Running the examples at high priority did not make the CPU work steadier (a test of 4 examples, 12 rounds), so the rule above uses the IQR.
+A second session two hours later measured the same reference build at 0.15 ms of CPU work in `09` (0.233 above) and 0.84 ms in `20` (1.123), with the GPU frames within 0.1 % of these: the CPU times move with the machine's state from one session to the next, so only a reference measured in the same run counts, which is why `perf_compare.py` measures it every time. "A/A" is the same build measured twice, interleaved: the noise. The GPU frame stays within 0.1 %; the CPU work moves by up to 6 %. Running the examples at high priority did not make the CPU work steadier (a test of 4 examples, 12 rounds), so the rule above uses the IQR.
 
 PR 1 against `main` (which has no `--stats`), with the examples' own `--bench` (1920 × 1080, 900 frames, 8 interleaved rounds; its CPU frame includes the waits): every GPU and CPU frame within ±0.2 % (05: −0.0 / −0.1 %, 11: +0.0 %, 20: +0.0 / +0.0 %, 28: +0.1 / +0.0 %, 31: +0.2 / +0.1 %, 36: +0.0 / +0.1 %, 39: +0.1 / +0.1 %).
 
