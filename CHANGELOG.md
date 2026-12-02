@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `FrameStats::cpuWorkMs` (C API 1.28 `cpu_work_ms`): the frame's CPU time without its waits for the GPU and the swapchain, which `RenderContext::takeCpuWaitMs` sums. A frame bound by the GPU waits most of `cpuFrameMs`, which hid the CPU's own work.
+- Examples take `--stats <file.json>` and `--stats-warmup N`: no validation or UI, 1920 x 1080, and each frame's GPU frame, CPU frame and CPU work times written as JSON.
+- `tools/perf_compare.py`: Release frame times of `main`, a branch and the v0.1.0 reference, built clean in worktrees and run interleaved, with regressions and drift flagged. The plan for phase 6 (D3D12 and WebGPU backends) is in `docs/development_plan.md`.
+
 ## [0.1.0] - 2026-12-02
 
 The first release, cut from `main` at the end of phase 5 of the [development plan](docs/development_plan.md) (pull requests up to #126). Vulkan 1.4 is the only backend. Windows x64 is built and tested in CI; macOS (through MoltenVK) is built and unit-tested in CI; Linux is not tested yet. The C API is at version 1.27.

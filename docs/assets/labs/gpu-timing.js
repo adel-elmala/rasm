@@ -197,3 +197,106 @@ RasmLab.register("smoothing", function (lab) {
         else note.set(`α = 1 / ${n} = ${(1 / n).toFixed(2)}. The value jumps by about α · (40 − 16.7) = ${jump.toFixed(1)} ms, then slides back slowly.`, "ok");
     });
 });
+
+// Two builds, many runs. Each run's time is the build's true time, plus noise, plus a slow period of the machine
+// (another program, a hot GPU) for the runs that fall in it. The verdict uses tools/perf_compare.py's rule: head is a
+// regression when its median is above base's by more than max(1 % of base, base's IQR), with Python's
+// statistics.quantiles(n=4) for the IQR.
+RasmLab.register("compare-builds", function (lab) {
+    const svg = lab.svg(760, 230, "The runs of two builds as dots on a line of milliseconds, base above and head below, each with its median and its middle half, and the verdict of the 1 % rule.");
+    const change = lab.slider({ label: "Head's real change (%)", min: -3, max: 3, step: 0.5, value: 0 });
+    const noise = lab.slider({ label: "Noise per run (%)", min: 0.5, max: 4, step: 0.5, value: 1 });
+    const runs = lab.slider({ label: "Runs of each build", min: 3, max: 20, value: 12 });
+    const order = lab.choice({ label: "Order", options: [{ value: "interleaved", label: "Interleaved" }, { value: "blocks", label: "All base, then all head" }], value: "interleaved" });
+    const slow = lab.toggle({ label: "A slow minute in the middle", value: true });
+    const baseOut = lab.readout("base median");
+    const headOut = lab.readout("head median");
+    const verdictOut = lab.readout("verdict");
+    const note = lab.note();
+
+    const BASE = 2.15;
+    const MAX_RUNS = 20;
+    let seed = 11;
+    function random() {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+    }
+    const jitter = [];
+    for (let i = 0; i < 2 * MAX_RUNS; i++) jitter.push((random() + random() + random() - 1.5) / 1.5);
+
+    function sx(ms) { return 410 + (ms - BASE) / (BASE * 0.1) * 330; }
+    lab.el(svg, "line", { x1: 80, y1: 186, x2: 740, y2: 186, class: "arrow" });
+    [-0.1, -0.05, 0, 0.05, 0.1].forEach(function (f) {
+        const x = 410 + f * 3300;
+        lab.el(svg, "line", { x1: x, y1: 182, x2: x, y2: 190, class: "arrow" });
+        lab.el(svg, "text", { x: x, y: 206, class: "mid small", text: f === 0 ? "2.15 ms" : `${f > 0 ? "+" : "−"}${Math.abs(f * 100)} %` });
+    });
+    lab.el(svg, "text", { x: 20, y: 64, class: "small", text: "base" });
+    lab.el(svg, "text", { x: 20, y: 134, class: "small", text: "head" });
+    const bands = [lab.el(svg, "rect", { y: 44, height: 36, class: "zone" }), lab.el(svg, "rect", { y: 114, height: 36, class: "zone" })];
+    const medians = [lab.el(svg, "line", { y1: 40, y2: 84, class: "surface" }), lab.el(svg, "line", { y1: 110, y2: 154, class: "hot" })];
+    const limit = lab.el(svg, "line", { y1: 100, y2: 164, class: "arrow bad dashed" });
+    const limitText = lab.el(svg, "text", { y: 176, class: "small t-bad", text: "regression past here" });
+    const dots = [[], []];
+    for (let row = 0; row < 2; row++) {
+        for (let i = 0; i < MAX_RUNS; i++) dots[row].push(lab.el(svg, "circle", { cy: row === 0 ? 62 : 132, r: 5, class: row === 0 ? "box" : "accent" }));
+    }
+
+    function median(values) {
+        const s = values.slice().sort(function (a, b) { return a - b; });
+        const m = Math.floor(s.length / 2);
+        return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    }
+    // statistics.quantiles(values, n=4), its default "exclusive" method: q3 - q1.
+    function iqr(values) {
+        const s = values.slice().sort(function (a, b) { return a - b; });
+        const m = s.length + 1;
+        const q = [1, 3].map(function (i) {
+            let j = Math.floor(i * m / 4);
+            j = Math.min(Math.max(j, 1), s.length - 1);
+            const delta = i * m - j * 4;
+            return (s[j - 1] * (4 - delta) + s[j] * delta) / 4;
+        });
+        return { low: q[0], high: q[1] };
+    }
+
+    lab.draw(function () {
+        const n = runs.value;
+        const truth = [BASE, BASE * (1 + change.value / 100)];
+        const total = 2 * n;
+        const values = [[], []];
+        for (let i = 0; i < n; i++) {
+            for (let row = 0; row < 2; row++) {
+                // the run's place in time: interleaved, the order turns each round; in blocks, all of base first
+                const first = i % 2 === 0 ? row : 1 - row;
+                const slot = order.value === "interleaved" ? 2 * i + first : row * n + i;
+                const inSlowPart = slow.value && slot >= total * 0.5 && slot < total * 0.8;
+                values[row].push(truth[row] * (1 + jitter[row * MAX_RUNS + i] * noise.value / 100 + (inSlowPart ? 0.04 : 0)));
+            }
+        }
+        const med = [median(values[0]), median(values[1])];
+        for (let row = 0; row < 2; row++) {
+            dots[row].forEach(function (dot, i) {
+                lab.set(dot, { cx: sx(i < n ? values[row][i] : BASE).toFixed(1), class: i < n ? (row === 0 ? "box" : "accent") : "hide" });
+            });
+            const band = iqr(values[row]);
+            lab.set(bands[row], { x: sx(band.low).toFixed(1), width: Math.max(1, sx(band.high) - sx(band.low)).toFixed(1) });
+            lab.set(medians[row], { x1: sx(med[row]).toFixed(1), x2: sx(med[row]).toFixed(1) });
+        }
+        const baseBand = iqr(values[0]);
+        const allowed = Math.max(med[0] * 0.01, baseBand.high - baseBand.low);
+        const edge = Math.min(sx(med[0] + allowed), 736);
+        lab.set(limit, { x1: edge.toFixed(1), x2: edge.toFixed(1) });
+        lab.set(limitText, { x: Math.min(edge + 6, 640).toFixed(1) });
+
+        const diff = med[1] - med[0];
+        const flagged = diff > allowed;
+        baseOut.set(`${med[0].toFixed(3)} ms`);
+        headOut.set(`${med[1].toFixed(3)} ms (${diff >= 0 ? "+" : "−"}${Math.abs(100 * diff / med[0]).toFixed(1)} %)`);
+        verdictOut.set(flagged ? "REGRESSION" : "same", flagged ? "bad" : "ok");
+        if (flagged && change.value <= 0) note.set("A false alarm: head is not slower, but its runs fell in the slow minute. Interleave the runs and it goes away.", "bad");
+        else if (!flagged && change.value >= 1.5) note.set("A real loss is missed: the noise is wider than the change. More runs, or a quieter machine, make the band narrower.", "bad");
+        else if (flagged) note.set(`Head is slower by more than max(1 %, base's IQR) = ${allowed.toFixed(3)} ms: flagged.`, "ok");
+        else note.set(`The difference is inside max(1 %, base's IQR) = ${allowed.toFixed(3)} ms: noise, not flagged.`, "ok");
+    });
+});

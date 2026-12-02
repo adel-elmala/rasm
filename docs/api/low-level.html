@@ -709,9 +709,10 @@ uint64_t endLoadUploads();
 void updateLoadUploadsDone();
 bool isLoadUploadDone(uint64_t value) const;
 bool waitForLoadUploads(uint64_t value);
-float takeUploadGpuMs();</pre>
+float takeUploadGpuMs();
+float takeCpuWaitMs();</pre>
   <div class="body">
-    <p>The load uploads, which <code>Engine</code> drives; an application does not. Fills between <code>beginLoadUploads</code> and <code>endLoadUploads</code> are a load's: they go on the transfer queue where there is one, else on the graphics queue, and wait for no frame, since they write new memory. <code>endLoadUploads</code> submits them at once and returns the value they are done at. <code>updateLoadUploadsDone</code> reads, without waiting, how far the copies are; from then on <code>isLoadUploadDone(value)</code> says whether that load's data may be used, and the next graphics and compute submits wait for it (it is done, so the wait costs nothing) and acquire the textures it released. <code>waitForLoadUploads</code> blocks until a submitted value is done, for <code>waitForLoads</code>. <code>takeUploadGpuMs</code> returns the GPU time of the copies done since the last call (<code>FrameStats::uploadGpuMs</code>). See <a href="../guides/transfer-queue.html#in-rasm">transfer queues</a>.</p>
+    <p>The load uploads, which <code>Engine</code> drives; an application does not. Fills between <code>beginLoadUploads</code> and <code>endLoadUploads</code> are a load's: they go on the transfer queue where there is one, else on the graphics queue, and wait for no frame, since they write new memory. <code>endLoadUploads</code> submits them at once and returns the value they are done at. <code>updateLoadUploadsDone</code> reads, without waiting, how far the copies are; from then on <code>isLoadUploadDone(value)</code> says whether that load's data may be used, and the next graphics and compute submits wait for it (it is done, so the wait costs nothing) and acquire the textures it released. <code>waitForLoadUploads</code> blocks until a submitted value is done, for <code>waitForLoads</code>. <code>takeUploadGpuMs</code> returns the GPU time of the copies done since the last call (<code>FrameStats::uploadGpuMs</code>). <code>takeCpuWaitMs</code> returns the time the CPU spent in <code>waitForFence</code>, <code>waitForLoadUploads</code>, <code>acquireNextImage</code> and <code>present</code> since the last call; the renderer takes it once a frame for <code>FrameStats::cpuWorkMs</code>. See <a href="../guides/transfer-queue.html#in-rasm">transfer queues</a>.</p>
   </div>
 </div>
 
