@@ -234,3 +234,31 @@ TEST_CASE("events come by entity, then layer, then clock")
     CHECK(hits[2].clock == 0.3);
     CHECK(hits[3].layer == 1);
 }
+
+TEST_CASE("an event at the end of a ONCE track, or at the start of a fade in, still fires")
+{
+    const AnimationEvent end[] = {{.time = 1.0f, .id = 9}};
+    const AnimationTrack once = makeTrack(AnimationLoop::ONCE, 1.0f);
+    const std::vector<AnimationEventHit> hits = collect(once, end, 1, 0.5, 1.5);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].weight == 1.0f);
+
+    const AnimationEvent start[] = {{.time = 0.0f, .id = 1}};
+    AnimationTrack fading = makeTrack(AnimationLoop::REPEAT, 1.0f, 1.0f, 2.0);
+    fading.weightFrom = 0.0f;
+    fading.fadeStart = 2.0;
+    fading.fadeEnd = 2.5;
+    const std::vector<AnimationEventHit> first = collect(fading, start, 1, 2.0, 2.1);
+    REQUIRE(first.size() == 1);
+    CHECK(first[0].weight > 0.0f);
+}
+
+TEST_CASE("a new speed before a track's start keeps the start")
+{
+    AnimationTrack later = makeTrack(AnimationLoop::CLAMP, 2.0f, 1.0f, 10.0);
+    rephaseTrack(later, 5.0);
+    later.play.speed = 2.0f;
+    CHECK(later.play.startTime == 10.0);
+    CHECK(getTrackClipTime(later, 9.0) == 0.0f);
+    CHECK(getTrackClipTime(later, 10.5) == doctest::Approx(1.0f));
+}

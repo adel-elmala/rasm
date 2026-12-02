@@ -52,6 +52,8 @@ namespace rasm
 
     // How many loops of a clip one step of the clock fires events for, at most.
     constexpr uint32_t      MAX_EVENT_LOOPS_PER_STEP    = 16;
+    // setAnimationEvents takes clips up to this index while a mesh loads (and refuses findAnimation's -1 cast).
+    constexpr uint32_t      MAX_EVENT_CLIP              = 0xFFFF;
 
     float                   getFadeWeight(float from, float to, double start, double end, double clock);
     double                  getTrackPosition(const AnimationTrack& track, double clock);

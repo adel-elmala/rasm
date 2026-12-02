@@ -102,6 +102,16 @@ namespace rasm
                                { return !list.empty(); });
         }
 
+        // The largest weight at the event's clock or just around it: an event at the end of a ONCE track (its weight 0
+        // there) or at the start of a fade in (0 there) still fires, with the weight the track has next to it.
+        float getEventWeight(const AnimationTrack &track, const AnimationLayerState &layer, double clock)
+        {
+            float weight = 0.0f;
+            for (double at : {std::nextafter(clock, -NEVER), clock, std::nextafter(clock, NEVER)})
+                weight = std::max(weight, getTrackWeight(track, at) * getLayerWeight(layer, at));
+            return weight;
+        }
+
         // Every position base + k * period in the step's range, in the order the clock reaches them.
         void addHits(const AnimationTrack &track, const AnimationLayerState &layer, uint32_t clip, const AnimationEvent &event, double base, double period, double low,
                      double high, EntityHandle entity, std::vector<AnimationEventHit> &hits)
@@ -110,7 +120,7 @@ namespace rasm
             const auto add = [&](double position)
             {
                 const double clock = track.play.startTime + (position - static_cast<double>(track.play.clipTime)) / speed;
-                const float weight = getTrackWeight(track, clock) * getLayerWeight(layer, clock);
+                const float weight = getEventWeight(track, layer, clock);
                 if (weight > 0.0f)
                     hits.push_back({.entity = entity, .layer = track.play.layer, .clip = clip, .id = event.id, .clipTime = event.time, .clock = clock, .weight = weight});
             };
@@ -198,6 +208,9 @@ namespace rasm
     // two halves), so a new speed goes on from the same pose and the floats stay small.
     void rephaseTrack(AnimationTrack &track, double clock)
     {
+        // A track that starts later keeps its start: a new speed applies from there.
+        if (clock < track.play.startTime)
+            return;
         double position = getTrackPosition(track, clock);
         const double d = std::max(track.duration, 0.0f);
         if (d > 0.0 && track.play.loop == AnimationLoop::REPEAT)
@@ -564,7 +577,8 @@ namespace rasm
         EntityAnimation *state = findLayerTracks(*gpuAnimation, entity, layer, "setAnimationWeight");
         if (!state)
             return;
-        const size_t index = findNewestTrack(*state, layer, clip);
+        // UINT32_MAX (findAnimation's -1 cast) names no clip, though findNewestTrack reads it as any.
+        const size_t index = clip == UINT32_MAX ? SIZE_MAX : findNewestTrack(*state, layer, clip);
         if (index == SIZE_MAX)
         {
             spdlog::error("setAnimationWeight: entity {} plays no clip {} on layer {}.", entity.index, clip, layer);
@@ -622,9 +636,10 @@ namespace rasm
             }
         }
         const Mesh &meshRef = registry.meshes[mesh.index];
-        if (meshRef.state != MeshState::LOADING && clip >= meshRef.animations.size())
+        if (clip > MAX_EVENT_CLIP || (meshRef.state != MeshState::LOADING && clip >= meshRef.animations.size()))
         {
-            spdlog::error("setAnimationEvents: mesh {} has {} clips, and gets events for clip {}.", mesh.index, meshRef.animations.size(), clip);
+            spdlog::error("setAnimationEvents: mesh {} gets events for clip {}; it has {} clips (any index up to {} while it loads).", mesh.index, clip, meshRef.animations.size(),
+                          MAX_EVENT_CLIP);
             return;
         }
         GpuAnimation &animation = *gpuAnimation;
@@ -680,6 +695,18 @@ namespace rasm
             }
             spdlog::error("playAnimation: entity {} cannot play clip {}: its mesh has {} clips.", entity.index, track.play.clip, clips.size());
             state.tracks.erase(state.tracks.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        // A mask set while the mesh loaded is checked now.
+        const uint64_t meshIndex = registry.entities[entity.index].mesh.index;
+        const uint32_t nodeCount = meshIndex < animation.meshes.size() ? animation.meshes[meshIndex].nodeCount : 0;
+        for (uint32_t l = 0; l < state.layers.size(); ++l)
+        {
+            if (state.layers[l].desc.maskNode >= 0 && static_cast<uint32_t>(state.layers[l].desc.maskNode) >= nodeCount)
+            {
+                spdlog::error("setAnimationLayer: entity {} layer {} masks node {}, and its mesh has {} animation nodes; the layer moves every node.", entity.index, l,
+                              state.layers[l].desc.maskNode, nodeCount);
+                state.layers[l].desc.maskNode = -1;
+            }
         }
         if (state.tracks.empty())
             return;
@@ -825,6 +852,9 @@ namespace rasm
     {
         GpuAnimation &animation = *gpuAnimation;
         const double now = animation.clock;
+        // An entity destroyed and made again in one frame can be listed twice: once is enough.
+        std::sort(animation.endingEntities.begin(), animation.endingEntities.end());
+        animation.endingEntities.erase(std::unique(animation.endingEntities.begin(), animation.endingEntities.end()), animation.endingEntities.end());
         size_t kept = 0;
         for (size_t i = 0; i < animation.endingEntities.size(); ++i)
         {

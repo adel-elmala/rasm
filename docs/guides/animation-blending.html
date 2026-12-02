@@ -309,7 +309,7 @@
 
 <ol class="flow">
   <li><b>Positions</b> The clip's position at the step's start and end. A repeat passes event <var>e</var> at e + k · d for every whole <var>k</var>; a ping-pong also at 2d − e, on its way back; a clamp or once only at <var>e</var>.</li>
-  <li><b>Fire</b> Every such position inside the step, while the track's weight is above 0, in the order the clock reaches them. Report the clock time and the weight, so the game can ignore a clip that is only 5 % visible.</li>
+  <li><b>Fire</b> Every such position inside the step, while the track's weight is above 0 at that time or just next to it (so an event at the very end of a once clip, or at the first instant of a fade in, still fires), in the order the clock reaches them. Report the clock time and the weight, so the game can ignore a clip that is only 5 % visible.</li>
   <li class="cpu"><b>Deliver</b> After the clock moves, as a list the game reads. No callback runs inside the engine, so the game can do anything with them.</li>
 </ol>
 
@@ -407,8 +407,8 @@ for (uint32_t i = 0; i &lt; count; ++i)
   <tr><td>Layers</td><td>cover, override, additive</td><td><code>applyLayer</code>: cover = min(sum, 1) × the layer's weight, which fades too (<code>AnimationLayer::fadeTime</code>). With one track of weight 1 the pose is the sample to the bit: one clip alone draws exactly its own pose.</td></tr>
   <tr><td>Masks</td><td>a node and those below it</td><td><code>AnimationLayer::maskNode</code>, an index from <code>findAnimationNode</code> (the glTF node's name). Masks do not filter morph weights: a weight blends on every layer.</td></tr>
   <tr><td>Additive</td><td>change from the first key</td><td><code>AnimationBlend::ADDITIVE</code>: the reference is the clip sampled at time 0 (<code>getAdditiveDelta</code>).</td></tr>
-  <tr><td>Loop modes</td><td>repeat, clamp, once, ping-pong</td><td><code>AnimationLoop</code>. A ONCE track fades out over its <code>fadeTime</code> before its end (<code>getTrackEndClock</code>), then goes. <code>setAnimationSpeed</code> starts the layer's tracks again at the clock now (<code>rephaseTrack</code>).</td></tr>
-  <tr><td>Events</td><td>half-open steps, delivered later</td><td><code>setAnimationEvents</code> per clip of a mesh; <code>setAnimationTime</code> sweeps them (<code>collectTrackEvents</code>) and <code>getAnimationEvents</code> lists them until the next call, by entity, then layer, then clock (<code>isEarlierHit</code>). A step of more than <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops fires the last 16. The list keeps its capacity: no allocation in a steady game.</td></tr>
+  <tr><td>Loop modes</td><td>repeat, clamp, once, ping-pong</td><td><code>AnimationLoop</code>. A ONCE track fades out over its <code>fadeTime</code> before its end (<code>getTrackEndClock</code>), then goes. <code>setAnimationSpeed</code> starts the layer's tracks again at the clock now (<code>rephaseTrack</code>); a track whose start is still to come keeps it.</td></tr>
+  <tr><td>Events</td><td>half-open steps, delivered later</td><td><code>setAnimationEvents</code> per clip of a mesh; <code>setAnimationTime</code> sweeps them (<code>collectTrackEvents</code>) and <code>getAnimationEvents</code> lists them until the next call, by entity, then layer, then clock (<code>isEarlierHit</code>), with the largest weight at the event's clock or just next to it (<code>getEventWeight</code>). A step of more than <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops fires the last 16. The list keeps its capacity: no allocation in a steady game.</td></tr>
   <tr><td>Motion vectors</td><td>—</td><td>A cut, a seek, a new blend or mask start the motion again for one frame. A weight change, a fade or a new speed do not: they move the pose smoothly.</td></tr>
 </table>
 </div>

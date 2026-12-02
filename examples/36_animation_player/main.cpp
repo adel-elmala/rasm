@@ -170,7 +170,7 @@ namespace
         engine.setAnimationWeight(foxes[1], 0, clips.run, speed, 0.0f);
 
         if (stepOf(now - 0.5, 3.0) != stepOf(previous - 0.5, 3.0))
-            engine.playAnimation(foxes[4], {.clip = clips.survey, .clipTime = 0.6f, .loop = rasm::AnimationLoop::ONCE, .layer = 1, .fadeTime = 0.3f});
+            engine.playAnimation(foxes[4], {.clip = clips.survey, .startTime = now, .clipTime = 0.6f, .loop = rasm::AnimationLoop::ONCE, .layer = 1, .fadeTime = 0.3f});
     }
 
     void addCrowd(rasm::Engine &engine, rasm::SceneHandle scene, rasm::MeshHandle mesh, const Clips &clips, uint32_t count, bool layers, int32_t neck,

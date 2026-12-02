@@ -1235,7 +1235,7 @@ while (engine.running())
 
 <div class="api" id="setAnimationSpeed">
   <pre class="sig">void setAnimationSpeed(EntityHandle entity, uint32_t layer, float speed);</pre>
-  <div class="body"><p>Every track of the layer goes on at <code>speed</code> from the clip time it has now, so the pose does not jump: 0 pauses, the old speed resumes, below 0 plays backwards. An error when the layer plays nothing.</p></div>
+  <div class="body"><p>Every track of the layer goes on at <code>speed</code> from the clip time it has now, so the pose does not jump: 0 pauses, the old speed resumes, below 0 plays backwards. A track whose <code>startTime</code> is still to come keeps it. An error when the layer plays nothing.</p></div>
 </div>
 
 <div class="api" id="seekAnimation">
@@ -1255,12 +1255,12 @@ while (engine.running())
 
 <div class="api" id="setAnimationEvents">
   <pre class="sig">void setAnimationEvents(MeshHandle mesh, uint32_t clip, const AnimationEvent* events, uint32_t count);</pre>
-  <div class="body"><p>Gives a clip of the mesh its events, replacing the ones it had (0 clears them); the engine keeps a copy. Every entity of the mesh fires them. A time below 0 or not finite is refused; a clip past the mesh's clips is refused once the mesh is in (while it loads, any index is kept).</p></div>
+  <div class="body"><p>Gives a clip of the mesh its events, replacing the ones it had (0 clears them); the engine keeps a copy. Every entity of the mesh fires them. A time below 0 or not finite is refused; a clip past the mesh's clips is refused once the mesh is in (while it loads, any index up to 65535 is kept).</p></div>
 </div>
 
 <div class="api" id="getAnimationEvents">
   <pre class="sig">const AnimationEventHit* getAnimationEvents(uint32_t&amp; count) const;</pre>
-  <div class="body"><p>The events the last <code>setAnimationTime</code> step passed: every track whose weight (times its layer's) is above 0 then, the step's start included and its end left for the next step. They come by entity, then layer, then clock, the same on every run. Valid until the next <code>setAnimationTime</code>. A jump of the clock fires the last <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops of a clip at most. The list keeps its capacity, so a steady game makes no allocation.</p>
+  <div class="body"><p>The events the last <code>setAnimationTime</code> step passed: every track whose weight (times its layer's) is above 0 then or just next to it (an event at the end of a <code>ONCE</code> clip fires), the step's start included and its end left for the next step. They come by entity, then layer, then clock, the same on every run. Valid until the next <code>setAnimationTime</code>. A jump of the clock fires the last <code>MAX_EVENT_LOOPS_PER_STEP</code> (16) loops of a clip at most. The list keeps its capacity, so a steady game makes no allocation.</p>
 <pre><code>uint32_t count = 0;
 const rasm::AnimationEventHit *hits = engine.getAnimationEvents(count);
 for (uint32_t i = 0; i &lt; count; ++i)
