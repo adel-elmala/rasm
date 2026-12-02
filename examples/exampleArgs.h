@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <vector>
 
 // The flags that control a run of any example, which verify-change passes to all of them. An example's own feature
 // flags (--aa, --bench, ...) stay in its main.cpp.
@@ -25,6 +27,9 @@
 //                      build/<preset>/examples/cooked/shaders.rpak), not from the compiler
 //   --shader-pack-only EngineConfig::shaderPackOnly: with --shader-pack, every shader comes from the pack, found by its
 //                      name, entry point and defines; the shader folder is not read
+//   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with
+//                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs and cpuWorkMs,
+//                      and exampleExit writes them to <file.json>
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
 // main returns exampleExit(args): a headless run that did not write its frame fails.
@@ -39,6 +44,11 @@ struct ExampleArgs
     const char*             shaderPack      = nullptr;
     bool                    shaderPackOnly  = false;
     const char*             shaderRecord    = nullptr;
+    const char*             stats           = nullptr;
+    uint32_t                statsWarmup     = 200;
+    std::vector<float>      gpuFrameMs;                 // --stats: one per frame past the warm-up
+    std::vector<float>      cpuFrameMs;
+    std::vector<float>      cpuWorkMs;
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -68,6 +78,10 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
             args.shaderPack = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--record-shaders") == 0)
             args.shaderRecord = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--stats") == 0)
+            args.stats      = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--stats-warmup") == 0)
+            args.statsWarmup = static_cast<uint32_t>(std::max(0, std::atoi(argv[++i])));
     }
     return args;
 }
@@ -91,6 +105,14 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
+    if (args.stats != nullptr)
+    {
+        config.enableValidation = false;
+        config.ui               = false;
+        config.showStats        = false;
+        config.windowWidth      = 1920;
+        config.windowHeight     = 1080;
+    }
 }
 
 inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& config)
@@ -107,6 +129,14 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
+    if (args.stats != nullptr)
+    {
+        config.enableValidation = false;
+        config.ui               = false;
+        config.showStats        = false;
+        config.windowWidth      = 1920;
+        config.windowHeight     = 1080;
+    }
 }
 
 // The frame loop's condition, in place of Renderer::running, for an Engine or a Renderer. Headless, it asks for a copy
@@ -116,6 +146,17 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
 {
     if (!engine.running())
         return false;
+    // getFrameStats from the first frame on, so every frame is measured; its stats are those of a frame that ended.
+    if (args.stats != nullptr && args.headless)
+    {
+        const rasm::FrameStats& stats = engine.getFrameStats();
+        if (args.frame >= args.statsWarmup)
+        {
+            args.gpuFrameMs.push_back(stats.gpuFrameMs);
+            args.cpuFrameMs.push_back(stats.cpuFrameMs);
+            args.cpuWorkMs.push_back(stats.cpuWorkMs);
+        }
+    }
     if (!args.headless)
         return true;
     if (args.frame > args.frames)
@@ -134,10 +175,36 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     return true;
 }
 
+// --stats' file: JSON with one list per time, a value per measured frame.
+inline void writeStatsList(std::ofstream& file, const char* name, const std::vector<float>& values, const char* end)
+{
+    file << "  \"" << name << "\": [";
+    for (size_t i = 0; i < values.size(); ++i)
+        file << (i == 0 ? "" : ", ") << values[i];
+    file << "]" << end << "\n";
+}
+
+inline bool writeStats(const ExampleArgs& args)
+{
+    std::ofstream file(args.stats);
+    file << "{\n  \"warmup\": " << args.statsWarmup << ",\n  \"frames\": " << args.frames << ",\n";
+    writeStatsList(file, "gpuFrameMs", args.gpuFrameMs, ",");
+    writeStatsList(file, "cpuFrameMs", args.cpuFrameMs, ",");
+    writeStatsList(file, "cpuWorkMs", args.cpuWorkMs, "");
+    file << "}\n";
+    file.close();
+    return !file.fail();
+}
+
 // The exit status: 1 for a headless run whose frame is not in --out (the copy or the write failed, or the loop ended
-// before frame N).
+// before frame N), or whose --stats file could not be written.
 inline int exampleExit(const ExampleArgs& args)
 {
+    if (args.stats != nullptr && args.headless && (args.gpuFrameMs.empty() || !writeStats(args)))
+    {
+        std::fprintf(stderr, "error: no frame stats were written to %s (--frames must be more than --stats-warmup).\n", args.stats);
+        return 1;
+    }
     if (!args.headless || args.written)
         return 0;
     std::fprintf(stderr, "error: frame %u was not written to %s.\n", args.frames, args.out);

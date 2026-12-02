@@ -159,6 +159,7 @@ namespace rasm
         }
         slot.readFenceValue = fenceValue;
         stats.cpuFrameMs = frameTime * 1000.0f;
+        stats.cpuWorkMs = std::max(0.0f, stats.cpuFrameMs - frameWaitMs);
         // Every frame, measured or not: the copies' time is summed as their batches finish, on whatever queue.
         stats.uploadGpuMs = ctx.takeUploadGpuMs();
 

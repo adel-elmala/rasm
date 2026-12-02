@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    27
+#define RASM_C_API_VERSION_MINOR    28
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -919,6 +919,7 @@ typedef struct rasm_frame_stats
     uint32_t                        glyphs_visible;                            /* 1.14: of them, drawn */
     uint32_t                        decals_visible;                            /* 1.27: decals in a view's frustum and fade distance */
     uint32_t                        decals_dropped;                            /* 1.27: decals left out of a full cluster (RASM_MAX_CLUSTER_DECALS) */
+    float                           cpu_work_ms;                               /* 1.28: cpu_frame_ms less the CPU's waits for the GPU and the swapchain */
 } rasm_frame_stats;
 
 typedef struct rasm_pool_stats

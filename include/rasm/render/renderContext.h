@@ -135,6 +135,7 @@ namespace rasm
         bool                                isLoadUploadDone(uint64_t value) const;
         bool                                waitForLoadUploads(uint64_t value);
         float                               takeUploadGpuMs();
+        float                               takeCpuWaitMs();
         bool                                supportsTextureFormat(Format format) const;
         bool                                supportsSampleCount(uint32_t samples) const;
         // The widest and tallest 2D texture or render target the device makes, in pixels; 0 without a device.

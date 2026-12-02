@@ -1536,7 +1536,7 @@ TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end
     CHECK(desc.albedo.id == 0);
     CHECK(offsetof(rasm_decal_desc, priority) + sizeof(int32_t) == sizeof(rasm_decal_desc));
     CHECK(rasm_decal_desc_init(&desc, 4) == RASM_ERROR_INVALID_ARGUMENT);
-    CHECK(offsetof(rasm_frame_stats, decals_dropped) + sizeof(uint32_t) == sizeof(rasm_frame_stats));
+    CHECK(offsetof(rasm_frame_stats, decals_dropped) + sizeof(uint32_t) == offsetof(rasm_frame_stats, cpu_work_ms));
 
     const rasm_decal none = {0};
     const rasm_scene scene = {0};
@@ -1553,4 +1553,12 @@ TEST_CASE("the 1.27 decal desc starts from the C++ defaults, the frame stats end
     rasm_decal listed[2] = {};
     CHECK(rasm_loaded_scene_get_decals(nullptr, listed, 2) == 0);
     CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
+}
+
+TEST_CASE("the 1.28 frame stats end with the CPU's work time")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 28);
+    CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) == sizeof(rasm_frame_stats));
+    rasm_frame_stats stats = {.size = sizeof(rasm_frame_stats)};
+    CHECK(rasm_get_frame_stats(nullptr, &stats) == RASM_ERROR_INVALID_ARGUMENT);
 }

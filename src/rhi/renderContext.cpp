@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <bit>
 #include <cassert>
+#include <chrono>
 #include <deque>
 #include <string>
 #include <unordered_map>
@@ -24,6 +25,18 @@ namespace rasm
 {
     namespace
     {
+        // Adds the time from its making to its end to total: the CPU's waits for the GPU and the swapchain, for takeCpuWaitMs.
+        struct WaitTimer
+        {
+            uint64_t &total;
+            std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+            ~WaitTimer()
+            {
+                total += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+            }
+        };
+
         struct RenderTargetInfo
         {
             RenderTargetDesc desc;
@@ -329,6 +342,7 @@ namespace rasm
         bool                                                                                                                    loading         = false;    // between beginLoadUploads and endLoadUploads
         uint64_t                                                                                                                loadDone        = 0;        // the load uploads' value the CPU saw done last (updateLoadUploadsDone)
         uint64_t                                                                                                                loadWaited[2]   = {};       // the last loadDone a graphics, a compute submit waited for
+        uint64_t                                                                                                                waitNanoseconds = 0;        // the CPU's waits since takeCpuWaitMs (WaitTimer)
         rhi::TextureStates                                                                                                      textureStates;
 
         BufferTable                                                                                                             buffers;
@@ -1752,6 +1766,7 @@ namespace rasm
         const rhi::FenceWait loads = impl->loadUploads().lastSubmit();
         if (value > loads.value)
             return false;
+        const WaitTimer timer{impl->waitNanoseconds};
         const bool waited = impl->device->waitForFence(loads.fence, value, UINT64_MAX);
         updateLoadUploadsDone();
         return waited;
@@ -1762,6 +1777,12 @@ namespace rasm
         uint64_t nanoseconds = impl->uploads.takeGpuNanoseconds();
         if (impl->device->hasTransferQueue())
             nanoseconds += impl->transferUploads.takeGpuNanoseconds();
+        return static_cast<float>(static_cast<double>(nanoseconds) / 1.0e6);
+    }
+
+    float RenderContext::takeCpuWaitMs()
+    {
+        const uint64_t nanoseconds = std::exchange(impl->waitNanoseconds, 0);
         return static_cast<float>(static_cast<double>(nanoseconds) / 1.0e6);
     }
 
@@ -1998,6 +2019,7 @@ namespace rasm
         auto *rhiFence = lookup(impl->fences, fence, __func__);
         if (!rhiFence)
             return false;
+        const WaitTimer timer{impl->waitNanoseconds};
         return impl->device->waitForFence(rhiFence, value, timeout);
     }
 
@@ -2016,7 +2038,11 @@ namespace rasm
         WindowSwapchain &target = impl->windowOf(window);
         if (!target.swapchain)
             return SwapchainStatus::FAILURE;
-        const SwapchainStatus status = target.swapchain->acquireNextImage(imageIndex);
+        SwapchainStatus status = SwapchainStatus::FAILURE;
+        {
+            const WaitTimer timer{impl->waitNanoseconds};
+            status = target.swapchain->acquireNextImage(imageIndex);
+        }
         if (status != SwapchainStatus::OK && status != SwapchainStatus::SUBOPTIMAL)
             return status;
 
@@ -2367,6 +2393,7 @@ namespace rasm
         if (!target.swapchain)
             return SwapchainStatus::FAILURE;
         target.acquired = false;
+        const WaitTimer timer{impl->waitNanoseconds};
         return target.swapchain->present();
     }
 

@@ -353,6 +353,7 @@ namespace rasm
         const auto now = std::chrono::steady_clock::now();
         frameTime = lastFrameTime == std::chrono::steady_clock::time_point{} ? 0.0f : std::min(std::chrono::duration<float>(now - lastFrameTime).count(), 0.1f);
         deltaTime = config.fixedDeltaTime > 0.0f ? config.fixedDeltaTime : frameTime;
+        frameWaitMs = ctx.takeCpuWaitMs();
         lastFrameTime = now;
 
         // The application's events, queued since the last poll, then the platform's. The last frame's stay readable
