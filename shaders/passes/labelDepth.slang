@@ -12,19 +12,12 @@ static const uint   LABEL_PROBE_DEPTH       = 1;        // tested against the de
 static const uint   LABEL_PROBE_OVERLAY     = 2;        // an overlay's: always shown
 static const uint   LABEL_PROBE_RESET       = 4;        // added when the label was hidden: its fade starts at the answer
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-// The same bindless array, for a multisampled depth: a slot is read only through the declaration that matches it.
-[[vk::binding(0, 0)]]
-Sampler2DMS<float> gMsTextures[];
-
 // The farthest depth (reversed-Z: the smallest) of one pixel, of all its samples with MSAA.
 float loadDepth(SceneData *scene, int2 pixel)
 {
     if (scene->depthSamples <= 1)
         return gTextures[scene->depthTexture].Load(int3(pixel, 0)).r;
-    Sampler2DMS<float> depth = gMsTextures[scene->depthTexture];
+    Sampler2DMS<float> depth = gMsDepthTextures[scene->depthTexture];
     float farthest = 1.0;
     for (uint sample = 0; sample < scene->depthSamples; ++sample)
         farthest = min(farthest, depth.Load(pixel, int(sample)));

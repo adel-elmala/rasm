@@ -77,25 +77,17 @@ bool isPickSkipped(uint flags, bool vector)
 }
 #endif
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
-// The same bindless array, for the slots that hold a cube (a point light's shadow). A slot is read only through the
-// declaration that matches its texture.
-[[vk::binding(0, 0)]]
-SamplerCube gCubeTextures[];
-
 // A vector feature's color from its vertices: a data line's interpolated scalar (w -1, getVertexScalar) through the
 // material's colormap, which the row's PointData holds; a scalar outside its range without clamp draws nothing.
-float4 getVectorColor(MaterialData *model, float4 color)
+float4 getVectorColor(GpuPtr<MaterialData> model, float4 color)
 {
     if (color.w >= 0.0)
         return color;
-    PointData style = model->points;
+    PointData style = (*model).points;
     float t = getColormapPosition(style, color.x);
     if (t == POINT_OUT_OF_RANGE)
         return float4(0.0);
-    return style.colormap != INVALID_TEXTURE_INDEX ? gTextures[style.colormap].SampleLevel(getColormapCoordinate(t), 0.0) : float4(1.0);
+    return style.colormap != INVALID_TEXTURE_INDEX ? getTexture(style.colormap).SampleLevel(getColormapCoordinate(t), 0.0) : float4(1.0);
 }
 
 #if defined(RASM_GLYPHS)
@@ -112,47 +104,47 @@ static GlyphInstance gGlyph;
 
 // One vertex of a draw, for vertMain and meshMain alike: vertexID is the sub-mesh's own (the raw index-buffer value),
 // lod and meshletKey only feed the debug views.
-VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uint vertexID, uint lod, uint meshletKey)
+VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffset, uint vertexID, uint lod, uint meshletKey)
 {
-    float4x4 modelMat       = getWorldMatrix(pc.scene, instance);
-    float4x4 viewMat        = pc.scene->view;
-    float4x4 projectionMat  = pc.scene->projection;
-    float3x3 normalMat      = getNormalMatrix(pc.scene, instance);
-    VertexFull vert         = getVertex(pc.scene, instance, vertexOffset, vertexID);
+    float4x4 modelMat          = getWorldMatrix(pc.scene, instance);
+    float4x4 viewMat           = (*pc.scene).view;
+    float4x4 projectionMat     = (*pc.scene).projection;
+    float3x3 normalMat         = getNormalMatrix(pc.scene, instance);
+    VertexFull vert            = getVertex(pc.scene, instance, vertexOffset, vertexID);
 #if defined(RASM_GLYPHS)
     // A glyph's shape, placed in its chunk's entity: the entity's render-space matrix times the glyph's.
-    modelMat                = mul(modelMat, gGlyph.matrix);
-    normalMat               = mul(normalMat, gGlyph.normalMatrix);
+    modelMat                   = mul(modelMat, gGlyph.matrix);
+    normalMat                  = mul(normalMat, gGlyph.normalMatrix);
 #endif
-    MaterialData *model     = pc.scene->materialsPtr + instance->materialIndex;
-    if (model->materialId == MaterialId.TERRAIN)
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
+    if ((*model).materialId == MaterialId.TERRAIN)
     {
-        TerrainVertex terrain   = getTerrainVertex(gTextures, model->terrain, modelMat, vert);
+        TerrainVertex terrain   = getTerrainVertex(gTextures, (*model).terrain, modelMat, vert);
         vert.pos                = terrain.position;
         vert.normal             = terrain.normal;
     }
 
     VSOutput output = {};
-    if (model->materialId == MaterialId.VECTOR)
+    if ((*model).materialId == MaterialId.VECTOR)
     {
         // A line, polygon or point spread by its style (lib/vector.slang). The varyings carry what fragMain needs:
         // uv0 the offset to the edge, uv1 an icon's coordinates, uv2 the metric and the fade, worldTangent x the dash,
         // y the kind and z a band's width.
-        VectorVertex feature        = getVectorVertex(pc.scene, model->vector, modelMat, vert, instance->meshletVisibility);
+        VectorVertex feature        = getVectorVertex(pc.scene, (*model).vector, modelMat, vert, (*instance).meshletVisibility);
         output.clipPosition         = feature.clipPosition;
         output.worldPosition        = feature.anchor;
         output.worldNormal          = float3(0.0, 1.0, 0.0);
         output.worldTangent         = float4(feature.dash, feature.kind, feature.width, 0.0);
-        output.color                = (model->points.flags & POINT_SCALAR) != 0 ? getVertexScalar(pc.scene, instance->geometryIndex, vertexID) : getVertexColor(pc.scene, instance->geometryIndex, vertexID);
+        output.color                = ((*model).points.flags & POINT_SCALAR) != 0 ? getVertexScalar(pc.scene, (*instance).geometryIndex, vertexID) : getVertexColor(pc.scene, (*instance).geometryIndex, vertexID);
         output.uv0                  = feature.edge;
         output.uv1                  = vert.uv[1];
         output.uv2                  = float2(feature.metric, feature.fade);
-        output.materialIndex        = instance->materialIndex;
+        output.materialIndex        = (*instance).materialIndex;
         output.handedness           = 1.0;
 #if defined(RASM_MOTION_VECTORS)
         // The anchor's motion: the spread follows the camera, the feature does not move.
         output.currentClip          = removeJitter(pc.scene, mul(projectionMat, mul(viewMat, float4(feature.anchor, 1.0))));
-        output.previousClip         = mul(pc.scene->previousViewProjection, float4(getPreviousWorldPosition(pc.scene, instance, vert.pos), 1.0));
+        output.previousClip         = mul((*pc.scene).previousViewProjection, float4(getPreviousWorldPosition(pc.scene, instance, vert.pos), 1.0));
 #endif
 #if defined(RASM_DEBUG_VIEW)
         output.lod                  = lod;
@@ -165,7 +157,7 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
         output.pickRow              = row;
         output.pickFeature          = asuint(vert.tangent.w);
         output.pickFlags            = PICK_HIT_FEATURE | (uint(feature.kind + 0.5) == VECTOR_KIND_GLYPH ? PICK_HIT_LABEL : 0) |
-                                      ((model->vector.flags & VECTOR_OVERLAY) != 0 ? PICK_HIT_OVERLAY : 0);
+                                      (((*model).vector.flags & VECTOR_OVERLAY) != 0 ? PICK_HIT_OVERLAY : 0);
         if (isPickSkipped(output.pickFlags, true))
             output.clipPosition     = float4(0.0, 0.0, -1.0, 1.0);
 #endif
@@ -184,16 +176,16 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
 #if defined(RASM_GLYPHS)
     output.color                = gGlyph.color;
 #else
-    output.color                = getVertexColor(pc.scene, instance->geometryIndex, vertexID);
+    output.color                = getVertexColor(pc.scene, (*instance).geometryIndex, vertexID);
 #endif
     output.uv0                  = vert.uv[0];
     output.uv1                  = vert.uv[1];
     output.uv2                  = vert.uv[2];
-    output.materialIndex        = instance->materialIndex;
+    output.materialIndex        = (*instance).materialIndex;
     output.handedness           = handedness;
 #if defined(RASM_DECALS)
     // An entity whose surfaces take no decal says so through the handedness's size, which costs no varying.
-    if ((instance->flags & INSTANCE_NO_DECALS) != 0)
+    if (((*instance).flags & INSTANCE_NO_DECALS) != 0)
         output.handedness       = 2.0 * handedness;
 #endif
 #if defined(RASM_MOTION_VECTORS)
@@ -205,7 +197,7 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
 #endif
     float3 previousWorld        = getPreviousWorldPosition(pc.scene, instance, previousPosition);
     output.currentClip          = removeJitter(pc.scene, output.clipPosition);
-    output.previousClip         = mul(pc.scene->previousViewProjection, float4(previousWorld, 1.0));
+    output.previousClip         = mul((*pc.scene).previousViewProjection, float4(previousWorld, 1.0));
 #endif
 #if defined(RASM_DEBUG_VIEW)
     output.lod                  = lod;
@@ -214,7 +206,7 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
 #if defined(RASM_PICK)
     output.pickRow              = row;
     output.pickFeature          = 0;
-    output.pickFlags            = model->materialId == MaterialId.TERRAIN ? PICK_HIT_TERRAIN : 0;
+    output.pickFlags            = (*model).materialId == MaterialId.TERRAIN ? PICK_HIT_TERRAIN : 0;
 #if defined(RASM_GLYPHS)
     output.pickFeature          = gGlyph.index;
     output.pickFlags            = PICK_HIT_FEATURE | PICK_HIT_GLYPH;
@@ -226,23 +218,23 @@ VSOutput getVertexOutput(InstanceData *instance, uint row, int vertexOffset, uin
 }
 
 [shader("vertex")]
-VSOutput vertMain(VSInput input)
+VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
 {
 #if defined(RASM_GLYPHS)
     // A visible glyph of the view's list (passes/glyphCull.slang): its chunk's slot and its index in the chunk. The chunk's
     // row names its shape's geometry row, whose vertices the draw's indices pick. A scalar outside its range draws nothing.
-    uint entry              = pc.scene->glyphListPtr[getInstanceIndex()];
-    GlyphChunkSlot *slot    = pc.scene->glyphChunksPtr + (entry >> 16);
-    InstanceData *instance  = pc.scene->instancesPtr + slot->row;
-    GeometryData *shape     = pc.scene->geometryPtr + uint(instance->meshletVisibility);
-    GlyphChunk chunk        = loadGlyphChunk(pc.scene, uint(pc.scene->geometryPtr[instance->geometryIndex].vertexOffset));
-    Glyph glyph             = loadGlyph(pc.scene, chunk, entry & 0xFFFF);
-    MaterialData *material  = pc.scene->materialsPtr + instance->materialIndex;
-    gGlyph.matrix           = getGlyphMatrix(glyph);
-    gGlyph.normalMatrix     = getGlyphNormalMatrix(glyph);
-    gGlyph.color            = getGlyphColor(gTextures, material->points, chunk, glyph);
-    gGlyph.index            = entry & 0xFFFF;
-    VSOutput output         = getVertexOutput(instance, slot->row, shape->vertexOffset, input.vertexID, 0, 0);
+    uint entry                    = (*pc.scene).glyphListPtr[getInstanceIndex(instanceId)];
+    GpuPtr<GlyphChunkSlot> slot   = (*pc.scene).glyphChunksPtr + (entry >> 16);
+    GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*slot).row;
+    GpuPtr<GeometryData> shape    = (*pc.scene).geometryPtr + uint((*instance).meshletVisibility);
+    GlyphChunk chunk              = loadGlyphChunk(pc.scene, uint((*pc.scene).geometryPtr[(*instance).geometryIndex].vertexOffset));
+    Glyph glyph                   = loadGlyph(pc.scene, chunk, entry & 0xFFFF);
+    GpuPtr<MaterialData> material = (*pc.scene).materialsPtr + (*instance).materialIndex;
+    gGlyph.matrix                 = getGlyphMatrix(glyph);
+    gGlyph.normalMatrix           = getGlyphNormalMatrix(glyph);
+    gGlyph.color                  = getGlyphColor(gTextures, (*material).points, chunk, glyph);
+    gGlyph.index                  = entry & 0xFFFF;
+    VSOutput output               = getVertexOutput(instance, (*slot).row, (*shape).vertexOffset, input.vertexID, 0, 0);
     if (gGlyph.color.a < 0.0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
     return output;
@@ -250,15 +242,15 @@ VSOutput vertMain(VSInput input)
     // Each draw names its instance row in firstInstance (D6). Slang lowers SV_VertexID to (VertexIndex - BaseVertex)
     // to match D3D semantics, so it is the raw index-buffer value and the draw's vertexOffset is added back to address
     // the geometry pool.
-    DrawInfo *draw          = pc.scene->drawInfoPtr + getDrawIndex();
-    InstanceData *instance  = pc.scene->instancesPtr + draw->firstInstance;
-    uint lod                = 0;
-    uint meshletKey         = 0;
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
+    uint lod                      = 0;
+    uint meshletKey               = 0;
 #if defined(RASM_DEBUG_VIEW)
-    lod                     = getDrawLod(pc.scene, instance, draw->firstIndex);
-    meshletKey              = getMeshletKey(draw->firstIndex, draw->firstInstance);
+    lod                           = getDrawLod(pc.scene, instance, (*draw).firstIndex);
+    meshletKey                    = getMeshletKey((*draw).firstIndex, (*draw).firstInstance);
 #endif
-    return getVertexOutput(instance, draw->firstInstance, draw->vertexOffset, input.vertexID, lod, meshletKey);
+    return getVertexOutput(instance, (*draw).firstInstance, (*draw).vertexOffset, input.vertexID, lod, meshletKey);
 #endif
 }
 
@@ -319,7 +311,7 @@ struct FragmentOutput
 
 FragmentOutput toWeightedOutput(float4 color, float3 position, float2 motion)
 {
-    float weight = getWeight(getWeightedPlace(pc.scene, -mul(pc.scene->view, float4(position, 1.0)).z));
+    float weight = getWeight(getWeightedPlace(pc.scene, -mul((*pc.scene).view, float4(position, 1.0)).z));
     FragmentOutput output;
     output.accum    = color * weight;
 #if defined(RASM_MOTION_VECTORS)
@@ -362,7 +354,7 @@ FragmentOutput toOutput(float4 color, float4 currentClip, float4 previousClip)
 #endif
 #if defined(RASM_DEBUG_VIEW)
     // OVERDRAW's pipelines add up what they write, so its fragments leave the motion as it is.
-    if (pc.scene->debugView == DEBUG_VIEW_OVERDRAW)
+    if ((*pc.scene).debugView == DEBUG_VIEW_OVERDRAW)
         output.motion = float4(0.0);
 #endif
     return output;
@@ -420,21 +412,21 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
 #endif
 {
     // A pointer, so the unlit path loads only the fields it reads.
-    MaterialData *model = pc.scene->materialsPtr + input.materialIndex;
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     float coverage = 1.0;
 #if defined(RASM_ALPHA_MASK)
-    float alpha = getBaseAlpha(gTextures, model, input.uv0, input.uv1, input.uv2, input.color.a);
+    float alpha = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a);
 #if defined(RASM_ALPHA_TO_COVERAGE)
-    coverage = getCoverage(alpha, model->alphaCutoff);
+    coverage = getCoverage(alpha, (*model).alphaCutoff);
 #else
-    if (alpha < model->alphaCutoff)
+    if (alpha < (*model).alphaCutoff)
         discard;
 #endif
 #endif
 #if defined(RASM_ALPHA_BLEND)
     // handedness covers a mirroring model matrix only. A shaded view's view matrix never mirrors (a camera has no
     // scale); the mirrored views are a point light's cube faces, which are depth-only and draw no face test.
-    if ((model->flags & MATERIAL_DOUBLE_SIDED) == 0 && isBackFace(input.handedness, isFrontFace))
+    if (((*model).flags & MATERIAL_DOUBLE_SIDED) == 0 && isBackFace(input.handedness, isFrontFace))
         discard;
 #endif
 #if defined(RASM_DEBUG_VIEW)
@@ -442,28 +434,28 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     return TO_OUTPUT(getDebugColor(gTextures, pc.scene, model, input.worldPosition, input.worldNormal, input.worldTangent, input.uv0, input.uv1, input.uv2,
                                    input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
 #else
-    if (model->materialId == MaterialId.VECTOR)
+    if ((*model).materialId == MaterialId.VECTOR)
     {
-        VectorData style = model->vector;
+        VectorData style = (*model).vector;
         uint kind = uint(input.worldTangent.y + 0.5);
         if (kind == VECTOR_KIND_BAND)
             style.width = input.worldTangent.z;
         if (kind == VECTOR_KIND_GLYPH)
-            return VECTOR_OUTPUT(toTarget(shadeGlyph(gTextures[style.font], style, input.color, input.uv1, input.worldTangent.x, input.uv2.y, input.uv2.x > 0.5), 1.0));
+            return VECTOR_OUTPUT(toTarget(shadeGlyph(getTexture(style.font), style, input.color, input.uv1, input.worldTangent.x, input.uv2.y, input.uv2.x > 0.5), 1.0));
         float4 color = shadeVector(style, getVectorColor(model, input.color), input.uv0, input.uv2.x, input.uv2.y, input.worldTangent.x, kind);
-        uint icon = model->material.metallicRoughness.baseColorTextureIndex;
+        uint icon = (*model).material.metallicRoughness.baseColorTextureIndex;
         if (kind == VECTOR_KIND_POINT && (style.flags & VECTOR_ICON) != 0 && icon != INVALID_TEXTURE_INDEX)
-            color *= sampleMaterial(gTextures[icon], input.uv1);
+            color *= sampleMaterial(getTexture(icon), input.uv1);
         return VECTOR_OUTPUT(toTarget(color, 1.0));
     }
-    if (model->materialId == MaterialId.UNLIT)
+    if ((*model).materialId == MaterialId.UNLIT)
     {
-        MetallicRoughnessMaterial metallicRoughness = model->material.metallicRoughness;
+        MetallicRoughnessMaterial metallicRoughness = (*model).material.metallicRoughness;
         float2 uv = getTextureUV(model, TRANSFORM_BASE_COLOR, metallicRoughness.baseColorTextureCoordinate, input.uv0, input.uv1, input.uv2);
         return TO_OUTPUT(toTarget(shadeUnlit(gTextures, metallicRoughness, uv, input.color), coverage));
     }
 
-    Material material = model->material;
+    Material material = (*model).material;
 
     PBRInfo info = {};
     info.vPosition              = input.worldPosition;
@@ -478,13 +470,13 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     info.normalUV               = selectUV(material.normal.normalTextureCoordinate, input.uv0, input.uv1, input.uv2);
     info.occlusionUV            = selectUV(material.occlusion.occlusionTextureCoordinate, input.uv0, input.uv1, input.uv2);
     info.emissiveUV             = selectUV(material.emissive.emissiveTextureCoordinate, input.uv0, input.uv1, input.uv2);
-    if ((model->flags & MATERIAL_TEXTURE_TRANSFORM) != 0)
+    if (((*model).flags & MATERIAL_TEXTURE_TRANSFORM) != 0)
     {
-        info.baseColorUV            = applyTextureTransform(model->textureTransforms[TRANSFORM_BASE_COLOR], info.baseColorUV);
-        info.metallicRoughnessUV    = applyTextureTransform(model->textureTransforms[TRANSFORM_METALLIC_ROUGHNESS], info.metallicRoughnessUV);
-        info.normalUV               = applyTextureTransform(model->textureTransforms[TRANSFORM_NORMAL], info.normalUV);
-        info.occlusionUV            = applyTextureTransform(model->textureTransforms[TRANSFORM_OCCLUSION], info.occlusionUV);
-        info.emissiveUV             = applyTextureTransform(model->textureTransforms[TRANSFORM_EMISSIVE], info.emissiveUV);
+        info.baseColorUV            = applyTextureTransform((*model).textureTransforms[TRANSFORM_BASE_COLOR], info.baseColorUV);
+        info.metallicRoughnessUV    = applyTextureTransform((*model).textureTransforms[TRANSFORM_METALLIC_ROUGHNESS], info.metallicRoughnessUV);
+        info.normalUV               = applyTextureTransform((*model).textureTransforms[TRANSFORM_NORMAL], info.normalUV);
+        info.occlusionUV            = applyTextureTransform((*model).textureTransforms[TRANSFORM_OCCLUSION], info.occlusionUV);
+        info.emissiveUV             = applyTextureTransform((*model).textureTransforms[TRANSFORM_EMISSIVE], info.emissiveUV);
     }
     info.vertexColor            = input.color;
     info.pixel                  = input.clipPosition.xy;
@@ -492,14 +484,14 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     info.decals                 = abs(input.handedness) < 1.5;
 #endif
     info.material               = material;
-    info.normalXY               = (model->flags & MATERIAL_NORMAL_XY) != 0;
-    info.environment.specular       = pc.scene->environmentSpecular;
-    info.environment.specularMips   = pc.scene->environmentSpecularMips;
-    info.environment.irradiance     = pc.scene->environmentIrradiance;
-    info.environment.brdfLut        = pc.scene->brdfLut;
-    info.environment.intensity      = pc.scene->environmentIntensity;
-    info.environment.rotation       = pc.scene->environmentRotation;
-    info.environment.orientation    = pc.scene->environmentOrientation;
+    info.normalXY               = ((*model).flags & MATERIAL_NORMAL_XY) != 0;
+    info.environment.specular       = (*pc.scene).environmentSpecular;
+    info.environment.specularMips   = (*pc.scene).environmentSpecularMips;
+    info.environment.irradiance     = (*pc.scene).environmentIrradiance;
+    info.environment.brdfLut        = (*pc.scene).brdfLut;
+    info.environment.intensity      = (*pc.scene).environmentIntensity;
+    info.environment.rotation       = (*pc.scene).environmentRotation;
+    info.environment.orientation    = (*pc.scene).environmentOrientation;
 
     return TO_OUTPUT(toTarget(shadePBR(gTextures, gCubeTextures, info), coverage));
 #endif
@@ -519,46 +511,46 @@ struct PickOutput
 [shader("fragment")]
 PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
 {
-    MaterialData *model = pc.scene->materialsPtr + input.materialIndex;
-    bool feature        = (input.pickFlags & PICK_HIT_FEATURE) != 0;
-    bool backFace       = !feature && isBackFace(input.handedness, isFrontFace);
+    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
+    bool feature               = (input.pickFlags & PICK_HIT_FEATURE) != 0;
+    bool backFace              = !feature && isBackFace(input.handedness, isFrontFace);
 #if defined(RASM_ALPHA_MASK)
-    if (getBaseAlpha(gTextures, model, input.uv0, input.uv1, input.uv2, input.color.a) < model->alphaCutoff)
+    if (getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < (*model).alphaCutoff)
         discard;
 #endif
 #if defined(RASM_ALPHA_BLEND)
-    if ((model->flags & MATERIAL_DOUBLE_SIDED) == 0 && backFace)
+    if (((*model).flags & MATERIAL_DOUBLE_SIDED) == 0 && backFace)
         discard;
     float alpha = 1.0;
-    if (model->materialId == MaterialId.VECTOR)
+    if ((*model).materialId == MaterialId.VECTOR)
     {
-        VectorData style = model->vector;
+        VectorData style = (*model).vector;
         uint kind = uint(input.worldTangent.y + 0.5);
         if (kind == VECTOR_KIND_BAND)
             style.width = input.worldTangent.z;
         if (kind == VECTOR_KIND_GLYPH)
         {
-            alpha = shadeGlyph(gTextures[style.font], style, input.color, input.uv1, input.worldTangent.x, input.uv2.y, input.uv2.x > 0.5).a;
+            alpha = shadeGlyph(getTexture(style.font), style, input.color, input.uv1, input.worldTangent.x, input.uv2.y, input.uv2.x > 0.5).a;
         }
         else
         {
             float4 color = shadeVector(style, getVectorColor(model, input.color), input.uv0, input.uv2.x, input.uv2.y, input.worldTangent.x, kind);
-            uint icon = model->material.metallicRoughness.baseColorTextureIndex;
+            uint icon = (*model).material.metallicRoughness.baseColorTextureIndex;
             if (kind == VECTOR_KIND_POINT && (style.flags & VECTOR_ICON) != 0 && icon != INVALID_TEXTURE_INDEX)
-                color *= sampleMaterial(gTextures[icon], input.uv1);
+                color *= sampleMaterial(getTexture(icon), input.uv1);
             alpha = color.a;
         }
     }
     else
     {
-        alpha = getBaseAlpha(gTextures, model, input.uv0, input.uv1, input.uv2, input.color.a);
+        alpha = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a);
     }
     if (alpha < getPickMinAlpha())
         discard;
 #endif
 #if defined(RASM_GLYPHS)
     // A see-through glyph (a BLEND material: weighted) is picked where its alpha is at least the pick's minAlpha.
-    if ((model->flags & MATERIAL_WEIGHTED) != 0 && getBaseAlpha(gTextures, model, input.uv0, input.uv1, input.uv2, input.color.a) < getPickMinAlpha())
+    if (((*model).flags & MATERIAL_WEIGHTED) != 0 && getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < getPickMinAlpha())
         discard;
 #endif
     float3 normal = input.worldNormal;

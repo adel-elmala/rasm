@@ -18,9 +18,6 @@
 // after the last cull clearMain and rasterMain (indirect: no group without a batch), and the resolve at the end of the
 // last draw pass, before the sky, over the rect of the pixels those chunks reach (none without a batch).
 
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
-
 static const uint   POINT_RASTER_GROUP_SIZE = 256;
 
 [shader("compute")]

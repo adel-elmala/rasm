@@ -2,6 +2,7 @@
 #pragma once
 
 #include "animationTypes.slang"
+#include "gpuPtr.slang"
 #include "renderSpace.slang"
 
 // Constants
@@ -290,129 +291,129 @@ struct InstanceData
 
 struct SceneData
 {
-    float4x4            projection;
-    float4x4            view;
-    float3              originHigh;         // the view's origin, its camera: render space = world - origin (toRenderSpace)
-    uint32_t            shadowedLightCount; // shadowedLights in use
-    VertexFull*         vertsPtr;
-    DrawInfo*           drawInfoPtr;
-    InstanceData*       instancesPtr;
-    MaterialData*       materialsPtr;
-    GeometryData*       geometryPtr;
-    DrawInfo*           allDrawsPtr;        // the scene's whole draw list; cull.slang packs the visible ones into drawInfoPtr
-    uint32_t*           drawCountsPtr;      // visible draws per run, written by cull.slang
-    uint32_t*           cullSlotsPtr;       // cull.slang's scratch: a draw's slot among its group's visible draws, and its LOD
-    uint32_t*           groupCountsPtr;     // cull.slang's scratch: visible draws per group of 64
-    uint32_t*           cullStatsPtr;       // the frame's visible draws, triangles and LODs, added up by cull.slang (STATS_* there)
-    uint32_t*           visibilityPtr;      // per instance row: 1 if the last occlusion test saw it, read by the early cull
-    float*              hizPtr;             // the call's Hi-Z: farthest depth per texel, levels packed one after another
-    uint32_t*           colorsPtr;          // the vertex color pool: RGBA8, RGB sRGB-encoded (GeometryData::colorOffset)
-    uint2*              sortKeysPtr;        // the blend sort's keys: (~view depth, draw), sortCapacity of them (sort.slang)
-    DrawInfo*           sortDrawsPtr;       // the blend sort's copy of the blend run's visible draws
-    Light*              lightsPtr;          // the light table
-    uint32_t*           sceneLightsPtr;     // the scene's light rows: globalLightCount global lights, then the local ones
-    uint32_t*           clustersPtr;        // the view's light clusters (lightClusters.slang); null: every pixel shades every local light
-    float4              frustumPlanes[6];   // render space, inside where dot(xyz, p) + w >= 0
-    uint32_t            drawCount;
-    uint32_t            runCount;
-    uint32_t            runFirst[MAX_DRAW_RUNS];
-    uint32_t            blendRun;           // the run the Transparent pass draws, sorted back to front; MAX_DRAW_RUNS without one
-    uint32_t            pointRun;           // the run of point cloud chunks (lib/points.slang); MAX_DRAW_RUNS without one
-    uint32_t            sortCapacity;
-    uint32_t            hizLevelCount;      // 0: no occlusion culling for this call
-    uint32_t            depthTexture;       // bindless index of the pass's depth texture
-    uint32_t            viewportWidth;      // the pass's size in pixels
-    uint32_t            viewportHeight;
-    float               lodErrorPixels;     // culling picks the coarsest LOD whose error stays under this on screen
-    int32_t             forcedLod;          // >= 0: every draw uses this LOD (or its mesh's coarsest), for debugging
-    ShadowMap           shadowMaps[MAX_SHADOW_MAPS]; // the maps of the shadowed lights, found through Light::shadowMap
-    float               lodPixelsPerUnit;   // the LOD camera's pixels per world unit at view depth 1 (lodSelection.slang)
-    float4              lodDepthPlane;      // dot(lodDepthPlane, float4(p, 1)) is p's view depth from the LOD camera; 0 if orthographic
-    uint32_t            environmentSpecular;        // bindless cube of prefiltered light; INVALID_TEXTURE_INDEX: no environment
-    uint32_t            environmentSpecularMips;
-    uint32_t            environmentIrradiance;      // bindless cube
-    uint32_t            environmentSky;             // bindless cube drawn behind the scene; INVALID_TEXTURE_INDEX: no sky
-    uint32_t            brdfLut;                    // bindless 2D: the split sum's scale and bias of f0
-    float               environmentIntensity;
-    float2              environmentRotation;        // cos and sin of the environment's turn around +Y
-    ShadowedLight       shadowedLights[MAX_VIEW_SHADOWS];
-    uint32_t            globalLightCount;   // directional lights and lights without a range, shaded at every pixel
-    uint32_t            localLightCount;    // lights with a range, sorted into clusters
-    float               nearZ;              // the camera's near plane, where the clusters start
-    uint32_t            depthSamples;       // samples per pixel of depthTexture; the Hi-Z build reads each one
-    float4x4            previousViewProjection; // the frame before's, without jitter, for motion
-    float2              jitter;             // NDC offset added to clip x and y (times w): TAA's sub-pixel jitter
-    float               textureLodBias;     // added to the material textures' mip level: -1 while jittered, sharper
-    uint32_t            debugView;          // rasm::DebugView: what a RASM_DEBUG_VIEW pipeline shows (debugViews.slang); also keeps animatedTransformsPtr 8-byte aligned
-    InstanceTransform*  animatedTransformsPtr;  // this slot's rows, written by the Animate pass
-    VertexFull*         skinnedVertsPtr;        // this slot's skinned vertices, written by the Skin pass
-    VertexFull*         previousSkinnedVertsPtr;    // the other slot's: the frame before's
-    GeometryMeshlet*    meshletsPtr;            // the geometry pool's meshlet stream
-    DrawInfo*           meshletDrawsPtr;        // the view's visible meshlet draws, each run's at runMeshletFirst; null: no meshlets
-    uint4*              meshletChunksPtr;       // per chunk of up to 64 meshlets of a draw: draw, lod and flags, first meshlet, count
-    uint2*              chunkMasksPtr;          // per chunk: its visible meshlets
-    uint32_t*           chunkSumsPtr;           // per 64 chunks: their visible meshlets
-    uint4*              meshletArgsPtr;         // per run: the meshlet dispatches' group counts, then the run's chunk count
-    uint32_t*           meshletDrawCountsPtr;   // per run: its visible meshlet draws
-    uint2*              groupMeshletsPtr;       // per cull group: its chunks and its meshlets
-    uint32_t*           meshletVisibilityPtr;   // the view's bits: 1 where a meshlet passed its last occlusion test
-    float4              cullViewPoint;          // the camera's position (w = 1), or an orthographic view's direction (w = 0)
-    uint32_t            runChunkFirst[MAX_DRAW_RUNS];
-    uint32_t            runMeshletFirst[MAX_DRAW_RUNS];
-    uint32_t            runMeshletBudget[MAX_DRAW_RUNS];   // a run's meshlet draws past this are drawn whole
-    uint32_t            meshletRuns;            // a bit per run whose big draws are drawn by meshlets
-    uint32_t            coneRuns;               // a bit per run culled by face, where the cone test holds
-    uint32_t            viewFlags;              // VIEW_*
-    uint32_t            padding;                // keeps meshletDataPtr 8-byte aligned
-    uint32_t*           meshletDataPtr;         // the meshlets' vertices and triangles, for the mesh shaders; null without them
-    float3              originLow;              // the origin is originHigh + originLow
-    uint32_t            zero;                   // 0, which the shader compiler cannot know (renderSpace.slang)
-    float4              environmentOrientation; // quaternion (x, y, z, w): the environment's frame in the world (environment.slang)
-    float*              labelsPtr;              // a shaded view's label slots' alpha (lib/vector.slang); null: every label shown
-    GridData            grid;                   // the camera's grid, levelCount 0 without one
-    float4*             labelProbesPtr;         // per label slot: its anchor's pixel, the depth it must be in front of, its test (LABEL_PROBE_*)
-    float*              labelFadesPtr;          // the view's label slots' fade by depth, kept across frames (passes/labelDepth.slang)
-    float               labelFadeStep;          // the fade's change this frame
-    uint32_t            labelSlotCount;         // slots the Label Depth pass tests: 0 to this
-    uint2*              pointsPtr;              // the point pool in 8 B units: each chunk's header, positions and colors (lib/points.slang)
-    PointRasterHeader*  pointRasterPtr;         // the view's point raster buffer; null: every point by triangles (passes/pointRaster.slang)
-    uint2*              pointBatchesPtr;        // per batch: the instance row, first point | count << 16
-    uint64_t*           pointPixelsPtr;         // per pixel: depth << 32 | instance row << 16 | point, 0 where no point
-    uint32_t            pointBatchCapacity;
-    uint32_t            pointRasterPadding;
-    GlyphCullHeader*    glyphCullPtr;           // the view's glyph buffer; null: no glyph is drawn (passes/glyphCull.slang)
-    GlyphChunkSlot*     glyphChunksPtr;         // per glyph chunk the cull kept
-    uint32_t*           glyphBatchesPtr;        // per batch: chunk slot << 8 | its batch in the chunk
-    DrawInfo*           glyphCommandsPtr;       // per kept chunk and LOD of its shape: the glyph draw's commands
-    uint32_t*           glyphSlotsPtr;          // per glyph of a kept chunk: its place among its chunk's LOD | lod << 24, or GLYPH_CULLED
-    uint32_t*           glyphListPtr;           // the visible glyphs, chunk slot << 16 | glyph, each chunk's by LOD
-    uint32_t            glyphChunkCapacity;
-    uint32_t            glyphBatchCapacity;
-    uint32_t            weightedRun;            // the run of BlendMethod::WEIGHTED draws, MAX_DRAW_RUNS without one (or in a depth-only view)
-    uint32_t            additiveRun;            // the run of BlendMethod::ADDITIVE draws, MAX_DRAW_RUNS without one
-    uint32_t*           weightedRangePtr;       // two words the cull writes: the nearest and farthest view depth of the weighted draws (getDepthBits); null: none
-    float2              weightedDepths;         // the view depths the weights span (near, far); far <= near: this frame's words at weightedRangePtr
-    uint32_t            weightedAccum;          // bindless: the weighted sums (color times weight, alpha times weight)
-    uint32_t            weightedCoverage;       // bindless: the coverage, 1 - the product of (1 - alpha), in r; with motion in a, after the motion sums
-    uint32_t            weightedSamples;        // samples per pixel of the two
-    float               pixelScale;             // output pixels per pixel of a size given in pixels (widths, text, points, the grid's lines) and of the LOD error: 1, or an export's
-    Decal*              decalsPtr;              // the decal table
-    uint32_t*           sceneDecalsPtr;         // the scene's decal rows, the topmost first
-    uint32_t*           decalClustersPtr;       // the view's decal clusters (lib/lightClusters.slang); null: every pixel tests every decal
-    uint32_t            decalCount;             // rows at sceneDecalsPtr; 0: no pixel looks for a decal
-    uint32_t            decalPadding;
+    float4x4                   projection;
+    float4x4                   view;
+    float3                     originHigh;         // the view's origin, its camera: render space = world - origin (toRenderSpace)
+    uint32_t                   shadowedLightCount; // shadowedLights in use
+    GpuPtr<VertexFull>         vertsPtr;
+    GpuPtr<DrawInfo>           drawInfoPtr;
+    GpuPtr<InstanceData>       instancesPtr;
+    GpuPtr<MaterialData>       materialsPtr;
+    GpuPtr<GeometryData>       geometryPtr;
+    GpuPtr<DrawInfo>           allDrawsPtr;        // the scene's whole draw list; cull.slang packs the visible ones into drawInfoPtr
+    GpuPtr<uint32_t>           drawCountsPtr;      // visible draws per run, written by cull.slang
+    GpuPtr<uint32_t>           cullSlotsPtr;       // cull.slang's scratch: a draw's slot among its group's visible draws, and its LOD
+    GpuPtr<uint32_t>           groupCountsPtr;     // cull.slang's scratch: visible draws per group of 64
+    GpuPtr<uint32_t>           cullStatsPtr;       // the frame's visible draws, triangles and LODs, added up by cull.slang (STATS_* there)
+    GpuPtr<uint32_t>           visibilityPtr;      // per instance row: 1 if the last occlusion test saw it, read by the early cull
+    GpuPtr<float>              hizPtr;             // the call's Hi-Z: farthest depth per texel, levels packed one after another
+    GpuPtr<uint32_t>           colorsPtr;          // the vertex color pool: RGBA8, RGB sRGB-encoded (GeometryData::colorOffset)
+    GpuPtr<uint2>              sortKeysPtr;        // the blend sort's keys: (~view depth, draw), sortCapacity of them (sort.slang)
+    GpuPtr<DrawInfo>           sortDrawsPtr;       // the blend sort's copy of the blend run's visible draws
+    GpuPtr<Light>              lightsPtr;          // the light table
+    GpuPtr<uint32_t>           sceneLightsPtr;     // the scene's light rows: globalLightCount global lights, then the local ones
+    GpuPtr<uint32_t>           clustersPtr;        // the view's light clusters (lightClusters.slang); null: every pixel shades every local light
+    float4                     frustumPlanes[6];   // render space, inside where dot(xyz, p) + w >= 0
+    uint32_t                   drawCount;
+    uint32_t                   runCount;
+    uint32_t                   runFirst[MAX_DRAW_RUNS];
+    uint32_t                   blendRun;           // the run the Transparent pass draws, sorted back to front; MAX_DRAW_RUNS without one
+    uint32_t                   pointRun;           // the run of point cloud chunks (lib/points.slang); MAX_DRAW_RUNS without one
+    uint32_t                   sortCapacity;
+    uint32_t                   hizLevelCount;      // 0: no occlusion culling for this call
+    uint32_t                   depthTexture;       // bindless index of the pass's depth texture
+    uint32_t                   viewportWidth;      // the pass's size in pixels
+    uint32_t                   viewportHeight;
+    float                      lodErrorPixels;     // culling picks the coarsest LOD whose error stays under this on screen
+    int32_t                    forcedLod;          // >= 0: every draw uses this LOD (or its mesh's coarsest), for debugging
+    ShadowMap                  shadowMaps[MAX_SHADOW_MAPS]; // the maps of the shadowed lights, found through Light::shadowMap
+    float                      lodPixelsPerUnit;   // the LOD camera's pixels per world unit at view depth 1 (lodSelection.slang)
+    float4                     lodDepthPlane;      // dot(lodDepthPlane, float4(p, 1)) is p's view depth from the LOD camera; 0 if orthographic
+    uint32_t                   environmentSpecular;        // bindless cube of prefiltered light; INVALID_TEXTURE_INDEX: no environment
+    uint32_t                   environmentSpecularMips;
+    uint32_t                   environmentIrradiance;      // bindless cube
+    uint32_t                   environmentSky;             // bindless cube drawn behind the scene; INVALID_TEXTURE_INDEX: no sky
+    uint32_t                   brdfLut;                    // bindless 2D: the split sum's scale and bias of f0
+    float                      environmentIntensity;
+    float2                     environmentRotation;        // cos and sin of the environment's turn around +Y
+    ShadowedLight              shadowedLights[MAX_VIEW_SHADOWS];
+    uint32_t                   globalLightCount;   // directional lights and lights without a range, shaded at every pixel
+    uint32_t                   localLightCount;    // lights with a range, sorted into clusters
+    float                      nearZ;              // the camera's near plane, where the clusters start
+    uint32_t                   depthSamples;       // samples per pixel of depthTexture; the Hi-Z build reads each one
+    float4x4                   previousViewProjection; // the frame before's, without jitter, for motion
+    float2                     jitter;             // NDC offset added to clip x and y (times w): TAA's sub-pixel jitter
+    float                      textureLodBias;     // added to the material textures' mip level: -1 while jittered, sharper
+    uint32_t                   debugView;          // rasm::DebugView: what a RASM_DEBUG_VIEW pipeline shows (debugViews.slang); also keeps animatedTransformsPtr 8-byte aligned
+    GpuPtr<InstanceTransform>  animatedTransformsPtr;  // this slot's rows, written by the Animate pass
+    GpuPtr<VertexFull>         skinnedVertsPtr;        // this slot's skinned vertices, written by the Skin pass
+    GpuPtr<VertexFull>         previousSkinnedVertsPtr;    // the other slot's: the frame before's
+    GpuPtr<GeometryMeshlet>    meshletsPtr;            // the geometry pool's meshlet stream
+    GpuPtr<DrawInfo>           meshletDrawsPtr;        // the view's visible meshlet draws, each run's at runMeshletFirst; null: no meshlets
+    GpuPtr<uint4>              meshletChunksPtr;       // per chunk of up to 64 meshlets of a draw: draw, lod and flags, first meshlet, count
+    GpuPtr<uint2>              chunkMasksPtr;          // per chunk: its visible meshlets
+    GpuPtr<uint32_t>           chunkSumsPtr;           // per 64 chunks: their visible meshlets
+    GpuPtr<uint4>              meshletArgsPtr;         // per run: the meshlet dispatches' group counts, then the run's chunk count
+    GpuPtr<uint32_t>           meshletDrawCountsPtr;   // per run: its visible meshlet draws
+    GpuPtr<uint2>              groupMeshletsPtr;       // per cull group: its chunks and its meshlets
+    GpuPtr<uint32_t>           meshletVisibilityPtr;   // the view's bits: 1 where a meshlet passed its last occlusion test
+    float4                     cullViewPoint;          // the camera's position (w = 1), or an orthographic view's direction (w = 0)
+    uint32_t                   runChunkFirst[MAX_DRAW_RUNS];
+    uint32_t                   runMeshletFirst[MAX_DRAW_RUNS];
+    uint32_t                   runMeshletBudget[MAX_DRAW_RUNS];   // a run's meshlet draws past this are drawn whole
+    uint32_t                   meshletRuns;            // a bit per run whose big draws are drawn by meshlets
+    uint32_t                   coneRuns;               // a bit per run culled by face, where the cone test holds
+    uint32_t                   viewFlags;              // VIEW_*
+    uint32_t                   padding;                // keeps meshletDataPtr 8-byte aligned
+    GpuPtr<uint32_t>           meshletDataPtr;         // the meshlets' vertices and triangles, for the mesh shaders; null without them
+    float3                     originLow;              // the origin is originHigh + originLow
+    uint32_t                   zero;                   // 0, which the shader compiler cannot know (renderSpace.slang)
+    float4                     environmentOrientation; // quaternion (x, y, z, w): the environment's frame in the world (environment.slang)
+    GpuPtr<float>              labelsPtr;              // a shaded view's label slots' alpha (lib/vector.slang); null: every label shown
+    GridData                   grid;                   // the camera's grid, levelCount 0 without one
+    GpuPtr<float4>             labelProbesPtr;         // per label slot: its anchor's pixel, the depth it must be in front of, its test (LABEL_PROBE_*)
+    GpuPtr<float>              labelFadesPtr;          // the view's label slots' fade by depth, kept across frames (passes/labelDepth.slang)
+    float                      labelFadeStep;          // the fade's change this frame
+    uint32_t                   labelSlotCount;         // slots the Label Depth pass tests: 0 to this
+    GpuPtr<uint2>              pointsPtr;              // the point pool in 8 B units: each chunk's header, positions and colors (lib/points.slang)
+    GpuPtr<PointRasterHeader>  pointRasterPtr;         // the view's point raster buffer; null: every point by triangles (passes/pointRaster.slang)
+    GpuPtr<uint2>              pointBatchesPtr;        // per batch: the instance row, first point | count << 16
+    GpuPtr<uint64_t>           pointPixelsPtr;         // per pixel: depth << 32 | instance row << 16 | point, 0 where no point
+    uint32_t                   pointBatchCapacity;
+    uint32_t                   pointRasterPadding;
+    GpuPtr<GlyphCullHeader>    glyphCullPtr;           // the view's glyph buffer; null: no glyph is drawn (passes/glyphCull.slang)
+    GpuPtr<GlyphChunkSlot>     glyphChunksPtr;         // per glyph chunk the cull kept
+    GpuPtr<uint32_t>           glyphBatchesPtr;        // per batch: chunk slot << 8 | its batch in the chunk
+    GpuPtr<DrawInfo>           glyphCommandsPtr;       // per kept chunk and LOD of its shape: the glyph draw's commands
+    GpuPtr<uint32_t>           glyphSlotsPtr;          // per glyph of a kept chunk: its place among its chunk's LOD | lod << 24, or GLYPH_CULLED
+    GpuPtr<uint32_t>           glyphListPtr;           // the visible glyphs, chunk slot << 16 | glyph, each chunk's by LOD
+    uint32_t                   glyphChunkCapacity;
+    uint32_t                   glyphBatchCapacity;
+    uint32_t                   weightedRun;            // the run of BlendMethod::WEIGHTED draws, MAX_DRAW_RUNS without one (or in a depth-only view)
+    uint32_t                   additiveRun;            // the run of BlendMethod::ADDITIVE draws, MAX_DRAW_RUNS without one
+    GpuPtr<uint32_t>           weightedRangePtr;       // two words the cull writes: the nearest and farthest view depth of the weighted draws (getDepthBits); null: none
+    float2                     weightedDepths;         // the view depths the weights span (near, far); far <= near: this frame's words at weightedRangePtr
+    uint32_t                   weightedAccum;          // bindless: the weighted sums (color times weight, alpha times weight)
+    uint32_t                   weightedCoverage;       // bindless: the coverage, 1 - the product of (1 - alpha), in r; with motion in a, after the motion sums
+    uint32_t                   weightedSamples;        // samples per pixel of the two
+    float                      pixelScale;             // output pixels per pixel of a size given in pixels (widths, text, points, the grid's lines) and of the LOD error: 1, or an export's
+    GpuPtr<Decal>              decalsPtr;              // the decal table
+    GpuPtr<uint32_t>           sceneDecalsPtr;         // the scene's decal rows, the topmost first
+    GpuPtr<uint32_t>           decalClustersPtr;       // the view's decal clusters (lib/lightClusters.slang); null: every pixel tests every decal
+    uint32_t                   decalCount;             // rows at sceneDecalsPtr; 0: no pixel looks for a decal
+    uint32_t                   decalPadding;
 };
 
 // Output pixels per pixel of a size given in pixels. Only an export's pipelines (RASM_EXPORT_VIEW) and the compute passes
 // every view shares (RASM_PIXEL_SCALE) read it; every other view's is 1, which the compiler folds away, so their shaders
 // do no work for it.
 #if defined(RASM_EXPORT_VIEW) || defined(RASM_PIXEL_SCALE)
-float getPixelScale(SceneData *scene)
+float getPixelScale(GpuPtr<SceneData> scene)
 {
-    return scene->pixelScale;
+    return (*scene).pixelScale;
 }
 #else
-float getPixelScale(SceneData *scene)
+float getPixelScale(GpuPtr<SceneData> scene)
 {
     return 1.0;
 }
@@ -422,9 +423,9 @@ float getPixelScale(SceneData *scene)
 // argument is the cull phase (cull.slang, and the draw passes for the culling debug view) or the Hi-Z level.
 struct PushConstants
 {
-    SceneData* scene;
-    uint32_t   firstDraw;
-    uint32_t   argument;
+    GpuPtr<SceneData>  scene;
+    uint32_t           firstDraw;
+    uint32_t           argument;
 };
 
 // A pass with push constants of its own (passes/inspect.slang) defines RASM_OWN_PUSH_CONSTANTS before it includes
@@ -433,26 +434,10 @@ struct PushConstants
 [[vk::push_constant]]
 ConstantBuffer<PushConstants> pc;
 
-// The draw's index in the scene: the native Vulkan DrawIndex built-in plus the indirect call's first draw.
+// The draw's index in the scene: its index in the indirect call plus the call's first draw.
 uint getDrawIndex()
 {
-    uint drawIndex = spirv_asm
-    {
-        OpExtension "SPV_KHR_shader_draw_parameters";
-        OpCapability DrawParameters;
-        result:$$uint = OpLoad builtin(DrawIndex:uint);
-    };
-    return drawIndex + pc.firstDraw;
-}
-
-// The instance's index with the draw's firstInstance in it, which Slang's SV_InstanceID leaves out: the glyph draw's
-// commands start each LOD's instances at its place in the glyph list.
-uint getInstanceIndex()
-{
-    return spirv_asm
-    {
-        result:$$uint = OpLoad builtin(InstanceIndex:uint);
-    };
+    return getCallDrawIndex() + pc.firstDraw;
 }
 #endif
 
@@ -462,9 +447,9 @@ bool hasTexture(uint textureIndex)
 }
 
 // A clip position without the view's TAA jitter, which SceneData::projection adds to x and y (times w).
-float4 removeJitter(SceneData *scene, float4 clip)
+float4 removeJitter(GpuPtr<SceneData> scene, float4 clip)
 {
-    return float4(clip.xy - scene->jitter * clip.w, clip.zw);
+    return float4(clip.xy - (*scene).jitter * clip.w, clip.zw);
 }
 
 // The screen motion from the frame before to this one, in UV units (v grows down), from the two clip positions of the
@@ -484,15 +469,15 @@ float2 getMotion(float4 currentClip, float4 previousClip)
 #if !defined(RASM_OWN_PUSH_CONSTANTS)
 float4 sampleMaterial(Sampler2D texture, float2 uv)
 {
-    return texture.SampleBias(uv, pc.scene->textureLodBias);
+    return texture.SampleBias(uv, (*pc.scene).textureLodBias);
 }
 
 // glTF base color: factor * texture * COLOR_0, or without the texture when the material has none.
-float4 sampleBaseColor(Sampler2D gTextures[], MetallicRoughnessMaterial material, float2 uv, float4 vertexColor)
+float4 sampleBaseColor(MetallicRoughnessMaterial material, float2 uv, float4 vertexColor)
 {
     float4 color = material.baseColorFactor * vertexColor;
     if (hasTexture(material.baseColorTextureIndex))
-        color *= sampleMaterial(gTextures[material.baseColorTextureIndex], uv);
+        color *= sampleMaterial(getTexture(material.baseColorTextureIndex), uv);
     return color;
 }
 #endif
@@ -514,12 +499,12 @@ float2 applyTextureTransform(TextureTransform transform, float2 uv)
 // The UV set one texture asked for, through its KHR_texture_transform. The flag is the same for the whole draw, so the
 // branch is uniform, and a material without transforms does not load them. A shader that reads several textures
 // branches once for all of them instead (fragMain): a branch per texture costs the opaque draws about 6% (05_city).
-float2 getTextureUV(MaterialData *material, uint transform, uint texCoordSet, float2 uv0, float2 uv1, float2 uv2)
+float2 getTextureUV(GpuPtr<MaterialData> material, uint transform, uint texCoordSet, float2 uv0, float2 uv1, float2 uv2)
 {
     float2 uv = selectUV(texCoordSet, uv0, uv1, uv2);
-    if ((material->flags & MATERIAL_TEXTURE_TRANSFORM) == 0)
+    if (((*material).flags & MATERIAL_TEXTURE_TRANSFORM) == 0)
         return uv;
-    return applyTextureTransform(material->textureTransforms[transform], uv);
+    return applyTextureTransform((*material).textureTransforms[transform], uv);
 }
 
 float decodeSrgb(float encoded)
@@ -529,15 +514,15 @@ float decodeSrgb(float encoded)
 
 // A world position stored as a high and a low float, in the view's render space: the world moved so that the camera
 // is at the origin (renderSpace.slang).
-float3 toRenderSpace(SceneData *scene, float3 high, float3 low)
+float3 toRenderSpace(GpuPtr<SceneData> scene, float3 high, float3 low)
 {
-    return subtractSplit(high, low, scene->originHigh, scene->originLow, scene->zero);
+    return subtractSplit(high, low, (*scene).originHigh, (*scene).originLow, (*scene).zero);
 }
 
 // A light row with its position in render space.
-Light getLight(SceneData *scene, uint row)
+Light getLight(GpuPtr<SceneData> scene, uint row)
 {
-    Light light     = scene->lightsPtr[row];
+    Light light     = (*scene).lightsPtr[row];
     light.position  = toRenderSpace(scene, light.position, light.positionLow);
     return light;
 }
@@ -547,7 +532,7 @@ float3 getRowTranslation(float4 rows[3])
     return float3(rows[0].w, rows[1].w, rows[2].w);
 }
 
-float4x4 getRenderMatrix(SceneData *scene, float4 rows[3], float3 translationLow)
+float4x4 getRenderMatrix(GpuPtr<SceneData> scene, float4 rows[3], float3 translationLow)
 {
     float3 t = toRenderSpace(scene, getRowTranslation(rows), translationLow);
     return float4x4(float4(rows[0].xyz, t.x), float4(rows[1].xyz, t.y), float4(rows[2].xyz, t.z), float4(0.0, 0.0, 0.0, 1.0));
@@ -555,98 +540,98 @@ float4x4 getRenderMatrix(SceneData *scene, float4 rows[3], float3 translationLow
 
 // An animated instance's matrices come from the Animate pass, every other one's from its instance row. The world
 // matrix is in render space.
-float4x4 getWorldMatrix(SceneData *scene, InstanceData *instance)
+float4x4 getWorldMatrix(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance)
 {
-    if (instance->animationRow >= 0)
+    if ((*instance).animationRow >= 0)
     {
-        InstanceTransform *transform = scene->animatedTransformsPtr + instance->animationRow;
-        return getRenderMatrix(scene, transform->world, transform->translationLow);
+        GpuPtr<InstanceTransform> transform = (*scene).animatedTransformsPtr + (*instance).animationRow;
+        return getRenderMatrix(scene, (*transform).world, (*transform).translationLow);
     }
-    return getRenderMatrix(scene, instance->world, instance->translationLow);
+    return getRenderMatrix(scene, (*instance).world, (*instance).translationLow);
 }
 
-float3x3 getNormalMatrix(SceneData *scene, InstanceData *instance)
+float3x3 getNormalMatrix(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance)
 {
-    if (instance->animationRow >= 0)
-        return scene->animatedTransformsPtr[instance->animationRow].normalMatrix;
-    return instance->normalMatrix;
+    if ((*instance).animationRow >= 0)
+        return (*scene).animatedTransformsPtr[(*instance).animationRow].normalMatrix;
+    return (*instance).normalMatrix;
 }
 
 // Where the frame before drew an object-space position, in this frame's render space: the rows' w is the translation
 // the frame before drew minus this frame's, small, so it adds to this frame's translation without losing precision.
-float3 getPreviousWorldPosition(SceneData *scene, InstanceData *instance, float3 position)
+float3 getPreviousWorldPosition(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, float3 position)
 {
     float4x4 world      = getWorldMatrix(scene, instance);
-    float4 rows[3]      = instance->previousWorld;
-    if (instance->animationRow >= 0)
-        rows = scene->animatedTransformsPtr[instance->animationRow].previousWorld;
+    float4 rows[3]      = (*instance).previousWorld;
+    if ((*instance).animationRow >= 0)
+        rows = (*scene).animatedTransformsPtr[(*instance).animationRow].previousWorld;
     float3 linear       = float3(dot(rows[0].xyz, position), dot(rows[1].xyz, position), dot(rows[2].xyz, position));
     return linear + float3(world[0].w, world[1].w, world[2].w) + getRowTranslation(rows);
 }
 
 // The instance's first vertex in this slot's skinned vertices, or -1 when its vertices are the geometry pool's.
-int getSkinnedVertex(SceneData *scene, InstanceData *instance)
+int getSkinnedVertex(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance)
 {
-    if (instance->animationRow >= 0)
-        return scene->animatedTransformsPtr[instance->animationRow].skinnedVertex;
+    if ((*instance).animationRow >= 0)
+        return (*scene).animatedTransformsPtr[(*instance).animationRow].skinnedVertex;
     return -1;
 }
 
 // A vertex of the draw: a skinned sub-mesh's from this frame's Skin pass, any other from the geometry pool. vertexID
 // is the raw index-buffer value, local to the sub-mesh.
-VertexFull getVertex(SceneData *scene, InstanceData *instance, int vertexOffset, uint vertexID)
+VertexFull getVertex(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
 {
     int skinned = getSkinnedVertex(scene, instance);
     if (skinned >= 0)
-        return scene->skinnedVertsPtr[uint(skinned) + vertexID];
-    return scene->vertsPtr[vertexID + vertexOffset];
+        return (*scene).skinnedVertsPtr[uint(skinned) + vertexID];
+    return (*scene).vertsPtr[vertexID + vertexOffset];
 }
 
 // The object-space position the frame before drew for a vertex: a skinned one's from the other slot's skinned
 // vertices, when they hold the frame before; any other vertex does not move in object space.
-float3 getPreviousObjectPosition(SceneData *scene, InstanceData *instance, uint vertexID, float3 position)
+float3 getPreviousObjectPosition(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, uint vertexID, float3 position)
 {
     int skinned = getSkinnedVertex(scene, instance);
-    if (skinned < 0 || scene->animatedTransformsPtr[instance->animationRow].skinnedMotion == 0)
+    if (skinned < 0 || (*scene).animatedTransformsPtr[(*instance).animationRow].skinnedMotion == 0)
         return position;
-    return scene->previousSkinnedVertsPtr[uint(skinned) + vertexID].pos;
+    return (*scene).previousSkinnedVertsPtr[uint(skinned) + vertexID].pos;
 }
 
 // A vertex's COLOR_0 as linear RGBA, white for a sub-mesh without colors (the color stream, geometryPool.cpp). The
 // stream is indexed like the vertices, by the sub-mesh's own index.
-float4 getVertexColor(SceneData *scene, uint geometryIndex, uint vertexIndex)
+float4 getVertexColor(GpuPtr<SceneData> scene, uint geometryIndex, uint vertexIndex)
 {
-    int colorOffset = scene->geometryPtr[geometryIndex].colorOffset;
+    int colorOffset = (*scene).geometryPtr[geometryIndex].colorOffset;
     if (colorOffset < 0)
         return float4(1.0);
-    uint packed = scene->colorsPtr[uint(colorOffset) + vertexIndex];
+    uint packed = (*scene).colorsPtr[uint(colorOffset) + vertexIndex];
     float4 color = float4(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF, packed >> 24) / 255.0;
     return float4(decodeSrgb(color.r), decodeSrgb(color.g), decodeSrgb(color.b), color.a);
 }
 
 // A data line's vertex (a VECTOR material with a colormap): its scalar, from the color stream's word, as (value, 0, 0, -1)
 // for the fragment stage to map (rasm.slang, getVectorColor); white for a mesh without colors and a vertex without a value.
-float4 getVertexScalar(SceneData *scene, uint geometryIndex, uint vertexIndex)
+float4 getVertexScalar(GpuPtr<SceneData> scene, uint geometryIndex, uint vertexIndex)
 {
-    int colorOffset = scene->geometryPtr[geometryIndex].colorOffset;
+    int colorOffset = (*scene).geometryPtr[geometryIndex].colorOffset;
     if (colorOffset < 0)
         return float4(1.0);
     // A feature without values in the same mesh (a label, a polygon, a line added without them) holds white: it keeps
     // the material's color.
-    uint word = scene->colorsPtr[uint(colorOffset) + vertexIndex];
+    uint word = (*scene).colorsPtr[uint(colorOffset) + vertexIndex];
     return word == 0xFFFFFFFF ? float4(1.0) : float4(asfloat(word), 0.0, 0.0, -1.0);
 }
 
 #if !defined(RASM_OWN_PUSH_CONSTANTS)
 // The base color's alpha, all the alpha modes test: factor * texture * COLOR_0.
-float getBaseAlpha(Sampler2D gTextures[], MaterialData *material, float2 uv0, float2 uv1, float2 uv2, float vertexAlpha)
+float getBaseAlpha(GpuPtr<MaterialData> material, float2 uv0, float2 uv1, float2 uv2, float vertexAlpha)
 {
-    float alpha = material->material.metallicRoughness.baseColorFactor.a * vertexAlpha;
-    uint texture = material->material.metallicRoughness.baseColorTextureIndex;
+    float alpha = (*material).material.metallicRoughness.baseColorFactor.a * vertexAlpha;
+    uint texture = (*material).material.metallicRoughness.baseColorTextureIndex;
     if (hasTexture(texture))
     {
-        float2 uv = getTextureUV(material, TRANSFORM_BASE_COLOR, material->material.metallicRoughness.baseColorTextureCoordinate, uv0, uv1, uv2);
-        alpha *= sampleMaterial(gTextures[texture], uv).a;
+        float2 uv = getTextureUV(material, TRANSFORM_BASE_COLOR, (*material).material.metallicRoughness.baseColorTextureCoordinate, uv0, uv1, uv2);
+        alpha *= sampleMaterial(getTexture(texture), uv).a;
     }
     return alpha;
 }

@@ -49,17 +49,17 @@ float fromOrderedBits(uint bits)
 }
 
 // A visible bit per local light comes after the spheres.
-uint getMaskOffset(SceneData *scene)
+uint getMaskOffset(GpuPtr<SceneData> scene)
 {
-    return CLUSTER_SPHERES + 4 * scene->localLightCount;
+    return CLUSTER_SPHERES + 4 * (*scene).localLightCount;
 }
 
 // Each thread takes 32 lights at a time and writes their visible bits as one word.
 [numthreads(LIGHT_GROUP_SIZE, 1, 1)]
 void lightsMain(uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene        = pc.scene;
-    uint32_t *clusters      = scene->clustersPtr;
+    GpuPtr<SceneData> scene   = pc.scene;
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
     if (threadId.x == 0)
     {
         nearestBits         = toOrderedBits(FLOAT_MAX);
@@ -69,7 +69,7 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint localCount         = scene->localLightCount;
+    uint localCount         = (*scene).localLightCount;
     uint wordCount          = (localCount + 31) / 32;
     uint maskOffset         = getMaskOffset(scene);
     uint visible            = 0;
@@ -81,14 +81,14 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             uint i          = word * 32 + bit;
             if (i >= localCount)
                 break;
-            uint row        = scene->sceneLightsPtr[scene->globalLightCount + i];
+            uint row        = (*scene).sceneLightsPtr[(*scene).globalLightCount + i];
             if (isShadowedLight(scene, row))
                 continue;
             float4 bounds   = getLightSphere(getLight(scene, row));
             Sphere sphere   = { bounds.xyz, bounds.w, 1.0 };
             if (!isInFrustum(scene, sphere))
                 continue;
-            float3 center   = mul(scene->view, float4(bounds.xyz, 1.0)).xyz;
+            float3 center   = mul((*scene).view, float4(bounds.xyz, 1.0)).xyz;
             uint sphereWord = CLUSTER_SPHERES + 4 * i;
             clusters[sphereWord + 0] = asuint(center.x);
             clusters[sphereWord + 1] = asuint(center.y);
@@ -104,11 +104,11 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
     InterlockedAdd(visibleCount, visible);
 
     // The decals' boxes: render space to view space, with their half axes (the rows over their squared lengths).
-    uint32_t *decalClusters = scene->decalClustersPtr;
-    uint decalCount         = decalClusters != nullptr ? scene->decalCount : 0;
-    uint decalWords         = (decalCount + 31) / 32;
-    uint decalMaskOffset    = DECAL_BOXES + DECAL_BOX_WORDS * decalCount;
-    uint visibleDecals      = 0;
+    GpuPtr<uint32_t> decalClusters = (*scene).decalClustersPtr;
+    uint decalCount                = notNull(decalClusters) ? (*scene).decalCount : 0;
+    uint decalWords                = (decalCount + 31) / 32;
+    uint decalMaskOffset           = DECAL_BOXES + DECAL_BOX_WORDS * decalCount;
+    uint visibleDecals             = 0;
     for (uint word = threadId.x; word < decalWords; word += LIGHT_GROUP_SIZE)
     {
         uint mask           = 0;
@@ -117,13 +117,13 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             uint i          = word * 32 + bit;
             if (i >= decalCount)
                 break;
-            Decal *decal    = scene->decalsPtr + scene->sceneDecalsPtr[i];
-            float3 center   = toRenderSpace(scene, decal->centerHigh, decal->centerLow);
+            GpuPtr<Decal> decal = (*scene).decalsPtr + (*scene).sceneDecalsPtr[i];
+            float3 center       = toRenderSpace(scene, (*decal).centerHigh, (*decal).centerLow);
             float3 axes[3];
             float radius2   = 0.0;
             for (uint a = 0; a < 3; ++a)
             {
-                float3 row  = decal->rows[a];
+                float3 row  = (*decal).rows[a];
                 axes[a]     = row / dot(row, row);
                 radius2    += dot(axes[a], axes[a]);
             }
@@ -132,10 +132,10 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             if (!isInFrustum(scene, sphere))
                 continue;
             // Past the end of its distance fade a decal shows nowhere.
-            float fadeScale = decal->fadeScale;
-            if (fadeScale < 0.0 && length(center) - radius > -decal->fadeOffset / fadeScale)
+            float fadeScale = (*decal).fadeScale;
+            if (fadeScale < 0.0 && length(center) - radius > -(*decal).fadeOffset / fadeScale)
                 continue;
-            float3 viewCenter = mul(scene->view, float4(center, 1.0)).xyz;
+            float3 viewCenter = mul((*scene).view, float4(center, 1.0)).xyz;
             uint boxWord    = DECAL_BOXES + DECAL_BOX_WORDS * i;
             decalClusters[boxWord + 0] = asuint(viewCenter.x);
             decalClusters[boxWord + 1] = asuint(viewCenter.y);
@@ -143,7 +143,7 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             float depthExtent = 0.0;
             for (uint a = 0; a < 3; ++a)
             {
-                float3 axis = mul(scene->view, float4(axes[a], 0.0)).xyz;
+                float3 axis = mul((*scene).view, float4(axes[a], 0.0)).xyz;
                 decalClusters[boxWord + 3 + 3 * a + 0] = asuint(axis.x);
                 decalClusters[boxWord + 3 + 3 * a + 1] = asuint(axis.y);
                 decalClusters[boxWord + 3 + 3 * a + 2] = asuint(axis.z);
@@ -162,7 +162,7 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
     if (threadId.x != 0)
         return;
     // No visible light or decal: a far depth before the near one, so no pixel is in a slice.
-    float sliceNear         = max(fromOrderedBits(nearestBits), scene->nearZ);
+    float sliceNear         = max(fromOrderedBits(nearestBits), (*scene).nearZ);
     float sliceFar          = fromOrderedBits(farthestBits);
     if (visibleCount + visibleDecalCount == 0)
     {
@@ -172,11 +172,11 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
     clusters[CLUSTER_SLICE_NEAR]        = asuint(sliceNear);
     clusters[CLUSTER_SLICE_FAR]         = asuint(sliceFar);
     clusters[CLUSTER_VISIBLE_LIGHTS]    = visibleCount;
-    InterlockedAdd(scene->cullStatsPtr[STATS_LIGHTS_VISIBLE], visibleCount);
-    if (decalClusters != nullptr)
+    atomicAdd((*scene).cullStatsPtr, STATS_LIGHTS_VISIBLE, visibleCount);
+    if (notNull(decalClusters))
     {
         decalClusters[DECAL_VISIBLE]    = visibleDecalCount;
-        InterlockedAdd(scene->cullStatsPtr[STATS_DECALS_VISIBLE], visibleDecalCount);
+        atomicAdd((*scene).cullStatsPtr, STATS_DECALS_VISIBLE, visibleDecalCount);
     }
 }
 
@@ -201,7 +201,7 @@ void getTileRect(uint tile, out float2 ndcMin, out float2 ndcMax)
     ndcMax                  = float2(-1.0 + 2.0 * float(tileX + 1) / float(CLUSTER_TILES_X), 1.0 - 2.0 * float(tileY) / float(CLUSTER_TILES_Y));
 }
 
-float4 loadSphere(uint32_t *clusters, uint light)
+float4 loadSphere(GpuPtr<uint32_t> clusters, uint light)
 {
     uint word               = CLUSTER_SPHERES + 4 * light;
     return float4(asfloat(clusters[word + 0]), asfloat(clusters[word + 1]), asfloat(clusters[word + 2]), asfloat(clusters[word + 3]));
@@ -221,7 +221,7 @@ bool touchesTile(float4 planes[4], float4 sphere)
 
 // The four side planes of a tile's column. Corner c is at x = c & 1, y = c >> 1 of the rectangle; each side plane holds
 // an edge's two corners at the near depth and one of them at the far depth, and faces the tile's centre.
-void getTilePlanes(SceneData *scene, uint tile, float sliceNear, float sliceFar, out float4 planes[4])
+void getTilePlanes(GpuPtr<SceneData> scene, uint tile, float sliceNear, float sliceFar, out float4 planes[4])
 {
     float2 ndcMin, ndcMax;
     getTileRect(tile, ndcMin, ndcMax);
@@ -229,10 +229,10 @@ void getTilePlanes(SceneData *scene, uint tile, float sliceNear, float sliceFar,
     for (uint c = 0; c < 4; ++c)
     {
         float2 ndc          = float2((c & 1) != 0 ? ndcMax.x : ndcMin.x, (c & 2) != 0 ? ndcMax.y : ndcMin.y);
-        nearCorners[c]      = getViewPoint(scene->projection, ndc, sliceNear);
-        farCorners[c]       = getViewPoint(scene->projection, ndc, sliceFar);
+        nearCorners[c]      = getViewPoint((*scene).projection, ndc, sliceNear);
+        farCorners[c]       = getViewPoint((*scene).projection, ndc, sliceFar);
     }
-    float3 centre           = getViewPoint(scene->projection, (ndcMin + ndcMax) * 0.5, (sliceNear + sliceFar) * 0.5);
+    float3 centre           = getViewPoint((*scene).projection, (ndcMin + ndcMax) * 0.5, (sliceNear + sliceFar) * 0.5);
     const uint2 edges[4]    = { uint2(0, 1), uint2(1, 3), uint2(3, 2), uint2(2, 0) };
     for (uint e = 0; e < 4; ++e)
     {
@@ -248,11 +248,11 @@ void getTilePlanes(SceneData *scene, uint tile, float sliceNear, float sliceFar,
 [numthreads(TILE_GROUP_SIZE, 1, 1)]
 void tilesMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene        = pc.scene;
-    uint32_t *clusters      = scene->clustersPtr;
-    uint tile               = groupId.x;
-    float sliceNear         = asfloat(clusters[CLUSTER_SLICE_NEAR]);
-    float sliceFar          = asfloat(clusters[CLUSTER_SLICE_FAR]);
+    GpuPtr<SceneData> scene   = pc.scene;
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
+    uint tile                 = groupId.x;
+    float sliceNear           = asfloat(clusters[CLUSTER_SLICE_NEAR]);
+    float sliceFar            = asfloat(clusters[CLUSTER_SLICE_FAR]);
     if (!(sliceFar > sliceNear))
     {
         if (threadId.x == 0)
@@ -267,7 +267,7 @@ void tilesMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
 
     // TILE_GROUP_SIZE lights at a time; the hits are packed in order by a prefix sum of the hit flags.
-    uint localCount         = scene->localLightCount;
+    uint localCount         = (*scene).localLightCount;
     uint maskOffset         = getMaskOffset(scene);
     uint listOffset         = TILE_LISTS + tile * MAX_TILE_LIGHTS;
     for (uint first = 0; first < localCount; first += TILE_GROUP_SIZE)
@@ -300,12 +300,12 @@ void tilesMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         return;
     clusters[TILE_COUNTS + tile] = min(tileCount, MAX_TILE_LIGHTS);
     if (tileCount > MAX_TILE_LIGHTS)
-        InterlockedAdd(scene->cullStatsPtr[STATS_LIGHTS_DROPPED], tileCount - MAX_TILE_LIGHTS);
+        atomicAdd((*scene).cullStatsPtr, STATS_LIGHTS_DROPPED, tileCount - MAX_TILE_LIGHTS);
 }
 
 // The box around a cluster's eight corners: the tile's rectangle at the slice's two depths. It grows by a little, so a
 // pixel on its edge still finds the lights and decals that touch it.
-void getClusterBox(SceneData *scene, uint tile, uint slice, float sliceNear, float sliceFar, out float3 boxMin, out float3 boxMax)
+void getClusterBox(GpuPtr<SceneData> scene, uint tile, uint slice, float sliceNear, float sliceFar, out float3 boxMin, out float3 boxMax)
 {
     bool even               = hasEvenSlices(scene);
     float2 ndcMin, ndcMax;
@@ -316,7 +316,7 @@ void getClusterBox(SceneData *scene, uint tile, uint slice, float sliceNear, flo
     for (uint corner = 0; corner < 8; ++corner)
     {
         float2 ndc          = float2((corner & 1) != 0 ? ndcMax.x : ndcMin.x, (corner & 2) != 0 ? ndcMax.y : ndcMin.y);
-        float3 p            = getViewPoint(scene->projection, ndc, depths[corner >> 2]);
+        float3 p            = getViewPoint((*scene).projection, ndc, depths[corner >> 2]);
         boxMin              = min(boxMin, p);
         boxMax              = max(boxMax, p);
     }
@@ -329,13 +329,13 @@ void getClusterBox(SceneData *scene, uint tile, uint slice, float sliceNear, flo
 [numthreads(CLUSTER_GROUP_SIZE, 1, 1)]
 void clustersMain(uint3 dispatchId : SV_DispatchThreadID)
 {
-    SceneData *scene        = pc.scene;
-    uint32_t *clusters      = scene->clustersPtr;
-    uint tile               = dispatchId.x / CLUSTER_SLICES;
-    uint slice              = dispatchId.x % CLUSTER_SLICES;
-    uint cluster            = tile + CLUSTER_TILES * slice;
-    float sliceNear         = asfloat(clusters[CLUSTER_SLICE_NEAR]);
-    float sliceFar          = asfloat(clusters[CLUSTER_SLICE_FAR]);
+    GpuPtr<SceneData> scene   = pc.scene;
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
+    uint tile                 = dispatchId.x / CLUSTER_SLICES;
+    uint slice                = dispatchId.x % CLUSTER_SLICES;
+    uint cluster              = tile + CLUSTER_TILES * slice;
+    float sliceNear           = asfloat(clusters[CLUSTER_SLICE_NEAR]);
+    float sliceFar            = asfloat(clusters[CLUSTER_SLICE_FAR]);
     if (!(sliceFar > sliceNear))
     {
         clusters[CLUSTER_COUNTS + cluster] = 0;
@@ -357,13 +357,13 @@ void clustersMain(uint3 dispatchId : SV_DispatchThreadID)
         if (dot(offset, offset) > sphere.w * sphere.w)
             continue;
         if (count < MAX_CLUSTER_LIGHTS)
-            clusters[listOffset + count++] = scene->sceneLightsPtr[scene->globalLightCount + i];
+            clusters[listOffset + count++] = (*scene).sceneLightsPtr[(*scene).globalLightCount + i];
         else
             ++dropped;
     }
     clusters[CLUSTER_COUNTS + cluster] = count;
     if (dropped > 0)
-        InterlockedAdd(scene->cullStatsPtr[STATS_LIGHTS_DROPPED], dropped);
+        atomicAdd((*scene).cullStatsPtr, STATS_LIGHTS_DROPPED, dropped);
 }
 
 // Whether a decal's box (view-space center and half axes) and a cluster's box overlap, by the separating axis test on
@@ -386,7 +386,7 @@ bool touchesCluster(float3 center, float3 axes[3], float3 boxCenter, float3 boxH
 }
 
 // A decal's view-space box: its center and its three half axes.
-void loadDecalBox(uint32_t *decals, uint decal, out float3 center, out float3 axes[3])
+void loadDecalBox(GpuPtr<uint32_t> decals, uint decal, out float3 center, out float3 axes[3])
 {
     uint word               = DECAL_BOXES + DECAL_BOX_WORDS * decal;
     center                  = float3(asfloat(decals[word + 0]), asfloat(decals[word + 1]), asfloat(decals[word + 2]));
@@ -415,14 +415,14 @@ bool boxTouchesTile(float4 planes[4], float3 center, float3 axes[3])
 [numthreads(TILE_GROUP_SIZE, 1, 1)]
 void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene        = pc.scene;
-    uint32_t *clusters      = scene->clustersPtr;
-    uint32_t *decals        = scene->decalClustersPtr;
-    uint tile               = groupId.x;
-    uint slice              = threadId.x;
-    uint cluster            = tile + CLUSTER_TILES * slice;
-    float sliceNear         = asfloat(clusters[CLUSTER_SLICE_NEAR]);
-    float sliceFar          = asfloat(clusters[CLUSTER_SLICE_FAR]);
+    GpuPtr<SceneData> scene   = pc.scene;
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
+    GpuPtr<uint32_t> decals   = (*scene).decalClustersPtr;
+    uint tile                 = groupId.x;
+    uint slice                = threadId.x;
+    uint cluster              = tile + CLUSTER_TILES * slice;
+    float sliceNear           = asfloat(clusters[CLUSTER_SLICE_NEAR]);
+    float sliceFar            = asfloat(clusters[CLUSTER_SLICE_FAR]);
     if (!(sliceFar > sliceNear) || decals[DECAL_VISIBLE] == 0)
     {
         if (slice < CLUSTER_SLICES)
@@ -441,7 +441,7 @@ void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThre
         boxHalf             = (boxMax - boxMin) * 0.5;
     }
 
-    uint decalCount         = scene->decalCount;
+    uint decalCount         = (*scene).decalCount;
     uint maskOffset         = DECAL_BOXES + DECAL_BOX_WORDS * decalCount;
     uint listOffset         = DECAL_LISTS + cluster * MAX_CLUSTER_DECALS;
     uint count              = 0;
@@ -481,7 +481,7 @@ void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThre
             if (!touchesCluster(center, axes, boxCenter, boxHalf))
                 continue;
             if (count < MAX_CLUSTER_DECALS)
-                decals[listOffset + count++] = scene->sceneDecalsPtr[decal];
+                decals[listOffset + count++] = (*scene).sceneDecalsPtr[decal];
             else
                 ++dropped;
         }
@@ -491,6 +491,6 @@ void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThre
         return;
     decals[DECAL_COUNTS + cluster] = count;
     if (dropped > 0)
-        InterlockedAdd(scene->cullStatsPtr[STATS_DECALS_DROPPED], dropped);
+        atomicAdd((*scene).cullStatsPtr, STATS_DECALS_DROPPED, dropped);
 }
 // clang-format on
