@@ -14,15 +14,17 @@ heat and background load fall on each alike. The runs take --stats (examples/exa
 1920 x 1080, a fixed time step, every frame's FrameStats after --warmup frames. A run's value is the median of its
 frames; a revision's value is the median of its runs, with their spread (IQR, the middle half).
 
-Two times per example: the GPU frame (FrameStats::gpuFrameMs) and the CPU work (FrameStats::cpuWorkMs, the frame without
-the CPU's waits for the GPU and the swapchain). Flags:
+Three times per example: the GPU frame (FrameStats::gpuFrameMs), the CPU work (FrameStats::cpuWorkMs, the frame without
+the CPU's waits for the GPU and the swapchain) and the CPU thread (FrameStats::cpuThreadMs, the CPU time the thread that
+runs the frames was scheduled for: other processes and the waits the scheduler parks it in add none, so it is the
+quietest CPU time). A revision older than cpuThreadMs (phase 6 PR 2) shows n/a for it. Flags:
 - REGRESSION: head slower than base by more than max(1 % of base, base's IQR);
 - DRIFT: head slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first
   commit with this script: the v0.1.0 engine plus this harness, with no rendering change. Losses too small to flag one
   change at a time show here once they add up.
-The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/development_plan.md, phase 6): the GPU
-frame of one build varies by about 0.2 % between runs, so 1 % decides; the CPU work, a few tenths of a millisecond,
-varies by 5 to 10 %, so for it only a larger loss is seen.
+The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/development_plan.md, phase 6, "Reference
+numbers"): the GPU frame of one build varies by about 0.2 % between runs, so 1 % decides; the CPU work, a few tenths of
+a millisecond, varies by 5 to 10 %, so for it only a larger loss is seen; the CPU thread's noise is in the plan.
 The table is printed, and written as Markdown with --out (for the PR body). The exit code is 1 when anything is flagged.
 Delete build/perf and run `git worktree prune` to free the space.
 """
@@ -39,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
-METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work")]
+METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 LIMIT_PERCENT = 1.0
 
 
@@ -101,10 +103,12 @@ def run(sha, example, args):
     if proc.returncode != 0:
         sys.exit(f"{example} ({sha[:12]}) failed with exit code {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
     frames = json.loads(stats.read_text(encoding="utf-8"))
-    return {key: statistics.median(frames[key]) for key, _ in METRICS}
+    return {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
 
 
 def summary(values):
+    if not values:
+        return None, None
     if len(values) < 2:
         return values[0], 0.0
     q1, _, q3 = statistics.quantiles(values, n=4)
@@ -113,6 +117,14 @@ def summary(values):
 
 def percent(value, against):
     return 100.0 * (value - against) / against if against > 0 else 0.0
+
+
+def cell(value, iqr):
+    return "n/a" if value is None else f"{value:.3f} ({iqr:.3f})"
+
+
+def change(value, against):
+    return "n/a" if value is None or against is None else f"{percent(value, against):+.1f} %"
 
 
 def main():
@@ -164,14 +176,14 @@ def main():
             base, base_iqr = summary(results[("base", example)][key])
             head, head_iqr = summary(results[("head", example)][key])
             flags = []
-            if head - base > max(base * LIMIT_PERCENT / 100.0, base_iqr):
+            if base is not None and head is not None and head - base > max(base * LIMIT_PERCENT / 100.0, base_iqr):
                 flags.append("REGRESSION")
-            row = f"| {example} | {label} | {base:.3f} ({base_iqr:.3f}) | {head:.3f} ({head_iqr:.3f}) | {percent(head, base):+.1f} % |"
+            row = f"| {example} | {label} | {cell(base, base_iqr)} | {cell(head, head_iqr)} | {change(head, base)} |"
             if has_reference:
                 ref, ref_iqr = summary(results[("reference", example)][key])
-                if head - ref > max(ref * LIMIT_PERCENT / 100.0, ref_iqr):
+                if ref is not None and head is not None and head - ref > max(ref * LIMIT_PERCENT / 100.0, ref_iqr):
                     flags.append("DRIFT")
-                row += f" {ref:.3f} ({ref_iqr:.3f}) | {percent(head, ref):+.1f} % |"
+                row += f" {cell(ref, ref_iqr)} | {change(head, ref)} |"
             flagged += len(flags)
             lines.append(row + f" {' '.join(flags)} |")
     caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), "

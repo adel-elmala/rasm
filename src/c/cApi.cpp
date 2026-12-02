@@ -1305,7 +1305,8 @@ namespace rasm::c
                                    .glyphs_visible = stats.glyphsVisible,
                                    .decals_visible = stats.decalsVisible,
                                    .decals_dropped = stats.decalsDropped,
-                                   .cpu_work_ms = stats.cpuWorkMs};
+                                   .cpu_work_ms = stats.cpuWorkMs,
+                                   .cpu_thread_ms = stats.cpuThreadMs};
         std::copy(std::begin(stats.drawsPerLod), std::end(stats.drawsPerLod), std::begin(result.draws_per_lod));
         return result;
     }

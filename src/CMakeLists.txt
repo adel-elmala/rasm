@@ -47,6 +47,7 @@ target_sources(rasm_renderer PRIVATE
     "core/cacheFile.cpp"
     "core/handle.cpp"
     "core/rangeAllocator.cpp"
+    "core/threadClock.cpp"
     "core/threadPriority.cpp"
     "core/utils.cpp"
     "core/workerPool.cpp"

@@ -28,8 +28,8 @@
 //   --shader-pack-only EngineConfig::shaderPackOnly: with --shader-pack, every shader comes from the pack, found by its
 //                      name, entry point and defines; the shader folder is not read
 //   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with
-//                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs and cpuWorkMs,
-//                      and exampleExit writes them to <file.json>
+//                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs, cpuWorkMs and
+//                      cpuThreadMs, and exampleExit writes them to <file.json>
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
 // main returns exampleExit(args): a headless run that did not write its frame fails.
@@ -49,6 +49,7 @@ struct ExampleArgs
     std::vector<float>      gpuFrameMs;                 // --stats: one per frame past the warm-up
     std::vector<float>      cpuFrameMs;
     std::vector<float>      cpuWorkMs;
+    std::vector<float>      cpuThreadMs;
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -156,6 +157,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
             args.gpuFrameMs.push_back(stats.gpuFrameMs);
             args.cpuFrameMs.push_back(stats.cpuFrameMs);
             args.cpuWorkMs.push_back(stats.cpuWorkMs);
+            args.cpuThreadMs.push_back(stats.cpuThreadMs);
         }
     }
     if (!args.headless)
@@ -191,7 +193,8 @@ inline bool writeStats(const ExampleArgs& args)
     file << "{\n  \"warmup\": " << args.statsWarmup << ",\n  \"frames\": " << args.frames << ",\n";
     writeStatsList(file, "gpuFrameMs", args.gpuFrameMs, ",");
     writeStatsList(file, "cpuFrameMs", args.cpuFrameMs, ",");
-    writeStatsList(file, "cpuWorkMs", args.cpuWorkMs, "");
+    writeStatsList(file, "cpuWorkMs", args.cpuWorkMs, ",");
+    writeStatsList(file, "cpuThreadMs", args.cpuThreadMs, "");
     file << "}\n";
     file.close();
     return !file.fail();
