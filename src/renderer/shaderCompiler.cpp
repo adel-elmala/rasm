@@ -315,6 +315,114 @@ namespace rasm
             return valid;
         }
 
+        // The particle passes: pc -> view -> the frame, its tables and the pool (shaders/lib/particleTypes.slang).
+        bool validateParticleStructs(const StructLayouts &layouts, const StructLayout *pushConstants)
+        {
+            auto view = fieldStruct(layouts, pushConstants, "view");
+            auto frame = fieldStruct(layouts, view, "frame");
+            auto emitter = fieldStruct(layouts, frame, "emitters");
+            bool valid = validateStruct(pushConstants, "ParticlePushConstants", sizeof(gfx::ParticlePushConstants),
+                                        {{"view", offsetof(gfx::ParticlePushConstants, view)},
+                                         {"argument", offsetof(gfx::ParticlePushConstants, argument)},
+                                         {"zero", offsetof(gfx::ParticlePushConstants, zero)}});
+            valid &= validateStruct(view, "ParticleView", sizeof(gfx::ParticleView),
+                                    {{"scene", offsetof(gfx::ParticleView, scene)},
+                                     {"frame", offsetof(gfx::ParticleView, frame)},
+                                     {"draws", offsetof(gfx::ParticleView, draws)},
+                                     {"groupCounts", offsetof(gfx::ParticleView, groupCounts)},
+                                     {"groupPlaces", offsetof(gfx::ParticleView, groupPlaces)},
+                                     {"entries", offsetof(gfx::ParticleView, entries)},
+                                     {"sortKeys", offsetof(gfx::ParticleView, sortKeys)},
+                                     {"depth", offsetof(gfx::ParticleView, depth)},
+                                     {"listFirst", offsetof(gfx::ParticleView, listFirst)},
+                                     {"sortCapacity", offsetof(gfx::ParticleView, sortCapacity)},
+                                     {"depthWidth", offsetof(gfx::ParticleView, depthWidth)},
+                                     {"depthHeight", offsetof(gfx::ParticleView, depthHeight)},
+                                     {"groupCount", offsetof(gfx::ParticleView, groupCount)},
+                                     {"sceneIndex", offsetof(gfx::ParticleView, sceneIndex)}});
+            valid &= validateStruct(frame, "ParticleFrame", sizeof(gfx::ParticleFrame),
+                                    {{"emitters", offsetof(gfx::ParticleFrame, emitters)},
+                                     {"emitterFrames", offsetof(gfx::ParticleFrame, emitterFrames)},
+                                     {"groups", offsetof(gfx::ParticleFrame, groups)},
+                                     {"particles", offsetof(gfx::ParticleFrame, particles)},
+                                     {"previousParticles", offsetof(gfx::ParticleFrame, previousParticles)},
+                                     {"bounds", offsetof(gfx::ParticleFrame, bounds)},
+                                     {"groupCount", offsetof(gfx::ParticleFrame, groupCount)},
+                                     {"zero", offsetof(gfx::ParticleFrame, zero)}});
+            valid &= validateStruct(fieldStruct(layouts, frame, "groups"), "ParticleGroup", sizeof(gfx::ParticleGroup),
+                                    {{"emitter", offsetof(gfx::ParticleGroup, emitter)},
+                                     {"first", offsetof(gfx::ParticleGroup, first)}});
+            valid &= validateStruct(fieldStruct(layouts, frame, "particles"), "ParticleData", sizeof(gfx::ParticleData),
+                                    {{"position", offsetof(gfx::ParticleData, position)},
+                                     {"index", offsetof(gfx::ParticleData, index)},
+                                     {"velocity", offsetof(gfx::ParticleData, velocity)},
+                                     {"age", offsetof(gfx::ParticleData, age)}});
+            valid &= validateStruct(fieldStruct(layouts, frame, "bounds"), "ParticleBounds", sizeof(gfx::ParticleBounds),
+                                    {{"min", offsetof(gfx::ParticleBounds, min)},
+                                     {"max", offsetof(gfx::ParticleBounds, max)}});
+            valid &= validateStruct(emitter, "ParticleEmitterData", sizeof(gfx::ParticleEmitterData),
+                                    {{"first", offsetof(gfx::ParticleEmitterData, first)},
+                                     {"capacity", offsetof(gfx::ParticleEmitterData, capacity)},
+                                     {"seed", offsetof(gfx::ParticleEmitterData, seed)},
+                                     {"flags", offsetof(gfx::ParticleEmitterData, flags)},
+                                     {"shapeSize", offsetof(gfx::ParticleEmitterData, shapeSize)},
+                                     {"coneAngle", offsetof(gfx::ParticleEmitterData, coneAngle)},
+                                     {"speed", offsetof(gfx::ParticleEmitterData, speed)},
+                                     {"lifetime", offsetof(gfx::ParticleEmitterData, lifetime)},
+                                     {"size", offsetof(gfx::ParticleEmitterData, size)},
+                                     {"spin", offsetof(gfx::ParticleEmitterData, spin)},
+                                     {"gravity", offsetof(gfx::ParticleEmitterData, gravity)},
+                                     {"drag", offsetof(gfx::ParticleEmitterData, drag)},
+                                     {"noiseStrength", offsetof(gfx::ParticleEmitterData, noiseStrength)},
+                                     {"noiseScale", offsetof(gfx::ParticleEmitterData, noiseScale)},
+                                     {"noiseSpeed", offsetof(gfx::ParticleEmitterData, noiseSpeed)},
+                                     {"bounce", offsetof(gfx::ParticleEmitterData, bounce)},
+                                     {"inheritVelocity", offsetof(gfx::ParticleEmitterData, inheritVelocity)},
+                                     {"stretch", offsetof(gfx::ParticleEmitterData, stretch)},
+                                     {"softness", offsetof(gfx::ParticleEmitterData, softness)},
+                                     {"intensity", offsetof(gfx::ParticleEmitterData, intensity)},
+                                     {"texture", offsetof(gfx::ParticleEmitterData, texture)},
+                                     {"flipbook", offsetof(gfx::ParticleEmitterData, flipbook)},
+                                     {"flipbookFps", offsetof(gfx::ParticleEmitterData, flipbookFps)},
+                                     {"triangleCount", offsetof(gfx::ParticleEmitterData, triangleCount)},
+                                     {"triangles", offsetof(gfx::ParticleEmitterData, triangles)},
+                                     {"colors", offsetof(gfx::ParticleEmitterData, colors)},
+                                     {"sizes", offsetof(gfx::ParticleEmitterData, sizes)}});
+            valid &= validateStruct(fieldStruct(layouts, emitter, "triangles"), "ParticleTriangle", sizeof(gfx::ParticleTriangle),
+                                    {{"corners", offsetof(gfx::ParticleTriangle, corners)},
+                                     {"probability", offsetof(gfx::ParticleTriangle, probability)},
+                                     {"alias", offsetof(gfx::ParticleTriangle, alias)},
+                                     {"padding", offsetof(gfx::ParticleTriangle, padding)}});
+            valid &= validateStruct(fieldStruct(layouts, frame, "emitterFrames"), "ParticleEmitterFrame", sizeof(gfx::ParticleEmitterFrame),
+                                    {{"anchorHigh", offsetof(gfx::ParticleEmitterFrame, anchorHigh)},
+                                     {"anchorLow", offsetof(gfx::ParticleEmitterFrame, anchorLow)},
+                                     {"shift", offsetof(gfx::ParticleEmitterFrame, shift)},
+                                     {"previousPosition", offsetof(gfx::ParticleEmitterFrame, previousPosition)},
+                                     {"position", offsetof(gfx::ParticleEmitterFrame, position)},
+                                     {"previousOrientation", offsetof(gfx::ParticleEmitterFrame, previousOrientation)},
+                                     {"orientation", offsetof(gfx::ParticleEmitterFrame, orientation)},
+                                     {"scale", offsetof(gfx::ParticleEmitterFrame, scale)},
+                                     {"velocity", offsetof(gfx::ParticleEmitterFrame, velocity)},
+                                     {"spawnFirst", offsetof(gfx::ParticleEmitterFrame, spawnFirst)},
+                                     {"spawnSlot", offsetof(gfx::ParticleEmitterFrame, spawnSlot)},
+                                     {"written", offsetof(gfx::ParticleEmitterFrame, written)},
+                                     {"rateCount", offsetof(gfx::ParticleEmitterFrame, rateCount)},
+                                     {"rateAge", offsetof(gfx::ParticleEmitterFrame, rateAge)},
+                                     {"rateSpacing", offsetof(gfx::ParticleEmitterFrame, rateSpacing)},
+                                     {"dt", offsetof(gfx::ParticleEmitterFrame, dt)},
+                                     {"time", offsetof(gfx::ParticleEmitterFrame, time)},
+                                     {"burstCounts", offsetof(gfx::ParticleEmitterFrame, burstCounts)},
+                                     {"burstAges", offsetof(gfx::ParticleEmitterFrame, burstAges)},
+                                     {"depthViewProjection", offsetof(gfx::ParticleEmitterFrame, depthViewProjection)},
+                                     {"depthInverse", offsetof(gfx::ParticleEmitterFrame, depthInverse)},
+                                     {"depthViewRow", offsetof(gfx::ParticleEmitterFrame, depthViewRow)},
+                                     {"depthAnchor", offsetof(gfx::ParticleEmitterFrame, depthAnchor)},
+                                     {"depthWidth", offsetof(gfx::ParticleEmitterFrame, depthWidth)},
+                                     {"depthHeight", offsetof(gfx::ParticleEmitterFrame, depthHeight)},
+                                     {"depth", offsetof(gfx::ParticleEmitterFrame, depth)}});
+            return valid;
+        }
+
         // pushConstants names the struct of the program's pc, and layouts has every struct pc reaches, as Slang laid them
         // out (collectStructLayouts), from this compile or from the cache.
         bool validateRasmStructs(const std::string &pcName, const StructLayouts &layouts)
@@ -420,6 +528,10 @@ namespace rasm
             if (pcName == "AnimatePushConstants")
             {
                 return validateAnimationStructs(layouts, pushConstants);
+            }
+            if (pcName == "ParticlePushConstants")
+            {
+                return validateParticleStructs(layouts, pushConstants);
             }
 
             // Custom pipelines bring their own push constants and do not share core.slang.

@@ -142,6 +142,10 @@ namespace rasm
         addCompute(requests, "glyphReset", glyphCull, "resetMain");
         addCompute(requests, "glyphCount", glyphCull, "countMain");
         addCompute(requests, "glyphWrite", glyphCull, "writeMain");
+        const std::string particles = readShaderFile(config, "passes/particles.slang");
+        const char *particleKernels[][2] = {{"particleSimulate", "simulateMain"}, {"particleDepth", "depthMain"}, {"particleCount", "countMain"}, {"particleScan", "scanMain"}, {"particleWrite", "writeMain"}, {"particleSortKeys", "sortKeysMain"}, {"particleSortMerge", "sortMergeMain"}, {"particleSortLocalMerge", "sortLocalMergeMain"}, {"particleSortWrite", "sortWriteMain"}};
+        for (const auto &kernel : particleKernels)
+            addCompute(requests, kernel[0], particles, kernel[1]);
         addGraphics(requests, "toneMapDebug", toneMap, "vertMain", "fragDebug");
         addGraphics(requests, "toneMapDebugHeat", toneMap, "vertMain", "fragDebugHeat");
         if (config.ui)
@@ -217,6 +221,7 @@ namespace rasm
         if (caps.bufferInt64Atomics)
             addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
         addGraphics(requests, "glyphs", getShaderVariant(motionDefine + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
+        const std::string particles = readShaderFile(config, "passes/particles.slang");
         // Weighted and additive see-through materials (weightedBlend.cpp), where the device can blend their targets apart;
         // the composite's variant follows the samples.
         if (caps.independentBlend)
@@ -227,7 +232,11 @@ namespace rasm
                         getShaderVariant(motionDefine + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), readShaderFile(config, "passes/weightedComposite.slang")), "vertMain",
                         "fragMain");
             addGraphics(requests, "rasmAdditive", getShaderVariant(motionDefine + WEIGHTED_ADDITIVE_DEFINES, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "particlesAdditive", getShaderVariant(motionDefine + "#define RASM_PARTICLE_ADDITIVE 1\n", particles), "vertMain", "fragMain");
+            addGraphics(requests, "particlesWeighted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_WEIGHTED 1\n", particles), "vertMain", "fragMain");
         }
+        // Particles (particles.cpp): without independentBlend every emitter is drawn sorted.
+        addGraphics(requests, "particlesSorted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_SORTED 1\n", particles), "vertMain", "fragMain");
         if (caps.meshShaders)
             addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
         if (motion)

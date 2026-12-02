@@ -262,6 +262,7 @@ namespace rasm
         uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 120 B each, twice
         uint32_t     animationPoolBytes      = 16u << 20; // the nodes, key times and values of every loaded animation
         uint32_t     maxMorphWeights         = 1u << 16; // the morph weights of every posed entity, 4 B each, four times
+        uint32_t     maxParticles            = 1u << 18; // the particle pool of every emitter, 32 B each, twice; made at the first emitter (16 MiB)
         bool         showStats               = false;
         float        fixedDeltaTime          = 0.0f;     // seconds per frame for the cameras, the UI and the stats' refresh; 0: the measured frame time
         bool         occlusionCulling        = true;     // two-pass Hi-Z culling in the scene passes; false keeps frustum culling only
@@ -316,6 +317,7 @@ namespace rasm
         uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 120 B each, twice
         uint32_t     animationPoolBytes      = 16u << 20; // the nodes, key times and values of every loaded animation
         uint32_t     maxMorphWeights         = 1u << 16; // the morph weights of every posed entity, 4 B each, four times
+        uint32_t     maxParticles            = 1u << 18; // the particle pool of every emitter, 32 B each, twice; made at the first emitter (16 MiB)
         uint32_t     loadThreads             = 0;        // workers that read and decode loads; 0: the hardware's threads minus one for the main thread (at least 1). A game with threads of its own sets fewer
         uint64_t     loadMemoryBudget        = 512ull << 20; // decoded loads in memory at once (in jobs, or waiting for upload); a load that would pass it waits in the queue
         std::string  cookedRoot              = {};       // AssetLoaderConfig::cookedRoot
@@ -373,6 +375,7 @@ namespace rasm
             .maxAnimatedEntities     = config.maxAnimatedEntities,
             .animationPoolBytes      = config.animationPoolBytes,
             .maxMorphWeights         = config.maxMorphWeights,
+            .maxParticles            = config.maxParticles,
             .showStats               = config.showStats,
             .fixedDeltaTime          = config.fixedDeltaTime,
             .occlusionCulling        = config.occlusionCulling,
@@ -428,6 +431,7 @@ namespace rasm
             .maxAnimatedEntities     = config.maxAnimatedEntities,
             .animationPoolBytes      = config.animationPoolBytes,
             .maxMorphWeights         = config.maxMorphWeights,
+            .maxParticles            = config.maxParticles,
             .loadThreads             = loader.loadThreads,
             .loadMemoryBudget        = loader.loadMemoryBudget,
             .cookedRoot              = loader.cookedRoot,

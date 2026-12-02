@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scenes and Meshes · RASM</title>
 <meta name="description" content="Scenes, entities, Transform, meshes (createMesh, loadMesh, loadGLTF, Vertex, SubMesh, MeshLod), animation and morph targets, lights, adding objects to scenes, saving and loading scene files, when changes reach the GPU, and the limits.">
-<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h examples/35_scene_file/main.cpp include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
+<meta name="rasm-sources" content="include/rasm/scene.h include/rasm/particles.h src/renderer/particles.cpp include/rasm/sceneFile.h src/assets/sceneFile.cpp src/assets/sceneFormat.cpp src/assets/sceneFormat.h examples/35_scene_file/main.cpp include/rasm/glyphs.h src/scene/glyphs.cpp include/rasm/terrain.h src/scene/terrain.cpp include/rasm/vector.h src/scene/vector.cpp include/rasm/text.h src/scene/text.cpp include/rasm/animation.h src/renderer/animation.cpp src/assets/morphImport.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp include/rasm/entity.h include/rasm/mesh.h include/rasm/light.h include/rasm/transform.h include/rasm/renderer.h include/rasm/types.h src/scene/scene.cpp src/scene/entity.cpp src/scene/light.cpp src/scene/transform.cpp src/assets/mesh.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/material.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/gpuTable.cpp src/renderer/geometryPool.cpp src/core/handle.cpp shaders/lib/pbr.slang shaders/lib/core.slang examples/00_hello_scene/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/05_city/main.cpp examples/14_morph_targets/main.cpp src/assets/meshData.h src/assets/cookedMesh.cpp src/assets/cookedAssets.cpp src/assets/meshLoad.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -1555,7 +1555,130 @@ engine.setMorphWeights(entity, weights.data(), static_cast&lt;uint32_t&gt;(weigh
   <p>An entity of a morphed mesh is posed every frame, with a clip or not, like a skinned one: it takes a row of the animated entity table (<code>EngineConfig::maxAnimatedEntities</code>), and its weights take rows of <code>EngineConfig::maxMorphWeights</code>. The <code>Skin</code> pass reads only the targets whose weight is not 0. The deltas take 24 B per vertex and target in the geometry pool (<code>EngineConfig::geometryPoolMorphs</code>).</p>
 </div>
 
-<h2 id="lights"><span class="n">12</span>Lights</h2>
+<h2 id="particles"><span class="n">12</span>Particles</h2>
+
+<p>An emitter spawns particles in one scene, on the animation clock: fire, smoke, sparks, dust. The GPU keeps, moves, sorts and draws them, in passes the scene has anyway (<a href="../guides/gpu-particles.html">GPU particles</a>). A renderer with no emitter does no particle work.</p>
+
+<div class="api" id="ParticleEmitterDesc">
+  <pre class="sig">constexpr uint32_t MAX_PARTICLE_CURVE_KEYS     = 8;
+constexpr uint32_t PARTICLE_CURVE_SAMPLES      = 64;
+constexpr uint32_t MAX_PARTICLE_BURSTS         = 8;
+constexpr float    MIN_PARTICLE_BURST_INTERVAL = 0.001f;   // s, of a burst that repeats
+// An emitter's ring is a whole number of groups of this many particles.
+constexpr uint32_t PARTICLE_GROUP_SIZE         = 256;
+
+enum class ParticleShape : uint32_t
+{
+    POINT,          // the emitter's position
+    SPHERE,         // in a ball of radius shapeSize.x
+    BOX,            // in a box of half sizes shapeSize
+    CONE,           // on a disc of radius shapeSize.x, moving up +Y inside coneAngle
+    MESH,           // on the triangles of meshPositions / meshIndices, by area
+};
+
+enum class ParticleBlend : uint32_t
+{
+    ADDITIVE,       // light added in any order: fire, sparks, magic
+    WEIGHTED,       // weighted blended order-independent transparency, with the see-through surfaces
+    SORTED,         // premultiplied alpha, sorted back to front with the view's other SORTED particles: smoke, dust
+};
+
+enum class ParticleCollision : uint32_t
+{
+    NONE,
+    BOUNCE,         // off the collision view's depth, by bounce
+    DIE,            // ends at the collision view's depth
+};
+
+// count particles at time seconds after the emitter starts, then again every interval seconds; cycles 0: forever.
+struct ParticleBurst
+{
+    float                           time            = 0.0f;
+    uint32_t                        count           = 0;
+    uint32_t                        cycles          = 1;
+    float                           interval        = 1.0f;
+};
+
+struct ParticleColorKey
+{
+    float                           time            = 0.0f;                         // 0 at birth, 1 at death
+    glm::vec4                       color           = glm::vec4(1.0f);              // linear color and alpha
+};
+
+struct ParticleSizeKey
+{
+    float                           time            = 0.0f;
+    float                           size            = 1.0f;                         // times the particle's start size
+};
+
+// An emitter places its particles in the world (they stay where they are when it moves), on the animation clock
+// (setAnimationTime). The same desc and clock give the same particles on every run.
+struct ParticleEmitterDesc
+{
+    Transform                       transform       = {};                           // world, or local to parent's node
+    EntityHandle                    parent          = {};                           // follows this entity, sampled on the CPU each frame
+    int32_t                         node            = -1;                           // the parent's node (findAnimationNode), -1: the entity itself
+    uint32_t                        capacity        = 1024;                         // the ring: particles alive at once; the oldest go first
+    uint32_t                        seed            = 0;
+    float                           rate            = 10.0f;                        // particles per second
+    ParticleBurst                   bursts[MAX_PARTICLE_BURSTS] = {};
+    uint32_t                        burstCount      = 0;
+    ParticleShape                   shape           = ParticleShape::POINT;
+    glm::vec3                       shapeSize       = glm::vec3(1.0f);
+    float                           coneAngle       = 0.4f;                         // radians from +Y
+    const glm::vec3*                meshPositions   = nullptr;                      // MESH: copied at create
+    uint32_t                        meshVertexCount = 0;
+    const uint32_t*                 meshIndices     = nullptr;                      // three per triangle
+    uint32_t                        meshIndexCount  = 0;
+    glm::vec2                       speed           = glm::vec2(1.0f);              // m/s, between min and max, along the shape's direction
+    glm::vec2                       lifetime        = glm::vec2(1.0f);              // seconds, between min and max
+    glm::vec2                       size            = glm::vec2(0.1f);              // m, the quad's width at birth, between min and max
+    glm::vec2                       spin            = glm::vec2(0.0f);              // radians per second, between min and max
+    bool                            randomRotation  = true;
+    float                           inheritVelocity = 0.0f;                         // share of the emitter's own velocity a particle starts with
+    glm::vec3                       gravity         = glm::vec3(0.0f);              // m/s², world
+    float                           drag            = 0.0f;                         // per second: velocity * exp(-drag * dt)
+    float                           noiseStrength   = 0.0f;                         // m/s² of curl noise
+    float                           noiseScale      = 1.0f;                         // its features per m
+    float                           noiseSpeed      = 0.5f;                         // how fast it changes, per second
+    ParticleCollision               collision       = ParticleCollision::NONE;
+    float                           bounce          = 0.5f;                         // BOUNCE: the speed kept along the normal
+    ParticleBlend                   blend           = ParticleBlend::ADDITIVE;
+    TextureHandle                   texture         = {};                           // sRGB color and alpha; invalid: a soft round dot
+    uint32_t                        flipbookColumns = 1;
+    uint32_t                        flipbookRows    = 1;
+    uint32_t                        flipbookFrames  = 1;                            // 0: columns * rows
+    float                           flipbookFps     = 0.0f;                         // 0: the frames span the particle's life
+    ParticleColorKey                colors[MAX_PARTICLE_CURVE_KEYS] = {};
+    uint32_t                        colorCount      = 0;                            // 0: white
+    ParticleSizeKey                 sizes[MAX_PARTICLE_CURVE_KEYS] = {};
+    uint32_t                        sizeCount       = 0;                            // 0: 1 over the whole life
+    float                           intensity       = 1.0f;                         // times the color: above 1 for HDR light
+    float                           softness        = 0.2f;                         // m: fades in front of the scene's depth over this distance; 0: hard
+    float                           stretch         = 0.0f;                         // s: the quad stretches along its velocity by speed * stretch
+};</pre>
+  <div class="body"><p>What an emitter is: where it is, what it spawns, how its particles move, collide and look. <code>capacity</code> is rounded up to whole groups of <code>PARTICLE_GROUP_SIZE</code>; when rate × lifetime does not fit, a new particle takes the slot of the oldest one. A burst that repeats needs an <code>interval</code> of at least <code>MIN_PARTICLE_BURST_INTERVAL</code> (0 fires all its cycles at once). A range (<code>speed</code>, <code>lifetime</code>, <code>size</code>, <code>spin</code>) gives each particle a value between its min and max, from a hash of <code>seed</code> and its spawn index, so the same desc and clock give the same particles on every run. <code>ParticleShape::CONE</code> starts particles on a disc and sends them up its +Y axis inside <code>coneAngle</code>; <code>ParticleShape::MESH</code> on the triangles of <code>meshPositions</code> and <code>meshIndices</code>, by their area, along their normals; the arrays are copied at create. <code>ParticleCollision</code> works against the depth the first shaded 2D view of the scene saw two frames before: only on that view's screen, a moving object two frames late. <code>ParticleBlend::WEIGHTED</code> particles are blended with the see-through surfaces; <code>ParticleBlend::SORTED</code> ones back to front with every sorted particle of the view. <code>texture</code> is an sRGB color and alpha atlas of <code>flipbookColumns</code> × <code>flipbookRows</code> frames, played over the life or at <code>flipbookFps</code>; without one a particle is a soft round dot. <code>colors</code> and <code>sizes</code> are curves over the life, baked to <code>PARTICLE_CURVE_SAMPLES</code> samples. <code>softness</code> fades a particle in front of the scene's depth (none in a cube view's target).</p></div>
+</div>
+
+<div class="api" id="createParticleEmitter">
+  <pre class="sig">ParticleEmitterHandle       createParticleEmitter(SceneHandle scene, const ParticleEmitterDesc&amp; desc);
+bool                        updateParticleEmitter(ParticleEmitterHandle emitter, const ParticleEmitterDesc&amp; desc);
+void                        setParticleEmitterTransform(ParticleEmitterHandle emitter, const Transform&amp; transform);
+bool                        getParticleEmitter(ParticleEmitterHandle emitter, ParticleEmitterDesc&amp; desc) const;
+void                        destroyParticleEmitter(ParticleEmitterHandle emitter);</pre>
+  <div class="body"><p><code>createParticleEmitter</code> makes an emitter in a scene, which starts at the animation clock now; invalid with an error for a bad scene or desc, or when <code>RendererConfig::maxParticles</code> has no free ring of its capacity. The first emitter makes the particle pools. Each frame the emitter steps from the clock of the frame before to <code>setAnimationTime</code>'s: a clock that does not move freezes it, one that goes back spawns nothing until it passes where it was. <code>updateParticleEmitter</code> keeps the live particles and gives them the new rules; a new capacity starts the emitter over, and a new transform, parent or node is a jump, with no trail from where it was. <code>setParticleEmitterTransform</code> moves it along: the next step spawns each particle where the emitter was at its birth time, between the two places. With a <code>parent</code>, the transform is local to the parent's <code>node</code> (<code>findAnimationNode</code>, −1: the entity), sampled on the CPU each frame (<code>getAnimationNodeTransform</code>); a destroyed parent leaves the emitter at its transform. <code>getParticleEmitter</code> gives the desc, its mesh pointers into the emitter's own copy. <code>destroyParticleEmitter</code> ends its particles at once; destroying the scene destroys its emitters.</p>
+  <pre><code>rasm::ParticleEmitterDesc smoke;
+smoke.transform = rasm::Transform{firePosition, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f)};
+smoke.blend = rasm::ParticleBlend::SORTED;
+smoke.rate = 30.0f;
+smoke.lifetime = glm::vec2(4.0f, 6.0f);
+smoke.colors[0] = {.time = 0.0f, .color = glm::vec4(0.2f, 0.2f, 0.2f, 0.6f)};
+smoke.colors[1] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f)};
+smoke.colorCount = 2;
+const rasm::ParticleEmitterHandle emitter = engine.createParticleEmitter(scene, smoke);</code></pre></div>
+</div>
+
+<h2 id="lights"><span class="n">13</span>Lights</h2>
 
 <div class="split">
   <div>
@@ -1689,7 +1812,7 @@ engine.updateLight(lamp, light);</code></pre>
   <div class="body"><p>π/4: the default outer angle of a spot light's cone, glTF's default (<code>rasm/light.h</code>).</p></div>
 </div>
 
-<h2 id="environments"><span class="n">13</span>Environments</h2>
+<h2 id="environments"><span class="n">14</span>Environments</h2>
 
 <p>An <b>environment</b> is an HDR photo of the light all around a scene. It lights every <code>PBR</code> material from all directions (soft light from the sky, reflections on shiny surfaces) and shows behind the scene as the sky. The guide <a href="../guides/image-based-lighting.html">Image-based lighting</a> explains how.</p>
 
@@ -1748,9 +1871,9 @@ engine.setSceneEnvironment(scene, {});</code></pre>
   </div>
 </div>
 
-<h2 id="scene-files"><span class="n">14</span>Scene files</h2>
+<h2 id="scene-files"><span class="n">15</span>Scene files</h2>
 
-<p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
+<p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, particle emitters (by their desc; their particles start over at load), the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
 
 <pre><code>// A mesh made in code has no file: write one first.
 const char *groundPath = "levels/ground.rmesh";
@@ -1847,6 +1970,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
     std::vector&lt;std::string&gt;    entityNames;
     std::vector&lt;CameraHandle&gt;   cameras;
     std::vector&lt;LightHandle&gt;    lights;
+    std::vector&lt;ParticleEmitterHandle&gt; emitters;
     std::vector&lt;MaterialHandle&gt; materials;
     std::vector&lt;MeshHandle&gt;     meshes;
     std::vector&lt;TextureHandle&gt;  textures;
@@ -1865,7 +1989,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
   <div class="body"><p>Destroys the scene, entities, cameras, lights, materials and environment the load made (those still live) and empties <code>loaded</code>. The meshes and textures stay: they belong to the loader's cache, and the application may use them too; destroy them yourself when nothing uses them.</p></div>
 </div>
 
-<h2 id="timing"><span class="n">15</span>When changes reach the GPU</h2>
+<h2 id="timing"><span class="n">16</span>When changes reach the GPU</h2>
 
 <div class="table-wrap">
 <table>
@@ -1883,7 +2007,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
 </div>
 <p>The engine keeps one copy of each table per frame slot. A changed row is uploaded to each copy once, in that copy's own frame, so the GPU never reads a row while the CPU writes it. The guide <a href="../guides/gpu-scene.html">The GPU scene tables</a> explains the details.</p>
 
-<h2 id="limits"><span class="n">16</span>Limits</h2>
+<h2 id="limits"><span class="n">17</span>Limits</h2>
 
 <div class="table-wrap">
 <table>

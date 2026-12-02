@@ -5,6 +5,7 @@
 #include "rasm/animation.h"
 #include "rasm/camera.h"
 #include "rasm/light.h"
+#include "rasm/particles.h"
 #include "rasm/scene.h"
 #include "rasm/transform.h"
 #include "renderer/animationPlayback.h"
@@ -68,6 +69,18 @@ namespace rasm
         Grid                        grid            = {};
     };
 
+    // An emitter by its desc: its texture and parent by their index in the file, its MESH triangles in it. Its particles
+    // are not saved: it starts over at load.
+    struct SceneFileEmitter
+    {
+        ParticleEmitterDesc         desc            = {};           // its texture, parent and mesh pointers are not used
+        int32_t                     texture         = -1;           // a texture of the file, -1: none
+        int32_t                     parent          = -1;           // an entity of the file, -1: none
+        std::string                 parentNodeName;                 // desc.node by name, found again at load
+        std::vector<glm::vec3>      meshPositions;
+        std::vector<uint32_t>       meshIndices;
+    };
+
     struct SceneFileData
     {
         double                          animationTime   = 0.0;
@@ -79,6 +92,7 @@ namespace rasm
         std::vector<SceneFileEntity>    entities;
         std::vector<SceneFileCamera>    cameras;
         std::vector<Light>              lights;
+        std::vector<SceneFileEmitter>   emitters;
     };
 
     bool                        writeSceneFile(const SceneFileData& data, std::string& text, std::string& error);

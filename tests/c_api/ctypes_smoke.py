@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 25
+API_VERSION = (1 << 16) | 26
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -128,7 +128,8 @@ class RendererConfig(Structure):
                 ("clustered_lighting", c_uint32), ("host_image_copy", c_uint32), ("bloom", c_uint32),
                 ("ui", c_uint32), ("anti_aliasing", c_uint32), ("max_bindless_textures", c_uint32),
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
-                ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p)]
+                ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p),
+                ("max_particles", c_uint32)]
 
 
 class Vertex(Structure):
@@ -258,6 +259,30 @@ class AnimationEvent(Structure):
     _fields_ = [("time", c_float), ("id", c_uint32)]
 
 
+class ParticleBurst(Structure):
+    _fields_ = [("time", c_float), ("count", c_uint32), ("cycles", c_uint32), ("interval", c_float)]
+
+
+class ParticleColorKey(Structure):
+    _fields_ = [("time", c_float), ("color", Vec4)]
+
+
+class ParticleSizeKey(Structure):
+    _fields_ = [("time", c_float), ("size", c_float)]
+
+
+class ParticleEmitterDesc(Structure):
+    _fields_ = [("size", c_uint32), ("transform", TransformD), ("parent", Handle), ("node", c_int32), ("capacity", c_uint32), ("seed", c_uint32),
+                ("rate", c_float), ("bursts", ParticleBurst * 8), ("burst_count", c_uint32), ("shape", c_uint32), ("shape_size", Vec3),
+                ("cone_angle", c_float), ("mesh_positions", POINTER(Vec3)), ("mesh_vertex_count", c_uint32), ("mesh_indices", POINTER(c_uint32)),
+                ("mesh_index_count", c_uint32), ("speed", Vec2), ("lifetime", Vec2), ("particle_size", Vec2), ("spin", Vec2),
+                ("random_rotation", c_uint32), ("inherit_velocity", c_float), ("gravity", Vec3), ("drag", c_float), ("noise_strength", c_float),
+                ("noise_scale", c_float), ("noise_speed", c_float), ("collision", c_uint32), ("bounce", c_float), ("blend", c_uint32),
+                ("texture", Handle), ("flipbook_columns", c_uint32), ("flipbook_rows", c_uint32), ("flipbook_frames", c_uint32),
+                ("flipbook_fps", c_float), ("colors", ParticleColorKey * 8), ("color_count", c_uint32), ("sizes", ParticleSizeKey * 8),
+                ("size_count", c_uint32), ("intensity", c_float), ("softness", c_float), ("stretch", c_float)]
+
+
 class ImageData(Structure):
     _fields_ = [("width", c_uint32), ("height", c_uint32), ("format", c_uint32), ("pixels", POINTER(c_uint8)),
                 ("byte_size", c_uint64)]
@@ -371,6 +396,13 @@ def declare(lib):
         "rasm_get_animation_node_transform": (c_int32, [c_void_p, Handle, c_int32, POINTER(DMat4)]),
         "rasm_set_root_motion": (c_int32, [c_void_p, Handle, c_int32]),
         "rasm_take_root_motion": (c_int32, [c_void_p, Handle, POINTER(DVec3)]),
+        "rasm_particle_emitter_desc_init": (c_int32, [POINTER(ParticleEmitterDesc), c_uint32]),
+        "rasm_create_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc), POINTER(Handle)]),
+        "rasm_update_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
+        "rasm_set_particle_emitter_transform": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
+        "rasm_get_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
+        "rasm_destroy_particle_emitter": (c_int32, [c_void_p, Handle]),
+        "rasm_loaded_scene_get_emitters": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -632,7 +664,15 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_scene_save_options_init(byref(options), ctypes.sizeof(options)) == OK, "rasm_scene_save_options_init", lib)
         options.mesh_files = files
         options.mesh_file_count = 1
+        # An emitter that spawns nothing (1.26) goes into the file by its desc and comes back.
+        emitter_desc = ParticleEmitterDesc()
+        check(lib.rasm_particle_emitter_desc_init(byref(emitter_desc), ctypes.sizeof(emitter_desc)) == OK, "rasm_particle_emitter_desc_init", lib)
+        emitter_desc.rate = 0.0
+        emitter_desc.capacity = 300
+        saved_emitter = Handle()
+        check(lib.rasm_create_particle_emitter(renderer, scene, byref(emitter_desc), byref(saved_emitter)) == OK, "rasm_create_particle_emitter", lib)
         check(lib.rasm_scene_save(renderer, loader, scene, b"level.rscene", byref(options)) == OK, "rasm_scene_save", lib)
+        check(lib.rasm_destroy_particle_emitter(renderer, saved_emitter) == OK, "rasm_destroy_particle_emitter", lib)
 
         check(lib.rasm_scene_load(renderer, loader, b"level.rscene", byref(loaded)) == OK, "rasm_scene_load", lib)
         entities = (Handle * 4)()
@@ -640,6 +680,12 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         count = lib.rasm_loaded_scene_get_entities(loaded, entities, 4)
         check(count == 1 and lib.rasm_loaded_scene_get_cameras(loaded, cameras, 4) == 1 and lib.rasm_loaded_scene_get_lights(loaded, None, 0) == 1,
               f"the loaded scene has the quad, the camera and the sun, got {count} entities", lib)
+        emitters = (Handle * 2)()
+        check(lib.rasm_loaded_scene_get_emitters(loaded, emitters, 2) == 1 and emitters[0].id != 0, "rasm_loaded_scene_get_emitters", lib)
+        emitter_back = ParticleEmitterDesc()
+        emitter_back.size = ctypes.sizeof(emitter_back)
+        check(lib.rasm_get_particle_emitter(renderer, emitters[0], byref(emitter_back)) == OK and emitter_back.capacity == 300 and emitter_back.rate == 0.0,
+              "the loaded emitter has the saved desc", lib)
         found = lib.rasm_loaded_scene_find_entity(loaded, b"quad")
         check(found.id == entities[0].id, "rasm_loaded_scene_find_entity", lib)
         check(lib.rasm_loaded_scene_find_entity(loaded, b"nothing").id == 0, "a name the scene lacks finds nothing", lib)
@@ -828,6 +874,28 @@ def main():
         back = TransformD()
         check(lib.rasm_get_transform_d(renderer, entity, byref(back)) == OK and same(back.position, placed.position),
               "the entity's position comes back bit for bit", lib)
+        # Particles (1.26): an emitter far from the origin, by its desc, read back bit for bit, moved, and gone.
+        emitter_desc = ParticleEmitterDesc()
+        check(lib.rasm_particle_emitter_desc_init(byref(emitter_desc), ctypes.sizeof(emitter_desc)) == OK and emitter_desc.capacity == 1024 and
+              emitter_desc.node == -1 and emitter_desc.random_rotation == TRUE and emitter_desc.flipbook_columns == 1, "rasm_particle_emitter_desc_init", lib)
+        emitter_desc.transform = placed
+        emitter_desc.blend = 2
+        emitter_desc.collision = 1
+        emitter = Handle()
+        check(lib.rasm_create_particle_emitter(renderer, scene, byref(emitter_desc), byref(emitter)) == OK and emitter.id != 0, "rasm_create_particle_emitter", lib)
+        emitter_back = ParticleEmitterDesc()
+        emitter_back.size = ctypes.sizeof(emitter_back)
+        check(lib.rasm_get_particle_emitter(renderer, emitter, byref(emitter_back)) == OK and same(emitter_back.transform.position, placed.position) and
+              emitter_back.blend == 2 and emitter_back.collision == 1, "the emitter's desc comes back, its position bit for bit", lib)
+        emitter_desc.capacity = 300
+        check(lib.rasm_update_particle_emitter(renderer, emitter, byref(emitter_desc)) == OK, "rasm_update_particle_emitter", lib)
+        check(lib.rasm_set_particle_emitter_transform(renderer, emitter, byref(far(1.0, 0.0, 0.0))) == OK, "rasm_set_particle_emitter_transform", lib)
+        expected_errors = len(errors)
+        emitter_desc.shape = 9
+        check(lib.rasm_update_particle_emitter(renderer, emitter, byref(emitter_desc)) == ERROR_INVALID_ARGUMENT, "shape 9 is past RASM_PARTICLE_SHAPE_MESH", lib)
+        del errors[expected_errors:]
+        check(lib.rasm_destroy_particle_emitter(renderer, emitter) == OK, "rasm_destroy_particle_emitter", lib)
+        check(lib.rasm_get_particle_emitter(renderer, emitter, byref(emitter_back)) == ERROR_FAILED, "a destroyed emitter has no desc", lib)
         eye_far = far(0.0, 0.0, 3.0)
         check(lib.rasm_set_camera_transform_d(renderer, camera, byref(eye_far)) == OK, "rasm_set_camera_transform_d", lib)
         check(lib.rasm_get_camera_transform_d(renderer, camera, byref(back)) == OK and same(back.position, eye_far.position),

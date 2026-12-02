@@ -209,6 +209,75 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.environment.sky == false);
 }
 
+TEST_CASE("scene file: particle emitters round-trip by their desc, a MESH one with its triangles")
+{
+    SceneFileData data = makeScene();
+    SceneFileEmitter sparks;
+    sparks.desc.transform.position = glm::dvec3(6378137.25, 1.0 / 3.0, -2.0);
+    sparks.desc.capacity = 700;
+    sparks.desc.seed = 42;
+    sparks.desc.rate = 33.5f;
+    sparks.desc.bursts[0] = {.time = 0.5f, .count = 40, .cycles = 0, .interval = 2.5f};
+    sparks.desc.burstCount = 1;
+    sparks.desc.shape = ParticleShape::CONE;
+    sparks.desc.coneAngle = 0.6f;
+    sparks.desc.collision = ParticleCollision::BOUNCE;
+    sparks.desc.blend = ParticleBlend::SORTED;
+    sparks.desc.colors[0] = {.time = 0.0f, .color = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f)};
+    sparks.desc.colors[1] = {.time = 1.0f, .color = glm::vec4(0.0f)};
+    sparks.desc.colorCount = 2;
+    sparks.desc.sizes[0] = {.time = 0.5f, .size = 3.0f};
+    sparks.desc.sizeCount = 1;
+    sparks.desc.node = 11;
+    sparks.texture = 1;
+    sparks.parent = 4;
+    sparks.parentNodeName = "b_RightHand_08";
+    data.emitters.push_back(sparks);
+    SceneFileEmitter ring;
+    ring.desc.shape = ParticleShape::MESH;
+    ring.meshPositions = {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f / 3.0f, 0.0f)};
+    ring.meshIndices = {0, 1, 2};
+    data.emitters.push_back(ring);
+
+    const std::string text = writeText(data);
+    SceneFileData parsed;
+    std::string error;
+    REQUIRE_MESSAGE(parseSceneFile(text, parsed, error), error);
+    CHECK(writeText(parsed) == text);
+    REQUIRE(parsed.emitters.size() == 2);
+    const SceneFileEmitter &read = parsed.emitters[0];
+    CHECK(bitsOf(read.desc.transform.position.y) == bitsOf(1.0 / 3.0));
+    CHECK(read.desc.capacity == 700);
+    CHECK(read.desc.seed == 42);
+    CHECK(read.desc.rate == 33.5f);
+    CHECK(read.desc.burstCount == 1);
+    CHECK(read.desc.bursts[0].cycles == 0);
+    CHECK(read.desc.bursts[0].interval == 2.5f);
+    CHECK(read.desc.shape == ParticleShape::CONE);
+    CHECK(read.desc.collision == ParticleCollision::BOUNCE);
+    CHECK(read.desc.blend == ParticleBlend::SORTED);
+    CHECK(read.desc.colorCount == 2);
+    CHECK(read.desc.colors[0].color.z == 0.25f);
+    CHECK(read.desc.sizeCount == 1);
+    CHECK(read.desc.sizes[0].size == 3.0f);
+    CHECK(read.texture == 1);
+    CHECK(read.parent == 4);
+    CHECK(read.desc.node == 11);
+    CHECK(read.parentNodeName == "b_RightHand_08");
+    REQUIRE(parsed.emitters[1].meshPositions.size() == 3);
+    CHECK(bitsOf(parsed.emitters[1].meshPositions[2].y) == bitsOf(1.0f / 3.0f));
+    CHECK(parsed.emitters[1].meshIndices == std::vector<uint32_t>{0, 1, 2});
+
+    // A scene without emitters has no key, so its file stays as it was.
+    CHECK(writeText(makeScene()).find("emitters") == std::string::npos);
+    // A texture or parent the file does not have is refused.
+    const std::string badTexture = R"({"format": "rasm-scene", "version": 1, "emitters": [{"texture": 0}]})";
+    CHECK_FALSE(parses(badTexture, error));
+    CHECK(error.find("emitters[0].texture") != std::string::npos);
+    const std::string badIndex = R"({"format": "rasm-scene", "version": 1, "emitters": [{"shape": "MESH", "meshPositions": [0, 0, 0], "meshIndices": [0, 0, 1]}]})";
+    CHECK_FALSE(parses(badIndex, error));
+}
+
 TEST_CASE("scene file: numbers are written in their shortest exact form")
 {
     SceneFileData data;

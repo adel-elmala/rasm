@@ -126,6 +126,16 @@ namespace rasm
         uint32_t                        glyphChunkCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
         uint32_t                        glyphBatchCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
         bool                            drawGlyphs                                                          = false;
+        BufferHandle                    particleDraws[MAX_FRAMES_IN_FLIGHT]                                 = {};   // a shaded view's particle draws, counts, lists and sort keys (getParticleViewLayout)
+        uint64_t                        particleDrawBytes[MAX_FRAMES_IN_FLIGHT]                             = {};
+        BufferHandle                    particleDepth[MAX_FRAMES_IN_FLIGHT]                                 = {};   // its linear depth per pixel, from its Label Depth pass
+        uint64_t                        particleDepthBytes[MAX_FRAMES_IN_FLIGHT]                            = {};
+        uint64_t                        particleDepthAddress[MAX_FRAMES_IN_FLIGHT]                          = {};   // the copy a collision may read; 0: none
+        bool                            drawParticles                                                       = false;    // this frame culls and draws particles
+        bool                            particlesOnly                                                       = false;    // a scene with no draws but particles: only its particle work runs
+        bool                            particleLists[gfx::PARTICLE_LISTS]                                  = {};   // by ParticleBlend: drawn this frame
+        bool                            particleDepthCopy                                                   = false;
+        uint32_t                        particleSortCapacity                                                = 0;
         uint32_t                        graphs                                                              = 0;    // graphs that hold it; 0 is a free slot
         bool                            ready                                                               = false;
         bool                            culled                                                              = false;
@@ -202,6 +212,7 @@ namespace rasm
         PipelineHandle                  weightedGlyphPipeline                                               = {};       // the glyph chunks with a BLEND material, the same way
         PipelineHandle                  compositePipeline                                                   = {};       // the weighted target over the view's target
         PipelineHandle                  additivePipeline                                                    = {};       // the additive run, its light added
+        PipelineHandle                  particlePipelines[gfx::PARTICLE_LISTS]                              = {};       // by ParticleBlend (particles.cpp)
         PipelineHandle                  meshPipeline                                                        = {};       // the opaque and MASK runs' meshlets, with mesh shaders
         PipelineHandle                  meshMaskPipeline                                                    = {};
         DebugPipelines                  debug;

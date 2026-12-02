@@ -108,7 +108,13 @@ namespace
         std::vector<TileBox> tileBoxes;
         std::vector<rasm::TileHandle> cut;
         std::vector<PickProbe> probes;
-        rasm::Grid grid;          // the camera's, its origin moved with the content
+        rasm::Grid grid; // the camera's, its origin moved with the content
+        // What moveContent moves of a particles test: each emitter jumps with the content; then trail moves to trailEnd,
+        // so its first step spawns along the way.
+        std::vector<rasm::ParticleEmitterHandle> emitters;
+        rasm::ParticleEmitterHandle trail;
+        glm::dvec3 trailStart = glm::dvec3(0.0);
+        glm::dvec3 trailEnd = glm::dvec3(0.0);
         float orthoHeight = 0.0f; // above 0: an orthographic camera whose box is this high, from the eye
     };
 
@@ -257,6 +263,15 @@ namespace
             values.position += origin;
             engine.updateLight(light, values);
         }
+        for (rasm::ParticleEmitterHandle emitter : content.emitters)
+        {
+            rasm::ParticleEmitterDesc desc;
+            engine.getParticleEmitter(emitter, desc);
+            desc.transform.position = (emitter == content.trail ? content.trailStart : desc.transform.position) + origin;
+            engine.updateParticleEmitter(emitter, desc);
+        }
+        if (content.trail.isValid())
+            engine.setParticleEmitterTransform(content.trail, rasm::Transform{content.trailEnd + origin, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f)});
     }
 
     // The venice sunset photo around the scene, and a sun higher than its own, so the shadows are short enough to see.
@@ -444,6 +459,208 @@ namespace
         content.eye = glm::vec3(0.0f, 1.5f, 4.0f);
         content.center = glm::vec3(0.0f, 0.4f, 0.0f);
         return addSunsetLight(engine, assets, content, 0.6f, glm::vec3(0.4f, -0.8f, -0.45f), 3.0f);
+    }
+
+    rasm::ParticleEmitterHandle addEmitter(rasm::Engine &engine, Content &content, rasm::ParticleEmitterDesc desc, const glm::vec3 &position)
+    {
+        desc.transform.position = glm::dvec3(position);
+        const rasm::ParticleEmitterHandle emitter = engine.createParticleEmitter(content.scene, desc);
+        content.emitters.push_back(emitter);
+        return emitter;
+    }
+
+    // Particles at clock 2.0, all spawned by the first frame's step from 0, each at its own time and advanced by its own
+    // age: an additive fire, sorted smoke through a crate, a weighted mist around another one, stretched sparks from a
+    // burst, motes on a quad (MESH) and a trail: an emitter made at the left and moved to the right before the first
+    // frame, whose still particles lie evenly along the way.
+    bool buildParticles(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.45f));
+        const rasm::MaterialHandle wood = createColorMaterial(engine, glm::vec3(0.55f, 0.38f, 0.22f), 0.7f);
+        addEntity(engine, content, "crate", assets.cube, wood, makeTransform(glm::vec3(-0.9f, 0.3f, -0.4f), 0.6f, 0.3f));
+        addEntity(engine, content, "crate", assets.cube, wood, makeTransform(glm::vec3(1.1f, 0.25f, 0.1f), 0.5f, -0.4f));
+        engine.setAnimationTime(0.0);
+
+        rasm::ParticleEmitterDesc fire;
+        fire.capacity = 512;
+        fire.seed = 11;
+        fire.rate = 120.0f;
+        fire.shape = rasm::ParticleShape::CONE;
+        fire.shapeSize = glm::vec3(0.2f);
+        fire.coneAngle = 0.25f;
+        fire.speed = glm::vec2(0.6f, 1.0f);
+        fire.lifetime = glm::vec2(0.6f, 0.9f);
+        fire.size = glm::vec2(0.25f, 0.4f);
+        fire.gravity = glm::vec3(0.0f, 0.6f, 0.0f);
+        fire.drag = 1.0f;
+        fire.noiseStrength = 1.0f;
+        fire.noiseScale = 2.0f;
+        fire.colors[0] = {.time = 0.0f, .color = glm::vec4(1.0f, 0.6f, 0.2f, 0.0f)};
+        fire.colors[1] = {.time = 0.15f, .color = glm::vec4(1.0f, 0.45f, 0.1f, 0.8f)};
+        fire.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.08f, 0.02f, 0.0f)};
+        fire.colorCount = 3;
+        fire.sizes[0] = {.time = 0.0f, .size = 0.6f};
+        fire.sizes[1] = {.time = 1.0f, .size = 0.3f};
+        fire.sizeCount = 2;
+        fire.intensity = 3.0f;
+        fire.softness = 0.2f;
+        addEmitter(engine, content, fire, glm::vec3(-0.2f, 0.0f, 0.6f));
+
+        rasm::ParticleEmitterDesc smoke = fire;
+        smoke.blend = rasm::ParticleBlend::SORTED;
+        smoke.seed = 12;
+        smoke.rate = 25.0f;
+        smoke.speed = glm::vec2(0.3f, 0.5f);
+        smoke.lifetime = glm::vec2(3.0f, 4.0f);
+        smoke.size = glm::vec2(0.4f, 0.6f);
+        smoke.gravity = glm::vec3(-0.1f, 0.1f, -0.1f);
+        smoke.noiseStrength = 0.4f;
+        smoke.colors[0] = {.time = 0.0f, .color = glm::vec4(0.2f, 0.2f, 0.2f, 0.0f)};
+        smoke.colors[1] = {.time = 0.2f, .color = glm::vec4(0.25f, 0.24f, 0.23f, 0.6f)};
+        smoke.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f)};
+        smoke.sizes[1] = {.time = 1.0f, .size = 2.5f};
+        smoke.intensity = 1.0f;
+        smoke.softness = 0.4f;
+        addEmitter(engine, content, smoke, glm::vec3(-0.2f, 0.4f, 0.6f));
+
+        rasm::ParticleEmitterDesc mist;
+        mist.capacity = 256;
+        mist.seed = 13;
+        mist.rate = 60.0f;
+        mist.shape = rasm::ParticleShape::BOX;
+        mist.shapeSize = glm::vec3(0.6f, 0.15f, 0.6f);
+        mist.speed = glm::vec2(0.02f, 0.08f);
+        mist.lifetime = glm::vec2(3.0f, 4.0f);
+        mist.size = glm::vec2(0.5f, 0.8f);
+        mist.blend = rasm::ParticleBlend::WEIGHTED;
+        mist.colors[0] = {.time = 0.0f, .color = glm::vec4(0.5f, 0.35f, 0.9f, 0.0f)};
+        mist.colors[1] = {.time = 0.3f, .color = glm::vec4(0.6f, 0.4f, 1.0f, 0.4f)};
+        mist.colors[2] = {.time = 1.0f, .color = glm::vec4(0.4f, 0.3f, 0.9f, 0.0f)};
+        mist.colorCount = 3;
+        mist.softness = 0.3f;
+        addEmitter(engine, content, mist, glm::vec3(1.1f, 0.15f, 0.1f));
+
+        rasm::ParticleEmitterDesc sparks;
+        sparks.capacity = 256;
+        sparks.seed = 14;
+        sparks.rate = 10.0f;
+        sparks.bursts[0] = {.time = 1.6f, .count = 40};
+        sparks.burstCount = 1;
+        sparks.shape = rasm::ParticleShape::CONE;
+        sparks.shapeSize = glm::vec3(0.1f);
+        sparks.coneAngle = 0.5f;
+        sparks.speed = glm::vec2(2.0f, 3.0f);
+        sparks.lifetime = glm::vec2(1.0f, 1.5f);
+        sparks.size = glm::vec2(0.02f, 0.03f);
+        sparks.gravity = glm::vec3(0.0f, -5.0f, 0.0f);
+        sparks.colors[0] = {.time = 0.0f, .color = glm::vec4(1.0f, 0.8f, 0.4f, 1.0f)};
+        sparks.colors[1] = {.time = 1.0f, .color = glm::vec4(1.0f, 0.3f, 0.05f, 0.0f)};
+        sparks.colorCount = 2;
+        sparks.intensity = 6.0f;
+        sparks.stretch = 0.03f;
+        sparks.softness = 0.0f;
+        addEmitter(engine, content, sparks, glm::vec3(-0.2f, 0.05f, 0.6f));
+
+        // Two triangles of a vertical quad, one three times the other: the motes cover it evenly.
+        static const glm::vec3 QUAD[4] = {{-0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {-0.5f, 0.6f, 0.0f}, {1.0f, 0.6f, 0.0f}};
+        static const uint32_t QUAD_INDICES[6] = {0, 1, 2, 1, 3, 2};
+        rasm::ParticleEmitterDesc motes;
+        motes.capacity = 512;
+        motes.seed = 15;
+        motes.rate = 150.0f;
+        motes.shape = rasm::ParticleShape::MESH;
+        motes.meshPositions = QUAD;
+        motes.meshVertexCount = 4;
+        motes.meshIndices = QUAD_INDICES;
+        motes.meshIndexCount = 6;
+        motes.speed = glm::vec2(0.0f);
+        motes.lifetime = glm::vec2(3.0f);
+        motes.size = glm::vec2(0.02f);
+        motes.colors[0] = {.time = 0.0f, .color = glm::vec4(0.4f, 1.0f, 0.6f, 1.0f)};
+        motes.colorCount = 1;
+        motes.intensity = 2.0f;
+        motes.softness = 0.0f;
+        addEmitter(engine, content, motes, glm::vec3(0.2f, 0.9f, -1.2f));
+
+        rasm::ParticleEmitterDesc trail;
+        trail.capacity = 256;
+        trail.seed = 16;
+        trail.rate = 30.0f;
+        trail.speed = glm::vec2(0.0f);
+        trail.lifetime = glm::vec2(5.0f);
+        trail.size = glm::vec2(0.05f);
+        trail.colors[0] = {.time = 0.0f, .color = glm::vec4(0.6f, 0.8f, 1.0f, 1.0f)};
+        trail.colorCount = 1;
+        trail.intensity = 3.0f;
+        trail.softness = 0.0f;
+        content.trail = addEmitter(engine, content, trail, glm::vec3(-1.6f, 1.6f, -0.6f));
+        content.trailStart = glm::dvec3(-1.6, 1.6, -0.6);
+        content.trailEnd = glm::dvec3(1.6, 1.6, -0.6);
+        engine.setParticleEmitterTransform(content.trail, rasm::Transform{content.trailEnd, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f)});
+        for (const rasm::ParticleEmitterHandle emitter : content.emitters)
+        {
+            if (!emitter.isValid())
+                return false;
+        }
+        content.eye = glm::vec3(0.0f, 1.4f, 4.2f);
+        content.center = glm::vec3(0.0f, 0.6f, 0.0f);
+        return addSunsetLight(engine, assets, content, 0.3f, glm::vec3(0.4f, -0.8f, -0.45f), 1.0f);
+    }
+
+    // A scene of particles alone, with no entity (a menu background, an effects editor): additive, sorted and weighted
+    // emitters over the sky, soft against nothing.
+    bool buildParticlesAlone(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        engine.setAnimationTime(0.0);
+        rasm::ParticleEmitterDesc fire;
+        fire.capacity = 512;
+        fire.seed = 21;
+        fire.rate = 120.0f;
+        fire.shape = rasm::ParticleShape::CONE;
+        fire.shapeSize = glm::vec3(0.3f);
+        fire.speed = glm::vec2(0.8f, 1.2f);
+        fire.lifetime = glm::vec2(0.8f, 1.2f);
+        fire.size = glm::vec2(0.3f, 0.5f);
+        fire.colors[0] = {.time = 0.0f, .color = glm::vec4(1.0f, 0.6f, 0.2f, 0.0f)};
+        fire.colors[1] = {.time = 0.2f, .color = glm::vec4(1.0f, 0.45f, 0.1f, 0.8f)};
+        fire.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.08f, 0.02f, 0.0f)};
+        fire.colorCount = 3;
+        fire.intensity = 3.0f;
+        addEmitter(engine, content, fire, glm::vec3(-0.8f, 0.0f, 0.0f));
+        rasm::ParticleEmitterDesc smoke = fire;
+        smoke.seed = 22;
+        smoke.blend = rasm::ParticleBlend::SORTED;
+        smoke.rate = 30.0f;
+        smoke.lifetime = glm::vec2(2.0f, 3.0f);
+        smoke.size = glm::vec2(0.5f, 0.7f);
+        smoke.colors[0] = {.time = 0.0f, .color = glm::vec4(0.2f, 0.2f, 0.2f, 0.0f)};
+        smoke.colors[1] = {.time = 0.2f, .color = glm::vec4(0.25f, 0.24f, 0.23f, 0.6f)};
+        smoke.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f)};
+        smoke.intensity = 1.0f;
+        addEmitter(engine, content, smoke, glm::vec3(0.0f, 0.2f, 0.0f));
+        rasm::ParticleEmitterDesc mist = smoke;
+        mist.seed = 23;
+        mist.blend = rasm::ParticleBlend::WEIGHTED;
+        mist.shape = rasm::ParticleShape::BOX;
+        mist.shapeSize = glm::vec3(0.4f, 0.2f, 0.4f);
+        mist.speed = glm::vec2(0.05f, 0.1f);
+        mist.colors[1] = {.time = 0.3f, .color = glm::vec4(0.6f, 0.4f, 1.0f, 0.4f)};
+        addEmitter(engine, content, mist, glm::vec3(0.9f, 0.4f, 0.0f));
+        for (const rasm::ParticleEmitterHandle emitter : content.emitters)
+        {
+            if (!emitter.isValid())
+                return false;
+        }
+        content.eye = glm::vec3(0.0f, 1.0f, 4.0f);
+        content.center = glm::vec3(0.0f, 0.8f, 0.0f);
+        engine.setSceneEnvironment(content.scene, rasm::SceneEnvironment{.environment = assets.sunset, .intensity = 0.3f, .rotation = ENVIRONMENT_ROTATION});
+        return true;
+    }
+
+    // The same scene made again, with new emitters in other rows and rings of the pool: its frame must be the same bits.
+    bool buildParticlesAgain(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return buildParticles(engine, assets, content);
     }
 
     // MorphStressTest with fixed weights, set by the application: no clip plays.
@@ -1487,6 +1704,11 @@ namespace
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
         {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true},
         {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true},
+        // Particles spawned by one step at their own times, sorted, weighted, soft against the crates; then made again.
+        {.name = "particles",     .build = buildParticles,     .time = 2.0},
+        {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0},
+        {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
+        {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0},
         {.name = "morph",         .build = buildMorph},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3},
         {.name = "materials",     .build = buildMaterials},
@@ -1565,6 +1787,7 @@ namespace
         // move by part of a texel, so a few shadow edge pixels differ.
         {.name = "far_shadows",   .build = buildLocalShadows,  .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "local_shadows"},
         {.name = "far_skinning",  .build = buildSkinning,      .time = 1.25, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "skinning"},
+        {.name = "particles_far", .build = buildParticles,     .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "particles"},
         {.name = "far_attachments", .build = buildAttachments, .time = 0.6, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "attachments", .picks = true},
         {.name = "far_taa",       .build = buildHelmet,        .taa = true, .frames = 16, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "taa"},
         {.name = "far_terrain",   .build = buildTerrain,       .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "terrain"},

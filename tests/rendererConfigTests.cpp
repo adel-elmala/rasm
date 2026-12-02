@@ -44,6 +44,7 @@ TEST_CASE("The config conversions copy every field")
         .maxAnimatedEntities = 22,
         .animationPoolBytes = 23,
         .maxMorphWeights = 24,
+        .maxParticles = 4096,
         .loadThreads = 25,
         .loadMemoryBudget = 26,
         .cookedRoot = "cooked here",
@@ -102,6 +103,7 @@ TEST_CASE("The config conversions copy every field")
     CHECK(renderer.maxAnimatedEntities == 22);
     CHECK(renderer.animationPoolBytes == 23);
     CHECK(renderer.maxMorphWeights == 24);
+    CHECK(renderer.maxParticles == 4096);
     CHECK(renderer.showStats != defaults.showStats);
     CHECK(renderer.fixedDeltaTime == 0.25f);
     CHECK(renderer.occlusionCulling != defaults.occlusionCulling);

@@ -56,6 +56,13 @@ namespace rasm
                                                 {"CLAMP", static_cast<uint32_t>(AnimationLoop::CLAMP)},
                                                 {"ONCE", static_cast<uint32_t>(AnimationLoop::ONCE)},
                                                 {"PING_PONG", static_cast<uint32_t>(AnimationLoop::PING_PONG)}};
+        constexpr EnumName PARTICLE_SHAPES[] = {{"POINT", static_cast<uint32_t>(ParticleShape::POINT)}, {"SPHERE", static_cast<uint32_t>(ParticleShape::SPHERE)}, {"BOX", static_cast<uint32_t>(ParticleShape::BOX)}, {"CONE", static_cast<uint32_t>(ParticleShape::CONE)}, {"MESH", static_cast<uint32_t>(ParticleShape::MESH)}};
+        constexpr EnumName PARTICLE_BLENDS[] = {{"ADDITIVE", static_cast<uint32_t>(ParticleBlend::ADDITIVE)},
+                                                {"WEIGHTED", static_cast<uint32_t>(ParticleBlend::WEIGHTED)},
+                                                {"SORTED", static_cast<uint32_t>(ParticleBlend::SORTED)}};
+        constexpr EnumName PARTICLE_COLLISIONS[] = {{"NONE", static_cast<uint32_t>(ParticleCollision::NONE)},
+                                                    {"BOUNCE", static_cast<uint32_t>(ParticleCollision::BOUNCE)},
+                                                    {"DIE", static_cast<uint32_t>(ParticleCollision::DIE)}};
         constexpr EnumName ANIMATION_BLENDS[] = {{"OVERRIDE", static_cast<uint32_t>(AnimationBlend::OVERRIDE)},
                                                  {"ADDITIVE", static_cast<uint32_t>(AnimationBlend::ADDITIVE)}};
         // PbrSlot's order.
@@ -440,6 +447,97 @@ namespace rasm
             out += '}';
         }
 
+        // Every field, so a file reads the same whatever the defaults become.
+        void putEmitter(std::string &out, const SceneFileEmitter &emitter)
+        {
+            const ParticleEmitterDesc &desc = emitter.desc;
+            bool first = true;
+            out += '{';
+            putTransform(out, first, desc.transform);
+            if (emitter.parent >= 0)
+            {
+                putUintKey(out, first, "parent", static_cast<uint64_t>(emitter.parent));
+                if (!emitter.parentNodeName.empty())
+                    putStringKey(out, first, "parentNode", emitter.parentNodeName);
+                if (desc.node >= 0)
+                    putUintKey(out, first, "parentNodeIndex", static_cast<uint64_t>(desc.node));
+            }
+            putUintKey(out, first, "capacity", desc.capacity);
+            putUintKey(out, first, "seed", desc.seed);
+            putFloatKey(out, first, "rate", desc.rate);
+            putKey(out, first, "bursts");
+            out += '[';
+            for (uint32_t b = 0; b < desc.burstCount; ++b)
+            {
+                bool firstField = true;
+                out += b == 0 ? "{" : ", {";
+                putFloatKey(out, firstField, "time", desc.bursts[b].time);
+                putUintKey(out, firstField, "count", desc.bursts[b].count);
+                putUintKey(out, firstField, "cycles", desc.bursts[b].cycles);
+                putFloatKey(out, firstField, "interval", desc.bursts[b].interval);
+                out += '}';
+            }
+            out += ']';
+            putEnumKey(out, first, "shape", PARTICLE_SHAPES, std::size(PARTICLE_SHAPES), static_cast<uint32_t>(desc.shape));
+            putVec3Key(out, first, "shapeSize", desc.shapeSize);
+            putFloatKey(out, first, "coneAngle", desc.coneAngle);
+            if (desc.shape == ParticleShape::MESH)
+            {
+                putFloatsKey(out, first, "meshPositions", reinterpret_cast<const float *>(emitter.meshPositions.data()), emitter.meshPositions.size() * 3);
+                putKey(out, first, "meshIndices");
+                out += '[';
+                for (size_t i = 0; i < emitter.meshIndices.size(); ++i)
+                    fmt::format_to(std::back_inserter(out), "{}{}", i == 0 ? "" : ", ", emitter.meshIndices[i]);
+                out += ']';
+            }
+            putVec2Key(out, first, "speed", desc.speed);
+            putVec2Key(out, first, "lifetime", desc.lifetime);
+            putVec2Key(out, first, "size", desc.size);
+            putVec2Key(out, first, "spin", desc.spin);
+            putBoolKey(out, first, "randomRotation", desc.randomRotation);
+            putFloatKey(out, first, "inheritVelocity", desc.inheritVelocity);
+            putVec3Key(out, first, "gravity", desc.gravity);
+            putFloatKey(out, first, "drag", desc.drag);
+            putFloatKey(out, first, "noiseStrength", desc.noiseStrength);
+            putFloatKey(out, first, "noiseScale", desc.noiseScale);
+            putFloatKey(out, first, "noiseSpeed", desc.noiseSpeed);
+            putEnumKey(out, first, "collision", PARTICLE_COLLISIONS, std::size(PARTICLE_COLLISIONS), static_cast<uint32_t>(desc.collision));
+            putFloatKey(out, first, "bounce", desc.bounce);
+            putEnumKey(out, first, "blend", PARTICLE_BLENDS, std::size(PARTICLE_BLENDS), static_cast<uint32_t>(desc.blend));
+            if (emitter.texture >= 0)
+                putUintKey(out, first, "texture", static_cast<uint64_t>(emitter.texture));
+            putUintKey(out, first, "flipbookColumns", desc.flipbookColumns);
+            putUintKey(out, first, "flipbookRows", desc.flipbookRows);
+            putUintKey(out, first, "flipbookFrames", desc.flipbookFrames);
+            putFloatKey(out, first, "flipbookFps", desc.flipbookFps);
+            putKey(out, first, "colors");
+            out += '[';
+            for (uint32_t k = 0; k < desc.colorCount; ++k)
+            {
+                bool firstField = true;
+                out += k == 0 ? "{" : ", {";
+                putFloatKey(out, firstField, "time", desc.colors[k].time);
+                putVec4Key(out, firstField, "color", desc.colors[k].color);
+                out += '}';
+            }
+            out += ']';
+            putKey(out, first, "sizes");
+            out += '[';
+            for (uint32_t k = 0; k < desc.sizeCount; ++k)
+            {
+                bool firstField = true;
+                out += k == 0 ? "{" : ", {";
+                putFloatKey(out, firstField, "time", desc.sizes[k].time);
+                putFloatKey(out, firstField, "size", desc.sizes[k].size);
+                out += '}';
+            }
+            out += ']';
+            putFloatKey(out, first, "intensity", desc.intensity);
+            putFloatKey(out, first, "softness", desc.softness);
+            putFloatKey(out, first, "stretch", desc.stretch);
+            out += '}';
+        }
+
         void putCamera(std::string &out, const SceneFileCamera &camera)
         {
             bool first = true;
@@ -654,6 +752,27 @@ namespace rasm
                 if (!isFinite(values, std::size(values)) || !std::isfinite(light.position.x) || !std::isfinite(light.position.y) || !std::isfinite(light.position.z))
                 {
                     error = fmt::format("light {} has a value that is not finite", i);
+                    return false;
+                }
+            }
+            for (size_t i = 0; i < data.emitters.size(); ++i)
+            {
+                const SceneFileEmitter &emitter = data.emitters[i];
+                const ParticleEmitterDesc &desc = emitter.desc;
+                const float values[] = {desc.rate, desc.shapeSize.x, desc.shapeSize.y, desc.shapeSize.z, desc.coneAngle, desc.speed.x, desc.speed.y,
+                                        desc.lifetime.x, desc.lifetime.y, desc.size.x, desc.size.y, desc.spin.x, desc.spin.y, desc.inheritVelocity,
+                                        desc.gravity.x, desc.gravity.y, desc.gravity.z, desc.drag, desc.noiseStrength, desc.noiseScale, desc.noiseSpeed,
+                                        desc.bounce, desc.flipbookFps, desc.intensity, desc.softness, desc.stretch};
+                bool finite = isFinite(values, std::size(values)) && isFinite(desc.transform) && isFinite(reinterpret_cast<const float *>(emitter.meshPositions.data()), emitter.meshPositions.size() * 3);
+                for (uint32_t b = 0; b < desc.burstCount && b < MAX_PARTICLE_BURSTS; ++b)
+                    finite = finite && std::isfinite(desc.bursts[b].time) && std::isfinite(desc.bursts[b].interval);
+                for (uint32_t k = 0; k < desc.colorCount && k < MAX_PARTICLE_CURVE_KEYS; ++k)
+                    finite = finite && std::isfinite(desc.colors[k].time) && isFinite(&desc.colors[k].color.x, 4);
+                for (uint32_t k = 0; k < desc.sizeCount && k < MAX_PARTICLE_CURVE_KEYS; ++k)
+                    finite = finite && std::isfinite(desc.sizes[k].time) && std::isfinite(desc.sizes[k].size);
+                if (!finite)
+                {
+                    error = fmt::format("emitter {} has a value that is not finite", i);
                     return false;
                 }
             }
@@ -1249,6 +1368,135 @@ namespace rasm
             return true;
         }
 
+        // An array of up to limit objects inside an object; a missing key is an empty array.
+        bool readObjects(const Json &object, Reader &reader, const char *key, size_t limit, const Json *&list)
+        {
+            list = find(object, key);
+            if (list == nullptr)
+                return true;
+            if (!list->is_array() || list->size() > limit)
+                return fail(reader, key, fmt::format("expected an array of at most {} objects", limit));
+            for (const Json &item : *list)
+            {
+                if (!item.is_object())
+                    return fail(reader, key, "expected an array of objects");
+            }
+            return true;
+        }
+
+        bool readEmitter(const Json &object, Reader &reader, const SceneFileData &data, SceneFileEmitter &emitter)
+        {
+            ParticleEmitterDesc &desc = emitter.desc;
+            desc = {};
+            uint32_t value = 0;
+            if (!readTransform(object, reader, desc.transform))
+                return false;
+            if (const Json *parent = find(object, "parent"))
+            {
+                if (!readUint(*parent, reader, "parent", data.entities.size(), value))
+                    return false;
+                emitter.parent = static_cast<int32_t>(value);
+                if (const Json *name = find(object, "parentNode"); name != nullptr && !readString(*name, reader, "parentNode", emitter.parentNodeName))
+                    return false;
+                if (const Json *node = find(object, "parentNodeIndex"))
+                {
+                    if (!readUint(*node, reader, "parentNodeIndex", INT32_MAX, value))
+                        return false;
+                    desc.node = static_cast<int32_t>(value);
+                }
+            }
+            const struct
+            {
+                const char *key;
+                uint32_t *out;
+                uint64_t limit;
+            } counts[] = {{"capacity", &desc.capacity, UINT32_MAX}, {"seed", &desc.seed, uint64_t(UINT32_MAX) + 1}, {"flipbookColumns", &desc.flipbookColumns, 256}, {"flipbookRows", &desc.flipbookRows, 256}, {"flipbookFrames", &desc.flipbookFrames, 65536}};
+            for (const auto &count : counts)
+            {
+                if (const Json *item = find(object, count.key); item != nullptr && !readUint(*item, reader, count.key, count.limit, *count.out))
+                    return false;
+            }
+            uint32_t shape = static_cast<uint32_t>(desc.shape);
+            uint32_t blend = static_cast<uint32_t>(desc.blend);
+            uint32_t collision = static_cast<uint32_t>(desc.collision);
+            if (!readOptional(object, reader, "rate", desc.rate) || !readOptionalEnum(object, reader, "shape", PARTICLE_SHAPES, std::size(PARTICLE_SHAPES), shape) ||
+                !readOptional(object, reader, "shapeSize", desc.shapeSize) || !readOptional(object, reader, "coneAngle", desc.coneAngle) || !readOptional(object, reader, "speed", desc.speed) ||
+                !readOptional(object, reader, "lifetime", desc.lifetime) || !readOptional(object, reader, "size", desc.size) || !readOptional(object, reader, "spin", desc.spin) ||
+                !readOptional(object, reader, "randomRotation", desc.randomRotation) || !readOptional(object, reader, "inheritVelocity", desc.inheritVelocity) ||
+                !readOptional(object, reader, "gravity", desc.gravity) || !readOptional(object, reader, "drag", desc.drag) || !readOptional(object, reader, "noiseStrength", desc.noiseStrength) ||
+                !readOptional(object, reader, "noiseScale", desc.noiseScale) || !readOptional(object, reader, "noiseSpeed", desc.noiseSpeed) ||
+                !readOptionalEnum(object, reader, "collision", PARTICLE_COLLISIONS, std::size(PARTICLE_COLLISIONS), collision) || !readOptional(object, reader, "bounce", desc.bounce) ||
+                !readOptionalEnum(object, reader, "blend", PARTICLE_BLENDS, std::size(PARTICLE_BLENDS), blend) || !readOptional(object, reader, "flipbookFps", desc.flipbookFps) ||
+                !readOptional(object, reader, "intensity", desc.intensity) || !readOptional(object, reader, "softness", desc.softness) || !readOptional(object, reader, "stretch", desc.stretch))
+                return false;
+            desc.shape = static_cast<ParticleShape>(shape);
+            desc.blend = static_cast<ParticleBlend>(blend);
+            desc.collision = static_cast<ParticleCollision>(collision);
+            if (const Json *texture = find(object, "texture"))
+            {
+                if (!readUint(*texture, reader, "texture", data.textures.size(), value))
+                    return false;
+                emitter.texture = static_cast<int32_t>(value);
+            }
+
+            const Json *list = nullptr;
+            if (!readObjects(object, reader, "bursts", MAX_PARTICLE_BURSTS, list))
+                return false;
+            for (size_t b = 0; list != nullptr && b < list->size(); ++b)
+            {
+                ParticleBurst &burst = desc.bursts[b];
+                const Json &item = (*list)[b];
+                if (!readOptional(item, reader, "time", burst.time) || !readOptional(item, reader, "interval", burst.interval))
+                    return false;
+                if (const Json *count = find(item, "count"); count != nullptr && !readUint(*count, reader, "count", UINT32_MAX, burst.count))
+                    return false;
+                if (const Json *cycles = find(item, "cycles"); cycles != nullptr && !readUint(*cycles, reader, "cycles", UINT32_MAX, burst.cycles))
+                    return false;
+                desc.burstCount = static_cast<uint32_t>(b + 1);
+            }
+            if (!readObjects(object, reader, "colors", MAX_PARTICLE_CURVE_KEYS, list))
+                return false;
+            for (size_t k = 0; list != nullptr && k < list->size(); ++k)
+            {
+                if (!readOptional((*list)[k], reader, "time", desc.colors[k].time) || !readOptional((*list)[k], reader, "color", desc.colors[k].color))
+                    return false;
+                desc.colorCount = static_cast<uint32_t>(k + 1);
+            }
+            if (!readObjects(object, reader, "sizes", MAX_PARTICLE_CURVE_KEYS, list))
+                return false;
+            for (size_t k = 0; list != nullptr && k < list->size(); ++k)
+            {
+                if (!readOptional((*list)[k], reader, "time", desc.sizes[k].time) || !readOptional((*list)[k], reader, "size", desc.sizes[k].size))
+                    return false;
+                desc.sizeCount = static_cast<uint32_t>(k + 1);
+            }
+
+            if (desc.shape == ParticleShape::MESH)
+            {
+                const Json *positions = find(object, "meshPositions");
+                const Json *indices = find(object, "meshIndices");
+                if (positions == nullptr || indices == nullptr || !positions->is_array() || !indices->is_array() || positions->size() % 3 != 0 || indices->size() % 3 != 0 ||
+                    positions->size() > 3 * SCENE_FILE_MAX_ASSETS || indices->size() > 3 * SCENE_FILE_MAX_ASSETS)
+                    return fail(reader, "meshPositions", "a MESH emitter needs meshPositions (3 numbers a vertex) and meshIndices (3 a triangle)");
+                emitter.meshPositions.resize(positions->size() / 3);
+                for (size_t v = 0; v < emitter.meshPositions.size(); ++v)
+                {
+                    for (uint32_t c = 0; c < 3; ++c)
+                    {
+                        if (!readFloat((*positions)[3 * v + c], reader, "meshPositions", emitter.meshPositions[v][static_cast<glm::length_t>(c)]))
+                            return false;
+                    }
+                }
+                emitter.meshIndices.resize(indices->size());
+                for (size_t i = 0; i < emitter.meshIndices.size(); ++i)
+                {
+                    if (!readUint((*indices)[i], reader, "meshIndices", emitter.meshPositions.size(), emitter.meshIndices[i]))
+                        return false;
+                }
+            }
+            return true;
+        }
+
         bool readScene(const Json &root, SceneFileData &data, Reader &reader)
         {
             if (!root.is_object())
@@ -1357,6 +1605,18 @@ namespace rasm
                 if (!readLight((*list)[i], reader, data.lights[i]))
                     return false;
             }
+
+            reader = {};
+            if (!readList(root, reader, "emitters", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "emitters";
+            data.emitters.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.emitters.size(); ++i)
+            {
+                reader.index = i;
+                if (!readEmitter((*list)[i], reader, data, data.emitters[i]))
+                    return false;
+            }
             return true;
         }
     }
@@ -1452,7 +1712,19 @@ namespace rasm
             text += i == 0 ? "\n    " : ",\n    ";
             putLight(text, data.lights[i]);
         }
-        text += data.lights.empty() ? "]\n}\n" : "\n  ]\n}\n";
+        text += data.lights.empty() ? "]" : "\n  ]";
+        // Only a scene with emitters has the key, so the files of the others stay as they were.
+        if (!data.emitters.empty())
+        {
+            text += ",\n  \"emitters\": [";
+            for (size_t i = 0; i < data.emitters.size(); ++i)
+            {
+                text += i == 0 ? "\n    " : ",\n    ";
+                putEmitter(text, data.emitters[i]);
+            }
+            text += "\n  ]";
+        }
+        text += "\n}\n";
         return true;
     }
 
