@@ -302,9 +302,10 @@ engine.destroyTexture(tile.texture);</code></pre>
     MeshHandle     mesh{};
     MaterialHandle material{};
     Transform      transform{};
+    DecalReceive   receivesDecals = DecalReceive::AUTO;
 };</pre>
   <div class="body">
-    <p>The record the engine keeps for each entity. Read the transform with <code>getTransform</code>; the other fields have no getter.</p>
+    <p>The record the engine keeps for each entity. Read the transform with <code>getTransform</code> and the decal setting with <a href="#setReceivesDecals"><code>receivesDecals</code></a>; the other fields have no getter.</p>
   </div>
 </div>
 
@@ -1678,7 +1679,66 @@ smoke.colorCount = 2;
 const rasm::ParticleEmitterHandle emitter = engine.createParticleEmitter(scene, smoke);</code></pre></div>
 </div>
 
-<h2 id="lights"><span class="n">13</span>Lights</h2>
+<h2 id="decals"><span class="n">13</span>Decals</h2>
+
+<p>A decal paints the opaque and MASK surfaces inside an oriented box of a scene: craters, road paint, dirt, signs. It changes no mesh and no material. The opaque pass reads the decals of its pixel's cluster and paints the material before it lights it (<a href="../guides/decals.html">Decals</a>). A scene with no decal draws as it did without them.</p>
+
+<div class="api" id="DecalDesc">
+  <pre class="sig">constexpr uint32_t MAX_CLUSTER_DECALS      = 32;               // decals per cluster of a view; more are left out of it, the lowest priority first
+
+// Whether an entity's surfaces take decals. AUTO is ON, but OFF for a mesh that is skinned, morphed or has animation
+// clips: its surface moves under a box that stays.
+enum class DecalReceive : uint32_t
+{
+    AUTO,
+    ON,
+    OFF,
+};
+
+// A decal paints the opaque and MASK surfaces inside an oriented box. It is projected along the box's -Z: its image's
+// right is +X and its up +Y, and a surface that faces +Z takes it whole.
+struct DecalDesc
+{
+    glm::dvec3                      position        = glm::dvec3(0.0);              // the box's center, world, in doubles
+    glm::quat                       rotation        = glm::identity&lt;glm::quat&gt;();
+    glm::vec3                       halfExtents     = glm::vec3(0.5f);              // m, half the box's size along its X, Y and Z
+    TextureHandle                   albedo          = {};                           // sRGB color, alpha the decal's shape; invalid: the tint alone
+    TextureHandle                   normal          = {};                           // UNORM tangent-space normal map, +Y up in the image; invalid: the surface's normal
+    TextureHandle                   orm             = {};                           // UNORM occlusion (R), roughness (G), metallic (B), as glTF; invalid: the surface's
+    glm::vec4                       tint            = glm::vec4(1.0f);              // linear color times the albedo; a: how much of that color covers the surface
+    float                           opacity         = 1.0f;                         // times everything the decal changes
+    float                           normalStrength  = 1.0f;                         // the normal map's x and y times this
+    float                           ormStrength     = 1.0f;                         // how far its occlusion, roughness and metallic replace the surface's
+    float                           angleFadeStart  = 1.0471976f;                   // radians between the surface's normal and +Z where the decal starts to fade (60 degrees)
+    float                           angleFadeEnd    = 1.3962634f;                   // ... and where it is gone (80 degrees)
+    float                           fadeStart       = 0.0f;                         // m from the camera where the decal starts to fade
+    float                           fadeEnd         = 0.0f;                         // ... and where it is gone; 0: it never fades
+    int32_t                         priority        = 0;                            // higher is on top; the same priority: the later decal on top
+};</pre>
+  <div class="body"><p>A decal is projected along its box's −Z: the image's right is +X, its up +Y, and a surface that faces +Z takes it at its size. <code>albedo</code> is an sRGB color whose alpha is the decal's shape, times <code>tint</code>; <code>tint.a</code> is how much of that color covers the surface, so 0 gives a decal that only changes the normal or the ORM. <code>normal</code> and <code>orm</code> are UNORM textures (load them with <code>Format::R8G8B8A8_UNORM</code>); a two-channel normal map (BC5, EAC RG11) works too. Everything the decal changes is weighted by the albedo's alpha, <code>opacity</code>, the angle fade (the surface's normal against +Z, from <code>angleFadeStart</code> to <code>angleFadeEnd</code>, at most π/2) and the distance fade (from <code>fadeStart</code> to <code>fadeEnd</code> meters from the camera; <code>fadeEnd</code> 0: none). The higher <code>priority</code> is on top; of two with the same, the one made later. A texture that gets its bindless slot from a decal is read with clamping, so the box's edges show no texel of the far edge; one a material sampled first keeps that material's sampler (repeat), so give such an image an empty border.</p></div>
+</div>
+
+<div class="api" id="createDecal">
+  <pre class="sig">DecalHandle                 createDecal(SceneHandle scene, const DecalDesc&amp; desc);
+bool                        updateDecal(DecalHandle decal, const DecalDesc&amp; desc);
+bool                        getDecal(DecalHandle decal, DecalDesc&amp; desc) const;
+void                        destroyDecal(DecalHandle decal);</pre>
+  <div class="body"><p><code>createDecal</code> makes a decal in one of the first <code>MAX_SCENES</code> scenes; invalid with an error for a bad scene or desc (box sizes above 0, finite numbers, the fades in order) or a texture handle that is destroyed. It shows from the first frame in which each of its textures is loaded. <code>updateDecal</code> changes everything at once (place, textures, priority); <code>getDecal</code> gives the desc back. <code>destroyDecal</code> removes it; destroying the scene destroys its decals, and <code>destroyTexture</code> takes the texture out of the decals that use it. Decals are binned into the view's light clusters, up to <a href="types.html#MAX_CLUSTER_DECALS"><code>MAX_CLUSTER_DECALS</code></a> per cluster, the bottom ones dropped first (<code>FrameStats::decalsDropped</code>, and a warning). With <code>RendererConfig::clusteredLighting</code> off, every pixel tests every decal of the scene.</p>
+  <pre><code>rasm::DecalDesc arrow;
+arrow.position = laneStart;
+arrow.rotation = glm::quat_cast(glm::mat3(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+arrow.halfExtents = glm::vec3(0.6f, 1.2f, 0.25f);
+arrow.albedo = engine.loadTexture("decals/arrow_albedo.png");
+const rasm::DecalHandle decal = engine.createDecal(scene, arrow);</code></pre></div>
+</div>
+
+<div class="api" id="setReceivesDecals">
+  <pre class="sig">void                        setReceivesDecals(EntityHandle entity, DecalReceive receive);
+bool                        receivesDecals(EntityHandle entity) const;</pre>
+  <div class="body"><p>Whether the entity's surfaces take decals (<code>Entity::receivesDecals</code>). <code>DecalReceive::AUTO</code>, the default, is on, but off for a mesh with skins, morph targets or animation clips, whose surface moves under a box that stays. <code>receivesDecals</code> gives what the entity has now, <code>AUTO</code> resolved. Turn it off for anything that moves through decals: a car, a door.</p></div>
+</div>
+
+<h2 id="lights"><span class="n">14</span>Lights</h2>
 
 <div class="split">
   <div>
@@ -1812,7 +1872,7 @@ engine.updateLight(lamp, light);</code></pre>
   <div class="body"><p>π/4: the default outer angle of a spot light's cone, glTF's default (<code>rasm/light.h</code>).</p></div>
 </div>
 
-<h2 id="environments"><span class="n">14</span>Environments</h2>
+<h2 id="environments"><span class="n">15</span>Environments</h2>
 
 <p>An <b>environment</b> is an HDR photo of the light all around a scene. It lights every <code>PBR</code> material from all directions (soft light from the sky, reflections on shiny surfaces) and shows behind the scene as the sky. The guide <a href="../guides/image-based-lighting.html">Image-based lighting</a> explains how.</p>
 
@@ -1871,9 +1931,9 @@ engine.setSceneEnvironment(scene, {});</code></pre>
   </div>
 </div>
 
-<h2 id="scene-files"><span class="n">15</span>Scene files</h2>
+<h2 id="scene-files"><span class="n">16</span>Scene files</h2>
 
-<p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, particle emitters (by their desc; their particles start over at load), the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
+<p>A scene can be saved to a <samp>.rscene</samp> file and made again from it, in another run or another program: its entities, the materials the application made, cameras, lights, particle emitters (by their desc; their particles start over at load), decals (by their desc, their textures by path) and each entity's <code>receivesDecals</code>, the environment, the animations that play and the morph weights. The file is JSON text. It names every asset by the path it was loaded from, relative to <code>AssetLoaderConfig::assetRoot</code>, so one file loads the sources or, with <code>cookedRoot</code>, a <a href="engine.html#cooking">cooked package</a>. The guide <a href="../guides/scene-files.html">Scene files</a> explains the format, the exact numbers and the checks. Include <code>rasm/sceneFile.h</code> (or <code>rasm/rasm.h</code>); <code>rasm::rasm</code> only, since it needs the <code>AssetLoader</code>.</p>
 
 <pre><code>// A mesh made in code has no file: write one first.
 const char *groundPath = "levels/ground.rmesh";
@@ -1971,6 +2031,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
     std::vector&lt;CameraHandle&gt;   cameras;
     std::vector&lt;LightHandle&gt;    lights;
     std::vector&lt;ParticleEmitterHandle&gt; emitters;
+    std::vector&lt;DecalHandle&gt;    decals;
     std::vector&lt;MaterialHandle&gt; materials;
     std::vector&lt;MeshHandle&gt;     meshes;
     std::vector&lt;TextureHandle&gt;  textures;
@@ -1989,7 +2050,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
   <div class="body"><p>Destroys the scene, entities, cameras, lights, materials and environment the load made (those still live) and empties <code>loaded</code>. The meshes and textures stay: they belong to the loader's cache, and the application may use them too; destroy them yourself when nothing uses them.</p></div>
 </div>
 
-<h2 id="timing"><span class="n">16</span>When changes reach the GPU</h2>
+<h2 id="timing"><span class="n">17</span>When changes reach the GPU</h2>
 
 <div class="table-wrap">
 <table>
@@ -2007,7 +2068,7 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
 </div>
 <p>The engine keeps one copy of each table per frame slot. A changed row is uploaded to each copy once, in that copy's own frame, so the GPU never reads a row while the CPU writes it. The guide <a href="../guides/gpu-scene.html">The GPU scene tables</a> explains the details.</p>
 
-<h2 id="limits"><span class="n">17</span>Limits</h2>
+<h2 id="limits"><span class="n">18</span>Limits</h2>
 
 <div class="table-wrap">
 <table>

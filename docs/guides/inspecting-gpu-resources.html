@@ -288,8 +288,8 @@
 <p>A GPU table is an array of structs that shaders read through a pointer. To show a row, the tool needs each field's name, type and offset. Writing them down by hand makes a third copy of the struct, next to the C++ one and the shader one, and it goes wrong the day a field moves. The shader compiler already knows the layout: its <b>reflection</b> lists every field with its offset in the layout the shaders really read.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 210" role="img" aria-label="A row of 160 bytes. Reflection gives the fields: world at 0, three float4 rows, 48 bytes; translationLow at 48, 12 bytes; normalMatrix at 60, 36 bytes; geometryIndex at 96; materialIndex at 100; previousWorld at 104, 48 bytes; animationRow at 152; meshletVisibility at 156. The tool reads each field's bytes from the CPU copy of the row and prints them by type.">
-    <text x="10" y="22" class="title">one row, 160 bytes, as reflection lays it out</text>
+  <svg viewBox="0 0 760 210" role="img" aria-label="A row of 164 bytes. Reflection gives the fields: world at 0, three float4 rows, 48 bytes; translationLow at 48, 12 bytes; normalMatrix at 60, 36 bytes; geometryIndex at 96; materialIndex at 100; previousWorld at 104, 48 bytes; animationRow at 152; meshletVisibility at 156; flags at 160. The tool reads each field's bytes from the CPU copy of the row and prints them by type.">
+    <text x="10" y="22" class="title">one row, 164 bytes, as reflection lays it out</text>
     <rect x="10" y="40" width="192" height="40" class="mem"/><text x="106" y="64" class="mid small mono">world · 0</text>
     <rect x="202" y="40" width="48" height="40" class="mem o-50"/><text x="226" y="64" class="mid small mono">48</text>
     <rect x="250" y="40" width="144" height="40" class="mem o-75"/><text x="322" y="64" class="mid small mono">normalMatrix · 60</text>
@@ -303,6 +303,8 @@
     <path d="M418,84 V140 H300" class="arrow" marker-end="url(#ah)"/><text x="294" y="144" class="end small mono">materialIndex · 100</text>
     <path d="M626,84 V120 H670" class="arrow" marker-end="url(#ah)"/><text x="674" y="124" class="small mono">animationRow · 152</text>
     <path d="M642,84 V150 H560" class="arrow" marker-end="url(#ah)"/><text x="556" y="154" class="end small mono">meshletVisibility · 156</text>
+    <rect x="650" y="40" width="16" height="40" class="shader o-50"/>
+    <path d="M658,84 V100 H690" class="arrow" marker-end="url(#ah)"/><text x="694" y="104" class="small mono">flags · 160</text>
     <text x="10" y="172" class="small">name, type and offset: from the shader compiler, for the struct the shaders read</text>
     <text x="10" y="192" class="small">the bytes: from the CPU's copy of the table, the same bytes the upload sends</text>
   </svg>

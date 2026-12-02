@@ -1188,7 +1188,8 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
     <rect x="305" y="50" width="420" height="34" rx="17" class="shader"/>
     <text x="320" y="72" class="small">1  textures × factors; roughness clamped to [0.045, 1]</text>
     <rect x="305" y="90" width="420" height="34" rx="17" class="shader"/>
-    <text x="320" y="112" class="small">2  normal: getNormalFromMap if there is a normal map; flip on back faces</text>
+    <text x="320" y="106" class="small">2  normal: getNormalFromMap if there is a normal map; flip on back faces</text>
+    <text x="320" y="120" class="small t-faint">    then the decals, with RASM_DECALS: applyDecals (decals.html)</text>
     <rect x="305" y="130" width="420" height="34" rx="17" class="shader"/>
     <text x="320" y="152" class="small">3  f0 = lerp(0.04, base, metallic), diffuse = (1 − metallic) · base, α = r²</text>
     <rect x="305" y="170" width="420" height="50" rx="17" class="shader"/>
@@ -1223,6 +1224,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <tr><td>Number of lights</td><td>any</td><td>Up to <code>EngineConfig::maxLights</code> (16384). A pixel evaluates the global lights and the lights of its cluster only, at most <code>MAX_CLUSTER_LIGHTS</code> (<a href="clustered-lighting.html#in-rasm">Clustered lighting</a>).</td></tr>
   <tr><td>Ambient</td><td>constant, hemisphere, IBL or GI</td><td>IBL when the scene has an environment (<a href="../api/scene.html#setSceneEnvironment"><code>setSceneEnvironment</code></a>): the split sum, diffuse and specular, in <code>getEnvironmentLight</code> (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>). Without one, a constant: 0.03 × diffuse color × AO, with no specular, so a fully metallic surface is black on every side that no light faces. Neither is shadowed.</td></tr>
   <tr><td>AO</td><td>ambient only</td><td>Ambient only, mixed by the occlusion <code>strength</code>; with IBL it darkens its diffuse and specular alike.</td></tr>
+  <tr><td>Decals</td><td>—</td><td>In a view whose scene has decals, the opaque and MASK pipelines (<code>RASM_DECALS</code>) paint the base color, roughness, metallic, occlusion and normal with the pixel's decals after step 2, so step 3 and the lights see the painted surface (<a href="decals.html#in-rasm">Decals</a>).</td></tr>
   <tr><td>Emission</td><td>added as it is</td><td><code>emissiveFactor</code> × <code>EMISSIVE_STRENGTH</code> (glTF <samp>KHR_materials_emissive_strength</samp>, multiplied in when the row is written) × the emissive texture, added after the lights.</td></tr>
   <tr><td>Tone mapping</td><td>a separate step on the HDR image</td><td>The same: <code>shadePBR</code> writes unbounded light into a <code>SCENE_COLOR_FORMAT</code> target, and the <code>Tone Map</code> pass applies the camera's <code>exposure</code> and AgX.</td></tr>
   <tr><td>Texture reads</td><td>one plain sample each</td><td>Every material texture goes through <code>sampleMaterial</code>, which adds <code>SceneData::textureLodBias</code> to the mip level: −1 in a view that TAA jitters, so the textures stay sharp after the frames are blended (<a href="taa.html">TAA</a>), 0 otherwise. A pipeline with <code>RASM_DEBUG_VIEW</code> skips <code>shadePBR</code> and shows a value of the fragment instead (<a href="debug-views.html">Debug views</a>).</td></tr>
