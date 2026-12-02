@@ -302,12 +302,13 @@ python tools/perf_compare.py --examples 05_city --rounds 4 --out perf.md
   ...
 ```
 
-Each example runs with `--stats <file.json>` (`examples/exampleArgs.h`): no validation, no UI or stats overlay, 1920 × 1080, and every frame after `--stats-warmup` (200) writes its `FrameStats` times. Per example, two times:
+Each example runs with `--stats <file.json>` (`examples/exampleArgs.h`): no validation, no UI or stats overlay, 1920 × 1080, and every frame after `--stats-warmup` (200) writes its `FrameStats` times. Per example, three times:
 
 | Time | What it is |
 |---|---|
 | GPU frame | `FrameStats::gpuFrameMs`: the frame's GPU timestamps |
 | CPU work | `FrameStats::cpuWorkMs`: the time between two frame starts (`cpuFrameMs`) less the time the CPU waited for the GPU or the swapchain (`RenderContext::takeCpuWaitMs`: fence waits, acquire, present). A headless frame bound by the GPU has a `cpuFrameMs` equal to its GPU time, which would hide a slower CPU; this one does not. |
+| CPU thread | `FrameStats::cpuThreadMs`: the CPU time the thread that runs the frames was scheduled for (`QueryThreadCycleTime` on Windows, `CLOCK_THREAD_CPUTIME_ID` on POSIX), so a wait or another process on its core adds none. `n/a` for a revision older than it (phase 6 PR 2). |
 
 A run's value is the median of its frames; a revision's value is the median of its runs, with the IQR (the spread of the middle half) in brackets. The flags:
 
@@ -316,7 +317,7 @@ A run's value is the median of its frames; a revision's value is the median of i
 | `REGRESSION` | head is slower than base by more than max(1 % of base, base's IQR) |
 | `DRIFT` | head is slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first commit that has `perf_compare.py` (the v0.1.0 engine plus this harness), so losses too small to flag in one PR show once they add up. |
 
-The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen ([development plan, reference numbers](development_plan.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times.
+The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen. The CPU thread time moves just like the CPU work (its A/A is within ±4 %): the noise is the thread's own work, not its waits or other processes ([development plan, reference numbers](development_plan.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times.
 
 ## Profiling with Tracy
 

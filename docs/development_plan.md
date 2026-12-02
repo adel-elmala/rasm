@@ -183,8 +183,8 @@ The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through 
 
 | Rule | What it means |
 |---|---|
-| Vulkan is not slower | `tools/perf_compare.py` ([build guide, "Measuring frame times"](build_guide.md#measuring-frame-times)) on clean Release builds of `main` and the branch, interleaved, steady state, examples 05, 09, 11, 20, 28, 31, 36, 39. A median GPU frame or CPU work time worse than max(1 %, main's IQR) on any example is fixed before the PR is ready. The table goes into the PR body. |
-| No slow drift | The same run also measures the **reference**: the first commit with `perf_compare.py`, which is the v0.1.0 engine plus the harness. Head slower than the reference by more than max(1 %, the reference's IQR) on any example is found and fixed, even when each PR alone was under the threshold. The GPU frame resolves 1 % (its noise is about 0.2 %); the CPU work, a few tenths of a millisecond, varies by 5 to 10 % between runs of one build, so for it only a larger drift shows (see the reference numbers). |
+| Vulkan is not slower | `tools/perf_compare.py` ([build guide, "Measuring frame times"](build_guide.md#measuring-frame-times)) on clean Release builds of `main` and the branch, interleaved, steady state, examples 05, 09, 11, 20, 28, 31, 36, 39. A median GPU frame, CPU work or CPU thread time worse than max(1 %, main's IQR) on any example is fixed before the PR is ready. The table goes into the PR body. |
+| No slow drift | The same run also measures the **reference**: the first commit with `perf_compare.py`, which is the v0.1.0 engine plus the harness. Head slower than the reference by more than max(1 %, the reference's IQR) on any example is found and fixed, even when each PR alone was under the threshold. The GPU frame resolves 1 % (its noise is about 0.2 %); the CPU work, a few tenths of a millisecond, varies by 5 to 10 % between runs of one build, so for it only a larger drift shows (see the reference numbers). The CPU thread time (`cpuThreadMs`, from PR 2) was meant to be the quieter CPU number, but it moves exactly like the CPU work (below), so the same rule holds for it: the IQR term decides, not 1 %. |
 | No hot-path cost | No new virtual call per draw, dispatch or barrier on Vulkan's path, no `if (backend == ...)` in hot paths, and backend facts (copy alignment, indirect stride, ...) read once when the device is made (CLAUDE.md "Invariants"). |
 | Same image | A PR that touches only Vulkan or shared code keeps every image identical (`verify-change`, and identical SPIR-V for shader refactors). |
 | New backends are fast | Their frame times sit next to Vulkan's on the same examples and machine (`perf_compare.py --backend`, from PR 5). Gaps are measured and explained. |
@@ -303,6 +303,21 @@ Measured 2026-12-02 on the PR 1 branch: RTX 3060, Windows 11, Release, headless 
 | 39_decals | 1.436 (0.002) | 0.314 (0.030) | +0.0 % | +2.6 % |
 
 A second session two hours later measured the same reference build at 0.15 ms of CPU work in `09` (0.233 above) and 0.84 ms in `20` (1.123), with the GPU frames within 0.1 % of these: the CPU times move with the machine's state from one session to the next, so only a reference measured in the same run counts, which is why `perf_compare.py` measures it every time. "A/A" is the same build measured twice, interleaved: the noise. The GPU frame stays within 0.1 %; the CPU work moves by up to 6 %. Running the examples at high priority did not make the CPU work steadier (a test of 4 examples, 12 rounds), so the rule above uses the IQR.
+
+**The frame thread's CPU time** (`FrameStats::cpuThreadMs`, PR 2): the CPU time the thread that runs the frames was scheduled for, so waits and other processes add none. A/A on the PR 2 branch, the same session (`perf_compare.py --base HEAD --head HEAD --reference none`, 12 rounds), milliseconds, IQR in brackets:
+
+| Example | CPU work, A | CPU work, A/A | CPU thread, A | CPU thread, A/A | GPU frame, A/A |
+|---|---|---|---|---|---|
+| 05_city | 0.773 (0.021) | −0.3 % | 0.772 (0.017) | −0.1 % | +0.9 % |
+| 09_gltf_materials | 0.160 (0.069) | +3.3 % | 0.166 (0.072) | +3.5 % | +0.0 % |
+| 11_many_lights | 0.558 (0.074) | −2.6 % | 0.557 (0.074) | −2.5 % | +0.0 % |
+| 20_views | 0.816 (0.082) | −4.0 % | 0.811 (0.087) | −3.9 % | −0.0 % |
+| 28_point_cloud | 0.188 (0.032) | +4.2 % | 0.194 (0.034) | +4.2 % | −0.1 % |
+| 31_oit | 0.205 (0.034) | −2.6 % | 0.210 (0.037) | −2.8 % | +0.1 % |
+| 36_animation_player | 0.188 (0.018) | −3.4 % | 0.193 (0.018) | −3.7 % | +0.0 % |
+| 39_decals | 0.208 (0.027) | −0.6 % | 0.213 (0.028) | −0.4 % | +0.0 % |
+
+The thread's time is the CPU work's within a few hundredths of a millisecond, and its A/A moves the same way: the waits `cpuWorkMs` leaves out are real blocking waits (the thread is not scheduled in them), and the noise is the thread's own work running faster or slower from run to run (clocks, caches), which no clock of its own removes. So the CPU thread does not resolve 1 % either; it stays in the table as a check on the CPU work.
 
 PR 1 against `main` (which has no `--stats`), with the examples' own `--bench` (1920 × 1080, 900 frames, 8 interleaved rounds; its CPU frame includes the waits): every GPU and CPU frame within ±0.2 % (05: −0.0 / −0.1 %, 11: +0.0 %, 20: +0.0 / +0.0 %, 28: +0.1 / +0.0 %, 31: +0.2 / +0.1 %, 36: +0.0 / +0.1 %, 39: +0.1 / +0.1 %).
 
