@@ -79,11 +79,22 @@ namespace rasm
                 const double time = static_cast<double>(burst.time) + static_cast<double>(fired) * static_cast<double>(burst.interval);
                 if (time >= to)
                     break;
+                // The step's last event takes every firing left in it at once, counted, not looped.
+                if (events >= gfx::PARTICLE_BURST_EVENTS - 1)
+                {
+                    const double inStep = std::ceil((to - time) / static_cast<double>(burst.interval));
+                    const double left = static_cast<double>(cycles == 0 ? UINT32_MAX - fired : cycles - fired);
+                    const auto firings = static_cast<uint32_t>(std::min(inStep, left));
+                    fired += firings;
+                    const uint64_t total = std::min<uint64_t>(static_cast<uint64_t>(burst.count) * firings, UINT32_MAX / 4);
+                    addBurst(step, events, static_cast<uint32_t>(total), to - std::max(time, from));
+                    break;
+                }
                 ++fired;
                 addBurst(step, events, burst.count, to - std::max(time, from));
-                if (step.total > UINT32_MAX / 2)
-                    break;
             }
+            if (step.total > UINT32_MAX / 2)
+                break;
         }
         return step;
     }
@@ -250,6 +261,8 @@ namespace rasm
         {
             if (!std::isfinite(desc.bursts[b].time) || !std::isfinite(desc.bursts[b].interval))
                 return "a burst's time or interval is not a number";
+            if (desc.bursts[b].interval > 0.0f && desc.bursts[b].interval < MIN_PARTICLE_BURST_INTERVAL)
+                return "a repeating burst's interval is below MIN_PARTICLE_BURST_INTERVAL (0 fires all its cycles at once)";
         }
         return nullptr;
     }

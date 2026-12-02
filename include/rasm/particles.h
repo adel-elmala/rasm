@@ -12,11 +12,12 @@ namespace rasm
 {
 
     // Keys of a curve over a particle's life, baked to PARTICLE_CURVE_SAMPLES samples per emitter.
-    constexpr uint32_t MAX_PARTICLE_CURVE_KEYS  = 8;
-    constexpr uint32_t PARTICLE_CURVE_SAMPLES   = 64;
-    constexpr uint32_t MAX_PARTICLE_BURSTS      = 8;
+    constexpr uint32_t MAX_PARTICLE_CURVE_KEYS     = 8;
+    constexpr uint32_t PARTICLE_CURVE_SAMPLES      = 64;
+    constexpr uint32_t MAX_PARTICLE_BURSTS         = 8;
+    constexpr float    MIN_PARTICLE_BURST_INTERVAL = 0.001f;   // s, of a burst that repeats
     // An emitter's ring is a whole number of groups of this many particles.
-    constexpr uint32_t PARTICLE_GROUP_SIZE      = 256;
+    constexpr uint32_t PARTICLE_GROUP_SIZE         = 256;
 
     enum class ParticleShape : uint32_t
     {

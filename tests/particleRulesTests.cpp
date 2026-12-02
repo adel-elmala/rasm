@@ -105,6 +105,22 @@ TEST_CASE("bursts fire at their times, in cycles, at their own age")
     CHECK(step.burstCounts[rasm::gfx::PARTICLE_BURST_EVENTS - 1] == 20 - 2 * (rasm::gfx::PARTICLE_BURST_EVENTS - 1));
 }
 
+TEST_CASE("a fast repeating burst over a long step is counted, not looped, and a too short interval is refused")
+{
+    rasm::ParticleEmitterDesc desc = makeRate(0.0f);
+    desc.bursts[0] = {.time = 0.0f, .count = 3, .cycles = 0, .interval = rasm::MIN_PARTICLE_BURST_INTERVAL};
+    desc.burstCount = 1;
+    CHECK(rasm::checkParticleEmitterDesc(desc) == nullptr);
+    rasm::ParticleSpawnState state;
+    const rasm::ParticleSpawnStep step = rasm::stepParticleSpawns(desc, state, 0.0, 100.0);
+    const auto firings = static_cast<uint32_t>(std::ceil(100.0 / static_cast<double>(rasm::MIN_PARTICLE_BURST_INTERVAL)));
+    CHECK(state.burstCycles[0] == firings);
+    CHECK(step.total == 3 * firings);
+    CHECK(rasm::stepParticleSpawns(desc, state, 100.0, 100.0).total == 0);
+    desc.bursts[0].interval = 1e-30f;
+    CHECK(rasm::checkParticleEmitterDesc(desc) != nullptr);
+}
+
 TEST_CASE("a slot of the ring holds the newest spawn that lands in it")
 {
     uint32_t offset = 0;

@@ -186,39 +186,41 @@ namespace rasm
     }
 
     // A MESH emitter keeps its own copy of the triangles, and a buffer of them with their alias table.
+    // A MESH emitter keeps its own copy of the triangles, and a buffer of them with their alias table. Everything is built
+    // from the desc first, which may point at the state's own copy, and the state changes only once it all worked.
     bool Renderer::setParticleEmitterMesh(ParticleEmitterState &state, const ParticleEmitterDesc &desc)
     {
+        std::vector<glm::vec3> positions;
+        std::vector<uint32_t> indices;
+        BufferHandle buffer = {};
+        uint32_t triangleCount = 0;
+        if (desc.shape == ParticleShape::MESH)
+        {
+            std::vector<gfx::ParticleTriangle> triangles;
+            if (!buildParticleTriangles(desc.meshPositions, desc.meshVertexCount, desc.meshIndices, desc.meshIndexCount, triangles))
+            {
+                spdlog::error("A MESH particle emitter needs triangles with an area and indices below meshVertexCount.");
+                return false;
+            }
+            const uint64_t bytes = triangles.size() * sizeof(gfx::ParticleTriangle);
+            buffer = ctx.createBuffer({.name = "Particle Emitter Triangles", .usage = BufferUsage::STORAGE, .size = bytes});
+            if (!buffer.isValid() || !ctx.fillBuffer(buffer, triangles.data(), bytes))
+            {
+                spdlog::error("Failed to create a particle emitter's triangle buffer of {} bytes.", bytes);
+                if (buffer.isValid())
+                    ctx.destroyBuffer(buffer);
+                return false;
+            }
+            triangleCount = static_cast<uint32_t>(triangles.size());
+            positions.assign(desc.meshPositions, desc.meshPositions + desc.meshVertexCount);
+            indices.assign(desc.meshIndices, desc.meshIndices + desc.meshIndexCount);
+        }
         if (state.triangles.isValid())
             ctx.destroyBuffer(state.triangles);
-        state.triangles = {};
-        state.triangleCount = 0;
-        state.meshPositions.clear();
-        state.meshIndices.clear();
-        state.desc.meshPositions = nullptr;
-        state.desc.meshIndices = nullptr;
-        if (desc.shape != ParticleShape::MESH)
-            return true;
-        std::vector<gfx::ParticleTriangle> triangles;
-        if (!buildParticleTriangles(desc.meshPositions, desc.meshVertexCount, desc.meshIndices, desc.meshIndexCount, triangles))
-        {
-            spdlog::error("A MESH particle emitter needs triangles with an area and indices below meshVertexCount.");
-            return false;
-        }
-        const uint64_t bytes = triangles.size() * sizeof(gfx::ParticleTriangle);
-        state.triangles = ctx.createBuffer({.name = "Particle Emitter Triangles", .usage = BufferUsage::STORAGE, .size = bytes});
-        if (!state.triangles.isValid() || !ctx.fillBuffer(state.triangles, triangles.data(), bytes))
-        {
-            spdlog::error("Failed to create a particle emitter's triangle buffer of {} bytes.", bytes);
-            if (state.triangles.isValid())
-                ctx.destroyBuffer(state.triangles);
-            state.triangles = {};
-            return false;
-        }
-        state.triangleCount = static_cast<uint32_t>(triangles.size());
-        state.meshPositions.assign(desc.meshPositions, desc.meshPositions + desc.meshVertexCount);
-        state.meshIndices.assign(desc.meshIndices, desc.meshIndices + desc.meshIndexCount);
-        state.desc.meshPositions = state.meshPositions.data();
-        state.desc.meshIndices = state.meshIndices.data();
+        state.triangles = buffer;
+        state.triangleCount = triangleCount;
+        state.meshPositions = std::move(positions);
+        state.meshIndices = std::move(indices);
         return true;
     }
 
@@ -286,7 +288,6 @@ namespace rasm
         }
         ParticleEmitterState &state = particles.emitters[row];
         state = {};
-        state.desc = desc;
         if (!setParticleEmitterMesh(state, desc))
         {
             particles.rings.free(group, ring / PARTICLE_GROUP_SIZE);
@@ -294,6 +295,9 @@ namespace rasm
             state = {};
             return {};
         }
+        state.desc = desc;
+        state.desc.meshPositions = state.desc.shape == ParticleShape::MESH ? state.meshPositions.data() : nullptr;
+        state.desc.meshIndices = state.desc.shape == ParticleShape::MESH ? state.meshIndices.data() : nullptr;
         state.scene = scene;
         state.generation = slot.generation;
         state.alive = true;
@@ -324,6 +328,17 @@ namespace rasm
         GpuParticles &particles = *gpuParticles;
         const auto row = static_cast<uint32_t>(emitter.index);
         ParticleEmitterState &state = particles.emitters[row];
+        // The desc of getParticleEmitter points at the emitter's own copy: that is the same mesh.
+        const bool sameMesh = desc.shape == ParticleShape::MESH && state.desc.shape == ParticleShape::MESH && desc.meshPositions == state.meshPositions.data() &&
+                              desc.meshIndices == state.meshIndices.data() && desc.meshVertexCount == state.meshPositions.size() && desc.meshIndexCount == state.meshIndices.size();
+        if (!sameMesh && !setParticleEmitterMesh(state, desc))
+            return false;
+        // The desc names the mesh it has now, whatever happens below.
+        state.desc.shape = desc.shape;
+        state.desc.meshPositions = desc.shape == ParticleShape::MESH ? state.meshPositions.data() : nullptr;
+        state.desc.meshVertexCount = static_cast<uint32_t>(state.meshPositions.size());
+        state.desc.meshIndices = desc.shape == ParticleShape::MESH ? state.meshIndices.data() : nullptr;
+        state.desc.meshIndexCount = static_cast<uint32_t>(state.meshIndices.size());
         const uint32_t ring = getParticleRing(desc.capacity);
         if (ring != state.ring)
         {
@@ -333,31 +348,23 @@ namespace rasm
             {
                 particles.rings.allocate(state.ring / PARTICLE_GROUP_SIZE, group);
                 state.first = static_cast<uint32_t>(group) * PARTICLE_GROUP_SIZE;
-                state.spawns = {};
+                state.spawns.spawned = 0;
                 spdlog::error("updateParticleEmitter: the particle pool has no free ring of {} particles; the emitter keeps its capacity and starts over.", ring);
                 writeParticleEmitterRow(row);
                 return false;
             }
+            // A new ring starts empty; the bursts already fired and the rate's carry stay, so nothing fires again.
             state.first = static_cast<uint32_t>(group) * PARTICLE_GROUP_SIZE;
             state.ring = ring;
-            state.spawns = {};
+            state.spawns.spawned = 0;
         }
         // A new place, or a new parent, is a jump: the next step spawns there, not along the way.
         const Transform &before = state.desc.transform;
         const bool jump = desc.transform.position != before.position || desc.transform.rotation != before.rotation || desc.transform.scale != before.scale ||
                           !(desc.parent == state.desc.parent) || desc.node != state.desc.node;
-        const ParticleShape oldShape = state.desc.shape;
-        const std::vector<glm::vec3> oldPositions = state.meshPositions;
-        const std::vector<uint32_t> oldIndices = state.meshIndices;
         state.desc = desc;
-        const bool sameMesh = desc.shape == ParticleShape::MESH && oldShape == ParticleShape::MESH && desc.meshPositions == oldPositions.data() && desc.meshIndices == oldIndices.data();
-        if (!sameMesh)
-            setParticleEmitterMesh(state, desc);
-        else
-        {
-            state.desc.meshPositions = state.meshPositions.data();
-            state.desc.meshIndices = state.meshIndices.data();
-        }
+        state.desc.meshPositions = desc.shape == ParticleShape::MESH ? state.meshPositions.data() : nullptr;
+        state.desc.meshIndices = desc.shape == ParticleShape::MESH ? state.meshIndices.data() : nullptr;
         if (jump)
             placeParticleEmitter(state.desc, state.position, state.orientation, state.scale);
         writeParticleEmitterRow(row);
@@ -427,6 +434,23 @@ namespace rasm
         const uint32_t previous = (frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT;
         const double clock = gpuAnimation->clock;
         const auto rows = static_cast<uint32_t>(particles.emitters.size());
+        // Nothing moves unless the step can run: a step the GPU skips would leave spawned slots unwritten.
+        if (!particleKernelsReady())
+            return;
+        uint32_t groupCount = 0;
+        for (const uint32_t row : particles.order)
+            groupCount += particles.emitters[row].ring / PARTICLE_GROUP_SIZE;
+        const uint64_t bytes = getParticleGroupsOffset(rows) + static_cast<uint64_t>(groupCount) * sizeof(gfx::ParticleGroup);
+        if (bytes > particles.frameBytes[frame])
+        {
+            const uint64_t grown = std::max(bytes, 2 * particles.frameBytes[frame]);
+            if (!ctx.resizeBuffer(particles.frames[frame], grown))
+            {
+                spdlog::error("Failed to grow a particle frame buffer to {} bytes; the particles are not drawn.", grown);
+                return;
+            }
+            particles.frameBytes[frame] = grown;
+        }
         particles.groups.clear();
         particles.steps.assign(rows, gfx::ParticleEmitterFrame{});
         for (auto &scene : particles.sceneRings)
@@ -518,17 +542,6 @@ namespace rasm
             particles.sceneRings[state.scene.index][static_cast<uint32_t>(getDrawnBlend(state.desc, ctx.hasIndependentBlend()))] += state.ring;
         }
 
-        const uint64_t bytes = getParticleGroupsOffset(rows) + particles.groups.size() * sizeof(gfx::ParticleGroup);
-        if (bytes > particles.frameBytes[frame])
-        {
-            const uint64_t grown = std::max(bytes, 2 * particles.frameBytes[frame]);
-            if (!ctx.resizeBuffer(particles.frames[frame], grown))
-            {
-                spdlog::error("Failed to grow a particle frame buffer to {} bytes; the particles are not drawn.", grown);
-                return;
-            }
-            particles.frameBytes[frame] = grown;
-        }
         const uint64_t frameAddress = ctx.getBufferDeviceAddress(particles.frames[frame]);
         const uint64_t pool = ctx.getBufferDeviceAddress(particles.pools[frame]);
         const uint64_t boundsBytes = getBoundsBytes(particles.maxGroups);
@@ -607,6 +620,7 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         view.drawParticles = false;
         view.particleDepthCopy = false;
+        view.particleDepthAddress[frame] = 0;
         std::fill(std::begin(view.particleLists), std::end(view.particleLists), false);
         if (!particles.simulate || view.depthOnly || !view.particleDraws[frame].isValid())
             return;
@@ -645,6 +659,10 @@ namespace rasm
             view.particleLists[list] = true;
         }
 
+        // Nothing to draw (every pipeline failed, or a debug view of weighted emitters only): no lists, no depth copy, and no
+        // collision depth for the slot's next frame.
+        if (!view.particleLists[0] && !view.particleLists[1] && !view.particleLists[2])
+            return;
         const uint32_t sortCapacity = rings[static_cast<uint32_t>(ParticleBlend::SORTED)] > 0 ? getBlendSortCapacity(rings[static_cast<uint32_t>(ParticleBlend::SORTED)]) : 0;
         const auto groups = static_cast<uint32_t>(particles.groups.size());
         const ParticleViewLayout layout = getParticleViewLayout(groups, total, sortCapacity);
@@ -659,11 +677,11 @@ namespace rasm
             view.particleDrawBytes[frame] = grown;
         }
 
-        // The Label Depth pass copies the depth: a 2D target's view has one.
+        // The Label Depth pass copies the depth: a 2D target's view has one, when its depth can be sampled (a bindless slot).
         const uint32_t width = sceneData.viewportWidth;
         const uint32_t height = sceneData.viewportHeight;
         uint64_t depth = 0;
-        if (!ctx.getRenderTargetDesc(view.renderTarget).cube && width > 0 && height > 0)
+        if (!ctx.getRenderTargetDesc(view.renderTarget).cube && sceneData.depthTexture != INVALID_TEXTURE_INDEX && width > 0 && height > 0)
         {
             const uint64_t bytes = static_cast<uint64_t>(width) * height * sizeof(float);
             if (bytes > view.particleDepthBytes[frame])

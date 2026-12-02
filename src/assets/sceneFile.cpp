@@ -407,9 +407,10 @@ namespace rasm
                 saved.parent = parent.index < fileIndices.size() ? fileIndices[parent.index] : -1;
                 if (saved.parent < 0)
                     unsaved.push_back({.what = fmt::format("{}: its parent entity '{}' is not in the file", user, registry.entities[parent.index].name)});
-                const Mesh &parentMesh = registry.meshes[registry.entities[parent.index].mesh.index];
-                if (saved.parent >= 0 && state.desc.node >= 0 && static_cast<size_t>(state.desc.node) < parentMesh.animationNodeNames.size())
-                    saved.parentNodeName = parentMesh.animationNodeNames[static_cast<size_t>(state.desc.node)];
+                const MeshHandle parentMesh = registry.entities[parent.index].mesh;
+                if (saved.parent >= 0 && state.desc.node >= 0 && renderer.isLive(parentMesh) &&
+                    static_cast<size_t>(state.desc.node) < registry.meshes[parentMesh.index].animationNodeNames.size())
+                    saved.parentNodeName = registry.meshes[parentMesh.index].animationNodeNames[static_cast<size_t>(state.desc.node)];
             }
             if (saved.parent < 0)
                 saved.desc.node = -1;

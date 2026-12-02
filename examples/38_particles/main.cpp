@@ -17,6 +17,7 @@
 //   --hard               softness 0 on every emitter (the cost of soft particles is the difference)
 //   --no-particles       the scene without emitters (the cost of the particles is the difference)
 //   --closeup            the camera runs beside the fox, so its sword's trail fills the picture
+//   --scene-check        saves the scene to assets/generated/38_particles/check.rscene, loads it again and checks its emitters
 //   --bench              the GPU time per pass
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -244,6 +245,7 @@ int main(int argc, char **argv)
     bool hard = false;
     bool particlesOn = true;
     bool closeup = false;
+    bool sceneCheck = false;
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--aa") == 0 && i + 1 < argc)
@@ -265,6 +267,8 @@ int main(int argc, char **argv)
             particlesOn = false;
         else if (std::strcmp(argv[i], "--closeup") == 0)
             closeup = true;
+        else if (std::strcmp(argv[i], "--scene-check") == 0)
+            sceneCheck = true;
     }
 
     rasm::EngineConfig config = {.appName = "example_38",
@@ -567,6 +571,25 @@ int main(int argc, char **argv)
             ImGui::End();
         });
 #endif
+
+    // Emitters go into a scene file by their desc (the atlas made in code has no file, so it is left out) and come back.
+    if (sceneCheck)
+    {
+        const char *path = "generated/38_particles/check.rscene";
+        rasm::LoadedScene loaded;
+        if (!rasm::saveScene(engine, scene, path, rasm::SceneSaveOptions{.skipUnsaved = true}) || !rasm::loadScene(engine, path, loaded) || loaded.emitters.size() != emitters.size())
+        {
+            std::printf("scene check: %zu emitters saved, %zu loaded\n", emitters.size(), loaded.emitters.size());
+            return 1;
+        }
+        rasm::ParticleEmitterDesc back;
+        const bool same = engine.getParticleEmitter(loaded.emitters.back(), back) && back.capacity == descs.back().capacity && back.shape == descs.back().shape &&
+                          back.meshIndexCount == descs.back().meshIndexCount;
+        std::printf("scene check: %zu emitters saved and loaded, the last %s\n", loaded.emitters.size(), same ? "the same" : "different");
+        rasm::destroyLoadedScene(engine, loaded);
+        if (!same)
+            return 1;
+    }
 
     if (args.waitForLoads)
         engine.waitForLoads();
