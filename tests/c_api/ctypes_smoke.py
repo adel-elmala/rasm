@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 27
+API_VERSION = (1 << 16) | 28
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4

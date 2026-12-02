@@ -283,6 +283,41 @@ target_link_libraries(my_app PRIVATE rasm::c)   # or rasm::c_renderer; never bot
 
 A binding loads the library directly (`ctypes.CDLL("<prefix>/bin/rasm_c.dll")`). Relative paths of the C API resolve against the library's own folder, so the shaders installed beside it are found under any host program; pass application assets as absolute paths. Pass `-DRASM_C_API=OFF` to build neither library.
 
+## Measuring frame times
+
+`tools/perf_compare.py` answers one question: is this branch slower than `main`? It is the check of every phase 6 PR ([development plan](development_plan.md#phase-6-additional-backends)).
+
+```
+python tools/perf_compare.py                          # main, HEAD and the reference, 12 rounds
+python tools/perf_compare.py --base HEAD --head HEAD  # the same build twice: the noise band
+python tools/perf_compare.py --examples 05_city --rounds 4 --out perf.md
+```
+
+```
+  build/perf/src/<sha>   a git worktree of each revision (only committed code is measured)
+  build/perf/<sha>       its clean x64-release build, examples only, made once and used again
+
+  round 1:  base  head  ref    each: every example, --headless --fixed-step --wait-for-loads --stats
+  round 2:  head  ref   base   (the order turns, so heat and background load fall on each alike)
+  ...
+```
+
+Each example runs with `--stats <file.json>` (`examples/exampleArgs.h`): no validation, no UI or stats overlay, 1920 × 1080, and every frame after `--stats-warmup` (200) writes its `FrameStats` times. Per example, two times:
+
+| Time | What it is |
+|---|---|
+| GPU frame | `FrameStats::gpuFrameMs`: the frame's GPU timestamps |
+| CPU work | `FrameStats::cpuWorkMs`: the time between two frame starts (`cpuFrameMs`) less the time the CPU waited for the GPU or the swapchain (`RenderContext::takeCpuWaitMs`: fence waits, acquire, present). A headless frame bound by the GPU has a `cpuFrameMs` equal to its GPU time, which would hide a slower CPU; this one does not. |
+
+A run's value is the median of its frames; a revision's value is the median of its runs, with the IQR (the spread of the middle half) in brackets. The flags:
+
+| Flag | When |
+|---|---|
+| `REGRESSION` | head is slower than base by more than max(1 % of base, base's IQR) |
+| `DRIFT` | head is slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first commit that has `perf_compare.py` (the v0.1.0 engine plus this harness), so losses too small to flag in one PR show once they add up. |
+
+The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen ([development plan, reference numbers](development_plan.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times.
+
 ## Profiling with Tracy
 
 Every build is instrumented with [Tracy](https://github.com/wolfpld/tracy) in on-demand mode: nothing is recorded until a profiler connects, so an unprofiled run does not buffer events. The client listens on `127.0.0.1` only (`TRACY_ONLY_LOCALHOST`, set for the `tracy` port in the overlay triplets in `cmake/triplets/`), so running an example does not make the firewall ask for network access. Connect from the same machine; to profile from another one, remove that option and rebuild. Zones from before the connection are lost, so start the profiler first to see startup work such as `createPipeline`, `fillTexture` and the first `syncGpuScene`.

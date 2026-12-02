@@ -351,8 +351,12 @@ namespace rasm
 
         // The first frame has no previous one, and a long stall (a debugger, a window drag) is capped so the camera does not jump.
         const auto now = std::chrono::steady_clock::now();
-        frameTime = lastFrameTime == std::chrono::steady_clock::time_point{} ? 0.0f : std::min(std::chrono::duration<float>(now - lastFrameTime).count(), 0.1f);
+        const float elapsed = lastFrameTime == std::chrono::steady_clock::time_point{} ? 0.0f : std::chrono::duration<float>(now - lastFrameTime).count();
+        frameTime = std::min(elapsed, 0.1f);
         deltaTime = config.fixedDeltaTime > 0.0f ? config.fixedDeltaTime : frameTime;
+        // From the uncapped time: a long frame's waits would otherwise eat its work.
+        const float waitMs = ctx.takeCpuWaitMs();
+        frameWorkMs = elapsed > 0.0f ? std::max(0.0f, elapsed * 1000.0f - waitMs) : 0.0f;
         lastFrameTime = now;
 
         // The application's events, queued since the last poll, then the platform's. The last frame's stay readable

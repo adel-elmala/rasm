@@ -85,6 +85,7 @@ namespace rasm
     struct FrameStats
     {
         float                       cpuFrameMs                  = 0.0f;
+        float                       cpuWorkMs                   = 0.0f;     // cpuFrameMs less the CPU's waits for the GPU and the swapchain
         float                       gpuFrameMs                  = 0.0f;
         float                       uploadGpuMs                 = 0.0f;     // GPU time of the upload copies that finished since the last frame, on their queues
         GpuTimer                    gpuTimers[MAX_GPU_TIMERS - 1];
@@ -550,6 +551,7 @@ namespace rasm
         uint64_t                                                    frameCount                              = 0;
         float                                                       deltaTime                               = 0.0f; // the frame's step: RendererConfig::fixedDeltaTime, else frameTime
         float                                                       frameTime                               = 0.0f; // seconds since the previous frame
+        float                                                       frameWorkMs                             = 0.0f; // the CPU's time since the previous frame, less its waits for the GPU and the swapchain (uncapped)
         std::chrono::steady_clock::time_point                       lastFrameTime                           = {};
         bool                                                        isRunning                               = false;
         bool                                                        graphDumpRequested                      = false; // F3: the next graph that runs logs its dump
