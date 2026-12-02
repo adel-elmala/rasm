@@ -35,20 +35,30 @@ namespace
         return clip;
     }
 
-    // The GPU's clip time (shaders/passes/animate.slang, getClipTime), in floats.
-    float getGpuClipTime(float phase, float clock, float speed, float duration, bool loop)
+    // The GPU's clip time (shaders/passes/animate.slang, getTrackTime), in floats.
+    float getGpuClipTime(float phase, float clock, float speed, float duration, rasm::AnimationLoop loop)
     {
         const float time = phase + clock * speed;
-        if (loop)
+        if (loop == rasm::AnimationLoop::REPEAT)
             return time - std::floor(time / duration) * duration;
+        if (loop == rasm::AnimationLoop::PING_PONG)
+        {
+            const float position = time - std::floor(time / (2.0f * duration)) * (2.0f * duration);
+            return position <= duration ? position : 2.0f * duration - position;
+        }
         return std::fmin(std::fmax(time, 0.0f), duration);
     }
 
     double getExactClipTime(const rasm::AnimationPlay &play, double clock, double duration)
     {
         const double time = play.clipTime + (clock - play.startTime) * play.speed;
-        if (play.loop)
+        if (play.loop == rasm::AnimationLoop::REPEAT)
             return time - std::floor(time / duration) * duration;
+        if (play.loop == rasm::AnimationLoop::PING_PONG)
+        {
+            const double position = time - std::floor(time / (2.0 * duration)) * (2.0 * duration);
+            return position <= duration ? position : 2.0 * duration - position;
+        }
         return std::fmin(std::fmax(time, 0.0), duration);
     }
 }
@@ -59,7 +69,7 @@ TEST_CASE("a clip keeps the nodes it moves, parents first, under a node that hol
     // 0 static root (scale 2) -> 1 animated (no mesh) -> 2 mesh; 3 static mesh beside it.
     const rasm::GLTFRaw raw = importGltf(clip.buffer, clip.views, clip.accessors + R"(,
         "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
-        "nodes":[{"scale":[2,2,2],"children":[1,3]},{"translation":[1,0,0],"children":[2]},{"mesh":0},{"mesh":0}],
+        "nodes":[{"scale":[2,2,2],"children":[1,3]},{"name":"arm","translation":[1,0,0],"children":[2]},{"name":"hand","mesh":0},{"mesh":0}],
         "scenes":[{"nodes":[0]}],
         "animations":[{"name":"Turn","samplers":[{"input":1,"output":2}],"channels":[{"sampler":0,"target":{"node":1,"path":"rotation"}}]}])");
 
@@ -72,6 +82,8 @@ TEST_CASE("a clip keeps the nodes it moves, parents first, under a node that hol
     CHECK(raw.animation.nodes[2].parent == 1);
     CHECK(raw.subGltfRaws[0].animatedNode == 2);
     CHECK(raw.subGltfRaws[1].animatedNode == -1);
+    // findAnimationNode's names: the glTF node's, empty for one without a name.
+    CHECK(raw.animation.nodeNames == std::vector<std::string>{"", "arm", "hand"});
 
     REQUIRE(raw.animation.clips.size() == 1);
     const rasm::AnimationClipRaw &turn = raw.animation.clips[0];
@@ -206,10 +218,12 @@ TEST_CASE("the clip time stays within 0.1 ms after the clock has run 24 hours")
         float duration;
     };
     const Case cases[] = {
-        {{.startTime = 0.0, .speed = 1.0f, .loop = true}, 1.25f},
-        {{.startTime = 3.3, .clipTime = 0.4f, .speed = 1.5f, .loop = true}, 10.0f},
-        {{.startTime = 86000.0, .speed = 1.0f, .loop = false}, 600.0f},
-        {{.startTime = 12.0, .speed = -0.5f, .loop = true}, 2.0f},
+        {{.startTime = 0.0, .speed = 1.0f, .loop = rasm::AnimationLoop::REPEAT}, 1.25f},
+        {{.startTime = 3.3, .clipTime = 0.4f, .speed = 1.5f, .loop = rasm::AnimationLoop::REPEAT}, 10.0f},
+        {{.startTime = 86000.0, .speed = 1.0f, .loop = rasm::AnimationLoop::CLAMP}, 600.0f},
+        {{.startTime = 12.0, .speed = -0.5f, .loop = rasm::AnimationLoop::REPEAT}, 2.0f},
+        {{.startTime = 7.0, .clipTime = 0.3f, .speed = 1.25f, .loop = rasm::AnimationLoop::PING_PONG}, 1.5f},
+        {{.startTime = 9.0, .speed = -2.0f, .loop = rasm::AnimationLoop::PING_PONG}, 0.8f},
     };
     for (const Case &c : cases)
     {
@@ -238,7 +252,7 @@ TEST_CASE("the clip time stays within 0.1 ms after the clock has run 24 hours")
             const float gpu = getGpuClipTime(phase, static_cast<float>(clock - base), c.play.speed, c.duration, c.play.loop);
             double error = std::fabs(gpu - getExactClipTime(c.play, clock, c.duration));
             // A looping time just below the end equals one just past 0.
-            if (c.play.loop)
+            if (c.play.loop == rasm::AnimationLoop::REPEAT)
                 error = std::fmin(error, c.duration - error);
             worst = std::fmax(worst, error);
         }
@@ -248,13 +262,13 @@ TEST_CASE("the clip time stays within 0.1 ms after the clock has run 24 hours")
 
 TEST_CASE("speed 0 holds the clip time, and a clip that does not loop holds its last pose")
 {
-    const rasm::AnimationPlay hold{.startTime = 5.0, .clipTime = 0.75f, .speed = 0.0f, .loop = true};
+    const rasm::AnimationPlay hold{.startTime = 5.0, .clipTime = 0.75f, .speed = 0.0f, .loop = rasm::AnimationLoop::REPEAT};
     CHECK(getGpuClipTime(rasm::getAnimationPhase(hold, 2.0f, 1000.0), 33.0f, hold.speed, 2.0f, hold.loop) == doctest::Approx(0.75f));
 
-    const rasm::AnimationPlay once{.startTime = 0.0, .speed = 1.0f, .loop = false};
+    const rasm::AnimationPlay once{.startTime = 0.0, .speed = 1.0f, .loop = rasm::AnimationLoop::CLAMP};
     CHECK(getGpuClipTime(rasm::getAnimationPhase(once, 2.0f, 1000.0), 10.0f, once.speed, 2.0f, once.loop) == 2.0f);
     // A clip that starts later still waits at its first pose.
-    const rasm::AnimationPlay later{.startTime = 1100.0, .speed = 1.0f, .loop = false};
+    const rasm::AnimationPlay later{.startTime = 1100.0, .speed = 1.0f, .loop = rasm::AnimationLoop::CLAMP};
     CHECK(getGpuClipTime(rasm::getAnimationPhase(later, 2.0f, 1000.0), 50.0f, later.speed, 2.0f, later.loop) == 0.0f);
     CHECK(getGpuClipTime(rasm::getAnimationPhase(later, 2.0f, 1064.0), 37.0f, later.speed, 2.0f, later.loop) == doctest::Approx(1.0f));
 }

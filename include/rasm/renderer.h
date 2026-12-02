@@ -48,6 +48,8 @@ namespace rasm
     struct GpuScene;
     struct GpuLights;
     struct GpuAnimation;
+    struct AnimationTrack;
+    struct AnimationLayerState;
     struct Environments;
     struct SceneDrawList;
     struct FrameStatsCollector;
@@ -149,8 +151,19 @@ namespace rasm
         double                      getAnimationTime() const;
         void                        playAnimation(EntityHandle entity, const AnimationPlay& play);
         void                        stopAnimation(EntityHandle entity);
+        void                        stopAnimationLayer(EntityHandle entity, uint32_t layer, float fadeTime);
+        void                        setAnimationLayer(EntityHandle entity, uint32_t layer, const AnimationLayer& desc);
+        void                        setAnimationSpeed(EntityHandle entity, uint32_t layer, float speed);
+        void                        seekAnimation(EntityHandle entity, uint32_t layer, float clipTime);
+        void                        setAnimationWeight(EntityHandle entity, uint32_t layer, uint32_t clip, float weight, float fadeTime);
+        bool                        getAnimationState(EntityHandle entity, uint32_t layer, AnimationState& state) const;
+        void                        setAnimationEvents(MeshHandle mesh, uint32_t clip, const AnimationEvent* events, uint32_t count);
+        // The events the last setAnimationTime passed, valid until the next one: by entity, then layer, then clock.
+        const AnimationEventHit*    getAnimationEvents(uint32_t& count) const;
         std::vector<AnimationClip>  getAnimations(MeshHandle mesh) const;
         int32_t                     findAnimation(MeshHandle mesh, const std::string& name) const;
+        std::vector<std::string>    getAnimationNodeNames(MeshHandle mesh) const;
+        int32_t                     findAnimationNode(MeshHandle mesh, const std::string& name) const;
         void                        setMorphWeights(EntityHandle entity, const float* weights, uint32_t count);
         void                        clearMorphWeights(EntityHandle entity);
         std::vector<std::string>    getMorphTargetNames(MeshHandle mesh) const;
@@ -558,7 +571,16 @@ namespace rasm
         uint64_t                    getAnimationPoolUsed() const;
         bool                        uploadMeshAnimation(MeshHandle mesh, const GLTFRaw& raw);
         void                        startPendingAnimation(EntityHandle entity);
-        void                        startAnimation(EntityHandle entity, const AnimationPlay& play, uint32_t firstSync);
+        void                        startAnimation(EntityHandle entity, uint32_t firstSync);
+        bool                        addAnimationTrack(EntityHandle entity, const AnimationPlay& play);
+        void                        retireAnimationTracks(EntityHandle entity);
+        void                        endAnimation(EntityHandle entity, bool jump);
+        void                        applyAnimationChange(EntityHandle entity, bool jump);
+        void                        watchAnimationEnd(EntityHandle entity);
+        void                        syncAnimationEnds();
+        void                        watchAnimationEvents(EntityHandle entity);
+        void                        sweepAnimationEvents(double from, double to);
+        void                        restoreAnimation(EntityHandle entity, const AnimationTrack* tracks, uint32_t trackCount, const AnimationLayerState* layers);
         void                        poseAtRest(EntityHandle entity, uint32_t firstSync);
         bool                        takeAnimationRow(EntityHandle entity, uint32_t firstSync);
         bool                        growAnimationBuffers(uint32_t transformCount, uint32_t poseCount, uint32_t jointCount, uint32_t skinnedCount, uint32_t firstSync);

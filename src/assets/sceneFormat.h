@@ -7,6 +7,7 @@
 #include "rasm/light.h"
 #include "rasm/scene.h"
 #include "rasm/transform.h"
+#include "renderer/animationPlayback.h"
 
 #include <cstdint>
 #include <string>
@@ -25,15 +26,28 @@ namespace rasm
         Format                      format          = Format::R8G8B8A8_SRGB;
     };
 
+    // A track as it was at the file's clock, its clip by name (empty: by its index only).
+    struct SceneFileTrack
+    {
+        AnimationTrack              track           = {};
+        std::string                 clip;
+    };
+
+    struct SceneFileLayer
+    {
+        AnimationLayerState         state           = {};
+        std::string                 maskNode;                       // the mask node's name, found again at load
+    };
+
     struct SceneFileEntity
     {
         std::string                 name;
         int32_t                     mesh            = -1;
         int32_t                     material        = -1;
         Transform                   transform       = {};
-        bool                        animated        = false;
-        AnimationPlay               play            = {};
-        std::string                 clip;
+        std::vector<SceneFileTrack> tracks;
+        bool                        hasLayers       = false;
+        SceneFileLayer              layers[MAX_ANIMATION_LAYERS];
         bool                        morphed         = false;
         std::vector<float>          morphWeights;
     };

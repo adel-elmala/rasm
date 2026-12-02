@@ -65,6 +65,8 @@ namespace rasm::c
         constexpr uint32_t asNumber(Format value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(CameraController::OrbitStyle value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(PlatformType value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(AnimationLoop value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(AnimationBlend value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(NativeWindowType value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(Backend value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(AntiAliasing value) { return static_cast<uint32_t>(value); }
@@ -93,6 +95,14 @@ namespace rasm::c
         constexpr uint32_t asNumber(PointSizeMode value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(ColormapPreset value) { return static_cast<uint32_t>(value); }
 
+        static_assert(RASM_MAX_ANIMATION_LAYERS == MAX_ANIMATION_LAYERS);
+        static_assert(RASM_MAX_ANIMATION_TRACKS == MAX_ANIMATION_TRACKS);
+        static_assert(RASM_ANIMATION_LOOP_REPEAT == asNumber(AnimationLoop::REPEAT) + 1);
+        static_assert(RASM_ANIMATION_LOOP_CLAMP == asNumber(AnimationLoop::CLAMP) + 1);
+        static_assert(RASM_ANIMATION_LOOP_ONCE == asNumber(AnimationLoop::ONCE) + 1);
+        static_assert(RASM_ANIMATION_LOOP_PING_PONG == asNumber(AnimationLoop::PING_PONG) + 1);
+        static_assert(RASM_ANIMATION_BLEND_OVERRIDE == asNumber(AnimationBlend::OVERRIDE));
+        static_assert(RASM_ANIMATION_BLEND_ADDITIVE == asNumber(AnimationBlend::ADDITIVE));
         static_assert(RASM_FORMAT_UNKNOWN == asNumber(Format::UNKNOWN));
         static_assert(RASM_FORMAT_R8G8B8A8_UNORM == asNumber(Format::R8G8B8A8_UNORM));
         static_assert(RASM_FORMAT_R8G8B8A8_SRGB == asNumber(Format::R8G8B8A8_SRGB));
@@ -1176,14 +1186,78 @@ namespace rasm::c
                 .minimized = window.minimized ? RASM_TRUE : RASM_FALSE};
     }
 
+    // loop_mode 0 takes the 1.1 flag: RASM_TRUE repeats, RASM_FALSE holds the last pose. A mode past the last stays out of
+    // range, so playAnimation refuses it.
     AnimationPlay toCpp(const rasm_animation_play &play)
     {
-        return {.clip = play.clip, .startTime = play.start_time, .clipTime = play.clip_time, .speed = play.speed, .loop = play.loop != 0};
+        AnimationLoop loop = play.loop != 0 ? AnimationLoop::REPEAT : AnimationLoop::CLAMP;
+        if (play.loop_mode != RASM_ANIMATION_LOOP_FROM_FLAG)
+            loop = static_cast<AnimationLoop>(play.loop_mode - 1);
+        return {.clip = play.clip,
+                .startTime = play.start_time,
+                .clipTime = play.clip_time,
+                .speed = play.speed,
+                .loop = loop,
+                .layer = play.layer,
+                .fadeTime = play.fade_time,
+                .weight = play.weight,
+                .crossFade = play.cross_fade != 0};
     }
 
+    // REPEAT and CLAMP fit the flag, so a caller that sets loop after rasm_animation_play_init is heard.
     rasm_animation_play toC(const AnimationPlay &play)
     {
-        return {.size = sizeof(rasm_animation_play), .clip = play.clip, .start_time = play.startTime, .clip_time = play.clipTime, .speed = play.speed, .loop = play.loop ? RASM_TRUE : RASM_FALSE};
+        const bool flag = play.loop == AnimationLoop::REPEAT || play.loop == AnimationLoop::CLAMP;
+        return {.size = sizeof(rasm_animation_play),
+                .clip = play.clip,
+                .start_time = play.startTime,
+                .clip_time = play.clipTime,
+                .speed = play.speed,
+                .loop = play.loop == AnimationLoop::REPEAT || play.loop == AnimationLoop::PING_PONG ? RASM_TRUE : RASM_FALSE,
+                .loop_mode = flag ? RASM_ANIMATION_LOOP_FROM_FLAG : toC(play.loop),
+                .layer = play.layer,
+                .fade_time = play.fadeTime,
+                .weight = play.weight,
+                .cross_fade = play.crossFade ? RASM_TRUE : RASM_FALSE};
+    }
+
+    rasm_animation_loop toC(AnimationLoop loop)
+    {
+        return static_cast<rasm_animation_loop>(loop) + 1;
+    }
+
+    AnimationLayer toCpp(const rasm_animation_layer &layer)
+    {
+        return {.weight = layer.weight, .fadeTime = layer.fade_time, .blend = static_cast<AnimationBlend>(layer.blend), .maskNode = layer.mask_node};
+    }
+
+    rasm_animation_layer toC(const AnimationLayer &layer)
+    {
+        return {.size = sizeof(rasm_animation_layer), .weight = layer.weight, .fade_time = layer.fadeTime, .blend = static_cast<rasm_animation_blend>(layer.blend), .mask_node = layer.maskNode};
+    }
+
+    rasm_animation_event_hit toC(const AnimationEventHit &hit)
+    {
+        return {.size = sizeof(rasm_animation_event_hit),
+                .entity = toC(hit.entity),
+                .layer = hit.layer,
+                .clip = hit.clip,
+                .id = hit.id,
+                .clip_time = hit.clipTime,
+                .clock = hit.clock,
+                .weight = hit.weight};
+    }
+
+    rasm_animation_state toC(const AnimationState &state)
+    {
+        return {.size = sizeof(rasm_animation_state),
+                .playing = state.playing ? RASM_TRUE : RASM_FALSE,
+                .clip = state.clip,
+                .clip_time = state.clipTime,
+                .speed = state.speed,
+                .weight = state.weight,
+                .loop_mode = toC(state.loop),
+                .track_count = state.trackCount};
     }
 
     rasm_frame_stats toC(const FrameStats &stats)

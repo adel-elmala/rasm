@@ -209,6 +209,7 @@ namespace rasm
                 {
                     found = staticParents.emplace(parent, static_cast<int>(raw.nodes.size())).first;
                     raw.nodes.push_back({.rest = walk.globals[parent]});
+                    raw.nodeNames.emplace_back();
                 }
                 keptParent = found->second;
             }
@@ -223,6 +224,7 @@ namespace rasm
                 animationNode.scale = glm::vec3(source.scale[0], source.scale[1], source.scale[2]);
             keptIndex[node] = static_cast<int>(raw.nodes.size());
             raw.nodes.push_back(animationNode);
+            raw.nodeNames.push_back(source.name);
         }
         if (raw.nodes.empty())
             return raw;

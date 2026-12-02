@@ -71,6 +71,7 @@ namespace
         raw.animation.joints = {{.node = 0, .inverseBind = glm::mat4(1.0f)}, {.node = 1, .inverseBind = glm::mat4(3.0f)}};
         raw.animation.morphWeights = {0.25f};
         raw.animation.morphTargetNames = {"smile"};
+        raw.animation.nodeNames = {"hips", "hand"};
 
         ImportMaterial material;
         material.material.type = MaterialType::PBR;
@@ -184,6 +185,7 @@ TEST_CASE("a cooked mesh reads back exactly what was written")
     CHECK(raw.animation.joints[1].inverseBind == glm::mat4(3.0f));
     CHECK(raw.animation.morphWeights == std::vector<float>{0.25f});
     CHECK(raw.animation.morphTargetNames == std::vector<std::string>{"smile"});
+    CHECK(raw.animation.nodeNames == std::vector<std::string>{"hips", "hand"});
 
     REQUIRE(model.materials.size() == 1);
     const Material &material = model.materials[0].material;

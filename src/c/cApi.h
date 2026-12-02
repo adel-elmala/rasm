@@ -232,6 +232,11 @@ namespace rasm::c
     rasm_window_info        toC(const Window& window);
     AnimationPlay           toCpp(const rasm_animation_play& play);
     rasm_animation_play     toC(const AnimationPlay& play);
+    rasm_animation_loop     toC(AnimationLoop loop);
+    AnimationLayer          toCpp(const rasm_animation_layer& layer);
+    rasm_animation_layer    toC(const AnimationLayer& layer);
+    rasm_animation_event_hit toC(const AnimationEventHit& hit);
+    rasm_animation_state    toC(const AnimationState& state);
     rasm_frame_stats        toC(const FrameStats& stats);
     rasm_pool_stats         toC(const PoolStats& stats);
     rasm_load_stats         toC(const LoadStats& stats);
@@ -289,6 +294,9 @@ namespace rasm::c
     constexpr size_t        VIEW_SIZE_1_1                   = offsetof(rasm_view, anti_aliasing) + sizeof(rasm_anti_aliasing);
     constexpr size_t        RENDER_TARGET_DESC_SIZE_1_1     = offsetof(rasm_render_target_desc, readable) + sizeof(rasm_bool);
     constexpr size_t        ANIMATION_PLAY_SIZE_1_1         = offsetof(rasm_animation_play, loop) + sizeof(rasm_bool);
+    constexpr size_t        ANIMATION_LAYER_SIZE_1_24       = offsetof(rasm_animation_layer, mask_node) + sizeof(int32_t);
+    constexpr size_t        ANIMATION_EVENT_HIT_SIZE_1_24   = offsetof(rasm_animation_event_hit, weight) + sizeof(float);
+    constexpr size_t        ANIMATION_STATE_SIZE_1_24       = offsetof(rasm_animation_state, track_count) + sizeof(uint32_t);
     constexpr size_t        FRAME_STATS_SIZE_1_1            = offsetof(rasm_frame_stats, lights_dropped) + sizeof(uint32_t);
     constexpr size_t        POOL_STATS_SIZE_1_1             = offsetof(rasm_pool_stats, releases_waiting) + sizeof(uint32_t);
     constexpr size_t        LOAD_STATS_SIZE_1_1             = offsetof(rasm_load_stats, peak_decoded_bytes) + sizeof(uint64_t);

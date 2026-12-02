@@ -52,6 +52,12 @@ namespace rasm
                                                  {"NONE", static_cast<uint32_t>(CameraController::Type::NONE)}};
         constexpr EnumName ORBIT_STYLES[] = {{"TURNTABLE", static_cast<uint32_t>(CameraController::OrbitStyle::TURNTABLE)},
                                              {"ARCBALL", static_cast<uint32_t>(CameraController::OrbitStyle::ARCBALL)}};
+        constexpr EnumName ANIMATION_LOOPS[] = {{"REPEAT", static_cast<uint32_t>(AnimationLoop::REPEAT)},
+                                                {"CLAMP", static_cast<uint32_t>(AnimationLoop::CLAMP)},
+                                                {"ONCE", static_cast<uint32_t>(AnimationLoop::ONCE)},
+                                                {"PING_PONG", static_cast<uint32_t>(AnimationLoop::PING_PONG)}};
+        constexpr EnumName ANIMATION_BLENDS[] = {{"OVERRIDE", static_cast<uint32_t>(AnimationBlend::OVERRIDE)},
+                                                 {"ADDITIVE", static_cast<uint32_t>(AnimationBlend::ADDITIVE)}};
         // PbrSlot's order.
         constexpr const char *TEXTURE_SLOTS[MAX_TEXTURE_SLOTS] = {"albedo", "metallic", "roughness", "normal", "occlusion", "emissive"};
     }
@@ -342,25 +348,79 @@ namespace rasm
             if (entity.material >= 0)
                 putUintKey(out, first, "material", static_cast<uint64_t>(entity.material));
             putTransform(out, first, entity.transform);
-            if (entity.animated)
+            if (!entity.tracks.empty())
             {
-                const AnimationPlay &play = entity.play;
-                putKey(out, first, "animation");
-                bool firstField = true;
-                out += '{';
-                if (play.clip == ALL_ANIMATION_CLIPS)
-                    putBoolKey(out, firstField, "allClips", true);
-                else
+                putKey(out, first, "tracks");
+                out += '[';
+                for (size_t t = 0; t < entity.tracks.size(); ++t)
                 {
-                    if (!entity.clip.empty())
-                        putStringKey(out, firstField, "clip", entity.clip);
-                    putUintKey(out, firstField, "clipIndex", play.clip);
+                    const AnimationTrack &track = entity.tracks[t].track;
+                    const AnimationPlay &play = track.play;
+                    bool firstField = true;
+                    out += t == 0 ? "{" : ", {";
+                    if (play.clip == ALL_ANIMATION_CLIPS)
+                        putBoolKey(out, firstField, "allClips", true);
+                    else
+                    {
+                        if (!entity.tracks[t].clip.empty())
+                            putStringKey(out, firstField, "clip", entity.tracks[t].clip);
+                        putUintKey(out, firstField, "clipIndex", play.clip);
+                    }
+                    putDoubleKey(out, firstField, "startTime", play.startTime);
+                    putFloatKey(out, firstField, "clipTime", play.clipTime);
+                    putFloatKey(out, firstField, "speed", play.speed);
+                    putStringKey(out, firstField, "loop", ANIMATION_LOOPS[static_cast<uint32_t>(play.loop)].name);
+                    // What a track has by default is left out: a reader takes the same defaults.
+                    if (play.layer != 0)
+                        putUintKey(out, firstField, "layer", play.layer);
+                    if (play.fadeTime != 0.0f)
+                        putFloatKey(out, firstField, "fadeTime", play.fadeTime);
+                    if (play.weight != 1.0f)
+                        putFloatKey(out, firstField, "weight", play.weight);
+                    if (track.weightTo != play.weight)
+                        putFloatKey(out, firstField, "weightTo", track.weightTo);
+                    if (track.weightFrom != track.weightTo)
+                    {
+                        putFloatKey(out, firstField, "weightFrom", track.weightFrom);
+                        putDoubleKey(out, firstField, "fadeStart", track.fadeStart);
+                        putDoubleKey(out, firstField, "fadeEnd", track.fadeEnd);
+                    }
+                    if (track.fadingOut)
+                        putBoolKey(out, firstField, "fadingOut", true);
+                    out += '}';
                 }
-                putDoubleKey(out, firstField, "startTime", play.startTime);
-                putFloatKey(out, firstField, "clipTime", play.clipTime);
-                putFloatKey(out, firstField, "speed", play.speed);
-                putBoolKey(out, firstField, "loop", play.loop);
-                out += '}';
+                out += ']';
+            }
+            if (entity.hasLayers)
+            {
+                putKey(out, first, "layers");
+                out += '[';
+                for (uint32_t l = 0; l < MAX_ANIMATION_LAYERS; ++l)
+                {
+                    const AnimationLayerState &layer = entity.layers[l].state;
+                    bool firstField = true;
+                    out += l == 0 ? "{" : ", {";
+                    if (layer.desc.weight != 1.0f)
+                        putFloatKey(out, firstField, "weight", layer.desc.weight);
+                    if (layer.desc.fadeTime != 0.0f)
+                        putFloatKey(out, firstField, "fadeTime", layer.desc.fadeTime);
+                    if (layer.desc.blend != AnimationBlend::OVERRIDE)
+                        putStringKey(out, firstField, "blend", ANIMATION_BLENDS[static_cast<uint32_t>(layer.desc.blend)].name);
+                    if (layer.desc.maskNode >= 0)
+                    {
+                        if (!entity.layers[l].maskNode.empty())
+                            putStringKey(out, firstField, "maskNode", entity.layers[l].maskNode);
+                        putUintKey(out, firstField, "maskNodeIndex", static_cast<uint64_t>(layer.desc.maskNode));
+                    }
+                    if (layer.weightFrom != layer.desc.weight)
+                    {
+                        putFloatKey(out, firstField, "weightFrom", layer.weightFrom);
+                        putDoubleKey(out, firstField, "fadeStart", layer.fadeStart);
+                        putDoubleKey(out, firstField, "fadeEnd", layer.fadeEnd);
+                    }
+                    out += '}';
+                }
+                out += ']';
             }
             if (entity.morphed)
                 putFloatsKey(out, first, "morphWeights", entity.morphWeights.data(), entity.morphWeights.size());
@@ -509,13 +569,30 @@ namespace rasm
             for (const SceneFileEntity &entity : data.entities)
             {
                 // A reader refuses longer strings, so a save does too.
-                if (entity.name.size() > SCENE_FILE_MAX_STRING || entity.clip.size() > SCENE_FILE_MAX_STRING)
+                bool longName = entity.name.size() > SCENE_FILE_MAX_STRING;
+                bool playFinite = true;
+                for (const SceneFileTrack &saved : entity.tracks)
                 {
-                    error = fmt::format("entity '{}...' has a name or clip name longer than {} bytes", entity.name.substr(0, 32), SCENE_FILE_MAX_STRING);
+                    const AnimationTrack &track = saved.track;
+                    const double values[] = {track.play.startTime, track.play.clipTime, track.play.speed, track.play.fadeTime, track.play.weight, track.weightFrom,
+                                             track.weightTo, track.fadeStart, track.fadeEnd};
+                    longName = longName || saved.clip.size() > SCENE_FILE_MAX_STRING;
+                    playFinite = playFinite && std::all_of(std::begin(values), std::end(values), [](double value)
+                                                           { return std::isfinite(value); });
+                }
+                for (const SceneFileLayer &saved : entity.layers)
+                {
+                    const AnimationLayerState &layer = saved.state;
+                    const double values[] = {layer.desc.weight, layer.desc.fadeTime, layer.weightFrom, layer.fadeStart, layer.fadeEnd};
+                    longName = longName || saved.maskNode.size() > SCENE_FILE_MAX_STRING;
+                    playFinite = playFinite && std::all_of(std::begin(values), std::end(values), [](double value)
+                                                           { return std::isfinite(value); });
+                }
+                if (longName)
+                {
+                    error = fmt::format("entity '{}...' has a name, clip name or node name longer than {} bytes", entity.name.substr(0, 32), SCENE_FILE_MAX_STRING);
                     return false;
                 }
-                const AnimationPlay &play = entity.play;
-                const bool playFinite = !entity.animated || (std::isfinite(play.startTime) && std::isfinite(play.clipTime) && std::isfinite(play.speed));
                 if (!isFinite(entity.transform) || !playFinite || !isFinite(entity.morphWeights.data(), entity.morphWeights.size()))
                 {
                     error = fmt::format("entity '{}' has a transform, animation or morph weight that is not finite", entity.name);
@@ -891,20 +968,88 @@ namespace rasm
             return true;
         }
 
+        // A version 1 file of before the tracks: one clip on layer 0, at its full weight.
         bool readAnimation(const Json &object, Reader &reader, SceneFileEntity &entity)
         {
             reader.group = "animation";
-            AnimationPlay &play = entity.play;
+            SceneFileTrack saved;
+            AnimationPlay &play = saved.track.play;
             bool allClips = false;
+            bool loop = true;
             const Json *clip = find(object, "clip");
             const Json *clipIndex = find(object, "clipIndex");
-            if (!readOptional(object, reader, "allClips", allClips) || (clip != nullptr && !readString(*clip, reader, "clip", entity.clip)) ||
+            if (!readOptional(object, reader, "allClips", allClips) || (clip != nullptr && !readString(*clip, reader, "clip", saved.clip)) ||
                 (clipIndex != nullptr && !readUint(*clipIndex, reader, "clipIndex", ALL_ANIMATION_CLIPS, play.clip)) || !readOptional(object, reader, "startTime", play.startTime) ||
-                !readOptional(object, reader, "clipTime", play.clipTime) || !readOptional(object, reader, "speed", play.speed) || !readOptional(object, reader, "loop", play.loop))
+                !readOptional(object, reader, "clipTime", play.clipTime) || !readOptional(object, reader, "speed", play.speed) || !readOptional(object, reader, "loop", loop))
                 return false;
             if (allClips)
                 play.clip = ALL_ANIMATION_CLIPS;
-            entity.animated = true;
+            play.loop = loop ? AnimationLoop::REPEAT : AnimationLoop::CLAMP;
+            saved.track.weightFrom = 1.0f;
+            saved.track.weightTo = 1.0f;
+            saved.track.fadeStart = play.startTime;
+            saved.track.fadeEnd = play.startTime;
+            entity.tracks.push_back(std::move(saved));
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readTrack(const Json &object, Reader &reader, SceneFileTrack &saved)
+        {
+            reader.group = "tracks";
+            AnimationTrack &track = saved.track;
+            AnimationPlay &play = track.play;
+            bool allClips = false;
+            uint32_t loop = static_cast<uint32_t>(AnimationLoop::REPEAT);
+            const Json *clip = find(object, "clip");
+            const Json *clipIndex = find(object, "clipIndex");
+            const Json *layer = find(object, "layer");
+            if (!readOptional(object, reader, "allClips", allClips) || (clip != nullptr && !readString(*clip, reader, "clip", saved.clip)) ||
+                (clipIndex != nullptr && !readUint(*clipIndex, reader, "clipIndex", ALL_ANIMATION_CLIPS, play.clip)) || !readOptional(object, reader, "startTime", play.startTime) ||
+                !readOptional(object, reader, "clipTime", play.clipTime) || !readOptional(object, reader, "speed", play.speed) ||
+                !readOptionalEnum(object, reader, "loop", ANIMATION_LOOPS, std::size(ANIMATION_LOOPS), loop) ||
+                (layer != nullptr && !readUint(*layer, reader, "layer", MAX_ANIMATION_LAYERS - 1, play.layer)) || !readOptional(object, reader, "fadeTime", play.fadeTime) ||
+                !readOptional(object, reader, "weight", play.weight))
+                return false;
+            // With no fade, the track stays at weightTo, which is the play's weight unless the application changed it.
+            track.weightTo = play.weight;
+            if (!readOptional(object, reader, "weightTo", track.weightTo))
+                return false;
+            track.weightFrom = track.weightTo;
+            if (!readOptional(object, reader, "weightFrom", track.weightFrom) || !readOptional(object, reader, "fadeStart", track.fadeStart) ||
+                !readOptional(object, reader, "fadeEnd", track.fadeEnd) || !readOptional(object, reader, "fadingOut", track.fadingOut))
+                return false;
+            if (allClips)
+                play.clip = ALL_ANIMATION_CLIPS;
+            play.loop = static_cast<AnimationLoop>(loop);
+            if (play.fadeTime < 0.0f || play.weight < 0.0f || track.weightFrom < 0.0f || track.weightTo < 0.0f)
+                return fail(reader, "weight", "a fade time or weight below 0");
+            reader.group = nullptr;
+            return true;
+        }
+
+        bool readLayer(const Json &object, Reader &reader, SceneFileLayer &saved)
+        {
+            reader.group = "layers";
+            AnimationLayerState &layer = saved.state;
+            uint32_t blend = static_cast<uint32_t>(AnimationBlend::OVERRIDE);
+            uint32_t maskIndex = UINT32_MAX;
+            const Json *maskNode = find(object, "maskNode");
+            const Json *maskNodeIndex = find(object, "maskNodeIndex");
+            if (!readOptional(object, reader, "weight", layer.desc.weight))
+                return false;
+            layer.weightFrom = layer.desc.weight;
+            if (!readOptional(object, reader, "fadeTime", layer.desc.fadeTime) ||
+                !readOptionalEnum(object, reader, "blend", ANIMATION_BLENDS, std::size(ANIMATION_BLENDS), blend) ||
+                (maskNode != nullptr && !readString(*maskNode, reader, "maskNode", saved.maskNode)) ||
+                (maskNodeIndex != nullptr && !readUint(*maskNodeIndex, reader, "maskNodeIndex", INT32_MAX, maskIndex)) ||
+                !readOptional(object, reader, "weightFrom", layer.weightFrom) || !readOptional(object, reader, "fadeStart", layer.fadeStart) ||
+                !readOptional(object, reader, "fadeEnd", layer.fadeEnd))
+                return false;
+            layer.desc.blend = static_cast<AnimationBlend>(blend);
+            layer.desc.maskNode = maskIndex == UINT32_MAX ? -1 : static_cast<int32_t>(maskIndex);
+            if (layer.desc.weight < 0.0f || layer.desc.weight > 1.0f || layer.desc.fadeTime < 0.0f || layer.weightFrom < 0.0f)
+                return fail(reader, "weight", "a layer weight outside 0 to 1, or a fade time below 0");
             reader.group = nullptr;
             return true;
         }
@@ -934,6 +1079,26 @@ namespace rasm
             const Json *animation = nullptr;
             if (!readObject(object, reader, "animation", animation) || (animation != nullptr && !readAnimation(*animation, reader, entity)))
                 return false;
+            const Json *tracks = nullptr;
+            if (!readList(object, reader, "tracks", MAX_ANIMATION_TRACKS, tracks))
+                return false;
+            for (size_t t = 0; tracks != nullptr && t < tracks->size(); ++t)
+            {
+                if (entity.tracks.size() >= MAX_ANIMATION_TRACKS)
+                    return fail(reader, "tracks", fmt::format("more than {} tracks with the animation key", MAX_ANIMATION_TRACKS));
+                entity.tracks.emplace_back();
+                if (!readTrack((*tracks)[t], reader, entity.tracks.back()))
+                    return false;
+            }
+            const Json *layers = nullptr;
+            if (!readList(object, reader, "layers", MAX_ANIMATION_LAYERS, layers))
+                return false;
+            for (size_t l = 0; layers != nullptr && l < layers->size(); ++l)
+            {
+                entity.hasLayers = true;
+                if (!readLayer((*layers)[l], reader, entity.layers[l]))
+                    return false;
+            }
             const Json *weights = find(object, "morphWeights");
             if (weights == nullptr)
                 return true;

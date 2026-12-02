@@ -3,6 +3,7 @@
 #include "rasm/animation.h"
 #include "rasm/renderer.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -155,4 +156,166 @@ try
     return c::copyString(names[index], buffer, capacity);
 }
 RASM_C_CATCH(0)
+rasm_result RASM_CALL rasm_animation_layer_init(rasm_animation_layer *layer, uint32_t size)
+try
+{
+    const rasm_animation_layer defaults = c::toC(AnimationLayer{});
+    return c::initSized(layer, size, c::ANIMATION_LAYER_SIZE_1_24, &defaults, sizeof(defaults), __func__, "layer");
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_stop_animation_layer(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, float fade_time)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->stopAnimationLayer(c::toCpp(entity), layer, fade_time);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_animation_layer(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, const rasm_animation_layer *desc)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    rasm_animation_layer values = c::toC(AnimationLayer{});
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::readSized(desc, c::ANIMATION_LAYER_SIZE_1_24, &values, sizeof(values), __func__, "desc"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setAnimationLayer(c::toCpp(entity), layer, c::toCpp(values));
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_animation_speed(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, float speed)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setAnimationSpeed(c::toCpp(entity), layer, speed);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_seek_animation(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, float clip_time)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->seekAnimation(c::toCpp(entity), layer, clip_time);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_animation_weight(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, uint32_t clip, float weight, float fade_time)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    r->setAnimationWeight(c::toCpp(entity), layer, clip, weight, fade_time);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_get_animation_state(rasm_renderer *renderer, rasm_entity entity, uint32_t layer, rasm_animation_state *state)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    AnimationState result;
+    const bool found = r->getAnimationState(c::toCpp(entity), layer, result);
+    const rasm_animation_state values = c::toC(result);
+    if (!c::writeSized(state, c::ANIMATION_STATE_SIZE_1_24, &values, sizeof(values), __func__, "state"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    return found ? RASM_OK : RASM_ERROR_FAILED;
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_set_animation_events(rasm_renderer *renderer, rasm_mesh mesh, uint32_t clip, const rasm_animation_event *events, uint32_t count)
+try
+{
+    static_assert(sizeof(rasm_animation_event) == sizeof(AnimationEvent) && offsetof(rasm_animation_event, id) == offsetof(AnimationEvent, id));
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || (count > 0 && !c::checkPointer(events, __func__, "events")))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    std::vector<AnimationEvent> list(count);
+    for (uint32_t i = 0; i < count; ++i)
+        list[i] = {.time = events[i].time, .id = events[i].id};
+    const c::CallErrors errors;
+    r->setAnimationEvents(c::toCpp(mesh), clip, list.data(), count);
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+uint32_t RASM_CALL rasm_get_animation_event_count(rasm_renderer *renderer)
+try
+{
+    const Renderer *r = c::getRenderer(renderer, __func__);
+    uint32_t count = 0;
+    if (r != nullptr)
+        r->getAnimationEvents(count);
+    return count;
+}
+RASM_C_CATCH(0)
+
+rasm_result RASM_CALL rasm_get_animation_event(rasm_renderer *renderer, uint32_t index, rasm_animation_event_hit *hit)
+try
+{
+    const Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr)
+        return RASM_ERROR_INVALID_ARGUMENT;
+    uint32_t count = 0;
+    const AnimationEventHit *hits = r->getAnimationEvents(count);
+    if (index >= count)
+    {
+        c::reportError(__func__, ("index " + std::to_string(index) + " is past the " + std::to_string(count) + " events of the last rasm_set_animation_time.").c_str());
+        return RASM_ERROR_INVALID_ARGUMENT;
+    }
+    const rasm_animation_event_hit values = c::toC(hits[index]);
+    return c::writeSized(hit, c::ANIMATION_EVENT_HIT_SIZE_1_24, &values, sizeof(values), __func__, "hit") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+uint32_t RASM_CALL rasm_get_animation_node_count(rasm_renderer *renderer, rasm_mesh mesh)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    return r != nullptr ? static_cast<uint32_t>(r->getAnimationNodeNames(c::toCpp(mesh)).size()) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_get_animation_node_name(rasm_renderer *renderer, rasm_mesh mesh, uint32_t index, char *buffer, uint32_t capacity)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr)
+        return c::copyString({}, buffer, capacity);
+    const std::vector<std::string> names = r->getAnimationNodeNames(c::toCpp(mesh));
+    if (index >= names.size())
+    {
+        c::reportError(__func__, ("index " + std::to_string(index) + " is past the mesh's " + std::to_string(names.size()) + " animation nodes.").c_str());
+        return c::copyString({}, buffer, capacity);
+    }
+    return c::copyString(names[index], buffer, capacity);
+}
+RASM_C_CATCH(0)
+
+int32_t RASM_CALL rasm_find_animation_node(rasm_renderer *renderer, rasm_mesh mesh, const char *name)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkPointer(name, __func__, "name"))
+        return -1;
+    return r->findAnimationNode(c::toCpp(mesh), name);
+}
+RASM_C_CATCH(-1)
 // NOLINTEND(readability-identifier-naming)

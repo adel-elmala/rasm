@@ -419,17 +419,44 @@ namespace rasm::gfx
         uint32_t        padding;
     };
 
+    // A clip that plays on an animated entity. Times are on the animation clock since its base.
+    struct AnimationTrackData
+    {
+        int32_t         clip;                       // its channel row in AnimationMeshData::channels
+        uint32_t        loop;                       // 1: the one clip repeats, 0: it holds its ends
+        uint32_t        layer;                      // the tracks come sorted by layer
+        float           phase;                      // the clip's time at the clock's base
+        float           speed;
+        float           duration;
+        float           weightFrom;                 // the weight goes from weightFrom at fadeStart to weightTo at fadeEnd
+        float           weightTo;
+        float           fadeStart;
+        float           fadeEnd;
+        float           endClock;                   // ONCE: the weight reaches 0 here, fading over endFade
+        float           endFade;                    // < 0: no end
+    };
+
+    struct AnimationLayerData
+    {
+        float           weightFrom;
+        float           weightTo;
+        float           fadeStart;
+        float           fadeEnd;
+        int32_t         maskNode;                   // -1: every node
+        uint32_t        blend;                      // rasm::AnimationBlend
+    };
+
     struct AnimatedEntity
     {
         glm::vec4       entity[3];                  // the rows of the entity's matrix; w: the translation's high part
         glm::vec3       translationLow;
         uint32_t        rowPadding;
         uint64_t        mesh;                       // AnimationMeshData in the animation pool
-        float           phase;                      // the clip's time at the clock's base
+        float           phase;                      // one track: the clip's time at the clock's base
         float           speed;
         float           duration;
-        int32_t         clip;                       // -1: no clip plays
-        uint32_t        loop;
+        int32_t         clip;                       // its channel row; -1: the passes skip the row; -2: blendMain poses it
+        uint32_t        loop;                       // 1: the one clip repeats, 0: it holds its ends
         uint32_t        firstTransform;             // its first row in AnimationFrame::transforms
         uint32_t        firstNode;                  // its first node in AnimationFrame::pose
         uint32_t        resetSync;                  // the sync whose frame has no motion from the frame before
@@ -437,6 +464,16 @@ namespace rasm::gfx
         uint32_t        firstSkinnedVertex;         // its first vertex in AnimationFrame::skinnedVertices
         uint32_t        firstWeight;                // its first weight in AnimationFrame::weights and weightOverrides
         uint32_t        padding;
+    };
+
+    // The tracks and layers of an entity that blends, which the Blend pass poses.
+    struct AnimationBlendData
+    {
+        uint32_t        entityRow;                  // in AnimationFrame::entities, UINT32_MAX: a free row
+        uint32_t        trackCount;
+        uint32_t        padding[2];
+        AnimationLayerData  layers[MAX_ANIMATION_LAYERS];
+        AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
     };
 
     struct AnimationFrame
@@ -457,6 +494,9 @@ namespace rasm::gfx
         uint64_t        weights;                    // float, this slot's: the morph weights the Animate pass writes
         uint64_t        weightOverrides;            // float, this slot's: setMorphWeights's, NaN where the clip's count
         uint64_t        morphs;                     // MorphDelta: the geometry pool's morph stream
+        uint64_t        blends;                     // AnimationBlendData[blendCount], this slot's table
+        uint32_t        blendCount;
+        uint32_t        padding;
     };
 
     struct AnimatePushConstants
@@ -864,14 +904,19 @@ namespace rasm::gfx
     static_assert(sizeof(AnimationMeshData) == 96, "AnimationMeshData must match the shader's scalar layout");
     static_assert(offsetof(AnimationMeshData, weightCount) == 88, "AnimationMeshData must match the shader's scalar layout");
     static_assert(offsetof(AnimationMeshData, nodeCount) == 72, "AnimationMeshData must match the shader's scalar layout");
+    static_assert(sizeof(AnimationTrackData) == 48, "AnimationTrackData must match the shader's scalar layout");
+    static_assert(sizeof(AnimationLayerData) == 24, "AnimationLayerData must match the shader's scalar layout");
     static_assert(sizeof(AnimatedEntity) == 120, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, firstWeight) == 112, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, firstSkinnedVertex) == 108, "AnimatedEntity must match the shader's scalar layout");
+    static_assert(sizeof(AnimationBlendData) == 496, "AnimationBlendData must match the shader's scalar layout");
+    static_assert(offsetof(AnimationBlendData, tracks) == 112, "AnimationBlendData must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, mesh) == 64, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, translationLow) == 48, "AnimatedEntity must match the shader's scalar layout");
     static_assert(offsetof(InstanceTransform, translationLow) == 48, "InstanceTransform must match the shader's scalar layout");
     static_assert(offsetof(AnimatedEntity, resetSync) == 100, "AnimatedEntity must match the shader's scalar layout");
-    static_assert(sizeof(AnimationFrame) == 112, "AnimationFrame must match the shader's scalar layout");
+    static_assert(sizeof(AnimationFrame) == 128, "AnimationFrame must match the shader's scalar layout");
+    static_assert(offsetof(AnimationFrame, blendCount) == 120, "AnimationFrame must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, morphs) == 104, "AnimationFrame must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, joints) == 48, "AnimationFrame must match the shader's scalar layout");
     static_assert(offsetof(AnimationFrame, clock) == 32, "AnimationFrame must match the shader's scalar layout");

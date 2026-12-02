@@ -5,10 +5,12 @@
 #include "rasm/handle.h"
 #include "rasm/types.h"
 #include "core/rangeAllocator.h"
+#include "renderer/animationPlayback.h"
 #include "renderer/gpuTable.h"
 #include "renderer/uberMaterialTypes.h"
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace rasm
@@ -38,13 +40,23 @@ namespace rasm
         uint32_t                        firstJoint                                      = 0;
         uint32_t                        firstSkinnedVertex                              = 0;
         uint32_t                        firstWeight                                     = 0;
+        uint32_t                        blendRow                                        = UINT32_MAX;   // in the blend table while it blends
         bool                            playing                                         = false;
         bool                            rest                                            = false;    // a skinned mesh that plays no clip: posed at rest
-        bool                            pending                                         = false;    // asked while its mesh loads
+        bool                            pending                                         = false;    // its tracks wait for its mesh or its rows
         bool                            morphOverride                                   = false;    // setMorphWeights's weights replace the clip's
         std::vector<float>              morphWeights;                                               // setMorphWeights's
         uint32_t                        resetSync                                       = 0;
-        AnimationPlay                   play;
+        std::vector<AnimationTrack>     tracks;                                                     // at most MAX_ANIMATION_TRACKS, by layer, then play order
+        std::vector<AnimationLayerState> layers;                                                    // MAX_ANIMATION_LAYERS once one is set, else every layer's default
+        uint32_t                        nextSerial                                      = 0;
+        double                          deadline                                        = std::numeric_limits<double>::infinity();  // a track ends then (GpuAnimation::endingEntities)
+    };
+
+    // The events of a mesh's clips, by clip, each list by time.
+    struct MeshEvents
+    {
+        std::vector<std::vector<AnimationEvent>> clips;
     };
 
     struct GpuAnimation
@@ -69,14 +81,22 @@ namespace rasm
         uint32_t                        skinnedCapacity                                 = 0;
         RangeAllocator                  skinnedRanges;
         uint32_t                        maxSkinnedVertices                              = 0;        // the most of one entity
+        GpuTable                        blends;                                                     // the entities that blend: their tracks and layers
+        uint32_t                        blendRows                                       = 0;        // rows ever used: the Blend pass's dispatch size
+        std::vector<uint32_t>           freeBlendRows;
         GpuTable                        weightOverrides;                                            // setMorphWeights's, one float per row, NaN: the clip's
         BufferHandle                    weights[MAX_FRAMES_IN_FLIGHT]                   = {};       // the morph weights the Animate pass writes
         RangeAllocator                  weightRanges;
         BufferHandle                    frames[MAX_FRAMES_IN_FLIGHT]                    = {};
         PipelineHandle                  pipeline                                        = {};
         PipelineHandle                  skinPipeline                                    = {};
+        PipelineHandle                  blendPipeline                                   = {};
         double                          clock                                           = 0.0;
         double                          base                                            = 0.0;
+        std::vector<MeshEvents>         meshEvents;                                                 // by mesh index
+        std::vector<uint32_t>           eventEntities;                                              // sorted: the entities whose tracks' clips have events
+        std::vector<uint32_t>           endingEntities;                                             // the entities with a track whose weight reaches 0 for good
+        std::vector<AnimationEventHit>  eventHits;                                                  // what the last setAnimationTime passed
         uint32_t                        recordedSync                                    = UINT32_MAX;   // the last sync whose frame ran the pass
     };
 

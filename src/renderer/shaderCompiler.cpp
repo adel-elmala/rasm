@@ -207,7 +207,10 @@ namespace rasm
                                      {"skinnedVertices", offsetof(gfx::AnimationFrame, skinnedVertices)},
                                      {"weights", offsetof(gfx::AnimationFrame, weights)},
                                      {"weightOverrides", offsetof(gfx::AnimationFrame, weightOverrides)},
-                                     {"morphs", offsetof(gfx::AnimationFrame, morphs)}});
+                                     {"morphs", offsetof(gfx::AnimationFrame, morphs)},
+                                     {"blends", offsetof(gfx::AnimationFrame, blends)},
+                                     {"blendCount", offsetof(gfx::AnimationFrame, blendCount)},
+                                     {"padding", offsetof(gfx::AnimationFrame, padding)}});
             valid &= validateStruct(entity, "AnimatedEntity", sizeof(gfx::AnimatedEntity),
                                     {{"entity", offsetof(gfx::AnimatedEntity, entity)},
                                      {"translationLow", offsetof(gfx::AnimatedEntity, translationLow)},
@@ -225,6 +228,33 @@ namespace rasm
                                      {"firstSkinnedVertex", offsetof(gfx::AnimatedEntity, firstSkinnedVertex)},
                                      {"firstWeight", offsetof(gfx::AnimatedEntity, firstWeight)},
                                      {"padding", offsetof(gfx::AnimatedEntity, padding)}});
+            auto blend = fieldStruct(layouts, frame, "blends");
+            valid &= validateStruct(blend, "AnimationBlendData", sizeof(gfx::AnimationBlendData),
+                                    {{"entityRow", offsetof(gfx::AnimationBlendData, entityRow)},
+                                     {"trackCount", offsetof(gfx::AnimationBlendData, trackCount)},
+                                     {"padding", offsetof(gfx::AnimationBlendData, padding)},
+                                     {"layers", offsetof(gfx::AnimationBlendData, layers)},
+                                     {"tracks", offsetof(gfx::AnimationBlendData, tracks)}});
+            valid &= validateStruct(fieldStruct(layouts, blend, "layers"), "AnimationLayerData", sizeof(gfx::AnimationLayerData),
+                                    {{"weightFrom", offsetof(gfx::AnimationLayerData, weightFrom)},
+                                     {"weightTo", offsetof(gfx::AnimationLayerData, weightTo)},
+                                     {"fadeStart", offsetof(gfx::AnimationLayerData, fadeStart)},
+                                     {"fadeEnd", offsetof(gfx::AnimationLayerData, fadeEnd)},
+                                     {"maskNode", offsetof(gfx::AnimationLayerData, maskNode)},
+                                     {"blend", offsetof(gfx::AnimationLayerData, blend)}});
+            valid &= validateStruct(fieldStruct(layouts, blend, "tracks"), "AnimationTrackData", sizeof(gfx::AnimationTrackData),
+                                    {{"clip", offsetof(gfx::AnimationTrackData, clip)},
+                                     {"loop", offsetof(gfx::AnimationTrackData, loop)},
+                                     {"layer", offsetof(gfx::AnimationTrackData, layer)},
+                                     {"phase", offsetof(gfx::AnimationTrackData, phase)},
+                                     {"speed", offsetof(gfx::AnimationTrackData, speed)},
+                                     {"duration", offsetof(gfx::AnimationTrackData, duration)},
+                                     {"weightFrom", offsetof(gfx::AnimationTrackData, weightFrom)},
+                                     {"weightTo", offsetof(gfx::AnimationTrackData, weightTo)},
+                                     {"fadeStart", offsetof(gfx::AnimationTrackData, fadeStart)},
+                                     {"fadeEnd", offsetof(gfx::AnimationTrackData, fadeEnd)},
+                                     {"endClock", offsetof(gfx::AnimationTrackData, endClock)},
+                                     {"endFade", offsetof(gfx::AnimationTrackData, endFade)}});
             valid &= validateStruct(mesh, "AnimationMeshData", sizeof(gfx::AnimationMeshData),
                                     {{"nodes", offsetof(gfx::AnimationMeshData, nodes)},
                                      {"samplers", offsetof(gfx::AnimationMeshData, samplers)},

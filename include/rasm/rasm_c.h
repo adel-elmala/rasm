@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    23
+#define RASM_C_API_VERSION_MINOR    24
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -888,6 +888,11 @@ typedef struct rasm_animation_play
     float                           clip_time;
     float                           speed;
     rasm_bool                       loop;
+    uint32_t                        loop_mode;                                 /* 1.24: RASM_ANIMATION_LOOP_FROM_FLAG (the default) takes loop */
+    uint32_t                        layer;                                     /* 1.24: < RASM_MAX_ANIMATION_LAYERS */
+    float                           fade_time;                                 /* 1.24: seconds of cross-fade from what the layer plays */
+    float                           weight;                                    /* 1.24: the track's weight in its layer, 1 by default */
+    rasm_bool                       cross_fade;                                /* 1.24: RASM_TRUE by default; RASM_FALSE plays beside the layer's tracks */
 } rasm_animation_play;
 
 typedef struct rasm_frame_stats
@@ -2145,6 +2150,90 @@ RASM_C_API rasm_entity      RASM_CALL rasm_loaded_scene_find_entity(const rasm_l
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_loaded_scene(rasm_renderer* renderer, rasm_loaded_scene* loaded);
 RASM_C_API void             RASM_CALL rasm_loaded_scene_destroy(rasm_loaded_scene* loaded);
 RASM_C_API double           RASM_CALL rasm_get_animation_time(rasm_renderer* renderer);
+
+/* Added in 1.24: animation playback (both libraries). An entity plays up to RASM_MAX_ANIMATION_TRACKS clips (tracks)
+ * on RASM_MAX_ANIMATION_LAYERS layers. rasm_play_animation puts a clip on play->layer and, with cross_fade, fades the
+ * layer's other tracks out over fade_time (0: at once); its loop_mode is RASM_ANIMATION_LOOP_* (FROM_FLAG takes loop:
+ * RASM_TRUE repeats, RASM_FALSE holds the last pose). A layer blends its tracks by their weights and covers the layers
+ * below by its weight (rasm_set_animation_layer): OVERRIDE replaces their pose, ADDITIVE adds its clips' change from
+ * their first key; mask_node (rasm_find_animation_node, -1 for every node) limits it to that node and those below.
+ * rasm_set_animation_speed keeps the pose (0 pauses), rasm_seek_animation jumps the layer's newest track,
+ * rasm_set_animation_weight fades the layer's newest track of a clip to a weight. rasm_set_animation_events gives a
+ * clip's events (a time and the caller's id); each rasm_set_animation_time that moves the clock forwards fills the list
+ * rasm_get_animation_event_count / rasm_get_animation_event read, by entity, then layer, then clock, until the next
+ * one. rasm_get_animation_state gives a layer's newest track at the clock now (RASM_ERROR_FAILED with none). */
+#define RASM_MAX_ANIMATION_LAYERS   4
+#define RASM_MAX_ANIMATION_TRACKS   8
+
+typedef uint32_t                    rasm_animation_loop;
+enum
+{
+    RASM_ANIMATION_LOOP_FROM_FLAG   = 0,
+    RASM_ANIMATION_LOOP_REPEAT      = 1,
+    RASM_ANIMATION_LOOP_CLAMP       = 2,
+    RASM_ANIMATION_LOOP_ONCE        = 3,                                       /* to the end, then fades out over fade_time and ends */
+    RASM_ANIMATION_LOOP_PING_PONG   = 4,
+};
+
+typedef uint32_t                    rasm_animation_blend;
+enum
+{
+    RASM_ANIMATION_BLEND_OVERRIDE   = 0,
+    RASM_ANIMATION_BLEND_ADDITIVE   = 1,
+};
+
+typedef struct rasm_animation_layer
+{
+    uint32_t                        size;
+    float                           weight;                                    /* 0 to 1, 1 by default */
+    float                           fade_time;                                 /* seconds to reach weight */
+    rasm_animation_blend            blend;
+    int32_t                         mask_node;                                 /* -1 (the default): every node */
+} rasm_animation_layer;
+
+typedef struct rasm_animation_event
+{
+    float                           time;                                      /* the clip's time */
+    uint32_t                        id;                                        /* the caller's */
+} rasm_animation_event;
+
+typedef struct rasm_animation_event_hit
+{
+    uint32_t                        size;
+    rasm_entity                     entity;
+    uint32_t                        layer;
+    uint32_t                        clip;
+    uint32_t                        id;
+    float                           clip_time;
+    double                          clock;                                     /* when the clip passed it, on the animation clock */
+    float                           weight;                                    /* the track's weight times its layer's, then */
+} rasm_animation_event_hit;
+
+typedef struct rasm_animation_state
+{
+    uint32_t                        size;
+    rasm_bool                       playing;                                   /* RASM_FALSE once it ended or faded out for good */
+    uint32_t                        clip;
+    float                           clip_time;
+    float                           speed;
+    float                           weight;                                    /* the track's weight times its layer's */
+    rasm_animation_loop             loop_mode;                                 /* never FROM_FLAG */
+    uint32_t                        track_count;                               /* the layer's tracks, fading ones too */
+} rasm_animation_state;
+
+RASM_C_API rasm_result      RASM_CALL rasm_animation_layer_init(rasm_animation_layer* layer, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_stop_animation_layer(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, float fade_time);
+RASM_C_API rasm_result      RASM_CALL rasm_set_animation_layer(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, const rasm_animation_layer* desc);
+RASM_C_API rasm_result      RASM_CALL rasm_set_animation_speed(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, float speed);
+RASM_C_API rasm_result      RASM_CALL rasm_seek_animation(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, float clip_time);
+RASM_C_API rasm_result      RASM_CALL rasm_set_animation_weight(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, uint32_t clip, float weight, float fade_time);
+RASM_C_API rasm_result      RASM_CALL rasm_get_animation_state(rasm_renderer* renderer, rasm_entity entity, uint32_t layer, rasm_animation_state* state);
+RASM_C_API rasm_result      RASM_CALL rasm_set_animation_events(rasm_renderer* renderer, rasm_mesh mesh, uint32_t clip, const rasm_animation_event* events, uint32_t count);
+RASM_C_API uint32_t         RASM_CALL rasm_get_animation_event_count(rasm_renderer* renderer);
+RASM_C_API rasm_result      RASM_CALL rasm_get_animation_event(rasm_renderer* renderer, uint32_t index, rasm_animation_event_hit* hit);
+RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_count(rasm_renderer* renderer, rasm_mesh mesh);
+RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_name(rasm_renderer* renderer, rasm_mesh mesh, uint32_t index, char* buffer, uint32_t capacity);
+RASM_C_API int32_t          RASM_CALL rasm_find_animation_node(rasm_renderer* renderer, rasm_mesh mesh, const char* name);
 
 #ifdef __cplusplus
 }

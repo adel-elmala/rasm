@@ -21,7 +21,7 @@ namespace rasm
     // LODs and meshlets, the animation), its materials, and its textures as KTX2 files. Little-endian, sections 16 B aligned.
     constexpr char                  COOKED_MESH_MAGIC[8]        = {'R', 'A', 'S', 'M', 'M', 'E', 'S', 'H'};
     constexpr uint16_t              COOKED_MESH_MAJOR           = 1;        // a reader refuses another major
-    constexpr uint16_t              COOKED_MESH_MINOR           = 0;        // a newer minor only adds sections, which a reader skips
+    constexpr uint16_t              COOKED_MESH_MINOR           = 1;        // a newer minor only adds sections, which a reader skips (1: NODE_NAMES)
     constexpr uint32_t              COOKED_LAYOUT_VERSION       = 1;        // what the geometry means: bump when the pool layout, the LODs or the meshlets change
 
     constexpr uint32_t              COOKED_FLAG_BLOCK_TEXTURES  = 1;        // textures stored in a block format (BC), which the device must sample
@@ -34,6 +34,7 @@ namespace rasm
         MATERIALS   = 3,
         TEXTURES    = 4,
         BLOBS       = 5,
+        NODE_NAMES  = 6,        // minor 1: the names of the animation's nodes (findAnimationNode); optional
     };
 
     struct CookedHeader

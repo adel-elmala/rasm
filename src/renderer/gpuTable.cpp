@@ -59,6 +59,44 @@ namespace rasm
         return true;
     }
 
+    // New buffers, the old ones freed once the frames that read them are done. They hold nothing yet, so every row goes
+    // to each slot again in its next upload.
+    bool GpuTable::grow(RenderContext &ctx, uint32_t capacity)
+    {
+        if (capacity <= rowCapacity)
+            return true;
+        BufferHandle grown[MAX_FRAMES_IN_FLIGHT] = {};
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+        {
+            grown[i] = ctx.createBuffer({.name = tableName + " " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = static_cast<uint64_t>(rowSize) * capacity});
+            if (!grown[i].isValid())
+            {
+                for (uint32_t j = 0; j < i; ++j)
+                    ctx.destroyBuffer(grown[j]);
+                return false;
+            }
+        }
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+        {
+            ctx.destroyBuffer(buffers[i]);
+            buffers[i] = grown[i];
+        }
+        shadow.resize(static_cast<size_t>(rowSize) * capacity, 0);
+        dirtySlots.resize(capacity, 0);
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+        {
+            const uint8_t bit = static_cast<uint8_t>(1u << i);
+            for (uint32_t row = 0; row < rowCapacity; ++row)
+            {
+                if ((dirtySlots[row] & bit) == 0)
+                    dirtyRows[i].push_back(row);
+                dirtySlots[row] |= bit;
+            }
+        }
+        rowCapacity = capacity;
+        return true;
+    }
+
     void GpuTable::setRow(uint32_t row, const void *data)
     {
         assert(row < rowCapacity);

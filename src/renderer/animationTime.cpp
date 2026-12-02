@@ -13,16 +13,18 @@ namespace rasm
     }
 
     // The clip's time at the base, in doubles, so the GPU's float sum `phase + (clock - base) * speed` stays small.
-    // A looping clip wraps it into one loop. A clip that holds its last pose (or its first, played backwards) is
-    // clamped on the side it moves away from, so it holds there; on the other side it keeps its distance, so a clip
-    // that starts later still waits.
+    // A repeating clip wraps it into one loop, a ping-pong into its two halves (forwards, then back). A clip that holds
+    // its last pose (or its first, played backwards) is clamped on the side it moves away from, so it holds there; on
+    // the other side it keeps its distance, so a clip that starts later still waits.
     float getAnimationPhase(const AnimationPlay &play, float duration, double base)
     {
         double phase = static_cast<double>(play.clipTime) + (base - play.startTime) * static_cast<double>(play.speed);
         if (duration <= 0.0f)
             return 0.0f;
-        if (play.loop)
+        if (play.loop == AnimationLoop::REPEAT)
             phase -= std::floor(phase / duration) * duration;
+        else if (play.loop == AnimationLoop::PING_PONG)
+            phase -= std::floor(phase / (2.0 * duration)) * 2.0 * duration;
         else if (play.speed >= 0.0f)
             phase = std::min(phase, static_cast<double>(duration));
         else

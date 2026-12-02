@@ -325,6 +325,26 @@ namespace rasm
                 name = getString(reader);
         }
 
+        void putNodeNames(ByteWriter &writer, const AnimationRaw &animation)
+        {
+            putU32(writer, static_cast<uint32_t>(animation.nodeNames.size()));
+            for (const std::string &name : animation.nodeNames)
+                putString(writer, name);
+        }
+
+        void getNodeNames(ByteReader &reader, AnimationRaw &animation)
+        {
+            const uint32_t nameCount = getU32(reader);
+            if (!reader.ok || nameCount > (reader.size - reader.at) / 4)
+            {
+                reader.ok = false;
+                return;
+            }
+            animation.nodeNames.resize(nameCount);
+            for (std::string &name : animation.nodeNames)
+                name = getString(reader);
+        }
+
         void putMaterials(ByteWriter &writer, const CookedModel &model)
         {
             putU32(writer, static_cast<uint32_t>(model.materials.size()));
@@ -557,6 +577,8 @@ namespace rasm
             }
             if (animation.morphTargetNames.size() > animation.morphWeights.size())
                 return "the morph target names";
+            if (animation.nodeNames.size() > animation.nodes.size())
+                return "the node names";
             for (const AnimationClipRaw &clip : animation.clips)
             {
                 for (const AnimationSampler &sampler : clip.samplers)
@@ -642,18 +664,20 @@ namespace rasm
     {
         ZoneScoped;
 
-        ByteWriter sections[5];
-        const CookedSection types[5] = {CookedSection::SUB_MESHES, CookedSection::ANIMATION, CookedSection::MATERIALS, CookedSection::TEXTURES, CookedSection::BLOBS};
+        ByteWriter sections[6];
+        const CookedSection types[6] = {CookedSection::SUB_MESHES, CookedSection::ANIMATION, CookedSection::MATERIALS, CookedSection::TEXTURES, CookedSection::BLOBS,
+                                        CookedSection::NODE_NAMES};
         putSubMeshes(sections[0], raw);
         putAnimation(sections[1], raw.animation);
         putMaterials(sections[2], model);
         putTextures(sections[3], model);
         putBlobs(sections[4], model);
+        putNodeNames(sections[5], raw.animation);
 
         ByteWriter file;
         file.bytes.resize(sizeof(CookedHeader) + std::size(sections) * sizeof(CookedSectionEntry), 0);
         pad(file);
-        CookedSectionEntry entries[5] = {};
+        CookedSectionEntry entries[6] = {};
         for (size_t i = 0; i < std::size(sections); ++i)
         {
             pad(sections[i]);
@@ -725,6 +749,9 @@ namespace rasm
                 break;
             case CookedSection::BLOBS:
                 getBlobs(reader, model, entry.offset);
+                break;
+            case CookedSection::NODE_NAMES:
+                getNodeNames(reader, raw.animation);
                 break;
             default:
                 continue;
