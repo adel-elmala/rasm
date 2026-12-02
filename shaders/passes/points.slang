@@ -14,7 +14,7 @@
 
 struct PointVertex
 {
-    float4 clipPosition                 : SV_POSITION;
+    centroid float4 clipPosition        : SV_POSITION;
     float2 corner                       : TEXCOORD0;    // -1 to 1 across the point's square, to 3 at the triangle's corners
     nointerpolation float4 color        : COLOR;
     nointerpolation float3 sphere       : TEXCOORD1;    // the sphere's centre depth and radius in view units, and the shape (getPointShape)
@@ -24,9 +24,9 @@ struct PointVertex
 #endif
 #if defined(RASM_PICK)
     nointerpolation float3 position     : POSITION;     // the centre, in render space
-    nointerpolation uint pickRow;
-    nointerpolation uint pickFeature;
-    nointerpolation uint materialIndex;
+    nointerpolation uint pickRow : PICK_ROW;
+    nointerpolation uint pickFeature : PICK_FEATURE;
+    nointerpolation uint materialIndex : MATERIAL;
 #endif
 };
 
@@ -35,28 +35,28 @@ struct PointVertex
 [shader("vertex")]
 PointVertex vertMain(uint vertexID : SV_VertexID)
 {
-    SceneData *scene        = pc.scene;
-    DrawInfo *draw          = scene->drawInfoPtr + getDrawIndex();
-    InstanceData *instance  = scene->instancesPtr + draw->firstInstance;
-    uint base               = uint(scene->geometryPtr[instance->geometryIndex].vertexOffset);
-    PointData style         = (scene->materialsPtr + instance->materialIndex)->points;
+    GpuPtr<SceneData> scene        = pc.scene;
+    GpuPtr<DrawInfo> draw          = (*scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<InstanceData> instance  = (*scene).instancesPtr + (*draw).firstInstance;
+    uint base               = uint((*scene).geometryPtr[(*instance).geometryIndex].vertexOffset);
+    PointData style         = (*((*scene).materialsPtr + (*instance).materialIndex)).points;
     PointChunk chunk        = loadPointChunk(scene, base);
     uint point              = vertexID / POINT_INDICES;
     uint vertex             = vertexID - point * POINT_INDICES;
     float2 corner           = float2(vertex == 1 ? 3.0 : -1.0, vertex == 2 ? 3.0 : -1.0);
-    uint2 packed            = scene->pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
+    uint2 packed            = (*scene).pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
     float3 local            = chunk.boxMin + float3(packed.x & 0xFFFF, packed.x >> 16, packed.y & 0xFFFF) * chunk.boxStep;
 
     float4x4 world          = getWorldMatrix(scene, instance);
     float3 position         = mul(world, float4(local, 1.0)).xyz;
-    float4 viewPosition     = mul(scene->view, float4(position, 1.0));
-    float4 clip             = mul(scene->projection, viewPosition);
+    float4 viewPosition     = mul((*scene).view, float4(position, 1.0));
+    float4 clip             = mul((*scene).projection, viewPosition);
     // A fixed size reads neither the spacing nor the finer share.
     bool adaptive           = (style.flags & POINT_ADAPTIVE) != 0;
     float spacing           = adaptive ? getWorldSpacing(chunk.spacing, world) : 0.0;
-    float finer             = adaptive ? getPointFinerShare(instance->meshletVisibility, local) : 0.0;
+    float finer             = adaptive ? getPointFinerShare((*instance).meshletVisibility, local) : 0.0;
     float diameter          = getPointDiameter(scene, style, spacing, finer, clip.w);
-    float pixelWorld        = 2.0 * max(abs(clip.w), 1e-6) / (abs(scene->projection[1][1]) * float(scene->viewportHeight));
+    float pixelWorld        = 2.0 * max(abs(clip.w), 1e-6) / (abs((*scene).projection[1][1]) * float((*scene).viewportHeight));
     float radius            = 0.5 * diameter * pixelWorld;
     float shape             = getPointShape(style, diameter);
 #if defined(RASM_ALPHA_TO_COVERAGE)
@@ -65,35 +65,35 @@ PointVertex vertMain(uint vertexID : SV_VertexID)
     // pixel past the square, so that no sample of those pixels lies outside it. That costs about a fifth more for these
     // points (twice the triangle's area), so a view drawn by triangles only keeps the triangle, which leaves out the
     // samples of a pixel's edge beyond the square's left, bottom and diagonal sides.
-    if (shape == POINT_SHAPE_PIXELS && scene->pointRasterPtr != nullptr)
+    if (shape == POINT_SHAPE_PIXELS && notNull((*scene).pointRasterPtr))
         corner             *= 1.0 + 1.0 / diameter;
 #endif
 
     PointVertex output;
     output.sphere           = float3(-viewPosition.z, radius, shape);
     if (shape == POINT_SHAPE_SPHERE)
-        clip                = mul(scene->projection, viewPosition + float4(0.0, 0.0, radius, 0.0));
-    clip.xy                += corner * diameter / float2(scene->viewportWidth, scene->viewportHeight) * clip.w;
+        clip                = mul((*scene).projection, viewPosition + float4(0.0, 0.0, radius, 0.0));
+    clip.xy                += corner * diameter / float2((*scene).viewportWidth, (*scene).viewportHeight) * clip.w;
     output.clipPosition     = clip;
     output.corner           = corner;
     float colormapAt        = getPointColormapPosition(style, chunk, packed.y >> 16);
     output.color            = getPointBaseColor(scene, style, chunk, base, point);
     if (colormapAt >= 0.0)
-        output.color *= gTextures[style.colormap].SampleLevel(getColormapCoordinate(colormapAt), 0.0);
+        output.color *= getTexture(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0);
     if (colormapAt == POINT_OUT_OF_RANGE)
         output.color = float4(0.0);
     // An out-of-range scalar without clamp draws nothing.
     if (output.color.a <= 0.0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
 #if defined(RASM_MOTION_VECTORS)
-    output.currentClip      = removeJitter(scene, mul(scene->projection, viewPosition));
-    output.previousClip     = mul(scene->previousViewProjection, float4(getPreviousWorldPosition(scene, instance, local), 1.0));
+    output.currentClip      = removeJitter(scene, mul((*scene).projection, viewPosition));
+    output.previousClip     = mul((*scene).previousViewProjection, float4(getPreviousWorldPosition(scene, instance, local), 1.0));
 #endif
 #if defined(RASM_PICK)
     output.position         = position;
-    output.pickRow          = draw->firstInstance;
+    output.pickRow          = (*draw).firstInstance;
     output.pickFeature      = point;
-    output.materialIndex    = instance->materialIndex;
+    output.materialIndex    = (*instance).materialIndex;
     if ((getPickSkip() & PICK_SKIP_POINTS) != 0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
 #endif
@@ -101,11 +101,11 @@ PointVertex vertMain(uint vertexID : SV_VertexID)
 }
 
 // The depth of a SPHERE point's surface under the pixel (getSphereDepth), the others' at their centre.
-float getPointDepth(SceneData *scene, PointVertex input, float distance2)
+float getPointDepth(GpuPtr<SceneData> scene, PointVertex input, float distance2)
 {
     if (input.sphere.z != POINT_SHAPE_SPHERE)
         return input.clipPosition.z;
-    return getSphereDepth(scene->projection, input.sphere.x, input.sphere.y, distance2);
+    return getSphereDepth((*scene).projection, input.sphere.x, input.sphere.y, distance2);
 }
 
 float getPointCoverage(PointVertex input, float distance2)
@@ -169,7 +169,7 @@ PickOutput pickMain(PointVertex input)
     if (getPointCoverage(input, distance2) < 0.5)
         discard;
     // The view's rows are the camera's axes in render space, the third pointing back at the camera.
-    float3 toCamera = pc.scene->projection[3][3] == 1.0 ? pc.scene->view[2].xyz : -input.position;
+    float3 toCamera = (*pc.scene).projection[3][3] == 1.0 ? (*pc.scene).view[2].xyz : -input.position;
     PickOutput output;
     output.id       = uint4(input.pickRow + 1, input.pickFeature, PICK_HIT_FEATURE | PICK_HIT_POINT, input.materialIndex);
     output.position = uint4(asuint(input.position), packPickNormal(normalize(toCamera + float3(0.0, 1e-20, 0.0))));

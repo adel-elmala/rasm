@@ -231,8 +231,8 @@ static rasm_material createGroundMaterial(rasm_renderer *renderer)
 
 /* The shaders, in Slang. Each pipeline sees RASM's bindless textures at set 0 and 16 bytes of push constants. */
 static const char *HISTOGRAM_SHADER =
-    "[[vk::binding(0, 0)]] Sampler2D gTextures[];\n"
-    "struct Push { uint* bins; uint source; uint clear; };\n"
+    "#include \"gpuPtr.slang\"\n"
+    "struct Push { GpuPtr<uint> bins; uint source; uint clear; };\n"
     "[[vk::push_constant]] ConstantBuffer<Push> pc;\n"
     "groupshared uint gBins[64];\n"
     "[shader(\"compute\")] [numthreads(16, 16, 1)]\n"
@@ -242,20 +242,20 @@ static const char *HISTOGRAM_SHADER =
     "    if (index < 64) gBins[index] = 0;\n"
     "    GroupMemoryBarrierWithGroupSync();\n"
     "    uint width, height;\n"
-    "    gTextures[pc.source].GetDimensions(width, height);\n"
+    "    getTexture(pc.source).GetDimensions(width, height);\n"
     "    if (id.x < width && id.y < height)\n"
     "    {\n"
-    "        float3 color = gTextures[pc.source].SampleLevel((float2(id.xy) + 0.5) / float2(width, height), 0).rgb;\n"
+    "        float3 color = getTexture(pc.source).SampleLevel((float2(id.xy) + 0.5) / float2(width, height), 0).rgb;\n"
     "        float brightness = sqrt(saturate(dot(color, float3(0.2126, 0.7152, 0.0722))));\n"
     "        InterlockedAdd(gBins[min(uint(brightness * 64.0), 63u)], 1u);\n"
     "    }\n"
     "    GroupMemoryBarrierWithGroupSync();\n"
-    "    if (index < 64 && gBins[index] != 0) InterlockedAdd(pc.bins[index], gBins[index]);\n"
+    "    if (index < 64 && gBins[index] != 0) atomicAdd(pc.bins, index, gBins[index]);\n"
     "}\n";
 
 /* One triangle over the whole output; uv (0, 0) is the top-left corner. */
 #define FULL_SCREEN                                                                               \
-    "[[vk::binding(0, 0)]] Sampler2D gTextures[];\n"                                              \
+    "#include \"gpuPtr.slang\"\n"                                                                 \
     "struct VSOutput { float4 position : SV_POSITION; float2 uv : TEXCOORD0; };\n"                \
     "[shader(\"vertex\")] VSOutput vertMain(uint vertexID : SV_VertexID)\n"                       \
     "{\n"                                                                                         \
@@ -266,28 +266,28 @@ static const char *HISTOGRAM_SHADER =
     "}\n"
 
 static const char *ADAPT_SHADER = FULL_SCREEN
-    "struct Push { uint* bins; uint previous; uint padding; };\n"
+    "struct Push { GpuPtr<uint> bins; uint previous; uint padding; };\n"
     "[[vk::push_constant]] ConstantBuffer<Push> pc;\n"
     "[shader(\"fragment\")] float4 fragMain(VSOutput input) : SV_TARGET\n"
     "{\n"
     "    float sum = 0.0, weighted = 0.0;\n"
     "    for (uint i = 0; i < 64; ++i) { sum += float(pc.bins[i]); weighted += float(pc.bins[i]) * (float(i) + 0.5) / 64.0; }\n"
     "    float mean = sum > 0.0 ? weighted / sum : 0.5;\n"
-    "    float previous = gTextures[pc.previous].SampleLevel(float2(0.5, 0.5), 0).r;\n"
+    "    float previous = getTexture(pc.previous).SampleLevel(float2(0.5, 0.5), 0).r;\n"
     "    float adapted = previous > 0.0 ? lerp(previous, mean, 0.1) : mean;\n"
     "    return float4(adapted, adapted, adapted, 1.0);\n"
     "}\n";
 
 static const char *GRADE_SHADER = FULL_SCREEN
-    "struct Params { uint* bins; float vignette; float radius; float targetBrightness; float exposureLimit;\n"
+    "struct Params { GpuPtr<uint> bins; float vignette; float radius; float targetBrightness; float exposureLimit;\n"
     "                float tintR; float tintG; float tintB; float panelGray; uint panelX; uint panelWidth; uint panelHeight; uint padding; };\n"
-    "struct Push { Params* params; uint source; uint adapt; };\n"
+    "struct Push { GpuPtr<Params> params; uint source; uint adapt; };\n"
     "[[vk::push_constant]] ConstantBuffer<Push> pc;\n"
     "[shader(\"fragment\")] float4 fragMain(VSOutput input) : SV_TARGET\n"
     "{\n"
     "    Params p = *pc.params;\n"
     "    uint width, height;\n"
-    "    gTextures[pc.source].GetDimensions(width, height);\n"
+    "    getTexture(pc.source).GetDimensions(width, height);\n"
     "    float2 pixel = input.position.xy;\n"
     "    float panelTop = float(height) - 16.0 - float(p.panelHeight);\n"
     "    if (pixel.x >= float(p.panelX) && pixel.x < float(p.panelX + p.panelWidth) && pixel.y >= panelTop && pixel.y < panelTop + float(p.panelHeight))\n"
@@ -299,8 +299,8 @@ static const char *GRADE_SHADER = FULL_SCREEN
     "        bool inBar = panelTop + float(p.panelHeight) - pixel.y < bar;\n"
     "        return inBar ? float4(0.9, 0.75, 0.35, 1.0) : float4(p.panelGray, p.panelGray, p.panelGray, 1.0);\n"
     "    }\n"
-    "    float3 color = gTextures[pc.source].Sample(input.uv).rgb;\n"
-    "    float adapted = gTextures[pc.adapt].SampleLevel(float2(0.5, 0.5), 0).r;\n"
+    "    float3 color = getTexture(pc.source).Sample(input.uv).rgb;\n"
+    "    float adapted = getTexture(pc.adapt).SampleLevel(float2(0.5, 0.5), 0).r;\n"
     "    float exposure = clamp(p.targetBrightness / max(adapted, 0.001), 1.0 / p.exposureLimit, p.exposureLimit);\n"
     "    color *= exposure * exposure * float3(p.tintR, p.tintG, p.tintB);\n"
     "    float distance = length(input.uv - 0.5) / 0.7071;\n"

@@ -19,9 +19,9 @@ groupshared uint activeTargets[MAX_MORPH_TARGETS];
 groupshared float activeWeights[MAX_MORPH_TARGETS];
 groupshared uint activeCount;
 
-float3x4 loadJoint(AnimationFrame *frame, uint joint)
+float3x4 loadJoint(GpuPtr<AnimationFrame> frame, uint joint)
 {
-    float4 *rows = frame->joints + joint * 3;
+    GpuPtr<float4> rows = (*frame).joints + joint * 3;
     float3x4 m;
     m[0] = rows[0];
     m[1] = rows[1];
@@ -69,22 +69,22 @@ float3 safeNormalize(float3 v, float3 fallback)
 void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     // Every return before the barriers is uniform over the group.
-    AnimationFrame *frame = pc.frame;
-    if (groupId.x >= frame->entityCount)
+    GpuPtr<AnimationFrame> frame = pc.frame;
+    if (groupId.x >= (*frame).entityCount)
         return;
-    AnimatedEntity entity = frame->entities[groupId.x];
+    AnimatedEntity entity = (*frame).entities[groupId.x];
     if (entity.clip == STOPPED_CLIP)
         return;
-    AnimationMeshData *mesh = entity.mesh;
+    GpuPtr<AnimationMeshData> mesh = entity.mesh;
     uint groupFirst = groupId.y * SKIN_GROUP_SIZE;
-    if (groupFirst >= mesh->skinnedVertexCount)
+    if (groupFirst >= (*mesh).skinnedVertexCount)
         return;
 
     // The entity's skinned vertices are its posed sub-meshes' one after another.
     int found = -1;
-    for (uint k = 0; k < mesh->subMeshCount; ++k)
+    for (uint k = 0; k < (*mesh).subMeshCount; ++k)
     {
-        AnimationSubMeshData candidate = mesh->subMeshes[k];
+        AnimationSubMeshData candidate = (*mesh).subMeshes[k];
         if (candidate.vertexCount > 0 && groupFirst >= candidate.firstSkinnedVertex && groupFirst < candidate.firstSkinnedVertex + candidate.vertexCount)
         {
             found = int(k);
@@ -93,14 +93,14 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
     if (found < 0)
         return;
-    AnimationSubMeshData subMesh = mesh->subMeshes[found];
-    GeometryData *geometry = frame->geometry + subMesh.geometryIndex;
-    uint targetCount = geometry->morphOffset >= 0 ? geometry->morphTargetCount : 0;
+    AnimationSubMeshData subMesh = (*mesh).subMeshes[found];
+    GpuPtr<GeometryData> geometry = (*frame).geometry + subMesh.geometryIndex;
+    uint targetCount = (*geometry).morphOffset >= 0 ? (*geometry).morphTargetCount : 0;
 
     // Targets whose weight is 0 are left out, so they cost no read of their deltas.
     if (targetCount > 0)
     {
-        float *weights = frame->weights + entity.firstWeight + subMesh.firstWeight;
+        GpuPtr<float> weights = (*frame).weights + entity.firstWeight + subMesh.firstWeight;
         for (uint t = threadId.x; t < targetCount; t += SKIN_GROUP_SIZE)
             groupWeights[t] = weights[t];
         GroupMemoryBarrierWithGroupSync();
@@ -124,7 +124,7 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint local = groupFirst + threadId.x - subMesh.firstSkinnedVertex;
     if (local >= subMesh.vertexCount)
         return;
-    VertexFull source = frame->vertices[uint(geometry->vertexOffset) + local];
+    VertexFull source = (*frame).vertices[uint((*geometry).vertexOffset) + local];
 
     // pos = base + sum of w_t * delta_t, the same for the normal and the tangent, which are renormalized.
     uint active = targetCount > 0 ? activeCount : 0;
@@ -134,7 +134,7 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         float3 tangent = source.tangent.xyz;
         for (uint a = 0; a < active; ++a)
         {
-            MorphDelta delta = frame->morphs[uint(geometry->morphOffset) + activeTargets[a] * subMesh.vertexCount + local];
+            MorphDelta delta = (*frame).morphs[uint((*geometry).morphOffset) + activeTargets[a] * subMesh.vertexCount + local];
             float weight = activeWeights[a];
             float2 normalXY = unpackHalves(delta.normalTangent[0]);
             float2 normalZTangentX = unpackHalves(delta.normalTangent[1]);
@@ -152,7 +152,7 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     VertexFull posed = source;
     if (subMesh.jointCount > 0)
     {
-        SkinVertex skin = frame->skins[uint(geometry->skinOffset) + local];
+        SkinVertex skin = (*frame).skins[uint((*geometry).skinOffset) + local];
         uint4 joints = uint4(skin.joints.x & 0xFFFF, skin.joints.x >> 16, skin.joints.y & 0xFFFF, skin.joints.y >> 16);
         float4 weights = float4(skin.weights.x & 0xFFFF, skin.weights.x >> 16, skin.weights.y & 0xFFFF, skin.weights.y >> 16) / 65535.0;
 
@@ -167,6 +167,6 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         // mirroring entity.
         posed.tangent = float4(mul(m3, source.tangent.xyz), determinant(m3) < 0.0 ? -source.tangent.w : source.tangent.w);
     }
-    frame->skinnedVertices[entity.firstSkinnedVertex + groupFirst + threadId.x] = posed;
+    (*frame).skinnedVertices[entity.firstSkinnedVertex + groupFirst + threadId.x] = posed;
 }
 // clang-format on

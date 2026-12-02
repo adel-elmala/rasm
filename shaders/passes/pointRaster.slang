@@ -24,17 +24,17 @@ static const uint   POINT_RASTER_GROUP_SIZE = 256;
 [numthreads(1, 1, 1)]
 void resetMain()
 {
-    PointRasterHeader *header       = pc.scene->pointRasterPtr;
-    header->rasterGroups            = 0;
-    header->rasterY                 = 1;
-    header->rasterZ                 = 1;
-    header->clearGroups             = 0;
-    header->clearY                  = 1;
-    header->clearZ                  = 1;
-    header->rectMinX                = 0xFFFFFFFF;
-    header->rectMinY                = 0xFFFFFFFF;
-    header->rectMaxX                = 0;
-    header->rectMaxY                = 0;
+    GpuPtr<PointRasterHeader> header       = (*pc.scene).pointRasterPtr;
+    storeField(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, 0);
+    storeField(header, rasterY, POINT_RASTER_Y_OFFSET, 1);
+    storeField(header, rasterZ, POINT_RASTER_Z_OFFSET, 1);
+    storeField(header, clearGroups, POINT_RASTER_CLEAR_GROUPS_OFFSET, 0);
+    storeField(header, clearY, POINT_RASTER_CLEAR_Y_OFFSET, 1);
+    storeField(header, clearZ, POINT_RASTER_CLEAR_Z_OFFSET, 1);
+    storeField(header, rectMinX, POINT_RASTER_RECT_MIN_X_OFFSET, 0xFFFFFFFF);
+    storeField(header, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET, 0xFFFFFFFF);
+    storeField(header, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET, 0);
+    storeField(header, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET, 0);
 }
 
 // The rect's words to 0: no point, as depth 0 is the far plane at infinity. Each thread a pixel of the rect or more;
@@ -43,14 +43,14 @@ void resetMain()
 [numthreads(POINT_CLEAR_GROUP_SIZE, 1, 1)]
 void clearMain(uint3 threadId : SV_DispatchThreadID)
 {
-    SceneData *scene    = pc.scene;
-    PointRasterHeader *header = scene->pointRasterPtr;
-    uint2 low           = uint2(header->rectMinX, header->rectMinY);
-    uint width          = header->rectMaxX - low.x + 1;
-    uint pixels         = width * (header->rectMaxY - low.y + 1);
-    uint stride         = header->clearGroups * POINT_CLEAR_GROUP_SIZE;
+    GpuPtr<SceneData> scene    = pc.scene;
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
+    uint2 low           = uint2((*header).rectMinX, (*header).rectMinY);
+    uint width          = (*header).rectMaxX - low.x + 1;
+    uint pixels         = width * ((*header).rectMaxY - low.y + 1);
+    uint stride         = (*header).clearGroups * POINT_CLEAR_GROUP_SIZE;
     for (uint i = threadId.x; i < pixels; i += stride)
-        scene->pointPixelsPtr[(low.y + i / width) * scene->viewportWidth + low.x + i % width] = 0;
+        (*scene).pointPixelsPtr[(low.y + i / width) * (*scene).viewportWidth + low.x + i % width] = 0;
 }
 
 // The pixels of a point's shape (getPointShape), as the triangle path's fragment test takes them: those whose centre
@@ -60,20 +60,20 @@ void clearMain(uint3 threadId : SV_DispatchThreadID)
 // its triangle's. A pixel whose centre lies on the shape's edge is taken as the triangle's rasterizer takes it: on the
 // left and the right edge, and on the top but not the bottom one (the top-left rule, the triangle's bottom side being
 // the square's), so a point of d pixels takes at most ceil(d) + 1 columns and ceil(d) rows.
-void rasterPoint(SceneData *scene, float4 viewPosition, float diameter, float shape, uint id, uint thinned)
+void rasterPoint(GpuPtr<SceneData> scene, float4 viewPosition, float diameter, float shape, uint id, uint thinned)
 {
-    float4 clip         = mul(scene->projection, viewPosition);
-    float pixelWorld    = 2.0 * max(abs(clip.w), 1e-6) / (abs(scene->projection[1][1]) * float(scene->viewportHeight));
+    float4 clip         = mul((*scene).projection, viewPosition);
+    float pixelWorld    = 2.0 * max(abs(clip.w), 1e-6) / (abs((*scene).projection[1][1]) * float((*scene).viewportHeight));
     float radius        = 0.5 * diameter * pixelWorld;
     if (shape == POINT_SHAPE_SPHERE)
-        clip            = mul(scene->projection, viewPosition + float4(0.0, 0.0, radius, 0.0));
+        clip            = mul((*scene).projection, viewPosition + float4(0.0, 0.0, radius, 0.0));
     if (clip.w <= 0.0)
         return;
     float depth         = clip.z / clip.w;
     // Past the near plane, or at the far plane's infinity, whose depth 0 is "no point".
     if (!(depth > 0.0 && depth <= 1.0))
         return;
-    float2 size         = float2(scene->viewportWidth, scene->viewportHeight);
+    float2 size         = float2((*scene).viewportWidth, (*scene).viewportHeight);
     float2 ndc          = clip.xy / clip.w;
     float2 center       = round(float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size * 256.0) / 256.0;
     float reach         = 0.5 * diameter;
@@ -97,7 +97,7 @@ void rasterPoint(SceneData *scene, float4 viewPosition, float diameter, float sh
                 if (shape == POINT_SHAPE_SPHERE)
                 {
                     // Past a finite far plane the rim's depth is below 0, which as bits would beat every point.
-                    float rim   = getSphereDepth(scene->projection, -viewPosition.z, radius, distance2);
+                    float rim   = getSphereDepth((*scene).projection, -viewPosition.z, radius, distance2);
                     if (!(rim > 0.0))
                         continue;
                     bits        = (asuint(rim) & ~1u) | thinned;
@@ -105,7 +105,7 @@ void rasterPoint(SceneData *scene, float4 viewPosition, float diameter, float sh
             }
             // No read first to skip a losing point's atomic: the atomic returns nothing, so the thread does not wait
             // for it, and a read that it waits on cost more (measured, RTX 3060).
-            InterlockedMax(scene->pointPixelsPtr[uint(y) * scene->viewportWidth + uint(x)], uint64_t(bits) << 32 | uint64_t(id));
+            atomicMax((*scene).pointPixelsPtr, uint(y) * (*scene).viewportWidth + uint(x), uint64_t(bits) << 32 | uint64_t(id));
         }
     }
 }
@@ -116,35 +116,35 @@ void rasterPoint(SceneData *scene, float4 viewPosition, float diameter, float sh
 [numthreads(POINT_RASTER_GROUP_SIZE, 1, 1)]
 void rasterMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene        = pc.scene;
-    uint2 batch             = scene->pointBatchesPtr[groupId.x];
+    GpuPtr<SceneData> scene        = pc.scene;
+    uint2 batch             = (*scene).pointBatchesPtr[groupId.x];
     uint row                = batch.x;
     uint first              = batch.y & 0xFFFF;
     uint count              = (batch.y >> 16) & 0x7FFF;
     uint thinned            = (batch.y & POINT_BATCH_THINNED) != 0 ? 1 : 0;
-    InstanceData *instance  = scene->instancesPtr + row;
-    uint base               = uint(scene->geometryPtr[instance->geometryIndex].vertexOffset);
-    PointData style         = (scene->materialsPtr + instance->materialIndex)->points;
+    GpuPtr<InstanceData> instance  = (*scene).instancesPtr + row;
+    uint base               = uint((*scene).geometryPtr[(*instance).geometryIndex].vertexOffset);
+    PointData style         = (*((*scene).materialsPtr + (*instance).materialIndex)).points;
     PointChunk chunk        = loadPointChunk(scene, base);
     float4x4 world          = getWorldMatrix(scene, instance);
     bool adaptive           = (style.flags & POINT_ADAPTIVE) != 0;
     float spacing           = adaptive ? getWorldSpacing(chunk.spacing, world) : 0.0;
     // Read once: the atomics below keep the compiler from moving loads through the instance out of the loop.
-    int lod                 = instance->meshletVisibility;
+    int lod                 = (*instance).meshletVisibility;
     for (uint i = threadId.x; i < count; i += POINT_RASTER_GROUP_SIZE)
     {
         uint point          = first + i;
-        uint2 packed        = scene->pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
+        uint2 packed        = (*scene).pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
         // A point the triangles would collapse (a clear color, a scalar out of the range, a clear colormap entry)
         // writes nothing, so the point behind it wins, as by triangles. The batch's style is the group's own.
         float colormapAt    = getPointColormapPosition(style, chunk, packed.y >> 16);
         if (style.color.a <= 0.0 || colormapAt == POINT_OUT_OF_RANGE ||
-            (colormapAt >= 0.0 && gTextures[style.colormap].SampleLevel(getColormapCoordinate(colormapAt), 0.0).a <= 0.0))
+            (colormapAt >= 0.0 && getTexture(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0).a <= 0.0))
             continue;
         float3 local        = chunk.boxMin + float3(packed.x & 0xFFFF, packed.x >> 16, packed.y & 0xFFFF) * chunk.boxStep;
         float3 position     = mul(world, float4(local, 1.0)).xyz;
-        float4 viewPosition = mul(scene->view, float4(position, 1.0));
-        float w             = mul(scene->projection, viewPosition).w;
+        float4 viewPosition = mul((*scene).view, float4(position, 1.0));
+        float w             = mul((*scene).projection, viewPosition).w;
         // The fixed size is its own call, which compiles to the size alone.
         float diameter      = adaptive ? getPointDiameter(scene, style, spacing, getPointFinerShare(lod, local), w) : getPointDiameter(scene, style, 0.0, 0.0, w);
         rasterPoint(scene, viewPosition, diameter, getPointShape(style, diameter), row << 16 | point, thinned);
@@ -160,16 +160,16 @@ struct ResolveVertex
 [shader("vertex")]
 ResolveVertex resolveVert(uint vertexID : SV_VertexID)
 {
-    SceneData *scene    = pc.scene;
-    PointRasterHeader *header = scene->pointRasterPtr;
-    float2 low          = float2(header->rectMinX, header->rectMinY);
-    float2 high         = float2(header->rectMaxX, header->rectMaxY) + 1.0;
+    GpuPtr<SceneData> scene    = pc.scene;
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
+    float2 low          = float2((*header).rectMinX, (*header).rectMinY);
+    float2 high         = float2((*header).rectMaxX, (*header).rectMaxY) + 1.0;
     // The quad's corners 0, 1, 2 and 2, 1, 3, in pixels, then to clip space (y up).
     uint corner         = vertexID < 3 ? vertexID : (vertexID == 3 ? 2 : (vertexID == 4 ? 1 : 3));
     float2 pixel        = float2((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y);
-    if (header->rectMinX > header->rectMaxX)
+    if ((*header).rectMinX > (*header).rectMaxX)
         pixel           = float2(0.0);
-    float2 size         = float2(scene->viewportWidth, scene->viewportHeight);
+    float2 size         = float2((*scene).viewportWidth, (*scene).viewportHeight);
     ResolveVertex output;
     output.position     = float4(pixel.x / size.x * 2.0 - 1.0, 1.0 - pixel.y / size.y * 2.0, 0.0, 1.0);
     return output;
@@ -194,11 +194,11 @@ struct ResolveOutput
 static const uint   POINT_FILL_MIN_NEIGHBOURS   = 6;
 static const float  POINT_FILL_DEPTH_TOLERANCE  = 0.05;
 
-uint64_t getHoleFill(SceneData *scene, uint2 pixel)
+uint64_t getHoleFill(GpuPtr<SceneData> scene, uint2 pixel)
 {
-    PointRasterHeader *header = scene->pointRasterPtr;
-    int2 low                = int2(header->rectMinX, header->rectMinY);
-    int2 high               = int2(header->rectMaxX, header->rectMaxY);
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
+    int2 low                = int2((*header).rectMinX, (*header).rectMinY);
+    int2 high               = int2((*header).rectMaxX, (*header).rectMaxY);
     uint64_t nearest        = 0;
     float farthest          = 2.0;
     uint filled             = 0;
@@ -209,7 +209,7 @@ uint64_t getHoleFill(SceneData *scene, uint2 pixel)
             int2 neighbour  = int2(pixel) + int2(dx, dy);
             if ((dx == 0 && dy == 0) || any(neighbour < low) || any(neighbour > high))
                 continue;
-            uint64_t word   = scene->pointPixelsPtr[uint(neighbour.y) * scene->viewportWidth + uint(neighbour.x)];
+            uint64_t word   = (*scene).pointPixelsPtr[uint(neighbour.y) * (*scene).viewportWidth + uint(neighbour.x)];
             uint depthBits  = uint(word >> 32);
             if (depthBits == 0)
                 continue;
@@ -229,13 +229,13 @@ uint64_t getHoleFill(SceneData *scene, uint2 pixel)
 [shader("fragment")]
 ResolveOutput resolveFrag(ResolveVertex input)
 {
-    SceneData *scene        = pc.scene;
-    PointRasterHeader *header = scene->pointRasterPtr;
+    GpuPtr<SceneData> scene        = pc.scene;
+    GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;
     uint2 pixel             = uint2(input.position.xy);
     // A helper lane of a quad on the rect's edge can lie outside it, where the words were not cleared this frame (and
     // past the last row, outside the buffer): it reads no word.
-    bool inside             = all(pixel >= uint2(header->rectMinX, header->rectMinY)) && all(pixel <= uint2(header->rectMaxX, header->rectMaxY));
-    uint64_t word           = inside ? scene->pointPixelsPtr[pixel.y * scene->viewportWidth + pixel.x] : 0;
+    bool inside             = all(pixel >= uint2((*header).rectMinX, (*header).rectMinY)) && all(pixel <= uint2((*header).rectMaxX, (*header).rectMaxY));
+    uint64_t word           = inside ? (*scene).pointPixelsPtr[pixel.y * (*scene).viewportWidth + pixel.x] : 0;
     if (inside && (word >> 32) == 0)
         word                = getHoleFill(scene, pixel);
     uint depthBits          = uint(word >> 32);
@@ -247,16 +247,16 @@ ResolveOutput resolveFrag(ResolveVertex input)
         return (ResolveOutput)0;
     }
     uint id                 = uint(word);
-    InstanceData *instance  = scene->instancesPtr + (id >> 16);
+    GpuPtr<InstanceData> instance  = (*scene).instancesPtr + (id >> 16);
     uint point              = id & 0xFFFF;
-    uint base               = uint(scene->geometryPtr[instance->geometryIndex].vertexOffset);
-    PointData style         = (scene->materialsPtr + instance->materialIndex)->points;
+    uint base               = uint((*scene).geometryPtr[(*instance).geometryIndex].vertexOffset);
+    PointData style         = (*((*scene).materialsPtr + (*instance).materialIndex)).points;
     PointChunk chunk        = loadPointChunk(scene, base);
-    uint2 packed            = scene->pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
+    uint2 packed            = (*scene).pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
     float colormapAt        = getPointColormapPosition(style, chunk, packed.y >> 16);
     float4 color            = getPointBaseColor(scene, style, chunk, base, point);
     if (colormapAt >= 0.0)
-        color *= gTextures[NonUniformResourceIndex(style.colormap)].SampleLevel(getColormapCoordinate(colormapAt), 0.0);
+        color *= getTexture(NonUniformResourceIndex(style.colormap)).SampleLevel(getColormapCoordinate(colormapAt), 0.0);
     if (colormapAt == POINT_OUT_OF_RANGE)
         color = float4(0.0);
     if (color.a <= 0.0)
@@ -269,8 +269,8 @@ ResolveOutput resolveFrag(ResolveVertex input)
 #if defined(RASM_MOTION_VECTORS)
     float3 local            = chunk.boxMin + float3(packed.x & 0xFFFF, packed.x >> 16, packed.y & 0xFFFF) * chunk.boxStep;
     float3 position         = mul(getWorldMatrix(scene, instance), float4(local, 1.0)).xyz;
-    float4 currentClip      = removeJitter(scene, mul(scene->projection, mul(scene->view, float4(position, 1.0))));
-    float4 previousClip     = mul(scene->previousViewProjection, float4(getPreviousWorldPosition(scene, instance, local), 1.0));
+    float4 currentClip      = removeJitter(scene, mul((*scene).projection, mul((*scene).view, float4(position, 1.0))));
+    float4 previousClip     = mul((*scene).previousViewProjection, float4(getPreviousWorldPosition(scene, instance, local), 1.0));
     output.motion           = float4(getMotion(currentClip, previousClip), 0.0, 0.0);
 #endif
     output.depth            = asfloat(depthBits & ~1u);

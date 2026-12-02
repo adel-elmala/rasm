@@ -26,28 +26,28 @@ static const float  MOTION_FULL_PIXELS          = 16.0;
 // Must match gfx::InspectParams; validateRasmStructs checks it through pc.
 struct InspectParams
 {
-    SceneData*  scene;          // the view's, for DEPTH, HIZ and CLUSTERS
-    uint        mode;
-    uint        source;         // bindless index of the texture
-    uint        target;         // storage slot of the capture target
-    uint        flags;
-    uint        channel;        // 0 all, 1 to 4 one as gray
-    uint        face;
-    uint        level;          // HIZ: the level; CLUSTERS: the slice, or INSPECT_TILES
-    uint        sample;
-    uint        sourceWidth;    // of the level, in texels
-    uint        sourceHeight;
-    uint        width;          // of the region written
-    uint        height;
-    float       exposure;
-    float       depthRange;
+    GpuPtr<SceneData> scene;       // the view's, for DEPTH, HIZ and CLUSTERS
+    uint              mode;
+    uint              source;      // bindless index of the texture
+    uint              target;      // storage slot of the capture target
+    uint              flags;
+    uint              channel;     // 0 all, 1 to 4 one as gray
+    uint              face;
+    uint              level;       // HIZ: the level; CLUSTERS: the slice, or INSPECT_TILES
+    uint              sample;
+    uint              sourceWidth; // of the level, in texels
+    uint              sourceHeight;
+    uint              width;       // of the region written
+    uint              height;
+    float             exposure;
+    float             depthRange;
 };
 
 // Must match gfx::InspectPushConstants; validateRasmStructs checks it by name.
 struct InspectPushConstants
 {
-    InspectParams*  params;
-    uint            padding[2];
+    GpuPtr<InspectParams> params;
+    PushConstantPadding2  padding;
 };
 
 [[vk::push_constant]]
@@ -67,15 +67,15 @@ float3 hsvToRgb(float hue, float saturation, float value)
 }
 
 // A source texel of a 2D texture, multisampled or not. INSPECT_ALL_SAMPLES averages the samples, as a box resolve.
-float4 loadTexel(InspectParams *p, uint2 texel)
+float4 loadTexel(GpuPtr<InspectParams> p, uint2 texel)
 {
-    if ((p->flags & INSPECT_FLAG_MULTISAMPLED) == 0)
-        return gTextures[p->source].Load(int3(int2(texel), 0));
-    Sampler2DMS<float4> texture = gMsTextures[p->source];
+    if (((*p).flags & INSPECT_FLAG_MULTISAMPLED) == 0)
+        return getTexture((*p).source).Load(int3(int2(texel), 0));
+    var texture = getMsTexture((*p).source);
     uint width, height, samples;
     texture.GetDimensions(width, height, samples);
-    if (p->sample != INSPECT_ALL_SAMPLES)
-        return texture.Load(int2(texel), int(min(p->sample, samples - 1)));
+    if ((*p).sample != INSPECT_ALL_SAMPLES)
+        return texture.Load(int2(texel), int(min((*p).sample, samples - 1)));
     float4 sum = float4(0.0);
     for (uint s = 0; s < samples; ++s)
         sum += texture.Load(int2(texel), int(s));
@@ -84,13 +84,13 @@ float4 loadTexel(InspectParams *p, uint2 texel)
 
 // A cube face's texel, through its direction (the table of cube map face selection in the Vulkan spec): s and t go
 // from -1 to 1 across the face, t down.
-float4 loadCubeTexel(InspectParams *p, uint2 texel)
+float4 loadCubeTexel(GpuPtr<InspectParams> p, uint2 texel)
 {
-    float2 st   = (float2(texel) + 0.5) / float2(p->sourceWidth, p->sourceHeight) * 2.0 - 1.0;
+    float2 st   = (float2(texel) + 0.5) / float2((*p).sourceWidth, (*p).sourceHeight) * 2.0 - 1.0;
     float s     = st.x;
     float t     = st.y;
     float3 directions[6] = {float3(1.0, -t, -s), float3(-1.0, -t, s), float3(s, 1.0, t), float3(s, -1.0, -t), float3(s, -t, 1.0), float3(-s, -t, -1.0)};
-    return gCubeTextures[p->source].SampleLevel(directions[min(p->face, 5u)], 0.0);
+    return getCubeTexture((*p).source).SampleLevel(directions[min((*p).face, 5u)], 0.0);
 }
 
 // The view depth of a reversed-Z depth, through the view's projection (it has no skew): depth is
@@ -103,81 +103,81 @@ float getViewDepth(float4x4 projection, float depth)
 
 // A gray from 1 at the camera to 0 at depthRange and beyond, where the sky (depth 0) is too. An orthographic view's
 // depth is linear already: 1 at its near plane, 0 at its far one.
-float3 showDepth(InspectParams *p, float depth)
+float3 showDepth(GpuPtr<InspectParams> p, float depth)
 {
-    if (p->scene->projection[3][3] == 1.0)
+    if ((*(*p).scene).projection[3][3] == 1.0)
         return float3(saturate(depth));
     if (depth <= 0.0)
         return float3(0.0);
-    return float3(saturate(1.0 - getViewDepth(p->scene->projection, depth) / p->depthRange));
+    return float3(saturate(1.0 - getViewDepth((*(*p).scene).projection, depth) / (*p).depthRange));
 }
 
 // The direction as a hue and the length as how far from white: still pixels are white. getMotion's "no place last
 // frame" (2, 2) is black.
-float3 showMotion(InspectParams *p, float2 motion)
+float3 showMotion(GpuPtr<InspectParams> p, float2 motion)
 {
     if (any(motion > 1.5))
         return float3(0.0);
-    float2 pixels   = motion * float2(p->sourceWidth, p->sourceHeight) * float2(1.0, -1.0);   // y up, like the picture
+    float2 pixels   = motion * float2((*p).sourceWidth, (*p).sourceHeight) * float2(1.0, -1.0);   // y up, like the picture
     float hue       = atan2(pixels.y, pixels.x) / (2.0 * 3.14159265) + 0.5;
-    return hsvToRgb(hue, saturate(length(pixels) * p->exposure / MOTION_FULL_PIXELS), 1.0);
+    return hsvToRgb(hue, saturate(length(pixels) * (*p).exposure / MOTION_FULL_PIXELS), 1.0);
 }
 
-float3 showColor(InspectParams *p, float4 color)
+float3 showColor(GpuPtr<InspectParams> p, float4 color)
 {
-    if (p->channel == 0)
-        return encodeSrgb(color.rgb * p->exposure);
-    return encodeSrgb(float3(color[min(p->channel, 4u) - 1] * p->exposure));
+    if ((*p).channel == 0)
+        return encodeSrgb(color.rgb * (*p).exposure);
+    return encodeSrgb(float3(color[min((*p).channel, 4u) - 1] * (*p).exposure));
 }
 
 // The lights of one cluster of the slice, or of one screen tile, as heat; the tiles' edges are darker.
-float3 showClusters(InspectParams *p, uint2 texel, uint2 id)
+float3 showClusters(GpuPtr<InspectParams> p, uint2 texel, uint2 id)
 {
-    uint32_t *clusters  = p->scene->clustersPtr;
-    if (clusters == nullptr)
+    GpuPtr<uint32_t> clusters  = (*(*p).scene).clustersPtr;
+    if (isNull(clusters))
         return float3(0.0);
     uint tile           = texel.x + CLUSTER_TILES_X * texel.y;
-    uint slice          = p->level;
+    uint slice          = (*p).level;
     uint count          = clusters[TILE_COUNTS + tile];
     if (slice < INSPECT_TILES)
         count           = clusters[CLUSTER_COUNTS + tile + CLUSTER_TILES * slice];
     // The last texel of a tile's column or row: the next one shows the next tile.
-    uint2 sourceSize    = uint2(p->sourceWidth, p->sourceHeight);
-    uint2 size          = uint2(p->width, p->height);
+    uint2 sourceSize    = uint2((*p).sourceWidth, (*p).sourceHeight);
+    uint2 size          = uint2((*p).width, (*p).height);
     bool edge           = any((id + 1) * sourceSize / size != id * sourceSize / size);
     return getHeatColor(float(count)) * (edge ? 0.35 : 1.0);
 }
 
-float3 showHiz(InspectParams *p, uint2 texel)
+float3 showHiz(GpuPtr<InspectParams> p, uint2 texel)
 {
-    if (p->level >= p->scene->hizLevelCount)
+    if ((*p).level >= (*(*p).scene).hizLevelCount)
         return float3(0.0);
     uint2 size;
-    uint offset         = getHizLevel(p->scene, p->level, size);
-    return showDepth(p, p->scene->hizPtr[offset + texel.y * size.x + texel.x]);
+    uint offset         = getHizLevel((*p).scene, (*p).level, size);
+    return showDepth(p, (*(*p).scene).hizPtr[offset + texel.y * size.x + texel.x]);
 }
 
 [shader("compute")]
 [numthreads(INSPECT_GROUP_SIZE, INSPECT_GROUP_SIZE, 1)]
 void inspectMain(uint3 id : SV_DispatchThreadID)
 {
-    InspectParams *p    = pc.params;
-    if (id.x >= p->width || id.y >= p->height)
+    GpuPtr<InspectParams> p    = pc.params;
+    if (id.x >= (*p).width || id.y >= (*p).height)
         return;
-    uint2 sourceSize    = uint2(p->sourceWidth, p->sourceHeight);
-    uint2 texel         = min(id.xy * sourceSize / uint2(p->width, p->height), sourceSize - 1);
+    uint2 sourceSize    = uint2((*p).sourceWidth, (*p).sourceHeight);
+    uint2 texel         = min(id.xy * sourceSize / uint2((*p).width, (*p).height), sourceSize - 1);
 
     float3 color        = float3(0.0);
-    if (p->mode == INSPECT_MODE_COLOR)
+    if ((*p).mode == INSPECT_MODE_COLOR)
         color           = showColor(p, loadTexel(p, texel));
-    else if (p->mode == INSPECT_MODE_MOTION)
+    else if ((*p).mode == INSPECT_MODE_MOTION)
         color           = showMotion(p, loadTexel(p, texel).xy);
-    else if (p->mode == INSPECT_MODE_DEPTH)
-        color           = showDepth(p, ((p->flags & INSPECT_FLAG_CUBE) != 0 ? loadCubeTexel(p, texel) : loadTexel(p, texel)).r);
-    else if (p->mode == INSPECT_MODE_HIZ)
+    else if ((*p).mode == INSPECT_MODE_DEPTH)
+        color           = showDepth(p, (((*p).flags & INSPECT_FLAG_CUBE) != 0 ? loadCubeTexel(p, texel) : loadTexel(p, texel)).r);
+    else if ((*p).mode == INSPECT_MODE_HIZ)
         color           = showHiz(p, texel);
-    else if (p->mode == INSPECT_MODE_CLUSTERS)
+    else if ((*p).mode == INSPECT_MODE_CLUSTERS)
         color           = showClusters(p, texel, id.xy);
-    gStorageImages[p->target][uint3(id.xy, 0)] = float4(color, 1.0);
+    getStorageImage((*p).target)[uint3(id.xy, 0)] = float4(color, 1.0);
 }
 // clang-format on

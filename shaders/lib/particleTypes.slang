@@ -54,33 +54,33 @@ struct ParticleTriangle
 
 struct ParticleEmitterData
 {
-    uint32_t            first;
-    uint32_t            capacity;
-    uint32_t            seed;
-    uint32_t            flags;
-    float3              shapeSize;
-    float               coneAngle;
-    float2              speed;
-    float2              lifetime;
-    float2              size;
-    float2              spin;
-    float3              gravity;
-    float               drag;
-    float               noiseStrength;
-    float               noiseScale;
-    float               noiseSpeed;
-    float               bounce;
-    float               inheritVelocity;
-    float               stretch;
-    float               softness;
-    float               intensity;
-    uint32_t            texture;
-    uint32_t            flipbook;           // columns | rows << 8 | frames << 16
-    float               flipbookFps;
-    uint32_t            triangleCount;
-    ParticleTriangle*   triangles;
-    float4              colors[PARTICLE_CURVE_SAMPLES];
-    float               sizes[PARTICLE_CURVE_SAMPLES];
+    uint32_t                 first;
+    uint32_t                 capacity;
+    uint32_t                 seed;
+    uint32_t                 flags;
+    float3                   shapeSize;
+    float                    coneAngle;
+    float2                   speed;
+    float2                   lifetime;
+    float2                   size;
+    float2                   spin;
+    float3                   gravity;
+    float                    drag;
+    float                    noiseStrength;
+    float                    noiseScale;
+    float                    noiseSpeed;
+    float                    bounce;
+    float                    inheritVelocity;
+    float                    stretch;
+    float                    softness;
+    float                    intensity;
+    uint32_t                 texture;
+    uint32_t                 flipbook;      // columns | rows << 8 | frames << 16
+    float                    flipbookFps;
+    uint32_t                 triangleCount;
+    GpuPtr<ParticleTriangle> triangles;
+    float4                   colors[PARTICLE_CURVE_SAMPLES];
+    float                    sizes[PARTICLE_CURVE_SAMPLES];
 };
 
 struct ParticleEmitterFrame
@@ -110,7 +110,7 @@ struct ParticleEmitterFrame
     float3              depthAnchor;
     uint32_t            depthWidth;
     uint32_t            depthHeight;
-    float*              depth;
+    GpuPtr<float>       depth;
 };
 
 struct ParticleGroup
@@ -121,39 +121,39 @@ struct ParticleGroup
 
 struct ParticleFrame
 {
-    ParticleEmitterData*    emitters;
-    ParticleEmitterFrame*   emitterFrames;
-    ParticleGroup*          groups;
-    ParticleData*           particles;
-    ParticleData*           previousParticles;
-    ParticleBounds*         bounds;
-    uint32_t                groupCount;
-    uint32_t                zero;
+    GpuPtr<ParticleEmitterData>  emitters;
+    GpuPtr<ParticleEmitterFrame> emitterFrames;
+    GpuPtr<ParticleGroup>        groups;
+    GpuPtr<ParticleData>         particles;
+    GpuPtr<ParticleData>         previousParticles;
+    GpuPtr<ParticleBounds>       bounds;
+    uint32_t                     groupCount;
+    uint32_t                     zero;
 };
 
 struct ParticleView
 {
-    SceneData*          scene;
-    ParticleFrame*      frame;
-    DrawInfo*           draws;              // DrawInfo[PARTICLE_LISTS]: a struct field array written through a pointer is lost on lavapipe
-    uint32_t*           groupCounts;
-    uint32_t*           groupPlaces;
-    uint32_t*           entries;
-    uint2*              sortKeys;
-    float*              depth;
-    uint32_t            listFirst[PARTICLE_LISTS];
-    uint32_t            sortCapacity;
-    uint32_t            depthWidth;
-    uint32_t            depthHeight;
-    uint32_t            groupCount;
-    uint32_t            sceneIndex;
+    GpuPtr<SceneData>     scene;
+    GpuPtr<ParticleFrame> frame;
+    GpuPtr<DrawInfo>      draws; // DrawInfo[PARTICLE_LISTS]: a struct field array written through a pointer is lost on lavapipe
+    GpuPtr<uint32_t>      groupCounts;
+    GpuPtr<uint32_t>      groupPlaces;
+    GpuPtr<uint32_t>      entries;
+    GpuPtr<uint2>         sortKeys;
+    GpuPtr<float>         depth;
+    uint32_t              listFirst[PARTICLE_LISTS];
+    uint32_t              sortCapacity;
+    uint32_t              depthWidth;
+    uint32_t              depthHeight;
+    uint32_t              groupCount;
+    uint32_t              sceneIndex;
 };
 
 struct ParticlePushConstants
 {
-    ParticleView*       view;
-    uint32_t            argument;
-    uint32_t            zero;
+    GpuPtr<ParticleView> view;
+    uint32_t             argument;
+    uint32_t             zero;
 };
 
 // clang-format on

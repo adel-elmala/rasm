@@ -27,34 +27,34 @@ groupshared uint    lodPlaces[MAX_MESH_LODS];
 
 struct GlyphBatch
 {
-    uint            slotIndex;
-    GlyphChunkSlot  slot;
-    uint            glyph;              // the thread's glyph in its chunk
-    InstanceData   *instance;
-    GlyphChunk      chunk;
-    GeometryData   *shape;
+    uint                 slotIndex;
+    GlyphChunkSlot       slot;
+    uint                 glyph;         // the thread's glyph in its chunk
+    GpuPtr<InstanceData> instance;
+    GlyphChunk           chunk;
+    GpuPtr<GeometryData> shape;
 };
 
-GlyphBatch getGlyphBatch(SceneData *scene, uint group, uint thread)
+GlyphBatch getGlyphBatch(GpuPtr<SceneData> scene, uint group, uint thread)
 {
-    uint batch          = scene->glyphBatchesPtr[group];
+    uint batch          = (*scene).glyphBatchesPtr[group];
     GlyphBatch result;
     result.slotIndex    = batch >> 8;
-    result.slot         = scene->glyphChunksPtr[result.slotIndex];
+    result.slot         = (*scene).glyphChunksPtr[result.slotIndex];
     result.glyph        = (batch & 0xFF) * GLYPH_BATCH_GLYPHS + thread;
-    result.instance     = scene->instancesPtr + result.slot.row;
-    result.chunk        = loadGlyphChunk(scene, uint(scene->geometryPtr[result.instance->geometryIndex].vertexOffset));
-    result.shape        = scene->geometryPtr + uint(result.instance->meshletVisibility);
+    result.instance     = (*scene).instancesPtr + result.slot.row;
+    result.chunk        = loadGlyphChunk(scene, uint((*scene).geometryPtr[(*result.instance).geometryIndex].vertexOffset));
+    result.shape        = (*scene).geometryPtr + uint((*result.instance).meshletVisibility);
     return result;
 }
 
 // The glyph's shape sphere in render space; its scale also takes the glyph's largest, which selectLod measures by.
-Sphere getGlyphSphere(SceneData *scene, InstanceData *instance, GeometryData *shape, Glyph glyph)
+Sphere getGlyphSphere(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, GpuPtr<GeometryData> shape, Glyph glyph)
 {
     float3 scale        = abs(glyph.scale);
     float largest       = max(scale.x, max(scale.y, scale.z));
-    float3 center       = glyph.position + mul(getQuaternionMatrix(glyph.orientation), shape->boundsCenter * glyph.scale);
-    Sphere sphere       = getInstanceSphere(scene, instance, center, shape->boundsRadius * largest);
+    float3 center       = glyph.position + mul(getQuaternionMatrix(glyph.orientation), (*shape).boundsCenter * glyph.scale);
+    Sphere sphere       = getInstanceSphere(scene, instance, center, (*shape).boundsRadius * largest);
     sphere.scale       *= largest;
     return sphere;
 }
@@ -63,20 +63,20 @@ Sphere getGlyphSphere(SceneData *scene, InstanceData *instance, GeometryData *sh
 [numthreads(1, 1, 1)]
 void resetMain()
 {
-    GlyphCullHeader *header = pc.scene->glyphCullPtr;
-    header->groups      = 0;
-    header->groupsY     = 1;
-    header->groupsZ     = 1;
-    header->chunkCount  = 0;
-    header->commandCount = 0;
-    header->weightedCommandCount = 0;
+    GpuPtr<GlyphCullHeader> header = (*pc.scene).glyphCullPtr;
+    storeField(header, groups, GLYPH_CULL_GROUPS_OFFSET, 0);
+    storeField(header, groupsY, GLYPH_CULL_GROUPS_Y_OFFSET, 1);
+    storeField(header, groupsZ, GLYPH_CULL_GROUPS_Z_OFFSET, 1);
+    storeField(header, chunkCount, GLYPH_CULL_CHUNK_COUNT_OFFSET, 0);
+    storeField(header, commandCount, GLYPH_CULL_COMMAND_COUNT_OFFSET, 0);
+    storeField(header, weightedCommandCount, GLYPH_CULL_WEIGHTED_COMMAND_COUNT_OFFSET, 0);
 }
 
 [shader("compute")]
 [numthreads(GLYPH_BATCH_GLYPHS, 1, 1)]
 void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene    = pc.scene;
+    GpuPtr<SceneData> scene    = pc.scene;
     GlyphBatch batch    = getGlyphBatch(scene, groupId.x, threadId.x);
     if (threadId.x < MAX_MESH_LODS)
         lodCounts[threadId.x] = 0;
@@ -90,7 +90,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         Glyph glyph     = loadGlyph(scene, batch.chunk, batch.glyph);
         Sphere sphere   = getGlyphSphere(scene, batch.instance, batch.shape, glyph);
-        visible         = isInFrustum(scene, sphere) && (scene->hizLevelCount == 0 || !isOccluded(scene, sphere));
+        visible         = isInFrustum(scene, sphere) && ((*scene).hizLevelCount == 0 || !isOccluded(scene, sphere));
         if (visible)
         {
             lod         = min(selectLod(scene, batch.shape, sphere), batch.slot.lodCount - 1);
@@ -102,22 +102,22 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (threadId.x < batch.slot.lodCount && lodCounts[threadId.x] > 0)
     {
         uint first      = 0;
-        InterlockedAdd(scene->glyphChunksPtr[batch.slotIndex].counts[threadId.x], lodCounts[threadId.x], first);
+        atomicAddElementField((*scene).glyphChunksPtr, batch.slotIndex, counts[threadId.x], GLYPH_CHUNK_COUNTS_OFFSET + threadId.x * 4, lodCounts[threadId.x], first);
         lodPlaces[threadId.x] = first;
     }
     if (threadId.x == 0)
-        InterlockedAdd(scene->cullStatsPtr[STATS_GLYPHS], min(batch.chunk.glyphCount - min(batch.glyph, batch.chunk.glyphCount), GLYPH_BATCH_GLYPHS));
+        atomicAdd((*scene).cullStatsPtr, STATS_GLYPHS, min(batch.chunk.glyphCount - min(batch.glyph, batch.chunk.glyphCount), GLYPH_BATCH_GLYPHS));
     GroupMemoryBarrierWithGroupSync();
 
     if (inChunk)
-        scene->glyphSlotsPtr[batch.slot.firstBatch * GLYPH_BATCH_GLYPHS + batch.glyph] = visible ? (lodPlaces[lod] + place) | lod << GLYPH_LOD_SHIFT : GLYPH_CULLED;
+        (*scene).glyphSlotsPtr[batch.slot.firstBatch * GLYPH_BATCH_GLYPHS + batch.glyph] = visible ? (lodPlaces[lod] + place) | lod << GLYPH_LOD_SHIFT : GLYPH_CULLED;
 }
 
 [shader("compute")]
 [numthreads(GLYPH_BATCH_GLYPHS, 1, 1)]
 void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    SceneData *scene    = pc.scene;
+    GpuPtr<SceneData> scene    = pc.scene;
     GlyphBatch batch    = getGlyphBatch(scene, groupId.x, threadId.x);
     // Each LOD's glyphs start after the chunk's glyphs of the LODs before it.
     if (threadId.x < MAX_MESH_LODS)
@@ -131,28 +131,28 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     if (batch.glyph < batch.chunk.glyphCount)
     {
-        uint packed     = scene->glyphSlotsPtr[batch.slot.firstBatch * GLYPH_BATCH_GLYPHS + batch.glyph];
+        uint packed     = (*scene).glyphSlotsPtr[batch.slot.firstBatch * GLYPH_BATCH_GLYPHS + batch.glyph];
         if (packed != GLYPH_CULLED)
-            scene->glyphListPtr[lodPlaces[packed >> GLYPH_LOD_SHIFT] + (packed & GLYPH_PLACE_MASK)] = batch.slotIndex << 16 | batch.glyph;
+            (*scene).glyphListPtr[lodPlaces[packed >> GLYPH_LOD_SHIFT] + (packed & GLYPH_PLACE_MASK)] = batch.slotIndex << 16 | batch.glyph;
     }
 
     // The chunk's first batch writes its commands: a LOD with no glyph draws no instance.
     if (batch.glyph == threadId.x && threadId.x < batch.slot.lodCount)
     {
-        GeometryLod lodRange = batch.shape->lods[threadId.x];
+        GeometryLod lodRange = (*batch.shape).lods[threadId.x];
         uint count      = batch.slot.counts[threadId.x];
         DrawInfo command;
         command.indexCount      = lodRange.indexCount;
         command.instanceCount   = count;
         command.firstIndex      = lodRange.firstIndex;
-        command.vertexOffset    = batch.shape->vertexOffset;
+        command.vertexOffset    = (*batch.shape).vertexOffset;
         command.firstInstance   = lodPlaces[threadId.x];
-        scene->glyphCommandsPtr[batch.slot.firstCommand + threadId.x] = command;
+        (*scene).glyphCommandsPtr[batch.slot.firstCommand + threadId.x] = command;
         if (count > 0)
         {
-            InterlockedAdd(scene->cullStatsPtr[STATS_GLYPHS_VISIBLE], count);
+            atomicAdd((*scene).cullStatsPtr, STATS_GLYPHS_VISIBLE, count);
             uint64_t triangles = uint64_t(count) * (lodRange.indexCount / 3);
-            addCount64(scene->cullStatsPtr + STATS_TRIANGLES, uint(triangles), uint(triangles >> 32));
+            addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, uint(triangles), uint(triangles >> 32));
         }
     }
 }

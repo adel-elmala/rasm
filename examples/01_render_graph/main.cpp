@@ -105,8 +105,7 @@ int main(int argc, char **argv)
             return output;
         }
 
-        [[vk::binding(0, 0)]]
-        Sampler2D gTextures[];
+        #include "gpuPtr.slang"
 
         struct PushConstants
         {
@@ -122,8 +121,8 @@ int main(int argc, char **argv)
         [shader("fragment")]
         float4 fragMain(VSOutput input) : SV_TARGET
         {
-            float4 color = gTextures[pc.indices[0]].Sample(input.UV);
-            float mask = gTextures[pc.indices[1]].Sample(input.UV).r;
+            float4 color = getTexture(pc.indices[0]).Sample(input.UV);
+            float mask = getTexture(pc.indices[1]).Sample(input.UV).r;
             if (mask < 0.5)
                 return float4(0.0, 1.0, 0.0, 1.0);
             return float4(color.rgb, 1.0);
@@ -178,8 +177,8 @@ int main(int argc, char **argv)
         [shader("fragment")]
         float4 fragMain(VSOutput input) : SV_TARGET
         {
-            float4 current = gTextures[pc.indices[0]].Sample(input.UV);
-            float4 previous = gTextures[pc.indices[1]].Sample(input.UV);
+            float4 current = getTexture(pc.indices[0]).Sample(input.UV);
+            float4 previous = getTexture(pc.indices[1]).Sample(input.UV);
             return max(current, previous * 0.85);
         }
     )",
@@ -223,7 +222,7 @@ int main(int argc, char **argv)
         Targets fragMain(VSOutput input)
         {
             Targets targets;
-            targets.color = gTextures[pc.indices[0]].Sample(input.UV);
+            targets.color = getTexture(pc.indices[0]).Sample(input.UV);
             targets.mask = float4(targets.color.a < 0.5 ? 0.0 : 1.0);
             return targets;
         }

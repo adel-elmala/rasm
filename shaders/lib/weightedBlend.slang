@@ -29,23 +29,23 @@ float fromDepthBits(uint bits)
     return asfloat((bits & 0x80000000) != 0 ? bits & 0x7FFFFFFF : ~bits);
 }
 
-bool isOrthographic(SceneData *scene)
+bool isOrthographic(GpuPtr<SceneData> scene)
 {
-    return scene->projection[3][3] != 0.0;
+    return (*scene).projection[3][3] != 0.0;
 }
 
 // The depths the weights span: the CPU's steady range (weightedBlend.cpp), or this frame's from the cull until the CPU
 // has one.
-float2 getWeightedDepths(SceneData *scene)
+float2 getWeightedDepths(GpuPtr<SceneData> scene)
 {
-    float2 depths = scene->weightedDepths;
-    if (depths.y <= depths.x && scene->weightedRangePtr != nullptr)
-        depths = float2(fromDepthBits(scene->weightedRangePtr[0]), fromDepthBits(scene->weightedRangePtr[1]));
+    float2 depths = (*scene).weightedDepths;
+    if (depths.y <= depths.x && notNull((*scene).weightedRangePtr))
+        depths = float2(fromDepthBits((*scene).weightedRangePtr[0]), fromDepthBits((*scene).weightedRangePtr[1]));
     return depths;
 }
 
 // The fragment's place in the range, 0 at the nearest and 1 at the farthest; 0 for an empty range.
-float getWeightedPlace(SceneData *scene, float viewDepth)
+float getWeightedPlace(GpuPtr<SceneData> scene, float viewDepth)
 {
     float2 depths = getWeightedDepths(scene);
     if (!(depths.y > depths.x))

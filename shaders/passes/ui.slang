@@ -7,6 +7,8 @@
 // Either way a texture shows its stored numbers: an sRGB one is sampled as linear and encoded again for the UNORM view,
 // a UNORM one is decoded for the sRGB target.
 
+#include "gpuPtr.slang"
+
 // Must match ImDrawVert (20 bytes).
 struct UiVertex
 {
@@ -18,18 +20,15 @@ struct UiVertex
 // Must match gfx::UiPushConstants in src/renderer/uberMaterialTypes.h; validateRasmStructs checks it by name.
 struct UiPushConstants
 {
-    UiVertex*   vertices;   // the draw's first vertex (its list's base plus ImDrawCmd::VtxOffset)
-    uint        texture;    // bindless index of the draw's texture, | SRGB_TEXTURE_BIT for a texture in an sRGB format
-    uint        displaySize; // width | height << 16, in ImGui's points
+    GpuPtr<UiVertex> vertices;    // the draw's first vertex (its list's base plus ImDrawCmd::VtxOffset)
+    uint             texture;     // bindless index of the draw's texture, | SRGB_TEXTURE_BIT for a texture in an sRGB format
+    uint             displaySize; // width | height << 16, in ImGui's points
 };
 
 static const uint SRGB_TEXTURE_BIT = 0x80000000;  // Must match SRGB_TEXTURE_BIT in src/renderer/ui.cpp.
 
 [[vk::push_constant]]
 ConstantBuffer<UiPushConstants> pc;
-
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
 
 struct VSOutput
 {
@@ -73,7 +72,7 @@ VSOutput vertMain(uint vertexID : SV_VertexID)
 [shader("fragment")]
 float4 fragMain(VSOutput input) : SV_TARGET
 {
-    float4 texel = gTextures[pc.texture & ~SRGB_TEXTURE_BIT].Sample(input.uv);
+    float4 texel = getTexture(pc.texture & ~SRGB_TEXTURE_BIT).Sample(input.uv);
     bool srgbTexture = (pc.texture & SRGB_TEXTURE_BIT) != 0;
 #if defined(RASM_UI_ENCODED)
     if (srgbTexture)

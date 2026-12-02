@@ -34,10 +34,10 @@ groupshared uint2   blockKeys[SORT_BLOCK];
 
 // ---- Shared rules ---------------------------------------------------------------------------------------------------
 
-uint getShape(ParticleEmitterData *emitter)     { return emitter->flags & PARTICLE_SHAPE_MASK; }
-uint getBlend(ParticleEmitterData *emitter)     { return (emitter->flags >> PARTICLE_BLEND_SHIFT) & 3; }
-uint getCollision(ParticleEmitterData *emitter) { return (emitter->flags >> PARTICLE_COLLISION_SHIFT) & 3; }
-uint getSceneIndex(ParticleEmitterData *emitter){ return (emitter->flags >> PARTICLE_SCENE_SHIFT) & 0xFF; }
+uint getShape(GpuPtr<ParticleEmitterData> emitter)     { return (*emitter).flags & PARTICLE_SHAPE_MASK; }
+uint getBlend(GpuPtr<ParticleEmitterData> emitter)     { return ((*emitter).flags >> PARTICLE_BLEND_SHIFT) & 3; }
+uint getCollision(GpuPtr<ParticleEmitterData> emitter) { return ((*emitter).flags >> PARTICLE_COLLISION_SHIFT) & 3; }
+uint getSceneIndex(GpuPtr<ParticleEmitterData> emitter){ return ((*emitter).flags >> PARTICLE_SCENE_SHIFT) & 0xFF; }
 
 // The random streams of a particle: each property draws its own number from (seed, spawn index, stream).
 static const uint   STREAM_LIFETIME     = 0;
@@ -48,42 +48,42 @@ static const uint   STREAM_SPIN         = 4;
 static const uint   STREAM_FLIPBOOK     = 5;
 static const uint   STREAM_SHAPE        = 8;        // up to 8 numbers
 
-float getLifetime(ParticleEmitterData *emitter, uint index)
+float getLifetime(GpuPtr<ParticleEmitterData> emitter, uint index)
 {
-    return lerp(emitter->lifetime.x, emitter->lifetime.y, getRandom(emitter->seed, index, STREAM_LIFETIME));
+    return lerp((*emitter).lifetime.x, (*emitter).lifetime.y, getRandom((*emitter).seed, index, STREAM_LIFETIME));
 }
 
-bool isAlive(ParticleEmitterData *emitter, ParticleData particle)
+bool isAlive(GpuPtr<ParticleEmitterData> emitter, ParticleData particle)
 {
     return particle.age < getLifetime(emitter, particle.index);
 }
 
 // A curve's value at life t in [0, 1], linear between its samples.
-float4 getCurveColor(ParticleEmitterData *emitter, float t)
+float4 getCurveColor(GpuPtr<ParticleEmitterData> emitter, float t)
 {
     float x     = saturate(t) * float(PARTICLE_CURVE_SAMPLES - 1);
     uint i      = min(uint(x), PARTICLE_CURVE_SAMPLES - 2);
-    return lerp(emitter->colors[i], emitter->colors[i + 1], x - float(i));
+    return lerp((*emitter).colors[i], (*emitter).colors[i + 1], x - float(i));
 }
 
-float getCurveSize(ParticleEmitterData *emitter, float t)
+float getCurveSize(GpuPtr<ParticleEmitterData> emitter, float t)
 {
     float x     = saturate(t) * float(PARTICLE_CURVE_SAMPLES - 1);
     uint i      = min(uint(x), PARTICLE_CURVE_SAMPLES - 2);
-    return lerp(emitter->sizes[i], emitter->sizes[i + 1], x - float(i));
+    return lerp((*emitter).sizes[i], (*emitter).sizes[i + 1], x - float(i));
 }
 
 // The quad's width at its age.
-float getParticleSize(ParticleEmitterData *emitter, ParticleData particle)
+float getParticleSize(GpuPtr<ParticleEmitterData> emitter, ParticleData particle)
 {
     float t     = particle.age / getLifetime(emitter, particle.index);
-    return lerp(emitter->size.x, emitter->size.y, getRandom(emitter->seed, particle.index, STREAM_SIZE)) * getCurveSize(emitter, t);
+    return lerp((*emitter).size.x, (*emitter).size.y, getRandom((*emitter).seed, particle.index, STREAM_SIZE)) * getCurveSize(emitter, t);
 }
 
 // What a particle's quad can reach from its centre: half its diagonal, and its stretch along its velocity.
-float getParticleReach(ParticleEmitterData *emitter, ParticleData particle)
+float getParticleReach(GpuPtr<ParticleEmitterData> emitter, ParticleData particle)
 {
-    return 0.7072 * abs(getParticleSize(emitter, particle)) + length(particle.velocity) * emitter->stretch;
+    return 0.7072 * abs(getParticleSize(emitter, particle)) + length(particle.velocity) * (*emitter).stretch;
 }
 
 float3 rotateByQuaternion(float4 q, float3 v)
@@ -105,43 +105,43 @@ float4 blendQuaternions(float4 a, float4 b, float t)
 // ---- Collision ------------------------------------------------------------------------------------------------------
 
 // The render-space point (of the collision view) on the ray through pixel at view depth depth.
-float3 getDepthPoint(ParticleEmitterFrame *step, float2 pixel, float depth)
+float3 getDepthPoint(GpuPtr<ParticleEmitterFrame> step, float2 pixel, float depth)
 {
-    float2 ndc      = float2(pixel.x / float(step->depthWidth) * 2.0 - 1.0, 1.0 - pixel.y / float(step->depthHeight) * 2.0);
-    float4 nearH    = mul(step->depthInverse, float4(ndc, 1.0, 1.0));
-    float4 midH     = mul(step->depthInverse, float4(ndc, 0.5, 1.0));
+    float2 ndc      = float2(pixel.x / float((*step).depthWidth) * 2.0 - 1.0, 1.0 - pixel.y / float((*step).depthHeight) * 2.0);
+    float4 nearH    = mul((*step).depthInverse, float4(ndc, 1.0, 1.0));
+    float4 midH     = mul((*step).depthInverse, float4(ndc, 0.5, 1.0));
     float3 near     = nearH.xyz / nearH.w;
     float3 ray      = midH.xyz / midH.w - near;
-    float nearDepth = -dot(step->depthViewRow, float4(near, 1.0));
-    float rayDepth  = -dot(step->depthViewRow.xyz, ray);
+    float nearDepth = -dot((*step).depthViewRow, float4(near, 1.0));
+    float rayDepth  = -dot((*step).depthViewRow.xyz, ray);
     return near + ray * ((depth - nearDepth) / rayDepth);
 }
 
-float loadCollisionDepth(ParticleEmitterFrame *step, int2 pixel)
+float loadCollisionDepth(GpuPtr<ParticleEmitterFrame> step, int2 pixel)
 {
-    pixel = clamp(pixel, int2(0), int2(step->depthWidth, step->depthHeight) - 1);
-    return step->depth[pixel.y * step->depthWidth + pixel.x];
+    pixel = clamp(pixel, int2(0), int2((*step).depthWidth, (*step).depthHeight) - 1);
+    return (*step).depth[pixel.y * (*step).depthWidth + pixel.x];
 }
 
 // Against the depth the collision view saw two frames before (its own matrices, so the scene stays put while the
 // camera moves): a particle behind the surface there, but by less than it moved this step plus a margin, crossed it.
 // The normal comes from the neighbouring pixels on the flatter side, facing the camera.
-void collide(ParticleEmitterData *emitter, ParticleEmitterFrame *step, inout ParticleData particle, float dt)
+void collide(GpuPtr<ParticleEmitterData> emitter, GpuPtr<ParticleEmitterFrame> step, inout ParticleData particle, float dt)
 {
     uint mode = getCollision(emitter);
-    if (mode == PARTICLE_COLLISION_NONE || step->depth == nullptr)
+    if (mode == PARTICLE_COLLISION_NONE || isNull((*step).depth))
         return;
-    float3 point    = step->depthAnchor + particle.position;
-    float4 clip     = mul(step->depthViewProjection, float4(point, 1.0));
+    float3 point    = (*step).depthAnchor + particle.position;
+    float4 clip     = mul((*step).depthViewProjection, float4(point, 1.0));
     if (clip.w <= 0.0)
         return;
     float2 ndc      = clip.xy / clip.w;
     if (any(abs(ndc) >= 1.0))
         return;
-    float2 pixel    = float2((ndc.x * 0.5 + 0.5) * float(step->depthWidth), (0.5 - ndc.y * 0.5) * float(step->depthHeight));
+    float2 pixel    = float2((ndc.x * 0.5 + 0.5) * float((*step).depthWidth), (0.5 - ndc.y * 0.5) * float((*step).depthHeight));
     int2 center     = int2(pixel);
     float surface   = loadCollisionDepth(step, center);
-    float depth     = -dot(step->depthViewRow, float4(point, 1.0));
+    float depth     = -dot((*step).depthViewRow, float4(point, 1.0));
     float margin    = max(0.1, length(particle.velocity) * dt * 2.0 + 0.05);
     if (!(depth > surface) || depth > surface + margin)
         return;
@@ -162,14 +162,14 @@ void collide(ParticleEmitterData *emitter, ParticleEmitterFrame *step, inout Par
     if (dot(normal, normal) < 1e-20)
         return;
     normal          = normalize(normal);
-    float3 toCamera = -step->depthViewRow.xyz;
+    float3 toCamera = -(*step).depthViewRow.xyz;
     if (dot(normal, toCamera) < 0.0)
         normal = -normal;
     float3 onRay    = getDepthPoint(step, pixel, surface);
-    particle.position = onRay - step->depthAnchor + normal * 0.01;
+    particle.position = onRay - (*step).depthAnchor + normal * 0.01;
     float along     = dot(particle.velocity, normal);
     if (along < 0.0)
-        particle.velocity -= (1.0 + emitter->bounce) * along * normal;
+        particle.velocity -= (1.0 + (*emitter).bounce) * along * normal;
 }
 
 // ---- Simulation -----------------------------------------------------------------------------------------------------
@@ -179,7 +179,7 @@ static const uint   MAX_SUBSTEPS        = 16;           // this many, so a fall 
 
 // dt seconds of the particle's life, ending at time: gravity, curl noise, drag (exact for a constant step), the move and
 // the collision, in steps of at most MAX_SUBSTEP.
-void advance(ParticleEmitterData *emitter, ParticleEmitterFrame *step, inout ParticleData particle, float dt, float time)
+void advance(GpuPtr<ParticleEmitterData> emitter, GpuPtr<ParticleEmitterFrame> step, inout ParticleData particle, float dt, float time)
 {
     if (dt <= 0.0)
         return;
@@ -187,14 +187,14 @@ void advance(ParticleEmitterData *emitter, ParticleEmitterFrame *step, inout Par
     float h         = dt / float(count);
     for (uint i = 0; i < count && particle.age < PARTICLE_DEAD; ++i)
     {
-        float3 velocity = particle.velocity + emitter->gravity * h;
-        if (emitter->noiseStrength != 0.0)
+        float3 velocity = particle.velocity + (*emitter).gravity * h;
+        if ((*emitter).noiseStrength != 0.0)
         {
             float at    = time - dt + h * float(i + 1);
-            float3 p    = particle.position * emitter->noiseScale + float3(0.0, 0.0, at * emitter->noiseSpeed);
-            velocity   += getCurlNoise(p, emitter->seed) * (emitter->noiseStrength * h);
+            float3 p    = particle.position * (*emitter).noiseScale + float3(0.0, 0.0, at * (*emitter).noiseSpeed);
+            velocity   += getCurlNoise(p, (*emitter).seed) * ((*emitter).noiseStrength * h);
         }
-        velocity       *= exp(-emitter->drag * h);
+        velocity       *= exp(-(*emitter).drag * h);
         particle.position += velocity * h;
         particle.velocity = velocity;
         particle.age   += h;
@@ -203,10 +203,10 @@ void advance(ParticleEmitterData *emitter, ParticleEmitterFrame *step, inout Par
 }
 
 // Where in the emitter's shape a new particle starts, and the way it goes, in the emitter's space.
-void sampleShape(ParticleEmitterData *emitter, uint index, out float3 position, out float3 direction)
+void sampleShape(GpuPtr<ParticleEmitterData> emitter, uint index, out float3 position, out float3 direction)
 {
-    uint seed       = emitter->seed;
-    float3 size     = emitter->shapeSize;
+    uint seed       = (*emitter).seed;
+    float3 size     = (*emitter).shapeSize;
     position        = float3(0.0);
     direction       = getRandomDirection(seed, index, STREAM_SHAPE);
     uint shape      = getShape(emitter);
@@ -219,22 +219,22 @@ void sampleShape(ParticleEmitterData *emitter, uint index, out float3 position, 
         float radius    = size.x * sqrt(getRandom(seed, index, STREAM_SHAPE + 2));
         float around    = getRandom(seed, index, STREAM_SHAPE + 3) * 6.28318531;
         position        = float3(cos(around) * radius, 0.0, sin(around) * radius);
-        float cosAngle  = lerp(1.0, cos(emitter->coneAngle), getRandom(seed, index, STREAM_SHAPE + 4));
+        float cosAngle  = lerp(1.0, cos((*emitter).coneAngle), getRandom(seed, index, STREAM_SHAPE + 4));
         float sinAngle  = sqrt(max(0.0, 1.0 - cosAngle * cosAngle));
         float turn      = getRandom(seed, index, STREAM_SHAPE + 5) * 6.28318531;
         direction       = float3(cos(turn) * sinAngle, cosAngle, sin(turn) * sinAngle);
     }
-    else if (shape == PARTICLE_SHAPE_MESH && emitter->triangleCount > 0)
+    else if (shape == PARTICLE_SHAPE_MESH && (*emitter).triangleCount > 0)
     {
-        uint column     = min(uint(getRandom(seed, index, STREAM_SHAPE + 2) * float(emitter->triangleCount)), emitter->triangleCount - 1);
-        ParticleTriangle *triangle = emitter->triangles + column;
-        if (getRandom(seed, index, STREAM_SHAPE + 3) >= triangle->probability)
-            triangle = emitter->triangles + triangle->alias;
+        uint column     = min(uint(getRandom(seed, index, STREAM_SHAPE + 2) * float((*emitter).triangleCount)), (*emitter).triangleCount - 1);
+        GpuPtr<ParticleTriangle> triangle = (*emitter).triangles + column;
+        if (getRandom(seed, index, STREAM_SHAPE + 3) >= (*triangle).probability)
+            triangle = (*emitter).triangles + (*triangle).alias;
         float r1        = sqrt(getRandom(seed, index, STREAM_SHAPE + 4));
         float r2        = getRandom(seed, index, STREAM_SHAPE + 5);
-        float3 a        = triangle->corners[0];
-        float3 b        = triangle->corners[1];
-        float3 c        = triangle->corners[2];
+        float3 a        = (*triangle).corners[0];
+        float3 b        = (*triangle).corners[1];
+        float3 c        = (*triangle).corners[2];
         position        = (1.0 - r1) * a + r1 * (1.0 - r2) * b + r1 * r2 * c;
         float3 normal   = cross(b - a, c - a);
         direction       = dot(normal, normal) > 0.0 ? normalize(normal) : direction;
@@ -244,41 +244,41 @@ void sampleShape(ParticleEmitterData *emitter, uint index, out float3 position, 
 // A particle spawned offset into this step: born at its own time inside the step, where the emitter was then (its
 // transform between the step's two), and advanced by what is left of the step, so a moving emitter leaves an even
 // trail instead of clumps at the step's end.
-ParticleData spawnParticle(ParticleEmitterData *emitter, ParticleEmitterFrame *step, uint offset)
+ParticleData spawnParticle(GpuPtr<ParticleEmitterData> emitter, GpuPtr<ParticleEmitterFrame> step, uint offset)
 {
-    uint index      = step->spawnFirst + offset;
+    uint index      = (*step).spawnFirst + offset;
     float age       = 0.0;
-    if (offset < step->rateCount)
-        age = step->rateAge - float(offset) * step->rateSpacing;
+    if (offset < (*step).rateCount)
+        age = (*step).rateAge - float(offset) * (*step).rateSpacing;
     else
     {
-        uint burst  = offset - step->rateCount;
-        age         = step->burstAges[PARTICLE_BURST_EVENTS - 1];
+        uint burst  = offset - (*step).rateCount;
+        age         = (*step).burstAges[PARTICLE_BURST_EVENTS - 1];
         for (uint e = 0; e < PARTICLE_BURST_EVENTS; ++e)
         {
-            if (burst < step->burstCounts[e])
+            if (burst < (*step).burstCounts[e])
             {
-                age = step->burstAges[e];
+                age = (*step).burstAges[e];
                 break;
             }
-            burst -= step->burstCounts[e];
+            burst -= (*step).burstCounts[e];
         }
     }
-    age             = clamp(age, 0.0, step->dt);
-    float through   = step->dt > 0.0 ? 1.0 - age / step->dt : 1.0;
-    float3 origin   = lerp(step->previousPosition, step->position, through);
-    float4 rotation = blendQuaternions(step->previousOrientation, step->orientation, through);
+    age             = clamp(age, 0.0, (*step).dt);
+    float through   = (*step).dt > 0.0 ? 1.0 - age / (*step).dt : 1.0;
+    float3 origin   = lerp((*step).previousPosition, (*step).position, through);
+    float4 rotation = blendQuaternions((*step).previousOrientation, (*step).orientation, through);
 
     float3 local;
     float3 direction;
     sampleShape(emitter, index, local, direction);
-    float speed     = lerp(emitter->speed.x, emitter->speed.y, getRandom(emitter->seed, index, STREAM_SPEED));
+    float speed     = lerp((*emitter).speed.x, (*emitter).speed.y, getRandom((*emitter).seed, index, STREAM_SPEED));
     ParticleData particle;
-    particle.position = origin + rotateByQuaternion(rotation, local * step->scale);
-    particle.velocity = rotateByQuaternion(rotation, direction) * speed + step->velocity;
+    particle.position = origin + rotateByQuaternion(rotation, local * (*step).scale);
+    particle.velocity = rotateByQuaternion(rotation, direction) * speed + (*step).velocity;
     particle.index    = index;
     particle.age      = 0.0;
-    advance(emitter, step, particle, age, step->time - age);
+    advance(emitter, step, particle, age, (*step).time - age);
     return particle;
 }
 
@@ -310,7 +310,7 @@ float fromOrderedBits(uint bits)
 [numthreads(PARTICLE_GROUP_SIZE, 1, 1)]
 void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    ParticleFrame *frame    = pc.view->frame;
+    GpuPtr<ParticleFrame> frame    = (*pc.view).frame;
     uint thread             = threadId.x;
     if (thread < 3)
         boundsBits[thread] = 0xFFFFFFFF;
@@ -318,25 +318,25 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         boundsBits[thread] = 0;
     GroupMemoryBarrierWithGroupSync();
 
-    ParticleGroup group     = frame->groups[groupId.x];
-    ParticleEmitterData *emitter = frame->emitters + group.emitter;
-    ParticleEmitterFrame *step = frame->emitterFrames + group.emitter;
+    ParticleGroup group     = (*frame).groups[groupId.x];
+    GpuPtr<ParticleEmitterData> emitter = (*frame).emitters + group.emitter;
+    GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + group.emitter;
     uint slot               = group.first + thread;
-    uint ringSlot           = slot - emitter->first;
-    uint spawned            = step->rateCount;
+    uint ringSlot           = slot - (*emitter).first;
+    uint spawned            = (*step).rateCount;
     for (uint e = 0; e < PARTICLE_BURST_EVENTS; ++e)
-        spawned += step->burstCounts[e];
+        spawned += (*step).burstCounts[e];
 
     ParticleData particle;
     uint offset;
-    if (getSpawnOffset(ringSlot, emitter->capacity, step->spawnSlot, spawned, offset))
+    if (getSpawnOffset(ringSlot, (*emitter).capacity, (*step).spawnSlot, spawned, offset))
         particle = spawnParticle(emitter, step, offset);
-    else if (ringSlot < step->written)
+    else if (ringSlot < (*step).written)
     {
-        particle = frame->previousParticles[slot];
-        particle.position += step->shift;
+        particle = (*frame).previousParticles[slot];
+        particle.position += (*step).shift;
         if (isAlive(emitter, particle))
-            advance(emitter, step, particle, step->dt, step->time);
+            advance(emitter, step, particle, (*step).dt, (*step).time);
     }
     else
     {
@@ -345,7 +345,7 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         particle.index = 0;
         particle.age = PARTICLE_DEAD;
     }
-    frame->particles[slot] = particle;
+    (*frame).particles[slot] = particle;
 
     if (particle.age < PARTICLE_DEAD && isAlive(emitter, particle))
     {
@@ -367,7 +367,7 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             bounds.min = float3(1.0);
             bounds.max = float3(-1.0);
         }
-        frame->bounds[groupId.x] = bounds;
+        (*frame).bounds[groupId.x] = bounds;
     }
 }
 
@@ -375,22 +375,22 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
 // The farthest depth (reversed-Z: the smallest) of a pixel's samples, as Label Depth reads it: a particle drawn over a
 // pixel half covered by a nearer thing shows on the samples of the thing behind, and fades against that.
-float loadSceneDepth(SceneData *scene, int2 pixel)
+float loadSceneDepth(GpuPtr<SceneData> scene, int2 pixel)
 {
-    if (scene->depthSamples <= 1)
-        return gTextures[scene->depthTexture].Load(int3(pixel, 0)).r;
-    Sampler2DMS<float> depth = gMsDepthTextures[scene->depthTexture];
+    if ((*scene).depthSamples <= 1)
+        return getTexture((*scene).depthTexture).Load(int3(pixel, 0)).r;
+    var depth = getMsDepthTexture((*scene).depthTexture);
     float farthest = 1.0;
-    for (uint sample = 0; sample < scene->depthSamples; ++sample)
+    for (uint sample = 0; sample < (*scene).depthSamples; ++sample)
         farthest = min(farthest, depth.Load(pixel, int(sample)));
     return farthest;
 }
 
 // A depth buffer value as the view depth it was drawn at: the projection's z and w rows solved for view z. 0 (the
 // far plane of a reversed infinite projection) is infinitely far.
-float getLinearDepth(SceneData *scene, float ndc)
+float getLinearDepth(GpuPtr<SceneData> scene, float ndc)
 {
-    float4x4 p      = scene->projection;
+    float4x4 p      = (*scene).projection;
     float under     = ndc * p[3][2] - p[2][2];
     if (abs(under) < 1e-30)
         return 3.0e38;
@@ -401,19 +401,19 @@ float getLinearDepth(SceneData *scene, float ndc)
 [numthreads(DEPTH_GROUP_SIZE, DEPTH_GROUP_SIZE, 1)]
 void depthMain(uint3 dispatchId : SV_DispatchThreadID)
 {
-    ParticleView *view  = pc.view;
-    if (dispatchId.x >= view->depthWidth || dispatchId.y >= view->depthHeight)
+    GpuPtr<ParticleView> view  = pc.view;
+    if (dispatchId.x >= (*view).depthWidth || dispatchId.y >= (*view).depthHeight)
         return;
-    float depth = loadSceneDepth(view->scene, int2(dispatchId.xy));
-    view->depth[dispatchId.y * view->depthWidth + dispatchId.x] = getLinearDepth(view->scene, depth);
+    float depth = loadSceneDepth((*view).scene, int2(dispatchId.xy));
+    (*view).depth[dispatchId.y * (*view).depthWidth + dispatchId.x] = getLinearDepth((*view).scene, depth);
 }
 
 // Whether a box (render space) is inside the view's frustum, its nearest corner to each plane tested.
-bool isBoxInView(SceneData *scene, float3 low, float3 high)
+bool isBoxInView(GpuPtr<SceneData> scene, float3 low, float3 high)
 {
     for (uint i = 0; i < 6; ++i)
     {
-        float4 plane    = scene->frustumPlanes[i];
+        float4 plane    = (*scene).frustumPlanes[i];
         float3 corner   = float3(plane.x >= 0.0 ? high.x : low.x, plane.y >= 0.0 ? high.y : low.y, plane.z >= 0.0 ? high.z : low.z);
         if (dot(plane.xyz, corner) + plane.w < 0.0)
             return false;
@@ -424,29 +424,29 @@ bool isBoxInView(SceneData *scene, float3 low, float3 high)
 // A view's group: its emitter, whether the group is in view, and the thread's particle.
 struct ViewGroup
 {
-    ParticleEmitterData *emitter;
-    bool                visible;
-    bool                alive;
+    GpuPtr<ParticleEmitterData> emitter;
+    bool                        visible;
+    bool                        alive;
 };
 
-ViewGroup getViewGroup(ParticleView *view, uint groupIndex, uint thread)
+ViewGroup getViewGroup(GpuPtr<ParticleView> view, uint groupIndex, uint thread)
 {
-    ParticleFrame *frame    = view->frame;
-    ParticleGroup group     = frame->groups[groupIndex];
+    GpuPtr<ParticleFrame> frame    = (*view).frame;
+    ParticleGroup group     = (*frame).groups[groupIndex];
     ViewGroup result;
-    result.emitter          = frame->emitters + group.emitter;
+    result.emitter          = (*frame).emitters + group.emitter;
     result.visible          = false;
     result.alive            = false;
-    if (getSceneIndex(result.emitter) != view->sceneIndex)
+    if (getSceneIndex(result.emitter) != (*view).sceneIndex)
         return result;
-    ParticleBounds bounds   = frame->bounds[groupIndex];
+    ParticleBounds bounds   = (*frame).bounds[groupIndex];
     if (any(bounds.min > bounds.max))
         return result;
-    ParticleEmitterFrame *step = frame->emitterFrames + group.emitter;
-    float3 anchor           = toRenderSpace(view->scene, step->anchorHigh, step->anchorLow);
-    result.visible          = isBoxInView(view->scene, anchor + bounds.min, anchor + bounds.max);
+    GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + group.emitter;
+    float3 anchor           = toRenderSpace((*view).scene, (*step).anchorHigh, (*step).anchorLow);
+    result.visible          = isBoxInView((*view).scene, anchor + bounds.min, anchor + bounds.max);
     if (result.visible)
-        result.alive        = isAlive(result.emitter, frame->particles[group.first + thread]);
+        result.alive        = isAlive(result.emitter, (*frame).particles[group.first + thread]);
     return result;
 }
 
@@ -472,26 +472,26 @@ uint groupExclusiveSum(uint value, uint thread, out uint total)
 [numthreads(PARTICLE_GROUP_SIZE, 1, 1)]
 void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    ParticleView *view  = pc.view;
+    GpuPtr<ParticleView> view  = pc.view;
     ViewGroup group     = getViewGroup(view, groupId.x, threadId.x);
     uint total;
     groupExclusiveSum(group.alive ? 1 : 0, threadId.x, total);
     if (threadId.x != 0)
         return;
-    view->groupCounts[groupId.x] = total;
+    (*view).groupCounts[groupId.x] = total;
     // A weighted emitter's particles take part in the weights' depth span, as the weighted draws do (cull.slang).
-    SceneData *scene    = view->scene;
-    if (total > 0 && getBlend(group.emitter) == PARTICLE_BLEND_WEIGHTED && scene->weightedRangePtr != nullptr)
+    GpuPtr<SceneData> scene    = (*view).scene;
+    if (total > 0 && getBlend(group.emitter) == PARTICLE_BLEND_WEIGHTED && notNull((*scene).weightedRangePtr))
     {
-        ParticleFrame *frame    = view->frame;
-        ParticleGroup row       = frame->groups[groupId.x];
-        ParticleBounds bounds   = frame->bounds[groupId.x];
-        ParticleEmitterFrame *step = frame->emitterFrames + row.emitter;
-        float3 center           = toRenderSpace(scene, step->anchorHigh, step->anchorLow) + (bounds.min + bounds.max) * 0.5;
+        GpuPtr<ParticleFrame> frame    = (*view).frame;
+        ParticleGroup row       = (*frame).groups[groupId.x];
+        ParticleBounds bounds   = (*frame).bounds[groupId.x];
+        GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + row.emitter;
+        float3 center           = toRenderSpace(scene, (*step).anchorHigh, (*step).anchorLow) + (bounds.min + bounds.max) * 0.5;
         float radius            = length(bounds.max - bounds.min) * 0.5;
-        float depth             = -mul(scene->view, float4(center, 1.0)).z;
-        InterlockedMin(scene->weightedRangePtr[0], getDepthBits(max(depth - radius, scene->nearZ)));
-        InterlockedMax(scene->weightedRangePtr[1], getDepthBits(depth + radius));
+        float depth             = -mul((*scene).view, float4(center, 1.0)).z;
+        atomicMin((*scene).weightedRangePtr, 0, getDepthBits(max(depth - radius, (*scene).nearZ)));
+        atomicMax((*scene).weightedRangePtr, 1, getDepthBits(depth + radius));
     }
 }
 
@@ -501,26 +501,26 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 [numthreads(PARTICLE_GROUP_SIZE, 1, 1)]
 void scanMain(uint3 threadId : SV_GroupThreadID)
 {
-    ParticleView *view  = pc.view;
-    ParticleFrame *frame = view->frame;
+    GpuPtr<ParticleView> view  = pc.view;
+    GpuPtr<ParticleFrame> frame = (*view).frame;
     uint thread         = threadId.x;
     uint totals[PARTICLE_LISTS] = { 0, 0, 0 };
-    for (uint first = 0; first < view->groupCount; first += PARTICLE_GROUP_SIZE)
+    for (uint first = 0; first < (*view).groupCount; first += PARTICLE_GROUP_SIZE)
     {
         uint index      = first + thread;
         uint count      = 0;
         uint list       = 0;
-        if (index < view->groupCount)
+        if (index < (*view).groupCount)
         {
-            count       = view->groupCounts[index];
-            list        = getBlend(frame->emitters + frame->groups[index].emitter);
+            count       = (*view).groupCounts[index];
+            list        = getBlend((*frame).emitters + (*frame).groups[index].emitter);
         }
         for (uint l = 0; l < PARTICLE_LISTS; ++l)
         {
             uint total;
             uint place  = groupExclusiveSum(list == l ? count : 0, thread, total);
-            if (index < view->groupCount && list == l)
-                view->groupPlaces[index] = totals[l] + place;
+            if (index < (*view).groupCount && list == l)
+                (*view).groupPlaces[index] = totals[l] + place;
             totals[l]  += total;
         }
     }
@@ -532,7 +532,7 @@ void scanMain(uint3 threadId : SV_GroupThreadID)
         draw.firstIndex     = 0;
         draw.vertexOffset   = 0;
         draw.firstInstance  = 0;
-        view->draws[thread] = draw;
+        (*view).draws[thread] = draw;
     }
 }
 
@@ -540,21 +540,21 @@ void scanMain(uint3 threadId : SV_GroupThreadID)
 [numthreads(PARTICLE_GROUP_SIZE, 1, 1)]
 void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    ParticleView *view  = pc.view;
-    if (view->groupCounts[groupId.x] == 0)
+    GpuPtr<ParticleView> view  = pc.view;
+    if ((*view).groupCounts[groupId.x] == 0)
         return;
     ViewGroup group     = getViewGroup(view, groupId.x, threadId.x);
     uint total;
     uint place          = groupExclusiveSum(group.alive ? 1 : 0, threadId.x, total);
     if (group.alive)
-        view->entries[view->listFirst[getBlend(group.emitter)] + view->groupPlaces[groupId.x] + place] = groupId.x << 8 | threadId.x;
+        (*view).entries[(*view).listFirst[getBlend(group.emitter)] + (*view).groupPlaces[groupId.x] + place] = groupId.x << 8 | threadId.x;
 }
 
 // ---- The SORTED list, back to front ---------------------------------------------------------------------------------
 
-uint getSortedCount(ParticleView *view)
+uint getSortedCount(GpuPtr<ParticleView> view)
 {
-    return min(view->draws[PARTICLE_BLEND_SORTED].instanceCount, view->sortCapacity);
+    return min((*view).draws[PARTICLE_BLEND_SORTED].instanceCount, (*view).sortCapacity);
 }
 
 bool isBefore(uint2 a, uint2 b)
@@ -595,12 +595,12 @@ void mergeBlock(uint blockStart, uint thread, uint k, uint from)
 }
 
 // The render-space centre of an entry's particle.
-float3 getEntryCenter(ParticleView *view, uint entry)
+float3 getEntryCenter(GpuPtr<ParticleView> view, uint entry)
 {
-    ParticleFrame *frame    = view->frame;
-    ParticleGroup group     = frame->groups[entry >> 8];
-    ParticleEmitterFrame *step = frame->emitterFrames + group.emitter;
-    return toRenderSpace(view->scene, step->anchorHigh, step->anchorLow) + frame->particles[group.first + (entry & 0xFF)].position;
+    GpuPtr<ParticleFrame> frame    = (*view).frame;
+    ParticleGroup group     = (*frame).groups[entry >> 8];
+    GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + group.emitter;
+    return toRenderSpace((*view).scene, (*step).anchorHigh, (*step).anchorLow) + (*frame).particles[group.first + (entry & 0xFF)].position;
 }
 
 // Keys (~view depth, entry): ascending puts the farthest first, and two at one depth keep the order of their slots.
@@ -608,9 +608,9 @@ float3 getEntryCenter(ParticleView *view, uint entry)
 [numthreads(SORT_GROUP_SIZE, 1, 1)]
 void sortKeysMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    ParticleView *view  = pc.view;
+    GpuPtr<ParticleView> view  = pc.view;
     uint count          = getSortedCount(view);
-    uint first          = view->listFirst[PARTICLE_BLEND_SORTED];
+    uint first          = (*view).listFirst[PARTICLE_BLEND_SORTED];
     uint blockStart     = groupId.x * SORT_BLOCK;
     for (uint e = threadId.x; e < SORT_BLOCK; e += SORT_GROUP_SIZE)
     {
@@ -618,8 +618,8 @@ void sortKeysMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         uint2 key       = SORT_PADDING;
         if (i < count)
         {
-            uint entry  = view->entries[first + i];
-            float depth = -mul(view->scene->view, float4(getEntryCenter(view, entry), 1.0)).z;
+            uint entry  = (*view).entries[first + i];
+            float depth = -mul((*(*view).scene).view, float4(getEntryCenter(view, entry), 1.0)).z;
             key         = uint2(~asuint(max(depth, 0.0)), entry);
         }
         blockKeys[e]    = key;
@@ -628,49 +628,49 @@ void sortKeysMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     for (uint k = 2; k <= SORT_BLOCK; k <<= 1)
         mergeBlock(blockStart, threadId.x, k, k >> 1);
     for (uint e = threadId.x; e < SORT_BLOCK; e += SORT_GROUP_SIZE)
-        view->sortKeys[blockStart + e] = blockKeys[e];
+        (*view).sortKeys[blockStart + e] = blockKeys[e];
 }
 
 [shader("compute")]
 [numthreads(SORT_GROUP_SIZE, 1, 1)]
 void sortMergeMain(uint3 dispatchId : SV_DispatchThreadID)
 {
-    ParticleView *view  = pc.view;
+    GpuPtr<ParticleView> view  = pc.view;
     uint k              = 1u << ((pc.argument >> 8) & 0xFF);
     uint j              = 1u << (pc.argument & 0xFF);
     uint i              = getPairFirst(dispatchId.x, j);
-    if (i + j >= view->sortCapacity)
+    if (i + j >= (*view).sortCapacity)
         return;
-    uint2 a             = view->sortKeys[i];
-    uint2 b             = view->sortKeys[i + j];
+    uint2 a             = (*view).sortKeys[i];
+    uint2 b             = (*view).sortKeys[i + j];
     orderPair(a, b, (i & k) == 0);
-    view->sortKeys[i]       = a;
-    view->sortKeys[i + j]   = b;
+    (*view).sortKeys[i]       = a;
+    (*view).sortKeys[i + j]   = b;
 }
 
 [shader("compute")]
 [numthreads(SORT_GROUP_SIZE, 1, 1)]
 void sortLocalMergeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
-    ParticleView *view  = pc.view;
+    GpuPtr<ParticleView> view  = pc.view;
     uint k              = 1u << ((pc.argument >> 8) & 0xFF);
     uint blockStart     = groupId.x * SORT_BLOCK;
     for (uint e = threadId.x; e < SORT_BLOCK; e += SORT_GROUP_SIZE)
-        blockKeys[e]    = view->sortKeys[blockStart + e];
+        blockKeys[e]    = (*view).sortKeys[blockStart + e];
     GroupMemoryBarrierWithGroupSync();
     mergeBlock(blockStart, threadId.x, k, SORT_BLOCK >> 1);
     for (uint e = threadId.x; e < SORT_BLOCK; e += SORT_GROUP_SIZE)
-        view->sortKeys[blockStart + e] = blockKeys[e];
+        (*view).sortKeys[blockStart + e] = blockKeys[e];
 }
 
 [shader("compute")]
 [numthreads(SORT_GROUP_SIZE, 1, 1)]
 void sortWriteMain(uint3 dispatchId : SV_DispatchThreadID)
 {
-    ParticleView *view  = pc.view;
+    GpuPtr<ParticleView> view  = pc.view;
     uint i              = dispatchId.x;
     if (i < getSortedCount(view))
-        view->entries[view->listFirst[PARTICLE_BLEND_SORTED] + i] = view->sortKeys[i].y;
+        (*view).entries[(*view).listFirst[PARTICLE_BLEND_SORTED] + i] = (*view).sortKeys[i].y;
 }
 
 // ---- Drawing --------------------------------------------------------------------------------------------------------
@@ -703,40 +703,40 @@ float2 getFlipbookUv(uint flipbook, uint frame, float2 corner)
 [shader("vertex")]
 ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_InstanceID)
 {
-    ParticleView *view      = pc.view;
-    SceneData *scene        = view->scene;
-    ParticleFrame *frame    = view->frame;
-    uint entry              = view->entries[view->listFirst[pc.argument] + instance];
-    ParticleGroup group     = frame->groups[entry >> 8];
-    ParticleEmitterData *emitter = frame->emitters + group.emitter;
-    ParticleEmitterFrame *step = frame->emitterFrames + group.emitter;
-    ParticleData particle   = frame->particles[group.first + (entry & 0xFF)];
+    GpuPtr<ParticleView> view      = pc.view;
+    GpuPtr<SceneData> scene        = (*view).scene;
+    GpuPtr<ParticleFrame> frame    = (*view).frame;
+    uint entry              = (*view).entries[(*view).listFirst[pc.argument] + instance];
+    ParticleGroup group     = (*frame).groups[entry >> 8];
+    GpuPtr<ParticleEmitterData> emitter = (*frame).emitters + group.emitter;
+    GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + group.emitter;
+    ParticleData particle   = (*frame).particles[group.first + (entry & 0xFF)];
     uint index              = particle.index;
     float lifetime          = getLifetime(emitter, index);
     float life              = saturate(particle.age / lifetime);
 
-    float3 center           = toRenderSpace(scene, step->anchorHigh, step->anchorLow) + particle.position;
+    float3 center           = toRenderSpace(scene, (*step).anchorHigh, (*step).anchorLow) + particle.position;
     float size              = getParticleSize(emitter, particle) * 0.5;
-    float3 right            = scene->view[0].xyz;
-    float3 up               = scene->view[1].xyz;
+    float3 right            = (*scene).view[0].xyz;
+    float3 up               = (*scene).view[1].xyz;
     float2 corner           = float2((vertexId & 1) != 0 ? 1.0 : -1.0, (vertexId & 2) != 0 ? 1.0 : -1.0);
     float3 axisX            = right * size;
     float3 axisY            = up * size;
-    float3 lag              = particle.velocity - scene->view[2].xyz * dot(particle.velocity, scene->view[2].xyz);
-    float stretch           = length(lag) * emitter->stretch;
-    if (emitter->stretch > 0.0 && stretch > 1e-6)
+    float3 lag              = particle.velocity - (*scene).view[2].xyz * dot(particle.velocity, (*scene).view[2].xyz);
+    float stretch           = length(lag) * (*emitter).stretch;
+    if ((*emitter).stretch > 0.0 && stretch > 1e-6)
     {
         // Along its velocity on screen, half the stretch behind it and half ahead.
         float3 along        = normalize(lag);
-        axisX               = cross(scene->view[2].xyz, along) * size;
+        axisX               = cross((*scene).view[2].xyz, along) * size;
         axisY               = along * (size + stretch * 0.5);
     }
     else
     {
         float angle         = 0.0;
-        if ((emitter->flags & PARTICLE_RANDOM_ROTATION) != 0)
-            angle           = getRandom(emitter->seed, index, STREAM_ROTATION) * 6.28318531;
-        angle              += lerp(emitter->spin.x, emitter->spin.y, getRandom(emitter->seed, index, STREAM_SPIN)) * particle.age;
+        if (((*emitter).flags & PARTICLE_RANDOM_ROTATION) != 0)
+            angle           = getRandom((*emitter).seed, index, STREAM_ROTATION) * 6.28318531;
+        angle              += lerp((*emitter).spin.x, (*emitter).spin.y, getRandom((*emitter).seed, index, STREAM_SPIN)) * particle.age;
         float c             = cos(angle);
         float s             = sin(angle);
         float3 x            = axisX * c + axisY * s;
@@ -746,22 +746,22 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
     float3 position         = center + axisX * corner.x + axisY * corner.y;
 
     ParticleVertex output;
-    output.clipPosition     = mul(scene->projection, mul(scene->view, float4(position, 1.0)));
-    output.color            = getCurveColor(emitter, life) * float4(float3(emitter->intensity), 1.0);
-    output.depth            = -mul(scene->view, float4(position, 1.0)).z;
+    output.clipPosition     = mul((*scene).projection, mul((*scene).view, float4(position, 1.0)));
+    output.color            = getCurveColor(emitter, life) * float4(float3((*emitter).intensity), 1.0);
+    output.depth            = -mul((*scene).view, float4(position, 1.0)).z;
     output.emitter          = group.emitter;
 
-    uint frames             = max(emitter->flipbook >> 16, 1u);
-    float frameTime         = emitter->flipbookFps > 0.0 ? particle.age * emitter->flipbookFps + getRandom(emitter->seed, index, STREAM_FLIPBOOK) * float(frames) : life * float(frames - 1);
+    uint frames             = max((*emitter).flipbook >> 16, 1u);
+    float frameTime         = (*emitter).flipbookFps > 0.0 ? particle.age * (*emitter).flipbookFps + getRandom((*emitter).seed, index, STREAM_FLIPBOOK) * float(frames) : life * float(frames - 1);
     float whole             = floor(frameTime);
     uint first              = uint(whole) % frames;
-    uint next               = emitter->flipbookFps > 0.0 ? (first + 1) % frames : min(first + 1, frames - 1);
-    output.uv               = float4(getFlipbookUv(emitter->flipbook, first, corner), getFlipbookUv(emitter->flipbook, next, corner));
+    uint next               = (*emitter).flipbookFps > 0.0 ? (first + 1) % frames : min(first + 1, frames - 1);
+    output.uv               = float4(getFlipbookUv((*emitter).flipbook, first, corner), getFlipbookUv((*emitter).flipbook, next, corner));
     output.shape            = float3(corner, frameTime - whole);
 #if defined(RASM_MOTION_VECTORS)
     // Where the frame before drew it: its step back along its velocity, through the frame before's view.
     output.currentClip      = removeJitter(scene, output.clipPosition);
-    output.previousClip     = mul(scene->previousViewProjection, float4(position - particle.velocity * step->dt, 1.0));
+    output.previousClip     = mul((*scene).previousViewProjection, float4(position - particle.velocity * (*step).dt, 1.0));
 #endif
     return output;
 }
@@ -770,12 +770,12 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
 // it nears the scene behind it (the depth copy) and the camera.
 float4 shadeParticle(ParticleVertex input)
 {
-    ParticleView *view      = pc.view;
-    ParticleEmitterData *emitter = view->frame->emitters + input.emitter;
+    GpuPtr<ParticleView> view      = pc.view;
+    GpuPtr<ParticleEmitterData> emitter = (*(*view).frame).emitters + input.emitter;
     float4 texel;
-    if (hasTexture(emitter->texture))
+    if (hasTexture((*emitter).texture))
     {
-        Sampler2D texture   = gTextures[NonUniformResourceIndex(emitter->texture)];
+        BindlessTexture texture   = getTexture(NonUniformResourceIndex((*emitter).texture));
         texel               = lerp(texture.Sample(input.uv.xy), texture.Sample(input.uv.zw), input.shape.z);
     }
     else
@@ -784,15 +784,15 @@ float4 shadeParticle(ParticleVertex input)
         texel               = float4(1.0, 1.0, 1.0, fall * fall);
     }
     float4 color            = input.color * texel;
-    if (emitter->softness > 0.0)
+    if ((*emitter).softness > 0.0)
     {
-        if (view->depth != nullptr)
+        if (notNull((*view).depth))
         {
-            int2 pixel      = clamp(int2(input.clipPosition.xy), int2(0), int2(view->depthWidth, view->depthHeight) - 1);
-            float scene     = view->depth[pixel.y * view->depthWidth + pixel.x];
-            color.a        *= saturate((scene - input.depth) / emitter->softness);
+            int2 pixel      = clamp(int2(input.clipPosition.xy), int2(0), int2((*view).depthWidth, (*view).depthHeight) - 1);
+            float scene     = (*view).depth[pixel.y * (*view).depthWidth + pixel.x];
+            color.a        *= saturate((scene - input.depth) / (*emitter).softness);
         }
-        color.a            *= saturate((input.depth - view->scene->nearZ) / emitter->softness);
+        color.a            *= saturate((input.depth - (*(*view).scene).nearZ) / (*emitter).softness);
     }
     return float4(color.rgb * color.a, color.a);
 }
@@ -830,7 +830,7 @@ FragmentOutput fragMain(ParticleVertex input)
 #endif
     FragmentOutput output;
 #if defined(RASM_PARTICLE_WEIGHTED)
-    float weight            = getWeight(getWeightedPlace(pc.view->scene, input.depth));
+    float weight            = getWeight(getWeightedPlace((*pc.view).scene, input.depth));
     output.accum            = color * weight;
 #if defined(RASM_MOTION_VECTORS)
     output.coverage         = float4(motion * color.a * weight, 0.0, color.a);

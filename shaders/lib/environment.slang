@@ -40,14 +40,14 @@ float2 getEquirectUV(float3 d)
 
 // The split sum (Karis 2013): the prefiltered light in the reflected direction, times the BRDF's scale and bias of f0
 // from the LUT. Diffuse reads the irradiance cube at the normal.
-float3 getEnvironmentLight(SamplerCube cubes[], Sampler2D textures[], EnvironmentLight environment, float3 n, float3 v, float NoV, float roughness, float3 f0, float3 diffuseColor)
+float3 getEnvironmentLight(EnvironmentLight environment, float3 n, float3 v, float NoV, float roughness, float3 f0, float3 diffuseColor)
 {
     float3 r            = toEnvironment(reflect(-v, n), environment.rotation, environment.orientation);
     float lod           = roughness * float(environment.specularMips - 1);
-    float3 prefiltered  = cubes[environment.specular].SampleLevel(r, lod).rgb;
-    float2 dfg          = textures[environment.brdfLut].SampleLevel(float2(NoV, roughness), 0.0).xy;
+    float3 prefiltered  = getCubeTexture(environment.specular).SampleLevel(r, lod).rgb;
+    float2 dfg          = getTexture(environment.brdfLut).SampleLevel(float2(NoV, roughness), 0.0).xy;
     float3 specular     = prefiltered * (f0 * dfg.x + dfg.y);
-    float3 diffuse      = cubes[environment.irradiance].SampleLevel(toEnvironment(n, environment.rotation, environment.orientation), 0.0).rgb * diffuseColor;
+    float3 diffuse      = getCubeTexture(environment.irradiance).SampleLevel(toEnvironment(n, environment.rotation, environment.orientation), 0.0).rgb * diffuseColor;
     return (diffuse + specular) * environment.intensity;
 }
 

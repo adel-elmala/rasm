@@ -35,7 +35,7 @@ float3 offsetLookup(float3 worldPosition, float3 normal, float3 toLight, float N
 
 // How much of the light reaches worldPosition in a 2D map (a cascade or a spot light's): 1 lit, 0 in shadow, -1
 // outside the map. The map was drawn with reversed-Z, so a texel nearer the light holds a larger depth.
-float sampleShadowMap(Sampler2D shadowMap, float4x4 shadowMatrix, float3 worldPosition, float3 normal, float3 toLight)
+float sampleShadowMap(BindlessTexture shadowMap, float4x4 shadowMatrix, float3 worldPosition, float3 normal, float3 toLight)
 {
     uint width, height;
     shadowMap.GetDimensions(width, height);
@@ -71,7 +71,7 @@ float sampleShadowMap(Sampler2D shadowMap, float4x4 shadowMatrix, float3 worldPo
 // the lookup like a 2D map's, and its gathers turn the texels' corners back into directions, so a gather on a face's
 // edge reads the next face's texels (Vulkan cube sampling is seamless). Those hold the depth along the next face's
 // axis, so each gather compares with the lookup's depth along the axis of the face it reads.
-float sampleShadowCube(SamplerCube shadowCube, float4x4 faceProjection, float3 lightPosition, float3 worldPosition, float3 normal)
+float sampleShadowCube(BindlessCubeTexture shadowCube, float4x4 faceProjection, float3 lightPosition, float3 worldPosition, float3 normal)
 {
     uint width, height;
     shadowCube.GetDimensions(width, height);
@@ -114,33 +114,33 @@ float sampleShadowCube(SamplerCube shadowCube, float4x4 faceProjection, float3 l
 //   unrolled, so neighbouring pixels can pick different cascades.
 // - A spot light has one perspective map; outside it the light is not shadowed.
 // - A point light has a cube.
-float sampleShadow(Sampler2D gTextures[], SamplerCube gCubeTextures[], SceneData *scene, Light light, ShadowedLight shadowed, float3 worldPosition, float3 normal)
+float sampleShadow(GpuPtr<SceneData> scene, Light light, ShadowedLight shadowed, float3 worldPosition, float3 normal)
 {
     uint first              = shadowed.firstMap;
 
     if (light.type == LightType.POINT)
     {
-        ShadowMap map       = scene->shadowMaps[first];
-        return sampleShadowCube(gCubeTextures[map.texture], map.matrix, light.position, worldPosition, normal);
+        ShadowMap map       = (*scene).shadowMaps[first];
+        return sampleShadowCube(getCubeTexture(map.texture), map.matrix, light.position, worldPosition, normal);
     }
     if (light.type == LightType.SPOT)
     {
-        ShadowMap map       = scene->shadowMaps[first];
-        float lit           = sampleShadowMap(gTextures[map.texture], map.matrix, worldPosition, normal, normalize(light.position - worldPosition));
+        ShadowMap map       = (*scene).shadowMaps[first];
+        float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, normalize(light.position - worldPosition));
         return lit < 0.0 ? 1.0 : lit;
     }
 
     float3 toLight          = normalize(-light.direction);
-    float viewDepth         = -mul(scene->view, float4(worldPosition, 1.0)).z;
+    float viewDepth         = -mul((*scene).view, float4(worldPosition, 1.0)).z;
     uint count              = shadowed.mapCount;
-    float distance          = scene->shadowMaps[first + count - 1].split;
+    float distance          = (*scene).shadowMaps[first + count - 1].split;
     [unroll]
     for (uint i = 0; i < MAX_SHADOW_CASCADES; ++i)
     {
-        if (i >= count || viewDepth > scene->shadowMaps[first + i].split)
+        if (i >= count || viewDepth > (*scene).shadowMaps[first + i].split)
             continue;
-        ShadowMap map       = scene->shadowMaps[first + i];
-        float lit           = sampleShadowMap(gTextures[map.texture], map.matrix, worldPosition, normal, toLight);
+        ShadowMap map       = (*scene).shadowMaps[first + i];
+        float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, toLight);
         // The offset can push the lookup off a cascade's edge; the next cascade is bigger and holds it.
         if (lit < 0.0)
             continue;

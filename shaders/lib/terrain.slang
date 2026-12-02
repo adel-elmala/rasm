@@ -18,7 +18,7 @@ struct TerrainVertex
 };
 
 // The sample's height in metres, the rule sampleTerrainHeight follows on the CPU: offset + scale * value, in floats.
-float loadTerrainHeight(Sampler2D heights, TerrainData terrain, int2 sample)
+float loadTerrainHeight(BindlessTexture heights, TerrainData terrain, int2 sample)
 {
     float value = heights.Load(int3(sample, 0)).r;
     if (terrain.heightKind == TERRAIN_HEIGHTS_UNORM16)
@@ -34,7 +34,7 @@ float3 getMatrixColumn(float4x4 m, int column)
 // vert is a grid vertex: uv[1] its point (i, j), uv[2].x the cells. Point (i, j) is sample (i + 1, j + 1); the border
 // around the grid gives every point, the edges' too, the same four neighbours on both tiles of an edge, so the normals
 // match there.
-TerrainVertex getTerrainVertex(Sampler2D gTextures[], TerrainData terrain, float4x4 world, VertexFull vert)
+TerrainVertex getTerrainVertex(TerrainData terrain, float4x4 world, VertexFull vert)
 {
     // Not a grid of getTerrainMesh (its vertices name no cells): the mesh as it is.
     if (vert.uv[2].x < 1.0)
@@ -54,7 +54,7 @@ TerrainVertex getTerrainVertex(Sampler2D gTextures[], TerrainData terrain, float
     float slopeZ    = 0.0;
     if (terrain.heights != INVALID_TEXTURE_INDEX)
     {
-        Sampler2D heights   = gTextures[terrain.heights];
+        BindlessTexture heights   = getTexture(terrain.heights);
         int2 sample         = int2(vert.uv[1]) + 1;
         float cell          = size / cells;
         height              = loadTerrainHeight(heights, terrain, sample);

@@ -46,9 +46,9 @@ static const uint   DECAL_BOX_WORDS         = 12;
 
 // An orthographic camera's slices are even; a perspective camera's grow by the same factor each, so a cluster is
 // about as deep as it is wide everywhere.
-bool hasEvenSlices(SceneData *scene)
+bool hasEvenSlices(GpuPtr<SceneData> scene)
 {
-    return scene->projection[3][3] == 1.0;
+    return (*scene).projection[3][3] == 1.0;
 }
 
 // The view depth where a slice starts; slice CLUSTER_SLICES is sliceFar. Must match getClusterSliceDepth in
@@ -72,23 +72,23 @@ int getClusterSlice(float depth, float sliceNear, float sliceFar, bool even)
 }
 
 // The cluster of a pixel (SV_Position.xy) at a view depth, or -1 where no local light reaches.
-int getCluster(SceneData *scene, float2 pixel, float depth)
+int getCluster(GpuPtr<SceneData> scene, float2 pixel, float depth)
 {
-    uint32_t *clusters  = scene->clustersPtr;
+    GpuPtr<uint32_t> clusters  = (*scene).clustersPtr;
     int slice           = getClusterSlice(depth, asfloat(clusters[CLUSTER_SLICE_NEAR]), asfloat(clusters[CLUSTER_SLICE_FAR]), hasEvenSlices(scene));
     if (slice < 0)
         return -1;
-    uint x              = min(uint(pixel.x * float(CLUSTER_TILES_X) / float(scene->viewportWidth)), CLUSTER_TILES_X - 1);
-    uint y              = min(uint(pixel.y * float(CLUSTER_TILES_Y) / float(scene->viewportHeight)), CLUSTER_TILES_Y - 1);
+    uint x              = min(uint(pixel.x * float(CLUSTER_TILES_X) / float((*scene).viewportWidth)), CLUSTER_TILES_X - 1);
+    uint y              = min(uint(pixel.y * float(CLUSTER_TILES_Y) / float((*scene).viewportHeight)), CLUSTER_TILES_Y - 1);
     return int(x + CLUSTER_TILES_X * (y + CLUSTER_TILES_Y * uint(slice)));
 }
 
 // The view shades its shadowed lights in a loop of their own, with their shadows, so the other loops skip them.
-bool isShadowedLight(SceneData *scene, uint row)
+bool isShadowedLight(GpuPtr<SceneData> scene, uint row)
 {
-    for (uint s = 0; s < scene->shadowedLightCount; ++s)
+    for (uint s = 0; s < (*scene).shadowedLightCount; ++s)
     {
-        if (scene->shadowedLights[s].light == row)
+        if ((*scene).shadowedLights[s].light == row)
             return true;
     }
     return false;

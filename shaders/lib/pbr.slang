@@ -11,7 +11,7 @@
 // Perturb the normal with a tangent-space normal map. Meshes with glTF TANGENTs (tangent.w = ±1) use the
 // authored frame. Otherwise a UV-aligned frame is reconstructed from fragment derivatives, which supports
 // mirrored UVs and the normal texture's selected UV set.
-float3 getNormalFromMap(Sampler2D texture, float2 uv, float3 position, float3 normal, float4 tangent, float scale, bool normalXY)
+float3 getNormalFromMap(BindlessTexture texture, float2 uv, float3 position, float3 normal, float4 tangent, float scale, bool normalXY)
 {
     float3 N = normalize(normal);
     float3 tangentNormal = sampleMaterial(texture, uv).xyz * 2.0 - 1.0;
@@ -137,7 +137,7 @@ float3 shadeLight(Light light, float shadow, float3 position, float3 n, float3 v
     return (Fd + Fr) * radiance;
 }
 
-float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrInfo)
+float4 shadePBR(PBRInfo pbrInfo)
 {
     float metallicFactor    = pbrInfo.material.metallicRoughness.metallicFactor;
     float roughnessFactor   = pbrInfo.material.metallicRoughness.roughnessFactor;
@@ -156,7 +156,7 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     uint mrIdx = pbrInfo.material.metallicRoughness.metallicRoughnessTextureIndex;
     if (hasTexture(mrIdx))
     {
-        float4 mrTex  = sampleMaterial(gTextures[mrIdx], pbrInfo.metallicRoughnessUV);
+        float4 mrTex  = sampleMaterial(getTexture(mrIdx), pbrInfo.metallicRoughnessUV);
         roughness = clamp(mrTex.g * roughnessFactor, 0.045, 1.0);
         metallic  = clamp(mrTex.b * metallicFactor, 0.0, 1.0);
     }
@@ -165,13 +165,13 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     float3 emissive = emissiveFactor;
     uint emissiveIdx = pbrInfo.material.emissive.emissiveTextureIndex;
     if (hasTexture(emissiveIdx))
-        emissive *= sampleMaterial(gTextures[emissiveIdx], pbrInfo.emissiveUV).rgb;
+        emissive *= sampleMaterial(getTexture(emissiveIdx), pbrInfo.emissiveUV).rgb;
 
     float ao = 1.0;
     uint occlusionIdx = pbrInfo.material.occlusion.occlusionTextureIndex;
     if (hasTexture(occlusionIdx))
     {
-        float occlusion = sampleMaterial(gTextures[occlusionIdx], pbrInfo.occlusionUV).r;
+        float occlusion = sampleMaterial(getTexture(occlusionIdx), pbrInfo.occlusionUV).r;
         ao = lerp(1.0, occlusion, pbrInfo.material.occlusion.strength);
     }
 
@@ -179,7 +179,7 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     float3 n = pbrInfo.vNormal;
     uint normalIdx = pbrInfo.material.normal.normalTextureIndex;
     if (hasTexture(normalIdx))
-        n = getNormalFromMap(gTextures[normalIdx], pbrInfo.normalUV, pbrInfo.vPosition, pbrInfo.vNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
+        n = getNormalFromMap(getTexture(normalIdx), pbrInfo.normalUV, pbrInfo.vPosition, pbrInfo.vNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
     n = normalize(n);
     // glTF: a double-sided back face is lit with the reversed normal (the front's T, B and N all negated).
     if (pbrInfo.backFace)
@@ -192,9 +192,9 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     {
         float3 faceNormal = normalize(pbrInfo.vNormal);
         DecalFootprint footprint = { pbrInfo.vPosition, ddx(pbrInfo.vPosition), ddy(pbrInfo.vPosition), pbrInfo.backFace ? -faceNormal : faceNormal,
-                                     exp2(pc.scene->textureLodBias) };
+                                     exp2((*pc.scene).textureLodBias) };
         DecalSurface surface = { baseColor, roughness, metallic, ao, n };
-        applyDecals(gTextures, pc.scene, pbrInfo.pixel, footprint, surface);
+        applyDecals(pc.scene, pbrInfo.pixel, footprint, surface);
         baseColor   = surface.baseColor;
         roughness   = surface.roughness;
         metallic    = surface.metallic;
@@ -217,33 +217,33 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
 
     float3 totalDirectLighting = float3(0.0);
     float3 position = pbrInfo.vPosition;
-    SceneData *scene = pc.scene;
+    GpuPtr<SceneData> scene = pc.scene;
 
     // 4. The lights, in three loops. A loop's light index is the same for the whole draw where it can be, so the
     // shadow maps' texture indices stay uniform.
     // a. The view's shadowed lights. The shadow is read only where the light reaches the surface (P12).
     float3 shadowNormal = pbrInfo.backFace ? -pbrInfo.vNormal : pbrInfo.vNormal;
-    for (uint s = 0; s < scene->shadowedLightCount; ++s)
+    for (uint s = 0; s < (*scene).shadowedLightCount; ++s)
     {
-        ShadowedLight shadowed = scene->shadowedLights[s];
+        ShadowedLight shadowed = (*scene).shadowedLights[s];
         Light light = getLight(scene, shadowed.light);
         float3 lit = shadeLight(light, 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
         if (all(lit == float3(0.0)))
             continue;
-        totalDirectLighting += lit * sampleShadow(gTextures, gCubeTextures, scene, light, shadowed, position, shadowNormal);
+        totalDirectLighting += lit * sampleShadow(scene, light, shadowed, position, shadowNormal);
     }
     // b. The global lights (directional, or without a range) reach every pixel.
-    for (uint i = 0; i < scene->globalLightCount; ++i)
+    for (uint i = 0; i < (*scene).globalLightCount; ++i)
     {
-        uint row = scene->sceneLightsPtr[i];
+        uint row = (*scene).sceneLightsPtr[i];
         if (!isShadowedLight(scene, row))
             totalDirectLighting += shadeLight(getLight(scene, row), 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
     }
     // c. The local lights: those of the pixel's cluster, or every one when the view has no clusters.
-    uint32_t *clusters = scene->clustersPtr;
-    if (clusters != nullptr)
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
+    if (notNull(clusters))
     {
-        float viewDepth = -mul(scene->view, float4(position, 1.0)).z;
+        float viewDepth = -mul((*scene).view, float4(position, 1.0)).z;
         int cluster = getCluster(scene, pbrInfo.pixel, viewDepth);
         uint count = cluster < 0 ? 0 : min(clusters[CLUSTER_COUNTS + cluster], MAX_CLUSTER_LIGHTS);
         uint list = CLUSTER_LISTS + uint(max(cluster, 0)) * MAX_CLUSTER_LIGHTS;
@@ -252,9 +252,9 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     }
     else
     {
-        for (uint i = 0; i < scene->localLightCount; ++i)
+        for (uint i = 0; i < (*scene).localLightCount; ++i)
         {
-            uint row = scene->sceneLightsPtr[scene->globalLightCount + i];
+            uint row = (*scene).sceneLightsPtr[(*scene).globalLightCount + i];
             if (!isShadowedLight(scene, row))
                 totalDirectLighting += shadeLight(getLight(scene, row), 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
         }
@@ -264,7 +264,7 @@ float4 shadePBR(Sampler2D gTextures[], SamplerCube gCubeTextures[], PBRInfo pbrI
     // Neither is shadowed.
     float3 ambient = float3(0.03) * diffuseColor * ao;
     if (hasTexture(pbrInfo.environment.specular))
-        ambient = getEnvironmentLight(gCubeTextures, gTextures, pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor) * ao;
+        ambient = getEnvironmentLight(pbrInfo.environment, n, v, NoV, roughness, f0, diffuseColor) * ao;
 
     // 6. Final color composition. Radiance goes out unbounded, into the HDR target; the tone-map pass brings it to
     // display range.

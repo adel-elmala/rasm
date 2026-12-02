@@ -29,13 +29,13 @@ static const float3 DEBUG_LATE_COLOR        = float3(0.95, 0.85, 0.15);
 
 // The LOD a draw draws: the one whose index range holds the range culling gave it, a whole LOD's (getLodDraw) or one
 // meshlet's.
-uint getDrawLod(SceneData *scene, InstanceData *instance, uint first)
+uint getDrawLod(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, uint first)
 {
-    GeometryData *geometry = scene->geometryPtr + instance->geometryIndex;
-    for (uint i = 1; i < min(geometry->lodCount, MAX_MESH_LODS); ++i)
+    GpuPtr<GeometryData> geometry = (*scene).geometryPtr + (*instance).geometryIndex;
+    for (uint i = 1; i < min((*geometry).lodCount, MAX_MESH_LODS); ++i)
     {
-        uint lodFirst = geometry->lods[i].firstIndex;
-        uint lodEnd = lodFirst + geometry->lods[i].indexCount;
+        uint lodFirst = (*geometry).lods[i].firstIndex;
+        uint lodEnd = lodFirst + (*geometry).lods[i].indexCount;
         if (first >= lodFirst && first < lodEnd)
             return i;
     }
@@ -62,32 +62,32 @@ float3 getMeshletColor(uint key)
 
 // The lights pbr.slang's shading loops over at this pixel: the shadowed ones, the other global ones, and the local
 // ones of the pixel's cluster (every local one without clusters).
-uint getDebugLightCount(SceneData *scene, float3 position, float2 pixel)
+uint getDebugLightCount(GpuPtr<SceneData> scene, float3 position, float2 pixel)
 {
-    uint count = scene->shadowedLightCount;
-    for (uint i = 0; i < scene->globalLightCount; ++i)
-        count += isShadowedLight(scene, scene->sceneLightsPtr[i]) ? 0 : 1;
-    uint32_t *clusters = scene->clustersPtr;
-    if (clusters != nullptr)
+    uint count = (*scene).shadowedLightCount;
+    for (uint i = 0; i < (*scene).globalLightCount; ++i)
+        count += isShadowedLight(scene, (*scene).sceneLightsPtr[i]) ? 0 : 1;
+    GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
+    if (notNull(clusters))
     {
-        float viewDepth = -mul(scene->view, float4(position, 1.0)).z;
+        float viewDepth = -mul((*scene).view, float4(position, 1.0)).z;
         int cluster = getCluster(scene, pixel, viewDepth);
         return count + (cluster < 0 ? 0 : min(clusters[CLUSTER_COUNTS + cluster], MAX_CLUSTER_LIGHTS));
     }
-    for (uint i = 0; i < scene->localLightCount; ++i)
-        count += isShadowedLight(scene, scene->sceneLightsPtr[scene->globalLightCount + i]) ? 0 : 1;
+    for (uint i = 0; i < (*scene).localLightCount; ++i)
+        count += isShadowedLight(scene, (*scene).sceneLightsPtr[(*scene).globalLightCount + i]) ? 0 : 1;
     return count;
 }
 
 // The normal the shading uses: the normal map's, turned to the side seen from a back face.
-float3 getDebugNormal(Sampler2D gTextures[], MaterialData *model, float3 position, float3 normal, float4 tangent, float2 uv0, float2 uv1, float2 uv2, bool backFace)
+float3 getDebugNormal(GpuPtr<MaterialData> model, float3 position, float3 normal, float4 tangent, float2 uv0, float2 uv1, float2 uv2, bool backFace)
 {
-    NormalMaterial material = model->material.normal;
+    NormalMaterial material = (*model).material.normal;
     float3 n = normal;
     if (hasTexture(material.normalTextureIndex))
     {
         float2 uv = getTextureUV(model, TRANSFORM_NORMAL, material.normalTextureCoordinate, uv0, uv1, uv2);
-        n = getNormalFromMap(gTextures[material.normalTextureIndex], uv, position, normal, tangent, material.scale, (model->flags & MATERIAL_NORMAL_XY) != 0);
+        n = getNormalFromMap(getTexture(material.normalTextureIndex), uv, position, normal, tangent, material.scale, ((*model).flags & MATERIAL_NORMAL_XY) != 0);
     }
     n = normalize(n);
     return backFace ? -n : n;
@@ -95,10 +95,10 @@ float3 getDebugNormal(Sampler2D gTextures[], MaterialData *model, float3 positio
 
 // The view's value for one fragment. OVERDRAW's pipelines add it up, so each fragment counts 1. A color is lit from
 // the camera, so the shapes stay readable.
-float4 getDebugColor(Sampler2D gTextures[], SceneData *scene, MaterialData *model, float3 position, float3 normal, float4 tangent, float2 uv0, float2 uv1, float2 uv2,
+float4 getDebugColor(GpuPtr<SceneData> scene, GpuPtr<MaterialData> model, float3 position, float3 normal, float4 tangent, float2 uv0, float2 uv1, float2 uv2,
                      float2 pixel, bool backFace, uint lod, uint meshlet)
 {
-    uint view = scene->debugView;
+    uint view = (*scene).debugView;
     if (view == DEBUG_VIEW_OVERDRAW)
         return float4(1.0);
     if (view == DEBUG_VIEW_LIGHT_COUNT)
@@ -110,7 +110,7 @@ float4 getDebugColor(Sampler2D gTextures[], SceneData *scene, MaterialData *mode
         float checker = fmod(abs(cell.x + cell.y), 2.0) < 0.5 ? 1.0 : 0.7;
         return float4(float3(frac(uv0), 0.0) * checker, 1.0);
     }
-    float3 n = getDebugNormal(gTextures, model, position, normal, tangent, uv0, uv1, uv2, backFace);
+    float3 n = getDebugNormal(model, position, normal, tangent, uv0, uv1, uv2, backFace);
     if (view == DEBUG_VIEW_NORMALS)
         return float4(n * 0.5 + 0.5, 1.0);
     float shade = 0.35 + 0.65 * saturate(dot(n, normalize(-position)));
