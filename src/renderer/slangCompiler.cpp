@@ -21,6 +21,10 @@ namespace rasm
         // The path a module is loaded under, for the diagnostics: no file is read or written there.
         constexpr const char *BUILD_PATH = "./build/shaders/";
         constexpr const char *SPIRV_PROFILE = "spirv_1_4";
+        // DXIL: shader model 6.6 for ResourceDescriptorHeap and 64-bit atomics on raw buffers. RASM_DXIL picks gpuPtr.slang's
+        // forms for it.
+        constexpr const char *DXIL_PROFILE = "sm_6_6";
+        constexpr const char *DXIL_DEFINE = "RASM_DXIL";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
@@ -72,11 +76,37 @@ namespace rasm
             }
         }
 
+        // DXIL's GpuPtr<T> (gpuPtr.slang): a struct of 64 bits that stands for a pointer to T.
+        bool isGpuPtr(slang::TypeLayoutReflection *layout)
+        {
+            const char *name = layout->getName();
+            return layout->getKind() == slang::TypeReflection::Kind::Struct && name && std::strcmp(name, "GpuPtr") == 0;
+        }
+
+        // The layout of what a pointer, or DXIL's GpuPtr<T>, points to: T, as a raw buffer's Load<T> reads it.
+        slang::TypeLayoutReflection *getPointee(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout)
+        {
+            if (layout->getKind() == slang::TypeReflection::Kind::Pointer)
+                return layout->getElementTypeLayout();
+            slang::GenericReflection *generic = layout->getType()->getGenericContainer();
+            if (!generic || generic->getTypeParameterCount() != 1)
+                return nullptr;
+            slang::TypeReflection *pointee = generic->getConcreteType(generic->getTypeParameter(0));
+            return pointee ? program->getTypeLayout(pointee, slang::LayoutRules::DefaultStructuredBuffer) : nullptr;
+        }
+
         void flattenFields(slang::TypeLayoutReflection *layout, const std::string &name, uint32_t offset, std::vector<StructField> &fields)
         {
             using Kind = slang::TypeReflection::Kind;
             const char *typeName = layout->getName();
             StructField field = {.name = name, .typeName = typeName ? typeName : "", .offset = offset, .size = static_cast<uint32_t>(layout->getSize())};
+            if (isGpuPtr(layout))
+            {
+                field.type = FieldType::POINTER;
+                field.typeName = "pointer";
+                fields.push_back(field);
+                return;
+            }
             switch (layout->getKind())
             {
             case Kind::Struct:
@@ -131,24 +161,33 @@ namespace rasm
             return name ? name : "";
         }
 
-        // The struct a member holds, directly or through a pointer or an array, like the checks look it up.
-        std::string memberStructName(slang::TypeLayoutReflection *type)
+        // The struct a member holds, directly or through a pointer (GpuPtr on DXIL) or an array, like the checks look it up.
+        std::string memberStructName(slang::ProgramLayout *program, slang::TypeLayoutReflection *type)
         {
             using Kind = slang::TypeReflection::Kind;
-            slang::TypeLayoutReflection *held = type->getKind() == Kind::Struct ? type : type->getElementTypeLayout();
+            slang::TypeLayoutReflection *held = nullptr;
+            if (isGpuPtr(type) || type->getKind() == Kind::Pointer)
+                held = getPointee(program, type);
+            else
+                held = type->getKind() == Kind::Struct ? type : type->getElementTypeLayout();
             return held && held->getKind() == Kind::Struct ? getStructName(held) : "";
         }
 
-        // Every struct the layout reaches, through fields, arrays and pointers, by name. A struct seen before is
-        // skipped, which also ends pointer cycles.
-        void collectStructLayouts(slang::TypeLayoutReflection *layout, StructLayouts &layouts)
+        // Every struct the layout reaches, through fields, arrays and pointers (GpuPtr on DXIL), by name. A struct seen
+        // before is skipped, which also ends pointer cycles.
+        void collectStructLayouts(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout, StructLayouts &layouts)
         {
             using Kind = slang::TypeReflection::Kind;
             if (!layout)
                 return;
-            if (layout->getKind() == Kind::Pointer || layout->getKind() == Kind::Array)
+            if (isGpuPtr(layout) || layout->getKind() == Kind::Pointer)
             {
-                collectStructLayouts(layout->getElementTypeLayout(), layouts);
+                collectStructLayouts(program, getPointee(program, layout), layouts);
+                return;
+            }
+            if (layout->getKind() == Kind::Array)
+            {
+                collectStructLayouts(program, layout->getElementTypeLayout(), layouts);
                 return;
             }
             if (layout->getKind() != Kind::Struct)
@@ -163,11 +202,11 @@ namespace rasm
                 auto member = layout->getFieldByIndex(i);
                 structLayout.members.push_back({.name = member->getName(),
                                                 .offset = static_cast<uint32_t>(member->getOffset(slang::ParameterCategory::Uniform)),
-                                                .structName = memberStructName(member->getTypeLayout())});
+                                                .structName = memberStructName(program, member->getTypeLayout())});
             }
             flattenFields(layout, "", 0, structLayout.fields);
             for (unsigned int i = 0; i < layout->getFieldCount(); ++i)
-                collectStructLayouts(layout->getFieldByIndex(i)->getTypeLayout(), layouts);
+                collectStructLayouts(program, layout->getFieldByIndex(i)->getTypeLayout(), layouts);
         }
 
         void hashOptions(CacheKey &key, const slang::CompilerOptionEntry *options, uint32_t count)
@@ -183,6 +222,15 @@ namespace rasm
                 hashString(key, option.value.stringValue0 ? option.value.stringValue0 : "");
                 hashString(key, option.value.stringValue1 ? option.value.stringValue1 : "");
             }
+        }
+
+        // A library file by its name, size and time, which a new build of it changes.
+        void hashFile(CacheKey &key, const std::filesystem::path &file)
+        {
+            std::error_code error;
+            hashString(key, pathToUtf8(file.filename()));
+            hashNumber(key, static_cast<uint64_t>(std::filesystem::file_size(file, error)));
+            hashNumber(key, static_cast<uint64_t>(std::filesystem::last_write_time(file, error).time_since_epoch().count()));
         }
 
         bool isInside(const std::filesystem::path &path, const std::filesystem::path &folder)
@@ -221,6 +269,10 @@ namespace rasm
             case ShaderCompiler::Target::HLSL:
                 targetDesc.format = SLANG_HLSL;
                 targetDesc.profile = globalSession->findProfile("sm_6_0");
+                break;
+            case ShaderCompiler::Target::DXIL:
+                targetDesc.format = SLANG_DXIL;
+                targetDesc.profile = globalSession->findProfile(DXIL_PROFILE);
                 break;
             case ShaderCompiler::Target::GLSL:
                 targetDesc.format = SLANG_GLSL;
@@ -264,9 +316,22 @@ namespace rasm
             }
         }
 
+        if (target == ShaderCompiler::Target::DXIL)
+        {
+            // The DXC beside Slang's library, the one hashSlangCompiler hashes, and not one on PATH.
+            const std::filesystem::path slangFolder = pathFromUtf8(getModulePath(reinterpret_cast<const void *>(&slang_createGlobalSession))).parent_path();
+            context.globalSession->setDownstreamCompilerPath(SLANG_PASS_THROUGH_DXC, pathToUtf8(slangFolder).c_str());
+            if (SLANG_FAILED(context.globalSession->checkPassThroughSupport(SLANG_PASS_THROUGH_DXC)))
+            {
+                spdlog::error("DXIL needs DXC: dxcompiler.dll and dxil.dll in {}, where a build with RASM_D3D12 puts them.", pathToUtf8(slangFolder));
+                return false;
+            }
+        }
+
         std::vector<slang::CompilerOptionEntry> targetOptions;
         slang::TargetDesc targetDesc = getTargetDesc(context.globalSession, target, targetOptions);
         const char *searchPaths[] = {searchPath.c_str()};
+        const slang::PreprocessorMacroDesc dxilMacro = {DXIL_DEFINE, "1"};
         slang::CompilerOptionEntry options[SESSION_OPTION_COUNT] = {};
         getSessionOptions(options);
 
@@ -277,6 +342,11 @@ namespace rasm
         sessionDesc.searchPathCount = static_cast<uint32_t>(sizeof(searchPaths) / sizeof(searchPaths[0]));
         sessionDesc.compilerOptionEntries = options;
         sessionDesc.compilerOptionEntryCount = SESSION_OPTION_COUNT;
+        if (target == ShaderCompiler::Target::DXIL)
+        {
+            sessionDesc.preprocessorMacros = &dxilMacro;
+            sessionDesc.preprocessorMacroCount = 1;
+        }
 
         const SlangResult sessionResult = context.globalSession->createSession(sessionDesc, context.session.writeRef());
         if (SLANG_FAILED(sessionResult))
@@ -380,7 +450,7 @@ namespace rasm
                 continue;
             slang::TypeLayoutReflection *pcLayout = parameter->getTypeLayout()->getElementTypeLayout();
             shader.pushConstants = pcLayout ? getStructName(pcLayout) : "";
-            collectStructLayouts(pcLayout, shader.layouts);
+            collectStructLayouts(programLayout, pcLayout, shader.layouts);
         }
 
         constexpr SlangInt TARGET_INDEX = 0;
@@ -407,21 +477,28 @@ namespace rasm
         return true;
     }
 
-    // Every input of the SPIR-V that is not in the source: Slang's release and library file, the target and the options.
-    // It needs no global session, so a start whose shaders all come from the pack or the cache makes none.
+    // Every input of the code that is not in the source: Slang's release and library file (and DXC's for DXIL), the target
+    // and the options. It needs no global session, so a start whose shaders all come from the pack or the cache makes none.
     void hashSlangCompiler(CacheKey &key, ShaderCompiler::Target target)
     {
         hashString(key, spGetBuildTagString());
         // The tag is the release ("2026.2"), which a patched build of the same release keeps; its library file does not.
-        std::error_code error;
         const std::filesystem::path slangLibrary = pathFromUtf8(getModulePath(reinterpret_cast<const void *>(&slang_createGlobalSession)));
-        hashString(key, pathToUtf8(slangLibrary.filename()));
-        hashNumber(key, static_cast<uint64_t>(std::filesystem::file_size(slangLibrary, error)));
-        hashNumber(key, static_cast<uint64_t>(std::filesystem::last_write_time(slangLibrary, error).time_since_epoch().count()));
+        hashFile(key, slangLibrary);
         hashNumber(key, static_cast<uint64_t>(target));
-        hashString(key, SPIRV_PROFILE);
-        for (const char *capability : SPIRV_CAPABILITIES)
-            hashString(key, capability);
+        if (target == ShaderCompiler::Target::DXIL)
+        {
+            hashString(key, DXIL_PROFILE);
+            hashString(key, DXIL_DEFINE);
+            hashFile(key, slangLibrary.parent_path() / "dxcompiler.dll");
+            hashFile(key, slangLibrary.parent_path() / "dxil.dll");
+        }
+        else
+        {
+            hashString(key, SPIRV_PROFILE);
+            for (const char *capability : SPIRV_CAPABILITIES)
+                hashString(key, capability);
+        }
         slang::CompilerOptionEntry sessionOptions[SESSION_OPTION_COUNT] = {};
         getSessionOptions(sessionOptions);
         hashOptions(key, sessionOptions, SESSION_OPTION_COUNT);

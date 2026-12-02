@@ -22,7 +22,7 @@ namespace rasm
         constexpr uint32_t SHADER_RECORD_MAGIC = 0x43455252; // "RREC"
         constexpr uint32_t SHADER_RECORD_VERSION = 1;
         // The magic, the version and the index's size.
-        constexpr size_t PACK_HEADER_BYTES = 16;
+        constexpr size_t PACK_HEADER_BYTES = 20;
     }
 
     namespace
@@ -41,8 +41,8 @@ namespace rasm
         }
     }
 
-    // A pack is the magic, the version, the index's size, the index and its checksum, then each shader's bytes as a shader
-    // cache entry holds them. The index: the compiler that made it, the RASM that cooked it (getEngineVersion), the struct
+    // A pack is the magic, the version, the target of its code (ShaderCompiler::Target), the index's size, the index and its
+    // checksum, then each shader's bytes as a shader cache entry holds them. The index: the compiler that made it, the RASM that cooked it (getEngineVersion), the struct
     // layouts of each push constant struct (a cache entry with no code), then each shader's key, variant key, module
     // name, entry point, and its bytes' offset (from the first shader's), size and checksum, in key order. Only the index
     // is read here; a shader is read when it is found.
@@ -66,6 +66,7 @@ namespace rasm
         ByteReader reader = {.data = header.data(), .size = header.size()};
         const uint32_t magic = reader.getNumber();
         const uint32_t version = reader.getNumber();
+        const uint32_t packTarget = reader.getNumber();
         const uint64_t indexSize = reader.getNumber64();
         if (magic != SHADER_PACK_MAGIC)
         {
@@ -77,6 +78,7 @@ namespace rasm
             error = "its version is " + std::to_string(version) + ", this RASM's " + std::to_string(SHADER_PACK_VERSION) + ": cook it again";
             return false;
         }
+        target = static_cast<ShaderCompiler::Target>(packTarget);
         std::vector<uint8_t> index;
         if (indexSize > (64ull << 20) || !readBytes(stream, PACK_HEADER_BYTES, indexSize + sizeof(uint64_t), index))
         {
@@ -187,6 +189,11 @@ namespace rasm
         return static_cast<uint32_t>(entries.size());
     }
 
+    ShaderCompiler::Target ShaderPack::getTarget() const
+    {
+        return target;
+    }
+
     const std::string &ShaderPack::getCompiler() const
     {
         return compiler;
@@ -204,7 +211,7 @@ namespace rasm
 
     // In key order, with the structs of each in name order (encodeCachedShader), so the same shaders give the same bytes.
     // Written beside the file and renamed over it, so a reader never sees half a pack.
-    bool writeShaderPack(const std::filesystem::path &file, const std::string &compiler, const std::string &engine, std::vector<PackedShader> &shaders)
+    bool writeShaderPack(const std::filesystem::path &file, ShaderCompiler::Target target, const std::string &compiler, const std::string &engine, std::vector<PackedShader> &shaders)
     {
         ZoneScoped;
 
@@ -245,6 +252,7 @@ namespace rasm
         ByteWriter header;
         header.putNumber(SHADER_PACK_MAGIC);
         header.putNumber(SHADER_PACK_VERSION);
+        header.putNumber(static_cast<uint32_t>(target));
         header.putNumber64(index.bytes.size());
         index.putNumber64(checksum(index.bytes.data(), index.bytes.size()));
 

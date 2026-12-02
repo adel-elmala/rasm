@@ -29,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, debug: x64-debug, release: x64-release }
-          - { os: macos-latest, debug: macOS, release: macOS-release }
+          - { os: windows-latest, debug: x64-debug, release: x64-release, options: -DRASM_D3D12=ON }
+          - { os: macos-latest, debug: macOS, release: macOS-release, options: "" }
     defaults:
       run:
         shell: bash
@@ -95,7 +95,7 @@ jobs:
 
       # RASM_C_IMGUI_EXAMPLE downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window and the ctypes run.
       - name: Configure ${{ matrix.debug }}
-        run: cmake --preset ${{ matrix.debug }} -DRASM_C_IMGUI_EXAMPLE=ON
+        run: cmake --preset ${{ matrix.debug }} -DRASM_C_IMGUI_EXAMPLE=ON ${{ matrix.options }}
 
       - name: Build ${{ matrix.debug }}
         run: cmake --build --preset ${{ matrix.debug }}
@@ -127,7 +127,7 @@ jobs:
       - name: Configure ${{ matrix.release }}
         id: configure-release
         if: ${{ !cancelled() }}
-        run: cmake --preset ${{ matrix.release }} -DRASM_C_IMGUI_EXAMPLE=ON
+        run: cmake --preset ${{ matrix.release }} -DRASM_C_IMGUI_EXAMPLE=ON ${{ matrix.options }}
 
       - name: Build ${{ matrix.release }}
         id: build-release
@@ -137,6 +137,13 @@ jobs:
       - name: Test ${{ matrix.release }}
         if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
         run: ctest --preset ${{ matrix.release }}
+
+      # Every shader of the warm-up list (the shader pack's) compiles to DXIL, shader model 6.6, with the DXC that
+      # RASM_D3D12 puts beside rasm-cook, and its structs match the C++ ones (development plan, phase 6): rasm-cook
+      # shaders --target dxil, in a process per hardware thread. Compile only: there is no D3D12 device yet.
+      - name: Shaders to DXIL
+        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
+        run: python tools/dxil_check.py --cook build/${{ matrix.release }}/tools/cook/rasm-cook.exe
 
       # The golden-image tests run on lavapipe, Mesa's CPU Vulkan driver, which the goldens come from. The script fetches
       # it and Sponza, both pinned by SHA-256; the cache keeps them between runs.
