@@ -361,7 +361,8 @@ namespace rasm
         lastFrameTime = now;
         // The thread's own CPU time: a wait the scheduler parks it in, and another process taking its core, add none.
         const uint64_t threadTicks = getThreadCpuTicks();
-        frameThreadMs = elapsed > 0.0f ? static_cast<float>(static_cast<double>(threadTicks - lastThreadTicks) / getThreadCpuTicksPerMs()) : 0.0f;
+        // A frame run on another thread than the last one has no span to measure.
+        frameThreadMs = elapsed > 0.0f && threadTicks >= lastThreadTicks ? static_cast<float>(static_cast<double>(threadTicks - lastThreadTicks) / getThreadCpuTicksPerMs()) : 0.0f;
         lastThreadTicks = threadTicks;
 
         // The application's events, queued since the last poll, then the platform's. The last frame's stay readable

@@ -133,15 +133,21 @@ def default_cook():
 
 
 def export_revision(rev):
-    sha = subprocess.run(["git", "rev-parse", "--verify", rev + "^{commit}"], cwd=ROOT, check=True, capture_output=True,
-                         text=True).stdout.strip()
+    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", rev + "^{commit}"], cwd=ROOT, capture_output=True,
+                           text=True)
+    if found.returncode != 0:
+        sys.exit(f"{rev}: not a shader pack, a shader folder or a git revision")
+    sha = found.stdout.strip()
     folder = OUT / "src" / sha[:12]
     if not (folder / "shaders").exists():
         archive = subprocess.run(["git", "archive", "--format=tar", sha, "shaders"], cwd=ROOT, check=True,
                                  capture_output=True).stdout
         folder.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            tar.extractall(folder, filter="data")
+            try:
+                tar.extractall(folder, filter="data")
+            except TypeError:  # Python before 3.12 without the filter backport: git's own archive
+                tar.extractall(folder)
     return folder / "shaders", sha[:12]
 
 

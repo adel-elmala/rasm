@@ -42,6 +42,7 @@ PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
+OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
 
 
@@ -103,6 +104,9 @@ def run(sha, example, args):
     if proc.returncode != 0:
         sys.exit(f"{example} ({sha[:12]}) failed with exit code {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
     frames = json.loads(stats.read_text(encoding="utf-8"))
+    missing = [key for key, _ in METRICS if not frames.get(key) and key not in OPTIONAL_METRICS]
+    if missing:
+        sys.exit(f"{example} ({sha[:12]}) wrote no {', '.join(missing)} values")
     return {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
 
 
