@@ -423,7 +423,7 @@ namespace rasm::gfx
     struct AnimationTrackData
     {
         int32_t         clip;                       // its channel row in AnimationMeshData::channels
-        uint32_t        loop;                       // rasm::AnimationLoop
+        uint32_t        loop;                       // 1: the one clip repeats, 0: it holds its ends
         uint32_t        layer;                      // the tracks come sorted by layer
         float           phase;                      // the clip's time at the clock's base
         float           speed;
@@ -455,15 +455,15 @@ namespace rasm::gfx
         float           phase;                      // one track: the clip's time at the clock's base
         float           speed;
         float           duration;
-        int32_t         clip;                       // its channel row; -1: the passes skip the row
-        uint32_t        loop;                       // rasm::AnimationLoop
+        int32_t         clip;                       // its channel row; -1: the passes skip the row; -2: blendMain poses it
+        uint32_t        loop;                       // 1: the one clip repeats, 0: it holds its ends
         uint32_t        firstTransform;             // its first row in AnimationFrame::transforms
         uint32_t        firstNode;                  // its first node in AnimationFrame::pose
         uint32_t        resetSync;                  // the sync whose frame has no motion from the frame before
         uint32_t        firstJoint;                 // its first joint matrix in AnimationFrame::joints
         uint32_t        firstSkinnedVertex;         // its first vertex in AnimationFrame::skinnedVertices
         uint32_t        firstWeight;                // its first weight in AnimationFrame::weights and weightOverrides
-        uint32_t        blendRow;                   // its row in AnimationFrame::blends, UINT32_MAX: one track, no blend
+        uint32_t        padding;
     };
 
     // The tracks and layers of an entity that blends, which the Blend pass poses.

@@ -43,6 +43,9 @@ namespace rasm
         constexpr uint32_t FIRST_JOINT_CAPACITY = 256;
         constexpr uint32_t FIRST_SKINNED_CAPACITY = 4096;
         constexpr uint32_t FIRST_BLEND_CAPACITY = 64;
+        // AnimatedEntity::clip of a stopped row, and of an entity that blendMain poses (animationTypes.slang).
+        constexpr int32_t STOPPED_CLIP = -1;
+        constexpr int32_t BLENDED_CLIP = -2;
         // A joint matrix, three rows.
         constexpr uint64_t JOINT_BYTES = 3 * sizeof(glm::vec4);
         // The Skin pass's group: 64 of an entity's skinned vertices.
@@ -192,8 +195,8 @@ namespace rasm
             return count;
         }
 
-        // One track whose weight stays 1, on a layer that covers it all with no mask: its pose is its clip's, which the
-        // Animate pass samples itself. Anything else blends in the Blend pass.
+        // One track that repeats or holds its ends, whose weight stays 1, on a layer that covers it all with no mask: its
+        // pose is its clip's, which animateMain samples. Anything else is blended by blendMain.
         bool playsOneClip(const EntityAnimation &state)
         {
             if (!state.playing)
@@ -202,7 +205,8 @@ namespace rasm
                 return false;
             const AnimationTrack &track = state.tracks[0];
             const AnimationLayerState layer = state.layers.empty() ? AnimationLayerState{} : state.layers[track.play.layer];
-            return track.weightFrom == 1.0f && track.weightTo == 1.0f && getTrackEndClock(track) == std::numeric_limits<double>::infinity() &&
+            return track.weightFrom == 1.0f && track.weightTo == 1.0f && track.play.loop != AnimationLoop::PING_PONG &&
+                   getTrackEndClock(track) == std::numeric_limits<double>::infinity() &&
                    layer.weightFrom == 1.0f && layer.desc.weight == 1.0f && layer.desc.blend == AnimationBlend::OVERRIDE && layer.desc.maskNode < 0;
         }
 
@@ -659,7 +663,7 @@ namespace rasm
         if (state.row != UINT32_MAX)
         {
             const MeshAnimation &info = animation.meshes[registry.entities[entity.index].mesh.index];
-            const gfx::AnimatedEntity stopped{.clip = -1};
+            const gfx::AnimatedEntity stopped{.clip = STOPPED_CLIP};
             animation.entities.setRow(state.row, &stopped);
             if (state.blendRow != UINT32_MAX)
             {
@@ -832,8 +836,9 @@ namespace rasm
             state.blendRow = UINT32_MAX;
         }
 
-        // The rest pose is the channel row after ALL_ANIMATION_CLIPS's, with no channel: every node at its rest TRS.
-        int32_t clip = -1;
+        // The rest pose is the channel row after ALL_ANIMATION_CLIPS's, with no channel: every node at its rest TRS. An
+        // entity that blends is skipped by animateMain and posed by blendMain.
+        int32_t clip = STOPPED_CLIP;
         AnimationPlay single = {};
         float duration = 0.0f;
         if (state.playing)
@@ -845,20 +850,22 @@ namespace rasm
         }
         else if (state.rest)
             clip = clipCount + 1;
+        if (state.blendRow != UINT32_MAX)
+            clip = BLENDED_CLIP;
         gfx::AnimatedEntity row{.rowPadding = 0,
                                 .mesh = animation.meshes[entityRef.mesh.index].address,
                                 .phase = getAnimationPhase(single, duration, base),
                                 .speed = single.speed,
                                 .duration = duration,
                                 .clip = clip,
-                                .loop = static_cast<uint32_t>(single.loop),
+                                .loop = single.loop == AnimationLoop::REPEAT ? 1u : 0u,
                                 .firstTransform = state.firstTransform,
                                 .firstNode = state.firstNode,
                                 .resetSync = state.resetSync,
                                 .firstJoint = state.firstJoint,
                                 .firstSkinnedVertex = state.firstSkinnedVertex,
                                 .firstWeight = state.firstWeight,
-                                .blendRow = state.blendRow};
+                                .padding = 0};
         writeWorldRows(entityRef.transform.toMatrix(), row.entity, row.translationLow);
         animation.entities.setRow(state.row, &row);
         if (state.blendRow == UINT32_MAX)
@@ -997,17 +1004,16 @@ namespace rasm
 
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const gfx::AnimatePushConstants pushConstants{.frame = ctx.getBufferDeviceAddress(animation.frames[frame]), .zero = 0, .padding = 0};
-        // The entities that blend get their local matrices and weights first.
+        ctx.bindPipeline(commandBuffer, animation.pipeline);
+        ctx.pushConstants(commandBuffer, animation.pipeline, &pushConstants, sizeof(pushConstants), 0);
+        ctx.dispatch(commandBuffer, animation.entityRows);
+        // The entities that blend, which animateMain skipped: they write their own ranges, so no barrier.
         if (animation.blendRows > 0)
         {
             ctx.bindPipeline(commandBuffer, animation.blendPipeline);
             ctx.pushConstants(commandBuffer, animation.blendPipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.dispatch(commandBuffer, animation.blendRows);
-            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         }
-        ctx.bindPipeline(commandBuffer, animation.pipeline);
-        ctx.pushConstants(commandBuffer, animation.pipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatch(commandBuffer, animation.entityRows);
     }
 
     // Runs after this frame's Animate pass, with its frame data: x is the entity's row, y its next 64 skinned vertices,

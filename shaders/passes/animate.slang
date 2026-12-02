@@ -2,13 +2,14 @@
 #include "animationTypes.slang"
 #include "renderSpace.slang"
 
-// The Blend and Animate passes. Blend (blendMain): one group per row of the blend table, an entity that plays more than
-// one track, or one that fades: it samples the tracks at the frame's time and blends them, layer over layer, into each
-// node's local matrix and each morph weight (the rules of src/renderer/animationPlayback.cpp). Animate (animateMain):
-// one group per row of the animated entity table. It samples an entity's one clip into each node's local matrix and
-// morph weight (an entity that blends has them from Blend), walks up the parents to each node's world matrix, writes
-// each skin joint's matrix, and writes the matrices of the entity's animated sub-meshes, and a posed one's bounds. The
-// threads go over the nodes, weights, joints and sub-meshes in strides, so a mesh may have any number of them.
+// The Animate pass's two dispatches. animateMain: one group per row of the animated entity table. It samples the
+// entity's one clip into each node's local matrix and each morph weight, walks up the parents to each node's world
+// matrix, writes each skin joint's matrix, and writes the matrices of the entity's animated sub-meshes, and a posed
+// one's bounds. An entity that blends has the clip BLENDED_CLIP, which it skips as a stopped one. blendMain: one group
+// per row of the blend table, those entities: it samples their tracks and blends them, layer over layer, into the
+// local matrices and weights (the rules of src/renderer/animationPlayback.cpp), then poses from them as animateMain
+// does. The two write different entities' ranges, so they need no barrier between them. The threads go over the
+// nodes, weights, joints and sub-meshes in strides, so a mesh may have any number of them.
 
 static const uint ANIMATE_GROUP_SIZE = 64;
 static const float4 IDENTITY_ROTATION = float4(0.0, 0.0, 0.0, 1.0);
@@ -79,19 +80,14 @@ float getTrackWeight(AnimationTrackData track, float clock)
     return clock < track.endClock ? weight : 0.0;
 }
 
-// One track's clip time: a repeating clip wraps, a ping-pong goes forwards then back, the others hold their ends.
+// The one clip's time: AnimatedEntity::loop 1 wraps it, 0 holds its ends (a ping-pong blends).
 float getClipTime(AnimatedEntity entity, float clock)
 {
     float time = entity.phase + clock * entity.speed;
     if (entity.duration <= 0.0)
         return 0.0;
-    if (entity.loop == LOOP_REPEAT)
+    if (entity.loop != 0)
         return time - floor(time / entity.duration) * entity.duration;
-    if (entity.loop == LOOP_PING_PONG)
-    {
-        float position = time - floor(time / (2.0 * entity.duration)) * (2.0 * entity.duration);
-        return position <= entity.duration ? position : 2.0 * entity.duration - position;
-    }
     return clamp(time, 0.0, entity.duration);
 }
 
@@ -367,6 +363,96 @@ float3x3 getNormalMatrix(float3x3 m)
     return float3x3(c0 * scale, c1 * scale, c2 * scale);
 }
 
+// From the local matrices and weights on: each node's world matrix, the joint matrices, and the animated sub-meshes'
+// transforms and bounds, with the frame before's from the other slot. The same as animateMain's second half, which stays
+// written out as it is so the one-clip path compiles to what it did before blending: change both together.
+void poseFromLocals(AnimationFrame *frame, AnimatedEntity entity, AnimationMeshData *mesh, float4 *locals, uint thread)
+{
+    uint nodeCount = mesh->nodeCount;
+    float4 *worlds = locals + nodeCount * 3;
+    AllMemoryBarrierWithGroupSync();
+
+    // Each node walks up its own parents, so no node waits for another's world matrix.
+    for (uint n = thread; n < nodeCount; n += ANIMATE_GROUP_SIZE)
+    {
+        float3x4 world = loadRows(locals + n * 3);
+        int parent = mesh->nodes[n].parent;
+        while (parent >= 0)
+        {
+            world = mulAffine(loadRows(locals + uint(parent) * 3), world);
+            parent = mesh->nodes[parent].parent;
+        }
+        storeRows(worlds + n * 3, world);
+    }
+    AllMemoryBarrierWithGroupSync();
+
+    // A joint's matrix moves a bind-pose vertex with the joint: the node's world matrix now, times the inverse of the
+    // one it had in the bind pose.
+    for (uint j = thread; j < mesh->jointCount; j += ANIMATE_GROUP_SIZE)
+    {
+        AnimationJointData joint = mesh->joints[j];
+        float3x4 inverseBind;
+        inverseBind[0] = joint.inverseBind[0];
+        inverseBind[1] = joint.inverseBind[1];
+        inverseBind[2] = joint.inverseBind[2];
+        storeRows(frame->joints + (entity.firstJoint + j) * 3, mulAffine(loadRows(worlds + joint.node * 3), inverseBind));
+    }
+    AllMemoryBarrierWithGroupSync();
+
+    // The other slot holds the frame before only when that frame ran this pass, and this entity's pose then.
+    bool reset = frame->previousSync + 1 != frame->sync || entity.resetSync > frame->previousSync;
+    for (uint k = thread; k < mesh->subMeshCount; k += ANIMATE_GROUP_SIZE)
+    {
+        AnimationSubMeshData subMesh = mesh->subMeshes[k];
+        uint row = entity.firstTransform + k;
+
+        // A skinned sub-mesh ignores its node (glTF): its joints place its vertices, and the entity places them all. A
+        // morphed one that is not skinned follows its node, with the vertices the Skin pass morphs.
+        // The entity's translation stays split in a high and a low part: the node's offset, turned and scaled by the
+        // entity, is small and goes to the low part. Every view subtracts its own origin from them (toRenderSpace).
+        InstanceTransform transform;
+        float4x4 world = float4x4(float4(entity.entity[0].xyz, 0.0), float4(entity.entity[1].xyz, 0.0), float4(entity.entity[2].xyz, 0.0), float4(0.0, 0.0, 0.0, 1.0));
+        transform.boundsCenter = float3(0.0);
+        transform.boundsRadius = -1.0;
+        transform.skinnedVertex = -1;
+        transform.skinnedMotion = 0;
+        float growth = getMorphGrowth(frame, mesh, entity, subMesh);
+        if (subMesh.jointCount == 0)
+        {
+            float3x4 node = loadRows(worlds + subMesh.node * 3);
+            world = mul(world, float4x4(node[0], node[1], node[2], float4(0.0, 0.0, 0.0, 1.0)));
+            if (subMesh.vertexCount > 0)
+            {
+                GeometryData base = frame->geometry[subMesh.geometryIndex];
+                transform.boundsCenter = base.boundsCenter;
+                transform.boundsRadius = base.boundsRadius + growth;
+            }
+        }
+        else
+        {
+            float4 bounds = getSkinnedBounds(frame, mesh, entity, subMesh, growth);
+            transform.boundsCenter = bounds.xyz;
+            transform.boundsRadius = bounds.w;
+        }
+        if (subMesh.vertexCount > 0)
+        {
+            transform.skinnedVertex = int(entity.firstSkinnedVertex + subMesh.firstSkinnedVertex);
+            transform.skinnedMotion = reset ? 0 : 1;
+        }
+        for (uint i = 0; i < 3; ++i)
+            transform.world[i] = float4(world[i].xyz, entity.entity[i].w);
+        transform.translationLow = entity.translationLow + float3(world[0].w, world[1].w, world[2].w);
+        transform.normalMatrix = getNormalMatrix((float3x3)world);
+        // The frame before's rows, with its translation minus this one's (renderSpace.slang).
+        InstanceTransform previous = reset ? transform : frame->previousTransforms[row];
+        float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
+                                     float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
+        for (uint i = 0; i < 3; ++i)
+            transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
+        frame->transforms[row] = transform;
+    }
+}
+
 [shader("compute")]
 [numthreads(ANIMATE_GROUP_SIZE, 1, 1)]
 void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
@@ -379,7 +465,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (blend->entityRow == NO_BLEND_ROW)
         return;
     AnimatedEntity entity = frame->entities[blend->entityRow];
-    if (entity.clip < 0)
+    if (entity.clip != BLENDED_CLIP)
         return;
 
     AnimationMeshData *mesh = entity.mesh;
@@ -499,6 +585,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         }
         frame->weights[entity.firstWeight + w] = weight;
     }
+    poseFromLocals(frame, entity, mesh, locals, threadId.x);
 }
 
 [shader("compute")]
@@ -520,11 +607,8 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     int32_t *channels = mesh->channels + uint(entity.clip) * (nodeCount * 3 + weightCount);
     float4 *locals = frame->pose + entity.firstNode * 6;
     float4 *worlds = locals + nodeCount * 3;
-    // An entity that blends has its local matrices and weights from the Blend pass.
-    uint sampledNodes = entity.blendRow == NO_BLEND_ROW ? nodeCount : 0;
-    uint sampledWeights = entity.blendRow == NO_BLEND_ROW ? weightCount : 0;
 
-    for (uint n = threadId.x; n < sampledNodes; n += ANIMATE_GROUP_SIZE)
+    for (uint n = threadId.x; n < nodeCount; n += ANIMATE_GROUP_SIZE)
     {
         AnimationNodeData node = mesh->nodes[n];
         int translation = channels[n * 3];
@@ -547,7 +631,7 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         storeRows(locals + n * 3, local);
     }
     // A weight is setMorphWeights's, else its clip's, else its rest weight.
-    for (uint w = threadId.x; w < sampledWeights; w += ANIMATE_GROUP_SIZE)
+    for (uint w = threadId.x; w < weightCount; w += ANIMATE_GROUP_SIZE)
     {
         float weight = frame->weightOverrides[entity.firstWeight + w];
         if (asuint(weight) == NO_WEIGHT_OVERRIDE)

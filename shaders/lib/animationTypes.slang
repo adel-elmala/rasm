@@ -22,6 +22,9 @@ static const uint   BLEND_ADDITIVE              = 1;
 static const uint   MAX_ANIMATION_LAYERS        = 4;
 static const uint   MAX_ANIMATION_TRACKS        = 8;
 static const uint   NO_BLEND_ROW                = 0xFFFFFFFF;
+// AnimatedEntity::clip of a stopped row, and of an entity that blendMain poses; must match animation.cpp.
+static const int    STOPPED_CLIP                = -1;
+static const int    BLENDED_CLIP                = -2;
 // Must match NO_WEIGHT_OVERRIDE in src/renderer/animation.cpp: a quiet NaN, compared by its bits, where setMorphWeights
 // sets no weight.
 static const uint   NO_WEIGHT_OVERRIDE          = 0x7FC00000;
@@ -105,7 +108,7 @@ struct AnimationMeshData
 struct AnimationTrackData
 {
     int32_t             clip;               // its channel row in AnimationMeshData::channels
-    uint32_t            loop;               // LOOP_*
+    uint32_t            loop;               // 1: the one clip repeats, 0: it holds its ends
     uint32_t            layer;              // the tracks come sorted by layer
     float               phase;              // the clip's time at the clock's base
     float               speed;
@@ -138,15 +141,15 @@ struct AnimatedEntity
     float               phase;              // one track: the clip's time at the clock's base
     float               speed;
     float               duration;
-    int32_t             clip;               // its channel row; -1: the passes skip the row
-    uint32_t            loop;               // LOOP_*
+    int32_t             clip;               // its channel row; STOPPED_CLIP: the passes skip the row; BLENDED_CLIP: blendMain poses it
+    uint32_t            loop;               // 1: the one clip repeats, 0: it holds its ends
     uint32_t            firstTransform;     // its first row in AnimationFrame::transforms
     uint32_t            firstNode;          // its first node in AnimationFrame::pose
     uint32_t            resetSync;          // the sync whose frame has no motion from the frame before
     uint32_t            firstJoint;         // its first joint matrix in AnimationFrame::joints
     uint32_t            firstSkinnedVertex; // its first vertex in AnimationFrame::skinnedVertices
     uint32_t            firstWeight;        // its first weight in AnimationFrame::weights and weightOverrides
-    uint32_t            blendRow;           // its row in AnimationFrame::blends, NO_BLEND_ROW: one track, no blend
+    uint32_t            padding;
 };
 
 // The tracks and layers of an entity that blends, which the Blend pass poses.

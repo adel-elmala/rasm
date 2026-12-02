@@ -227,7 +227,7 @@ namespace rasm
                                      {"firstJoint", offsetof(gfx::AnimatedEntity, firstJoint)},
                                      {"firstSkinnedVertex", offsetof(gfx::AnimatedEntity, firstSkinnedVertex)},
                                      {"firstWeight", offsetof(gfx::AnimatedEntity, firstWeight)},
-                                     {"blendRow", offsetof(gfx::AnimatedEntity, blendRow)}});
+                                     {"padding", offsetof(gfx::AnimatedEntity, padding)}});
             auto blend = fieldStruct(layouts, frame, "blends");
             valid &= validateStruct(blend, "AnimationBlendData", sizeof(gfx::AnimationBlendData),
                                     {{"entityRow", offsetof(gfx::AnimationBlendData, entityRow)},

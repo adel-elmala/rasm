@@ -336,10 +336,10 @@
 
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>An entity plays up to <code>MAX_ANIMATION_TRACKS</code> (8) tracks on <code>MAX_ANIMATION_LAYERS</code> (4) layers. The CPU keeps each track's play and fade, in doubles on the animation clock. An entity that plays one clip at full weight is posed by the <code>Animate</code> pass as before, bit for bit (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>). An entity that blends gets a row of the blend table, and a blend dispatch (<code>blendMain</code>) in the same <code>Animate</code> pass writes its local matrices and weights first, once per frame for every view. The CPU does nothing per frame per playing entity: only the entities whose clips have events, and those whose tracks end or whose fades are over, are looked at.</p>
+<p>An entity plays up to <code>MAX_ANIMATION_TRACKS</code> (8) tracks on <code>MAX_ANIMATION_LAYERS</code> (4) layers. The CPU keeps each track's play and fade, in doubles on the animation clock. An entity that plays one clip at full weight is posed by the <code>Animate</code> pass as before, bit for bit (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>). An entity that blends gets a row of the blend table and the clip <code>BLENDED_CLIP</code> in its entity row: <code>animateMain</code> skips it as it skips a stopped row, and a second dispatch in the same <code>Animate</code> pass, <code>blendMain</code>, poses it whole, once per frame for every view. The two dispatches write different entities, so no barrier sits between them. The CPU does nothing per frame per playing entity: only the entities whose clips have events, and those whose tracks end or whose fades are over, are looked at.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 360" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, the Blend dispatch runs one group per blend row: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose. Then the Animate dispatch runs one group per entity row: it samples the one clip of an entity that does not blend, then walks the parents and writes joints and transforms for all.">
+  <svg viewBox="0 0 760 360" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, animateMain runs one group per entity row: it poses an entity that plays one clip as before and skips one that blends. blendMain runs one group per blend row, with no barrier between the two: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose, and it walks the parents and writes the joints and transforms.">
     <text x="20" y="22" class="title t-cpu">CPU, on a change</text>
     <rect x="20" y="32" width="340" height="56" rx="6" class="cpu"/>
     <text x="190" y="52" class="mid mono small">playAnimation · setAnimationLayer</text>
@@ -353,7 +353,7 @@
     <line x1="290" y1="88" x2="470" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="20" y="114" width="300" height="40" rx="6" class="mem"/>
     <text x="170" y="132" class="mid small">AnimatedEntity, 120 B: one clip</text>
-    <text x="170" y="147" class="mid small">blendRow: its blend row, or none</text>
+    <text x="170" y="147" class="mid small">clip BLENDED_CLIP while it blends</text>
     <rect x="400" y="114" width="340" height="40" rx="6" class="mem"/>
     <text x="570" y="132" class="mid small">AnimationBlendData, 496 B: 4 layers, 8 tracks</text>
     <text x="570" y="147" class="mid small">only while the entity blends</text>
@@ -366,14 +366,14 @@
     <text x="242" y="208" class="small">threads 0–7: each track's time and weight; 0–3: each layer's</text>
     <text x="242" y="222" class="small">→ shared memory, barrier</text>
     <circle cx="224" cy="246" r="10" class="badge"/><text x="224" y="250" class="badge-n">2</text>
-    <text x="242" y="243" class="small">per node, layer by layer: weighted sum (rotations aligned),</text>
-    <text x="242" y="257" class="small">cover, override or additive → local matrix and weights</text>
+    <text x="242" y="243" class="small">per node, layer by layer: weighted sum (rotations aligned), cover,</text>
+    <text x="242" y="257" class="small">override or additive → locals, weights; then parents, joints, transforms</text>
 
-    <text x="20" y="296" class="title t-gpu">GPU · then animateMain, a group per entity row</text>
+    <text x="20" y="296" class="title t-gpu">GPU · animateMain, a group per entity row (no barrier between)</text>
     <rect x="20" y="304" width="720" height="44" rx="6" class="gpu"/>
     <circle cx="44" cy="326" r="10" class="badge"/><text x="44" y="330" class="badge-n">3</text>
-    <text x="62" y="322" class="small">one clip: sample it as before; a blending entity keeps what blendMain wrote</text>
-    <text x="62" y="337" class="small">then for all: walk up the parents, joint matrices, the sub-meshes' transforms and bounds</text>
+    <text x="62" y="322" class="small">one clip: sample it, walk the parents, joints, transforms, as before (bit for bit)</text>
+    <text x="62" y="337" class="small">a blending entity (clip BLENDED_CLIP) is skipped: blendMain does all of it, with its blend</text>
   </svg>
   <figcaption>A node that no track moves keeps its rest matrix. Skinned bounds come from the blended joints, so a fading crowd is culled where it is.</figcaption>
 </figure>
@@ -427,7 +427,7 @@ for (uint32_t i = 0; i &lt; count; ++i)
   <tr><td>The public types</td><td><code>AnimationPlay</code>, <code>AnimationLoop</code>, <code>AnimationBlend</code>, <code>AnimationLayer</code>, <code>AnimationEvent</code>, <code>AnimationEventHit</code>, <code>AnimationState</code> in <code>include/rasm/animation.h</code></td></tr>
   <tr><td>The rules (pure CPU, tested)</td><td><code>getTrackWeight</code>, <code>getTrackClipTime</code>, <code>getTrackDeadline</code>, <code>collectTrackEvents</code>, <code>applyLayer</code> in <code>src/renderer/animationPlayback.cpp</code>; <code>tests/animationPlaybackTests.cpp</code></td></tr>
   <tr><td>The calls</td><td><code>Renderer::playAnimation</code>, <code>Renderer::setAnimationLayer</code>, <code>Renderer::addAnimationTrack</code>, <code>Renderer::syncAnimationEnds</code>, <code>Renderer::sweepAnimationEvents</code> in <code>src/renderer/animationPlayback.cpp</code>; the row in <code>Renderer::writeAnimationRow</code> (<code>src/renderer/animation.cpp</code>)</td></tr>
-  <tr><td>The GPU blend</td><td><code>blendMain</code>, <code>getTrackTime</code>, <code>getNodeLayers</code>, then <code>animateMain</code> in <code>shaders/passes/animate.slang</code>; <code>AnimationBlendData</code>, <code>AnimationTrackData</code>, <code>AnimationLayerData</code> in <code>shaders/lib/animationTypes.slang</code>; the blend table <code>GpuAnimation::blends</code>, grown ×2 by <code>GpuTable::grow</code></td></tr>
+  <tr><td>The GPU blend</td><td><code>blendMain</code>, <code>getTrackTime</code>, <code>getNodeLayers</code>, <code>poseFromLocals</code> beside <code>animateMain</code> in <code>shaders/passes/animate.slang</code>; <code>AnimationBlendData</code>, <code>AnimationTrackData</code>, <code>AnimationLayerData</code> in <code>shaders/lib/animationTypes.slang</code>; the blend table <code>GpuAnimation::blends</code>, grown ×2 by <code>GpuTable::grow</code></td></tr>
   <tr><td>Scene files</td><td>The tracks and layers, with their fades, in <code>saveScene</code> / <code>loadScene</code> (<a href="scene-files.html">Scene files</a>)</td></tr>
   <tr><td>Example</td><td><code>examples/36_animation_player</code>: cross-fades, a blend by speed, a masked and an additive layer, a one-shot, a ping-pong, footstep markers</td></tr>
 </table>
@@ -437,7 +437,7 @@ for (uint32_t i = 0; i &lt; count; ++i)
   <strong>Keep these true</strong>
   <ul>
     <li><code>animate.slang</code> and <code>animationPlayback.cpp</code> follow the same rules. A change to one changes the other, and the unit tests.</li>
-    <li>One clip at full weight never goes through <code>blendMain</code>: <code>animateMain</code> samples it as it did before blending existed, and the existing golden images prove it. The blend of one track at weight 1 gives the same bits too (<code>tests/animationPlaybackTests.cpp</code>).</li>
+    <li>One clip at full weight never goes through <code>blendMain</code>: <code>animateMain</code> is the code it was before blending existed, to the letter (its second half is written out again in <code>poseFromLocals</code>: change both together), and the existing golden images prove it. The blend of one track at weight 1 gives the same bits too (<code>tests/animationPlaybackTests.cpp</code>).</li>
     <li>A weight change is not a jump: only a cut, a seek, a new blend or a new mask reset the motion.</li>
     <li>Times on the GPU are floats since the clock's base; every playing row is written again when the base moves.</li>
     <li>Events are read after <code>setAnimationTime</code>, never delivered by a callback inside the engine.</li>

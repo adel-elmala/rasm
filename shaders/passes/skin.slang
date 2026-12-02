@@ -73,7 +73,7 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (groupId.x >= frame->entityCount)
         return;
     AnimatedEntity entity = frame->entities[groupId.x];
-    if (entity.clip < 0)
+    if (entity.clip == STOPPED_CLIP)
         return;
     AnimationMeshData *mesh = entity.mesh;
     uint groupFirst = groupId.y * SKIN_GROUP_SIZE;
