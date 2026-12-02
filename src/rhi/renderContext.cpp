@@ -1031,7 +1031,10 @@ namespace rasm
             if (!replaced)
                 continue;
             if (retired.empty())
+            {
+                const WaitTimer timer{impl->waitNanoseconds};
                 impl->device->waitIdle();
+            }
             for (const auto &target : group.targets)
             {
                 if (std::find(renderTargets, end, target) == end)
@@ -1557,7 +1560,10 @@ namespace rasm
         WindowSwapchain &target = impl->windowOf(window);
         if (!target.swapchain)
             return;
-        impl->device->waitIdle();
+        {
+            const WaitTimer timer{impl->waitNanoseconds};
+            impl->device->waitIdle();
+        }
         impl->unregisterSwapchainImages(target);
         if (target.offscreen)
             target.offscreen.reset();
@@ -1766,8 +1772,11 @@ namespace rasm
         const rhi::FenceWait loads = impl->loadUploads().lastSubmit();
         if (value > loads.value)
             return false;
-        const WaitTimer timer{impl->waitNanoseconds};
-        const bool waited = impl->device->waitForFence(loads.fence, value, UINT64_MAX);
+        bool waited = false;
+        {
+            const WaitTimer timer{impl->waitNanoseconds};
+            waited = impl->device->waitForFence(loads.fence, value, UINT64_MAX);
+        }
         updateLoadUploadsDone();
         return waited;
     }

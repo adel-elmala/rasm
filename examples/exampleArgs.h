@@ -105,7 +105,7 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
-    if (args.stats != nullptr)
+    if (args.stats != nullptr && args.headless)
     {
         config.enableValidation = false;
         config.ui               = false;
@@ -129,7 +129,7 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.shaderPackOnly   = true;
     if (args.shaderRecord != nullptr)
         config.shaderRecord     = args.shaderRecord;
-    if (args.stats != nullptr)
+    if (args.stats != nullptr && args.headless)
     {
         config.enableValidation = false;
         config.ui               = false;
@@ -150,7 +150,8 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     if (args.stats != nullptr && args.headless)
     {
         const rasm::FrameStats& stats = engine.getFrameStats();
-        if (args.frame >= args.statsWarmup)
+        // Frame 0 and the frames before the first readback have no times yet.
+        if (args.frame >= args.statsWarmup && stats.gpuFrameMs > 0.0f)
         {
             args.gpuFrameMs.push_back(stats.gpuFrameMs);
             args.cpuFrameMs.push_back(stats.cpuFrameMs);
@@ -197,12 +198,22 @@ inline bool writeStats(const ExampleArgs& args)
 }
 
 // The exit status: 1 for a headless run whose frame is not in --out (the copy or the write failed, or the loop ended
-// before frame N), or whose --stats file could not be written.
+// before frame N), or whose --stats were not measured or could not be written.
 inline int exampleExit(const ExampleArgs& args)
 {
-    if (args.stats != nullptr && args.headless && (args.gpuFrameMs.empty() || !writeStats(args)))
+    if (args.stats != nullptr && !args.headless)
     {
-        std::fprintf(stderr, "error: no frame stats were written to %s (--frames must be more than --stats-warmup).\n", args.stats);
+        std::fprintf(stderr, "error: --stats needs --headless; nothing was measured.\n");
+        return 1;
+    }
+    if (args.stats != nullptr && args.gpuFrameMs.empty())
+    {
+        std::fprintf(stderr, "error: no frame was measured for --stats (--frames must be more than --stats-warmup).\n");
+        return 1;
+    }
+    if (args.stats != nullptr && !writeStats(args))
+    {
+        std::fprintf(stderr, "error: the frame stats could not be written to %s.\n", args.stats);
         return 1;
     }
     if (!args.headless || args.written)

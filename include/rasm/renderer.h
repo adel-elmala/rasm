@@ -551,7 +551,7 @@ namespace rasm
         uint64_t                                                    frameCount                              = 0;
         float                                                       deltaTime                               = 0.0f; // the frame's step: RendererConfig::fixedDeltaTime, else frameTime
         float                                                       frameTime                               = 0.0f; // seconds since the previous frame
-        float                                                       frameWaitMs                             = 0.0f; // of it, the CPU's waits for the GPU and the swapchain
+        float                                                       frameWorkMs                             = 0.0f; // the CPU's time since the previous frame, less its waits for the GPU and the swapchain (uncapped)
         std::chrono::steady_clock::time_point                       lastFrameTime                           = {};
         bool                                                        isRunning                               = false;
         bool                                                        graphDumpRequested                      = false; // F3: the next graph that runs logs its dump

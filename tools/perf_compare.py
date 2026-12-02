@@ -62,13 +62,15 @@ def executable(sha, example):
 
 
 def build(sha, examples):
+    # The examples read their shaders and assets from the worktree, so it must exist even for a finished build.
+    src = PERF / "src" / sha[:12]
+    if not src.exists():
+        git("worktree", "prune")
+        git("worktree", "add", "--detach", str(src), sha)
     out = PERF / sha[:12]
     done = out / "perf-build.done"
     if done.exists() and all(executable(sha, e).exists() for e in examples):
         return
-    src = PERF / "src" / sha[:12]
-    if not src.exists():
-        git("worktree", "add", "--detach", str(src), sha)
     if out.exists() and not done.exists():
         subprocess.run(["cmake", "-E", "rm", "-rf", str(out)], check=True)
     print(f"building {sha[:12]} into {out} ...", flush=True)
@@ -89,8 +91,13 @@ def run(sha, example, args):
     stats.unlink(missing_ok=True)
     command = [str(exe), "--headless", "--fixed-step", "--wait-for-loads", "--frames", str(args.frames), "--out", str(runs / f"{example}.png"),
                "--stats", str(stats), "--stats-warmup", str(args.warmup)]
-    proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900)
-    if proc.returncode != 0 or not stats.exists():
+    try:
+        proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"{example} ({sha[:12]}) did not end within 900 s")
+    if proc.returncode == 0 and not stats.exists():
+        sys.exit(f"{example} ({sha[:12]}) wrote no stats: that revision is older than the examples' --stats (phase 6 PR 1), so it cannot be measured")
+    if proc.returncode != 0:
         sys.exit(f"{example} ({sha[:12]}) failed with exit code {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
     frames = json.loads(stats.read_text(encoding="utf-8"))
     return {key: statistics.median(frames[key]) for key, _ in METRICS}
@@ -120,6 +127,8 @@ def main():
     args = parser.parse_args()
     if args.warmup >= args.frames:
         sys.exit("--warmup must be less than --frames")
+    if args.rounds < 1:
+        sys.exit("--rounds must be 1 or more")
 
     examples = [e for e in args.examples.split(",") if e]
     arms = [("base", resolve(args.base)), ("head", resolve(args.head))]
