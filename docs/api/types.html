@@ -126,6 +126,7 @@ struct Handle
   <tr><td><code>TileHandle</code></td><td>a tile record of a <a href="engine.html#TileStreamer">TileStreamer</a>: <a href="engine.html#TileStreamer">createTile</a></td></tr>
   <tr><td><code>ReadbackHandle</code></td><td>a copy of an image to the CPU, done a few frames later: <a href="engine.html#readFrame">readFrame</a>, <a href="engine.html#readTexture">readTexture</a></td></tr>
   <tr><td><code>PickHandle</code></td><td>a question about a view's pixels, answered a few frames later: <a href="engine.html#pick">pick</a>, <a href="engine.html#takePick">takePick</a></td></tr>
+  <tr><td><code>ParticleEmitterHandle</code></td><td>an emitter of particles in a scene: <a href="scene.html#createParticleEmitter">createParticleEmitter</a></td></tr>
   <tr><td><code>ExportHandle</code></td><td>a still of a view at any size, drawn over many frames: <a href="engine.html#exportView">exportView</a>, <a href="engine.html#getExportProgress">getExportProgress</a></td></tr>
   <tr><td><code>DescriptorSetLayoutHandle</code></td><td>a descriptor set layout: <a href="low-level.html#createBindlessDescriptorSetLayout">createBindlessDescriptorSetLayout</a></td></tr>
   <tr><td><code>DescriptorPoolHandle</code></td><td>a descriptor pool: <a href="low-level.html#createDescriptorPool">createDescriptorPool</a></td></tr>
@@ -365,6 +366,7 @@ public:
     uint32_t     maxAnimatedEntities     = 1u &lt;&lt; 14;
     uint32_t     animationPoolBytes      = 16u &lt;&lt; 20;
     uint32_t     maxMorphWeights         = 1u &lt;&lt; 16;
+    uint32_t     maxParticles            = 1u &lt;&lt; 18;
     uint32_t     loadThreads             = 0;
     uint64_t     loadMemoryBudget        = 512ull &lt;&lt; 20;
     std::string  cookedRoot              = {};
@@ -915,7 +917,7 @@ engine.addInputEvent({.type = rasm::InputEventType::TEXT, .codepoint = 0x00E9});
 </table>
 </div>
 
-<p>Meshes have no count limit. Mesh, instance and light capacity on the GPU is not a constant: it comes from <code>EngineConfig::geometryPoolVertices</code>, <code>geometryPoolIndices</code>, <code>geometryPoolSubMeshes</code>, <code>maxInstances</code> and <code>maxLights</code>; animation capacity from <code>maxAnimatedEntities</code>, <code>animationPoolBytes</code> and <code>maxMorphWeights</code>.</p>
+<p>Meshes have no count limit. Mesh, instance and light capacity on the GPU is not a constant: it comes from <code>EngineConfig::geometryPoolVertices</code>, <code>geometryPoolIndices</code>, <code>geometryPoolSubMeshes</code>, <code>maxInstances</code> and <code>maxLights</code>; animation capacity from <code>maxAnimatedEntities</code>, <code>animationPoolBytes</code> and <code>maxMorphWeights</code>; particle capacity from <code>maxParticles</code>.</p>
 
 <div class="callout warn">
   <strong>Known limits</strong>
