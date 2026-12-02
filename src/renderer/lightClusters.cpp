@@ -299,22 +299,20 @@ namespace rasm
             else
                 spdlog::error("Failed to grow a light cluster buffer to {} lights and {} decals; every pixel shades every light and tests every decal.", lights, decals);
         }
-        clusters.active = clusters.buffers[frame].isValid() && lightCapacity >= localCount && decalCapacity >= decalCount && gpuLights->lightsPipeline.isValid() &&
-                          gpuLights->tilesPipeline.isValid() && gpuLights->clustersPipeline.isValid() && (decalCount == 0 || decalPipeline.isValid());
+        // A decal part that fails leaves the lights clustered, and the other way round as far as it can.
+        const bool lightsReady = clusters.buffers[frame].isValid() && lightCapacity >= localCount && gpuLights->lightsPipeline.isValid() &&
+                                 gpuLights->tilesPipeline.isValid() && gpuLights->clustersPipeline.isValid();
+        const bool decalsReady = decalCount > 0 && decalCapacity >= decalCount && decalPipeline.isValid();
+        clusters.active = lightsReady && (localCount > 0 || decalsReady);
+        clusters.decals = clusters.active && decalsReady;
         if (clusters.active)
-        {
             sceneData.clustersPtr = ctx.getBufferDeviceAddress(clusters.buffers[frame]);
-            if (decalCount > 0)
-            {
-                sceneData.decalClustersPtr = sceneData.clustersPtr + getClusterDecalOffset(lightCapacity);
-                clusters.decals = true;
-            }
-        }
-        else
-        {
+        if (clusters.decals)
+            sceneData.decalClustersPtr = sceneData.clustersPtr + getClusterDecalOffset(lightCapacity);
+        if (!clusters.active)
             totals.unclustered += localCount;
+        if (!clusters.decals)
             totals.unclusteredDecals += decalCount;
-        }
     }
 
     // lightsMain puts each local light's sphere in view space and keeps those in the frustum, tilesMain lists the

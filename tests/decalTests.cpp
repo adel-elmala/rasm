@@ -60,6 +60,18 @@ TEST_CASE("decals: the angle fade and the distance fade")
     // Without a distance fade it never fades.
     desc.fadeEnd = 0.0f;
     CHECK(getDecalFade(makeDecalRow(desc, 0, 0, 0, 0), 1.0f, 1.0e7f) == 1.0f);
+    // A fade that starts where it ends is a cut: full at the start angle, even at 0.
+    desc.angleFadeStart = 0.0f;
+    desc.angleFadeEnd = 0.0f;
+    CHECK(getDecalFade(makeDecalRow(desc, 0, 0, 0, 0), 1.0f, 0.0f) == 1.0f);
+    // The row's weights stay in 0..1, so a decal never pushes a color or a normal past what it paints.
+    desc.opacity = 2.0f;
+    desc.tint = glm::vec4(-1.0f, 0.5f, 3.0f, 2.0f);
+    desc.ormStrength = 4.0f;
+    const gfx::Decal clamped = makeDecalRow(desc, 0, 0, 0, 0);
+    CHECK(clamped.opacity == 1.0f);
+    CHECK(clamped.tint == glm::vec4(0.0f, 0.5f, 1.0f, 1.0f));
+    CHECK(clamped.ormStrength == 1.0f);
 }
 
 TEST_CASE("decals: a desc is checked")

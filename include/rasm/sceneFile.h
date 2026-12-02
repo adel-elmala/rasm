@@ -38,7 +38,7 @@ namespace rasm
         std::vector<CameraHandle>       cameras;
         std::vector<LightHandle>        lights;
         std::vector<ParticleEmitterHandle> emitters;
-        std::vector<DecalHandle>    decals;
+        std::vector<DecalHandle>        decals;
         std::vector<MaterialHandle>     materials;
         std::vector<MeshHandle>         meshes;
         std::vector<TextureHandle>      textures;

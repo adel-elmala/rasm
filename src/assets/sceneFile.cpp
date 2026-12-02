@@ -418,16 +418,29 @@ namespace rasm
             data.emitters.push_back(std::move(saved));
         }
 
-        // Decals by their desc, in row order, their textures by path.
+        // Decals by their desc, in the order they were made (which orders the same priorities), their textures by path. One
+        // whose albedo has no file, or was destroyed, is left out: without it the decal would paint its whole box.
+        std::vector<const DecalState *> decals;
         for (const DecalState &state : renderer.gpuDecals->decals)
         {
-            if (!state.alive || state.scene != scene)
+            if (state.alive && state.scene == scene)
+                decals.push_back(&state);
+        }
+        std::sort(decals.begin(), decals.end(), [](const DecalState *a, const DecalState *b)
+                  { return a->serial < b->serial; });
+        for (const DecalState *decal : decals)
+        {
+            const DecalState &state = *decal;
+            const std::string user = fmt::format("a decal of scene {{{}, {}}}", scene.index, scene.generation);
+            if (state.albedoLost)
+            {
+                unsaved.push_back({.what = fmt::format("{}: its albedo was destroyed", user)});
                 continue;
+            }
             SceneFileDecal saved = {.desc = state.desc};
             saved.desc.albedo = {};
             saved.desc.normal = {};
             saved.desc.orm = {};
-            const std::string user = fmt::format("a decal of scene {{{}, {}}}", scene.index, scene.generation);
             const struct
             {
                 TextureHandle texture;
@@ -438,6 +451,8 @@ namespace rasm
                 if (texture.texture.isValid() && renderer.ctx.isAlive(texture.texture))
                     findTexture(texture.texture, user, *texture.index);
             }
+            if (state.desc.albedo.isValid() && saved.albedo < 0)
+                continue;
             data.decals.push_back(saved);
         }
 

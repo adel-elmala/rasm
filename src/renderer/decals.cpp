@@ -75,10 +75,10 @@ namespace rasm
                        .normal = normal,
                        .rows = {axes[0] / desc.halfExtents.x, axes[1] / desc.halfExtents.y, axes[2] / desc.halfExtents.z},
                        .orm = orm,
-                       .tint = desc.tint,
-                       .opacity = desc.opacity,
+                       .tint = glm::clamp(desc.tint, glm::vec4(0.0f), glm::vec4(1.0f)),
+                       .opacity = std::clamp(desc.opacity, 0.0f, 1.0f),
                        .normalStrength = desc.normalStrength,
-                       .ormStrength = desc.ormStrength,
+                       .ormStrength = std::clamp(desc.ormStrength, 0.0f, 1.0f),
                        .angleScale = 0.0f,
                        .angleOffset = 1.0f,
                        .fadeScale = 0.0f,
@@ -86,8 +86,9 @@ namespace rasm
                        .flags = flags};
         const float cosStart = std::cos(desc.angleFadeStart);
         const float cosEnd = std::cos(desc.angleFadeEnd);
+        // Full from the start angle on, whatever the width: an end at the start is a cut 1e-3 wide.
         row.angleScale = 1.0f / std::max(cosStart - cosEnd, 1e-3f);
-        row.angleOffset = -cosEnd * row.angleScale;
+        row.angleOffset = 1.0f - cosStart * row.angleScale;
         if (desc.fadeEnd > 0.0f)
         {
             const float range = desc.fadeEnd - desc.fadeStart;
@@ -196,6 +197,7 @@ namespace rasm
         }
         DecalState &state = gpuDecals->decals[decal.index];
         state.desc = desc;
+        state.albedoLost = false;
         writeDecalRow(static_cast<uint32_t>(decal.index));
         return true;
     }
@@ -236,8 +238,9 @@ namespace rasm
         }
     }
 
-    // A decal joins its scene's list once each of its textures is loaded, so it never shows without one. A texture gets
-    // a slot that clamps (no texel of the far edge at the box's sides) unless something else gave it its slot first.
+    // A decal joins its scene's list once each of its textures is loaded, so it never shows without one; one that lost its
+    // albedo (destroyTexture) stays out until updateDecal gives it one. A texture without a bindless slot gets the slot a
+    // material would give it, so the sampler never depends on which of them came first.
     void Renderer::writeDecalRow(uint32_t row)
     {
         GpuDecals &decals = *gpuDecals;
@@ -256,16 +259,16 @@ namespace rasm
             }
             slots[i] = getBindlessTextureIndex(textures[i]);
             if (slots[i] == INVALID_TEXTURE_INDEX)
-                slots[i] = addBindlessTexture(bindlessDescriptorSet, textures[i], SamplerType::LINEAR_CLAMP);
+                slots[i] = addBindlessTexture(bindlessDescriptorSet, textures[i]);
         }
         const bool wasReady = state.ready;
-        state.ready = loaded;
+        state.ready = loaded && !state.albedoLost;
         if (!loaded)
         {
             if (std::find(decals.waiting.begin(), decals.waiting.end(), row) == decals.waiting.end())
                 decals.waiting.push_back(row);
         }
-        else
+        else if (state.ready)
         {
             uint32_t flags = 0;
             if (state.desc.normal.isValid())
@@ -278,7 +281,7 @@ namespace rasm
             decals.table.setRow(row, &data);
         }
         // A new priority, or a decal that joins or leaves, reorders the list.
-        if (loaded || wasReady)
+        if (state.ready || wasReady)
             decals.lists[state.scene.index].rebuild = true;
     }
 
@@ -297,6 +300,8 @@ namespace rasm
             {
                 if (*slot == texture)
                 {
+                    // Without its albedo a decal would paint its whole box in its tint.
+                    state.albedoLost = state.albedoLost || slot == &state.desc.albedo;
                     *slot = {};
                     used = true;
                 }
@@ -358,7 +363,7 @@ namespace rasm
         {
             const uint32_t row = decals.waiting[i];
             writeDecalRow(row);
-            if (decals.decals[row].ready)
+            if (decals.decals[row].ready || decals.decals[row].albedoLost)
             {
                 decals.waiting[i] = decals.waiting.back();
                 decals.waiting.pop_back();

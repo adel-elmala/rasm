@@ -22,6 +22,7 @@ namespace rasm
         uint64_t                        serial                                          = 0;    // creation order: the later of two equal priorities is on top
         bool                            alive                                           = false;
         bool                            ready                                           = false;    // its textures are loaded and its row written: it is in its scene's list
+        bool                            albedoLost                                      = false;    // destroyTexture took its albedo: hidden until updateDecal
     };
 
     struct SceneDecalList
