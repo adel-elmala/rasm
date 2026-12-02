@@ -370,14 +370,23 @@ namespace rasm
                     putFloatKey(out, firstField, "clipTime", play.clipTime);
                     putFloatKey(out, firstField, "speed", play.speed);
                     putStringKey(out, firstField, "loop", ANIMATION_LOOPS[static_cast<uint32_t>(play.loop)].name);
-                    putUintKey(out, firstField, "layer", play.layer);
-                    putFloatKey(out, firstField, "fadeTime", play.fadeTime);
-                    putFloatKey(out, firstField, "weight", play.weight);
-                    putFloatKey(out, firstField, "weightFrom", track.weightFrom);
-                    putFloatKey(out, firstField, "weightTo", track.weightTo);
-                    putDoubleKey(out, firstField, "fadeStart", track.fadeStart);
-                    putDoubleKey(out, firstField, "fadeEnd", track.fadeEnd);
-                    putBoolKey(out, firstField, "fadingOut", track.fadingOut);
+                    // What a track has by default is left out: a reader takes the same defaults.
+                    if (play.layer != 0)
+                        putUintKey(out, firstField, "layer", play.layer);
+                    if (play.fadeTime != 0.0f)
+                        putFloatKey(out, firstField, "fadeTime", play.fadeTime);
+                    if (play.weight != 1.0f)
+                        putFloatKey(out, firstField, "weight", play.weight);
+                    if (track.weightTo != play.weight)
+                        putFloatKey(out, firstField, "weightTo", track.weightTo);
+                    if (track.weightFrom != track.weightTo)
+                    {
+                        putFloatKey(out, firstField, "weightFrom", track.weightFrom);
+                        putDoubleKey(out, firstField, "fadeStart", track.fadeStart);
+                        putDoubleKey(out, firstField, "fadeEnd", track.fadeEnd);
+                    }
+                    if (track.fadingOut)
+                        putBoolKey(out, firstField, "fadingOut", true);
                     out += '}';
                 }
                 out += ']';
@@ -391,18 +400,24 @@ namespace rasm
                     const AnimationLayerState &layer = entity.layers[l].state;
                     bool firstField = true;
                     out += l == 0 ? "{" : ", {";
-                    putFloatKey(out, firstField, "weight", layer.desc.weight);
-                    putFloatKey(out, firstField, "fadeTime", layer.desc.fadeTime);
-                    putStringKey(out, firstField, "blend", ANIMATION_BLENDS[static_cast<uint32_t>(layer.desc.blend)].name);
+                    if (layer.desc.weight != 1.0f)
+                        putFloatKey(out, firstField, "weight", layer.desc.weight);
+                    if (layer.desc.fadeTime != 0.0f)
+                        putFloatKey(out, firstField, "fadeTime", layer.desc.fadeTime);
+                    if (layer.desc.blend != AnimationBlend::OVERRIDE)
+                        putStringKey(out, firstField, "blend", ANIMATION_BLENDS[static_cast<uint32_t>(layer.desc.blend)].name);
                     if (layer.desc.maskNode >= 0)
                     {
                         if (!entity.layers[l].maskNode.empty())
                             putStringKey(out, firstField, "maskNode", entity.layers[l].maskNode);
                         putUintKey(out, firstField, "maskNodeIndex", static_cast<uint64_t>(layer.desc.maskNode));
                     }
-                    putFloatKey(out, firstField, "weightFrom", layer.weightFrom);
-                    putDoubleKey(out, firstField, "fadeStart", layer.fadeStart);
-                    putDoubleKey(out, firstField, "fadeEnd", layer.fadeEnd);
+                    if (layer.weightFrom != layer.desc.weight)
+                    {
+                        putFloatKey(out, firstField, "weightFrom", layer.weightFrom);
+                        putDoubleKey(out, firstField, "fadeStart", layer.fadeStart);
+                        putDoubleKey(out, firstField, "fadeEnd", layer.fadeEnd);
+                    }
                     out += '}';
                 }
                 out += ']';
@@ -989,15 +1004,19 @@ namespace rasm
             const Json *clip = find(object, "clip");
             const Json *clipIndex = find(object, "clipIndex");
             const Json *layer = find(object, "layer");
-            track.weightFrom = 1.0f;
-            track.weightTo = 1.0f;
             if (!readOptional(object, reader, "allClips", allClips) || (clip != nullptr && !readString(*clip, reader, "clip", saved.clip)) ||
                 (clipIndex != nullptr && !readUint(*clipIndex, reader, "clipIndex", ALL_ANIMATION_CLIPS, play.clip)) || !readOptional(object, reader, "startTime", play.startTime) ||
                 !readOptional(object, reader, "clipTime", play.clipTime) || !readOptional(object, reader, "speed", play.speed) ||
                 !readOptionalEnum(object, reader, "loop", ANIMATION_LOOPS, std::size(ANIMATION_LOOPS), loop) ||
                 (layer != nullptr && !readUint(*layer, reader, "layer", MAX_ANIMATION_LAYERS - 1, play.layer)) || !readOptional(object, reader, "fadeTime", play.fadeTime) ||
-                !readOptional(object, reader, "weight", play.weight) || !readOptional(object, reader, "weightFrom", track.weightFrom) ||
-                !readOptional(object, reader, "weightTo", track.weightTo) || !readOptional(object, reader, "fadeStart", track.fadeStart) ||
+                !readOptional(object, reader, "weight", play.weight))
+                return false;
+            // With no fade, the track stays at weightTo, which is the play's weight unless the application changed it.
+            track.weightTo = play.weight;
+            if (!readOptional(object, reader, "weightTo", track.weightTo))
+                return false;
+            track.weightFrom = track.weightTo;
+            if (!readOptional(object, reader, "weightFrom", track.weightFrom) || !readOptional(object, reader, "fadeStart", track.fadeStart) ||
                 !readOptional(object, reader, "fadeEnd", track.fadeEnd) || !readOptional(object, reader, "fadingOut", track.fadingOut))
                 return false;
             if (allClips)
@@ -1017,7 +1036,10 @@ namespace rasm
             uint32_t maskIndex = UINT32_MAX;
             const Json *maskNode = find(object, "maskNode");
             const Json *maskNodeIndex = find(object, "maskNodeIndex");
-            if (!readOptional(object, reader, "weight", layer.desc.weight) || !readOptional(object, reader, "fadeTime", layer.desc.fadeTime) ||
+            if (!readOptional(object, reader, "weight", layer.desc.weight))
+                return false;
+            layer.weightFrom = layer.desc.weight;
+            if (!readOptional(object, reader, "fadeTime", layer.desc.fadeTime) ||
                 !readOptionalEnum(object, reader, "blend", ANIMATION_BLENDS, std::size(ANIMATION_BLENDS), blend) ||
                 (maskNode != nullptr && !readString(*maskNode, reader, "maskNode", saved.maskNode)) ||
                 (maskNodeIndex != nullptr && !readUint(*maskNodeIndex, reader, "maskNodeIndex", INT32_MAX, maskIndex)) ||

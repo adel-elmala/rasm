@@ -259,7 +259,7 @@ namespace rasm
         uint32_t     maxLights               = 1u << 14; // 56 B each, twice
         uint32_t     maxMaterials            = 1u << 12; // materials alive at once, 352 B each, twice
         uint32_t     maxBindlessTextures     = 1u << 14; // sampled textures at once (slots of the bindless set), at most MAX_BINDLESS_TEXTURES and what the device allows
-        uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 584 B each, twice
+        uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 120 B each, twice
         uint32_t     animationPoolBytes      = 16u << 20; // the nodes, key times and values of every loaded animation
         uint32_t     maxMorphWeights         = 1u << 16; // the morph weights of every posed entity, 4 B each, four times
         bool         showStats               = false;
@@ -313,7 +313,7 @@ namespace rasm
         uint32_t     maxLights               = 1u << 14; // 56 B each, twice
         uint32_t     maxMaterials            = 1u << 12; // materials alive at once, 352 B each, twice
         uint32_t     maxBindlessTextures     = 1u << 14; // sampled textures at once (slots of the bindless set), at most MAX_BINDLESS_TEXTURES and what the device allows
-        uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 584 B each, twice
+        uint32_t     maxAnimatedEntities     = 1u << 14; // entities that play a clip, 120 B each, twice
         uint32_t     animationPoolBytes      = 16u << 20; // the nodes, key times and values of every loaded animation
         uint32_t     maxMorphWeights         = 1u << 16; // the morph weights of every posed entity, 4 B each, four times
         uint32_t     loadThreads             = 0;        // workers that read and decode loads; 0: the hardware's threads minus one for the main thread (at least 1). A game with threads of its own sets fewer
