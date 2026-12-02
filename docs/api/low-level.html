@@ -549,7 +549,7 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
 <div class="api" id="getBufferDeviceAddress">
   <pre class="sig">uint64_t getBufferDeviceAddress(const BufferHandle&amp; buffer);</pre>
   <div class="body">
-    <p>The buffer's GPU address. Put it in a push constant (or in another buffer) and use it as a pointer in Slang, e.g. <code>float2* positions;</code>. The address stays the same until <a href="#resizeBuffer">resizeBuffer</a>. Returns 0 with an error for an unknown handle.</p>
+    <p>The buffer's GPU address. Put it in a push constant (or in another buffer) and use it as a reference in Slang, e.g. <code>GpuPtr&lt;float2&gt; positions;</code> after <code>#include "gpuPtr.slang"</code> (<a href="../guides/portable-gpu-references.html">portable GPU references</a>). The address stays the same until <a href="#resizeBuffer">resizeBuffer</a>. Returns 0 with an error for an unknown handle.</p>
   </div>
 </div>
 
@@ -796,9 +796,10 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="updateBindlessStorageImage">
   <pre class="sig">bool updateBindlessStorageImage(const DescriptorSetHandle&amp; bindlessSet, uint32_t slot, const TextureHandle&amp; texture, uint32_t mip);</pre>
   <div class="body">
-    <p>Writes one mip of a <code>SAMPLED_STORAGE</code> texture into slot <code>slot</code> of binding 1 of the bindless set, for compute shaders to write. A cube's mip has all 6 faces, so shaders declare the binding as an array of 2D arrays, with the texture's format:</p>
-    <pre><code class="lang-slang">[[vk::binding(1, 0)]]
-[format("rgba16f")] RWTexture2DArray&lt;float4&gt; gStorageImages[];</code></pre>
+    <p>Writes one mip of a <code>SAMPLED_STORAGE</code> texture into slot <code>slot</code> of binding 1 of the bindless set, for compute shaders to write. A cube's mip has all 6 faces, so the binding is an array of 2D arrays, <code>rgba16f</code>. A shader reaches it through <code>shaders/lib/gpuPtr.slang</code>, which declares it:</p>
+    <pre><code class="lang-slang">#include "gpuPtr.slang"
+
+getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     <p>Move the texture to <code>STORAGE</code> with <code>transitionImageLayout</code> before the dispatches, and to <code>SAMPLED</code> after them. A dispatch that reads a mip another one wrote needs <code>memoryBarrier(COMPUTE, COMPUTE)</code> between them. The slot is overwritten even while earlier frames are on the GPU, so it must not be one they still use: wait for those frames (<code>getFenceValue</code>) before you reuse a slot.</p>
     <p><span class="tag">errors</span> A slot at or past the set layout's <code>storageImageCount</code> (<code>MAX_BINDLESS_STORAGE_IMAGES</code> for the engine's set; 0 for a layout without binding 1), a texture that is not <code>SAMPLED_STORAGE</code>, a mip it does not have, or an unknown set or texture logs an error and returns <code>false</code>.</p>
   </div>

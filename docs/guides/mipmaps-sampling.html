@@ -873,7 +873,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
     <line x1="230" y1="62" x2="258" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="20" y="196" width="720" height="40" rx="20" class="shader"/>
-    <text x="380" y="221" class="mid">fragMain: gTextures[i].Sample(uv) · the GPU picks λ from derivatives · one of six samplers</text>
+    <text x="380" y="221" class="mid">fragMain: getTexture(i).Sample(uv) · the GPU picks λ from derivatives · one of six samplers</text>
   </svg>
   <figcaption><code>loadTexture</code>'s worker (<code>decodeTexture</code>) and a glTF image's job (<code>runImageWork</code>) make the levels; <code>finishTextureLoad</code> copies them. A texture the app fills with one level through <code>RenderContext::fillTexture</code> gets the same filter from <code>buildMipChain</code>, in the caller's thread. A Basis KTX2 file without mips is transcoded to RGBA8 and goes through <code>buildMipChain</code> on the worker.</figcaption>
 </figure>

@@ -539,9 +539,8 @@ engine.updateMaterial(pulse, values);</code></pre>
 
 <p>All textures that shaders can sample sit in one descriptor set: an array of <code>RendererConfig::maxBindlessTextures</code> slots (16384 by default), binding 0 of set 0, seen by every shader stage, compute included. Materials fill it for you. You need these functions only for your own shaders, like the full-screen passes of <code>examples/01_render_graph/main.cpp</code>:</p>
 
-<pre><code>// Slang: the array the engine binds
-[[vk::binding(0, 0)]]
-Sampler2D gTextures[];
+<pre><code>// Slang: the array the engine binds, declared by gpuPtr.slang; getTexture(index) reads a slot
+#include "gpuPtr.slang"
 
 // C++: find the slot, then pass it in a push constant
 const rasm::TextureHandle texture = engine.getRenderTargetTexture(rtHandle);
@@ -550,7 +549,7 @@ ctx.bindDescriptorSet(commandBuffer, overlayPipeline,
                       engine.getBindlessDescriptorSet(), 0);
 ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(textureIndex), 0);</code></pre>
 
-<p>A shader that includes the engine's <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> already has <code>gTextures</code> and the other arrays (and <code>getTexture</code>): it must not declare them again.</p>
+<p>Read a slot with <code>getTexture(index)</code> (and <code>getCubeTexture</code>, <code>getMsTexture</code>, ... for the other kinds), so the shader also compiles for the backends to come. A shader that includes <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> must not declare the arrays itself.</p>
 
 <div class="table-wrap">
 <table>

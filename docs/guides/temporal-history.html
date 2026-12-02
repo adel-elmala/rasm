@@ -793,8 +793,8 @@ const uint32_t readIndex = (frameIndex + 1) % 2;</code></pre>
 
 <pre><code class="lang-slang">float4 fragMain(VSOutput input) : SV_TARGET
 {
-    float4 current = gTextures[pc.indices[0]].Sample(input.UV);
-    float4 previous = gTextures[pc.indices[1]].Sample(input.UV);
+    float4 current = getTexture(pc.indices[0]).Sample(input.UV);
+    float4 previous = getTexture(pc.indices[1]).Sample(input.UV);
     return max(current, previous * 0.85);
 }</code></pre>
 
