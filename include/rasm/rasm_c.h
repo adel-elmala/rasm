@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    26
+#define RASM_C_API_VERSION_MINOR    27
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -917,6 +917,8 @@ typedef struct rasm_frame_stats
     uint32_t                        lights_dropped;
     uint32_t                        glyphs;                                    /* 1.14: glyphs of the glyph chunks culling kept, in every view */
     uint32_t                        glyphs_visible;                            /* 1.14: of them, drawn */
+    uint32_t                        decals_visible;                            /* 1.27: decals in a view's frustum and fade distance */
+    uint32_t                        decals_dropped;                            /* 1.27: decals left out of a full cluster (RASM_MAX_CLUSTER_DECALS) */
 } rasm_frame_stats;
 
 typedef struct rasm_pool_stats
@@ -2368,6 +2370,58 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_particle_emitter(rasm_renderer* r
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter);
 /* 1.26: the emitters a scene file made, in the file's order, as rasm_loaded_scene_get_lights gives its lights. */
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_emitters(const rasm_loaded_scene* loaded, rasm_particle_emitter* emitters, uint32_t capacity);
+
+/* Added in 1.27: decals (both libraries). A decal paints the opaque and MASK surfaces inside an oriented box of a scene,
+ * projected along the box's -Z: its image's right is +X and its up +Y. The albedo (sRGB, its alpha the decal's shape)
+ * times the tint, a tangent-space normal map in the box's frame (+Y up, as glTF) and an occlusion-roughness-metallic map
+ * (UNORM) replace the surface's, faded where the surface turns away from +Z (angle_fade_start to angle_fade_end, radians)
+ * and by the distance to the camera (fade_start to fade_end, m; fade_end 0: never). A higher priority is on top; the same
+ * priority: the later decal. Decals are binned into the light clusters, RASM_MAX_CLUSTER_DECALS per cluster (more drop
+ * the lowest priorities first); a scene without decals costs nothing more. A decal shows once its textures are loaded. An
+ * entity's surfaces take decals as rasm_set_receives_decals says: AUTO (the default) is ON, but OFF for a skinned, morphed
+ * or animated mesh, whose surface moves under the box. Scene files keep decals (their textures by path) and the setting. */
+#define RASM_MAX_CLUSTER_DECALS         32
+
+typedef struct rasm_decal { uint64_t id; } rasm_decal;
+
+typedef uint32_t                    rasm_decal_receive;
+enum
+{
+    RASM_DECAL_RECEIVE_AUTO         = 0,
+    RASM_DECAL_RECEIVE_ON           = 1,
+    RASM_DECAL_RECEIVE_OFF          = 2,
+};
+
+typedef struct rasm_decal_desc
+{
+    uint32_t                        size;
+    rasm_dvec3                      position;                                  /* the box's center, world */
+    rasm_quat                       rotation;
+    rasm_vec3                       half_extents;                              /* m, half the box's size along its X, Y and Z; 0.5 by default */
+    rasm_texture                    albedo;                                    /* sRGB color and alpha; 0: the tint alone */
+    rasm_texture                    normal;                                    /* UNORM tangent-space normal map; 0: the surface's */
+    rasm_texture                    orm;                                       /* UNORM occlusion, roughness, metallic; 0: the surface's */
+    rasm_vec4                       tint;                                      /* linear color times the albedo; w: how much of it covers; 1 by default */
+    float                           opacity;                                   /* times everything the decal changes; 1 by default */
+    float                           normal_strength;                           /* the normal map's x and y times this; 1 by default */
+    float                           orm_strength;                              /* how far its occlusion, roughness and metallic replace the surface's; 1 */
+    float                           angle_fade_start;                          /* radians from +Z; 60 degrees by default */
+    float                           angle_fade_end;                            /* 80 degrees by default; at most pi / 2 */
+    float                           fade_start;                                /* m from the camera */
+    float                           fade_end;                                  /* 0 (the default): it never fades */
+    int32_t                         priority;
+} rasm_decal_desc;
+
+RASM_C_API rasm_result      RASM_CALL rasm_decal_desc_init(rasm_decal_desc* desc, uint32_t size);
+RASM_C_API rasm_result      RASM_CALL rasm_create_decal(rasm_renderer* renderer, rasm_scene scene, const rasm_decal_desc* desc, rasm_decal* decal);
+RASM_C_API rasm_result      RASM_CALL rasm_update_decal(rasm_renderer* renderer, rasm_decal decal, const rasm_decal_desc* desc);
+RASM_C_API rasm_result      RASM_CALL rasm_get_decal(rasm_renderer* renderer, rasm_decal decal, rasm_decal_desc* desc);
+RASM_C_API rasm_result      RASM_CALL rasm_destroy_decal(rasm_renderer* renderer, rasm_decal decal);
+RASM_C_API rasm_result      RASM_CALL rasm_set_receives_decals(rasm_renderer* renderer, rasm_entity entity, rasm_decal_receive receive);
+/* What AUTO resolves to for the entity's mesh, or the setting. */
+RASM_C_API rasm_result      RASM_CALL rasm_get_receives_decals(rasm_renderer* renderer, rasm_entity entity, rasm_bool* receives);
+/* The decals a scene file made, in the file's order. */
+RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_decals(const rasm_loaded_scene* loaded, rasm_decal* decals, uint32_t capacity);
 
 #ifdef __cplusplus
 }

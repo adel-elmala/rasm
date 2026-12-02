@@ -73,6 +73,7 @@ namespace rasm
         }
 
         detachTexture(texture);
+        detachDecalTexture(texture);
         // The loader drops a load still in its pool, and the path leaves its cache.
         if (loads)
             loads->forget(texture);

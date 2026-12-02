@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 26
+API_VERSION = (1 << 16) | 27
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -271,6 +271,12 @@ class ParticleSizeKey(Structure):
     _fields_ = [("time", c_float), ("size", c_float)]
 
 
+class DecalDesc(Structure):
+    _fields_ = [("size", c_uint32), ("position", DVec3), ("rotation", Vec4), ("half_extents", Vec3), ("albedo", Handle), ("normal", Handle),
+                ("orm", Handle), ("tint", Vec4), ("opacity", c_float), ("normal_strength", c_float), ("orm_strength", c_float),
+                ("angle_fade_start", c_float), ("angle_fade_end", c_float), ("fade_start", c_float), ("fade_end", c_float), ("priority", c_int32)]
+
+
 class ParticleEmitterDesc(Structure):
     _fields_ = [("size", c_uint32), ("transform", TransformD), ("parent", Handle), ("node", c_int32), ("capacity", c_uint32), ("seed", c_uint32),
                 ("rate", c_float), ("bursts", ParticleBurst * 8), ("burst_count", c_uint32), ("shape", c_uint32), ("shape_size", Vec3),
@@ -403,6 +409,14 @@ def declare(lib):
         "rasm_get_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
         "rasm_destroy_particle_emitter": (c_int32, [c_void_p, Handle]),
         "rasm_loaded_scene_get_emitters": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_decal_desc_init": (c_int32, [POINTER(DecalDesc), c_uint32]),
+        "rasm_create_decal": (c_int32, [c_void_p, Handle, POINTER(DecalDesc), POINTER(Handle)]),
+        "rasm_update_decal": (c_int32, [c_void_p, Handle, POINTER(DecalDesc)]),
+        "rasm_get_decal": (c_int32, [c_void_p, Handle, POINTER(DecalDesc)]),
+        "rasm_destroy_decal": (c_int32, [c_void_p, Handle]),
+        "rasm_set_receives_decals": (c_int32, [c_void_p, Handle, c_uint32]),
+        "rasm_get_receives_decals": (c_int32, [c_void_p, Handle, POINTER(c_uint32)]),
+        "rasm_loaded_scene_get_decals": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -671,8 +685,15 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         emitter_desc.capacity = 300
         saved_emitter = Handle()
         check(lib.rasm_create_particle_emitter(renderer, scene, byref(emitter_desc), byref(saved_emitter)) == OK, "rasm_create_particle_emitter", lib)
+        # A decal (1.27) with no texture goes into the file by its desc and comes back.
+        decal_desc = DecalDesc()
+        check(lib.rasm_decal_desc_init(byref(decal_desc), ctypes.sizeof(decal_desc)) == OK, "rasm_decal_desc_init", lib)
+        decal_desc.priority = -3
+        saved_decal = Handle()
+        check(lib.rasm_create_decal(renderer, scene, byref(decal_desc), byref(saved_decal)) == OK, "rasm_create_decal", lib)
         check(lib.rasm_scene_save(renderer, loader, scene, b"level.rscene", byref(options)) == OK, "rasm_scene_save", lib)
         check(lib.rasm_destroy_particle_emitter(renderer, saved_emitter) == OK, "rasm_destroy_particle_emitter", lib)
+        check(lib.rasm_destroy_decal(renderer, saved_decal) == OK, "rasm_destroy_decal", lib)
 
         check(lib.rasm_scene_load(renderer, loader, b"level.rscene", byref(loaded)) == OK, "rasm_scene_load", lib)
         entities = (Handle * 4)()
@@ -686,6 +707,12 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         emitter_back.size = ctypes.sizeof(emitter_back)
         check(lib.rasm_get_particle_emitter(renderer, emitters[0], byref(emitter_back)) == OK and emitter_back.capacity == 300 and emitter_back.rate == 0.0,
               "the loaded emitter has the saved desc", lib)
+        decals = (Handle * 2)()
+        check(lib.rasm_loaded_scene_get_decals(loaded, decals, 2) == 1 and decals[0].id != 0, "rasm_loaded_scene_get_decals", lib)
+        decal_back = DecalDesc()
+        decal_back.size = ctypes.sizeof(decal_back)
+        check(lib.rasm_get_decal(renderer, decals[0], byref(decal_back)) == OK and decal_back.priority == -3 and decal_back.half_extents.x == 0.5,
+              "the loaded decal has the saved desc", lib)
         found = lib.rasm_loaded_scene_find_entity(loaded, b"quad")
         check(found.id == entities[0].id, "rasm_loaded_scene_find_entity", lib)
         check(lib.rasm_loaded_scene_find_entity(loaded, b"nothing").id == 0, "a name the scene lacks finds nothing", lib)
@@ -896,6 +923,31 @@ def main():
         del errors[expected_errors:]
         check(lib.rasm_destroy_particle_emitter(renderer, emitter) == OK, "rasm_destroy_particle_emitter", lib)
         check(lib.rasm_get_particle_emitter(renderer, emitter, byref(emitter_back)) == ERROR_FAILED, "a destroyed emitter has no desc", lib)
+        # Decals (1.27): one far from the origin, read back bit for bit, changed, and gone; the quad's setting.
+        decal_desc = DecalDesc()
+        check(lib.rasm_decal_desc_init(byref(decal_desc), ctypes.sizeof(decal_desc)) == OK and decal_desc.opacity == 1.0 and decal_desc.fade_end == 0.0 and
+              decal_desc.rotation.w == 1.0 and decal_desc.tint.w == 1.0, "rasm_decal_desc_init", lib)
+        decal_desc.position = placed.position
+        decal = Handle()
+        check(lib.rasm_create_decal(renderer, scene, byref(decal_desc), byref(decal)) == OK and decal.id != 0, "rasm_create_decal", lib)
+        decal_back = DecalDesc()
+        decal_back.size = ctypes.sizeof(decal_back)
+        check(lib.rasm_get_decal(renderer, decal, byref(decal_back)) == OK and same(decal_back.position, placed.position),
+              "the decal's desc comes back, its position bit for bit", lib)
+        decal_desc.priority = 4
+        check(lib.rasm_update_decal(renderer, decal, byref(decal_desc)) == OK, "rasm_update_decal", lib)
+        expected_errors = len(errors)
+        decal_desc.half_extents.x = 0.0
+        check(lib.rasm_update_decal(renderer, decal, byref(decal_desc)) == ERROR_FAILED, "a decal box of no width is refused", lib)
+        check(lib.rasm_set_receives_decals(renderer, entity, 3) == ERROR_INVALID_ARGUMENT, "3 is past RASM_DECAL_RECEIVE_OFF", lib)
+        del errors[expected_errors:]
+        receives = c_uint32(0)
+        check(lib.rasm_get_receives_decals(renderer, entity, byref(receives)) == OK and receives.value == TRUE, "a quad takes decals", lib)
+        check(lib.rasm_set_receives_decals(renderer, entity, 2) == OK and lib.rasm_get_receives_decals(renderer, entity, byref(receives)) == OK and
+              receives.value == 0, "rasm_set_receives_decals OFF", lib)
+        check(lib.rasm_set_receives_decals(renderer, entity, 0) == OK, "rasm_set_receives_decals AUTO", lib)
+        check(lib.rasm_destroy_decal(renderer, decal) == OK, "rasm_destroy_decal", lib)
+        check(lib.rasm_get_decal(renderer, decal, byref(decal_back)) == ERROR_FAILED, "a destroyed decal has no desc", lib)
         eye_far = far(0.0, 0.0, 3.0)
         check(lib.rasm_set_camera_transform_d(renderer, camera, byref(eye_far)) == OK, "rasm_set_camera_transform_d", lib)
         check(lib.rasm_get_camera_transform_d(renderer, camera, byref(back)) == OK and same(back.position, eye_far.position),

@@ -32,6 +32,18 @@ static const uint   TILE_COUNTS             = CLUSTER_LISTS + CLUSTER_COUNT * MA
 static const uint   TILE_LISTS              = TILE_COUNTS + CLUSTER_TILES;
 static const uint   CLUSTER_SPHERES         = TILE_LISTS + CLUSTER_TILES * MAX_TILE_LIGHTS;
 
+// Must match rasm::MAX_CLUSTER_DECALS.
+static const uint   MAX_CLUSTER_DECALS      = 32;
+// The words of a view's decal clusters (SceneData::decalClustersPtr), the decal part of its cluster buffer: the header
+// (the visible decals, spare words), a decal count per cluster, MAX_CLUSTER_DECALS decal rows per cluster (the topmost
+// first), then a box per decal of the scene (its view-space center and three half axes) and a visible bit per decal.
+// Must match src/renderer/lightClusters.h.
+static const uint   DECAL_VISIBLE           = 0;
+static const uint   DECAL_COUNTS            = 4;
+static const uint   DECAL_LISTS             = DECAL_COUNTS + CLUSTER_COUNT;
+static const uint   DECAL_BOXES             = DECAL_LISTS + CLUSTER_COUNT * MAX_CLUSTER_DECALS;
+static const uint   DECAL_BOX_WORDS         = 12;
+
 // An orthographic camera's slices are even; a perspective camera's grow by the same factor each, so a cluster is
 // about as deep as it is wide everywhere.
 bool hasEvenSlices(SceneData *scene)

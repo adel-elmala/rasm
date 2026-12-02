@@ -100,10 +100,20 @@ TEST_CASE("light clusters: no slice outside the lights' depths")
 
 TEST_CASE("light clusters: the buffer holds the fixed grid and a sphere and a bit per light")
 {
-    const uint64_t fixed = rasm::getClusterBufferSize(0);
+    const uint64_t fixed = rasm::getClusterBufferSize(0, 0);
     CHECK(fixed == (4 + rasm::CLUSTER_COUNT + uint64_t{rasm::CLUSTER_COUNT} * rasm::MAX_CLUSTER_LIGHTS + 144 + 144 * uint64_t{rasm::CLUSTER_SLICES} * rasm::MAX_CLUSTER_LIGHTS) * 4);
-    CHECK(rasm::getClusterBufferSize(32) == fixed + uint64_t{32} * 16 + 4);
-    CHECK(rasm::getClusterBufferSize(33) == fixed + uint64_t{33} * 16 + 8);
+    // The lights' part ends on 16 bytes, where the decals' part would start.
+    CHECK(rasm::getClusterBufferSize(32, 0) == fixed + uint64_t{32} * 16 + 16);
+    CHECK(rasm::getClusterBufferSize(33, 0) == fixed + uint64_t{33} * 16 + 16);
+    CHECK(rasm::getClusterDecalOffset(33) == rasm::getClusterBufferSize(33, 0));
     // The spheres are float4s, so they start 16-byte aligned.
     CHECK((fixed % 16) == 0);
+}
+
+TEST_CASE("light clusters: the decal part holds a count and a list per cluster, then a box and a bit per decal")
+{
+    const uint64_t lights = rasm::getClusterDecalOffset(32);
+    const uint64_t fixed = (rasm::DECAL_CLUSTER_HEADER_WORDS + rasm::CLUSTER_COUNT + uint64_t{rasm::CLUSTER_COUNT} * rasm::MAX_CLUSTER_DECALS) * 4;
+    CHECK(rasm::getClusterBufferSize(32, 1) == lights + fixed + 12 * 4 + 4);
+    CHECK(rasm::getClusterBufferSize(32, 33) == lights + fixed + 33 * 12 * 4 + 8);
 }

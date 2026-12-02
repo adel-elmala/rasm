@@ -119,6 +119,11 @@ namespace rasm::c
         static_assert(RASM_PARTICLE_COLLISION_DIE == asNumber(ParticleCollision::DIE));
         static_assert(RASM_MAX_PARTICLE_BURSTS == MAX_PARTICLE_BURSTS);
         static_assert(RASM_MAX_PARTICLE_CURVE_KEYS == MAX_PARTICLE_CURVE_KEYS);
+        constexpr uint32_t asNumber(DecalReceive value) { return static_cast<uint32_t>(value); }
+        static_assert(RASM_DECAL_RECEIVE_AUTO == asNumber(DecalReceive::AUTO));
+        static_assert(RASM_DECAL_RECEIVE_ON == asNumber(DecalReceive::ON));
+        static_assert(RASM_DECAL_RECEIVE_OFF == asNumber(DecalReceive::OFF));
+        static_assert(RASM_MAX_CLUSTER_DECALS == MAX_CLUSTER_DECALS);
         static_assert(RASM_FORMAT_UNKNOWN == asNumber(Format::UNKNOWN));
         static_assert(RASM_FORMAT_R8G8B8A8_UNORM == asNumber(Format::R8G8B8A8_UNORM));
         static_assert(RASM_FORMAT_R8G8B8A8_SRGB == asNumber(Format::R8G8B8A8_SRGB));
@@ -1297,7 +1302,9 @@ namespace rasm::c
                                    .lights_visible = stats.lightsVisible,
                                    .lights_dropped = stats.lightsDropped,
                                    .glyphs = stats.glyphs,
-                                   .glyphs_visible = stats.glyphsVisible};
+                                   .glyphs_visible = stats.glyphsVisible,
+                                   .decals_visible = stats.decalsVisible,
+                                   .decals_dropped = stats.decalsDropped};
         std::copy(std::begin(stats.drawsPerLod), std::end(stats.drawsPerLod), std::begin(result.draws_per_lod));
         return result;
     }

@@ -112,6 +112,7 @@ namespace
         // What moveContent moves of a particles test: each emitter jumps with the content; then trail moves to trailEnd,
         // so its first step spawns along the way.
         std::vector<rasm::ParticleEmitterHandle> emitters;
+        std::vector<rasm::DecalHandle> decals;
         rasm::ParticleEmitterHandle trail;
         glm::dvec3 trailStart = glm::dvec3(0.0);
         glm::dvec3 trailEnd = glm::dvec3(0.0);
@@ -272,6 +273,13 @@ namespace
         }
         if (content.trail.isValid())
             engine.setParticleEmitterTransform(content.trail, rasm::Transform{content.trailEnd + origin, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f)});
+        for (rasm::DecalHandle decal : content.decals)
+        {
+            rasm::DecalDesc desc;
+            engine.getDecal(decal, desc);
+            desc.position += origin;
+            engine.updateDecal(decal, desc);
+        }
     }
 
     // The venice sunset photo around the scene, and a sun higher than its own, so the shadows are short enough to see.
@@ -661,6 +669,64 @@ namespace
     bool buildParticlesAgain(rasm::Engine &engine, const Assets &assets, Content &content)
     {
         return buildParticles(engine, assets, content);
+    }
+
+    // A decal's box whose -Z face lies on a surface of normal +Z of the rotation, its image's up toward up.
+    glm::quat decalFacing(const glm::vec3 &normal, const glm::vec3 &up)
+    {
+        const glm::vec3 z = glm::normalize(normal);
+        const glm::vec3 x = glm::normalize(glm::cross(up, z));
+        return glm::quat_cast(glm::mat3(x, glm::cross(z, x), z));
+    }
+
+    // Decals on the ground, on two crates (one of them across its corner, so its sides fade by their angle) and over a
+    // third crate whose entity takes none (DecalReceive::OFF): an arrow, impacts with normal and ORM maps, a steel plate,
+    // a splat over a tint-only square by priority, and a grid seen at a grazing angle.
+    bool buildDecals(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::Format linear = rasm::Format::R8G8B8A8_UNORM;
+        const rasm::TextureHandle arrow = engine.loadTexture("decals/arrow_albedo.png");
+        const rasm::TextureHandle impact = engine.loadTexture("decals/impact_albedo.png");
+        const rasm::TextureHandle impactNormal = engine.loadTexture("decals/impact_normal.png", linear);
+        const rasm::TextureHandle impactOrm = engine.loadTexture("decals/impact_orm.png", linear);
+        const rasm::TextureHandle plate = engine.loadTexture("decals/plate_albedo.png");
+        const rasm::TextureHandle plateNormal = engine.loadTexture("decals/plate_normal.png", linear);
+        const rasm::TextureHandle plateOrm = engine.loadTexture("decals/plate_orm.png", linear);
+        const rasm::TextureHandle grid = engine.loadTexture("decals/grid_albedo.png");
+        const rasm::TextureHandle splat = engine.loadTexture("decals/splat_albedo.png");
+        engine.waitForLoads();
+
+        addGround(engine, assets, content, 20.0f, glm::vec3(0.4f));
+        const rasm::MaterialHandle wood = createColorMaterial(engine, glm::vec3(0.55f, 0.38f, 0.22f), 0.7f);
+        const rasm::MaterialHandle stone = createColorMaterial(engine, glm::vec3(0.7f, 0.68f, 0.62f), 0.8f);
+        addEntity(engine, content, "crate", assets.cube, wood, makeTransform(glm::vec3(-1.1f, 0.4f, -0.3f), 0.8f, 0.5f));
+        addEntity(engine, content, "block", assets.cube, stone, rasm::Transform{glm::vec3(0.9f, 0.6f, -0.9f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.4f, 1.2f, 0.4f)});
+        const rasm::EntityHandle bare = addEntity(engine, content, "bare", assets.cube, wood, makeTransform(glm::vec3(1.5f, 0.2f, 0.9f), 0.4f, 0.2f));
+        engine.setReceivesDecals(bare, rasm::DecalReceive::OFF);
+
+        const glm::vec3 up(0.0f, 1.0f, 0.0f);
+        const glm::quat onGround = decalFacing(up, glm::vec3(0.0f, 0.0f, -1.0f));
+        const glm::quat onBlock = decalFacing(glm::vec3(0.0f, 0.0f, 1.0f), up);
+        const glm::quat crateYaw = glm::angleAxis(0.5f, up);
+        auto add = [&](const rasm::DecalDesc &desc)
+        {
+            const rasm::DecalHandle decal = engine.createDecal(content.scene, desc);
+            content.decals.push_back(decal);
+            return decal.isValid();
+        };
+        bool ok = add({.position = glm::dvec3(-0.1, 0.0, 1.0), .rotation = onGround, .halfExtents = glm::vec3(0.35f, 0.7f, 0.2f), .albedo = arrow});
+        ok = ok && add({.position = glm::dvec3(0.0, 0.0, -6.0), .rotation = onGround, .halfExtents = glm::vec3(1.5f, 5.0f, 0.2f), .albedo = grid});
+        ok = ok && add({.position = glm::dvec3(0.6, 0.6, -0.7), .rotation = onBlock, .halfExtents = glm::vec3(0.4f, 0.4f, 0.2f), .albedo = plate, .normal = plateNormal, .orm = plateOrm});
+        ok = ok && add({.position = glm::dvec3(1.3, 0.75, -0.7), .rotation = onBlock, .halfExtents = glm::vec3(0.25f, 0.25f, 0.2f), .albedo = impact, .normal = impactNormal, .orm = impactOrm});
+        // The tint alone, under a splat of higher priority; the bare crate stands in both boxes and takes neither.
+        ok = ok && add({.position = glm::dvec3(1.3, 0.0, 0.8), .rotation = onGround, .halfExtents = glm::vec3(0.5f, 0.3f, 0.6f), .tint = glm::vec4(0.1f, 0.3f, 0.9f, 1.0f), .opacity = 0.8f});
+        ok = ok && add({.position = glm::dvec3(1.5, 0.0, 0.9), .rotation = onGround, .halfExtents = glm::vec3(0.45f, 0.45f, 0.6f), .albedo = splat, .priority = 1});
+        // Across the crate's front corner, along the bisector of its two front faces.
+        const glm::vec3 corner = glm::vec3(-1.1f, 0.55f, -0.3f) + crateYaw * glm::vec3(0.4f, 0.0f, 0.4f);
+        ok = ok && add({.position = glm::dvec3(corner), .rotation = decalFacing(crateYaw * glm::vec3(0.5f, 0.0f, 1.0f), up), .halfExtents = glm::vec3(0.3f, 0.3f, 0.3f), .albedo = impact, .normal = impactNormal, .orm = impactOrm});
+        content.eye = glm::vec3(0.2f, 1.6f, 3.6f);
+        content.center = glm::vec3(0.1f, 0.3f, -0.6f);
+        return ok && addSunsetLight(engine, assets, content, 0.4f, glm::vec3(0.4f, -0.8f, -0.45f), 2.5f);
     }
 
     // MorphStressTest with fixed weights, set by the application: no clip plays.
@@ -1709,6 +1775,11 @@ namespace
         {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0},
         {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
         {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0},
+        // Decals projected from oriented boxes: albedo, normal and ORM maps, priority, the angle fade, an entity that
+        // takes none, mips from the surface's own derivatives at a grazing angle.
+        {.name = "decals",        .build = buildDecals},
+        {.name = "decals_taa",    .build = buildDecals,        .taa = true, .frames = 16},
+        {.name = "decals_msaa4",  .build = buildDecals,        .samples = 4},
         {.name = "morph",         .build = buildMorph},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3},
         {.name = "materials",     .build = buildMaterials},
@@ -1788,6 +1859,7 @@ namespace
         {.name = "far_shadows",   .build = buildLocalShadows,  .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "local_shadows"},
         {.name = "far_skinning",  .build = buildSkinning,      .time = 1.25, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "skinning"},
         {.name = "particles_far", .build = buildParticles,     .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "particles"},
+        {.name = "decals_far",    .build = buildDecals,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "decals"},
         {.name = "far_attachments", .build = buildAttachments, .time = 0.6, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "attachments", .picks = true},
         {.name = "far_taa",       .build = buildHelmet,        .taa = true, .frames = 16, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "taa"},
         {.name = "far_terrain",   .build = buildTerrain,       .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "terrain"},

@@ -60,6 +60,7 @@ namespace rasm
     struct PickTag;
     struct ExportTag;
     struct ParticleEmitterTag;
+    struct DecalTag;
 
     using MeshHandle                = Handle<MeshTag>;
     using BufferHandle              = Handle<BufferTag>;
@@ -88,6 +89,7 @@ namespace rasm
     using PickHandle                = Handle<PickTag>;
     using ExportHandle              = Handle<ExportTag>;
     using ParticleEmitterHandle     = Handle<ParticleEmitterTag>;
+    using DecalHandle               = Handle<DecalTag>;
 
 
     struct HandleSlot

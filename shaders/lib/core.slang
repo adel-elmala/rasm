@@ -32,6 +32,10 @@ static const uint   MATERIAL_ADDITIVE               = 1 << 4;   // BLEND, its li
 
 // SceneData::viewFlags. Must match rasm::gfx::VIEW_*.
 static const uint   VIEW_DEPTH_ONLY                 = 1 << 0;   // a shadow map's view: it draws no VECTOR material
+// InstanceData::flags. Must match rasm::gfx::INSTANCE_*.
+static const uint   INSTANCE_NO_DECALS              = 1 << 0;   // its surfaces take no decal (Entity::receivesDecals)
+// Decal::flags. Must match rasm::gfx::DECAL_*.
+static const uint   DECAL_NORMAL_XY                 = 1 << 0;   // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
 
 // Must match rasm::MAX_SHADOW_CASCADES.
 static const uint MAX_SHADOW_CASCADES = 4;
@@ -73,6 +77,26 @@ struct ShadowedLight
     uint32_t    light;          // its row in the light table
     uint32_t    firstMap;       // in SceneData::shadowMaps
     uint32_t    mapCount;       // its cascades, or 1 for a spot or a point light (a cube)
+};
+
+// Must match rasm::gfx::Decal (scalar layout): a row of the decal table, at the decal's handle index.
+struct Decal
+{
+    float3      centerHigh;     // the box's center is centerHigh + centerLow; getDecalCenter gives it in render space
+    uint32_t    albedo;         // bindless; INVALID_TEXTURE_INDEX: the tint alone
+    float3      centerLow;
+    uint32_t    normal;         // bindless; INVALID_TEXTURE_INDEX: the surface's normal
+    float3      rows[3];        // dot(rows[i], p - center) is in -1..1 inside the box: its axes over their half extents
+    uint32_t    orm;            // bindless; INVALID_TEXTURE_INDEX: the surface's occlusion, roughness and metallic
+    float4      tint;           // linear color times the albedo; a: how much of it covers the surface
+    float       opacity;
+    float       normalStrength;
+    float       ormStrength;
+    float       angleScale;     // the angle fade: saturate(dot(normal, Z) * angleScale + angleOffset)
+    float       angleOffset;
+    float       fadeScale;      // the distance fade: saturate(distance * fadeScale + fadeOffset); 0 and 1 without one
+    float       fadeOffset;
+    uint32_t    flags;          // DECAL_*
 };
 
 // Must match rasm::gfx::ShadowMap.
@@ -261,6 +285,7 @@ struct InstanceData
     float4          previousWorld[3];   // the rows the frame before drew, for motion; w: its translation minus this one
     int32_t         animationRow;       // its InstanceTransform in SceneData::animatedTransformsPtr, -1: the matrices above
     int32_t         meshletVisibility;  // its first word in each view's meshlet visibility bits, -1: none; a VECTOR mesh with labels (no meshlets): its first label slot; a point chunk: its PointChunkLod (lib/points.slang)
+    uint32_t        flags;              // INSTANCE_*
 };
 
 struct SceneData
@@ -371,6 +396,11 @@ struct SceneData
     uint32_t            weightedCoverage;       // bindless: the coverage, 1 - the product of (1 - alpha), in r; with motion in a, after the motion sums
     uint32_t            weightedSamples;        // samples per pixel of the two
     float               pixelScale;             // output pixels per pixel of a size given in pixels (widths, text, points, the grid's lines) and of the LOD error: 1, or an export's
+    Decal*              decalsPtr;              // the decal table
+    uint32_t*           sceneDecalsPtr;         // the scene's decal rows, the topmost first
+    uint32_t*           decalClustersPtr;       // the view's decal clusters (lib/lightClusters.slang); null: every pixel tests every decal
+    uint32_t            decalCount;             // rows at sceneDecalsPtr; 0: no pixel looks for a decal
+    uint32_t            decalPadding;
 };
 
 // Output pixels per pixel of a size given in pixels. Only an export's pipelines (RASM_EXPORT_VIEW) and the compute passes

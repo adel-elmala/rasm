@@ -14,6 +14,7 @@
 #include "renderer/localShadows.h"
 #include "renderer/particles.h"
 #include "renderer/picking.h"
+#include "renderer/decals.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/renderSpace.h"
 #include "renderer/shadowCascades.h"
@@ -762,6 +763,7 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         syncGpuAnimation();
         syncParticles();
+        syncDecals();
         picks->owners.sync(frame);
         gpuScene->instances.upload(ctx, frame);
         gpuScene->materials.upload(ctx, frame);
@@ -797,6 +799,7 @@ namespace rasm
         // In doubles up to the row, which keeps the translation as a high and a low float (writeWorldRows).
         const glm::dmat4 entityMatrix = entityRef.transform.toMatrix();
         const glm::dmat4 syncedMatrix = state.syncedTransform.toMatrix();
+        const bool decals = receivesDecals(entity);
 
         for (uint32_t i = 0; i < state.instanceCount; ++i)
         {
@@ -806,7 +809,8 @@ namespace rasm
                                   .geometryIndex = subMesh.geometry.geometryIndex,
                                   .materialIndex = static_cast<uint32_t>(getSubMeshMaterial(*this, entityRef, subMesh).handle.index),
                                   .animationRow = getAnimationRow(entity, i),
-                                  .meshletVisibility = gpuScene->instanceMeshletWords[state.firstInstance + i]};
+                                  .meshletVisibility = gpuScene->instanceMeshletWords[state.firstInstance + i],
+                                  .flags = decals ? 0u : gfx::INSTANCE_NO_DECALS};
             // The word meshlets would use: a point chunk's LOD, a glyph chunk's shape row, a vector mesh's first label slot.
             if (subMesh.geometry.pointCount > 0)
                 row.meshletVisibility = state.pointLod;
@@ -1768,6 +1772,7 @@ namespace rasm
         view.sky = false;
         view.grid = false;
         view.drawMask = false;
+        view.decals = false;
         view.drawBlend = false;
         view.sortBlend = false;
         view.blendRun = gfx::MAX_DRAW_RUNS;
@@ -1893,6 +1898,23 @@ namespace rasm
                 spdlog::error("Failed to create the depth-only MASK pipeline; cut-out and see-through materials cast no shadow.");
         }
         view.drawMask = view.depthOnly ? gpuScene->depthMaskPipeline.isValid() : shaded.maskPipeline.isValid();
+        // A scene with decals draws its opaque and MASK runs with the RASM_DECALS pipelines; the others never run the decal
+        // loop, so a scene without decals shades as fast as it did before decals. A debug view's pipelines show the
+        // material alone.
+        view.decals = !view.depthOnly && hasSceneDecals(*gpuDecals, view.scene, frame);
+        if (view.decals && (!shaded.decals.pipeline.isValid() || (hasMask && !shaded.decals.maskPipeline.isValid())))
+        {
+            const std::string defines = getMotionDefine(ctx, view) + std::string(DECALS_DEFINE);
+            if (!shaded.decals.pipeline.isValid())
+                shaded.decals.pipeline = createScenePipeline("rasmDecals", "passes/rasm.slang", defines, view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
+            if (hasMask && !shaded.decals.maskPipeline.isValid())
+                shaded.decals.maskPipeline = createScenePipeline("rasmDecalsMask", "passes/rasm.slang",
+                                                                 defines + (multisampled ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n"),
+                                                                 view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true, multisampled);
+            if (!shaded.decals.pipeline.isValid() || (hasMask && !shaded.decals.maskPipeline.isValid()))
+                spdlog::error("Failed to create the decal pipelines; the scene is drawn without its decals.");
+        }
+        view.decals = view.decals && shaded.decals.pipeline.isValid() && (!hasMask || shaded.decals.maskPipeline.isValid());
         // The point run has a pipeline of its own (passes/points.slang), made once a scene has point cloud chunks: a
         // quad per point pulled from the point pool, alpha-to-coverage with several samples. A depth-only view draws none.
         const bool hasPoints = std::any_of(drawList.runs.begin(), drawList.runs.end(), [](const DrawRun &run)
@@ -2306,7 +2328,11 @@ namespace rasm
 
         // A depth-only view shades nothing, so it has no environment and no lights.
         if (!view.depthOnly)
+        {
+            if (view.decals)
+                writeSceneDecals(view.scene, sceneData);
             writeSceneLights(viewIndex, view.scene, sceneData);
+        }
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
         if (!view.depthOnly)
             sceneData.grid = makeGridData(cameraRef.grid, origin);
@@ -2689,9 +2715,9 @@ namespace rasm
             if (i == view.blendRun || i == view.weightedRun || i == view.additiveRun || (run.alphaMode != AlphaMode::NONE && !view.drawMask) ||
                 (run.points && (view.depthOnly || !shaded.pointPipeline.isValid())))
                 continue;
-            PipelineHandle pipeline = view.depthOnly ? gpuScene->depthPipeline : shaded.pipeline;
+            PipelineHandle pipeline = view.depthOnly ? gpuScene->depthPipeline : (view.decals ? shaded.decals.pipeline : shaded.pipeline);
             if (run.alphaMode != AlphaMode::NONE)
-                pipeline = view.depthOnly ? gpuScene->depthMaskPipeline : shaded.maskPipeline;
+                pipeline = view.depthOnly ? gpuScene->depthMaskPipeline : (view.decals ? shaded.decals.maskPipeline : shaded.maskPipeline);
             if (view.debugView != DebugView::NONE)
                 pipeline = run.alphaMode != AlphaMode::NONE ? debug.maskPipeline : debug.pipeline;
             // A debug view shows the points as they are.
@@ -2721,6 +2747,8 @@ namespace rasm
             {
                 const bool mask = run.alphaMode != AlphaMode::NONE;
                 PipelineHandle meshPipeline = mask ? shaded.meshMaskPipeline : shaded.meshPipeline;
+                if (view.decals)
+                    meshPipeline = mask ? shaded.decals.meshMaskPipeline : shaded.decals.meshPipeline;
                 if (view.depthOnly)
                     meshPipeline = mask ? gpuScene->depthMeshMaskPipeline : gpuScene->depthMeshPipeline;
                 else if (view.debugView != DebugView::NONE)
@@ -2765,25 +2793,27 @@ namespace rasm
 
         ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         const bool debugVariant = view.debugView != DebugView::NONE;
-        PipelineHandle &opaquePipeline = debugVariant ? (view.debugView == DebugView::OVERDRAW ? shaded.overdraw : shaded.debug).meshPipeline : shaded.meshPipeline;
-        PipelineHandle &maskPipeline = debugVariant ? (view.debugView == DebugView::OVERDRAW ? shaded.overdraw : shaded.debug).meshMaskPipeline : shaded.meshMaskPipeline;
+        PipelineHandle &shadedOpaque = view.decals ? shaded.decals.meshPipeline : shaded.meshPipeline;
+        PipelineHandle &shadedMask = view.decals ? shaded.decals.meshMaskPipeline : shaded.meshMaskPipeline;
+        PipelineHandle &opaquePipeline = debugVariant ? (view.debugView == DebugView::OVERDRAW ? shaded.overdraw : shaded.debug).meshPipeline : shadedOpaque;
+        PipelineHandle &maskPipeline = debugVariant ? (view.debugView == DebugView::OVERDRAW ? shaded.overdraw : shaded.debug).meshMaskPipeline : shadedMask;
         const bool missing = (opaque && !opaquePipeline.isValid()) || (mask && !maskPipeline.isValid());
         if (missing)
         {
             // The same variants as the vertex pipelines of drawSceneView, so the image does not depend on the path.
             const bool multisampled = ctx.getRenderTarget(view.renderTarget).samples > 1;
             const BlendMode blendMode = view.debugView == DebugView::OVERDRAW ? BlendMode::ADDITIVE : BlendMode::NONE;
-            const std::string defines = getMotionDefine(ctx, view) + std::string(debugVariant ? "#define RASM_DEBUG_VIEW 1\n" : "");
+            const std::string defines = getMotionDefine(ctx, view) + std::string(debugVariant ? "#define RASM_DEBUG_VIEW 1\n" : (view.decals ? DECALS_DEFINE : ""));
             const bool coverage = multisampled && !debugVariant;
             const std::string maskDefines = defines + (coverage ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
             // A debug view's are not warmed: until its shader workers have them, its meshlets take the other path.
             bool pending = false;
             bool maskPending = false;
             if (opaque && !opaquePipeline.isValid())
-                opaquePipeline = createMeshScenePipeline(debugVariant ? "rasmDebugMesh" : "rasmMesh", "passes/rasm.slang", defines, view.renderTarget, "meshMain", "fragMain", blendMode, true, false,
+                opaquePipeline = createMeshScenePipeline(debugVariant ? "rasmDebugMesh" : (view.decals ? "rasmDecalsMesh" : "rasmMesh"), "passes/rasm.slang", defines, view.renderTarget, "meshMain", "fragMain", blendMode, true, false,
                                                          debugVariant ? &pending : nullptr);
             if (mask && !maskPipeline.isValid())
-                maskPipeline = createMeshScenePipeline(debugVariant ? "rasmDebugMeshMask" : "rasmMeshMask", "passes/rasm.slang", maskDefines, view.renderTarget, "meshMain", "fragMain", blendMode, true,
+                maskPipeline = createMeshScenePipeline(debugVariant ? "rasmDebugMeshMask" : (view.decals ? "rasmDecalsMeshMask" : "rasmMeshMask"), "passes/rasm.slang", maskDefines, view.renderTarget, "meshMain", "fragMain", blendMode, true,
                                                        coverage, debugVariant ? &maskPending : nullptr);
             if ((opaque && !opaquePipeline.isValid() && !pending) || (mask && !maskPipeline.isValid() && !maskPending))
                 spdlog::error("Failed to create the mesh shader pipelines; meshlets are drawn by vertex pulling, or whole with MeshletPath::AUTO.");

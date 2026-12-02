@@ -117,6 +117,13 @@ namespace
         return static_cast<uint32_t>(handles.size());
     }
 
+    uint32_t copyHandles(const std::vector<DecalHandle> &handles, rasm_decal *out, uint32_t capacity)
+    {
+        for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
+            out[i] = c::toC(handles[i]);
+        return static_cast<uint32_t>(handles.size());
+    }
+
     uint32_t copyHandles(const std::vector<ParticleEmitterHandle> &handles, rasm_particle_emitter *out, uint32_t capacity)
     {
         for (uint32_t i = 0; out != nullptr && i < capacity && i < handles.size(); ++i)
@@ -533,6 +540,13 @@ uint32_t RASM_CALL rasm_loaded_scene_get_emitters(const rasm_loaded_scene *loade
 try
 {
     return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.emitters, emitters, capacity) : 0;
+}
+RASM_C_CATCH(0)
+
+uint32_t RASM_CALL rasm_loaded_scene_get_decals(const rasm_loaded_scene *loaded, rasm_decal *decals, uint32_t capacity)
+try
+{
+    return c::checkPointer(loaded, __func__, "loaded") ? copyHandles(loaded->loaded.decals, decals, capacity) : 0;
 }
 RASM_C_CATCH(0)
 

@@ -11,6 +11,8 @@ namespace rasm
 {
     // The variant of the shaded pipelines an export's view draws with: its tile window and pixel scale (core.slang).
     constexpr const char*       EXPORT_VIEW_DEFINE      = "#define RASM_EXPORT_VIEW 1\n";
+    // The opaque and MASK pipelines of a view whose scene has decals: only they pay for the decal loop.
+    constexpr const char*       DECALS_DEFINE           = "#define RASM_DECALS 1\n";
 
     struct ShaderCaps
     {

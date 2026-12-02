@@ -128,6 +128,8 @@ namespace rasm
             stats.meshletDrawsWhole = culled[CULL_STATS_MESHLETS_WHOLE];
             stats.glyphs = culled[CULL_STATS_GLYPHS];
             stats.glyphsVisible = culled[CULL_STATS_GLYPHS_VISIBLE];
+            stats.decalsVisible = culled[CULL_STATS_DECALS_VISIBLE] + lightTotals.unclusteredDecals;
+            stats.decalsDropped = culled[CULL_STATS_DECALS_DROPPED];
         }
         // Full clusters are reported in every frame, measured or not, since they drop light from the image. The
         // warning comes once, and again only while it goes on, every LIGHTS_DROPPED_WARNING.
@@ -135,7 +137,17 @@ namespace rasm
         {
             uint32_t dropped = 0;
             ctx.readBuffer(gpuScene->cullStats[frame], &dropped, sizeof(dropped), CULL_STATS_LIGHTS_DROPPED * sizeof(uint32_t));
+            uint32_t decalsDropped = 0;
+            ctx.readBuffer(gpuScene->cullStats[frame], &decalsDropped, sizeof(decalsDropped), CULL_STATS_DECALS_DROPPED * sizeof(uint32_t));
             const auto now = std::chrono::steady_clock::now();
+            if (decalsDropped > 0 && (!frameStats->decalsDroppedLogged || now - frameStats->decalsDroppedTime > LIGHTS_DROPPED_WARNING))
+            {
+                spdlog::warn("{} decals were left out of full light clusters (MAX_CLUSTER_DECALS, {}), the lowest priorities first, so some pixels miss them. "
+                             "Use fewer decals that overlap there, or smaller boxes.",
+                             decalsDropped, MAX_CLUSTER_DECALS);
+                frameStats->decalsDroppedLogged = true;
+                frameStats->decalsDroppedTime = now;
+            }
             if (dropped > 0 && (!frameStats->lightsDroppedLogged || now - frameStats->lightsDroppedTime > LIGHTS_DROPPED_WARNING))
             {
                 spdlog::warn("{} lights were left out of full light clusters (MAX_CLUSTER_LIGHTS, {}) or full screen tiles ({} lights), so some pixels "

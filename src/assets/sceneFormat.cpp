@@ -60,6 +60,7 @@ namespace rasm
         constexpr EnumName PARTICLE_BLENDS[] = {{"ADDITIVE", static_cast<uint32_t>(ParticleBlend::ADDITIVE)},
                                                 {"WEIGHTED", static_cast<uint32_t>(ParticleBlend::WEIGHTED)},
                                                 {"SORTED", static_cast<uint32_t>(ParticleBlend::SORTED)}};
+        constexpr EnumName DECAL_RECEIVES[] = {{"AUTO", static_cast<uint32_t>(DecalReceive::AUTO)}, {"ON", static_cast<uint32_t>(DecalReceive::ON)}, {"OFF", static_cast<uint32_t>(DecalReceive::OFF)}};
         constexpr EnumName PARTICLE_COLLISIONS[] = {{"NONE", static_cast<uint32_t>(ParticleCollision::NONE)},
                                                     {"BOUNCE", static_cast<uint32_t>(ParticleCollision::BOUNCE)},
                                                     {"DIE", static_cast<uint32_t>(ParticleCollision::DIE)}};
@@ -444,6 +445,35 @@ namespace rasm
                     putStringKey(out, first, "rootMotionNode", entity.rootNodeName);
                 putUintKey(out, first, "rootMotionNodeIndex", static_cast<uint64_t>(entity.rootNode));
             }
+            if (entity.receivesDecals != DecalReceive::AUTO)
+                putEnumKey(out, first, "receivesDecals", DECAL_RECEIVES, std::size(DECAL_RECEIVES), static_cast<uint32_t>(entity.receivesDecals));
+            out += '}';
+        }
+
+        // Every field, so a file reads the same whatever the defaults become.
+        void putDecal(std::string &out, const SceneFileDecal &decal)
+        {
+            const DecalDesc &desc = decal.desc;
+            bool first = true;
+            out += '{';
+            putDvec3Key(out, first, "position", desc.position);
+            putQuatKey(out, first, "rotation", desc.rotation);
+            putVec3Key(out, first, "halfExtents", desc.halfExtents);
+            if (decal.albedo >= 0)
+                putUintKey(out, first, "albedo", static_cast<uint64_t>(decal.albedo));
+            if (decal.normal >= 0)
+                putUintKey(out, first, "normal", static_cast<uint64_t>(decal.normal));
+            if (decal.orm >= 0)
+                putUintKey(out, first, "orm", static_cast<uint64_t>(decal.orm));
+            putVec4Key(out, first, "tint", desc.tint);
+            putFloatKey(out, first, "opacity", desc.opacity);
+            putFloatKey(out, first, "normalStrength", desc.normalStrength);
+            putFloatKey(out, first, "ormStrength", desc.ormStrength);
+            putFloatKey(out, first, "angleFadeStart", desc.angleFadeStart);
+            putFloatKey(out, first, "angleFadeEnd", desc.angleFadeEnd);
+            putFloatKey(out, first, "fadeStart", desc.fadeStart);
+            putFloatKey(out, first, "fadeEnd", desc.fadeEnd);
+            putDoubleKey(out, first, "priority", desc.priority);
             out += '}';
         }
 
@@ -773,6 +803,18 @@ namespace rasm
                 if (!finite)
                 {
                     error = fmt::format("emitter {} has a value that is not finite", i);
+                    return false;
+                }
+            }
+            for (size_t i = 0; i < data.decals.size(); ++i)
+            {
+                const DecalDesc &desc = data.decals[i].desc;
+                const float values[] = {desc.rotation.x, desc.rotation.y, desc.rotation.z, desc.rotation.w, desc.halfExtents.x, desc.halfExtents.y, desc.halfExtents.z,
+                                        desc.tint.x, desc.tint.y, desc.tint.z, desc.tint.w, desc.opacity, desc.normalStrength, desc.ormStrength,
+                                        desc.angleFadeStart, desc.angleFadeEnd, desc.fadeStart, desc.fadeEnd};
+                if (!isFinite(values, std::size(values)) || !std::isfinite(desc.position.x) || !std::isfinite(desc.position.y) || !std::isfinite(desc.position.z))
+                {
+                    error = fmt::format("decal {} has a value that is not finite", i);
                     return false;
                 }
             }
@@ -1251,6 +1293,10 @@ namespace rasm
             entity.parent = parent == UINT32_MAX ? -1 : static_cast<int32_t>(parent);
             entity.parentNode = parentNode == UINT32_MAX ? -1 : static_cast<int32_t>(parentNode);
             entity.rootNode = rootNode == UINT32_MAX ? -1 : static_cast<int32_t>(rootNode);
+            uint32_t receives = static_cast<uint32_t>(DecalReceive::AUTO);
+            if (!readOptionalEnum(object, reader, "receivesDecals", DECAL_RECEIVES, std::size(DECAL_RECEIVES), receives))
+                return false;
+            entity.receivesDecals = static_cast<DecalReceive>(receives);
             const Json *weights = find(object, "morphWeights");
             if (weights == nullptr)
                 return true;
@@ -1381,6 +1427,39 @@ namespace rasm
                 if (!item.is_object())
                     return fail(reader, key, "expected an array of objects");
             }
+            return true;
+        }
+
+        bool readDecal(const Json &object, Reader &reader, const SceneFileData &data, SceneFileDecal &decal)
+        {
+            DecalDesc &desc = decal.desc;
+            desc = {};
+            const struct
+            {
+                const char *key;
+                int32_t *out;
+            } textures[] = {{"albedo", &decal.albedo}, {"normal", &decal.normal}, {"orm", &decal.orm}};
+            for (const auto &texture : textures)
+            {
+                uint32_t value = 0;
+                if (const Json *item = find(object, texture.key))
+                {
+                    if (!readUint(*item, reader, texture.key, data.textures.size(), value))
+                        return false;
+                    *texture.out = static_cast<int32_t>(value);
+                }
+            }
+            double priority = 0.0;
+            if (!readOptional(object, reader, "position", desc.position) || !readOptional(object, reader, "rotation", desc.rotation) ||
+                !readOptional(object, reader, "halfExtents", desc.halfExtents) || !readOptional(object, reader, "tint", desc.tint) ||
+                !readOptional(object, reader, "opacity", desc.opacity) || !readOptional(object, reader, "normalStrength", desc.normalStrength) ||
+                !readOptional(object, reader, "ormStrength", desc.ormStrength) || !readOptional(object, reader, "angleFadeStart", desc.angleFadeStart) ||
+                !readOptional(object, reader, "angleFadeEnd", desc.angleFadeEnd) || !readOptional(object, reader, "fadeStart", desc.fadeStart) ||
+                !readOptional(object, reader, "fadeEnd", desc.fadeEnd) || !readOptional(object, reader, "priority", priority))
+                return false;
+            if (priority != std::floor(priority) || priority < static_cast<double>(INT32_MIN) || priority > static_cast<double>(INT32_MAX))
+                return fail(reader, "priority", "expected a whole number of 32 bits");
+            desc.priority = static_cast<int32_t>(priority);
             return true;
         }
 
@@ -1617,6 +1696,18 @@ namespace rasm
                 if (!readEmitter((*list)[i], reader, data, data.emitters[i]))
                     return false;
             }
+
+            reader = {};
+            if (!readList(root, reader, "decals", SCENE_FILE_MAX_ASSETS, list))
+                return false;
+            reader.section = "decals";
+            data.decals.resize(list != nullptr ? list->size() : 0);
+            for (size_t i = 0; i < data.decals.size(); ++i)
+            {
+                reader.index = i;
+                if (!readDecal((*list)[i], reader, data, data.decals[i]))
+                    return false;
+            }
             return true;
         }
     }
@@ -1721,6 +1812,16 @@ namespace rasm
             {
                 text += i == 0 ? "\n    " : ",\n    ";
                 putEmitter(text, data.emitters[i]);
+            }
+            text += "\n  ]";
+        }
+        if (!data.decals.empty())
+        {
+            text += ",\n  \"decals\": [";
+            for (size_t i = 0; i < data.decals.size(); ++i)
+            {
+                text += i == 0 ? "\n    " : ",\n    ";
+                putDecal(text, data.decals[i]);
             }
             text += "\n  ]";
         }
