@@ -177,11 +177,124 @@ Goal: production look and completeness for glTF content. The order is roughly by
 
 Prerequisites: phase 1.2 (RHI), the `D12` shader binding abstraction, and image tests from phase 4 that compare every backend against Vulkan.
 
-1. **Metal** (native, Metal 3: argument buffers, GPU addresses, ICBs). macOS is already a target, and this replaces the MoltenVK dependency and its feature gaps.
-2. **D3D12**: SM 6.6 `ResourceDescriptorHeap` bindless, `ExecuteIndirect`, enhanced barriers. Slang → DXIL.
-3. **WebGPU** (Dawn or wgpu-native, plus Emscripten for the browser): Tier B. Bind-group materials, per-draw indirect, uniform-buffer constants, Slang → WGSL. Expect the most backend-specific work here. Every other backend gets bindless and BDA, and WebGPU does not.
+The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through Dawn** now; **Metal** (native, Metal 3: argument buffers, GPU addresses, ICBs, which would replace MoltenVK and its feature gaps) later. For each backend: device and swapchain bring-up first, then the unit and image tests, then the examples in order.
 
-For each backend: device and swapchain bring-up first, then the unit and image tests, then the examples in order.
+### Rules for every PR of this phase
+
+| Rule | What it means |
+|---|---|
+| Vulkan is not slower | `tools/perf_compare.py` ([build guide, "Measuring frame times"](build_guide.md#measuring-frame-times)) on clean Release builds of `main` and the branch, interleaved, steady state, examples 05, 09, 11, 20, 28, 31, 36, 39. A median GPU frame or CPU work time worse than max(1 %, main's IQR) on any example is fixed before the PR is ready. The table goes into the PR body. |
+| No slow drift | The same run also measures the **reference**: the first commit with `perf_compare.py`, which is the v0.1.0 engine plus the harness. Head slower than the reference by more than max(1 %, the reference's IQR) on any example is found and fixed, even when each PR alone was under the threshold. The GPU frame resolves 1 % (its noise is about 0.2 %); the CPU work, a few tenths of a millisecond, varies by 5 to 10 % between runs of one build, so for it only a larger drift shows (see the reference numbers). |
+| No hot-path cost | No new virtual call per draw, dispatch or barrier on Vulkan's path, no `if (backend == ...)` in hot paths, and backend facts (copy alignment, indirect stride, ...) read once when the device is made (CLAUDE.md "Invariants"). |
+| Same image | A PR that touches only Vulkan or shared code keeps every image identical (`verify-change`, and identical SPIR-V for shader refactors). |
+| New backends are fast | Their frame times sit next to Vulkan's on the same examples and machine (`perf_compare.py --backend`, from PR 5). Gaps are measured and explained. |
+| Images match Vulkan | A backend's image tests compare with the lavapipe goldens, with per-scene tolerances as tight as the backend allows, each written next to its test with the reason, and every cross-backend difference looked at by eye in the PR. A backend gets its own golden only for a structural difference, each one justified. |
+| Missing features | A backend without a feature (mesh shaders, 64-bit atomics, a second queue) runs the existing fallback path. An example that truly needs the feature says so clearly and is skipped in that backend's image tests, in a listed skip, never silently. |
+| How PRs are made | `resolve-goal`: headless runs only, frames looked at, review by a fresh agent, no attribution lines, CI green; the owner merges. |
+
+### The design
+
+**Today (v0.1.0).** The RHI is an abstract interface (`rhi::Device`, about 53 virtual functions; `CommandBuffer`, 26) with one implementation, and almost no Vulkan type above `src/rhi/vulkan/`. The shaders are the hard part: they reach almost all data through buffer device addresses (BDA): about 97 pointer fields in 17 GPU structs, 1,063 `->` uses, 75 pointer additions and 33 atomics through pointers, up to 4 levels deep (`pc.view → frame → emitters → triangles`). DXIL and WGSL have no pointers. Checked with Slang 2026.2: `T*` gives invalid HLSL and WGSL, with no error from Slang.
+
+**Dispatch.** The backend is chosen at run time (`EngineConfig::backend`, the examples' `--backend`), and the backends are compiled in by CMake options (`RASM_D3D12`, `RASM_WEBGPU`). The interface stays as it is: its virtual calls are already in v0.1.0's numbers, and a GPU-driven frame makes a few hundred of them (about 1 µs).
+
+**A 64-bit GPU reference.** CPU structs keep their `uint64_t` fields; only the meaning of the 64 bits changes per backend:
+
+| Backend | Bits 63..32 | Bits 31..0 | The shader reads it with |
+|---|---|---|---|
+| Vulkan | buffer device address | | `T*`: the same SPIR-V as today |
+| D3D12 | descriptor heap index | byte offset | `ResourceDescriptorHeap[i]` as a `(RW)ByteAddressBuffer`, `Load<T>(offset)` |
+| WebGPU | storage pool slot | byte offset | the pool buffers bound in group 0 (`array<u32>`), a switch on the slot |
+
+Adding to a reference adds to the low word on every backend (buffers stay under 4 GB), and 0 is null. `shaders/lib/gpuPtr.slang` has `GpuPtr<T>`: `[i]` (a `ref` subscript on SPIR-V, so the access chains stay the same), `load`, `store`, `atomicAdd`, `atomicMin`, `atomicMax`, `atomicOr`, `atomicCompareExchange`. It is the only Slang generic RASM allows (CLAUDE.md "Code rules"). Also per target:
+- `getDrawIndex()` and `getInstanceIndex()`. SPIR-V: as today. DXIL: two root constants, the draw's id and its first instance, in the `ExecuteIndirect` command signature, so the cull shader writes a 28-byte record on DXIL only and Vulkan keeps its 20 bytes. WGSL: `instance_index` and a per-draw uniform.
+- The texture helpers. SPIR-V: today's arrays. DXIL: the device puts the sampler type in the index's high bits, read as `ResourceDescriptorHeap[i & 0xFFFF]` and `SamplerDescriptorHeap[i >> 16]`. WGSL: bound textures.
+
+**D3D12 (tier A).**
+
+| Part | Choice |
+|---|---|
+| Device | Agility SDK 1.619, loaded with `D3D12GetInterface(CLSID_D3D12SDKConfiguration)` → `ID3D12SDKConfiguration1::CreateDeviceFactory`, so the static library needs no `D3D12SDKVersion` export in the application's exe. Needs SM 6.6 and enhanced barriers; a device without them fails with one clear error. `enableValidation` turns on the debug layer and GPU-based validation. |
+| Memory | D3D12MA; placed resources for the transient targets. `memoryTypeBits` becomes a heap kind. |
+| Binding | One root signature: 4 root constants (the 16 bytes of push constants), 2 for `ExecuteIndirect`, `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` and `SAMPLER_HEAP_DIRECTLY_INDEXED`. Each storage buffer gets a raw SRV and a raw UAV in the heap: loads use the SRV, stores and atomics the UAV. |
+| Draws | `ExecuteIndirect` with a count buffer; `DispatchMesh` through `ExecuteIndirect` for meshlets (SM 6.5). |
+| Barriers | Texture states become enhanced-barrier layouts, the global barrier `D3D12_GLOBAL_BARRIER`. The queue ownership release and acquire become layouts to and from `COMMON`. |
+| Swapchain | DXGI flip model, UNORM buffers with an sRGB render target view (like Vulkan's "encoded" view); headless uses `OffscreenSwapchain`. |
+| Shaders | Slang → DXIL `sm_6_6`; `dxcompiler.dll` and `dxil.dll` copied next to the exe by CMake. |
+
+**WebGPU (tier B, core WebGPU as browsers ship it).** Optional standard features are used when the adapter has them: `indirect-first-instance` (needed), `timestamp-query`, and Dawn's `MultiDrawIndirect`. No Dawn-only experimental bindless. The Emscripten (browser) build is not in this phase, but nothing here may block it.
+
+| Tier A does | Tier B does instead |
+|---|---|
+| BDA or heap buffers | A few big **storage pools**: the RHI places every storage buffer in one of at most 6 pool buffers bound in group 0, and a reference is (pool, offset). |
+| Bindless textures | A bind group per pass (its own textures) and one per material (5 slots). |
+| `drawIndexedIndirectCount` | One `drawIndexedIndirect` per draw slot the CPU knows (geometry × material); culling writes `instanceCount = 0` for a culled draw. `MultiDrawIndirect` when the adapter has it. |
+| Push constants | A 16-byte uniform ring with a dynamic offset. |
+| Mesh shaders, 64-bit atomics, async compute and transfer queues, host image copy | None: the existing fallback paths run. |
+| Timestamps anywhere | Timestamps at pass boundaries. |
+
+Risks that PR 9's spike settles before PR 10 builds on them:
+- WebGPU forbids aliased writable storage bindings, and a buffer bound read-write and used as `Indirect` in one usage scope, so indirect arguments get their own pool.
+- Slang 2026.2 needs `Atomic<T>` on WGSL (no `Interlocked*`) and lowers `[[vk::push_constant]]` to a uniform with no binding.
+- Read-write storage textures exist only for r32 formats, and the environment bake reads and writes rgba.
+- WGSL aligns `vec3` to 16 bytes, so structs are read as words from the pools, not as WGSL structs.
+
+**Dependencies** (vcpkg commit `4b77da7`, as in CI):
+
+| Port | Version | For |
+|---|---|---|
+| `directx-headers` | 1.619.1 | D3D12 headers |
+| `directx12-agility` | 1.619.1 | `D3D12Core.dll` into `<exe>/D3D12/` |
+| `d3d12-memory-allocator` | 3.0.1 | allocation |
+| `directx-dxc` | 2026-02-20 (1.9.2602) | `dxcompiler.dll` and `dxil.dll` for Slang → DXIL |
+| `dawn` | 20260219 | `webgpu_dawn` (D3D12 and Vulkan on Windows, Metal on macOS, Null). A big build: CI needs the binary cache. |
+| `shader-slang` | 2026.2 | DXIL works; WGSL has the quirks above |
+
+The work also needs:
+- new vcpkg features `d3d12` and `webgpu`;
+- `find_dependency` lines in `cmake/rasmConfig.cmake.in`;
+- SDL3 kept out of `rasm_renderer`.
+
+The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or Dawn needs it, and then the full Vulkan perf and image checks run for the move alone.
+
+**CI.**
+- D3D12 runs on WARP, from the `Microsoft.Direct3D.WARP` NuGet package, version 1.0.11 or later (SM 6.6 to 6.8, enhanced barriers, mesh shaders). It is for tests only and not redistributable, so CI downloads it and checks its SHA-256.
+- WebGPU runs as Dawn's Vulkan backend on lavapipe.
+
+### PRs
+
+- [x] **PR 1, the plan and the perf harness** (done 2026-12-02). This plan; `FrameStats::cpuWorkMs` (the frame's CPU time without its waits for the GPU and the swapchain, which `RenderContext::takeCpuWaitMs` sums; C API 1.28 `cpu_work_ms`); the examples' `--stats <file.json>` and `--stats-warmup N`; and `tools/perf_compare.py`. No rendering change. The Vulkan numbers are under "Reference numbers" below.
+- [ ] **PR 2, `D12` part 1: `GpuPtr`.** `shaders/lib/gpuPtr.slang`, the draw and instance index helpers and the texture helpers; `core.slang` and the scene passes (`rasm`, `cull`, `hiz`, `shadow`, `lightClusters`, `sky`, `toneMap`, `msaaResolve`, `meshletTask`) moved to them. Proof: `spirv-dis` of every entry point is the same before and after, up to ids and names; images identical; `perf_compare`. Start with a spike that shows `GpuPtr<T>[i].field` compiles to the same access chain as `p->field`, and that a whole-struct `Load<T>` on DXIL keeps only the fields used (watch `SceneData`). New guide: portable GPU references.
+- [ ] **PR 3, `D12` part 2.** Every other pass, and the examples' inline Slang (01, 04, 06) off `[[vk::]]`. Shader compiler: a DXIL target (`sm_6_6`), the target in the shader pack header, `getCompilerVersion` per target, struct validation through `GpuPtr`. CI compiles every entry point to DXIL (no D3D12 device yet). `D12` fixed.
+- [ ] **PR 4, a backend-neutral RHI (Vulkan only).** Copy alignment and indirect stride from the device (read once), a heap kind in place of memory-type bits, the queue ownership transfer as optional hooks, the GPU reference and the texture binding index made by the device, the examples' `--backend`, and `--backend` in the image tests (only Vulkan works yet). Images identical, `perf_compare`.
+- [ ] **PR 5, D3D12 bring-up.** `src/rhi/d3d12/`: Agility, device, queues and fences, swapchain and offscreen, clear and present; `RASM_D3D12`; CI downloads WARP. The first image test, a clear and a full-screen pass, against Vulkan. `perf_compare --backend`.
+- [ ] **PR 6, D3D12 resources and bindless.** Buffers with SRV and UAV references, textures, uploads (copy queue, 256-byte row pitch), readbacks, the root signature, pipelines and the pipeline cache, enhanced barriers, timestamps. Examples 01 and 04; image tests on WARP.
+- [ ] **PR 7, the D3D12 GPU-driven scene.** `ExecuteIndirect` with a count, indirect dispatch, culling, Hi-Z, shadows, light clusters. Examples 02, 05, 09, 11; D3D12 against Vulkan in the PR's perf table.
+- [ ] **PR 8, D3D12 complete.** Mesh shaders, 64-bit atomics, async compute and the copy queue, MSAA and TAA, particles, OIT, decals; every example in order; CI runs every image test on WARP. Gaps to Vulkan explained.
+- [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
+- [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.
+- [ ] **PR 11, the WebGPU GPU-driven scene.** Per-draw indirect (`MultiDrawIndirect` when present), culling, shadows. Examples 02, 05, ...; WebGPU against Vulkan.
+- [ ] **PR 12, WebGPU complete.** The other examples by tier, features gated and skips listed; the perf table, gaps explained.
+- [ ] **Metal** (later, not asked for yet).
+
+### Reference numbers
+
+Measured 2026-12-02 on the PR 1 branch: RTX 3060, Windows 11, Release, headless 1920 × 1080, `perf_compare.py --base HEAD --head HEAD`, 12 rounds. Milliseconds, median of the runs, IQR in brackets. These are the reference's own numbers: later PRs measure the reference again in the same run, so the numbers below are for orientation, and only a run on the same machine compares with them.
+
+| Example | GPU frame | CPU work | GPU frame, A/A | CPU work, A/A |
+|---|---|---|---|---|
+| 05_city | 2.459 (0.022) | 0.737 (0.024) | −0.1 % | +1.8 % |
+| 09_gltf_materials | 1.190 (0.004) | 0.233 (0.032) | +0.0 % | +1.9 % |
+| 11_many_lights | 2.907 (0.006) | 0.735 (0.031) | −0.0 % | +1.6 % |
+| 20_views | 4.245 (0.005) | 1.123 (0.073) | −0.0 % | −3.2 % |
+| 28_point_cloud | 1.792 (0.003) | 0.302 (0.004) | +0.1 % | +0.9 % |
+| 31_oit | 1.553 (0.004) | 0.291 (0.056) | −0.0 % | −1.7 % |
+| 36_animation_player | 1.242 (0.003) | 0.266 (0.132) | −0.1 % | −6.2 % |
+| 39_decals | 1.436 (0.002) | 0.314 (0.030) | +0.0 % | +2.6 % |
+
+"A/A" is the same build measured twice, interleaved: the noise. The GPU frame stays within 0.1 %; the CPU work moves by up to 6 %. Running the examples at high priority did not make the CPU work steadier (a test of 4 examples, 12 rounds), so the rule above uses the IQR.
+
+PR 1 against `main` (which has no `--stats`), with the examples' own `--bench` (1920 × 1080, 900 frames, 8 interleaved rounds; its CPU frame includes the waits): every GPU and CPU frame within ±0.2 % (05: −0.0 / −0.1 %, 11: +0.0 %, 20: +0.0 / +0.0 %, 28: +0.1 / +0.0 %, 31: +0.2 / +0.1 %, 36: +0.0 / +0.1 %, 39: +0.1 / +0.1 %).
 
 ---
 
