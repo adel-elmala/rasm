@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portable GPU References · RASM</title>
+<meta name="description" content="One 64-bit GPU reference that each graphics API reads its own way: a buffer device address on Vulkan, a descriptor heap index and a byte offset on D3D12, a storage pool and an offset on WebGPU. Pointer math on every target, the shader forms every target can read, the draw index and textures per target, how to prove the Vulkan code did not change, and how RASM does it.">
+<meta name="rasm-sources" content="shaders/lib/gpuPtr.slang shaders/lib/core.slang shaders/lib/meshletTask.slang shaders/passes/rasm.slang shaders/passes/cull.slang shaders/passes/hiz.slang shaders/passes/shadow.slang shaders/passes/lightClusters.slang shaders/passes/sky.slang shaders/passes/toneMap.slang shaders/passes/msaaResolve.slang tools/spirv_compare.py src/renderer/uberMaterialTypes.h">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/portable-gpu-references.js"></script>
+</head>
+<body data-root="../" data-page="guides/portable-gpu-references.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">GPU data</p>
+<h1>Portable GPU references</h1>
+<p class="lead">A GPU-driven renderer links its data with 64-bit <a href="device-addresses.html">buffer device addresses</a>: pointers. Vulkan's shaders have pointers; D3D12's and WebGPU's do not. This page shows how one 64-bit number can still work on all of them: the CPU writes the same 8 bytes, and each graphics API reads the bits its own way. It calls the shader type <var>Ref</var>&lt;<var>T</var>&gt;; in RASM it is <code>GpuPtr</code>&lt;<var>T</var>&gt;. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A struct on the CPU keeps a plain <b>64-bit number</b>. Only the meaning of its bits changes per API.</li>
+    <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset.</li>
+    <li>Adding <var>n</var> elements adds <var>n</var> × the element size on every API. Buffers stay under <b>4 GB</b>, so the offset fits in the low 32 bits. 0 is null.</li>
+    <li>In the shader, <var>Ref</var>&lt;<var>T</var>&gt; is a plain pointer on Vulkan (the same code as before) and a small struct elsewhere. Shaders write only the forms both can read: <b>(*p).field</b>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, a null test and atomic functions.</li>
+    <li>The draw index, the instance index and texture access differ per API too, so they get the same treatment: one helper, written once per API.</li>
+    <li>Prove the Vulkan code did not change: compile every shader before and after, and compare the disassembly with names removed and ids renumbered.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The problem: only one API has pointers</h2>
+
+<p>A GPU-driven shader follows pointers: from a push constant to a frame struct, from there to a table, then to a row. Each graphics API compiles shaders to its own language, and only one of them has pointers into buffers.</p>
+
+<div class="vgrid">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="SPIR-V: the shader holds a 64-bit address and reads the bytes at that address in GPU memory.">
+      <rect x="12" y="14" width="96" height="40" rx="6" class="shader"/>
+      <text x="60" y="38" class="mid mono small">p-&gt;count</text>
+      <rect x="20" y="82" width="200" height="30" rx="3" class="mem"/>
+      <rect x="140" y="82" width="30" height="30" class="hot"/>
+      <line x1="108" y1="40" x2="152" y2="78" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="196" y="40" class="mid small t-hot">an address</text>
+      <text x="120" y="126" class="mid small">GPU memory</text>
+    </svg>
+    <h4>SPIR-V (Vulkan): pointers</h4>
+    <p>A pointer type in the shader. The number is the address of the bytes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="DXIL: the shader picks a buffer view by its index in the descriptor heap, then loads bytes at an offset in that buffer.">
+      <text x="12" y="20" class="small">descriptor heap</text>
+      <path d="M12,28h30v24h-30zM46,28h30v24h-30zM114,28h30v24h-30z" class="paper"/>
+      <rect x="80" y="28" width="30" height="24" class="hot"/>
+      <text x="95" y="45" class="mid small">12</text>
+      <rect x="20" y="82" width="200" height="30" rx="3" class="mem"/>
+      <rect x="150" y="82" width="30" height="30" class="hot"/>
+      <line x1="95" y1="52" x2="158" y2="78" class="arrow" marker-end="url(#ah)"/>
+      <text x="200" y="45" class="mid small">Load(offset)</text>
+      <text x="120" y="126" class="mid small">a buffer: view 12</text>
+    </svg>
+    <h4>DXIL (D3D12): no pointers</h4>
+    <p>A buffer is a view in the descriptor heap. The shader picks the view by its index, then loads at a byte offset.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="WGSL: buffers are bound in a bind group before the draw, and the shader reads them as arrays of 32-bit words.">
+      <text x="12" y="20" class="small">bind group 0</text>
+      <rect x="12" y="28" width="66" height="26" rx="3" class="cpu"/><text x="45" y="45" class="mid small">binding 0</text>
+      <rect x="86" y="28" width="66" height="26" rx="3" class="cpu"/><text x="119" y="45" class="mid small">binding 1</text>
+      <rect x="20" y="82" width="200" height="30" rx="3" class="mem"/>
+      <path d="M56,82V112M92,82V112M128,82V112M164,82V112" class="arrow mem"/>
+      <line x1="119" y1="54" x2="119" y2="78" class="arrow" marker-end="url(#ah)"/>
+      <text x="120" y="126" class="mid small">array&lt;u32&gt;: words</text>
+    </svg>
+    <h4>WGSL (WebGPU): bound arrays</h4>
+    <p>Buffers are bound before the draw and read as arrays of words. No address at all.</p>
+  </div>
+</div>
+
+<p>A shader full of <var>p</var>-&gt;<var>field</var> compiles for Vulkan only. Writing every data access again per API would mean three copies of each shader, and three places for every bug.</p>
+
+<div class="callout">
+  <strong>The goal</strong>
+  <p>One shader source for every API, one struct layout on the CPU, and, on Vulkan, exactly the same compiled code as before: no cost for the API that works today.</p>
+</div>
+
+<h2 id="idea"><span class="n">2</span>The idea: same 64 bits, other meaning</h2>
+
+<p>The CPU struct keeps its 64-bit field. The backend that creates a buffer decides what number describes it, and the shader for that API knows how to read the number. Look at the three bars: the same 8 bytes, cut in different ways.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>written by the CPU</span>
+  <span><i class="mem"></i>where in a buffer</span>
+  <span><i></i>which buffer</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 246" role="img" aria-label="A struct on the CPU holds one 64-bit field. Vulkan reads all 64 bits as a buffer device address. D3D12 reads bits 63 to 32 as a descriptor heap index and bits 31 to 0 as a byte offset. WebGPU reads bits 63 to 32 as a storage pool slot and bits 31 to 0 as a byte offset.">
+    <text x="432" y="18" class="mid small">bits 63..32</text>
+    <text x="637" y="18" class="mid small">bits 31..0</text>
+
+    <rect x="20" y="86" width="170" height="80" rx="6" class="cpu"/>
+    <text x="105" y="108" class="mid title">the CPU struct</text>
+    <text x="105" y="130" class="mid mono small">uint64_t ref;</text>
+    <text x="105" y="152" class="mid small">8 bytes, every API</text>
+    <line x1="190" y1="110" x2="212" y2="54" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="190" y1="126" x2="212" y2="124" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="190" y1="142" x2="212" y2="194" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <rect x="214" y="30" width="104" height="44" rx="6" class="box"/>
+    <text x="266" y="49" class="mid title">Vulkan</text>
+    <text x="266" y="65" class="mid small">SPIR-V</text>
+    <rect x="330" y="34" width="410" height="36" rx="3" class="mem"/>
+    <text x="535" y="57" class="mid">buffer device address</text>
+    <text x="535" y="86" class="mid small t-faint">the shader loads at the address</text>
+
+    <rect x="214" y="100" width="104" height="44" rx="6" class="box"/>
+    <text x="266" y="119" class="mid title">D3D12</text>
+    <text x="266" y="135" class="mid small">DXIL</text>
+    <rect x="330" y="104" width="205" height="36" rx="3" class="paper"/>
+    <text x="432" y="127" class="mid">heap index</text>
+    <rect x="535" y="104" width="205" height="36" rx="3" class="mem"/>
+    <text x="637" y="127" class="mid">byte offset</text>
+    <text x="535" y="156" class="mid small t-faint">the buffer's view in the heap, then a load at the offset</text>
+
+    <rect x="214" y="170" width="104" height="44" rx="6" class="box"/>
+    <text x="266" y="189" class="mid title">WebGPU</text>
+    <text x="266" y="205" class="mid small">WGSL</text>
+    <rect x="330" y="174" width="205" height="36" rx="3" class="paper"/>
+    <text x="432" y="197" class="mid">pool slot</text>
+    <rect x="535" y="174" width="205" height="36" rx="3" class="mem"/>
+    <text x="637" y="197" class="mid">byte offset</text>
+    <text x="535" y="226" class="mid small t-faint">a big pool buffer, read as words: word = offset / 4</text>
+  </svg>
+  <figcaption>The CPU never needs to know which API runs. It copies the number the device gave for the buffer, adds offsets to it, and writes it into a struct.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>API</th><th>Bits 63..32</th><th>Bits 31..0</th><th>The shader reads it with</th></tr>
+  <tr><td>Vulkan</td><td colspan="2">a buffer device address</td><td>a pointer: <var>PhysicalStorageBuffer</var> loads and stores</td></tr>
+  <tr><td>D3D12</td><td>the buffer's raw SRV in the descriptor heap; its raw UAV is the next index</td><td>a byte offset in the buffer</td><td>a <var>ByteAddressBuffer</var> from the heap: loads through the SRV, stores and atomics through the UAV</td></tr>
+  <tr><td>WebGPU</td><td>a storage pool slot</td><td>a byte offset in the pool</td><td>pool buffers bound once, read as <var>array&lt;u32&gt;</var></td></tr>
+</table>
+</div>
+
+<p>Why two views on D3D12? A read-only view (an SRV) is the fast path for loads. Stores and atomics need a writable view (a UAV). Each buffer gets both, side by side in the heap, so one index names both: the SRV at <var>index</var>, the UAV at <var>index</var> + 1.</p>
+
+<h2 id="math"><span class="n">3</span>Pointer math on every API</h2>
+
+<p>Moving a reference must mean the same thing everywhere. The rule is the C rule, applied to the 64 bits:</p>
+
+<div class="formula">
+  <p class="eq"><var>p</var> + <var>n</var> &nbsp;=&nbsp; <var>p</var> + <var>n</var> × size(<var>T</var>)</p>
+  <p class="eq">null &nbsp;=&nbsp; 0</p>
+  <dl>
+    <dt><var>p</var></dt><dd>a reference to an element of type <var>T</var>: 64 bits</dd>
+    <dt><var>n</var></dt><dd>how many elements to move</dd>
+    <dt>size(<var>T</var>)</dt><dd>the element's size in bytes, in the shader's struct layout (see <a href="struct-layout.html">struct layout rules</a>)</dd>
+  </dl>
+</div>
+
+<p>On Vulkan this is plain address math. On D3D12 and WebGPU only the low 32 bits, the offset, may change. That holds as long as an offset stays under 2<sup>32</sup>: a buffer is never bigger than <b>4 GB</b>. Past that, the add carries into the high bits, and the reference names <b>another descriptor</b> or another pool.</p>
+
+<pre><code class="lang-text">Vulkan   address = p
+D3D12    view = heap[p &gt;&gt; 32]     byte = p &amp; 0xFFFFFFFF
+         loads: this view (SRV)   stores, atomics: the next view (UAV)
+WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></pre>
+
+<p>Pick an API and move along a buffer. The bars show the 64 bits before and after the add; the picture below shows what that API reads. Click a base offset in the picture to start near the 4 GB end.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>the offset and the buffer</span>
+  <span><i class="hot"></i>what the add changed</span>
+  <span><i class="ok"></i>the element the shader reads</span>
+  <span><i class="bad"></i>past 4 GB: the wrong buffer or view</span>
+</div>
+
+<figure class="lab" data-lab="gpu-reference" data-title="Read one reference three ways">
+  <figcaption>Switch between the three APIs: the bits stay the same, the reading changes. Then click "4 GB − 64" and raise the index: on D3D12 the add carries into the heap index, which now names the buffer's UAV instead of its SRV.</figcaption>
+</figure>
+
+<h3>A worked example</h3>
+
+<p>A D3D12 buffer whose SRV is at heap index 12. The reference points 4096 bytes into it. The shader wants element 5 of an array of 20-byte records.</p>
+
+<div class="stats">
+  <div><b>12 · 4096</b><span>the reference <var>p</var>: heap index, offset</span><small>0x0000000C_00001000</small></div>
+  <div><b>100</b><span>bytes to add</span><small>5 × 20</small></div>
+  <div><b>12 · 4196</b><span><var>p</var> + 5: only the offset moved</span><small>0x0000000C_00001064</small></div>
+  <div><b>heap[12]</b><span>the SRV: a load at byte 4196</span><small>p &gt;&gt; 32</small></div>
+  <div><b>heap[13]</b><span>the UAV: a store or an atomic at byte 4196</span><small>(p &gt;&gt; 32) + 1</small></div>
+  <div><b>1049</b><span>the word on WebGPU, in the pool the high bits name</span><small>4196 / 4</small></div>
+</div>
+
+<h2 id="shader-type"><span class="n">4</span>One type, two definitions</h2>
+
+<p>The shader names the reference type once, <var>Ref</var>&lt;<var>T</var>&gt;, and each API's build defines it its own way. On Vulkan it is just another name for the pointer type, so the compiler sees exactly the code it saw before. On D3D12 it is a struct that holds the 64 bits and knows how to load and store through the heap.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="One line of shader code, (*p).count, goes to two builds. The SPIR-V build defines Ref of T as T pointer, so it becomes an access chain and a load at the address. The DXIL build defines Ref of T as a struct of 64 bits, so it becomes a heap lookup at the high bits and a load of the struct at the low bits, which the compiler trims to the one field used.">
+    <rect x="250" y="14" width="260" height="44" rx="22" class="shader"/>
+    <text x="380" y="41" class="mid mono">uint n = (*p).count;</text>
+    <path d="M330,58 V80 H190 V98" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <path d="M430,58 V80 H570 V98" class="arrow shader" marker-end="url(#ah-shader)"/>
+
+    <rect x="20" y="100" width="340" height="140" rx="6" class="box"/>
+    <text x="190" y="122" class="mid title">SPIR-V build</text>
+    <text x="190" y="142" class="mid mono small">typealias Ref&lt;T&gt; = T*</text>
+    <rect x="40" y="158" width="140" height="30" rx="3" class="gpu"/>
+    <text x="110" y="177" class="mid mono small">OpAccessChain</text>
+    <line x1="180" y1="173" x2="208" y2="173" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="210" y="158" width="130" height="30" rx="3" class="gpu"/>
+    <text x="275" y="177" class="mid mono small">OpLoad</text>
+    <text x="190" y="214" class="mid small">a load at the address:</text>
+    <text x="190" y="230" class="mid small">the same code as p-&gt;count</text>
+
+    <rect x="400" y="100" width="340" height="140" rx="6" class="box"/>
+    <text x="570" y="122" class="mid title">DXIL build</text>
+    <text x="570" y="142" class="mid mono small">struct Ref&lt;T&gt; { uint64_t bits; }</text>
+    <rect x="420" y="158" width="140" height="30" rx="3" class="gpu"/>
+    <text x="490" y="177" class="mid mono small">heap[bits &gt;&gt; 32]</text>
+    <line x1="560" y1="173" x2="588" y2="173" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="590" y="158" width="130" height="30" rx="3" class="gpu"/>
+    <text x="655" y="177" class="mid mono small">Load&lt;T&gt;(offset)</text>
+    <text x="570" y="214" class="mid small">a whole-struct load, which the</text>
+    <text x="570" y="230" class="mid small">compiler trims to the field used</text>
+  </svg>
+  <figcaption>On DXIL, <var>*p</var> loads a whole <var>T</var>. The compiler removes the loads of the fields nobody reads, so reading one 4-byte field of a 2 KB struct reads 4 bytes.</figcaption>
+</figure>
+
+<p>Each operation the shader needs exists in both definitions:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The shader writes</th><th>SPIR-V (a pointer)</th><th>DXIL (a struct of 64 bits)</th></tr>
+  <tr><td><var>p</var>[<var>i</var>]</td><td>the pointer's own indexing</td><td>a subscript: get is <var>Load</var>&lt;<var>T</var>&gt; through the SRV at offset + <var>i</var> × size; set is <var>Store</var>&lt;<var>T</var>&gt; through the UAV</td></tr>
+  <tr><td>(*<var>p</var>).<var>field</var></td><td>the pointer's dereference</td><td>a prefix <var>*</var> operator: <var>p</var>[0], a whole-struct load</td></tr>
+  <tr><td><var>p</var> + <var>n</var></td><td>pointer math</td><td>an <var>+</var> operator: the 64 bits + <var>n</var> × size</td></tr>
+  <tr><td>null tests</td><td>compare with null</td><td>compare the bits with 0</td></tr>
+  <tr><td>atomics on <var>p</var>[<var>i</var>]</td><td>the language's atomic functions on the element</td><td>the atomic methods of the writable buffer (the UAV), at offset + <var>i</var> × 4</td></tr>
+</table>
+</div>
+
+<h2 id="forms"><span class="n">5</span>Write only what both can read</h2>
+
+<p>A shader is portable only if every reference is read in a form both definitions have. And on Vulkan, the form must compile to the same instructions as before. Four ways to read one field:</p>
+
+<div class="vgrid two">
+  <div class="vcard bad">
+    <svg viewBox="0 0 320 110" role="img" aria-label="p arrow field: on SPIR-V an access chain and a load. On DXIL it does not compile, because the arrow cannot be defined for a struct.">
+      <text x="160" y="18" class="mid mono">p-&gt;field</text>
+      <text x="10" y="38" class="small">SPIR-V</text>
+      <rect x="10" y="44" width="120" height="24" rx="3" class="gpu"/><text x="70" y="60" class="mid mono small">OpAccessChain</text>
+      <line x1="130" y1="56" x2="146" y2="56" class="arrow" marker-end="url(#ah)"/>
+      <rect x="148" y="44" width="64" height="24" rx="3" class="gpu"/><text x="180" y="60" class="mid mono small">OpLoad</text>
+      <text x="10" y="96" class="small">DXIL:</text>
+      <text x="44" y="96" class="small t-bad">no -&gt; on a struct: does not compile</text>
+    </svg>
+    <h4><var>p</var>-&gt;<var>field</var>: Vulkan only</h4>
+    <p>The shading language cannot define <var>-&gt;</var> for a struct type, so the D3D12 build has nothing to call.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 320 110" role="img" aria-label="p index 0 dot field: on SPIR-V a pointer access chain with index 0 comes first, then the access chain and the load: one more instruction. On DXIL it compiles.">
+      <text x="160" y="18" class="mid mono">p[0].field</text>
+      <text x="10" y="38" class="small">SPIR-V</text>
+      <rect x="10" y="44" width="128" height="24" rx="3" class="hot"/><text x="74" y="60" class="mid mono small">OpPtrAccessChain</text>
+      <line x1="138" y1="56" x2="150" y2="56" class="arrow" marker-end="url(#ah)"/>
+      <rect x="152" y="44" width="106" height="24" rx="3" class="gpu"/><text x="205" y="60" class="mid mono small">OpAccessChain</text>
+      <line x1="258" y1="56" x2="266" y2="56" class="arrow" marker-end="url(#ah)"/>
+      <rect x="268" y="44" width="50" height="24" rx="3" class="gpu"/><text x="293" y="60" class="mid mono small">OpLoad</text>
+      <text x="10" y="96" class="small">DXIL:</text>
+      <text x="44" y="96" class="small t-ok">compiles</text>
+    </svg>
+    <h4><var>p</var>[0].<var>field</var>: other SPIR-V</h4>
+    <p>Same value, but an extra step with index 0 before the field access. The Vulkan code changes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 320 110" role="img" aria-label="A wrapper struct around a pointer: every struct that holds a reference gets one more level, so every access chain gets one more index.">
+      <text x="160" y="18" class="mid mono">struct Ref&lt;T&gt; { T* ptr; }</text>
+      <text x="10" y="38" class="small">SPIR-V</text>
+      <rect x="10" y="44" width="136" height="24" rx="3" class="gpu"/><text x="78" y="60" class="mid mono small">OpAccessChain s 2</text>
+      <rect x="148" y="44" width="26" height="24" rx="3" class="hot"/><text x="161" y="60" class="mid mono small">0</text>
+      <line x1="174" y1="56" x2="190" y2="56" class="arrow" marker-end="url(#ah)"/>
+      <rect x="192" y="44" width="64" height="24" rx="3" class="gpu"/><text x="224" y="60" class="mid mono small">OpLoad</text>
+      <text x="161" y="84" class="mid small t-hot">an extra index</text>
+      <text x="10" y="102" class="small">layout:</text>
+      <text x="54" y="102" class="small t-bad">every struct that holds one: one more level</text>
+    </svg>
+    <h4>A wrapper struct: other SPIR-V</h4>
+    <p>Wrapping the pointer in a struct changes the layout type of every buffer struct that holds one. Every access chain gets an extra index.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 320 110" role="img" aria-label="Star p, then dot field: on SPIR-V the same access chain and load as p arrow field. On DXIL a struct load, trimmed to the field.">
+      <text x="160" y="18" class="mid mono">(*p).field</text>
+      <text x="10" y="38" class="small">SPIR-V</text>
+      <rect x="10" y="44" width="120" height="24" rx="3" class="gpu"/><text x="70" y="60" class="mid mono small">OpAccessChain</text>
+      <line x1="130" y1="56" x2="146" y2="56" class="arrow" marker-end="url(#ah)"/>
+      <rect x="148" y="44" width="64" height="24" rx="3" class="gpu"/><text x="180" y="60" class="mid mono small">OpLoad</text>
+      <text x="220" y="60" class="small t-ok">as p-&gt;field</text>
+      <text x="10" y="96" class="small">DXIL:</text>
+      <text x="44" y="96" class="small t-ok">a struct load, trimmed to the field</text>
+    </svg>
+    <h4>(*<var>p</var>).<var>field</var>: both, unchanged</h4>
+    <p>The very same SPIR-V as <var>p</var>-&gt;<var>field</var>, and a working load on D3D12. This is the form to write.</p>
+  </div>
+</div>
+
+<h3>Atomics: a macro, not a function</h3>
+
+<p>An atomic add on <var>p</var>[<var>i</var>] is a function call on D3D12, a method of the writable buffer. On Vulkan the same name must expand to exactly today's code.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 120" role="img" aria-label="A function atomicAdd with p, i and v: its arguments are computed first, the pointer before the index, so the instructions come in another order than today's code.">
+      <rect x="10" y="12" width="300" height="30" rx="15" class="shader"/>
+      <text x="160" y="32" class="mid mono small">atomicAdd(Ref&lt;uint&gt; p, uint i, uint v)</text>
+      <rect x="20" y="60" width="90" height="26" rx="3" class="hot"/><text x="65" y="77" class="mid small">load p</text>
+      <line x1="110" y1="73" x2="124" y2="73" class="arrow" marker-end="url(#ah)"/>
+      <rect x="126" y="60" width="80" height="26" rx="3" class="gpu"/><text x="166" y="77" class="mid small">then i</text>
+      <line x1="206" y1="73" x2="220" y2="73" class="arrow" marker-end="url(#ah)"/>
+      <rect x="222" y="60" width="88" height="26" rx="3" class="gpu"/><text x="266" y="77" class="mid small">atomic add</text>
+      <text x="160" y="108" class="mid small t-bad">arguments first: the order moves</text>
+    </svg>
+    <h4>A function</h4>
+    <p>Its arguments are computed before the call: the pointer is loaded before the index. The result is right, but the instructions come in another order.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 120" role="img" aria-label="A macro atomicAdd of p, i and v becomes the text InterlockedAdd of p index i, v: today's code, so the same instructions in the same order.">
+      <text x="160" y="28" class="mid mono small">atomicAdd(p, i, v)</text>
+      <line x1="160" y1="36" x2="160" y2="58" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="170" y="52" class="small t-ok">the text is replaced</text>
+      <rect x="40" y="62" width="240" height="30" rx="15" class="shader"/>
+      <text x="160" y="82" class="mid mono small">InterlockedAdd((p)[i], v)</text>
+      <text x="160" y="112" class="mid small t-ok">today's code: same instructions, same order</text>
+    </svg>
+    <h4>A macro on Vulkan</h4>
+    <p>The preprocessor turns the call into the line the shader had before. On D3D12 the same name is a real function.</p>
+  </div>
+</div>
+
+<p>So the portable forms are:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Instead of</th><th>Write</th></tr>
+  <tr><td><var>p</var>-&gt;<var>field</var></td><td>(*<var>p</var>).<var>field</var></td></tr>
+  <tr><td><var>p</var>[<var>i</var>], <var>p</var>[<var>i</var>] = <var>v</var>, <var>p</var> + <var>n</var></td><td>the same: both definitions have them</td></tr>
+  <tr><td><var>p</var> == null, <var>p</var> != null</td><td><var>isNull</var>(<var>p</var>), <var>notNull</var>(<var>p</var>)</td></tr>
+  <tr><td>an atomic add, min or max on <var>p</var>[<var>i</var>]</td><td><var>atomicAdd</var>(<var>p</var>, <var>i</var>, <var>v</var>), <var>atomicMin</var>, <var>atomicMax</var>; a fourth argument receives the value before the add</td></tr>
+  <tr><td>a compare-exchange on <var>p</var>[<var>i</var>]</td><td><var>atomicCompareExchange</var>(<var>p</var>, <var>i</var>, <var>compare</var>, <var>value</var>, <var>original</var>)</td></tr>
+  <tr><td>an atomic on a group-shared variable</td><td>no change: it is not reached through a reference</td></tr>
+</table>
+</div>
+
+<p>Here is a short piece of a culling shader in the portable forms:</p>
+
+<pre><code class="lang-slang">Ref&lt;DrawInfo&gt; draw = (*scene).draws + drawIndex;
+uint instance = (*draw).firstInstance;
+if (notNull((*scene).stats))
+    atomicAdd((*scene).stats, 0, 1);</code></pre>
+
+<h2 id="per-target"><span class="n">6</span>The same trick for draws and textures</h2>
+
+<p>Data is not the only thing a shader reads in an API's own way. Three more values differ, and each gets one helper with one body per API:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Draw index. Vulkan: the built-in DrawIndex gives the draw's index in its indirect call. D3D12: each indirect command carries a root constant with the draw's index.">
+      <text x="12" y="18" class="small">an indirect call: 3 draws</text>
+      <rect x="12" y="26" width="64" height="24" rx="3" class="mem"/><text x="44" y="42" class="mid small">draw 0</text>
+      <rect x="80" y="26" width="64" height="24" rx="3" class="hot"/><text x="112" y="42" class="mid small">draw 1</text>
+      <rect x="148" y="26" width="64" height="24" rx="3" class="mem"/><text x="180" y="42" class="mid small">draw 2</text>
+      <text x="12" y="78" class="small title">Vulkan</text>
+      <text x="70" y="78" class="small">built-in: DrawIndex = 1</text>
+      <text x="12" y="110" class="small title">D3D12</text>
+      <text x="70" y="104" class="small">a root constant in</text>
+      <text x="70" y="118" class="small">each command: 1</text>
+    </svg>
+    <h4>The draw index</h4>
+    <p>Which draw of an indirect call is running. Vulkan has a built-in for it; D3D12 does not, so each command of <var>ExecuteIndirect</var> writes it as a root constant.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Instance index. Vulkan's InstanceIndex includes the draw's first instance. D3D12's SV_InstanceID starts at 0, so the first instance is added from a root constant.">
+      <text x="12" y="18" class="small">a draw with firstInstance = 40</text>
+      <rect x="12" y="26" width="40" height="24" rx="3" class="mem"/><text x="32" y="42" class="mid small">40</text>
+      <rect x="56" y="26" width="40" height="24" rx="3" class="hot"/><text x="76" y="42" class="mid small">41</text>
+      <rect x="100" y="26" width="40" height="24" rx="3" class="mem"/><text x="120" y="42" class="mid small">42</text>
+      <text x="12" y="78" class="small title">Vulkan</text>
+      <text x="70" y="78" class="small">InstanceIndex = 41</text>
+      <text x="12" y="110" class="small title">D3D12</text>
+      <text x="70" y="104" class="small">SV_InstanceID = 1,</text>
+      <text x="70" y="118" class="small">+ 40 from a root constant</text>
+    </svg>
+    <h4>The instance index</h4>
+    <p>Vulkan's index already holds the draw's first instance. D3D12's starts at 0 in every draw, so the helper adds the first instance itself.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Textures. Vulkan: a bindless texture array indexed by slot. D3D12: one 32-bit index; the low 16 bits pick the texture in the descriptor heap, the high 16 bits the sampler in the sampler heap.">
+      <text x="12" y="18" class="small">one 32-bit texture index</text>
+      <rect x="12" y="26" width="104" height="24" rx="3" class="paper"/><text x="64" y="42" class="mid small">sampler</text>
+      <rect x="116" y="26" width="104" height="24" rx="3" class="mem"/><text x="168" y="42" class="mid small">texture</text>
+      <text x="64" y="62" class="mid small t-faint">bits 31..16</text>
+      <text x="168" y="62" class="mid small t-faint">bits 15..0</text>
+      <text x="12" y="88" class="small title">Vulkan</text>
+      <text x="70" y="88" class="small">textures[index]</text>
+      <text x="12" y="116" class="small title">D3D12</text>
+      <text x="70" y="116" class="small">two heaps, one per half</text>
+    </svg>
+    <h4>Textures</h4>
+    <p>Vulkan reads a <a href="bindless.html">bindless</a> array of texture-and-sampler pairs. D3D12 keeps textures and samplers in two heaps, so the index carries both.</p>
+  </div>
+</div>
+
+<h2 id="proof"><span class="n">7</span>Prove that Vulkan did not change</h2>
+
+<p>Rewriting every shader is a big change. "The images look the same" is not enough proof. A better one is that the compiled code is the same. Compile every shader variant before and after, and compare:</p>
+
+<ol class="flow">
+  <li class="shader"><b>Compile</b><span>every variant the engine uses, before and after</span></li>
+  <li class="gpu"><b>Disassemble</b><span>the SPIR-V into text</span></li>
+  <li class="gpu"><b>Drop names</b><span>debug lines: names, sources, line numbers</span></li>
+  <li class="gpu"><b>Renumber</b><span>ids in the order they first appear</span></li>
+  <li><b>Compare</b><span>the same text is the same code</span></li>
+</ol>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 120" role="img" aria-label="Before: two disassemblies of the same code. The ids and the names differ, so a plain compare says they are different.">
+      <text x="10" y="20" class="small">before</text>
+      <text x="10" y="44" class="mono small">%42 = OpLoad %float %nearZ</text>
+      <text x="10" y="64" class="mono small">%43 = OpFAdd %float %42 %one</text>
+      <text x="10" y="88" class="small">after</text>
+      <text x="10" y="108" class="mono small t-bad">%57 = OpLoad %float %near</text>
+    </svg>
+    <h4>A plain compare</h4>
+    <p>A changed name or a different id order makes every line differ, though the code is the same.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 120" role="img" aria-label="After dropping names and renumbering ids, both disassemblies read the same: percent 7 equals OpLoad percent 3 percent 6.">
+      <text x="10" y="20" class="small">before, normalized</text>
+      <text x="10" y="44" class="mono small">%7 = OpLoad %3 %6</text>
+      <text x="10" y="64" class="mono small">%8 = OpFAdd %3 %7 %5</text>
+      <text x="10" y="88" class="small">after, normalized</text>
+      <text x="10" y="108" class="mono small t-ok">%7 = OpLoad %3 %6</text>
+    </svg>
+    <h4>A normalized compare</h4>
+    <p>Same instructions in the same order give the same text. A real change still shows: an extra instruction moves every id after it.</p>
+  </div>
+</div>
+
+<p>For the new APIs, compile the converted shaders for them too, even before a device exists. A form that only one API has fails to compile at once.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>The D3D12 build fails on a line with <var>-&gt;</var></dt><dd>A file meant to be portable still uses the pointer form. Write (*<var>p</var>).<var>field</var>.</dd></div>
+  <div><dt>The SPIR-V compare shows one changed shader</dt><dd>A <var>p</var>[0].<var>field</var>, a wrapper struct, or an atomic written as a function. Each adds or moves instructions.</dd></div>
+  <div><dt>Stores on D3D12 do nothing, or the debug layer complains</dt><dd>A store or an atomic went through the read-only view. They must use the UAV, the heap index + 1.</dd></div>
+  <div><dt>A reference far into a buffer reads another buffer</dt><dd>The offset passed 4 GB and the add carried into the high bits: another heap index or pool. Keep buffers under 4 GB.</dd></div>
+  <div><dt>A null test works on Vulkan only</dt><dd>A comparison with the language's null pointer. Use the null test functions, which compare the bits with 0 on the other APIs.</dd></div>
+  <div><dt>"Redefinition" of the texture array</dt><dd>A shader declares the bindless arrays and also includes the file that declares them. Declare them in one place.</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>RASM's reference type is <code>GpuPtr</code>&lt;<var>T</var>&gt; in <code>shaders/lib/gpuPtr.slang</code>. The C++ structs in <code>src/renderer/uberMaterialTypes.h</code> keep their <code>uint64_t</code> fields: about 97 pointer fields in 17 GPU structs, 48 of them in <code>SceneData</code>. Only Vulkan exists today, so every reference is a buffer device address. <code>core.slang</code> and the scene passes are written in the portable forms; the other passes follow in the next step of <code>D12</code>.</p>
+
+<div class="legend">
+  <span><i class="shader"></i>the per-API file</span>
+  <span><i class="ok"></i>written in the portable forms</span>
+  <span><i></i>still writes <var>-&gt;</var>: SPIR-V only</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="gpuPtr.slang holds GpuPtr, the atomics, the draw and instance index and the texture helpers. core.slang includes it, and the C++ structs in uberMaterialTypes.h mirror core.slang with uint64_t fields; and so do toneMap.slang and msaaResolve.slang. The passes rasm, cull, hiz, shadow, lightClusters and sky and the library meshletTask include core.slang and use the portable forms. 13 other passes and 13 libraries still write the arrow form.">
+    <rect x="250" y="14" width="260" height="58" rx="6" class="shader"/>
+    <text x="380" y="36" class="mid mono">shaders/lib/gpuPtr.slang</text>
+    <text x="380" y="56" class="mid small">GpuPtr, atomics, draw index, textures</text>
+
+    <line x1="380" y1="72" x2="380" y2="104" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <path d="M510,43 H620 V104" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <line x1="240" y1="126" x2="300" y2="126" class="dashed"/>
+    <text x="270" y="120" class="mid small">mirror</text>
+    <text x="140" y="164" class="mid small">C++: uint64_t fields</text>
+
+    <rect x="40" y="106" width="200" height="40" rx="6" class="cpu"/>
+    <text x="140" y="131" class="mid mono small">uberMaterialTypes.h</text>
+    <rect x="300" y="106" width="160" height="40" rx="6" class="ok"/>
+    <text x="380" y="131" class="mid mono">core.slang</text>
+    <rect x="540" y="106" width="200" height="40" rx="6" class="ok"/>
+    <text x="640" y="124" class="mid mono small">toneMap.slang</text>
+    <text x="640" y="140" class="mid mono small">msaaResolve.slang</text>
+    <text x="640" y="166" class="mid small t-ok">compile for DXIL today</text>
+
+    <line x1="380" y1="146" x2="380" y2="184" class="arrow" marker-end="url(#ah)"/>
+    <text x="388" y="170" class="small">included by</text>
+
+    <text x="20" y="200" class="small title">portable</text>
+    <rect x="90"  y="186" width="70"  height="26" rx="3" class="ok"/><text x="125" y="203" class="mid mono small">rasm</text>
+    <rect x="166" y="186" width="70"  height="26" rx="3" class="ok"/><text x="201" y="203" class="mid mono small">cull</text>
+    <rect x="242" y="186" width="70"  height="26" rx="3" class="ok"/><text x="277" y="203" class="mid mono small">hiz</text>
+    <rect x="318" y="186" width="70"  height="26" rx="3" class="ok"/><text x="353" y="203" class="mid mono small">shadow</text>
+    <rect x="394" y="186" width="110" height="26" rx="3" class="ok"/><text x="449" y="203" class="mid mono small">lightClusters</text>
+    <rect x="510" y="186" width="70"  height="26" rx="3" class="ok"/><text x="545" y="203" class="mid mono small">sky</text>
+    <rect x="586" y="186" width="154" height="26" rx="3" class="ok"/><text x="663" y="203" class="mid mono small">lib/meshletTask</text>
+
+    <text x="20" y="248" class="small title">not yet</text>
+    <rect x="90"  y="234" width="650" height="26" rx="3" class="ghost"/>
+    <text x="415" y="251" class="mid small">13 passes: particles, points, pointRaster, glyphCull, sort, inspect, animate, skin, ...</text>
+    <rect x="90"  y="266" width="650" height="26" rx="3" class="ghost"/>
+    <text x="415" y="283" class="mid small">13 libraries: pbr, shadow, decals, debugViews, glyphs, points, vector, frustumCulling, ...</text>
+    <text x="415" y="316" class="mid small t-faint">the portable passes call some of these libraries, so on DXIL they wait for them</text>
+  </svg>
+  <figcaption>On SPIR-V, a file that still writes <code>-&gt;</code> works as before: <code>GpuPtr</code>&lt;<var>T</var>&gt; is <var>T</var>*, so both forms mix freely. On DXIL only <code>toneMap.slang</code> and <code>msaaResolve.slang</code> compile today (<code>slangc -D RASM_DXIL -target dxil -profile sm_6_6</code>, compile only: there is no D3D12 device yet).</figcaption>
+</figure>
+
+<h3>What gpuPtr.slang holds</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Name</th><th>SPIR-V (today)</th><th>DXIL (<code>RASM_DXIL</code>)</th></tr>
+  <tr><td><code>GpuPtr</code>&lt;<var>T</var>&gt;</td><td><code>typealias GpuPtr&lt;T&gt; = T*</code></td><td>a struct holding <code>bits</code>, with <var>[i]</var> (get: <var>Load</var>&lt;<var>T</var>&gt; from <code>getReadBuffer</code>; set: <var>Store</var>&lt;<var>T</var>&gt; through <code>getWriteBuffer</code>), a prefix <var>*</var>, and <var>+</var></td></tr>
+  <tr><td><code>isNull</code>, <code>notNull</code></td><td>compare with <code>nullptr</code></td><td>compare <code>bits</code> with 0</td></tr>
+  <tr><td><code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code></td><td>macros: <code>atomicAdd(p, i, v)</code> is <code>InterlockedAdd((p)[i], v)</code></td><td>functions on the UAV, at the offset + <var>i</var> × 4 (<code>getWordOffset</code>)</td></tr>
+  <tr><td><code>getCallDrawIndex</code></td><td><var>DrawIndex</var>, through <code>spirv_asm</code></td><td><code>gDrawConstants</code>, a root constant of the <var>ExecuteIndirect</var> command</td></tr>
+  <tr><td><code>getInstanceIndex</code>(<var>instanceId</var>)</td><td><var>InstanceIndex</var>, which includes the draw's <var>firstInstance</var></td><td><var>SV_InstanceID</var> + the command's <code>firstInstance</code> root constant</td></tr>
+  <tr><td><code>getTexture</code>, <code>getCubeTexture</code>, <code>getMsTexture</code>, <code>getMsDepthTexture</code>, <code>getStorageImage</code></td><td>the bindless arrays <code>gTextures</code>, <code>gCubeTextures</code>, <code>gMsTextures</code>, <code>gMsDepthTextures</code> (binding 0) and <code>gStorageImages</code> (binding 1), declared only here</td><td>the descriptor heap: the low 16 bits of a sampled texture's index pick the texture, the high 16 bits its sampler</td></tr>
+  <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">not written yet: an <code>#error</code> until WebGPU's storage pools exist (phase 6, PR 10)</td></tr>
+</table>
+</div>
+
+<p><code>getDrawIndex</code> in <code>core.slang</code> is <code>getCallDrawIndex() + pc.firstDraw</code>. The vertex shader of <code>rasm.slang</code> follows the chain like this (line break added):</p>
+
+<pre><code class="lang-slang">GpuPtr&lt;DrawInfo&gt; draw = (*pc.scene).drawInfoPtr + getDrawIndex();
+GpuPtr&lt;InstanceData&gt; instance =
+    (*pc.scene).instancesPtr + (*draw).firstInstance;</code></pre>
+
+<p>And <code>countMain</code> in <code>cull.slang</code> adds to the frame statistics with the portable atomic:</p>
+
+<pre><code class="lang-slang">atomicAdd((*scene).cullStatsPtr, STATS_DRAWS, draws);</code></pre>
+
+<h3>The proof</h3>
+
+<div class="stats">
+  <div><b>291</b><span>shader variants compared</span><small>the warm-up list, cooked by <samp>rasm-cook</samp></small></div>
+  <div><b>291</b><span>the same after the change</span><small>debug names left out, ids renumbered</small></div>
+  <div><b>2</b><span>passes that compile for DXIL</span><small>toneMap, msaaResolve</small></div>
+</div>
+
+<p><code>tools/spirv_compare.py</code> cooks every variant of the warm-up list (the shader pack's list, <code>src/renderer/pipelineWarmup.cpp</code>) for <samp>main</samp> and for the working tree, disassembles each with <samp>spirv-dis</samp>, and compares them as section 7 does. It also compares the struct layouts the pack keeps for the startup checks. Its exit code is 1 when any shader differs or is missing.</p>
+
+<pre><code class="lang-shell">python tools/spirv_compare.py
+python tools/spirv_compare.py --base main --head shaders --show 40</code></pre>
+
+<h3>Where RASM follows the textbook, and where it differs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
+  <tr><td>The 64 bits</td><td>address, or index and offset</td><td>Vulkan only today: a buffer device address (<code>RenderContext::getBufferDeviceAddress</code>). D3D12's index and offset come with its backend (development plan, phase 6); the RHI will make the number, so the CPU code stays the same.</td></tr>
+  <tr><td>The type's name</td><td><var>Ref</var>&lt;<var>T</var>&gt;</td><td><code>GpuPtr</code>&lt;<var>T</var>&gt;: the only generic type RASM's shaders define.</td></tr>
+  <tr><td>Converted code</td><td>every shader</td><td><code>core.slang</code>, <code>meshletTask.slang</code> and the passes <code>rasm</code>, <code>cull</code>, <code>hiz</code>, <code>shadow</code>, <code>lightClusters</code>, <code>sky</code>, <code>toneMap</code>, <code>msaaResolve</code>. The rest still writes <code>-&gt;</code> (<code>D12</code> part 2).</td></tr>
+  <tr><td>Textures</td><td>one helper per kind</td><td>Converted passes use <code>getTexture</code> and the other helpers, but still pass <code>gTextures</code> to library functions not converted yet (<code>shadePBR</code>, <code>getTerrainVertex</code>, <code>getDebugColor</code>, ...).</td></tr>
+  <tr><td>Atomics</td><td>on a reference: functions or macros</td><td>The same. Group-shared atomics (<code>InterlockedMin</code> on <code>groupNearest</code> in <code>cull.slang</code>) stay as they are.</td></tr>
+  <tr><td>The proof</td><td>compare normalized disassembly</td><td><code>tools/spirv_compare.py</code>, over all 291 variants of the warm-up list.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The reference type, atomics, draw and instance index, texture helpers</td><td><code>shaders/lib/gpuPtr.slang</code></td></tr>
+  <tr><td>The GPU structs with <code>GpuPtr</code> fields; <code>getDrawIndex</code></td><td><code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>The same structs with <code>uint64_t</code> fields</td><td><code>src/renderer/uberMaterialTypes.h</code></td></tr>
+  <tr><td>Converted passes</td><td><code>shaders/passes/rasm.slang</code>, <code>cull.slang</code>, <code>hiz.slang</code>, <code>shadow.slang</code>, <code>lightClusters.slang</code>, <code>sky.slang</code>, <code>toneMap.slang</code>, <code>msaaResolve.slang</code>; <code>shaders/lib/meshletTask.slang</code></td></tr>
+  <tr><td>The SPIR-V compare</td><td><code>tools/spirv_compare.py</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>In a converted file, write only the portable forms: <code>(*p).field</code>, <code>p[i]</code>, <code>p + n</code>, <code>isNull</code>, <code>notNull</code>, <code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code>. Never <code>-&gt;</code>, <code>nullptr</code> or <code>InterlockedAdd</code> on a reference.</li>
+    <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays itself.</li>
+    <li>The C++ side keeps <code>uint64_t</code> fields. A struct change still follows <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
+    <li>A shader refactor that must not change Vulkan's code runs <code>tools/spirv_compare.py</code> and shows "same" for every variant.</li>
+    <li>Buffers stay under 4 GB, so an offset fits in 32 bits on every API.</li>
+  </ul>
+</div>
+
+<div class="callout">
+  <strong>Not done yet</strong>
+  <p><code>D12</code>: 13 passes, 13 libraries and the examples' own shaders still write <code>-&gt;</code> or <code>[[vk::]]</code> bindings, so only Vulkan runs. The next step converts them and makes the shader compiler target DXIL; WGSL follows with WebGPU's storage pools.</p>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li><a href="device-addresses.html">Buffer device addresses</a> and <a href="bindless.html">Bindless resources</a>: the two ideas this page makes portable.</li>
+  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>: what the APIs share on the CPU side.</li>
+  <li>The Slang user guide: pointers, generics, <var>__subscript</var> and operator overloading.</li>
+  <li>Microsoft's HLSL Shader Model 6.6 notes: dynamic resources (<var>ResourceDescriptorHeap</var>).</li>
+  <li>The SPIR-V specification: <var>PhysicalStorageBuffer</var> and <var>OpPtrAccessChain</var>.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

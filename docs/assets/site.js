@@ -68,6 +68,7 @@ const SECTIONS = [
         pages: [
             { path: "guides/gpu-memory.html",            title: "GPU memory and uploads",              blurb: "Heaps, staging buffers and batched copies." },
             { path: "guides/device-addresses.html",      title: "Buffer device addresses",             blurb: "GPU pointers instead of bindings." },
+            { path: "guides/portable-gpu-references.html", title: "Portable GPU references",           blurb: "One 64-bit reference that Vulkan, D3D12 and WebGPU each read their own way." },
             { path: "guides/struct-layout.html",         title: "Struct layout rules",                 blurb: "How C++ and shaders agree on every byte." },
             { path: "guides/bindless.html",              title: "Bindless resources",                  blurb: "One big texture array, indexed in the shader." },
             { path: "guides/mipmaps-sampling.html",      title: "Mipmaps and texture sampling",        blurb: "Why small textures shimmer, and the mip chain that fixes it." },

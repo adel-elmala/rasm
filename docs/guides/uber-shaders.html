@@ -679,7 +679,7 @@ default:         return shadeStandard(material, input);
   <strong>Not done yet</strong>
   <ul>
     <li><code>P9</code>: the PBR path copies the material and all lights into registers up front.</li>
-    <li><code>D12</code>: the shader uses pointers and <code>spirv_asm</code>, so it is Vulkan-only today.</li>
+    <li><code>D12</code>: <code>rasm.slang</code> reads its data through <code>GpuPtr</code> and its textures through <code>getTexture</code> (<a href="portable-gpu-references.html">portable GPU references</a>), but the libraries it calls (<code>pbr.slang</code>, <code>shadow.slang</code>, <code>decals.slang</code>, <code>debugViews.slang</code>, ...) still use SPIR-V pointers and take <code>gTextures</code>, so it is Vulkan-only today.</li>
   </ul>
 </div>
 

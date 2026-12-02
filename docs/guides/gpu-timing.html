@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GPU Timing · RASM</title>
 <meta name="description" content="How to measure a frame: CPU time and GPU time, timestamp queries, reading results frames later without stalling, per-pass timers, GPU counters written with atomics and read back, 64-bit counts from 32-bit atomics, smoothing, memory numbers, comparing two builds fairly, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/frameStats.cpp src/renderer/frameStats.h include/rasm/renderer.h src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/renderGraph.cpp shaders/passes/cull.slang src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h include/rasm/render/resource.h src/rhi/renderContext.cpp examples/exampleArgs.h tools/perf_compare.py">
+<meta name="rasm-sources" content="src/renderer/frameStats.cpp src/renderer/frameStats.h include/rasm/renderer.h src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/renderGraph.cpp shaders/passes/cull.slang src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h include/rasm/render/resource.h src/rhi/renderContext.cpp examples/exampleArgs.h tools/perf_compare.py src/core/threadClock.h src/core/threadClock.cpp shaders/lib/meshletCulling.slang">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -43,7 +43,7 @@
     <li>Results are read after the frame's fence, so they arrive <b>N frames late</b> (N = frames in flight), and the CPU never waits for them.</li>
     <li>Shaders can count their own work (objects culled, triangles kept) with <b>atomics</b> into a small buffer that the CPU reads the same way. A 64-bit count can be built from 32-bit atomics with a <b>carry</b>.</li>
     <li>Single-frame numbers are noisy: average them, or refresh the text slowly, so that people can read them.</li>
-    <li>To compare two <b>builds</b>, run each many times, interleaved, after a warm-up, and compare medians with their spread. When the GPU is the slow side, compare the CPU's <b>work</b> (its frame time less its waits), not its frame time.</li>
+    <li>To compare two <b>builds</b>, run each many times, interleaved, after a warm-up, and compare medians with their spread. When the GPU is the slow side, compare the CPU's <b>work</b> (its frame time less its waits), not its frame time, and the <b>thread's CPU time</b>, which other programs do not add to.</li>
   </ul>
 </div>
 
@@ -749,15 +749,52 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 
 <p>Which time to compare matters too. When the GPU is the slow side (section 1), the CPU spends most of the frame <b>waiting</b> for it, so the CPU's frame time equals the GPU's. A change that doubles the CPU's work then shows nowhere. Measure the waits (for a fence, for the swapchain) and subtract them: what is left is the CPU's own work, which a CPU change does move.</p>
 
+<p>The operating system can give a quieter number still: the <b>thread's CPU time</b>, the time the scheduler really ran the thread. It counts nothing while the thread sleeps in a wait, and nothing while another program has its core.</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 120" role="img" aria-label="One frame on a clock: the thread works, waits for the GPU, works again, and another program takes the core for a moment. The frame time less the wait still holds the other program's time.">
+      <text x="10" y="18" class="small">one frame, on the clock</text>
+      <rect x="10"  y="28" width="80" height="26" rx="3" class="cpu"/>
+      <rect x="90"  y="28" width="70" height="26" rx="3" class="ghost"/>
+      <text x="125" y="45" class="mid small t-faint">wait</text>
+      <rect x="160" y="28" width="60" height="26" rx="3" class="cpu"/>
+      <rect x="220" y="28" width="40" height="26" rx="3" class="bad"/>
+      <text x="240" y="45" class="mid small">other</text>
+      <rect x="260" y="28" width="50" height="26" rx="3" class="cpu"/>
+      <path d="M10,66V72H90V66M160,66V72H310V66" class="arrow hot"/>
+      <text x="160" y="92" class="mid small t-hot">frame time less the wait</text>
+      <text x="160" y="110" class="mid small">still holds the other program's time</text>
+    </svg>
+    <h4>The clock, less the waits</h4>
+    <p>Easy to measure, and it sees a CPU change. But a busy machine adds to it, so its noise is larger.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 120" role="img" aria-label="The same frame. The thread's CPU time adds only the three blue parts, the time the thread really ran.">
+      <text x="10" y="18" class="small">the same frame</text>
+      <rect x="10"  y="28" width="80" height="26" rx="3" class="cpu"/>
+      <rect x="90"  y="28" width="70" height="26" rx="3" class="ghost"/>
+      <rect x="160" y="28" width="60" height="26" rx="3" class="cpu"/>
+      <rect x="220" y="28" width="40" height="26" rx="3" class="ghost"/>
+      <rect x="260" y="28" width="50" height="26" rx="3" class="cpu"/>
+      <path d="M10,66V72H90V66M160,66V72H220V66M260,66V72H310V66" class="arrow ok"/>
+      <text x="160" y="92" class="mid small t-ok">thread CPU time: the blue parts only</text>
+      <text x="160" y="110" class="mid small">asked from the operating system</text>
+    </svg>
+    <h4>The thread's CPU time</h4>
+    <p>Only this thread's own running time. Work moved to another thread leaves it, so compare it next to the other times.</p>
+  </div>
+</div>
+
 <h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
 
 <p>RASM collects one set of numbers per frame into a public <code>FrameStats</code>. The application reads it with <code>Renderer::getFrameStats</code>; the <a href="bitmap-text.html#in-rasm">stats overlay</a> draws it on screen. Everything follows sections 3 to 9: timestamp pairs per pass, one query pool and one counter buffer per frame slot, read after the slot's fence.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 -12 760 312" role="img" aria-label="Five sources fill FrameStats: frameTime gives cpuFrameMs, the timestamp query pool of the slot gives gpuFrameMs and gpuTimers, drawTotals gives draws and triangles, the cull stats buffer gives the visible counts and LOD counts, and queryVRAMStats gives memory. getFrameStats and the overlay read FrameStats.">
+  <svg viewBox="0 -12 760 312" role="img" aria-label="Five sources fill FrameStats: pollEvents gives cpuFrameMs, cpuWorkMs and cpuThreadMs, the timestamp query pool of the slot gives gpuFrameMs and gpuTimers, drawTotals gives draws and triangles, the cull stats buffer gives the visible counts and LOD counts, and queryVRAMStats gives memory. getFrameStats and the overlay read FrameStats.">
     <rect x="15" y="20"  width="230" height="44" rx="6" class="cpu"/>
-    <text x="130" y="39" class="mid title">frameTime</text>
-    <text x="130" y="56" class="mid small">time between frame starts</text>
+    <text x="130" y="39" class="mid title">pollEvents</text>
+    <text x="130" y="56" class="mid small">frame time, waits, thread CPU time</text>
     <rect x="15" y="74"  width="230" height="44" rx="6" class="mem"/>
     <text x="130" y="93" class="mid title">GPU Timers s</text>
     <text x="130" y="110" class="mid small">timestamp query pool, per slot</text>
@@ -779,7 +816,9 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 
     <rect x="330" y="14" width="210" height="272" rx="8" class="box"/>
     <text x="435" y="4" class="mid title">FrameStats</text>
-    <text x="345" y="46"  class="mono">cpuFrameMs</text>
+    <text x="345" y="36"  class="mono">cpuFrameMs</text>
+    <text x="345" y="52"  class="mono">cpuWorkMs</text>
+    <text x="345" y="68"  class="mono">cpuThreadMs</text>
     <text x="345" y="84"  class="mono">gpuFrameMs</text>
     <text x="345" y="100" class="mono">gpuTimers[]</text>
     <text x="345" y="116" class="mono">gpuTimerCount</text>
@@ -800,7 +839,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
     <text x="670" y="210" class="mid title">stats overlay</text>
     <text x="670" y="228" class="mid small">text every 0.25 s of frames</text>
   </svg>
-  <figcaption><code>updateFrameStats</code> fills <code>FrameStats</code> once per frame, right after the fence wait of the frame's slot <var>s</var>. <code>cpuFrameMs</code> and <code>memory</code> are current; the GPU numbers belong to the slot's previous frame, two frames ago.</figcaption>
+  <figcaption><code>updateFrameStats</code> fills <code>FrameStats</code> once per frame, right after the fence wait of the frame's slot <var>s</var>. <code>cpuFrameMs</code>, <code>cpuWorkMs</code>, <code>cpuThreadMs</code> and <code>memory</code> are current; the GPU numbers belong to the slot's previous frame, two frames ago.</figcaption>
 </figure>
 
 <h3>The timers</h3>
@@ -857,7 +896,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 </table>
 </div>
 
-<p><code>countMain</code> does what section 7 describes. Each thread writes its result to shared memory; the group's last thread adds the 64 triangle counts in two words with a carry, then calls <code>InterlockedAdd</code> once for the draw count and <code>addCount64</code> for each triangle count. Threads 0 to 7 each count the group's draws at their LOD and add that. The early and the late culling (see <a href="occlusion-culling.html#in-rasm">occlusion culling</a>) both count, and a draw is still counted once, because the late pass only keeps draws the early one did not draw. Draws of a scene view drawn without culling are not seen by the shader, so the CPU adds them from <code>DrawTotals</code> (<code>unculledDraws</code>, <code>unculledTriangles</code>), counted at LOD 0.</p>
+<p><code>countMain</code> does what section 7 describes. Each thread writes its result to shared memory; the group's last thread adds the 64 triangle counts in two words with a carry, then calls <code>atomicAdd</code> (<a href="portable-gpu-references.html">the portable atomic</a>) once for the draw count and <code>addCount64</code> for each triangle count. Threads 0 to 7 each count the group's draws at their LOD and add that. The early and the late culling (see <a href="occlusion-culling.html#in-rasm">occlusion culling</a>) both count, and a draw is still counted once, because the late pass only keeps draws the early one did not draw. Draws of a scene view drawn without culling are not seen by the shader, so the CPU adds them from <code>DrawTotals</code> (<code>unculledDraws</code>, <code>unculledTriangles</code>), counted at LOD 0.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 330" role="img" aria-label="Frame N in slot s: the CPU records timer commands and adds to drawTotals; the GPU runs culling, which adds to the cull stats buffer, and the passes, which write timestamps. A barrier to HOST makes the writes visible. Frame N+2 in slot s waits for frame N's fence value, reads the timestamps and the cull stats, then, if this frame is measured, resets the queries and zeroes the counters.">
@@ -920,7 +959,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>"CPU" time</td><td>the CPU's work on a frame</td><td><code>cpuFrameMs</code> is <code>frameTime</code> × 1000: the <b>frame time</b>, from one frame start to the next, capped at 100 ms, measured even with <code>EngineConfig::fixedDeltaTime</code>. With the FIFO present mode (<code>B21</code>) it is held at the display's refresh interval. <code>cpuWorkMs</code> is the CPU's own work: <code>cpuFrameMs</code> less the time <code>RenderContext</code> waited for the GPU and the swapchain (<code>takeCpuWaitMs</code>), which <code>tools/perf_compare.py</code> compares between builds. CPU time per zone is measured with Tracy (<code>D16</code>).</td></tr>
+  <tr><td>"CPU" time</td><td>the CPU's work on a frame</td><td><code>cpuFrameMs</code> is <code>frameTime</code> × 1000: the <b>frame time</b>, from one frame start to the next, capped at 100 ms, measured even with <code>EngineConfig::fixedDeltaTime</code>. With the FIFO present mode (<code>B21</code>) it is held at the display's refresh interval. <code>cpuWorkMs</code> is the CPU's own work: <code>cpuFrameMs</code> less the time <code>RenderContext</code> waited for the GPU and the swapchain (<code>takeCpuWaitMs</code>), which <code>tools/perf_compare.py</code> compares between builds. <code>cpuThreadMs</code> is the CPU time the frames' thread was scheduled for since the last frame (<code>getThreadCpuTicks</code> in <code>src/core/threadClock.cpp</code>: <var>QueryThreadCycleTime</var> on x86 Windows, its cycles turned into ms with a rate measured against the performance counter; <var>GetThreadTimes</var> on other Windows; <var>CLOCK_THREAD_CPUTIME_ID</var> on POSIX). The examples' <code>--stats</code> writes all three per frame, and <code>perf_compare.py</code> compares GPU frame, CPU work and CPU thread; a revision older than <code>cpuThreadMs</code> shows n/a for it. CPU time per zone is measured with Tracy (<code>D16</code>).</td></tr>
   <tr><td>Timestamps</td><td>pairs, period, valid bits</td><td>The same: one pool per frame slot, 256 timers, wrap-safe conversion. Compute passes next to each other with one <code>Pass::timerName</code> share a timer: the 11 bloom passes are one, <code>Bloom</code>.</td></tr>
   <tr><td>Reading</td><td>after the slot's fence, no wait</td><td>The same, in <code>updateFrameStats</code>. A slot whose fence value did not move (a frame that was not submitted) is skipped.</td></tr>
   <tr><td>Reset</td><td>by command or from the host</td><td>From the host (<code>vkResetQueryPool</code>, host query reset), right after the read.</td></tr>
@@ -947,8 +986,10 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
   <tr><td>Timers, read-back, reset</td><td><code>Renderer::updateFrameStats</code>, <code>Renderer::beginGpuTimer</code>, <code>Renderer::endGpuTimer</code>, <code>Renderer::getFrameStats</code> in <code>src/renderer/frameStats.cpp</code></td></tr>
   <tr><td>Frame and pass timers</td><td><code>Renderer::beginFrame</code>, <code>Renderer::endFrame</code>, <code>Renderer::beginPass</code>, <code>Renderer::endPass</code> in <code>src/renderer/renderer.cpp</code>; <code>RenderGraph::execute</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
   <tr><td>Query pool, timestamps, VRAM</td><td><code>VulkanDevice::createTimestampQueryPool</code>, <code>VulkanDevice::getTimestamps</code>, <code>VulkanDevice::queryVRAMStats</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>VulkanCommandBuffer::writeTimestamp</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
-  <tr><td>Counters and draw totals</td><td><code>DrawTotals</code>, <code>cullStats</code>, <code>CULL_STATS_WORDS</code> in <code>src/renderer/gpuScene.h</code>; <code>countMain</code>, <code>addCount64</code> in <code>shaders/passes/cull.slang</code></td></tr>
-  <tr><td><code>frameTime</code>, <code>deltaTime</code>, <kbd>F1</kbd></td><td><code>Renderer::pollEvents</code> in <code>src/renderer/renderer.cpp</code>, the SDL events in <code>src/platform/sdlPlatform.cpp</code></td></tr>
+  <tr><td>Counters and draw totals</td><td><code>DrawTotals</code>, <code>cullStats</code>, <code>CULL_STATS_WORDS</code> in <code>src/renderer/gpuScene.h</code>; <code>countMain</code> in <code>shaders/passes/cull.slang</code>, <code>addCount64</code> in <code>shaders/lib/meshletCulling.slang</code></td></tr>
+  <tr><td><code>frameTime</code>, <code>deltaTime</code>, <code>frameWorkMs</code>, <code>frameThreadMs</code>, <kbd>F1</kbd></td><td><code>Renderer::pollEvents</code> in <code>src/renderer/renderer.cpp</code>, the SDL events in <code>src/platform/sdlPlatform.cpp</code></td></tr>
+  <tr><td>The thread's CPU time</td><td><code>getThreadCpuTicks</code>, <code>getThreadCpuTicksPerMs</code> in <code>src/core/threadClock.cpp</code></td></tr>
+  <tr><td>Frame times per build</td><td><code>--stats</code> in <code>examples/exampleArgs.h</code>; <code>tools/perf_compare.py</code></td></tr>
 </table>
 </div>
 
