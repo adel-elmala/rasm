@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 792 392" width="792" height="392" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, the Blend dispatch runs one group per blend row: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose. Then the Animate dispatch runs one group per entity row: it samples the one clip of an entity that does not blend, then walks the parents and writes joints and transforms for all."><style>:root { --bg:           #fbfaf7;
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 792 392" width="792" height="392" role="img" aria-label="On the CPU, playAnimation, setAnimationLayer, setAnimationWeight, setAnimationSpeed and seekAnimation change an entity's tracks and layers. writeAnimationRow writes its row of the animated entity table, 120 B, with one clip; an entity that blends also gets a row of the blend table, 496 B, with 4 layers and 8 tracks. setAnimationTime moves the clock and sweeps the events. On the GPU, animateMain runs one group per entity row: it poses an entity that plays one clip as before and skips one that blends. blendMain runs one group per blend row, with no barrier between the two: threads 0 to 7 compute each track's clip time and weight, threads 0 to 3 each layer's weight, into shared memory; then each node blends layer over layer from the rest pose, and it walks the parents and writes the joints and transforms."><style>:root { --bg:           #fbfaf7;
     --bg-soft:      #f3f1eb;
     --bg-code:      #f0eee8;
     --bg-raised:    #ffffff;
@@ -171,7 +171,7 @@ svg .hide { display: none; }
     <line x1="290" y1="88" x2="470" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="20" y="114" width="300" height="40" rx="6" class="mem"/>
     <text x="170" y="132" class="mid small">AnimatedEntity, 120 B: one clip</text>
-    <text x="170" y="147" class="mid small">blendRow: its blend row, or none</text>
+    <text x="170" y="147" class="mid small">clip BLENDED_CLIP while it blends</text>
     <rect x="400" y="114" width="340" height="40" rx="6" class="mem"/>
     <text x="570" y="132" class="mid small">AnimationBlendData, 496 B: 4 layers, 8 tracks</text>
     <text x="570" y="147" class="mid small">only while the entity blends</text>
@@ -184,12 +184,12 @@ svg .hide { display: none; }
     <text x="242" y="208" class="small">threads 0–7: each track's time and weight; 0–3: each layer's</text>
     <text x="242" y="222" class="small">→ shared memory, barrier</text>
     <circle cx="224" cy="246" r="10" class="badge"/><text x="224" y="250" class="badge-n">2</text>
-    <text x="242" y="243" class="small">per node, layer by layer: weighted sum (rotations aligned),</text>
-    <text x="242" y="257" class="small">cover, override or additive → local matrix and weights</text>
+    <text x="242" y="243" class="small">per node, layer by layer: weighted sum (rotations aligned), cover,</text>
+    <text x="242" y="257" class="small">override or additive → locals, weights; then parents, joints, transforms</text>
 
-    <text x="20" y="296" class="title t-gpu">GPU · then animateMain, a group per entity row</text>
+    <text x="20" y="296" class="title t-gpu">GPU · animateMain, a group per entity row (no barrier between)</text>
     <rect x="20" y="304" width="720" height="44" rx="6" class="gpu"/>
     <circle cx="44" cy="326" r="10" class="badge"/><text x="44" y="330" class="badge-n">3</text>
-    <text x="62" y="322" class="small">one clip: sample it as before; a blending entity keeps what blendMain wrote</text>
-    <text x="62" y="337" class="small">then for all: walk up the parents, joint matrices, the sub-meshes' transforms and bounds</text>
+    <text x="62" y="322" class="small">one clip: sample it, walk the parents, joints, transforms, as before (bit for bit)</text>
+    <text x="62" y="337" class="small">a blending entity (clip BLENDED_CLIP) is skipped: blendMain does all of it, with its blend</text>
   </svg>
