@@ -1512,4 +1512,7 @@ TEST_CASE("the 1.26 particle emitter desc starts from the C++ defaults, max_part
     CHECK(rasm_set_particle_emitter_transform(nullptr, none, &transform) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(rasm_get_particle_emitter(nullptr, none, &desc) == RASM_ERROR_INVALID_ARGUMENT);
     CHECK(rasm_destroy_particle_emitter(nullptr, none) == RASM_ERROR_INVALID_ARGUMENT);
+    rasm_particle_emitter listed[2] = {};
+    CHECK(rasm_loaded_scene_get_emitters(nullptr, listed, 2) == 0);
+    CHECK(contains(rasm_get_last_error(), "loaded is NULL"));
 }

@@ -274,7 +274,7 @@ namespace rasm
     void Renderer::drawWeighted(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || !view.drawWeighted)
+        if (!(view.ready || view.particlesOnly) || !view.drawWeighted)
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
@@ -317,7 +317,7 @@ namespace rasm
     void Renderer::drawWeightedComposite(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || !view.drawWeighted)
+        if (!(view.ready || view.particlesOnly) || !view.drawWeighted)
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "OIT Composite");

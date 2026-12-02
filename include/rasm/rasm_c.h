@@ -2366,6 +2366,8 @@ RASM_C_API rasm_result      RASM_CALL rasm_update_particle_emitter(rasm_renderer
 RASM_C_API rasm_result      RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_transform_d* transform);
 RASM_C_API rasm_result      RASM_CALL rasm_get_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter, rasm_particle_emitter_desc* desc);
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter);
+/* 1.26: the emitters a scene file made, in the file's order, as rasm_loaded_scene_get_lights gives its lights. */
+RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_emitters(const rasm_loaded_scene* loaded, rasm_particle_emitter* emitters, uint32_t capacity);
 
 #ifdef __cplusplus
 }

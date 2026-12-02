@@ -1786,6 +1786,7 @@ namespace rasm
         view.drawGlyphs = false;
         view.drawParticles = false;
         view.particleDepthCopy = false;
+        view.particlesOnly = false;
 
         const auto &drawList = gpuScene->drawLists[view.scene.index];
         const auto frame = static_cast<uint32_t>(frameCount);
@@ -1819,6 +1820,22 @@ namespace rasm
             writeViewMotion(view, sceneData, worldView, origin, target.width, target.height);
             sceneData.grid = makeGridData(registry.cameras[view.camera.index].grid, origin);
             const bool sky = writeSceneEnvironment(*environments, registry.scenes[view.scene.index].environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
+            // A scene of particles alone (a menu background, an effects editor) still draws them: the view gets what its
+            // particle work reads, and only that runs. A scene without emitters skips this.
+            const uint32_t *rings = gpuParticles->sceneRings[view.scene.index];
+            if (gpuParticles->simulate && rings[0] + rings[1] + rings[2] > 0 && drawList.draws.empty())
+            {
+                getFrustumPlanes(sceneData.projection * sceneData.view, sceneData.frustumPlanes);
+                sceneData.nearZ = getNearZ(registry.cameras[view.camera.index]);
+                sceneData.depthTexture = getBindlessTextureIndex(target.attachments[frame].depth);
+                sceneData.depthSamples = target.samples;
+                sceneData.viewportWidth = target.width;
+                sceneData.viewportHeight = target.height;
+                view.particlesOnly = true;
+                prepareParticleView(viewIndex, sceneData);
+                prepareWeightedBlend(viewIndex, sceneData);
+                view.sceneData = sceneData;
+            }
             if (!ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * sizeof(gfx::SceneData)))
                 return;
             view.sky = sky;

@@ -402,6 +402,7 @@ def declare(lib):
         "rasm_set_particle_emitter_transform": (c_int32, [c_void_p, Handle, POINTER(TransformD)]),
         "rasm_get_particle_emitter": (c_int32, [c_void_p, Handle, POINTER(ParticleEmitterDesc)]),
         "rasm_destroy_particle_emitter": (c_int32, [c_void_p, Handle]),
+        "rasm_loaded_scene_get_emitters": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
     }
     for name, (restype, argtypes) in signatures.items():
         function = getattr(lib, name)
@@ -663,7 +664,15 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_scene_save_options_init(byref(options), ctypes.sizeof(options)) == OK, "rasm_scene_save_options_init", lib)
         options.mesh_files = files
         options.mesh_file_count = 1
+        # An emitter that spawns nothing (1.26) goes into the file by its desc and comes back.
+        emitter_desc = ParticleEmitterDesc()
+        check(lib.rasm_particle_emitter_desc_init(byref(emitter_desc), ctypes.sizeof(emitter_desc)) == OK, "rasm_particle_emitter_desc_init", lib)
+        emitter_desc.rate = 0.0
+        emitter_desc.capacity = 300
+        saved_emitter = Handle()
+        check(lib.rasm_create_particle_emitter(renderer, scene, byref(emitter_desc), byref(saved_emitter)) == OK, "rasm_create_particle_emitter", lib)
         check(lib.rasm_scene_save(renderer, loader, scene, b"level.rscene", byref(options)) == OK, "rasm_scene_save", lib)
+        check(lib.rasm_destroy_particle_emitter(renderer, saved_emitter) == OK, "rasm_destroy_particle_emitter", lib)
 
         check(lib.rasm_scene_load(renderer, loader, b"level.rscene", byref(loaded)) == OK, "rasm_scene_load", lib)
         entities = (Handle * 4)()
@@ -671,6 +680,12 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         count = lib.rasm_loaded_scene_get_entities(loaded, entities, 4)
         check(count == 1 and lib.rasm_loaded_scene_get_cameras(loaded, cameras, 4) == 1 and lib.rasm_loaded_scene_get_lights(loaded, None, 0) == 1,
               f"the loaded scene has the quad, the camera and the sun, got {count} entities", lib)
+        emitters = (Handle * 2)()
+        check(lib.rasm_loaded_scene_get_emitters(loaded, emitters, 2) == 1 and emitters[0].id != 0, "rasm_loaded_scene_get_emitters", lib)
+        emitter_back = ParticleEmitterDesc()
+        emitter_back.size = ctypes.sizeof(emitter_back)
+        check(lib.rasm_get_particle_emitter(renderer, emitters[0], byref(emitter_back)) == OK and emitter_back.capacity == 300 and emitter_back.rate == 0.0,
+              "the loaded emitter has the saved desc", lib)
         found = lib.rasm_loaded_scene_find_entity(loaded, b"quad")
         check(found.id == entities[0].id, "rasm_loaded_scene_find_entity", lib)
         check(lib.rasm_loaded_scene_find_entity(loaded, b"nothing").id == 0, "a name the scene lacks finds nothing", lib)

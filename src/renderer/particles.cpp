@@ -736,7 +736,7 @@ namespace rasm
     void Renderer::recordParticleCull(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || !view.drawParticles)
+        if (!(view.ready || view.particlesOnly) || !view.drawParticles)
             return;
         const GpuParticles &particles = *gpuParticles;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
@@ -774,7 +774,7 @@ namespace rasm
     void Renderer::recordParticleDepth(uint32_t viewIndex)
     {
         const SceneView &view = gpuScene->views[viewIndex];
-        if (!view.ready || !view.drawParticles || !view.particleDepthCopy)
+        if (!(view.ready || view.particlesOnly) || !view.drawParticles || !view.particleDepthCopy)
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
@@ -794,7 +794,7 @@ namespace rasm
     {
         const SceneView &view = gpuScene->views[viewIndex];
         const auto list = static_cast<uint32_t>(blend);
-        if (!view.ready || !view.drawParticles || !view.particleLists[list])
+        if (!(view.ready || view.particlesOnly) || !view.drawParticles || !view.particleLists[list])
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
@@ -820,7 +820,7 @@ namespace rasm
     {
         const SceneView &view = gpuScene->views[viewIndex];
         const auto list = static_cast<uint32_t>(ParticleBlend::WEIGHTED);
-        if (!view.ready || !view.drawParticles || !view.particleLists[list] || !view.drawWeighted)
+        if (!(view.ready || view.particlesOnly) || !view.drawParticles || !view.particleLists[list] || !view.drawWeighted)
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;

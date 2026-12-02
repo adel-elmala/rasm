@@ -132,6 +132,7 @@ namespace rasm
         uint64_t                        particleDepthBytes[MAX_FRAMES_IN_FLIGHT]                            = {};
         uint64_t                        particleDepthAddress[MAX_FRAMES_IN_FLIGHT]                          = {};   // the copy a collision may read; 0: none
         bool                            drawParticles                                                       = false;    // this frame culls and draws particles
+        bool                            particlesOnly                                                       = false;    // a scene with no draws but particles: only its particle work runs
         bool                            particleLists[gfx::PARTICLE_LISTS]                                  = {};   // by ParticleBlend: drawn this frame
         bool                            particleDepthCopy                                                   = false;
         uint32_t                        particleSortCapacity                                                = 0;

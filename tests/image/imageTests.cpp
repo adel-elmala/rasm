@@ -607,6 +607,56 @@ namespace
         return addSunsetLight(engine, assets, content, 0.3f, glm::vec3(0.4f, -0.8f, -0.45f), 1.0f);
     }
 
+    // A scene of particles alone, with no entity (a menu background, an effects editor): additive, sorted and weighted
+    // emitters over the sky, soft against nothing.
+    bool buildParticlesAlone(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        engine.setAnimationTime(0.0);
+        rasm::ParticleEmitterDesc fire;
+        fire.capacity = 512;
+        fire.seed = 21;
+        fire.rate = 120.0f;
+        fire.shape = rasm::ParticleShape::CONE;
+        fire.shapeSize = glm::vec3(0.3f);
+        fire.speed = glm::vec2(0.8f, 1.2f);
+        fire.lifetime = glm::vec2(0.8f, 1.2f);
+        fire.size = glm::vec2(0.3f, 0.5f);
+        fire.colors[0] = {.time = 0.0f, .color = glm::vec4(1.0f, 0.6f, 0.2f, 0.0f)};
+        fire.colors[1] = {.time = 0.2f, .color = glm::vec4(1.0f, 0.45f, 0.1f, 0.8f)};
+        fire.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.08f, 0.02f, 0.0f)};
+        fire.colorCount = 3;
+        fire.intensity = 3.0f;
+        addEmitter(engine, content, fire, glm::vec3(-0.8f, 0.0f, 0.0f));
+        rasm::ParticleEmitterDesc smoke = fire;
+        smoke.seed = 22;
+        smoke.blend = rasm::ParticleBlend::SORTED;
+        smoke.rate = 30.0f;
+        smoke.lifetime = glm::vec2(2.0f, 3.0f);
+        smoke.size = glm::vec2(0.5f, 0.7f);
+        smoke.colors[0] = {.time = 0.0f, .color = glm::vec4(0.2f, 0.2f, 0.2f, 0.0f)};
+        smoke.colors[1] = {.time = 0.2f, .color = glm::vec4(0.25f, 0.24f, 0.23f, 0.6f)};
+        smoke.colors[2] = {.time = 1.0f, .color = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f)};
+        smoke.intensity = 1.0f;
+        addEmitter(engine, content, smoke, glm::vec3(0.0f, 0.2f, 0.0f));
+        rasm::ParticleEmitterDesc mist = smoke;
+        mist.seed = 23;
+        mist.blend = rasm::ParticleBlend::WEIGHTED;
+        mist.shape = rasm::ParticleShape::BOX;
+        mist.shapeSize = glm::vec3(0.4f, 0.2f, 0.4f);
+        mist.speed = glm::vec2(0.05f, 0.1f);
+        mist.colors[1] = {.time = 0.3f, .color = glm::vec4(0.6f, 0.4f, 1.0f, 0.4f)};
+        addEmitter(engine, content, mist, glm::vec3(0.9f, 0.4f, 0.0f));
+        for (const rasm::ParticleEmitterHandle emitter : content.emitters)
+        {
+            if (!emitter.isValid())
+                return false;
+        }
+        content.eye = glm::vec3(0.0f, 1.0f, 4.0f);
+        content.center = glm::vec3(0.0f, 0.8f, 0.0f);
+        engine.setSceneEnvironment(content.scene, rasm::SceneEnvironment{.environment = assets.sunset, .intensity = 0.3f, .rotation = ENVIRONMENT_ROTATION});
+        return true;
+    }
+
     // The same scene made again, with new emitters in other rows and rings of the pool: its frame must be the same bits.
     bool buildParticlesAgain(rasm::Engine &engine, const Assets &assets, Content &content)
     {
@@ -1658,6 +1708,7 @@ namespace
         {.name = "particles",     .build = buildParticles,     .time = 2.0},
         {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0},
         {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
+        {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0},
         {.name = "morph",         .build = buildMorph},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3},
         {.name = "materials",     .build = buildMaterials},
