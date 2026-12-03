@@ -573,7 +573,7 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
       <dt>texture</dt><dd>Any texture created as sampled.</dd>
       <dt>sampler</dt><dd>Filter and edge mode, see <a href="#SamplerType"><code>SamplerType</code></a>.</dd>
       <dt>slot</dt><dd><code>MAX_BINDLESS_TEXTURES</code> (the default): the texture's own slot if it has one, else a free slot. A number below the set's slot count: that slot, replacing what was there; the texture that held it loses it.</dd>
-      <dt>returns</dt><dd>The slot, or <code>UINT32_MAX</code> on error ("Failed to add bindless texture." is logged): all 1024 slots held or waiting for the GPU, a bad slot or sampler, or an unknown or destroyed texture.</dd>
+      <dt>returns</dt><dd>The texture's bindless index, what a shader passes to <code>getTexture</code> (the slot on Vulkan; the backend adds its sampler's bits, see <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a>), or <code>UINT32_MAX</code> on error ("Failed to add bindless texture." is logged): every slot of the set (<code>RendererConfig::maxBindlessTextures</code>) held or waiting for the GPU, a bad slot or sampler, or an unknown or destroyed texture.</dd>
     </dl>
     <p>A texture holds one slot: a second call without a slot returns it unchanged, since a frame in flight may sample it (a different sampler logs an error; make a second texture for it). The slot is freed with the texture (<a href="engine.html#destroyTexture"><code>destroyTexture</code></a>), once no frame in flight samples it, and then reused.</p>
   </div>
@@ -582,7 +582,7 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
 <div class="api" id="getBindlessTextureIndex">
   <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture);</pre>
   <div class="body">
-    <p>The texture's slot in the bindless set, or <code>UINT32_MAX</code> if it was never added. For a render target, ask with <code>getRenderTargetTexture</code> (or <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> for its depth) every frame, because a history target has a texture per frame slot.</p>
+    <p>The texture's bindless index (its slot in the bindless set on Vulkan), or <code>UINT32_MAX</code> if it was never added. For a render target, ask with <code>getRenderTargetTexture</code> (or <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> for its depth) every frame, because a history target has a texture per frame slot.</p>
   </div>
 </div>
 

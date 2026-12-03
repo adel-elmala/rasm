@@ -684,6 +684,75 @@
   <figcaption>Recording is direct: each call records its Vulkan command right away. There is no RASM command list in between.</figcaption>
 </figure>
 
+<h3>What a backend tells the engine</h3>
+
+<p>Some numbers differ per API, and the code above the RHI must follow them. The device gives them once, when it is made (<code>rhi::DeviceFacts</code>, read with <code>Device::getFacts</code>), or puts them in each object when it makes it. So Vulkan's path asks nothing per draw. The picture shows three of them, with Vulkan's value and Direct3D 12's.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>bytes of data</span>
+  <span><i class="gpu"></i>the draw's five words</span>
+  <span><i class="accent"></i>what Direct3D 12 adds</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 350" role="img" aria-label="Three facts. One: a 10 by 6 RGBA8 mip has rows of 40 bytes. On Vulkan they sit packed one after another in the staging ring; on Direct3D 12 each row starts 256 bytes after the last, with unused bytes between. Two: an indexed indirect draw record. On Vulkan it is the five words indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, 20 bytes. On Direct3D 12 two root constants, drawIndex and firstInstance, come first, 28 bytes, with the five words last. Three: a texture's 32-bit bindless index. On Vulkan the high 16 bits are 0 and the low 16 bits are the slot; on Direct3D 12 the high 16 bits are the sampler's heap slot.">
+    <text x="20" y="30" class="title">1 · a texture's rows in the staging ring</text>
+    <text x="440" y="30" class="small">a 10 × 6 RGBA8 mip: 40 bytes a row</text>
+    <text x="20" y="67" class="small">Vulkan</text>
+    <rect x="160" y="52" width="28" height="22" rx="2" class="mem"/>
+    <rect x="188" y="52" width="28" height="22" rx="2" class="mem"/>
+    <rect x="216" y="52" width="28" height="22" rx="2" class="mem"/>
+    <text x="260" y="67" class="small">rows packed: copyRowAlignment 1</text>
+    <text x="20" y="101" class="small">Direct3D 12</text>
+    <rect x="160" y="86" width="28" height="22" rx="2" class="mem"/><rect x="188" y="86" width="152" height="22" rx="2" class="ghost"/>
+    <rect x="340" y="86" width="28" height="22" rx="2" class="mem"/><rect x="368" y="86" width="152" height="22" rx="2" class="ghost"/>
+    <rect x="520" y="86" width="28" height="22" rx="2" class="mem"/><rect x="548" y="86" width="152" height="22" rx="2" class="ghost"/>
+    <text x="20" y="128" class="small t-faint">copyOffsetAlignment, where a copy starts: Vulkan 16 bytes, Direct3D 12 512</text>
+
+    <text x="20" y="158" class="title">2 · one indexed indirect draw record</text>
+    <text x="20" y="183" class="small">Vulkan</text>
+    <rect x="160" y="166" width="76" height="26" rx="3" class="gpu"/><text x="198" y="183" class="mid small">indexCount</text>
+    <rect x="236" y="166" width="76" height="26" rx="3" class="gpu"/><text x="274" y="183" class="mid small">instances</text>
+    <rect x="312" y="166" width="76" height="26" rx="3" class="gpu"/><text x="350" y="183" class="mid small">firstIndex</text>
+    <rect x="388" y="166" width="76" height="26" rx="3" class="gpu"/><text x="426" y="183" class="mid small">vertexOffset</text>
+    <rect x="464" y="166" width="76" height="26" rx="3" class="gpu"/><text x="502" y="183" class="mid small">firstInst.</text>
+    <text x="550" y="183" class="small">20 bytes</text>
+    <text x="20" y="219" class="small">Direct3D 12</text>
+    <rect x="160" y="202" width="76" height="26" rx="3" class="accent"/><text x="198" y="219" class="mid small">drawIndex</text>
+    <rect x="236" y="202" width="76" height="26" rx="3" class="accent"/><text x="274" y="219" class="mid small">firstInst.</text>
+    <rect x="312" y="202" width="76" height="26" rx="3" class="gpu"/><text x="350" y="219" class="mid small">indexCount</text>
+    <rect x="388" y="202" width="76" height="26" rx="3" class="gpu"/><text x="426" y="219" class="mid small">instances</text>
+    <rect x="464" y="202" width="76" height="26" rx="3" class="gpu"/><text x="502" y="219" class="mid small">firstIndex</text>
+    <rect x="540" y="202" width="76" height="26" rx="3" class="gpu"/><text x="578" y="219" class="mid small">vertexOffset</text>
+    <rect x="616" y="202" width="76" height="26" rx="3" class="gpu"/><text x="654" y="219" class="mid small">firstInst.</text>
+    <text x="702" y="219" class="small">28 bytes</text>
+    <text x="20" y="246" class="small t-faint">indirectDrawStride: the engine sizes and draws every list with it; the five words are always last</text>
+
+    <text x="20" y="274" class="title">3 · a texture's bindless index, 32 bits</text>
+    <text x="20" y="299" class="small">Vulkan</text>
+    <rect x="160" y="284" width="270" height="24" rx="3" class="ghost"/><text x="295" y="300" class="mid small t-faint">bits 31..16: 0</text>
+    <rect x="430" y="284" width="270" height="24" rx="3" class="mem"/><text x="565" y="300" class="mid small">bits 15..0: the slot</text>
+    <text x="20" y="333" class="small">Direct3D 12</text>
+    <rect x="160" y="318" width="270" height="24" rx="3" class="accent"/><text x="295" y="334" class="mid small">the sampler's heap slot</text>
+    <rect x="430" y="318" width="270" height="24" rx="3" class="mem"/><text x="565" y="334" class="mid small">the slot</text>
+  </svg>
+  <figcaption>Vulkan's numbers are the ones the engine always used, so its buffers, copies and draws stay the same. The Direct3D 12 values are the plan's (development plan, phase 6); that backend does not exist yet.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Fact or hook</th><th>Where the engine reads it</th><th>Vulkan</th></tr>
+  <tr><td><code>DeviceFacts::copyOffsetAlignment</code>, <code>copyRowAlignment</code></td><td><code>UploadManager::initialize</code>; each copy's <code>TextureCopy::rowPitch</code></td><td>16, 1 (rows packed)</td></tr>
+  <tr><td><code>DeviceFacts::indirectDrawStride</code></td><td><code>RenderContext::getIndirectDrawStride</code>, for every buffer of draw records</td><td>20 (<code>VkDrawIndexedIndirectCommand</code>)</td></tr>
+  <tr><td><code>Buffer::gpuReference</code></td><td>set when the buffer is made; <code>getBufferDeviceAddress</code> returns it</td><td>the buffer device address</td></tr>
+  <tr><td><code>Sampler::textureIndexBits</code></td><td>ORed into each texture's index by <code>getBindlessTextureIndex</code></td><td>0</td></tr>
+  <tr><td><code>MemoryRequirements::heapKind</code></td><td><code>packAliased</code>: one heap per kind; <code>createHeap</code></td><td>the memory type bits</td></tr>
+  <tr><td><code>Texture::ownershipTransfer</code>, <code>CommandBuffer::acquireTextures</code></td><td><code>UploadManager</code>; the base <code>acquireTextures</code> does nothing</td><td>a queue family transfer (<a href="transfer-queue.html">transfer queues</a>)</td></tr>
+</table>
+</div>
+
+<p>Readbacks are the exception: <code>copyTextureToBuffer</code> promises packed rows on every backend, and a backend with a row pitch repacks them itself. Readbacks are few, so the extra copy costs little.</p>
+
 <h3>Where RASM follows the textbook, and where it differs</h3>
 
 <div class="table-wrap">
@@ -713,6 +782,7 @@
   <tr><td>The interface</td><td><code>src/rhi/device.h</code></td></tr>
   <tr><td>Descriptor structs, <code>TextureUsage</code>, <code>PipelineStage</code></td><td><code>include/rasm/render/resource.h</code>; their hashes in <code>src/rhi/resource.cpp</code></td></tr>
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code></td></tr>
+  <tr><td>Backend facts and hooks</td><td><code>DeviceFacts</code>, <code>Device::getFacts</code> in <code>src/rhi/device.h</code>; set in <code>VulkanDevice::initialize</code></td></tr>
   <tr><td>Handle tables, checks, caches</td><td><code>RenderContext</code> in <code>src/rhi/renderContext.cpp</code>, public header <code>include/rasm/render/renderContext.h</code></td></tr>
   <tr><td>Native structs</td><td><code>src/rhi/vulkan/vulkanTypes.h</code></td></tr>
   <tr><td>Device and resources</td><td><code>VulkanDevice</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
@@ -729,6 +799,7 @@
   <ul>
     <li>Vulkan calls and types stay under <code>src/rhi/vulkan/</code>. From outside, only <code>src/rhi/device.cpp</code>, the surface hook in <code>src/platform/</code>, the KTX2 reader <code>src/assets/ktxImage.cpp</code> (for the file's <code>VkFormat</code> numbers) and <code>src/thirdparty_impl.cpp</code> (the VMA implementation) include them.</li>
     <li>A new GPU feature goes into <code>src/rhi/device.h</code> in terms that Vulkan, D3D12, Metal and WebGPU can all implement, never as a Vulkan-only path above the RHI.</li>
+    <li>No Vulkan number above the backend: copies follow <code>DeviceFacts</code>, draw records are <code>getIndirectDrawStride()</code> bytes (never <code>sizeof(gfx::DrawInfo)</code> as a stride), and a texture's shader index comes from <code>getBindlessTextureIndex</code>, not from its slot.</li>
     <li>Public API misuse is checked in <code>RenderContext</code> with <code>checkArgument</code>. Inside the backend, use plain <code>assert</code>.</li>
     <li>Check every <code>VkResult</code> and log it with <code>toVkResultString</code>. Every Vulkan object gets a debug name (<code>setObjectName</code>).</li>
     <li>Test with <code>enableValidation</code> on. A change that adds validation messages is not done.</li>
@@ -737,7 +808,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>A second backend needs, in this order: shaders without raw pointers and <code>spirv_asm</code> (<b>D12</b>; <code>core.slang</code> and the scene passes are done, see <a href="portable-gpu-references.html">portable GPU references</a>), a window hook that takes native handles (<b>D7</b>), and its own copy queue, or the graphics queue in its place, for the loads' uploads (<a href="transfer-queue.html">transfer queues</a>). Buffers, textures and render targets are freed once the frame fences pass the frames that may use them (<a href="resource-lifetime.html">deferred destruction</a>); the other objects live as long as the device. There is no pipeline cache (<b>P8</b>).</p>
+  <p>Only the Vulkan backend exists. The shaders already compile to DXIL (<a href="portable-gpu-references.html">portable GPU references</a>), and the RHI holds no Vulkan number above the backend (the facts above), so a Direct3D 12 or WebGPU backend goes under <code>src/rhi/&lt;backend&gt;/</code>. Still open for them: the root constants at the start of a Direct3D 12 draw record, which the CPU's draw lists leave 0 for now, and the low-level API's Vulkan names (<b>D69</b>).</p>
 </div>
 
 <h3>Further reading</h3>

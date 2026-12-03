@@ -628,7 +628,8 @@ python tools/dxil_check.py</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The 64 bits</td><td>address, or index and offset</td><td>Vulkan only today: a buffer device address (<code>RenderContext::getBufferDeviceAddress</code>). D3D12's index and offset come with its backend (development plan, phase 6); the RHI will make the number, so the CPU code stays the same.</td></tr>
+  <tr><td>The 64 bits</td><td>address, or index and offset</td><td>The device makes the number once, when it makes the buffer, and keeps it in <code>rhi::Buffer::gpuReference</code>, which <code>RenderContext::getBufferDeviceAddress</code> returns; the CPU code only adds offsets to it. Vulkan only today: a buffer device address. D3D12's index and offset come with its backend (development plan, phase 6), with no change above the device.</td></tr>
+  <tr><td>A texture's index</td><td>slot, and the sampler in the high bits</td><td>The device makes it too: the slot ORed with its sampler's <code>rhi::Sampler::textureIndexBits</code>, which <code>getBindlessTextureIndex</code> returns. Vulkan's bits are 0, so the index is the slot.</td></tr>
   <tr><td>The type's name</td><td><var>Ref</var>&lt;<var>T</var>&gt;</td><td><code>GpuPtr</code>&lt;<var>T</var>&gt;: the only generic type RASM's shaders define.</td></tr>
   <tr><td>Converted code</td><td>every shader</td><td>Every pass and library, and the inline shaders of examples 01, 04, 06 and 33. The other shaders of tests and the C API's Python test are an application's own and still write the Vulkan forms.</td></tr>
   <tr><td>One field</td><td>name and byte offset</td><td>The same, with the offsets as constants beside the three structs that need them, checked by a test.</td></tr>
