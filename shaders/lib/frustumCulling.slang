@@ -80,7 +80,7 @@ bool isInFrustum(GpuPtr<SceneData> scene, Sphere sphere)
 {
     for (uint i = 0; i < 6; ++i)
     {
-        float4 plane = (*scene).frustumPlanes[i];
+        float4 plane = loadArrayField(scene, frustumPlanes, SCENE_FRUSTUM_PLANES_OFFSET, i, float4);
         if (dot(plane.xyz, sphere.center) + plane.w < -sphere.radius)
             return false;
     }

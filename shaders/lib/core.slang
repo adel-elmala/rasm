@@ -304,6 +304,9 @@ struct MaterialData
     PointData           points;
 };
 
+// The byte offset of MaterialData::textureTransforms, for gpuPtr.slang's loadArrayField on DXIL (tests/gpuPtrTests.cpp).
+static const uint MATERIAL_TEXTURE_TRANSFORMS_OFFSET = 100;
+
 struct InstanceData
 {
     float4          world[3];           // the rows of the affine world matrix; w: the translation's high part
@@ -432,6 +435,16 @@ struct SceneData
     uint32_t                   decalPadding;
 };
 
+// The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
+// (tests/gpuPtrTests.cpp).
+static const uint SCENE_SHADOW_MAPS_OFFSET          = 468;
+static const uint SCENE_FRUSTUM_PLANES_OFFSET      = 288;
+static const uint SCENE_RUN_FIRST_OFFSET           = 392;
+static const uint SCENE_SHADOWED_LIGHTS_OFFSET      = 1672;
+static const uint SCENE_RUN_CHUNK_FIRST_OFFSET     = 1928;
+static const uint SCENE_RUN_MESHLET_FIRST_OFFSET   = 1968;
+static const uint SCENE_RUN_MESHLET_BUDGET_OFFSET  = 2008;
+
 // Output pixels per pixel of a size given in pixels. Only an export's pipelines (RASM_EXPORT_VIEW) and the compute passes
 // every view shares (RASM_PIXEL_SCALE) read it; every other view's is 1, which the compiler folds away, so their shaders
 // do no work for it.
@@ -532,7 +545,7 @@ float2 getTextureUV(GpuPtr<MaterialData> material, uint transform, uint texCoord
     float2 uv = selectUV(texCoordSet, uv0, uv1, uv2);
     if (((*material).flags & MATERIAL_TEXTURE_TRANSFORM) == 0)
         return uv;
-    return applyTextureTransform((*material).textureTransforms[transform], uv);
+    return applyTextureTransform(loadArrayField(material, textureTransforms, MATERIAL_TEXTURE_TRANSFORMS_OFFSET, transform, TextureTransform), uv);
 }
 
 float decodeSrgb(float encoded)

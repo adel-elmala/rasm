@@ -81,7 +81,7 @@ MeshletChunk getMeshletChunk(GpuPtr<SceneData> scene, uint3 groupId)
     chunk.run           = pc.argument >> MESHLET_RUN_SHIFT;
     uint index          = groupId.y * MESHLET_DISPATCH_WIDTH + groupId.x;
     chunk.valid         = index < (*scene).meshletArgsPtr[chunk.run].w;
-    chunk.index         = (*scene).runChunkFirst[chunk.run] + index;
+    chunk.index         = loadArrayField(scene, runChunkFirst, SCENE_RUN_CHUNK_FIRST_OFFSET, chunk.run, uint) + index;
     chunk.entry         = chunk.valid ? (*scene).meshletChunksPtr[chunk.index] : uint4(0);
     return chunk;
 }

@@ -53,8 +53,10 @@ float sampleShadowMap(BindlessTexture shadowMap, float4x4 shadowMatrix, float3 w
     float2 texel            = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size - 0.5;
     float2 base             = floor(texel);
     float lit               = 0.0;
+    DXIL_UNROLL
     for (int qy = 0; qy < 2; ++qy)
     {
+        DXIL_UNROLL
         for (int qx = 0; qx < 2; ++qx)
         {
             // The corner shared by texels base - 1 + 2q and base + 2q: the gather reads those 2x2, clamped at the
@@ -93,8 +95,10 @@ float sampleShadowCube(BindlessCubeTexture shadowCube, float4x4 faceProjection, 
     float2 texel            = st * size - 0.5;
     float2 base             = floor(texel);
     float lit               = 0.0;
+    DXIL_UNROLL
     for (int qy = 0; qy < 2; ++qy)
     {
+        DXIL_UNROLL
         for (int qx = 0; qx < 2; ++qx)
         {
             float2 corner   = (base + float2(2 * qx, 2 * qy)) / size;
@@ -120,12 +124,12 @@ float sampleShadow(GpuPtr<SceneData> scene, Light light, ShadowedLight shadowed,
 
     if (light.type == LightType.POINT)
     {
-        ShadowMap map       = (*scene).shadowMaps[first];
+        ShadowMap map       = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first, ShadowMap);
         return sampleShadowCube(getCubeTexture(map.texture), map.matrix, light.position, worldPosition, normal);
     }
     if (light.type == LightType.SPOT)
     {
-        ShadowMap map       = (*scene).shadowMaps[first];
+        ShadowMap map       = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first, ShadowMap);
         float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, normalize(light.position - worldPosition));
         return lit < 0.0 ? 1.0 : lit;
     }
@@ -133,13 +137,13 @@ float sampleShadow(GpuPtr<SceneData> scene, Light light, ShadowedLight shadowed,
     float3 toLight          = normalize(-light.direction);
     float viewDepth         = -mul((*scene).view, float4(worldPosition, 1.0)).z;
     uint count              = shadowed.mapCount;
-    float distance          = (*scene).shadowMaps[first + count - 1].split;
+    float distance          = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first + count - 1, ShadowMap).split;
     [unroll]
     for (uint i = 0; i < MAX_SHADOW_CASCADES; ++i)
     {
-        if (i >= count || viewDepth > (*scene).shadowMaps[first + i].split)
+        if (i >= count || viewDepth > loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first + i, ShadowMap).split)
             continue;
-        ShadowMap map       = (*scene).shadowMaps[first + i];
+        ShadowMap map       = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first + i, ShadowMap);
         float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, toLight);
         // The offset can push the lookup off a cascade's edge; the next cascade is bigger and holds it.
         if (lit < 0.0)

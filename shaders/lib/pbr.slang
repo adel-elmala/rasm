@@ -225,7 +225,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     float3 shadowNormal = pbrInfo.backFace ? -pbrInfo.vNormal : pbrInfo.vNormal;
     for (uint s = 0; s < (*scene).shadowedLightCount; ++s)
     {
-        ShadowedLight shadowed = (*scene).shadowedLights[s];
+        ShadowedLight shadowed = loadArrayField(scene, shadowedLights, SCENE_SHADOWED_LIGHTS_OFFSET, s, ShadowedLight);
         Light light = getLight(scene, shadowed.light);
         float3 lit = shadeLight(light, 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
         if (all(lit == float3(0.0)))

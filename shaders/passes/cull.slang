@@ -104,8 +104,8 @@ CullGroup getCullGroup(GpuPtr<SceneData> scene, uint groupIndex)
     uint runFirstGroup = 0;
     for (uint run = 0; run < (*scene).runCount; ++run)
     {
-        uint first          = (*scene).runFirst[run];
-        uint end            = run + 1 < (*scene).runCount ? (*scene).runFirst[run + 1] : (*scene).drawCount;
+        uint first          = loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, run, uint);
+        uint end            = run + 1 < (*scene).runCount ? loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, run + 1, uint) : (*scene).drawCount;
         uint runEndGroup    = runFirstGroup + (end - first + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE;
         if (groupIndex < runEndGroup)
         {
@@ -227,23 +227,23 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         {
             GpuPtr<GeometryData> geometry = getDrawGeometry(scene, draw);
             lod             = selectLod(scene, geometry, sphere);
-            bool byMeshlets = isMeshletRun(scene, group.run) && (*geometry).lods[lod].meshletCount >= MESHLET_MIN_DRAW && vector == 0;
+            bool byMeshlets = isMeshletRun(scene, group.run) && loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).meshletCount >= MESHLET_MIN_DRAW && vector == 0;
             // A draw drawn by meshlets goes to the late phase also when the early one drew some of them: the late
             // phase tests each meshlet.
             counted         = earlyFlags == 0;
             if (byMeshlets)
             {
-                meshlets    = (*geometry).lods[lod].meshletCount;
+                meshlets    = loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).meshletCount;
                 chunks      = (meshlets + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE;
                 packed      = CULL_MESHLETS | earlyFlags | lod << CULL_LOD_SHIFT;
             }
             else
             {
                 visible     = counted;
-                triangles   = visible ? (*geometry).lods[lod].indexCount / 3 : 0;
+                triangles   = visible ? loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).indexCount / 3 : 0;
             }
             lod0Triangles   = counted ? draw.indexCount / 3 : 0;
-            lodTriangles    = counted ? (*geometry).lods[lod].indexCount / 3 : 0;
+            lodTriangles    = counted ? loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).indexCount / 3 : 0;
             if (visible && group.run == (*scene).weightedRun)
             {
                 float2 depths   = getSphereDepths(scene, sphere);
@@ -378,7 +378,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (drawIndex < group.endDraw)
         draw            = (*scene).allDrawsPtr[drawIndex];
     if (byMeshlets)
-        meshlets        = (*getDrawGeometry(scene, draw)).lods[lod].meshletCount;
+        meshlets        = loadArrayField(getDrawGeometry(scene, draw), lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).meshletCount;
     groupChunks[threadId.x]     = (meshlets + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE;
     groupMeshlets[threadId.x]   = meshlets;
     GroupMemoryBarrierWithGroupSync();
@@ -407,11 +407,11 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         // The meshlets that may all pass fit the run's budget; a draw past it is drawn whole, so no visible meshlet
         // is lost (the run's meshlet draws have room for the budget and one draw per draw of the run).
-        bool fits       = meshletBase + meshlets <= (*scene).runMeshletBudget[group.run];
+        bool fits       = meshletBase + meshlets <= loadArrayField(scene, runMeshletBudget, SCENE_RUN_MESHLET_BUDGET_OFFSET, group.run, uint);
         uint flags      = (packed & CULL_DRAWN_EARLY) != 0 ? CHUNK_DRAWN_EARLY : 0;
         flags          |= (packed & CULL_EARLY_MESHLETS) != 0 ? CHUNK_EARLY_MESHLETS : 0;
         flags          |= fits ? 0 : CHUNK_WHOLE;
-        uint first      = (*scene).runChunkFirst[group.run] + chunkBase;
+        uint first      = loadArrayField(scene, runChunkFirst, SCENE_RUN_CHUNK_FIRST_OFFSET, group.run, uint) + chunkBase;
         uint chunks     = groupChunks[threadId.x];
         for (uint c = 0; c < chunks; ++c)
         {
@@ -433,7 +433,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         uint slot       = packed & ((1u << CULL_LOD_SHIFT) - 1);
         DrawInfo visibleDraw = group.run == (*scene).pointRun ? getPointDraw(draw, lod + 1) : getLodDraw(getDrawGeometry(scene, draw), draw, lod);
-        (*scene).drawInfoPtr[(*scene).runFirst[group.run] + base + slot] = visibleDraw;
+        (*scene).drawInfoPtr[loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, group.run, uint) + base + slot] = visibleDraw;
     }
     if (threadId.x == 0 && groupId.x + 1 == group.runEndGroup)
     {
@@ -487,7 +487,7 @@ void meshletWriteMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
         return;
 
     uint lane           = threadId.x;
-    uint first          = (*scene).runChunkFirst[chunk.run];
+    uint first          = loadArrayField(scene, runChunkFirst, SCENE_RUN_CHUNK_FIRST_OFFSET, chunk.run, uint);
     uint chunkGroup     = chunk.index / MESHLET_CHUNK_GROUP;
     uint sum            = 0;
     for (uint g = first / MESHLET_CHUNK_GROUP + lane; g < chunkGroup; g += CULL_GROUP_SIZE)
@@ -510,7 +510,7 @@ void meshletWriteMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
     if (lane >= chunk.entry.w || !isInMask(mask, lane))
         return;
 
-    uint slot           = (*scene).runMeshletFirst[chunk.run] + base + countMaskBelow(mask, lane);
+    uint slot           = loadArrayField(scene, runMeshletFirst, SCENE_RUN_MESHLET_FIRST_OFFSET, chunk.run, uint) + base + countMaskBelow(mask, lane);
     DrawInfo draw       = (*scene).allDrawsPtr[chunk.entry.x];
     GpuPtr<GeometryData> geometry = getDrawGeometry(scene, draw);
     uint lod            = chunk.entry.y & CHUNK_LOD_MASK;
@@ -519,7 +519,7 @@ void meshletWriteMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
         (*scene).meshletDrawsPtr[slot] = getLodDraw(geometry, draw, lod);
         return;
     }
-    GeometryMeshlet meshlet = (*scene).meshletsPtr[(*geometry).lods[lod].firstMeshlet + chunk.entry.z + lane];
+    GeometryMeshlet meshlet = (*scene).meshletsPtr[loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).firstMeshlet + chunk.entry.z + lane];
     draw.firstIndex     = meshlet.firstIndex;
     draw.indexCount     = meshlet.indexCount;
     (*scene).meshletDrawsPtr[slot] = draw;

@@ -25,7 +25,7 @@ namespace
     }
 }
 
-// DXIL has no reference to one field, so gpuPtr.slang's storeField and atomic*Field reach a field by its byte offset
+// DXIL has no reference to one field, so gpuPtr.slang's storeField, atomic*Field and loadArrayField reach a field by its byte offset
 // there, given by these constants. The C++ structs are the shaders' (validateRasmStructs), so they are checked here.
 TEST_CASE("core.slang's field offsets, which DXIL stores and atomics use, are the C++ structs'")
 {
@@ -52,8 +52,18 @@ TEST_CASE("core.slang's field offsets, which DXIL stores and atomics use, are th
         {"GLYPH_CHUNK_FIRST_COMMAND_OFFSET", offsetof(GlyphChunkSlot, firstCommand)},
         {"GLYPH_CHUNK_LOD_COUNT_OFFSET", offsetof(GlyphChunkSlot, lodCount)},
         {"GLYPH_CHUNK_COUNTS_OFFSET", offsetof(GlyphChunkSlot, counts)},
+        {"MATERIAL_TEXTURE_TRANSFORMS_OFFSET", offsetof(MaterialData, textureTransforms)},
+        {"SCENE_SHADOW_MAPS_OFFSET", offsetof(SceneData, shadowMaps)},
+        {"SCENE_FRUSTUM_PLANES_OFFSET", offsetof(SceneData, frustumPlanes)},
+        {"SCENE_RUN_FIRST_OFFSET", offsetof(SceneData, runFirst)},
+        {"SCENE_SHADOWED_LIGHTS_OFFSET", offsetof(SceneData, shadowedLights)},
+        {"SCENE_RUN_CHUNK_FIRST_OFFSET", offsetof(SceneData, runChunkFirst)},
+        {"SCENE_RUN_MESHLET_FIRST_OFFSET", offsetof(SceneData, runMeshletFirst)},
+        {"SCENE_RUN_MESHLET_BUDGET_OFFSET", offsetof(SceneData, runMeshletBudget)},
+        {"GEOMETRY_LODS_OFFSET", offsetof(GeometryData, lods)},
     };
-    const std::map<std::string, size_t> offsets = readOffsets(RASM_TEST_SHADER_DIR "/lib/core.slang");
+    std::map<std::string, size_t> offsets = readOffsets(RASM_TEST_SHADER_DIR "/lib/core.slang");
+    offsets.merge(readOffsets(RASM_TEST_SHADER_DIR "/lib/geometryTypes.slang"));
     for (const auto &[name, offset] : expected)
     {
         CAPTURE(name);

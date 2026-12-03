@@ -67,4 +67,7 @@ struct GeometryData
     int32_t         morphOffset;        // the sub-mesh's first MorphDelta in the morph stream, -1 without morph targets
     uint32_t        morphTargetCount;   // target t's delta of vertex v is at morphOffset + t * vertex count + v
 };
+
+// The byte offset of GeometryData::lods, for gpuPtr.slang's loadArrayField on DXIL (tests/gpuPtrTests.cpp).
+static const uint GEOMETRY_LODS_OFFSET = 24;
 // clang-format on

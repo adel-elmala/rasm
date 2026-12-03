@@ -33,7 +33,7 @@ uint selectLod(GpuPtr<SceneData> scene, GpuPtr<GeometryData> geometry, Sphere sp
     float limit             = (*scene).lodErrorPixels / (pixelsPerUnit * sphere.scale);
     for (uint i = 1; i < lodCount; ++i)
     {
-        if ((*geometry).lods[i].error <= limit)
+        if (loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, i, GeometryLod).error <= limit)
             lod = i;
     }
     return lod;
@@ -54,8 +54,8 @@ DrawInfo getPointDraw(DrawInfo draw, uint count)
 // The draw with the index range of one of its LODs.
 DrawInfo getLodDraw(GpuPtr<GeometryData> geometry, DrawInfo draw, uint lod)
 {
-    draw.firstIndex         = (*geometry).lods[lod].firstIndex;
-    draw.indexCount         = (*geometry).lods[lod].indexCount;
+    draw.firstIndex         = loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).firstIndex;
+    draw.indexCount         = loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, lod, GeometryLod).indexCount;
     return draw;
 }
 // clang-format on
