@@ -1647,6 +1647,19 @@ namespace rasm
         return impl->fillUploads().upload(rhiBuffer, data, size, offset);
     }
 
+    bool RenderContext::copyBuffer(const CommandBufferHandle &commandBuffer, const BufferHandle &src, const BufferHandle &dst, uint64_t size, uint64_t srcOffset, uint64_t dstOffset)
+    {
+        auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
+        auto *rhiSrc = lookup(impl->buffers, src, __func__);
+        auto *rhiDst = lookup(impl->buffers, dst, __func__);
+        if (!rhiCommandBuffer || !rhiSrc || !rhiDst || !checkArgument(!impl->insidePass, __func__, "copies must be recorded outside a render pass.") ||
+            !checkArgument(size > 0 && srcOffset + size <= rhiSrc->desc.size && dstOffset + size <= rhiDst->desc.size, __func__, "the range is outside a buffer."))
+            return false;
+        const rhi::BufferCopy copy = {.dst = rhiDst, .srcOffset = srcOffset, .dstOffset = dstOffset, .size = size};
+        rhiCommandBuffer->copyBuffers(rhiSrc, &copy, 1);
+        return true;
+    }
+
     bool RenderContext::readBuffer(const BufferHandle &buffer, void *data, size_t size, size_t offset)
     {
         if (!checkArgument(data != nullptr && size > 0, __func__, "data must be non-null and size greater than zero."))

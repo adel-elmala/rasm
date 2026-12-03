@@ -907,8 +907,8 @@ namespace rasm
                 if (windowFrames[i].acquired)
                     ctx.transitionImageLayout(currentFrame.commandBuffer, windowFrames[i].swapchain.imageHandles[windowFrames[i].imageIdx], TextureUsage::PRESENT_SRC);
             }
-            // updateFrameStats reads the cull stats on the host, after the slot's fence. With a compute queue the
-            // culling runs there, and submitBatches puts the barrier in its last batch.
+            // prepareWeightedBlend reads each view's weighted range on the host, after the slot's fence. With a compute
+            // queue the culling runs there, and submitBatches puts the barrier in its last batch.
             if (!asyncCompute)
                 ctx.memoryBarrier(currentFrame.commandBuffer, PipelineStage::COMPUTE, PipelineStage::HOST);
             endGpuTimer(currentFrame.commandBuffer, frameStats->frameTimer);
@@ -917,6 +917,10 @@ namespace rasm
             // before this slot's graphics fence says so, and before the next frame's graphics work starts.
             if (asyncCompute)
                 waitForQueueWork(QueueType::GRAPHICS, QueueType::COMPUTE);
+            // updateFrameStats reads the cull stats on the host after the slot's fence, from a host-cached copy: the
+            // counters themselves are in memory the CPU reads uncached (P42). After the compute queue's work, so they
+            // hold every culling pass's counts.
+            ctx.copyBuffer(frameResources[frameCount].commandBuffer, gpuScene->cullStats[frameCount], gpuScene->cullStatsRead[frameCount], CULL_STATS_WORDS * sizeof(uint32_t));
         }
         closeBatch(QueueType::COMPUTE);
         closeBatch(QueueType::GRAPHICS);
@@ -1046,7 +1050,7 @@ namespace rasm
         }
 
         // Command buffers end only here, so the frame's last compute batch, often closed long before the end,
-        // still takes the barrier: updateFrameStats reads the cull stats on the host, after the slot's fences.
+        // still takes the barrier: prepareWeightedBlend reads the weighted ranges on the host, after the slot's fences.
         // Every one is ended, so none is still recording at its next begin.
         bool recorded = !recordingFailed;
         for (size_t i = 0; i < closedBatches.size(); ++i)

@@ -76,11 +76,10 @@ namespace rasm
         // The slot's fence value moves only when a frame in it was submitted, so a frame that was recorded but not
         // submitted is skipped: its queries were never written.
         const uint64_t fenceValue = frameResources[frame].fenceValue;
-        // The counters stay where the GPU's atomics are fast (BufferDesc::gpuAtomics: mapped video memory on Vulkan),
-        // which the CPU reads uncached, so they are read once, whole.
+        // The frame's end copied the counters into host-cached memory (P42).
         uint32_t culled[CULL_STATS_WORDS] = {};
         if (fenceValue != slot.readFenceValue)
-            ctx.readBuffer(gpuScene->cullStats[frame], culled, sizeof(culled));
+            ctx.readBuffer(gpuScene->cullStatsRead[frame], culled, sizeof(culled));
         if (slot.measuring && fenceValue != slot.readFenceValue)
         {
             // Timer 0 spans the frame on the graphics queue and its begin is the first query, so the frame's GPU time

@@ -260,6 +260,7 @@ namespace rasm
         PipelineHandle                  glyphCountPipeline                                                  = {};
         PipelineHandle                  glyphWritePipeline                                                  = {};
         BufferHandle                    cullStats[MAX_FRAMES_IN_FLIGHT]                                     = {};
+        BufferHandle                    cullStatsRead[MAX_FRAMES_IN_FLIGHT]                                 = {};   // the frame's copy, in host-cached memory (P42)
         SceneView                       views[MAX_SCENE_VIEWS];
         DrawTotals                      drawTotals[MAX_FRAMES_IN_FLIGHT]                                    = {};
         std::vector<EntityDrawState>    entities;

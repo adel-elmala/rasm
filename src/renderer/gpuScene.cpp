@@ -573,10 +573,13 @@ namespace rasm
         }
 
         // The frame's visible draws and triangles (low, high), which updateFrameStats reads back once the slot's fence passed.
+        // The GPU's atomics add to them where atomics are fast (gpuAtomics: mapped video memory), which the CPU reads
+        // uncached, so the frame's end copies them into host-cached memory, which it reads (P42).
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
             gpuScene->cullStats[i] = ctx.createBuffer({.name = "Cull Stats Buffer " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = CULL_STATS_WORDS * sizeof(uint32_t), .hostVisible = true, .hostReadable = true, .gpuAtomics = true});
-            if (!gpuScene->cullStats[i].isValid())
+            gpuScene->cullStatsRead[i] = ctx.createBuffer({.name = "Cull Stats Readback " + std::to_string(i), .usage = BufferUsage::TRANSFER, .size = CULL_STATS_WORDS * sizeof(uint32_t), .hostReadable = true});
+            if (!gpuScene->cullStats[i].isValid() || !gpuScene->cullStatsRead[i].isValid())
             {
                 spdlog::error("Failed to create the culling resources.");
                 return false;
