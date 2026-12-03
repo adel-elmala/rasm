@@ -20,7 +20,7 @@ namespace rasm::rhi
     }
 
     // Greedy first fit, biggest first: each request goes at the lowest offset that no request with an overlapping
-    // lifetime uses. Requests share a heap only with the same memory types.
+    // lifetime uses. Requests share a heap only with the same heap kind.
     void packAliased(const AliasRequest *requests, uint32_t count, AliasPlacement *placements, std::vector<AliasHeap> &heaps)
     {
         heaps.clear();
@@ -35,10 +35,10 @@ namespace rasm::rhi
         {
             const AliasRequest &request = requests[index];
             uint32_t heap = 0;
-            while (heap < heaps.size() && heaps[heap].memoryTypeBits != request.memoryTypeBits)
+            while (heap < heaps.size() && heaps[heap].heapKind != request.heapKind)
                 ++heap;
             if (heap == heaps.size())
-                heaps.push_back({.memoryTypeBits = request.memoryTypeBits});
+                heaps.push_back({.heapKind = request.heapKind});
 
             blocking.clear();
             for (uint32_t other : placed)

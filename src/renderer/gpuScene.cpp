@@ -28,6 +28,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -69,12 +70,12 @@ namespace rasm
         // CULL_GROUP_SIZE draws plus one per run), the visible draws per run, which the draws read as indirect counts,
         // the visible meshlet draws per run, the meshlet dispatches' group counts per run, a chunk and meshlet count per
         // group, per chunk its entry and its visible meshlets, and the visible meshlets of each 64 chunks (cull.slang).
-        VisibleDrawLayout getVisibleDrawLayout(uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity)
+        VisibleDrawLayout getVisibleDrawLayout(uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity, uint32_t drawStride)
         {
             const uint64_t groups = capacity / CULL_GROUP_SIZE + gfx::MAX_DRAW_RUNS;
             VisibleDrawLayout layout;
-            layout.meshletDraws = static_cast<uint64_t>(capacity) * sizeof(gfx::DrawInfo);
-            layout.cullSlots = layout.meshletDraws + static_cast<uint64_t>(meshletCapacity) * sizeof(gfx::DrawInfo);
+            layout.meshletDraws = static_cast<uint64_t>(capacity) * drawStride;
+            layout.cullSlots = layout.meshletDraws + static_cast<uint64_t>(meshletCapacity) * drawStride;
             layout.groupCounts = layout.cullSlots + static_cast<uint64_t>(capacity) * sizeof(uint32_t);
             layout.drawCounts = layout.groupCounts + groups * sizeof(uint32_t);
             layout.meshletDrawCounts = layout.drawCounts + gfx::MAX_DRAW_RUNS * sizeof(uint32_t);
@@ -87,9 +88,9 @@ namespace rasm
             return layout;
         }
 
-        VisibleDrawLayout getVisibleDrawLayout(const SceneView &view, uint32_t frame)
+        VisibleDrawLayout getVisibleDrawLayout(const SceneView &view, uint32_t frame, uint32_t drawStride)
         {
-            return getVisibleDrawLayout(view.visibleCapacity[frame], view.meshletCapacity[frame], view.chunkCapacity[frame]);
+            return getVisibleDrawLayout(view.visibleCapacity[frame], view.meshletCapacity[frame], view.chunkCapacity[frame], drawStride);
         }
 
         // The path a view draws its meshlets by. AUTO takes the mesh shaders where the device has them and leaves meshlets off
@@ -123,9 +124,9 @@ namespace rasm
         }
 
         // The blend sort's keys (a uint2 each), then the draws it copies aside (shaders/passes/sort.slang).
-        uint64_t getBlendSortBufferSize(uint32_t capacity)
+        uint64_t getBlendSortBufferSize(uint32_t capacity, uint32_t drawStride)
         {
-            return static_cast<uint64_t>(capacity) * (2 * sizeof(uint32_t) + sizeof(gfx::DrawInfo));
+            return static_cast<uint64_t>(capacity) * (2 * sizeof(uint32_t) + drawStride);
         }
 
         const DebugPipelines &getDebugPipelines(const ShadedPipelines &shaded, DebugView debugView)
@@ -1080,6 +1081,7 @@ namespace rasm
 
         BufferHandle &buffer = drawList.buffers[frame];
         uint32_t &capacity = drawList.bufferCapacity[frame];
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
         const auto drawCount = static_cast<uint32_t>(drawList.draws.size());
         if (capacity < drawCount)
         {
@@ -1087,7 +1089,7 @@ namespace rasm
             if (buffer.isValid())
                 ctx.destroyBuffer(buffer);
             capacity = std::max(drawCount, capacity * 2);
-            buffer = ctx.createBuffer({.name = "Draw Info Buffer", .usage = BufferUsage::INDIRECT, .size = static_cast<uint64_t>(capacity) * sizeof(gfx::DrawInfo)});
+            buffer = ctx.createBuffer({.name = "Draw Info Buffer", .usage = BufferUsage::INDIRECT, .size = static_cast<uint64_t>(capacity) * drawStride});
             if (!buffer.isValid())
             {
                 spdlog::error("Failed to create a draw info buffer of {} draws.", capacity);
@@ -1096,7 +1098,19 @@ namespace rasm
             }
         }
 
-        if (ctx.fillBuffer(buffer, drawList.draws.data(), drawList.draws.size() * sizeof(gfx::DrawInfo), 0))
+        // A record is drawStride bytes and ends with its DrawInfo. A longer one (D3D12's) starts with per-draw root
+        // constants, left 0 here until that backend's GPU-driven scene (development plan, phase 6, PR 7).
+        bool filled = false;
+        if (drawStride == sizeof(gfx::DrawInfo))
+            filled = ctx.fillBuffer(buffer, drawList.draws.data(), drawList.draws.size() * sizeof(gfx::DrawInfo), 0);
+        else
+        {
+            std::vector<uint8_t> records(drawList.draws.size() * drawStride, 0);
+            for (size_t i = 0; i < drawList.draws.size(); ++i)
+                std::memcpy(records.data() + (i + 1) * drawStride - sizeof(gfx::DrawInfo), &drawList.draws[i], sizeof(gfx::DrawInfo));
+            filled = ctx.fillBuffer(buffer, records.data(), records.size(), 0);
+        }
+        if (filled)
             drawList.staleSlots &= static_cast<uint8_t>(~bit);
     }
 
@@ -1561,6 +1575,7 @@ namespace rasm
     {
         SceneShadow viewShadows[MAX_VIEW_SHADOWS] = {};
         std::copy(shadows, shadows + shadowCount, viewShadows);
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
         uint32_t freeSlot = UINT32_MAX;
         for (uint32_t i = 0; i < MAX_SCENE_VIEWS; ++i)
         {
@@ -1597,7 +1612,7 @@ namespace rasm
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
             view.visibleCapacity[i] = CULL_GROUP_SIZE;
-            view.visibleDraws[i] = ctx.createBuffer({.name = "Visible Draw Buffer", .usage = BufferUsage::INDIRECT, .size = getVisibleDrawLayout(CULL_GROUP_SIZE, 0, 0).size});
+            view.visibleDraws[i] = ctx.createBuffer({.name = "Visible Draw Buffer", .usage = BufferUsage::INDIRECT, .size = getVisibleDrawLayout(CULL_GROUP_SIZE, 0, 0, drawStride).size});
             if (!view.visibleDraws[i].isValid())
             {
                 spdlog::error("Failed to create the culling buffers of a scene view.");
@@ -1612,7 +1627,7 @@ namespace rasm
         for (uint32_t i = 0; !depthOnly && i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
             view.sortCapacity[i] = BLEND_SORT_BLOCK;
-            view.sortBuffers[i] = ctx.createBuffer({.name = "Blend Sort Buffer", .usage = BufferUsage::STORAGE, .size = getBlendSortBufferSize(BLEND_SORT_BLOCK)});
+            view.sortBuffers[i] = ctx.createBuffer({.name = "Blend Sort Buffer", .usage = BufferUsage::STORAGE, .size = getBlendSortBufferSize(BLEND_SORT_BLOCK, drawStride)});
             view.labelBuffers[i] = ctx.createBuffer({.name = "Label Visibility Buffer", .usage = BufferUsage::STORAGE, .size = sizeof(float)});
             view.labelProbes[i] = ctx.createBuffer({.name = "Label Probe Buffer", .usage = BufferUsage::STORAGE, .size = sizeof(glm::vec4)});
             if (!view.sortBuffers[i].isValid() || !view.labelBuffers[i].isValid() || !view.labelProbes[i].isValid())
@@ -1661,8 +1676,8 @@ namespace rasm
         // scene has emitters (prepareParticleView). The graph names them from the start.
         for (uint32_t i = 0; !depthOnly && i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
-            view.particleDraws[i] = ctx.createBuffer({.name = "Particle View Buffer", .usage = BufferUsage::INDIRECT, .size = sizeof(gfx::ParticleDraws)});
-            view.particleDrawBytes[i] = sizeof(gfx::ParticleDraws);
+            view.particleDraws[i] = ctx.createBuffer({.name = "Particle View Buffer", .usage = BufferUsage::INDIRECT, .size = getParticleDrawsBytes(drawStride)});
+            view.particleDrawBytes[i] = getParticleDrawsBytes(drawStride);
             view.particleDepth[i] = ctx.createBuffer({.name = "Particle Depth Buffer", .usage = BufferUsage::STORAGE, .size = sizeof(float)});
             view.particleDepthBytes[i] = sizeof(float);
         }
@@ -2057,7 +2072,7 @@ namespace rasm
             uint32_t &sortCapacity = view.sortCapacity[frame];
             if (sortCapacity < capacity)
             {
-                if (ctx.resizeBuffer(view.sortBuffers[frame], getBlendSortBufferSize(capacity)))
+                if (ctx.resizeBuffer(view.sortBuffers[frame], getBlendSortBufferSize(capacity, ctx.getIndirectDrawStride())))
                     sortCapacity = capacity;
                 else
                     spdlog::error("Failed to grow a blend sort buffer to {} draws; see-through materials are drawn unsorted.", capacity);
@@ -2121,7 +2136,7 @@ namespace rasm
             const uint32_t capacity = visibleCapacity < drawCount ? std::max(drawCount, visibleCapacity * 2) : visibleCapacity;
             const uint32_t meshlets = meshletCapacity < meshletNeed ? std::max(meshletNeed, meshletCapacity * 2) : meshletCapacity;
             const uint32_t chunks = chunkCapacity < chunkNeed ? std::max(chunkNeed, chunkCapacity * 2) : chunkCapacity;
-            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawLayout(capacity, meshlets, chunks).size))
+            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawLayout(capacity, meshlets, chunks, ctx.getIndirectDrawStride()).size))
             {
                 visibleCapacity = capacity;
                 meshletCapacity = meshlets;
@@ -2140,7 +2155,7 @@ namespace rasm
             }
         }
         view.meshletRuns = culled ? meshletRuns : 0;
-        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame);
+        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame, ctx.getIndirectDrawStride());
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
         // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment.
@@ -2586,7 +2601,7 @@ namespace rasm
         const SceneView &view = gpuScene->views[viewIndex];
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
-        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame);
+        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame, ctx.getIndirectDrawStride());
         const auto runCount = static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].runs.size());
         gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), .argument = phase};
         auto dispatchRuns = [&](PipelineHandle pipeline)
@@ -2700,7 +2715,8 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto &drawList = gpuScene->drawLists[view.scene.index];
         const auto commandBuffer = frameResources[frame].commandBuffer;
-        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame);
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
+        const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame, drawStride);
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
 
         // Opaque draws use the pipeline that never discards; a depth-only view draws MASK and BLEND with its cut-out one,
@@ -2737,10 +2753,9 @@ namespace rasm
             ctx.setCullMode(commandBuffer, cullMode);
             ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
             if (view.culled)
-                ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * sizeof(gfx::DrawInfo), view.visibleDraws[frame],
-                                             layout.drawCounts + i * sizeof(uint32_t), run.count, sizeof(gfx::DrawInfo));
+                ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * drawStride, view.visibleDraws[frame], layout.drawCounts + i * sizeof(uint32_t), run.count, drawStride);
             else
-                ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * sizeof(gfx::DrawInfo), run.count, sizeof(gfx::DrawInfo));
+                ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * drawStride, run.count, drawStride);
             // With mesh shaders, the run's task draw: a task workgroup per chunk of meshlets (lib/meshletTask.slang),
             // with the group counts writeMain wrote for the vertex-pulling dispatches. The run is in the argument.
             if ((view.meshletRuns & (1u << i)) != 0 && view.meshShaders)
@@ -2768,8 +2783,8 @@ namespace rasm
             {
                 pushConstants.firstDraw = view.visibleCapacity[frame] + view.runMeshletFirst[i];
                 ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
-                ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], static_cast<uint64_t>(pushConstants.firstDraw) * sizeof(gfx::DrawInfo), view.visibleDraws[frame],
-                                             layout.meshletDrawCounts + i * sizeof(uint32_t), view.runMeshletSize[i], sizeof(gfx::DrawInfo));
+                ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], static_cast<uint64_t>(pushConstants.firstDraw) * drawStride, view.visibleDraws[frame],
+                                             layout.meshletDrawCounts + i * sizeof(uint32_t), view.runMeshletSize[i], drawStride);
             }
         }
         // beginPass sets NONE for every other pipeline.
@@ -2848,6 +2863,7 @@ namespace rasm
         const auto frame = static_cast<uint32_t>(frameCount);
         const DrawRun &run = gpuScene->drawLists[view.scene.index].runs[runIndex];
         const auto commandBuffer = frameResources[frame].commandBuffer;
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), .firstDraw = run.first, .argument = view.late ? CULL_LATE : CULL_EARLY};
         ctx.bindPipeline(commandBuffer, pipeline);
         ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
@@ -2855,10 +2871,10 @@ namespace rasm
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         if (view.culled)
-            ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * sizeof(gfx::DrawInfo), view.visibleDraws[frame],
-                                         getVisibleDrawLayout(view, frame).drawCounts + runIndex * sizeof(uint32_t), run.count, sizeof(gfx::DrawInfo));
+            ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * drawStride, view.visibleDraws[frame], getVisibleDrawLayout(view, frame, drawStride).drawCounts + runIndex * sizeof(uint32_t),
+                                         run.count, drawStride);
         else
-            ctx.drawIndexedIndirect(commandBuffer, gpuScene->drawLists[view.scene.index].buffers[frame], run.first * sizeof(gfx::DrawInfo), run.count, sizeof(gfx::DrawInfo));
+            ctx.drawIndexedIndirect(commandBuffer, gpuScene->drawLists[view.scene.index].buffers[frame], run.first * drawStride, run.count, drawStride);
     }
 
     // One triangle at the far plane, after the view's draws: the depth test passes only where they left the clear

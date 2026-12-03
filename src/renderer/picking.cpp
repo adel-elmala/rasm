@@ -42,18 +42,19 @@ namespace rasm
         constexpr uint32_t PICK_TEXEL_WORDS = 4; // an R32G32B32A32_UINT texel
         constexpr Format PICK_FORMAT = Format::R32G32B32A32_UINT;
 
-        PickCullLayout getPickCullLayout(uint32_t capacity)
+        // The draws are drawStride bytes each (RenderContext::getIndirectDrawStride).
+        PickCullLayout getPickCullLayout(uint32_t capacity, uint32_t drawStride)
         {
             const uint64_t groups = capacity / CULL_GROUP_SIZE + gfx::MAX_DRAW_RUNS;
             PickCullLayout layout;
-            layout.cullSlots = static_cast<uint64_t>(capacity) * sizeof(gfx::DrawInfo);
+            layout.cullSlots = static_cast<uint64_t>(capacity) * drawStride;
             layout.groupCounts = layout.cullSlots + static_cast<uint64_t>(capacity) * sizeof(uint32_t);
             layout.drawCounts = layout.groupCounts + groups * sizeof(uint32_t);
             layout.stats = layout.drawCounts + gfx::MAX_DRAW_RUNS * sizeof(uint32_t);
             layout.sortKeys = layout.stats + CULL_STATS_WORDS * sizeof(uint32_t);
             layout.sortCapacity = getBlendSortCapacity(capacity);
             layout.sortDraws = layout.sortKeys + static_cast<uint64_t>(layout.sortCapacity) * 2 * sizeof(uint32_t);
-            layout.size = layout.sortDraws + static_cast<uint64_t>(layout.sortCapacity) * sizeof(gfx::DrawInfo);
+            layout.size = layout.sortDraws + static_cast<uint64_t>(layout.sortCapacity) * drawStride;
             return layout;
         }
 
@@ -296,6 +297,7 @@ namespace rasm
         ZoneScoped;
 
         const auto frame = static_cast<uint32_t>(frameCount);
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
         PickSlot &slot = picks->slots[frame];
         // The frame's picks, side by side: their views, their rects inside them, and the room they need.
         uint32_t chosen[MAX_FRAME_PICKS] = {};
@@ -408,7 +410,7 @@ namespace rasm
         {
             const uint32_t chunks = std::max(glyphChunks, slot.glyphChunkCapacity);
             const uint32_t batches = std::max(glyphBatches, slot.glyphBatchCapacity);
-            const uint64_t size = getGlyphCullLayout(chunks, batches).size;
+            const uint64_t size = getGlyphCullLayout(chunks, batches, ctx.getIndirectDrawStride()).size;
             if (slot.glyphCull.isValid())
                 pickGlyphs = ctx.resizeBuffer(slot.glyphCull, size);
             else
@@ -417,7 +419,7 @@ namespace rasm
             slot.glyphChunkCapacity = pickGlyphs ? chunks : 0;
             slot.glyphBatchCapacity = pickGlyphs ? batches : 0;
         }
-        const GlyphCullLayout glyphLayout = getGlyphCullLayout(slot.glyphChunkCapacity, slot.glyphBatchCapacity);
+        const GlyphCullLayout glyphLayout = getGlyphCullLayout(slot.glyphChunkCapacity, slot.glyphBatchCapacity, ctx.getIndirectDrawStride());
 
         // The slot's targets, culling buffer and host copy grow to what the frame needs, and stay.
         bool resources = pipelines;
@@ -438,7 +440,7 @@ namespace rasm
         if (resources && slot.cullCapacity < drawCapacity)
         {
             const uint32_t capacity = std::max(drawCapacity, slot.cullCapacity * 2);
-            const uint64_t size = getPickCullLayout(capacity).size;
+            const uint64_t size = getPickCullLayout(capacity, drawStride).size;
             if (slot.cull.isValid())
                 resources = ctx.resizeBuffer(slot.cull, size);
             else
@@ -473,7 +475,7 @@ namespace rasm
         const uint32_t timer = beginGpuTimer(commandBuffer, "Pick");
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE | PipelineStage::GRAPHICS);
         const uint64_t cullAddress = ctx.getBufferDeviceAddress(slot.cull);
-        const PickCullLayout layout = getPickCullLayout(slot.cullCapacity);
+        const PickCullLayout layout = getPickCullLayout(slot.cullCapacity, drawStride);
         for (uint32_t i = 0; i < chosenCount; ++i)
         {
             PickRequest &request = picks->requests[chosen[i]];
@@ -594,9 +596,9 @@ namespace rasm
                 const gfx::PushConstants pushConstants{.scene = sceneAddress, .firstDraw = run.first, .argument = argument};
                 ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
                 if (view.culled)
-                    ctx.drawIndexedIndirectCount(commandBuffer, slot.cull, run.first * sizeof(gfx::DrawInfo), slot.cull, layout.drawCounts + r * sizeof(uint32_t), run.count, sizeof(gfx::DrawInfo));
+                    ctx.drawIndexedIndirectCount(commandBuffer, slot.cull, run.first * drawStride, slot.cull, layout.drawCounts + r * sizeof(uint32_t), run.count, drawStride);
                 else
-                    ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * sizeof(gfx::DrawInfo), run.count, sizeof(gfx::DrawInfo));
+                    ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * drawStride, run.count, drawStride);
             }
             if (glyphs)
             {

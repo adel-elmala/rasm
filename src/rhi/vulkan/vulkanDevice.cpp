@@ -623,6 +623,9 @@ namespace rasm::rhi
         const uint32_t timestampBits = device.queue_families[queueIndexRet.value()].timestampValidBits;
         timestampMask = timestampBits >= 64 ? ~0ull : (1ull << timestampBits) - 1;
         timestampPeriod = physicalDevice.properties.limits.timestampPeriod;
+        // A copy's buffer offset only needs the format's block and 4 bytes; 16 keeps every row aligned for the copy
+        // engine. Rows are packed (bufferRowLength 0), and an indirect draw is a VkDrawIndexedIndirectCommand.
+        facts = {.copyOffsetAlignment = 16, .copyRowAlignment = 1, .indirectDrawStride = sizeof(VkDrawIndexedIndirectCommand)};
         VkPhysicalDeviceVulkan12Properties vulkan12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
         VkPhysicalDeviceMaintenance4Properties maintenance4 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES, &vulkan12};
         VkPhysicalDeviceProperties2 properties2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &maintenance4};
@@ -787,7 +790,7 @@ namespace rasm::rhi
         VkBufferDeviceAddressInfo bufferAddressInfo = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
         bufferAddressInfo.buffer = buffer->buffer;
         if (desc.usage != BufferUsage::TRANSFER)
-            buffer->deviceAddress = vk.vkGetBufferDeviceAddress(device.device, &bufferAddressInfo);
+            buffer->gpuReference = vk.vkGetBufferDeviceAddress(device.device, &bufferAddressInfo);
 
         setObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<uint64_t>(buffer->buffer), desc.name);
         return buffer;
@@ -855,19 +858,20 @@ namespace rasm::rhi
         vk.vkGetDeviceImageMemoryRequirements(device.device, &info, &requirements);
         return {.size = requirements.memoryRequirements.size,
                 .alignment = requirements.memoryRequirements.alignment,
-                .memoryTypeBits = requirements.memoryRequirements.memoryTypeBits};
+                .heapKind = requirements.memoryRequirements.memoryTypeBits};
     }
 
-    Heap *VulkanDevice::createHeap(uint64_t size, uint64_t alignment, uint32_t memoryTypeBits, const std::string &name)
+    // The heap kind is the memory types the textures in it may use.
+    Heap *VulkanDevice::createHeap(uint64_t size, uint64_t alignment, uint32_t heapKind, const std::string &name)
     {
-        const VkMemoryRequirements requirements = {.size = size, .alignment = alignment, .memoryTypeBits = memoryTypeBits};
+        const VkMemoryRequirements requirements = {.size = size, .alignment = alignment, .memoryTypeBits = heapKind};
         VmaAllocationCreateInfo allocInfo = {};
         allocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         allocInfo.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 
         auto *heap = new VulkanHeap();
         heap->size = size;
-        heap->memoryTypeBits = memoryTypeBits;
+        heap->heapKind = heapKind;
         auto result = vmaAllocateMemory(allocator, &requirements, &allocInfo, &heap->allocation, nullptr);
         if (result != VK_SUCCESS)
         {

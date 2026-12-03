@@ -23,6 +23,8 @@ namespace rasm::rhi
     {
         device = &targetDevice;
         queue = queueType;
+        copyOffsetAlignment = device->getFacts().copyOffsetAlignment;
+        copyRowAlignment = device->getFacts().copyRowAlignment;
         const bool transfer = queue == QueueType::TRANSFER;
         const std::string name = transfer ? "Load Upload" : "Upload";
         staging = device->createBuffer({.name = name + " Staging Ring", .usage = BufferUsage::TRANSFER, .size = RING_SIZE, .hostVisible = true});
@@ -130,9 +132,9 @@ namespace rasm::rhi
             return false;
 
         const FormatBlock block = getFormatBlock(dst->desc.format);
-        // A copy into an image starts at a multiple of the block size; 16 as well keeps the rows of every format
-        // aligned for the copy engine. lcm(16, bytes): 16 for 4, 8 and 16 bytes, 48 for 3 and 12.
-        const uint64_t alignment = std::lcm<uint64_t>(16, block.bytes);
+        // A copy into an image starts at a multiple of the block size and of the device's copy offset alignment.
+        // lcm(16, bytes), Vulkan's: 16 for 4, 8 and 16 bytes, 48 for 3 and 12.
+        const uint64_t alignment = std::lcm<uint64_t>(copyOffsetAlignment, block.bytes);
         uint64_t budget = maxBytes;
         for (; progress.mip < levelCount; ++progress.mip, progress.row = 0)
         {
@@ -140,26 +142,42 @@ namespace rasm::rhi
             const uint32_t width = std::max(1u, dst->desc.width >> mip);
             const uint32_t height = std::max(1u, dst->desc.height >> mip);
             const uint64_t rowBytes = static_cast<uint64_t>((width + block.width - 1) / block.width) * block.bytes;
+            // A row takes rowPitch bytes of the ring: rowBytes rounded up to the device's row alignment (1 on Vulkan).
+            const uint64_t rowPitch = (rowBytes + copyRowAlignment - 1) / copyRowAlignment * copyRowAlignment;
             const uint32_t blockRows = (height + block.height - 1) / block.height;
-            assert(rowBytes <= MAX_CHUNK_SIZE && levels[mip].size == rowBytes * blockRows);
-            const uint32_t rowsPerChunk = static_cast<uint32_t>(std::min<uint64_t>(MAX_CHUNK_SIZE / rowBytes, blockRows));
+            assert(rowPitch <= MAX_CHUNK_SIZE && levels[mip].size == rowBytes * blockRows);
+            const uint32_t rowsPerChunk = static_cast<uint32_t>(std::min<uint64_t>(MAX_CHUNK_SIZE / rowPitch, blockRows));
 
             const auto *bytes = static_cast<const uint8_t *>(levels[mip].data);
             while (progress.row < blockRows)
             {
                 const uint32_t row = progress.row;
-                if (budget < rowBytes && budget != maxBytes)
+                if (budget < rowPitch && budget != maxBytes)
                     return true;
-                const uint32_t rows = std::min({rowsPerChunk, blockRows - row, static_cast<uint32_t>(std::max<uint64_t>(1, std::min<uint64_t>(budget, MAX_CHUNK_SIZE) / rowBytes))});
-                const uint64_t size = rows * rowBytes;
+                const uint32_t rows = std::min({rowsPerChunk, blockRows - row, static_cast<uint32_t>(std::max<uint64_t>(1, std::min<uint64_t>(budget, MAX_CHUNK_SIZE) / rowPitch))});
+                const uint64_t size = rows * rowPitch;
                 if (maxBytes != UINT64_MAX && !hasRoom(size, alignment))
                     return true;
                 uint64_t ringOffset = 0;
-                if (!allocate(size, alignment, ringOffset) || !device->fillBuffer(staging, bytes + row * rowBytes, size, ringOffset))
+                if (!allocate(size, alignment, ringOffset))
+                    return false;
+                bool filled = true;
+                if (rowPitch == rowBytes)
+                    filled = device->fillBuffer(staging, bytes + row * rowBytes, size, ringOffset);
+                for (uint32_t r = 0; filled && rowPitch != rowBytes && r < rows; ++r)
+                    filled = device->fillBuffer(staging, bytes + (row + r) * rowBytes, rowBytes, ringOffset + r * rowPitch);
+                if (!filled)
                     return false;
                 const uint32_t y = row * block.height;
                 const bool last = mip + 1 == levelCount && row + rows == blockRows;
-                pendingTextureCopies.push_back({.dst = dst, .srcOffset = ringOffset, .mip = mip, .y = y, .height = std::min(rows * block.height, height - y), .discard = mip == 0 && row == 0, .last = last});
+                pendingTextureCopies.push_back({.dst = dst,
+                                                .srcOffset = ringOffset,
+                                                .mip = mip,
+                                                .rowPitch = static_cast<uint32_t>(rowPitch),
+                                                .y = y,
+                                                .height = std::min(rows * block.height, height - y),
+                                                .discard = mip == 0 && row == 0,
+                                                .last = last});
                 progress.row += rows;
                 budget -= std::min(budget, size);
             }

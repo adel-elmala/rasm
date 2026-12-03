@@ -278,7 +278,7 @@ namespace
             std::memcpy(dst->bytes.data() + copy.dstOffset, src->bytes.data() + copy.srcOffset, copy.size);
         }
 
-        // Rows [y, y + height) of the mip, as whole rows of blocks, from the staging bytes at srcOffset.
+        // Rows [y, y + height) of the mip, as whole rows of blocks, from the staging bytes at srcOffset, rowPitch apart.
         void execute(Buffer *source, const TextureCopy &copy)
         {
             auto *src = static_cast<FakeBuffer *>(source);
@@ -287,14 +287,23 @@ namespace
             const uint32_t width = std::max(1u, dst->desc.width >> copy.mip);
             const uint64_t rowBytes = static_cast<uint64_t>((width + block.width - 1) / block.width) * block.bytes;
             const uint64_t offset = copy.y / block.height * rowBytes;
-            const uint64_t size = (copy.height + block.height - 1) / block.height * rowBytes;
+            const uint64_t rows = (copy.height + block.height - 1) / block.height;
             if (!isLive(source) || copy.mip >= dst->mips.size() || copy.y % block.height != 0 || copy.srcOffset % block.bytes != 0 ||
-                copy.srcOffset + size > src->bytes.size() || offset + size > dst->mips[copy.mip].size())
+                copy.srcOffset % facts.copyOffsetAlignment != 0 || copy.rowPitch < rowBytes || copy.rowPitch % facts.copyRowAlignment != 0 ||
+                copy.srcOffset + rows * copy.rowPitch > src->bytes.size() || offset + rows * rowBytes > dst->mips[copy.mip].size())
             {
                 ++badCopies;
                 return;
             }
-            std::memcpy(dst->mips[copy.mip].data() + offset, src->bytes.data() + copy.srcOffset, size);
+            for (uint64_t row = 0; row < rows; ++row)
+                std::memcpy(dst->mips[copy.mip].data() + offset + row * rowBytes, src->bytes.data() + copy.srcOffset + row * copy.rowPitch, rowBytes);
+        }
+
+        // A backend's copy rules (DeviceFacts), before the UploadManager reads them in initialize.
+        void setCopyAlignment(uint32_t offsetAlignment, uint32_t rowAlignment)
+        {
+            facts.copyOffsetAlignment = offsetAlignment;
+            facts.copyRowAlignment = rowAlignment;
         }
 
         FakeQueue queue;
@@ -825,6 +834,32 @@ TEST_CASE_FIXTURE(UploadFixture, "an RGB8 texture's copies start at a multiple o
     CHECK(data.arrived());
     for (const auto &copy : device.queue.submissions.at(0).textureCopies)
         CHECK(copy.srcOffset % 48 == 0);
+}
+
+TEST_CASE("with a device's row alignment, each row starts a pitch apart in the ring, and the texture arrives intact")
+{
+    // D3D12's rules: copies at multiples of 512 bytes, rows 256 bytes apart. 10 x 6 RGBA8 rows are 40 bytes, a BC7
+    // 20 x 8 row of blocks 80 bytes.
+    FakeDevice device;
+    device.setCopyAlignment(512, 256);
+    UploadManager uploads;
+    REQUIRE(uploads.initialize(device, QueueType::GRAPHICS));
+    TextureData color(Format::R8G8B8A8_UNORM, 10, 6, 3, 21);
+    TextureData blocks(Format::BC7_UNORM, 20, 8, 2, 22);
+    REQUIRE(uploads.uploadTexture(&color.texture, color.levels.data(), 3));
+    REQUIRE(uploads.uploadTexture(&blocks.texture, blocks.levels.data(), 2));
+    REQUIRE(uploads.flush());
+    device.finishGpuWork();
+
+    CHECK(color.arrived());
+    CHECK(blocks.arrived());
+    for (const auto &copy : device.queue.submissions.at(0).textureCopies)
+    {
+        CHECK(copy.srcOffset % 512 == 0);
+        CHECK(copy.rowPitch == 256);
+    }
+    uploads.cleanup();
+    CHECK(device.badCopies == 0);
 }
 
 TEST_CASE_FIXTURE(UploadFixture, "filling a texture twice in one batch starts a new batch, and the second fill wins")

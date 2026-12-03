@@ -71,6 +71,8 @@ namespace rasm::rhi
 
         Device*                     device              = nullptr;
         QueueType                   queue               = QueueType::GRAPHICS;
+        uint64_t                    copyOffsetAlignment = 16;   // DeviceFacts, read in initialize
+        uint64_t                    copyRowAlignment    = 1;
         Buffer*                     staging             = nullptr;
         Fence*                      fence               = nullptr;
         Batch                       batches[2]          = {};

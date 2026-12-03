@@ -20,7 +20,7 @@ namespace rasm
         uint32_t                        commandCapacity                         = 0;
     };
 
-    GlyphCullLayout                     getGlyphCullLayout(uint32_t chunkCapacity, uint32_t batchCapacity);
+    GlyphCullLayout                     getGlyphCullLayout(uint32_t chunkCapacity, uint32_t batchCapacity, uint32_t drawStride);
     void                                writeGlyphCullPointers(gfx::SceneData& sceneData, uint64_t address, const GlyphCullLayout& layout, uint32_t chunkCapacity, uint32_t batchCapacity);
 
 }

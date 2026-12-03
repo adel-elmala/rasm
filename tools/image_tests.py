@@ -4,6 +4,7 @@
     python tools/image_tests.py --lavapipe                      # run every test, print a table
     python tools/image_tests.py --lavapipe --update             # render new goldens into tests/golden/lavapipe
     python tools/image_tests.py --lavapipe --update --scenes sponza,taa
+    python tools/image_tests.py --lavapipe --backend vulkan     # the backend the tests render with (only vulkan works yet)
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
 mesa-dist-win 26.3.0, pinned by its SHA-256. Nothing is downloaded or run without that flag. It works on Windows
@@ -122,6 +123,8 @@ def main():
     parser.add_argument("--update", action="store_true", help="write the rendered images as the new goldens")
     parser.add_argument("--scenes", help="only these tests, comma-separated (rasm_image_tests --list names them)")
     parser.add_argument("--fetch-only", action="store_true", help="fetch lavapipe and Sponza, print the driver's manifest path, run nothing")
+    parser.add_argument("--backend", choices=["vulkan", "d3d12", "metal", "webgpu"], default="vulkan",
+                        help="the backend the tests render with, compared with the same goldens (default vulkan; the others are not built yet)")
     args = parser.parse_args()
 
     if not args.lavapipe:
@@ -151,6 +154,7 @@ def main():
         command.append("--update")
     if args.scenes:
         command += ["--scenes", scenes]
+    command += ["--backend", args.backend]
 
     result = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     log = result.stdout

@@ -182,7 +182,7 @@ TEST_CASE("the glyph shapes have LODs that share their vertices, coarser and wit
 
 TEST_CASE("a glyph buffer's parts follow one another, a word per glyph of the batches for the slots and the list")
 {
-    const rasm::GlyphCullLayout layout = rasm::getGlyphCullLayout(3, 10);
+    const rasm::GlyphCullLayout layout = rasm::getGlyphCullLayout(3, 10, sizeof(rasm::gfx::DrawInfo));
     CHECK(layout.chunks == sizeof(rasm::gfx::GlyphCullHeader));
     CHECK(layout.batches == layout.chunks + 3 * sizeof(rasm::gfx::GlyphChunkSlot));
     CHECK(layout.commands == layout.batches + 10 * sizeof(uint32_t));
@@ -194,6 +194,10 @@ TEST_CASE("a glyph buffer's parts follow one another, a word per glyph of the ba
     CHECK(layout.size == layout.list + 10 * rasm::gfx::GLYPH_BATCH_GLYPHS * sizeof(uint32_t));
     // The commands are read as DrawInfos: 4-byte aligned.
     CHECK(layout.commands % 4 == 0);
+    // A backend's longer indirect record (D3D12's 28 bytes) spaces the commands out.
+    const rasm::GlyphCullLayout longer = rasm::getGlyphCullLayout(3, 10, 28);
+    CHECK(longer.commands == layout.commands);
+    CHECK(longer.slots == longer.commands + 2 * longer.commandCapacity * 28);
 }
 
 TEST_CASE("data lines carry a value per vertex, each its point's, and lines without values are white beside them")

@@ -107,7 +107,8 @@ namespace rasm
         uint64_t                        size                                                                = 0;
     };
 
-    ParticleViewLayout                  getParticleViewLayout(uint32_t groups, uint32_t entries, uint32_t sortCapacity);
+    ParticleViewLayout                  getParticleViewLayout(uint32_t groups, uint32_t entries, uint32_t sortCapacity, uint32_t drawStride);
+    uint64_t                            getParticleDrawsBytes(uint32_t drawStride);
     // The host-visible frame buffer's parts: the frame, a ParticleView per scene view and one for the step, then the
     // steps and the groups.
     uint64_t                            getParticleStepsOffset();

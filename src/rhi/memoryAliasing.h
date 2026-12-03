@@ -10,7 +10,7 @@ namespace rasm::rhi
     {
         uint64_t            size                = 0;
         uint64_t            alignment           = 1;
-        uint32_t            memoryTypeBits      = 0;
+        uint32_t            heapKind            = 0;
         uint32_t            firstPass           = 0;
         uint32_t            lastPass            = 0;
     };
@@ -25,7 +25,7 @@ namespace rasm::rhi
     {
         uint64_t            size                = 0;
         uint64_t            alignment           = 1;
-        uint32_t            memoryTypeBits      = 0;
+        uint32_t            heapKind            = 0;
     };
 
     void                    packAliased(const AliasRequest* requests, uint32_t count, AliasPlacement* placements, std::vector<AliasHeap>& heaps);

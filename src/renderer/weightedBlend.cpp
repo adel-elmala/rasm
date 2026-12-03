@@ -295,7 +295,7 @@ namespace rasm
             drawBlendRun(viewIndex, view.weightedRun, shaded.weightedPipeline);
         if (view.drawWeightedGlyphs)
         {
-            const GlyphCullLayout layout = getGlyphCullLayout(view.glyphChunkCapacity[frame], view.glyphBatchCapacity[frame]);
+            const GlyphCullLayout layout = getGlyphCullLayout(view.glyphChunkCapacity[frame], view.glyphBatchCapacity[frame], ctx.getIndirectDrawStride());
             CullMode cullMode = gpuScene->drawLists[view.scene.index].glyphCullMode;
             if (view.mirrored && cullMode != CullMode::NONE)
                 cullMode = CullMode::FRONT;
