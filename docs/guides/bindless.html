@@ -639,7 +639,7 @@ free(slot):
   <tr><th>API</th><th>The big array is</th><th>The shader writes</th></tr>
   <tr><td>Vulkan, descriptor indexing</td><td>A descriptor set with one large, partially bound binding</td><td><samp>textures[i]</samp></td></tr>
   <tr><td>Vulkan, descriptor buffers (<samp>VK_EXT_descriptor_buffer</samp>)</td><td>A plain GPU buffer. The app asks the driver for each descriptor's bytes and copies them in itself; no sets or pools.</td><td><samp>textures[i]</samp>, same as above</td></tr>
-  <tr><td>Direct3D 12</td><td>A shader-visible descriptor heap</td><td><samp>ResourceDescriptorHeap[i]</samp> (Shader Model 6.6), or an unbounded array</td></tr>
+  <tr><td>Direct3D 12</td><td>A shader-visible descriptor heap</td><td><samp>ResourceDescriptorHeap[i]</samp> (Shader Model 6.6), or an unbounded array (<a href="d3d12.html#heaps">Direct3D 12</a>)</td></tr>
   <tr><td>Metal</td><td>An argument buffer that holds texture references</td><td>a field of the argument buffer</td></tr>
 </table>
 </div>
@@ -891,7 +891,7 @@ free(slot):
 <ul>
   <li>The Vulkan specification, chapter "Resource Descriptors", and the <i>VK_EXT_descriptor_indexing</i> and <i>VK_EXT_descriptor_buffer</i> extension specifications.</li>
   <li>Khronos, <i>Vulkan Guide</i>: the chapter on descriptor indexing.</li>
-  <li>Microsoft, <i>HLSL Shader Model 6.6</i>: "Dynamic Resources" (<samp>ResourceDescriptorHeap</samp>).</li>
+  <li>Microsoft, <i>HLSL Shader Model 6.6</i>: "Dynamic Resources" (<samp>ResourceDescriptorHeap</samp>). <a href="d3d12.html#heaps">Direct3D 12</a> shows D3D12's heaps, the root signature, and one index for a texture and its sampler.</li>
   <li>Matt Pettineo, <i>Bindless Texturing for Deferred Rendering and Decals</i> (2016).</li>
 </ul>
 

@@ -563,7 +563,7 @@ if (notNull((*scene).stats))
     <text x="550" y="282" class="mid">DXIL sm_6_6 (RASM_DXIL)</text>
     <text x="550" y="302" class="mid small">291 variants compile, structs checked</text>
   </svg>
-  <figcaption>One set of files, two builds. Vulkan's build is checked by comparing the SPIR-V with <samp>main</samp>'s; the DXIL build by compiling it (there is no D3D12 device yet) and checking each shader's structs against the C++ ones.</figcaption>
+  <figcaption>One set of files, two builds. Vulkan's build is checked by comparing the SPIR-V with <samp>main</samp>'s; the DXIL build by compiling it and checking each shader's structs against the C++ ones. The D3D12 device runs DXIL so far only in the backend image tests, not the renderer's shaders.</figcaption>
 </figure>
 
 <h3>What gpuPtr.slang holds</h3>
@@ -628,8 +628,8 @@ python tools/dxil_check.py</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The 64 bits</td><td>address, or index and offset</td><td>The device makes the number once, when it makes the buffer, and keeps it in <code>rhi::Buffer::gpuReference</code>, which <code>RenderContext::getBufferDeviceAddress</code> returns; the CPU code only adds offsets to it. Vulkan only today: a buffer device address. D3D12's index and offset come with its backend (development plan, phase 6), with no change above the device.</td></tr>
-  <tr><td>A texture's index</td><td>slot, and the sampler in the high bits</td><td>The device makes it too: the slot ORed with its sampler's <code>rhi::Sampler::textureIndexBits</code>, which <code>getBindlessTextureIndex</code> returns. Vulkan's bits are 0, so the index is the slot.</td></tr>
+  <tr><td>The 64 bits</td><td>address, or index and offset</td><td>The device makes the number once, when it makes the buffer, and keeps it in <code>rhi::Buffer::gpuReference</code>, which <code>RenderContext::getBufferDeviceAddress</code> returns; the CPU code only adds offsets to it. On Vulkan a buffer device address. The D3D12 device makes only staging and readback buffers so far, so its index and offset come with phase 6 PR 6 (<a href="d3d12.html#in-rasm">Direct3D 12</a>), with no change above the device.</td></tr>
+  <tr><td>A texture's index</td><td>slot, and the sampler in the high bits</td><td>The device makes it too: the slot ORed with its sampler's <code>rhi::Sampler::textureIndexBits</code>, which <code>getBindlessTextureIndex</code> returns. Vulkan's bits are 0, so the index is the slot. D3D12's are the sampler's slot in the sampler heap, shifted up 16 bits.</td></tr>
   <tr><td>The type's name</td><td><var>Ref</var>&lt;<var>T</var>&gt;</td><td><code>GpuPtr</code>&lt;<var>T</var>&gt;: the only generic type RASM's shaders define.</td></tr>
   <tr><td>Converted code</td><td>every shader</td><td>Every pass and library, and the inline shaders of examples 01, 04, 06 and 33. The other shaders of tests and the C API's Python test are an application's own and still write the Vulkan forms.</td></tr>
   <tr><td>One field</td><td>name and byte offset</td><td>The same, with the offsets as constants beside the three structs that need them, checked by a test.</td></tr>
@@ -667,7 +667,7 @@ python tools/dxil_check.py</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>DXIL is compiled but never run: the D3D12 device comes next in phase 6, and then the image tests show whether it reads what Vulkan reads. Examples 01 and 06 push arrays of words, which a D3D12 constant buffer spreads over 16-byte rows, and TAA packs two texture indices in one word, leaving no bits for their samplers: they change when D3D12 runs them. WGSL follows with WebGPU's storage pools.</p>
+  <p>The renderer's DXIL is compiled but not run yet: the D3D12 device is in its bring-up (<a href="d3d12.html">Direct3D 12</a>), and runs only the backend image tests' full-screen pass so far. Once it has buffers and textures (phase 6 PR 6), the image tests show whether it reads what Vulkan reads. Examples 01 and 06 push arrays of words, which a D3D12 constant buffer spreads over 16-byte rows, and TAA packs two texture indices in one word, leaving no bits for their samplers: they change when D3D12 runs them. WGSL follows with WebGPU's storage pools.</p>
 </div>
 
 <h3>Further reading</h3>

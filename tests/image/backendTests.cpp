@@ -26,7 +26,7 @@ namespace
     // constants and the blend apart: red grows to the right, green down (uv v = 0 is the top row), blue rings around the
     // centre, a white disc in the top-left quarter, and the alpha grows to the right, blended premultiplied over the
     // clear color. Push constants are 16 bytes on every backend: one float4, a tint.
-    const char *const FULLSCREEN_SHADER = R"(
+    constexpr const char *FULLSCREEN_SHADER = R"(
 struct TestPushConstants
 {
     float4 tint;

@@ -287,7 +287,7 @@ namespace rasm::rhi
         // of 512; an indexed indirect draw's record starts with the ExecuteIndirect command's two root constants.
         facts = {.copyOffsetAlignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
                  .copyRowAlignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
-                 .indirectDrawStride = DRAW_CONSTANTS_WORDS * 4 + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)};
+                 .indirectDrawStride = static_cast<uint32_t>(DRAW_CONSTANTS_WORDS * sizeof(uint32_t) + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS))};
         for (const uint32_t samples : {2u, 4u, 8u})
         {
             bool supported = true;

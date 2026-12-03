@@ -649,7 +649,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <table>
   <tr><th>API</th><th>Who places barriers</th><th>How</th></tr>
   <tr><td>Vulkan</td><td>the program</td><td>pipeline barriers with stages, accesses and layouts; events for split barriers</td></tr>
-  <tr><td>Direct3D 12</td><td>the program</td><td>resource barriers between <b>resource states</b> (a state is roughly layout + access); "enhanced barriers" add Vulkan-like stages and accesses; split barriers with begin and end</td></tr>
+  <tr><td>Direct3D 12</td><td>the program</td><td>resource barriers between <b>resource states</b> (a state is roughly layout + access); "enhanced barriers" add Vulkan-like stages and accesses (<a href="d3d12.html#barriers">Direct3D 12</a>); split barriers with begin and end</td></tr>
   <tr><td>Metal</td><td>the driver, by default</td><td>tracks hazards per resource; resources can opt out ("untracked") and use fences or events instead</td></tr>
   <tr><td>WebGPU</td><td>the implementation, always</td><td>tracks every use inside and between passes; the program never writes a barrier</td></tr>
 </table>
@@ -965,7 +965,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <li>The Khronos Group, <i>Synchronization Examples</i>, on the Vulkan-Docs wiki: barriers for common cases.</li>
   <li>Hans-Kristian Arntzen, <i>Yet another blog explaining Vulkan synchronization</i> (2019).</li>
   <li>Matthäus Chajdas, <i>Vulkan barriers explained</i>, GPUOpen (2017).</li>
-  <li>Microsoft, <i>Direct3D 12</i> documentation: "Using resource barriers to synchronize resource states", and "Enhanced barriers".</li>
+  <li>Microsoft, <i>Direct3D 12</i> documentation: "Using resource barriers to synchronize resource states", and "Enhanced barriers". <a href="d3d12.html#barriers">Direct3D 12</a> maps each field to Vulkan's.</li>
 </ul>
 
 </main>
