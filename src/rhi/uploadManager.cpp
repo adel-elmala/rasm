@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <numeric>
 #include <string>
+#include <utility>
 
 namespace rasm::rhi
 {
@@ -196,7 +198,7 @@ namespace rasm::rhi
         // begin() resets the command buffer and the timer, so the GPU must be done with its previous submit; reclaim
         // reads the timer first.
         auto &batch = batches[currentBatch];
-        bool recorded = device->waitForFence(fence, batch.fenceValue, UINT64_MAX);
+        bool recorded = waitForFence(fence, batch.fenceValue);
         reclaim();
         if (recorded && batch.timer)
             device->resetQueries(batch.timer);
@@ -319,7 +321,7 @@ namespace rasm::rhi
             return nullptr;
 
         AcquireBatch &batch = acquireBatches[currentAcquire];
-        bool recorded = batch.submit.fence == nullptr || device->waitForFence(batch.submit.fence, batch.submit.value, UINT64_MAX);
+        bool recorded = batch.submit.fence == nullptr || waitForFence(batch.submit.fence, batch.submit.value);
         recorded = recorded && batch.commandBuffer->begin();
         if (recorded)
         {
@@ -346,6 +348,22 @@ namespace rasm::rhi
         currentAcquire = (currentAcquire + 1) % ACQUIRE_BATCHES;
     }
 
+    uint64_t UploadManager::takeWaitNanoseconds()
+    {
+        return std::exchange(waitNanoseconds, 0);
+    }
+
+    // A wait the GPU is not done with yet is timed, so a frame's CPU work leaves it out (RenderContext::takeCpuWaitMs, P41).
+    bool UploadManager::waitForFence(Fence *waited, uint64_t value)
+    {
+        if (device->getFenceValue(waited) >= value)
+            return true;
+        const auto start = std::chrono::steady_clock::now();
+        const bool done = device->waitForFence(waited, value, UINT64_MAX);
+        waitNanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        return done;
+    }
+
     uint64_t UploadManager::takeGpuNanoseconds()
     {
         reclaim();
@@ -366,7 +384,7 @@ namespace rasm::rhi
         for (const auto &batch : batches)
         {
             if (std::find(batch.buffers.begin(), batch.buffers.end(), buffer) != batch.buffers.end() &&
-                !device->waitForFence(fence, batch.fenceValue, UINT64_MAX))
+                !waitForFence(fence, batch.fenceValue))
                 spdlog::error("Failed to wait for the uploads to a buffer that is being destroyed.");
         }
     }
@@ -381,7 +399,7 @@ namespace rasm::rhi
         for (const auto &batch : batches)
         {
             if (std::find(batch.textures.begin(), batch.textures.end(), texture) != batch.textures.end() &&
-                !device->waitForFence(fence, batch.fenceValue, UINT64_MAX))
+                !waitForFence(fence, batch.fenceValue))
                 spdlog::error("Failed to wait for the uploads to a texture that is being destroyed.");
         }
     }
@@ -401,7 +419,7 @@ namespace rasm::rhi
         if (head + padding + size - tail > RING_SIZE)
         {
             // Full: submit what is pending and wait for every copy, which frees the whole ring.
-            if (!flush() || !device->waitForFence(fence, submittedValue, UINT64_MAX))
+            if (!flush() || !waitForFence(fence, submittedValue))
                 return false;
             tail = head;
         }

@@ -25,12 +25,17 @@ namespace rasm::rhi
 
     constexpr uint32_t                  NO_DESCRIPTOR           = UINT32_MAX;
 
-    // The one root signature's parameters (D3D12Device::createRootSignature): the 16 bytes of push constants at b0, and
-    // the draw constants at b1 (gpuPtr.slang's DrawConstants): the draw's index in its call, which ExecuteIndirect
+    // The one root signature's parameters (D3D12Device::createRootSignature): the 16 bytes of push constants at b0, the
+    // draw constants at b1 (gpuPtr.slang's DrawConstants): the draw's index in its call, which ExecuteIndirect
     // counts up itself (an incrementing constant), and the first instance of a direct draw.
     constexpr uint32_t                  PUSH_CONSTANTS_ROOT     = 0;
     constexpr uint32_t                  DRAW_CONSTANTS_ROOT     = 1;
     constexpr uint32_t                  DRAW_CONSTANTS_WORDS    = 2;
+    // The view's scene data as a constant buffer at b2 (core.slang's gSceneData), from the first 8 bytes of the push
+    // constants (D3D12CommandBuffer::pushConstants): read through the constant cache, where every thread reads the same
+    // words (P39).
+    constexpr uint32_t                  SCENE_CONSTANTS_ROOT    = 2;
+    constexpr uint32_t                  ZERO_CONSTANTS_BYTES    = 4096;     // b2's zeros before a scene data is named: more than a SceneData
 
     // The shader-visible resource heap, which every shader indexes directly: a bindless texture's slot is its heap index
     // (getTexture reads the low 16 bits of its index), the storage images follow at STORAGE_IMAGE_HEAP_BASE

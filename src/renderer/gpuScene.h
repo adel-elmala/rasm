@@ -18,6 +18,9 @@
 namespace rasm
 {
 
+    // A view's scene data starts at a multiple of 256 bytes in its buffer: D3D12 reads it as a constant buffer (P39).
+    constexpr uint64_t                  SCENE_DATA_STRIDE                                                   = (sizeof(gfx::SceneData) + 255) / 256 * 256;
+
     // The words of the cull stats buffer. Must match the STATS_* constants in shaders/passes/cull.slang,
     // shaders/passes/lightClusters.slang and shaders/passes/glyphCull.slang.
     constexpr uint32_t                  CULL_STATS_DRAWS                                                    = 0;

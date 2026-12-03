@@ -1128,6 +1128,7 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, previousViewProjection) == 1736, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, textureLodBias) == 1808, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(SceneData) % 8 == 0, "views' SceneData sit one after another, so their pointers must stay 8-byte aligned");
+    static_assert(sizeof(SceneData) % 16 == 8, "core.slang's SceneDataRows (DXIL) is SceneData's 16-byte rows and a uint2");
     static_assert(offsetof(SceneData, shadowedLightCount) == 140, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, vertsPtr) == 144, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, instancesPtr) == 160, "SceneData must match the shader's scalar layout");

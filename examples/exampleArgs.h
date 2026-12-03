@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
+#include <string>
+#include <utility>
 #include <vector>
 
 // The flags that control a run of any example, which verify-change passes to all of them. An example's own feature
@@ -30,6 +33,8 @@
 //   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with
 //                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs, cpuWorkMs and
 //                      cpuThreadMs, and exampleExit writes them to <file.json>
+//   --stats-timers     with --stats, also every GPU timer's time per measured frame (FrameStats::gpuTimers, by name; a
+//                      name timed several times in a frame, once per view, adds up), for tools/perf_compare.py --timers
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
 //   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (vulkan runs every example; d3d12, with RASM_D3D12,
@@ -50,10 +55,12 @@ struct ExampleArgs
     int                     backend         = -1;       // a rasm::Backend, -1 the example's own
     const char*             stats           = nullptr;
     uint32_t                statsWarmup     = 200;
+    bool                    statsTimers     = false;
     std::vector<float>      gpuFrameMs;                 // --stats: one per frame past the warm-up
     std::vector<float>      cpuFrameMs;
     std::vector<float>      cpuWorkMs;
     std::vector<float>      cpuThreadMs;
+    std::vector<std::pair<std::string, std::vector<float>>> timers; // --stats-timers: each GPU timer's name and times, in the frame's order
     uint32_t                frames          = 60;
     const char*             out             = "frame.png";
     uint32_t                frame           = 0;        // frames exampleRunning let start
@@ -71,6 +78,7 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
         args.headless       = args.headless     || std::strcmp(argv[i], "--headless") == 0;
         args.noCache        = args.noCache      || std::strcmp(argv[i], "--no-cache") == 0;
         args.shaderPackOnly = args.shaderPackOnly || std::strcmp(argv[i], "--shader-pack-only") == 0;
+        args.statsTimers    = args.statsTimers  || std::strcmp(argv[i], "--stats-timers") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--frames") == 0)
             args.frames     = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
         else if (i + 1 < argc && std::strcmp(argv[i], "--out") == 0)
@@ -179,6 +187,18 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
             args.cpuFrameMs.push_back(stats.cpuFrameMs);
             args.cpuWorkMs.push_back(stats.cpuWorkMs);
             args.cpuThreadMs.push_back(stats.cpuThreadMs);
+            for (uint32_t i = 0; args.statsTimers && i < stats.gpuTimerCount; ++i)
+            {
+                const rasm::GpuTimer& timer = stats.gpuTimers[i];
+                auto found = std::find_if(args.timers.begin(), args.timers.end(), [&](const std::pair<std::string, std::vector<float>>& entry) { return entry.first == timer.name; });
+                if (found == args.timers.end())
+                    found = args.timers.insert(args.timers.end(), {timer.name, {}});
+                // Seen before in this frame (another view's): its times add up.
+                if (found->second.size() == args.gpuFrameMs.size())
+                    found->second.back() += timer.milliseconds;
+                else
+                    found->second.push_back(timer.milliseconds);
+            }
         }
     }
     if (!args.headless)
@@ -199,10 +219,14 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     return true;
 }
 
-// --stats' file: JSON with one list per time, a value per measured frame.
+// --stats' file: JSON with one list per time, a value per measured frame. A name (a timer's, which an application's
+// pass names) has its quotes and backslashes escaped.
 inline void writeStatsList(std::ofstream& file, const char* name, const std::vector<float>& values, const char* end)
 {
-    file << "  \"" << name << "\": [";
+    file << "  \"";
+    for (const char* c = name; *c != '\0'; ++c)
+        file << (*c == '"' || *c == '\\' ? "\\" : "") << *c;
+    file << "\": [";
     for (size_t i = 0; i < values.size(); ++i)
         file << (i == 0 ? "" : ", ") << values[i];
     file << "]" << end << "\n";
@@ -215,7 +239,17 @@ inline bool writeStats(const ExampleArgs& args)
     writeStatsList(file, "gpuFrameMs", args.gpuFrameMs, ",");
     writeStatsList(file, "cpuFrameMs", args.cpuFrameMs, ",");
     writeStatsList(file, "cpuWorkMs", args.cpuWorkMs, ",");
-    writeStatsList(file, "cpuThreadMs", args.cpuThreadMs, "");
+    writeStatsList(file, "cpuThreadMs", args.cpuThreadMs, args.timers.empty() ? "" : ",");
+    if (!args.timers.empty())
+    {
+        file << "  \"timers\": {\n";
+        for (auto it = args.timers.begin(); it != args.timers.end(); ++it)
+        {
+            file << "  ";
+            writeStatsList(file, it->first.c_str(), it->second, std::next(it) == args.timers.end() ? "" : ",");
+        }
+        file << "  }\n";
+    }
     file << "}\n";
     file.close();
     return !file.fail();

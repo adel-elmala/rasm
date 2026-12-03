@@ -252,6 +252,7 @@ namespace rasm::rhi
         otherDrawSignatures.clear();
         hostWritePool.Reset();
         hostReadPool.Reset();
+        zeroConstants.Reset();
         rootSignature.Reset();
         resourceHeap.destroy();
         samplerHeap.destroy();
@@ -380,8 +381,9 @@ namespace rasm::rhi
             !rtvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_HEAP_CAPACITY, false, "Render Target Views") ||
             !dsvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, DSV_HEAP_CAPACITY, false, "Depth Stencil Views"))
             return false;
+        viewAddresses = std::make_unique<std::atomic<uint64_t>[]>((RESOURCE_HEAP_CAPACITY - BUFFER_VIEW_HEAP_BASE) / 2);
         ComPtr<ID3DBlob> rootSignatureBlob;
-        if (!createRootSignature(rootSignatureBlob) || !createPools())
+        if (!createRootSignature(rootSignatureBlob) || !createPools() || !createZeroConstants())
             return false;
 
         // Copies between buffers and textures put each row at a multiple of 256 bytes, from an offset that is a multiple
@@ -541,19 +543,23 @@ namespace rasm::rhi
 
     // The one root signature every pipeline shares (development plan, phase 6, "Binding"): 4 root constants for the 16
     // bytes of push constants (b0, which Slang gives [[vk::push_constant]] on DXIL), 2 for the ExecuteIndirect
-    // command's draw constants (b1), and both heaps indexed directly by the shaders.
+    // command's draw constants (b1), the scene data's constant buffer (b2), and both heaps indexed directly by the
+    // shaders.
     bool D3D12Device::createRootSignature(ComPtr<ID3DBlob> &blob)
     {
-        const D3D12_ROOT_PARAMETER1 parameters[2] = {
+        const D3D12_ROOT_PARAMETER1 parameters[3] = {
             {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
              .Constants = {.ShaderRegister = 0, .RegisterSpace = 0, .Num32BitValues = PUSH_CONSTANTS_SIZE / 4},
              .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL},
             {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
              .Constants = {.ShaderRegister = 1, .RegisterSpace = 0, .Num32BitValues = DRAW_CONSTANTS_WORDS},
              .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL},
+            {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV,
+             .Descriptor = {.ShaderRegister = 2, .RegisterSpace = 0, .Flags = D3D12_ROOT_DESCRIPTOR_FLAG_NONE},
+             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL},
         };
         D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc = {.Version = D3D_ROOT_SIGNATURE_VERSION_1_1};
-        desc.Desc_1_1 = {.NumParameters = 2,
+        desc.Desc_1_1 = {.NumParameters = 3,
                          .pParameters = parameters,
                          .Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED};
         ComPtr<ID3D12DeviceConfiguration> configuration;
@@ -574,9 +580,10 @@ namespace rasm::rhi
     }
 
     // Shaders write the host's buffers too (a readback that a compute pass fills, a pick's results), so they are in
-    // custom heaps, which allow unordered access: write-combined system memory for what the CPU writes, cached for what
-    // it reads, as the upload and readback heaps are. A device with a GPU upload heap puts what the CPU writes there
-    // instead (createBuffer).
+    // custom heaps, which allow unordered access: write-combined system memory for what the CPU writes and for counters
+    // the GPU's atomics add to (BufferDesc::gpuAtomics, where those atomics are fast), cached for what the CPU reads, as
+    // the upload and readback heaps are. A device with a GPU upload heap puts what the CPU writes there instead
+    // (createBuffer).
     bool D3D12Device::createPools()
     {
         for (const bool read : {false, true})
@@ -594,6 +601,34 @@ namespace rasm::rhi
             }
         }
         return true;
+    }
+
+    // What b2 holds until push constants name a scene data (D3D12CommandBuffer::begin, pushConstants): zeros, as a
+    // committed resource starts, so a shader that reads (*scene) with no scene reads zeros, never an unbound root view.
+    bool D3D12Device::createZeroConstants()
+    {
+        // Not through D3D12MA, whose default pools skip the zeroing (D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS).
+        const D3D12_HEAP_PROPERTIES heap = {.Type = D3D12_HEAP_TYPE_DEFAULT};
+        const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                                                   .Width = ZERO_CONSTANTS_BYTES,
+                                                   .Height = 1,
+                                                   .DepthOrArraySize = 1,
+                                                   .MipLevels = 1,
+                                                   .SampleDesc = {.Count = 1},
+                                                   .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+        const HRESULT result = device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&zeroConstants));
+        if (FAILED(result))
+        {
+            spdlog::error("D3D12: failed to create the zero constants: {}.", toHresultString(result));
+            return false;
+        }
+        zeroConstants->SetName(L"Zero Constants");
+        return true;
+    }
+
+    D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::getZeroConstantsAddress() const
+    {
+        return zeroConstants->GetGPUVirtualAddress();
     }
 
     // An indexed draw whose draw constants' first word (getCallDrawIndex) ExecuteIndirect counts from 0 in each call.
@@ -652,14 +687,18 @@ namespace rasm::rhi
         }
         // Vulkan's choice (VulkanDevice::createBuffer, P1, P35): a buffer the CPU may write, every one but a staged one,
         // is mapped video memory where the GPU has it; the CPU then writes the per-frame tables straight into it.
-        const bool gpuUpload = views && gpuUploadHeap && !desc.hostReadable && (desc.hostVisible || !desc.staged);
+        // Counters the GPU's atomics add to and the CPU reads (gpuAtomics) are write-combined memory, which the CPU
+        // reads slowly, as it reads them once a frame: atomics on the cached memory of a readback made example 05's
+        // culling (Cull 1 and Cull 2) take 5.3 ms instead of 0.31 (P39).
+        const bool counters = views && desc.hostReadable && desc.gpuAtomics;
+        const bool gpuUpload = views && gpuUploadHeap && (!desc.hostReadable || counters) && (desc.hostVisible || !desc.staged);
         D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT};
         if (!views && (desc.hostReadable || desc.hostVisible))
             allocationDesc.HeapType = desc.hostReadable ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_UPLOAD;
         else if (gpuUpload)
             allocationDesc.HeapType = D3D12_HEAP_TYPE_GPU_UPLOAD;
         else if (desc.hostReadable || desc.hostVisible)
-            allocationDesc.CustomPool = desc.hostReadable ? hostReadPool.Get() : hostWritePool.Get();
+            allocationDesc.CustomPool = desc.hostReadable && !counters ? hostReadPool.Get() : hostWritePool.Get();
         const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
                                                    .Width = width,
                                                    .Height = 1,
@@ -671,8 +710,8 @@ namespace rasm::rhi
         auto *buffer = new D3D12Buffer();
         buffer->desc = desc;
         HRESULT result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &buffer->allocation, IID_PPV_ARGS(&buffer->resource));
-        // The GPU upload heap may be full: a host-visible buffer goes to system memory then, another to the default heap,
-        // unmapped (filled through the staging ring).
+        // The GPU upload heap may be full: a host-visible buffer or counters go to system memory then, another to the
+        // default heap, unmapped (filled through the staging ring).
         if (FAILED(result) && gpuUpload)
         {
             // Once: the next ones that do not fit follow the same way.
@@ -680,7 +719,7 @@ namespace rasm::rhi
                 spdlog::warn("D3D12: buffer '{}' does not fit the GPU upload heap ({}); it and the next ones that do not go to system memory, or unmapped "
                              "video memory where the CPU does not write them.",
                              desc.name, toHresultString(result));
-            allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT, .CustomPool = desc.hostVisible ? hostWritePool.Get() : nullptr};
+            allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT, .CustomPool = desc.hostVisible || counters ? hostWritePool.Get() : nullptr};
             result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &buffer->allocation, IID_PPV_ARGS(&buffer->resource));
         }
         const bool mapped = desc.hostReadable || desc.hostVisible || allocationDesc.HeapType == D3D12_HEAP_TYPE_GPU_UPLOAD;
@@ -709,8 +748,9 @@ namespace rasm::rhi
         return buffer;
     }
 
-    // Loads go through the raw SRV and stores and atomics through the raw UAV right after it, which gpuPtr.slang reaches
-    // as the SRV's index + 1.
+    // The reference names the raw SRV; gpuPtr.slang's loads, stores and atomics all go through the raw UAV right after
+    // it (the SRV's index + 1), which sees what the same dispatch wrote (P39). Its GPU address is kept for the scene
+    // data's constant buffer (getBufferAddress).
     void D3D12Device::createBufferViews(D3D12Buffer &buffer, uint64_t width)
     {
         const auto words = static_cast<UINT>(width / 4);
@@ -724,6 +764,7 @@ namespace rasm::rhi
                                                       .Buffer = {.FirstElement = 0, .NumElements = words, .Flags = D3D12_BUFFER_UAV_FLAG_RAW}};
         device->CreateUnorderedAccessView(buffer.resource.Get(), nullptr, &uav, resourceHeap.getCpu(buffer.views + 1));
         buffer.gpuReference = static_cast<uint64_t>(buffer.views) << 32;
+        viewAddresses[(buffer.views - BUFFER_VIEW_HEAP_BASE) / 2].store(buffer.resource->GetGPUVirtualAddress(), std::memory_order_relaxed);
     }
 
     // Sampled textures share D3D12MA's heaps; attachments and storage textures, few and often large, get their own, like
@@ -1102,6 +1143,8 @@ namespace rasm::rhi
     void D3D12Device::destroyBuffer(Buffer *buffer)
     {
         auto *d3d12Buffer = static_cast<D3D12Buffer *>(buffer);
+        if (d3d12Buffer->views != NO_DESCRIPTOR)
+            viewAddresses[(d3d12Buffer->views - BUFFER_VIEW_HEAP_BASE) / 2].store(0, std::memory_order_relaxed);
         resourceHeap.free(d3d12Buffer->views);
         d3d12Buffer->resource.Reset();
         d3d12Buffer->allocation.Reset();
@@ -1399,6 +1442,17 @@ namespace rasm::rhi
     D3D12MA::Allocator *D3D12Device::getAllocator() const
     {
         return allocator.Get();
+    }
+
+    // The GPU address a buffer reference points to (its SRV's heap index in the high 32 bits, a byte offset in the low),
+    // or 0 for one that names no live buffer.
+    D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::getBufferAddress(uint64_t reference) const
+    {
+        const auto view = static_cast<uint32_t>(reference >> 32);
+        if (view < BUFFER_VIEW_HEAP_BASE || view >= RESOURCE_HEAP_CAPACITY)
+            return 0;
+        const D3D12_GPU_VIRTUAL_ADDRESS base = viewAddresses[(view - BUFFER_VIEW_HEAP_BASE) / 2].load(std::memory_order_relaxed);
+        return base != 0 ? base + static_cast<uint32_t>(reference) : 0;
     }
 
     ID3D12RootSignature *D3D12Device::getRootSignature() const

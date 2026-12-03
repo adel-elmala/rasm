@@ -475,6 +475,26 @@ struct PushConstants
 [[vk::push_constant]]
 ConstantBuffer<PushConstants> pc;
 
+#if defined(RASM_DXIL)
+// The view's scene data, the one pc.scene points to, as a constant buffer: every thread of a draw reads the same words,
+// which the constant cache serves (D3D12CommandBuffer::pushConstants binds it at b2; P39). Its words are uint4 rows,
+// which a constant buffer lays out as the buffer holds them, and reinterpret puts them in SceneData's fields. So on DXIL
+// (*p) of any GpuPtr<SceneData> reads pc.scene's: a shader that reads another view's scene data uses p[0], or, as
+// particles.slang and inspect.slang do, push constants of its own (RASM_OWN_PUSH_CONSTANTS), which leave this out.
+struct SceneDataRows
+{
+    uint4                      rows[sizeof(SceneData) / 16];
+    uint2                      tail;
+};
+ConstantBuffer<SceneDataRows> gSceneData : register(b2);
+
+[ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
+{
+    SceneDataRows rows = gSceneData;
+    return reinterpret<SceneData>(rows);
+}
+#endif
+
 // The draw's index in the scene: its index in the indirect call plus the call's first draw.
 uint getDrawIndex()
 {

@@ -84,6 +84,8 @@ namespace rasm::rhi
         ID3D12Device10*             getD3D12Device() const;
         D3D12MA::Allocator*         getAllocator() const;
         ID3D12RootSignature*        getRootSignature() const;
+        D3D12_GPU_VIRTUAL_ADDRESS   getBufferAddress(uint64_t reference) const;
+        D3D12_GPU_VIRTUAL_ADDRESS   getZeroConstantsAddress() const;
         ID3D12DescriptorHeap*       getResourceHeap() const;
         ID3D12DescriptorHeap*       getSamplerHeap() const;
         D3D12_CPU_DESCRIPTOR_HANDLE getRtv(uint32_t slot) const;
@@ -102,6 +104,7 @@ namespace rasm::rhi
         bool                        createDeviceOnAdapter(std::string& reason);
         bool                        createRootSignature(ComPtr<ID3DBlob>& blob);
         bool                        createPools();
+        bool                        createZeroConstants();
         ComPtr<ID3D12CommandSignature> createDrawSignature(uint32_t stride);
         void                        createBufferViews(D3D12Buffer& buffer, uint64_t width);
         bool                        finishTexture(D3D12Texture& texture);
@@ -116,8 +119,9 @@ namespace rasm::rhi
         DWORD                           messageCookie           = 0;
         ComPtr<D3D12MA::Allocator>      allocator;
         ComPtr<ID3D12RootSignature>     rootSignature;
-        ComPtr<D3D12MA::Pool>           hostWritePool;                      // buffers the CPU writes and shaders read and write
+        ComPtr<D3D12MA::Pool>           hostWritePool;                      // buffers the CPU writes and shaders read and write, and counters (gpuAtomics)
         ComPtr<D3D12MA::Pool>           hostReadPool;                       // buffers shaders write and the CPU reads
+        ComPtr<ID3D12Resource>          zeroConstants;                      // b2 until push constants name a scene data (ZERO_CONSTANTS_BYTES)
         ComPtr<ID3D12CommandSignature>  drawSignature;                      // an indexed draw of DeviceFacts::indirectDrawStride bytes
         ComPtr<ID3D12CommandSignature>  dispatchSignature;
         std::vector<std::pair<uint32_t, ComPtr<ID3D12CommandSignature>>> otherDrawSignatures;   // other strides, made when first drawn
@@ -127,6 +131,7 @@ namespace rasm::rhi
         ComPtr<ID3D12Fence>             idleFence;
         uint64_t                        idleValue               = 0;
         D3D12DescriptorHeap             resourceHeap;                       // CBV_SRV_UAV, shader-visible: ResourceDescriptorHeap (d3d12Types.h)
+        std::unique_ptr<std::atomic<uint64_t>[]> viewAddresses;            // per buffer view pair, its buffer's GPU address (getBufferAddress)
         D3D12DescriptorHeap             samplerHeap;                        // shader-visible: SamplerDescriptorHeap
         D3D12DescriptorHeap             rtvHeap;
         D3D12DescriptorHeap             dsvHeap;

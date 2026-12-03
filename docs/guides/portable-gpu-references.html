@@ -157,12 +157,12 @@
 <table>
   <tr><th>API</th><th>Bits 63..32</th><th>Bits 31..0</th><th>The shader reads it with</th></tr>
   <tr><td>Vulkan</td><td colspan="2">a buffer device address</td><td>a pointer: <var>PhysicalStorageBuffer</var> loads and stores</td></tr>
-  <tr><td>D3D12</td><td>the buffer's raw SRV in the descriptor heap; its raw UAV is the next index</td><td>a byte offset in the buffer</td><td>a <var>ByteAddressBuffer</var> from the heap: loads through the SRV, stores and atomics through the UAV</td></tr>
+  <tr><td>D3D12</td><td>the buffer's raw SRV in the descriptor heap; its raw UAV is the next index</td><td>a byte offset in the buffer</td><td>a <var>RWByteAddressBuffer</var> from the heap: loads, stores and atomics through the UAV</td></tr>
   <tr><td>WebGPU</td><td>a storage pool slot</td><td>a byte offset in the pool</td><td>pool buffers bound once, read as <var>array&lt;u32&gt;</var></td></tr>
 </table>
 </div>
 
-<p>Why two views on D3D12? A read-only view (an SRV) is the fast path for loads. Stores and atomics need a writable view (a UAV). Each buffer gets both, side by side in the heap, so one index names both: the SRV at <var>index</var>, the UAV at <var>index</var> + 1.</p>
+<p>Why two views on D3D12? Stores and atomics need a writable view (a UAV); a read-only view (an SRV) is meant to be the fast path for loads. Each buffer gets both, side by side in the heap, so one index names both: the SRV at <var>index</var>, the UAV at <var>index</var> + 1. RASM's shaders read through the UAV too: it sees what the same dispatch wrote, and on NVIDIA's driver a loop of loads that depend on each other ran 3 times as fast through it (phase 6 PR 7b).</p>
 
 <h2 id="math"><span class="n">3</span>Pointer math on every API</h2>
 
@@ -182,7 +182,7 @@
 
 <pre><code class="lang-text">Vulkan   address = p
 D3D12    view = heap[p &gt;&gt; 32]     byte = p &amp; 0xFFFFFFFF
-         loads: this view (SRV)   stores, atomics: the next view (UAV)
+         loads, stores, atomics: the next view (UAV)
 WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></pre>
 
 <p>Pick an API and move along a buffer. The bars show the 64 bits before and after the add; the picture below shows what that API reads. Click a base offset in the picture to start near the 4 GB end.</p>
@@ -195,7 +195,7 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
 </div>
 
 <figure class="lab" data-lab="gpu-reference" data-title="Read one reference three ways">
-  <figcaption>Switch between the three APIs: the bits stay the same, the reading changes. Then click "4 GB − 64" and raise the index: on D3D12 the add carries into the heap index, which now names the buffer's UAV instead of its SRV.</figcaption>
+  <figcaption>Switch between the three APIs: the bits stay the same, the reading changes. Then click "4 GB − 64" and raise the index: on D3D12 the add carries into the heap index, and the shader reads past the buffer's two views, another buffer.</figcaption>
 </figure>
 
 <h3>A worked example</h3>
@@ -206,8 +206,8 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
   <div><b>12 · 4096</b><span>the reference <var>p</var>: heap index, offset</span><small>0x0000000C_00001000</small></div>
   <div><b>100</b><span>bytes to add</span><small>5 × 20</small></div>
   <div><b>12 · 4196</b><span><var>p</var> + 5: only the offset moved</span><small>0x0000000C_00001064</small></div>
-  <div><b>heap[12]</b><span>the SRV: a load at byte 4196</span><small>p &gt;&gt; 32</small></div>
-  <div><b>heap[13]</b><span>the UAV: a store or an atomic at byte 4196</span><small>(p &gt;&gt; 32) + 1</small></div>
+  <div><b>heap[12]</b><span>the SRV, which the reference names</span><small>p &gt;&gt; 32</small></div>
+  <div><b>heap[13]</b><span>the UAV: a load, store or atomic at byte 4196</span><small>(p &gt;&gt; 32) + 1</small></div>
   <div><b>1049</b><span>the word on WebGPU, in the pool the high bits name</span><small>4196 / 4</small></div>
 </div>
 
@@ -252,7 +252,7 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
 <div class="table-wrap">
 <table>
   <tr><th>The shader writes</th><th>SPIR-V (a pointer)</th><th>DXIL (a struct of 64 bits)</th></tr>
-  <tr><td><var>p</var>[<var>i</var>]</td><td>the pointer's own indexing</td><td>a subscript: get is <var>Load</var>&lt;<var>T</var>&gt; through the SRV at offset + <var>i</var> × size; set is <var>Store</var>&lt;<var>T</var>&gt; through the UAV</td></tr>
+  <tr><td><var>p</var>[<var>i</var>]</td><td>the pointer's own indexing</td><td>a subscript: get is <var>Load</var>&lt;<var>T</var>&gt; and set <var>Store</var>&lt;<var>T</var>&gt;, through the UAV at offset + <var>i</var> × size</td></tr>
   <tr><td>(*<var>p</var>).<var>field</var></td><td>the pointer's dereference</td><td>a prefix <var>*</var> operator: <var>p</var>[0], a whole-struct load</td></tr>
   <tr><td><var>p</var> + <var>n</var></td><td>pointer math</td><td>an <var>+</var> operator: the 64 bits + <var>n</var> × size</td></tr>
   <tr><td>null tests</td><td>compare with null</td><td>compare the bits with 0</td></tr>
@@ -610,12 +610,11 @@ if (notNull((*scene).stats))
 <div class="table-wrap">
 <table>
   <tr><th>Name</th><th>SPIR-V (Vulkan)</th><th>DXIL (<code>RASM_DXIL</code>)</th></tr>
-  <tr><td><code>GpuPtr</code>&lt;<var>T</var>&gt;</td><td><code>typealias GpuPtr&lt;T&gt; = T*</code></td><td>a struct holding <code>bits</code>, with <var>[i]</var> (get: <var>Load</var>&lt;<var>T</var>&gt; from <code>getReadBuffer</code>; set: <var>Store</var>&lt;<var>T</var>&gt; through <code>getWriteBuffer</code>), a prefix <var>*</var>, and <var>+</var></td></tr>
+  <tr><td><code>GpuPtr</code>&lt;<var>T</var>&gt;</td><td><code>typealias GpuPtr&lt;T&gt; = T*</code></td><td>a struct holding <code>bits</code>, with <var>[i]</var> (get: <var>Load</var>&lt;<var>T</var>&gt;, set: <var>Store</var>&lt;<var>T</var>&gt;, both through <code>getBuffer</code>, the UAV), a prefix <var>*</var>, and <var>+</var>. <code>core.slang</code> gives <code>GpuPtr&lt;SceneData&gt;</code> a prefix <var>*</var> of its own: the view's scene data from a constant buffer (<code>gSceneData</code>, <samp>b2</samp>), which every thread reads alike</td></tr>
   <tr><td><code>isNull</code>, <code>notNull</code></td><td>compare with <code>nullptr</code></td><td>compare <code>bits</code> with 0</td></tr>
   <tr><td><code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code></td><td>macros: <code>atomicAdd(p, i, v)</code> is <code>InterlockedAdd((p)[i], v)</code></td><td>functions on the UAV, at the offset + <var>i</var> × 4 (<code>getWordOffset</code>); <code>atomicMax</code> on a <code>GpuPtr&lt;uint64_t&gt;</code> is <var>InterlockedMax64</var></td></tr>
   <tr><td><code>storeField</code>, <code>atomicAddField</code>, <code>atomicMinField</code>, <code>atomicMaxField</code>, <code>atomicCompareExchangeField</code>, <code>atomicAddElementField</code></td><td>macros: <code>storeField(p, count, OFFSET, v)</code> is <code>(*(p)).count = (v)</code></td><td>a store or an atomic on the UAV at the reference's offset + the field's byte offset</td></tr>
   <tr><td><code>loadArrayField</code>, <code>DXIL_UNROLL</code></td><td><code>loadArrayField(p, shadowMaps, OFFSET, i, ShadowMap)</code> is <code>((*(p)).shadowMaps[i])</code>; <code>DXIL_UNROLL</code> is nothing</td><td>one <code>Load&lt;Type&gt;</code> at the reference's offset + the array's offset + <code>i</code> × the element's size; <code>[unroll]</code></td></tr>
-  <tr><td><code>loadWritten</code>(<var>p</var>, <var>i</var>)</td><td>a macro: <var>p</var>[<var>i</var>], the same code</td><td><var>Load</var>&lt;<var>T</var>&gt; through the UAV, which sees what the same dispatch or draw wrote; <var>p</var>[<var>i</var>] reads through the SRV, which may not</td></tr>
   <tr><td><code>getCallDrawIndex</code></td><td><var>DrawIndex</var>, through <code>spirv_asm</code></td><td><code>gDrawConstants</code>' first word: 0 in a direct draw, counted by <var>ExecuteIndirect</var> in an indirect one</td></tr>
   <tr><td><code>getInstanceIndex</code>(<var>instanceId</var>)</td><td><var>InstanceIndex</var>, which includes the draw's <var>firstInstance</var></td><td><var>SV_InstanceID</var> + <code>gDrawConstants</code>' second word, a direct draw's first instance (an indirect draw's is not there yet: <code>D71</code>)</td></tr>
   <tr><td><code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getCubeTexture</code>, <code>getMsTexture</code>, <code>getMsDepthTexture</code>, <code>getStorageImage</code></td><td>the bindless arrays <code>gTextures</code>, <code>gCubeTextures</code>, <code>gMsTextures</code>, <code>gMsDepthTextures</code> (binding 0) and <code>gStorageImages</code> (binding 1), declared only here</td><td>the descriptor heap: the low 16 bits of a sampled texture's index pick the texture, the high 16 bits its sampler; a storage image is at <code>STORAGE_IMAGE_HEAP_BASE</code> + its slot, past the textures' slots</td></tr>
@@ -703,7 +702,6 @@ python tools/dxil_check.py</code></pre>
     <li>The C++ side keeps <code>uint64_t</code> fields. A struct change still follows <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
     <li>A shader change that must not change Vulkan's code runs <code>tools/spirv_compare.py</code> and shows "same" for every variant; any shader change runs <code>tools/dxil_check.py</code>.</li>
     <li>Buffers stay under 4 GB, so an offset fits in 32 bits on every API (D3D12's raw views reach 512 MB).</li>
-    <li>A load of data the same dispatch or draw wrote, by the same thread or by others before a barrier, is <code>loadWritten</code>: on D3D12 a plain load may miss it.</li>
   </ul>
 </div>
 

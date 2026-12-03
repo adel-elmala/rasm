@@ -1,7 +1,8 @@
 // Labs of docs/guides/portable-gpu-references.html.
 
 // Section 3: one 64-bit reference p into a buffer, and p + i. Adding i elements adds i × size to the 64 bits. Vulkan
-// reads them as an address; D3D12 as a heap index (high 32 bits, the SRV; + 1 the UAV) and a byte offset (low 32 bits);
+// reads them as an address; D3D12 as a heap index (high 32 bits, the SRV; + 1 the UAV, which every access goes through)
+// and a byte offset (low 32 bits);
 // WebGPU as a pool slot and a byte offset, read as 4-byte words. A carry past 4 GB changes the high bits.
 RasmLab.register("gpu-reference", function (lab) {
     const svg = lab.svg(760, 340, "The 64 bits of a reference p and of p + i, split into bits 63..32 and 31..0, and below them what the chosen graphics API reads: an address, a descriptor heap view and an offset, or a storage pool and a word.");
@@ -188,10 +189,10 @@ RasmLab.register("gpu-reference", function (lab) {
             if (past) note.set("Past 4 GB from p: the address is past the end of any buffer, since buffers stay under 4 GB. The GPU reads whatever is there.", "bad");
             else note.set(`Right: the address is the buffer's address + ${end}. Vulkan does plain 64-bit math, and the shader code is the pointer code.`, "ok");
         } else if (api.value === "d3d12") {
-            readOut.set(`heap[${qHigh}], byte ${qLow}`, carried || past ? "bad" : "ok");
-            if (carried) note.set(`The add carried into the high bits: heap index ${qHigh} is the buffer's UAV, read as an SRV, at byte ${qLow}. The wrong view: keep offsets under 4 GB.`, "bad");
+            readOut.set(`heap[${qHigh + 1n}], byte ${qLow}`, carried || past ? "bad" : "ok");
+            if (carried) note.set(`The add carried into the high bits: the shader reads heap[${qHigh + 1n}], past the buffer's two views, at byte ${qLow}. Another buffer: keep offsets under 4 GB.`, "bad");
             else if (past) note.set("The element starts inside 4 GB but runs past it: no buffer is that big.", "bad");
-            else note.set(`Right: loads use heap[${qHigh}] (the SRV) at byte ${qLow}; stores and atomics heap[${qHigh + 1n}] (the UAV), same byte. Only the low 32 bits changed.`, "ok");
+            else note.set(`Right: loads, stores and atomics use heap[${qHigh + 1n}] (the UAV) at byte ${qLow}; the reference names heap[${qHigh}], the SRV beside it. Only the low 32 bits changed.`, "ok");
         } else {
             readOut.set(`pool ${qHigh}, word ${qLow / 4n}`, carried || past ? "bad" : "ok");
             if (carried) note.set(`The add carried into the high bits: the shader now reads pool ${qHigh}, another pool. Keep offsets under 4 GB.`, "bad");

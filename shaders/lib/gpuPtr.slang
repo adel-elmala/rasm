@@ -12,9 +12,11 @@
 // Shaders read a reference only in the forms every target has: (*p).field, p[i], p + n, isNull(p), notNull(p) and the
 // atomic functions below. 0 is null, and adding to a reference adds to its offset.
 //
-// On DXIL a load reads the buffer through its SRV, which need not see what the same dispatch or draw wrote through the
-// UAV: a load of data that this dispatch wrote (the same thread before, or other threads before a barrier) is
-// loadWritten(p, i), which reads through the UAV. Data an earlier dispatch wrote, past a barrier, is read with p[i].
+// On DXIL loads, stores and atomics all go through the buffer's raw UAV, so a load sees what the same dispatch or draw
+// wrote before it (the same thread, or other threads before a barrier), as on SPIR-V. NVIDIA's D3D12 driver also runs a
+// raw UAV's loads faster than the raw SRV's in a loop whose loads depend on each other: example 11's light loop took
+// 3 times as long through the SRV (P39). The SRV stays at the reference's index, the UAV right after it. The view's
+// scene data, which every thread reads alike, is a constant buffer instead (core.slang's (*scene)).
 //
 // A store to one field, or an atomic on one, goes through storeField and the atomic*Field forms below: DXIL has no
 // reference to a field. On it Slang 2026.2 makes p[i].field = v a load and a store of the whole element (a store another
@@ -29,12 +31,7 @@
 
 #if defined(RASM_DXIL)
 
-ByteAddressBuffer getReadBuffer(uint64_t bits)
-{
-    return *DescriptorHandle<ByteAddressBuffer>(uint2(uint(bits >> 32), 0));
-}
-
-RWByteAddressBuffer getWriteBuffer(uint64_t bits)
+RWByteAddressBuffer getBuffer(uint64_t bits)
 {
     return *DescriptorHandle<RWByteAddressBuffer>(uint2(uint(bits >> 32) + 1, 0));
 }
@@ -45,14 +42,12 @@ struct GpuPtr<T>
 
     __subscript(uint index) -> T
     {
-        [ForceInline] get   { return getReadBuffer(bits).Load<T>(uint(bits) + index * sizeof(T)); }
-        [nonmutating] set   { getWriteBuffer(bits).Store<T>(uint(bits) + index * sizeof(T), newValue); }
+        [ForceInline] get   { return getBuffer(bits).Load<T>(uint(bits) + index * sizeof(T)); }
+        [nonmutating] set   { getBuffer(bits).Store<T>(uint(bits) + index * sizeof(T), newValue); }
     }
 }
 
 [ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
-// A load through the UAV, which sees what this dispatch or draw wrote before it (the SRV's loads may not).
-[ForceInline] __generic<T> T loadWritten(GpuPtr<T> p, uint index) { return getWriteBuffer(p.bits).Load<T>(uint(p.bits) + index * sizeof(T)); }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> result = { p.bits + count * sizeof(T) }; return result; }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
@@ -63,25 +58,25 @@ uint getWordOffset(GpuPtr<uint> p, uint index)
     return uint(p.bits) + index * 4;
 }
 
-void atomicAdd(GpuPtr<uint> p, uint index, uint value)                          { getWriteBuffer(p.bits).InterlockedAdd(getWordOffset(p, index), value); }
-void atomicAdd(GpuPtr<uint> p, uint index, uint value, out uint original)       { getWriteBuffer(p.bits).InterlockedAdd(getWordOffset(p, index), value, original); }
-void atomicMin(GpuPtr<uint> p, uint index, uint value)                          { getWriteBuffer(p.bits).InterlockedMin(getWordOffset(p, index), value); }
-void atomicMin(GpuPtr<uint> p, uint index, uint value, out uint original)       { getWriteBuffer(p.bits).InterlockedMin(getWordOffset(p, index), value, original); }
-void atomicMax(GpuPtr<uint> p, uint index, uint value)                          { getWriteBuffer(p.bits).InterlockedMax(getWordOffset(p, index), value); }
-void atomicMax(GpuPtr<uint> p, uint index, uint value, out uint original)       { getWriteBuffer(p.bits).InterlockedMax(getWordOffset(p, index), value, original); }
+void atomicAdd(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedAdd(getWordOffset(p, index), value); }
+void atomicAdd(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedAdd(getWordOffset(p, index), value, original); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedMin(getWordOffset(p, index), value); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedMin(getWordOffset(p, index), value, original); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedMax(getWordOffset(p, index), value); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedMax(getWordOffset(p, index), value, original); }
 void atomicCompareExchange(GpuPtr<uint> p, uint index, uint compare, uint value, out uint original)
 {
-    getWriteBuffer(p.bits).InterlockedCompareExchange(getWordOffset(p, index), compare, value, original);
+    getBuffer(p.bits).InterlockedCompareExchange(getWordOffset(p, index), compare, value, original);
 }
-void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  { getWriteBuffer(p.bits).InterlockedMax64(uint(p.bits) + index * 8, value); }
+void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  { getBuffer(p.bits).InterlockedMax64(uint(p.bits) + index * 8, value); }
 
-#define storeField(p, field, offset, value)                     getWriteBuffer((p).bits).Store(uint((p).bits) + (offset), value)
-#define atomicAddField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedAdd(uint((p).bits) + (offset), __VA_ARGS__)
-#define atomicMinField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedMin(uint((p).bits) + (offset), __VA_ARGS__)
-#define atomicMaxField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedMax(uint((p).bits) + (offset), __VA_ARGS__)
-#define atomicCompareExchangeField(p, field, offset, ...)       getWriteBuffer((p).bits).InterlockedCompareExchange(uint((p).bits) + (offset), __VA_ARGS__)
+#define storeField(p, field, offset, value)                     getBuffer((p).bits).Store(uint((p).bits) + (offset), value)
+#define atomicAddField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedAdd(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicMinField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedMin(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicMaxField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedMax(uint((p).bits) + (offset), __VA_ARGS__)
+#define atomicCompareExchangeField(p, field, offset, ...)       getBuffer((p).bits).InterlockedCompareExchange(uint((p).bits) + (offset), __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
-#define loadArrayField(p, field, offset, index, Type)           getReadBuffer((p).bits).Load<Type>(uint((p).bits) + (offset) + (index) * sizeof(Type))
+#define loadArrayField(p, field, offset, index, Type)           getBuffer((p).bits).Load<Type>(uint((p).bits) + (offset) + (index) * sizeof(Type))
 
 // Unrolls a small loop whose counter indexes a vector or a local array: DXC leaves such a loop rolled, and keeps the
 // vector in scratch memory to index it (the PCF's weights in lib/shadow.slang). SPIR-V indexes a vector directly.
@@ -171,9 +166,6 @@ typealias GpuPtr<T> = T*;
 
 [ForceInline] __generic<T> bool isNull(GpuPtr<T> p)   { return p == nullptr; }
 [ForceInline] __generic<T> bool notNull(GpuPtr<T> p)  { return p != nullptr; }
-
-// p[index]: a pointer's loads see every earlier write of the dispatch on SPIR-V.
-#define loadWritten(p, index)                   ((p)[index])
 
 // HLSL's Interlocked functions on p[index], with their other arguments after index: the value (compare and value for
 // atomicCompareExchange), then the out variable for the original value, if any.

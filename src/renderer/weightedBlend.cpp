@@ -231,7 +231,7 @@ namespace rasm
         }
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT && !view.weightedRange[i].isValid(); ++i)
         {
-            view.weightedRange[i] = ctx.createBuffer({.name = "Weighted Range " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = sizeof(EMPTY_RANGE), .hostVisible = true, .hostReadable = true});
+            view.weightedRange[i] = ctx.createBuffer({.name = "Weighted Range " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = sizeof(EMPTY_RANGE), .hostVisible = true, .hostReadable = true, .gpuAtomics = true});
             if (!view.weightedRange[i].isValid() || !ctx.fillBuffer(view.weightedRange[i], EMPTY_RANGE, sizeof(EMPTY_RANGE)))
             {
                 spdlog::error("Failed to create a weighted blend range buffer; the scene is drawn without its weighted materials.");

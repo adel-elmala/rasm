@@ -106,6 +106,7 @@ namespace rasm
         bool                        hostVisible                     = false;
         bool                        hostReadable                    = false;    // host-visible, in cached memory, for RenderContext::readBuffer
         bool                        staged                          = false;    // filled once and big: never mapped on a discrete GPU, filled through the staging ring (P35)
+        bool                        gpuAtomics                      = false;    // with hostReadable: a few counters the GPU's atomics add to all frame and the host reads once, in memory near the GPU (P39)
 
         bool                        operator==(const BufferDesc&) const = default;
     };

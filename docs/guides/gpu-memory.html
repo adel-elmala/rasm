@@ -846,7 +846,7 @@
     <text x="630" y="337" class="mid">device-local only</text>
     <text x="630" y="357" class="mid small">not mapped → staging ring</text>
   </svg>
-  <figcaption>The last row keeps big buffers out of host-visible memory, whose clear held back the first frame (<a href="#cleared">section 2</a>, P35): the geometry pools (about 280 MiB) and the animation pool are staged. <code>Buffer::mapped</code> says which case you got: it is true when VMA returned a mapped pointer. <code>hostReadable</code> replaces the other flags, so it wins over <code>hostVisible</code>.</figcaption>
+  <figcaption>The last row keeps big buffers out of host-visible memory, whose clear held back the first frame (<a href="#cleared">section 2</a>, P35): the geometry pools (about 280 MiB) and the animation pool are staged. <code>Buffer::mapped</code> says which case you got: it is true when VMA returned a mapped pointer. <code>hostReadable</code> replaces the other flags, so it wins over <code>hostVisible</code>; with <code>gpuAtomics</code> (counters the GPU's atomics add to) it keeps the sequential-write row instead, so the counters sit in video memory.</figcaption>
 </figure>
 
 <figure class="diagram">
@@ -901,7 +901,7 @@
   <tr><th>Buffer</th><th>Kind</th><th>Copies</th><th>Written by</th></tr>
   <tr><td>Upload staging rings</td><td><code>hostVisible</code>, <code>BufferUsage::TRANSFER</code></td><td>1, or 2 with a transfer queue</td><td><code>UploadManager::upload</code></td></tr>
   <tr><td>Scene data</td><td><code>hostVisible</code></td><td>1 per frame slot, room for <code>MAX_SCENE_VIEWS</code> = 32 scene views</td><td><code>prepareSceneView</code></td></tr>
-  <tr><td>Cull stats</td><td><code>hostVisible</code> + <code>hostReadable</code></td><td>1 per frame slot</td><td>the GPU; read by <code>updateFrameStats</code></td></tr>
+  <tr><td>Cull stats</td><td><code>hostVisible</code> + <code>hostReadable</code> + <code>gpuAtomics</code>: mapped video memory, not cached memory, as the GPU's atomics add to it all frame (P39)</td><td>1 per frame slot</td><td>the GPU; read by <code>updateFrameStats</code></td></tr>
   <tr><td>Readback buffers</td><td><code>hostReadable</code></td><td>1 per readback, freed when it is taken</td><td>the GPU's copy; read by <code>takeReadback</code></td></tr>
   <tr><td>Instance, material and light tables, animated entities, morph weight overrides</td><td>default</td><td>1 per frame slot</td><td><code>GpuTable::upload</code></td></tr>
   <tr><td>Vertex, index, color, skin and morph pools, geometry table</td><td>default</td><td>1</td><td><code>GeometryPool::upload</code></td></tr>

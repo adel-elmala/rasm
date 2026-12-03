@@ -451,6 +451,7 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
   <tr><td><code>staged</code></td><td>device-local only on a discrete GPU; as the default elsewhere</td><td>staging ring (at once when mapped)</td><td>refused</td></tr>
   <tr><td><code>hostVisible</code></td><td>CPU-writable, mapped</td><td>at once</td><td>refused</td></tr>
   <tr><td><code>hostReadable</code></td><td>CPU-cached, mapped</td><td>at once</td><td>yes</td></tr>
+  <tr><td><code>hostReadable</code> + <code>gpuAtomics</code></td><td>mapped, uncached for the CPU: video memory, or write-combined system memory</td><td>at once</td><td>yes, slowly: a few words</td></tr>
 </table>
 </div>
 
@@ -478,6 +479,7 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
     bool        hostVisible  = false;
     bool        hostReadable = false;
     bool        staged       = false;
+    bool        gpuAtomics   = false;
 
     bool operator==(const BufferDesc&amp;) const = default;
 };</pre>
@@ -489,6 +491,7 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
       <dt>hostVisible</dt><dd>Put it in memory the CPU writes directly. For data you change often from the CPU, with one buffer per frame slot.</dd>
       <dt>hostReadable</dt><dd>Put it in cached memory the CPU reads, for <code>readBuffer</code>.</dd>
       <dt>staged</dt><dd>A big buffer the CPU fills once, like a geometry pool. On a discrete GPU it is never mapped: it is in device-local-only memory and <code>fillBuffer</code> goes through the staging ring. New video memory is cleared before the next submit runs, much more slowly when it is host-visible (<a href="../guides/gpu-memory.html#cleared">GPU memory</a>, P35). Ignored with <code>hostVisible</code> or <code>hostReadable</code>.</dd>
+      <dt>gpuAtomics</dt><dd>With <code>hostReadable</code>: a few counters the GPU's atomics add to all frame and the CPU reads once, like the culling's stats. They go where the GPU's atomics are fast, mapped video memory or write-combined system memory, which the CPU reads slowly; in cached memory each atomic crosses the bus (example 05's culling on D3D12: 5.3 ms instead of 0.31; <a href="../guides/d3d12.html#in-rasm">Direct3D 12</a>, P39). Keep such a buffer small.</dd>
     </dl>
   </div>
 </div>
