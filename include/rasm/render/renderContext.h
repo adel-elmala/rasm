@@ -143,9 +143,11 @@ namespace rasm
         bool                                supportsSampleCount(uint32_t samples) const;
         // The widest and tallest 2D texture or render target the device makes, in pixels; 0 without a device.
         uint32_t                            getMaxImageSize() const;
-        // Bytes from one indexed indirect draw record to the next, the draw's 5 words last: 20 on Vulkan (the
-        // DrawInfo), 28 on D3D12, whose ExecuteIndirect records start with two root constants.
+        // Bytes from one indexed indirect draw record to the next, the draw's 5 words last: 20 (the DrawInfo) on Vulkan
+        // and D3D12, whose ExecuteIndirect counts the draw's index itself.
         uint32_t                            getIndirectDrawStride() const;
+        // The largest buffer shaders may reach, in bytes: Vulkan's maxBufferSize, D3D12's 512 MiB raw views; 0 without a device.
+        uint64_t                            getMaxStorageBufferSize() const;
         // At the window's pixel size now.
         [[nodiscard]] SwapchainStatus       recreateSwapchain(const Window& window);
         bool                                beginRendering(const CommandBufferHandle& commandBuffer, const TextureHandle* colorAttachments, uint32_t colorCount, TextureHandle depthAttachment, const glm::vec4& clearColor, const AttachmentOps& ops = {}, uint32_t face = 0);

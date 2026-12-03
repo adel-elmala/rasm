@@ -1846,6 +1846,11 @@ namespace rasm
         return impl->device ? impl->device->getFacts().indirectDrawStride : rhi::DeviceFacts{}.indirectDrawStride;
     }
 
+    uint64_t RenderContext::getMaxStorageBufferSize() const
+    {
+        return impl->device ? impl->device->getFacts().maxStorageBufferBytes : 0;
+    }
+
     bool RenderContext::supportsTextureFormat(Format format) const
     {
         return impl->device && impl->device->supportsTextureFormat(format);

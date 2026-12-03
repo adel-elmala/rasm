@@ -30,6 +30,8 @@ namespace rasm
     // Bands (rows of tiles) waiting for the writer at most: past it the tiles wait, so memory holds at most three bands
     // (one written, one waiting, one filling).
     constexpr uint32_t              EXPORT_MAX_QUEUED_BANDS = 1;
+    // The most bytes a pixel of a tile takes in one buffer: the sum's 4 floats (an EXR_FLOAT output's 16 too).
+    constexpr uint32_t              EXPORT_PIXEL_BYTES      = 16;
 
     // How an image is cut. The image is rounded up to EXPORT_ALIGNMENT (the virtual image, whose extra pixels are
     // drawn and dropped) and cut in tiles of tileSize; each tile is drawn as a render rect of renderWidth x renderHeight,
@@ -59,8 +61,10 @@ namespace rasm
         uint32_t                    renderY                 = 0;
     };
 
-    // False when the image is empty, or the device's largest image cannot hold a tile and its guard.
-    bool                            getExportLayout(uint32_t width, uint32_t height, uint32_t tileSize, uint32_t guard, uint32_t maxImageSize, ExportLayout& layout);
+    // False when the image is empty, or the device's largest image cannot hold a tile and its guard. A tile's buffers
+    // stay within maxBufferBytes (D3D12's 512 MiB views: tiles of at most 5760 pixels square, D72).
+    bool                            getExportLayout(uint32_t width, uint32_t height, uint32_t tileSize, uint32_t guard, uint32_t maxImageSize, uint64_t maxBufferBytes,
+                                                    ExportLayout& layout);
     // Tiles go row by row from the top-left one.
     ExportTile                      getExportTile(const ExportLayout& layout, uint32_t tile);
     // Moves the whole image's clip space to the tile's render rect: clip' = M * clip, for any projection.
