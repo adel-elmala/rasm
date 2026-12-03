@@ -129,16 +129,17 @@ namespace rasm::rhi
                     instanceBuilder.use_default_debug_messenger();
             }
 
-            // Without a window the instance has no surface extensions, so a device without a presentation engine works.
-            if (desc.window == nullptr)
-                instanceBuilder.set_headless(true);
-
-            auto instanceRet = instanceBuilder
-                                   .set_app_name(desc.appName.empty() ? "rasm_app" : desc.appName.c_str())
-                                   .set_engine_name("rasm")
-                                   .require_api_version(1, 4, 0)
-                                   .set_minimum_instance_version(1, 3, 0)
-                                   .build();
+            instanceBuilder.set_app_name(desc.appName.empty() ? "rasm_app" : desc.appName.c_str())
+                .set_engine_name("rasm")
+                .require_api_version(1, 4, 0)
+                .set_minimum_instance_version(1, 3, 0);
+            // A headless instance takes the surface extensions too where the loader has them: vk-bootstrap loads its
+            // surface functions once per process, from the first instance it builds, so a device with a window made after
+            // a headless one would call null pointers (B41). Without them, as on a machine with no presentation engine,
+            // the instance is made headless.
+            auto instanceRet = instanceBuilder.build();
+            if (!instanceRet && desc.window == nullptr && instanceRet.error() == vkb::make_error_code(vkb::InstanceError::windowing_extensions_not_present))
+                instanceRet = instanceBuilder.set_headless(true).build();
 
             if (!instanceRet)
             {
@@ -217,6 +218,8 @@ namespace rasm::rhi
                 .add_required_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
             if (surface != VK_NULL_HANDLE)
                 physDeviceSelector.set_surface(surface).add_required_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+            else
+                physDeviceSelector.require_present(false);
 
             // select() grabs a PhysicalDevice, By default, this will prefer a discrete GPU.
             auto physicalDeviceSelectorReturn = physDeviceSelector.select();
@@ -616,6 +619,7 @@ namespace rasm::rhi
         VkPhysicalDeviceProperties2 properties2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &maintenance4};
         vkGetPhysicalDeviceProperties2(physicalDevice.physical_device, &properties2);
         maxBufferSize = maintenance4.maxBufferSize;
+        facts.maxStorageBufferBytes = maxBufferSize;
         maxStorageImages = std::min(vulkan12.maxDescriptorSetUpdateAfterBindStorageImages, vulkan12.maxPerStageDescriptorUpdateAfterBindStorageImages);
         // A combined image sampler counts as a sampled image and as a sampler, and with the storage images of binding 1
         // against a stage's resources.
