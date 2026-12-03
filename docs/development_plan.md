@@ -459,8 +459,26 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | CI runs every image test on WARP | 103 tests took 31 minutes in one process on 4 hardware threads (PR 8a: 39 in 10), and 28 in four: WARP already draws on every thread, and a process can take 7 GB | a job of its own, `d3d12-warp`: it builds only the image tests and example 34's DXIL pack (the Windows job leaves the pack out, `RASM_EXAMPLE_DXIL_PACK=OFF`, and no longer runs `dxil_check.py`) and runs the tests in one process, beside the Windows job. Four WARP processes on 4 threads made WARP's validation report a new shadow map's layout at some tests' first frames (`B47`); one process and the RTX 3060 in four report nothing |
   | `P39`: the particle vertex shader's 89 loads | not the vertex shader: with the quads shrunk to nothing, Particles OIT took 0.009 ms. Each pixel loaded the emitter's texture index and softness through three loads that wait on each other | flat values from the vertex shader: Particles OIT 0.73 → 0.47 ms on D3D12, 0.46 → 0.41 on Vulkan |
   | | with `--stats` (no UI, 1920 × 1080) example 26's morph cube pick check fails, and 19 crashes, on both backends (`C21`, `B46`) | logged |
+  | no slow drift | the gate flagged the CPU work of 09, 28, 31, 36 and 39 as drift against the v0.1.0 reference, 3 to 7 % (4 to 6 us a frame), on `main` alike; running PRs 4 to 7b found it comes with PR 7b, whose counters in mapped video memory (`gpuAtomics`, 05's GPU frame −3 %) the CPU reads uncached, three times a frame | read once a frame: half of it gone; the rest, one uncached read, logged as `P42` |
 
-PERF_TABLES
+  D3D12's final standing: `perf_compare.py --backend d3d12 --timers` (RTX 3060, Release, 1920 x 1080, 8 rounds; milliseconds, IQR in brackets):
+
+  | Example | GPU frame, Vulkan | GPU frame, D3D12 | D3D12 vs Vulkan | CPU work, Vulkan | CPU work, D3D12 |
+  |---|---|---|---|---|---|
+  | `02_gltf` | 0.486 (0.000) | 0.501 (0.006) | +3.1 % | 0.041 (0.000) | 0.065 (0.003) |
+  | `05_city` | 2.378 (0.010) | 2.188 (0.004) | -8.0 % | 0.716 (0.035) | 0.730 (0.018) |
+  | `09_gltf_materials` | 1.174 (0.002) | 1.105 (0.002) | -5.9 % | 0.073 (0.000) | 0.090 (0.005) |
+  | `11_many_lights` | 2.890 (0.006) | 3.692 (0.007) | +27.8 % | 0.299 (0.044) | 0.346 (0.002) |
+  | `18_meshlets` | 2.029 (0.001) | 1.886 (0.003) | -7.0 % | 0.095 (0.001) | 0.125 (0.058) |
+  | `20_views` | 4.210 (0.016) | 3.867 (0.012) | -8.2 % | 0.431 (0.006) | 0.387 (0.002) |
+  | `28_point_cloud` | 1.781 (0.003) | 1.520 (0.003) | -14.7 % | 0.064 (0.001) | 0.069 (0.008) |
+  | `30_glyphs` | 6.286 (0.025) | 6.300 (0.023) | +0.2 % | 0.124 (0.003) | 0.141 (0.002) |
+  | `31_oit` | 1.545 (0.003) | 1.339 (0.004) | -13.4 % | 0.082 (0.001) | 0.087 (0.003) |
+  | `36_animation_player` | 1.238 (0.003) | 1.193 (0.005) | -3.6 % | 0.094 (0.000) | 0.114 (0.004) |
+  | `38_particles` | 2.223 (0.005) | 2.339 (0.006) | +5.2 % | 0.113 (0.001) | 0.163 (0.058) |
+  | `39_decals` | 1.425 (0.003) | 1.398 (0.002) | -1.8 % | 0.098 (0.001) | 0.117 (0.023) |
+
+  D3D12's GPU frame is shorter than Vulkan's on 8 of these 12 examples (by 2 to 15 %), the same on 30, and longer on 02 (+3 %), 38 (+5 %) and 11 (+28 %). The passes say why (`--timers`): D3D12's compute passes run faster (Hi-Z 0.65 to 0.77 times Vulkan's, TAA 0.75, the shadow maps' Hi-Z 0.71 to 0.78), and the draw passes that read lights and materials from raw buffers in their pixels slower (Scene 1 1.08 to 1.17 times; 11's light loop 1.44 times, Transparent 1.51: `P39`'s loads through a descriptor whose bounds every load checks). 38's particle passes are now 1.16 times Vulkan's (PR 8a: 1.55). D3D12's CPU work is 5 to 50 us more a frame on the small scenes (a submit's cost, PR 5; the CPU slowing while it waits, `P41`), and less on 20. Vulkan against `main` and the v0.1.0 reference (05, 09, 11, 20, 28, 31, 36, 39, 12 rounds): no regression; every GPU frame within 0.1 % of `main`; drift flagged on the CPU work of 28, 31, 36 and 39 (2.7 to 5.8 %, 2 to 5 us), the same on `main` before this PR's fix halved it (`P42`).
 - [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
 - [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.
 - [ ] **PR 11, the WebGPU GPU-driven scene.** Per-draw indirect (`MultiDrawIndirect` when present), culling, shadows. Examples 02, 05, ...; WebGPU against Vulkan.
