@@ -1904,35 +1904,37 @@ namespace rasm::rhi
         return true;
     }
 
+    // From VMA's budget, as D3D12 takes D3D12MA's: the driver's usage and budget as VMA last fetched them, plus the blocks
+    // VMA made or freed since. Asking the driver (vkGetPhysicalDeviceMemoryProperties2) is a call into the kernel, 1.4 us,
+    // which the frame stats paid in every measured frame (P42), so VMA asks it again only after 30 allocations and frees
+    // or, here, MEMORY_BUDGET_REFRESH_MS: memory made outside VMA (swapchain images, other processes) still shows.
     VRAMStats VulkanDevice::queryVRAMStats()
     {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - budgetFetched >= std::chrono::milliseconds(MEMORY_BUDGET_REFRESH_MS))
+        {
+            vmaSetCurrentFrameIndex(allocator, ++budgetFetches);
+            budgetFetched = now;
+        }
         VRAMStats vramStats{};
-
-        VkPhysicalDeviceMemoryBudgetPropertiesEXT budgetProperties{};
-        budgetProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
-
-        VkPhysicalDeviceMemoryProperties2 memoryProperties2{};
-        memoryProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-        memoryProperties2.pNext = &budgetProperties;
-
-        vkGetPhysicalDeviceMemoryProperties2(physicalDevice.physical_device, &memoryProperties2);
+        const VkPhysicalDeviceMemoryProperties *memoryProperties = nullptr;
+        vmaGetMemoryProperties(allocator, &memoryProperties);
         // The usage counts whole memory blocks, which VMA fills with many resources; the allocated bytes are theirs.
         VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
         vmaGetHeapBudgets(allocator, budgets);
 
-        for (uint32_t i = 0; i < memoryProperties2.memoryProperties.memoryHeapCount; ++i)
+        for (uint32_t i = 0; i < memoryProperties->memoryHeapCount; ++i)
         {
-            const VkMemoryHeap &heap = memoryProperties2.memoryProperties.memoryHeaps[i];
-            if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
+            if ((memoryProperties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
             {
-                vramStats.vramBudget += budgetProperties.heapBudget[i];
-                vramStats.vramUsage += budgetProperties.heapUsage[i];
+                vramStats.vramBudget += budgets[i].budget;
+                vramStats.vramUsage += budgets[i].usage;
                 vramStats.vramAllocated += budgets[i].statistics.allocationBytes;
             }
             else
             {
-                vramStats.hostBudget += budgetProperties.heapBudget[i];
-                vramStats.hostUsage += budgetProperties.heapUsage[i];
+                vramStats.hostBudget += budgets[i].budget;
+                vramStats.hostUsage += budgets[i].usage;
             }
         }
 

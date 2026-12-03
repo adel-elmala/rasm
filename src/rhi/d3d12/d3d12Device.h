@@ -8,6 +8,7 @@
 #include "rhi/d3d12/d3d12Queue.h"
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -122,6 +123,8 @@ namespace rasm::rhi
         ComPtr<ID3D12InfoQueue1>        infoQueue;
         DWORD                           messageCookie           = 0;
         ComPtr<D3D12MA::Allocator>      allocator;
+        std::chrono::steady_clock::time_point budgetFetched = {};   // when D3D12MA last asked for its budget (queryVRAMStats)
+        uint32_t                        budgetFetches           = 0;
         ComPtr<ID3D12RootSignature>     rootSignature;
         ComPtr<D3D12MA::Pool>           hostWritePool;                      // buffers the CPU writes and shaders read and write, and counters (gpuAtomics)
         ComPtr<D3D12MA::Pool>           hostReadPool;                       // buffers shaders write and the CPU reads

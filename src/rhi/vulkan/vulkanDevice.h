@@ -8,6 +8,7 @@
 
 #include "VkBootstrap.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -104,6 +105,8 @@ namespace rasm::rhi
 
         FormatSupport                   formatSupport[FORMAT_COUNT] = {};
         VmaAllocator                    allocator           = nullptr;
+        std::chrono::steady_clock::time_point budgetFetched = {};   // when VMA last asked the driver for its budget (queryVRAMStats)
+        uint32_t                        budgetFetches       = 0;
         vkb::Instance                   instance            = {};
         vkb::PhysicalDevice             physicalDevice      = {};
         vkb::Device                     device              = {};
