@@ -508,7 +508,7 @@ namespace rasm
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
     {
-        return ctx.getBufferDeviceAddress(gpuScene.sceneData[frame]) + view * sizeof(gfx::SceneData);
+        return ctx.getBufferDeviceAddress(gpuScene.sceneData[frame]) + view * SCENE_DATA_STRIDE;
     }
 
     // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
@@ -564,7 +564,7 @@ namespace rasm
         // The CPU rewrites each view's SceneData every frame, so it stays host-visible. The picks' come after the views'.
         for (auto &buffer : gpuScene->sceneData)
         {
-            buffer = ctx.createBuffer({.name = "Scene Data Buffer", .usage = BufferUsage::STORAGE, .size = (MAX_SCENE_VIEWS + MAX_FRAME_PICKS) * sizeof(gfx::SceneData), .hostVisible = true});
+            buffer = ctx.createBuffer({.name = "Scene Data Buffer", .usage = BufferUsage::STORAGE, .size = (MAX_SCENE_VIEWS + MAX_FRAME_PICKS) * SCENE_DATA_STRIDE, .hostVisible = true});
             if (!buffer.isValid())
             {
                 spdlog::error("Failed to create the scene data buffer.");
@@ -575,7 +575,7 @@ namespace rasm
         // The frame's visible draws and triangles (low, high), which updateFrameStats reads back once the slot's fence passed.
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
-            gpuScene->cullStats[i] = ctx.createBuffer({.name = "Cull Stats Buffer " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = CULL_STATS_WORDS * sizeof(uint32_t), .hostVisible = true, .hostReadable = true});
+            gpuScene->cullStats[i] = ctx.createBuffer({.name = "Cull Stats Buffer " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = CULL_STATS_WORDS * sizeof(uint32_t), .hostVisible = true, .hostReadable = true, .gpuAtomics = true});
             if (!gpuScene->cullStats[i].isValid())
             {
                 spdlog::error("Failed to create the culling resources.");
@@ -1858,7 +1858,7 @@ namespace rasm
                 prepareWeightedBlend(viewIndex, sceneData);
                 view.sceneData = sceneData;
             }
-            if (!ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * sizeof(gfx::SceneData)))
+            if (!ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * SCENE_DATA_STRIDE))
                 return;
             view.sky = sky;
             view.grid = sceneData.grid.levelCount != 0;
@@ -2401,7 +2401,7 @@ namespace rasm
         prepareGlyphCull(viewIndex, sceneData);
         prepareParticleView(viewIndex, sceneData);
         prepareWeightedBlend(viewIndex, sceneData);
-        ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * sizeof(gfx::SceneData));
+        ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), viewIndex * SCENE_DATA_STRIDE);
         view.sceneData = sceneData;
         view.projection = cameraProjection;
         view.origin = origin;

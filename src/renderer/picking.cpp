@@ -532,7 +532,7 @@ namespace rasm
             else
                 writeGlyphCullPointers(sceneData, 0, {}, 0, 0);
             const uint32_t sceneDataIndex = MAX_SCENE_VIEWS + i;
-            ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), static_cast<size_t>(sceneDataIndex) * sizeof(gfx::SceneData));
+            ctx.fillBuffer(gpuScene->sceneData[frame], &sceneData, sizeof(sceneData), static_cast<size_t>(sceneDataIndex) * SCENE_DATA_STRIDE);
             const uint64_t sceneAddress = getSceneDataAddress(ctx, *gpuScene, frame, sceneDataIndex);
 
             if (view.culled)

@@ -26,6 +26,7 @@ namespace rasm::rhi
         CommandBuffer*              recordAcquires(uint64_t completed);
         void                        acquiresSubmitted(Fence* fence, uint64_t value);
         uint64_t                    takeGpuNanoseconds();
+        uint64_t                    takeWaitNanoseconds();
         void                        cancelUploads(const Buffer* buffer);
         void                        cancelUploads(const Texture* texture);
 
@@ -68,6 +69,7 @@ namespace rasm::rhi
         bool                        hasRoom(uint64_t size, uint64_t alignment);
         void                        addCopy(const BufferCopy& copy);
         void                        reclaim();
+        bool                        waitForFence(Fence* waited, uint64_t value);
 
         Device*                     device              = nullptr;
         QueueType                   queue               = QueueType::GRAPHICS;
@@ -83,6 +85,7 @@ namespace rasm::rhi
         uint64_t                    head                = 0;
         uint64_t                    tail                = 0;
         uint64_t                    gpuNanoseconds      = 0;    // of the batches done since takeGpuNanoseconds
+        uint64_t                    waitNanoseconds     = 0;    // the CPU's waits for the GPU since takeWaitNanoseconds
         std::vector<BufferCopy>     pendingCopies;
         std::vector<WrittenRange>   pendingRanges;
         std::vector<TextureCopy>    pendingTextureCopies;

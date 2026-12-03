@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace rasm::rhi
@@ -134,11 +135,19 @@ namespace rasm::rhi
         return true;
     }
 
-    // The timestamps are resolved into their pools' readback buffers last, so the copies fall between none of them.
+    // The timestamps are resolved into their pools' readback buffers last, so the copies fall between none of them. A run
+    // of queries written one after another (a timer's begin and end, the next timer's) is one copy.
     bool D3D12CommandBuffer::end()
     {
-        for (const auto &[pool, index] : timestamps)
-            list->ResolveQueryData(pool->heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index, 1, pool->readback.Get(), static_cast<uint64_t>(index) * sizeof(uint64_t));
+        for (size_t first = 0; first < timestamps.size();)
+        {
+            const auto [pool, index] = timestamps[first];
+            size_t end = first + 1;
+            while (end < timestamps.size() && timestamps[end].first == pool && timestamps[end].second == index + (end - first))
+                ++end;
+            list->ResolveQueryData(pool->heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index, static_cast<UINT>(end - first), pool->readback.Get(), static_cast<uint64_t>(index) * sizeof(uint64_t));
+            first = end;
+        }
         timestamps.clear();
         const HRESULT result = list->Close();
         if (FAILED(result))
@@ -273,13 +282,28 @@ namespace rasm::rhi
     // The heaps were set in begin(): every shader indexes them directly.
     void D3D12CommandBuffer::bindDescriptorSet(Pipeline * /*pipeline*/, DescriptorSet * /*descriptorSet*/, uint32_t /*setIndex*/) {}
 
-    // Graphics and compute have root arguments of their own: the constants go to the side the pipeline is on.
+    // Graphics and compute have root arguments of their own: the constants go to the side the pipeline is on. The first
+    // 8 bytes of RASM's push constants are the view's scene data (core.slang's PushConstants::scene), which the shaders
+    // read through the constant buffer at b2: a reference to a live buffer at a 256-byte aligned address sets it. Push
+    // constants of another kind may start with other bits; their shaders do not read b2.
     void D3D12CommandBuffer::pushConstants(Pipeline *bound, const void *data, uint32_t size, uint32_t offset)
     {
-        if (static_cast<D3D12Pipeline *>(bound)->compute)
+        const bool compute = static_cast<D3D12Pipeline *>(bound)->compute;
+        if (compute)
             list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, size / 4, data, offset / 4);
         else
             list->SetGraphicsRoot32BitConstants(PUSH_CONSTANTS_ROOT, size / 4, data, offset / 4);
+        if (offset != 0 || size < sizeof(uint64_t))
+            return;
+        uint64_t scene = 0;
+        std::memcpy(&scene, data, sizeof(scene));
+        const D3D12_GPU_VIRTUAL_ADDRESS address = device.getBufferAddress(scene);
+        if (address == 0 || address % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT != 0)
+            return;
+        if (compute)
+            list->SetComputeRootConstantBufferView(SCENE_CONSTANTS_ROOT, address);
+        else
+            list->SetGraphicsRootConstantBufferView(SCENE_CONSTANTS_ROOT, address);
     }
 
     // SV_InstanceID starts at 0 whatever the first instance is, so getInstanceIndex adds the draw constants' second word.
