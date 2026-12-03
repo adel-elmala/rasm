@@ -4,6 +4,9 @@
 #if defined(RASM_D3D12)
 #include "rhi/d3d12/d3d12Device.h"
 #endif
+#if defined(RASM_WEBGPU)
+#include "rhi/webgpu/webgpuDevice.h"
+#endif
 
 #include "spdlog/spdlog.h"
 
@@ -59,6 +62,16 @@ namespace rasm::rhi
         }
     }
 
+    bool isDepthFormat(Format format)
+    {
+        return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT || format == Format::D32_SFLOAT_S8_UINT;
+    }
+
+    bool hasStencilFormat(Format format)
+    {
+        return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT_S8_UINT;
+    }
+
     // A partial block at the right or bottom edge is stored whole.
     uint64_t getTextureLevelSize(Format format, uint32_t width, uint32_t height)
     {
@@ -96,11 +109,15 @@ namespace rasm::rhi
             return nullptr;
 #endif
         case Backend::METAL:
-            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM has no Metal backend yet, only Vulkan (development plan, phase 6).");
+            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM has no Metal backend yet (development plan, phase 6).");
             return nullptr;
         case Backend::WEBGPU:
-            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM has no WebGPU backend yet, only Vulkan (development plan, phase 6).");
+#if defined(RASM_WEBGPU)
+            return createWebGPUDevice(desc);
+#else
+            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_WEBGPU=ON (Windows).");
             return nullptr;
+#endif
         default:
             spdlog::error("Unknown backend {}.", static_cast<uint32_t>(backend));
             return nullptr;

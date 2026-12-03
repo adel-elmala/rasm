@@ -25,6 +25,9 @@ namespace rasm
         // forms for it.
         constexpr const char *DXIL_PROFILE = "sm_6_6";
         constexpr const char *DXIL_DEFINE = "RASM_DXIL";
+        // WGSL (WebGPU): RASM_WGSL names the push constants' binding (group 0, binding 0) in place of [[vk::push_constant]],
+        // which Slang 2026.2 lowers to a uniform with no binding.
+        constexpr const char *WGSL_DEFINE = "RASM_WGSL";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
@@ -332,6 +335,7 @@ namespace rasm
         slang::TargetDesc targetDesc = getTargetDesc(context.globalSession, target, targetOptions);
         const char *searchPaths[] = {searchPath.c_str()};
         const slang::PreprocessorMacroDesc dxilMacro = {DXIL_DEFINE, "1"};
+        const slang::PreprocessorMacroDesc wgslMacro = {WGSL_DEFINE, "1"};
         slang::CompilerOptionEntry options[SESSION_OPTION_COUNT] = {};
         getSessionOptions(options);
 
@@ -342,9 +346,9 @@ namespace rasm
         sessionDesc.searchPathCount = static_cast<uint32_t>(sizeof(searchPaths) / sizeof(searchPaths[0]));
         sessionDesc.compilerOptionEntries = options;
         sessionDesc.compilerOptionEntryCount = SESSION_OPTION_COUNT;
-        if (target == ShaderCompiler::Target::DXIL)
+        if (target == ShaderCompiler::Target::DXIL || target == ShaderCompiler::Target::WGSL)
         {
-            sessionDesc.preprocessorMacros = &dxilMacro;
+            sessionDesc.preprocessorMacros = target == ShaderCompiler::Target::DXIL ? &dxilMacro : &wgslMacro;
             sessionDesc.preprocessorMacroCount = 1;
         }
 
@@ -492,6 +496,10 @@ namespace rasm
             hashString(key, DXIL_DEFINE);
             hashFile(key, slangLibrary.parent_path() / "dxcompiler.dll");
             hashFile(key, slangLibrary.parent_path() / "dxil.dll");
+        }
+        else if (target == ShaderCompiler::Target::WGSL)
+        {
+            hashString(key, WGSL_DEFINE);
         }
         else
         {

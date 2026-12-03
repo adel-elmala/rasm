@@ -42,6 +42,10 @@ if ("renderer" IN_LIST _rasm_components OR "rasm" IN_LIST _rasm_components)
         find_dependency(directx-headers CONFIG)
         find_dependency(D3D12MemoryAllocator CONFIG)
     endif()
+    # Only a rasm built with RASM_WEBGPU (Windows) links Dawn (webgpu_dawn.dll, copied beside the executable like the others).
+    if (@RASM_WEBGPU@)
+        find_dependency(Dawn CONFIG)
+    endif()
     # Only a rasm built with RASM_IMGUI links Dear ImGui (the vcpkg port, static).
     if (@RASM_IMGUI@)
         find_dependency(imgui CONFIG)

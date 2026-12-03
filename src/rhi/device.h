@@ -112,6 +112,8 @@ namespace rasm::rhi
     constexpr uint32_t                      MAX_TEXTURE_MIPS    = 16;
 
     FormatBlock                             getFormatBlock(Format format);
+    bool                                    isDepthFormat(Format format);
+    bool                                    hasStencilFormat(Format format);
     uint64_t                                getTextureLevelSize(Format format, uint32_t width, uint32_t height);
     uint32_t                                getMipLevelCount(const TextureDesc& desc);
 

@@ -25,14 +25,19 @@ namespace
     // A full-screen triangle, as the tone-map pass draws one. Its color tells the image's orientation, the push
     // constants and the blend apart: red grows to the right, green down (uv v = 0 is the top row), blue rings around the
     // centre, a white disc in the top-left quarter, and the alpha grows to the right, blended premultiplied over the
-    // clear color. Push constants are 16 bytes on every backend: one float4, a tint.
+    // clear color. Push constants are 16 bytes on every backend: one float4, a tint. WGSL has none: they are a uniform at
+    // group 0, binding 0, which the WebGPU device binds at an offset into its uniform ring.
     constexpr const char *FULLSCREEN_SHADER = R"(
 struct TestPushConstants
 {
     float4 tint;
 };
 
+#if defined(RASM_WGSL)
+[[vk::binding(0, 0)]]
+#else
 [[vk::push_constant]]
+#endif
 ConstantBuffer<TestPushConstants> pc;
 
 struct VSOutput
@@ -180,7 +185,9 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
     if (run.scene == BackendScene::FULLSCREEN)
     {
         rasm::ShaderCompiler compiler;
-        const auto target = run.backend == rasm::Backend::DX12 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+        const auto target = run.backend == rasm::Backend::DX12     ? rasm::ShaderCompiler::Target::DXIL
+                            : run.backend == rasm::Backend::WEBGPU ? rasm::ShaderCompiler::Target::WGSL
+                                                                   : rasm::ShaderCompiler::Target::SPIRV;
         if (!compiler.initialize(target, run.shaderDir, "", 1))
             return endBackendTest(context, false);
         const rasm::ShaderHandle vertex = compileShader(compiler, context, rasm::ShaderType::VERTEX, "vertMain");

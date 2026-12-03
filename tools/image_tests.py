@@ -8,6 +8,8 @@ backend against the same goldens.
     python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it on main
     python tools/image_tests.py --backend d3d12 --warp --suite pr   # as CI runs it on a pull request
     python tools/image_tests.py --backend d3d12 --jobs 4        # D3D12 on this machine's GPU, in 4 processes
+    python tools/image_tests.py --backend webgpu --lavapipe     # WebGPU: Dawn's Vulkan backend on lavapipe, as CI runs it
+    python tools/image_tests.py --backend webgpu --dawn d3d12   # WebGPU: Dawn's D3D12 backend on this machine's GPU
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
 mesa-dist-win 26.3.0, pinned by its SHA-256. Nothing is downloaded or run without that flag. It works on Windows
@@ -21,6 +23,10 @@ the GPU. D3D12 runs every test against the same goldens, with D3D12 tolerances w
 renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 34's
 (build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
 (build/dxil/shaders.rpak), so DXC compiles none of them.
+
+--backend webgpu runs the backend_* tests (the others are counted as skipped until phase 6 PR 10) through Dawn, on the
+Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on
+lavapipe. It needs a build with -DRASM_WEBGPU=ON.
 
 --suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP for a pull request; pushes to
 main run every test.
@@ -240,6 +246,8 @@ def main():
     parser.add_argument("--fetch-only", action="store_true", help="fetch lavapipe and Sponza, print the driver's manifest path, run nothing")
     parser.add_argument("--backend", choices=["vulkan", "d3d12", "metal", "webgpu"], default="vulkan",
                         help="the backend the tests render with, compared with the same goldens (default vulkan; d3d12 needs a build with -DRASM_D3D12=ON)")
+    parser.add_argument("--dawn", choices=["d3d12", "vulkan"],
+                        help="with --backend webgpu: Dawn's backend underneath (default d3d12; vulkan with --lavapipe)")
     parser.add_argument("--warp", action="store_true",
                         help="with --backend d3d12: download (once) and run WARP from the Microsoft.Direct3D.WARP NuGet package, pinned by SHA-256")
     parser.add_argument("--jobs", type=int, default=1,
@@ -247,6 +255,13 @@ def main():
     args = parser.parse_args()
 
     vulkan = args.backend == "vulkan"
+    webgpu = args.backend == "webgpu"
+    if args.dawn and not webgpu:
+        sys.exit("--dawn is for --backend webgpu.")
+    if webgpu and args.lavapipe and args.dawn == "d3d12":
+        sys.exit("--lavapipe is a Vulkan driver: Dawn runs on it with --dawn vulkan.")
+    if args.lavapipe and not (vulkan or webgpu):
+        sys.exit("--lavapipe is for --backend vulkan or webgpu.")
     if vulkan and not args.lavapipe:
         sys.exit("The goldens are lavapipe's, so the Vulkan tests run only on it. Pass --lavapipe: it downloads (once) and runs a "
                  f"third-party Mesa build (mesa-dist-win {MESA_VERSION}, lavapipe, SHA-256 pinned).")
@@ -278,13 +293,16 @@ def main():
     command = [str(exe)]
     env = dict(os.environ)
     env.pop("RASM_D3D12_WARP", None)
+    env.pop("RASM_WEBGPU_BACKEND", None)
     # Sponza is fetched for any backend, for every test that draws it (sponza, mesh_sponza, ...).
     if not selected or any("sponza" in name for name in selected):
         command += ["--sponza", str(fetch_sponza())]
-    if vulkan:
+    if args.lavapipe:
         icd = fetch_lavapipe()
         env.update(VK_DRIVER_FILES=str(icd), **LAVAPIPE_ENV)
         env.pop("VK_ICD_FILENAMES", None)
+    if webgpu:
+        env["RASM_WEBGPU_BACKEND"] = args.dawn or ("vulkan" if args.lavapipe else "d3d12")
     warp = fetch_warp() if args.warp else None
     if warp:
         env["RASM_D3D12_WARP"] = str(warp)
@@ -318,7 +336,8 @@ def main():
         returncode, log = result.returncode, result.stdout
     (ROOT / "build" / args.preset / "image-tests.log").write_text(log, encoding="utf-8")
 
-    devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log)))
+    devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log) +
+                         [f"{name} (Dawn on {api})" for name, api in re.findall(r"WebGPU adapter: (.+?) \(Dawn on (\w+)", log)]))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
     if args.jobs > 1:
         table = log[log.rindex("test           result"):].splitlines()
@@ -334,7 +353,7 @@ def main():
         print("rasm_image_tests stopped before it made a device:")
         print("\n".join(log.splitlines()[-10:]))
         return returncode
-    if vulkan and (not devices or any("llvmpipe" not in device for device in devices)):
+    if args.lavapipe and (not devices or any("llvmpipe" not in device for device in devices)):
         print("The tests did not run on lavapipe (llvmpipe): the Vulkan loader did not take VK_DRIVER_FILES. An elevated "
               "process ignores it; run unelevated, or register the driver as CI does (.github/workflows/ci.yml).")
         return 1

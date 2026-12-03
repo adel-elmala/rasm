@@ -29,9 +29,11 @@ The table is printed, and written as Markdown with --out (for the PR body). The 
 Delete build/perf and run `git worktree prune` to free the space.
 
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
+    python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
 
---backend measures one revision (--head) on Vulkan and on another backend, interleaved the same way, built with that
-backend (-DRASM_D3D12=ON, and the tests) into build/perf/<sha>-<backend>. Its workloads are the examples it names, run
+--backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
+backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, and the tests) into build/perf/<sha>-<backends>. WebGPU is measured once
+per Dawn backend that --dawn names (RASM_WEBGPU_BACKEND), and runs the backend_* tests only so far (its default). Its workloads are the examples it names, run
 with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
 full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
 GPU-driven scenes of examples 01, 02, 04, 05, 09 and 11 are the default (development plan, phase 6, PR 7). Nothing is
@@ -54,6 +56,8 @@ PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
 BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "02_gltf", "04_compute", "05_city", "09_gltf_materials", "11_many_lights"]
+# WebGPU runs the backend_* tests only so far (phase 6, PR 9).
+WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
@@ -99,7 +103,7 @@ def build(sha, examples, backend=None):
     if out.exists() and not done.exists():
         subprocess.run(["cmake", "-E", "rm", "-rf", str(out)], check=True)
     print(f"building {sha[:12]} into {out} ...", flush=True)
-    options = ["-DRASM_BUILD_TESTS=ON", f"-DRASM_{backend.upper()}=ON"] if backend else ["-DRASM_BUILD_TESTS=OFF"]
+    options = ["-DRASM_BUILD_TESTS=ON", *(f"-DRASM_{name.upper()}=ON" for name in backend.split("-"))] if backend else ["-DRASM_BUILD_TESTS=OFF"]
     configure = ["cmake", "--preset", "x64-release", "-B", str(out), *options, "-DRASM_INSTALL=OFF",
                  f"-DVCPKG_INSTALLED_DIR={PERF / 'vcpkg_installed'}"]
     targets = sorted({"rasm_image_tests" if e.startswith("backend_") else e for e in examples})
@@ -166,61 +170,86 @@ def change(value, against):
     return "n/a" if value is None or against is None else f"{percent(value, against):+.1f} %"
 
 
-# --timers: each GPU timer of each example on both backends, in the order the frame recorded them.
-def timers_table(backend, examples, results):
-    header = f"| Workload | GPU timer | Vulkan | {backend.upper()} | {backend.upper()} / Vulkan |"
+# --timers: each GPU timer of each example on every arm, in the order the frame recorded them.
+def timers_table(arms, examples, results):
+    others = [name for name, _, _ in arms[1:]]
+    header = "| Workload | GPU timer | Vulkan | " + " | ".join(f"{label(name)} | {label(name)} / Vulkan" for name in others) + " |"
     lines = [header, "|" + "---|" * (header.count("|") - 1)]
     for example in examples:
         keys = []
-        for name in ("vulkan", backend):
+        for name, _, _ in arms:
             keys += [key for key in results[(name, example)] if key.startswith("timer:") and key not in keys]
         for key in keys:
             vulkan, _ = summary(results[("vulkan", example)].get(key, []))
-            other, _ = summary(results[(backend, example)].get(key, []))
-            ratio = "n/a" if vulkan is None or other is None or vulkan <= 0 else f"{other / vulkan:.2f}"
-            times = ["n/a" if value is None else f"{value:.3f}" for value in (vulkan, other)]
-            lines.append(f"| {example} | {key[len('timer:'):]} | {times[0]} | {times[1]} | {ratio} |")
+            cells = ["n/a" if vulkan is None else f"{vulkan:.3f}"]
+            for name in others:
+                other, _ = summary(results[(name, example)].get(key, []))
+                ratio = "n/a" if vulkan is None or other is None or vulkan <= 0 else f"{other / vulkan:.2f}"
+                cells += ["n/a" if other is None else f"{other:.3f}", ratio]
+            lines.append(f"| {example} | {key[len('timer:'):]} | " + " | ".join(cells) + " |")
     return "GPU timers (the passes), milliseconds, median of the runs.\n\n" + "\n".join(lines) + "\n"
 
 
-# --backend: the head on Vulkan and on the other backend, interleaved; the table shows the other's change against Vulkan.
+# An arm's column title: D3D12, or WebGPU (Dawn on D3D12).
+def label(name):
+    if name.startswith("webgpu-"):
+        return f"WebGPU (Dawn on {name[len('webgpu-'):].replace('d3d12', 'D3D12').replace('vulkan', 'Vulkan')})"
+    return name.upper()
+
+
+# --backend: the head on Vulkan and on the other backends, interleaved; the table shows each one's change against
+# Vulkan. WebGPU is an arm per Dawn backend (--dawn), picked by RASM_WEBGPU_BACKEND.
 def compare_backends(args):
     head = resolve(args.head)
-    examples = [e for e in (args.examples or ",".join(BACKEND_WORKLOADS)).split(",") if e]
+    backends = [b for b in args.backend.split(",") if b]
+    default_workloads = BACKEND_WORKLOADS if "d3d12" in backends and "webgpu" not in backends else WEBGPU_WORKLOADS
+    examples = [e for e in (args.examples or ",".join(default_workloads)).split(",") if e]
     if git("status", "--porcelain", "--untracked-files=no"):
         print("note: the working tree has changes; only committed code is measured.")
     print(f"head       {head[:12]}  {git('log', '-1', '--format=%s', head)}")
-    build(head, examples, args.backend)
+    build_backend = "-".join(sorted(backends))
+    build(head, examples, build_backend)
     env = dict(os.environ)
     env.pop("RASM_D3D12_WARP", None)
-    other_env = dict(env)
-    if args.warp:
-        sys.path.insert(0, str(ROOT / "tools"))
-        import image_tests
-        other_env["RASM_D3D12_WARP"] = str(image_tests.fetch_warp())
-    arms = [("vulkan", env), (args.backend, other_env)]
-    results = {(name, example): {key: [] for key, _ in METRICS} for name, _ in arms for example in examples}
+    env.pop("RASM_WEBGPU_BACKEND", None)
+    arms = [("vulkan", env, "vulkan")]
+    if "d3d12" in backends:
+        d3d12_env = dict(env)
+        if args.warp:
+            sys.path.insert(0, str(ROOT / "tools"))
+            import image_tests
+            d3d12_env["RASM_D3D12_WARP"] = str(image_tests.fetch_warp())
+        arms.append(("d3d12", d3d12_env, "d3d12"))
+    if "webgpu" in backends:
+        for dawn in [d for d in args.dawn.split(",") if d]:
+            arms.append((f"webgpu-{dawn}", {**env, "RASM_WEBGPU_BACKEND": dawn}, "webgpu"))
+    results = {(name, example): {key: [] for key, _ in METRICS} for name, _, _ in arms for example in examples}
     for round_index in range(args.rounds):
-        order = arms[round_index % 2:] + arms[:round_index % 2]
-        print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _ in order)}", flush=True)
+        shift = round_index % len(arms)
+        order = arms[shift:] + arms[:shift]
+        print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _, _ in order)}", flush=True)
         for example in examples:
-            for name, arm_env in order:
-                for key, value in run(head, example, args, name, args.backend, arm_env).items():
+            for name, arm_env, backend in order:
+                for key, value in run(head, example, args, backend, build_backend, arm_env).items():
                     results[(name, example)].setdefault(key, []).append(value)
 
-    header = f"| Workload | Time | Vulkan (IQR) | {args.backend.upper()} (IQR) | {args.backend.upper()} vs Vulkan |"
+    others = arms[1:]
+    header = "| Workload | Time | Vulkan (IQR) | " + " | ".join(f"{label(name)} (IQR) | {label(name)} vs Vulkan" for name, _, _ in others) + " |"
     lines = [header, "|" + "---|" * (header.count("|") - 1)]
     for example in examples:
-        for key, label in METRICS:
+        for key, metric in METRICS:
             vulkan, vulkan_iqr = summary(results[("vulkan", example)][key])
-            other, other_iqr = summary(results[(args.backend, example)][key])
-            lines.append(f"| {example} | {label} | {cell(vulkan, vulkan_iqr)} | {cell(other, other_iqr)} | {change(other, vulkan)} |")
-    device = f"{args.backend.upper()} on WARP" if args.warp else "both on the GPU"
+            cells = [cell(vulkan, vulkan_iqr)]
+            for name, _, _ in others:
+                other, other_iqr = summary(results[(name, example)][key])
+                cells += [cell(other, other_iqr), change(other, vulkan)]
+            lines.append(f"| {example} | {metric} | " + " | ".join(cells) + " |")
+    device = "D3D12 on WARP, the others on the GPU" if args.warp else "all on the GPU"
     caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), Release, "
                f"headless 1920 x 1080, {device}. Head {head[:12]}.")
     table = caption + "\n\n" + "\n".join(lines) + "\n"
     if args.timers:
-        table += "\n" + timers_table(args.backend, examples, results)
+        table += "\n" + timers_table(arms, examples, results)
     print("\n" + table)
     if args.out:
         Path(args.out).write_text(table, encoding="utf-8")
@@ -237,7 +266,8 @@ def main():
     parser.add_argument("--frames", type=int, default=1000)
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--out", help="also write the table as Markdown to this file")
-    parser.add_argument("--backend", choices=["d3d12"], help="compare the head on Vulkan and on this backend instead of revisions")
+    parser.add_argument("--backend", help="d3d12, webgpu or d3d12,webgpu: compare the head on Vulkan and on these backends instead of revisions")
+    parser.add_argument("--dawn", default="d3d12,vulkan", help="with --backend webgpu: Dawn's backends, an arm each (default d3d12,vulkan)")
     parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
     parser.add_argument("--timers", action="store_true", help="with --backend: also a table of the examples' GPU timers")
     args = parser.parse_args()
@@ -245,8 +275,12 @@ def main():
         sys.exit("--warmup must be less than --frames")
     if args.rounds < 1:
         sys.exit("--rounds must be 1 or more")
-    if args.warp and args.backend != "d3d12":
+    if args.backend and not set(args.backend.split(",")) <= {"d3d12", "webgpu"}:
+        sys.exit("--backend takes d3d12, webgpu or both (d3d12,webgpu)")
+    if args.warp and "d3d12" not in (args.backend or ""):
         sys.exit("--warp is for --backend d3d12")
+    if not set(args.dawn.split(",")) <= {"d3d12", "vulkan"}:
+        sys.exit("--dawn takes d3d12, vulkan or both")
     if args.timers and not args.backend:
         sys.exit("--timers is for --backend")
     if args.backend:

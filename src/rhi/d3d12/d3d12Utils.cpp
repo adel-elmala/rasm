@@ -69,16 +69,6 @@ namespace rasm::rhi
         return DXGI_FORMAT_UNKNOWN;
     }
 
-    bool isDepthFormat(Format format)
-    {
-        return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT || format == Format::D32_SFLOAT_S8_UINT;
-    }
-
-    bool hasStencilFormat(Format format)
-    {
-        return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT_S8_UINT;
-    }
-
     // UNKNOWN is a source only: the contents go (UNDEFINED), after every earlier use of the texture is done. Reads need
     // no flush, but a layout change still names them. A present needs nothing waited for after it: the swapchain orders
     // it on the queue.
