@@ -5,7 +5,7 @@ backend against the same goldens.
     python tools/image_tests.py --lavapipe                      # run every test, print a table
     python tools/image_tests.py --lavapipe --update             # render new goldens into tests/golden/lavapipe
     python tools/image_tests.py --lavapipe --update --scenes sponza,taa
-    python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it
+    python tools/image_tests.py --backend d3d12 --warp --jobs 4 # D3D12 on WARP, as CI runs it
     python tools/image_tests.py --backend d3d12                 # D3D12 on this machine's GPU
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
@@ -16,12 +16,14 @@ backend runs only on it.
 --warp (with --backend d3d12) downloads (once) and runs WARP, Microsoft's CPU D3D12 rasterizer, from the
 Microsoft.Direct3D.WARP NuGet package 1.0.22, pinned by its SHA-256, for testing only (it is not shipped with RASM):
 RASM_D3D12_WARP names its d3d10warp.dll, which the D3D12 device loads before it is made. Without --warp D3D12 runs on
-the GPU. On D3D12 the backend_* tests run, and the renderer's tests marked d3d12 so far: render_graph and compute
-(examples 01 and 04's graphs) and the scenes of examples 02, 09 and 11 (helmet_ibl, materials, many_lights,
-local_shadows), with D3D12 tolerances written beside each test; phase 6 PR 8 brings the rest, and rasm_image_tests
-counts them as skipped, listing those that need a feature D3D12 lacks. D3D12 reads the renderer's shaders from
-build/dxil/shaders.rpak when tools/dxil_check.py made it after the last change to shaders/ and rasm-cook (CI does,
-the step before), so DXC compiles none of them.
+the GPU. D3D12 runs every test against the same goldens, with D3D12 tolerances written beside each test. It reads the
+renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 34's
+(build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
+(build/dxil/shaders.rpak), so DXC compiles none of them.
+
+--jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
+compared with (rasm_image_tests --list). WARP and lavapipe each draw on several threads, so the gain is less than N
+(docs/guides/image-tests.html).
 
 The script also fetches Sponza, which the sponza test draws, from a pinned commit of KhronosGroup/glTF-Sample-Assets,
 checked by SHA-256, into build/test-assets/. Its license (CRYENGINE Limited License) does not allow it in the repository.
@@ -31,6 +33,7 @@ A failed test leaves actual.png, expected.png and diff.png in build/<preset>/ima
 
 import argparse
 import hashlib
+import time
 import json
 import os
 import re
@@ -39,6 +42,7 @@ import subprocess
 import sys
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,6 +156,44 @@ def fetch_warp():
     return dll
 
 
+# The selected tests in shards of whole groups (rasm_image_tests --list: a test and those compared with it, the exports),
+# longest first onto the shard with the fewest tests, each shard in the tests' own order.
+def make_shards(exe, selected, jobs):
+    listed = subprocess.run([str(exe), "--list"], capture_output=True, text=True, check=True).stdout.split()
+    groups = {}
+    for name, group in zip(listed[0::2], listed[1::2]):
+        if selected is None or name in selected:
+            groups.setdefault(group, []).append(name)
+    shards = [[] for _ in range(max(1, min(jobs, len(groups))))]
+    for names in sorted(groups.values(), key=len, reverse=True):
+        min(shards, key=len).extend(names)
+    order = {name: i for i, name in enumerate(listed[0::2])}
+    return [sorted(shard, key=order.get) for shard in shards if shard]
+
+
+# Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
+# result lines of every shard in the tests' order, and the total.
+def run_shards(command, env, shards, jobs):
+    def run(shard):
+        return subprocess.run(command + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace")
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(run, shards))
+    logs = [result.stdout for result in results]
+    rows = []
+    passed = total = 0
+    for log in logs:
+        rows += [line for line in log.splitlines() if re.match(r"^\S+ +(pass|FAIL|update) ", line)]
+        for done, count in re.findall(r"^(\d+) of (\d+) tests passed", log, re.M):
+            passed += int(done)
+            total += int(count)
+    names = [name for shard in shards for name in shard]
+    rows.sort(key=lambda line: names.index(line.split()[0]) if line.split()[0] in names else len(names))
+    code = max((result.returncode for result in results), key=abs)
+    summary = ["test           result  differing max diff  seconds", *rows, f"{passed} of {total} tests passed in {len(shards)} processes."]
+    return code, "\n".join(logs + summary) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lavapipe", action="store_true", help="download (once) and run a third-party Mesa build, lavapipe, pinned by SHA-256")
@@ -164,6 +206,8 @@ def main():
                         help="the backend the tests render with, compared with the same goldens (default vulkan; d3d12 needs a build with -DRASM_D3D12=ON)")
     parser.add_argument("--warp", action="store_true",
                         help="with --backend d3d12: download (once) and run WARP from the Microsoft.Direct3D.WARP NuGet package, pinned by SHA-256")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="run the tests in this many processes at once, each a share of them (default 1); a test stays with the tests it is compared with")
     args = parser.parse_args()
 
     vulkan = args.backend == "vulkan"
@@ -203,42 +247,49 @@ def main():
     warp = fetch_warp() if args.warp else None
     if warp:
         env["RASM_D3D12_WARP"] = str(warp)
-    # DXC is slow (minutes for the renderer's shaders on CI's four threads), so D3D12 reads them from the DXIL pack that
-    # tools/dxil_check.py made, which CI runs first. A shader the pack lacks (an example's own) is compiled. A pack's key
-    # leaves out the compiler, so a pack older than the shaders or this build's rasm-cook (a new Slang or DXC) is not used.
+    # DXC is slow (minutes for the renderer's shaders on CI's four threads), so D3D12 reads them from a DXIL pack: example
+    # 34's, which the build cooks (RASM_EXAMPLE_DXIL_PACK), or the one tools/dxil_check.py made. A shader the pack lacks (an
+    # example's own) is compiled. A pack's key leaves out the compiler, so a pack older than the shaders or this build's
+    # rasm-cook (a new Slang or DXC) is not used.
     if args.backend == "d3d12":
         cook = ROOT / "build" / args.preset / "tools" / "cook" / ("rasm-cook.exe" if os.name == "nt" else "rasm-cook")
-        newer = [f for f in [cook, *(ROOT / "shaders").rglob("*")] if f.is_file() and DXIL_PACK.exists() and f.stat().st_mtime > DXIL_PACK.stat().st_mtime]
-        if DXIL_PACK.exists() and not newer:
-            command += ["--shader-pack", str(DXIL_PACK)]
-            print(f"shaders from {DXIL_PACK.relative_to(ROOT)} (tools/dxil_check.py)")
+        sources = [f for f in [cook, *(ROOT / "shaders").rglob("*")] if f.is_file()]
+        packs = [ROOT / "build" / args.preset / "examples" / "cooked" / "shaders.dxil.rpak", DXIL_PACK]
+        fresh = [pack for pack in packs if pack.exists() and all(f.stat().st_mtime <= pack.stat().st_mtime for f in sources)]
+        if fresh:
+            command += ["--shader-pack", str(fresh[0])]
+            print(f"shaders from {fresh[0].relative_to(ROOT)}")
         else:
-            reason = f"older than {newer[0].relative_to(ROOT)}" if newer else "none"
-            print(f"no DXIL pack to use ({reason}; python tools/dxil_check.py makes build/dxil/shaders.rpak): every shader is compiled")
+            print(f"no DXIL pack newer than shaders/ and rasm-cook ({', '.join(str(p.relative_to(ROOT)) for p in packs)}): every shader is compiled")
     if args.update:
         command.append("--update")
-    if args.scenes:
-        command += ["--scenes", scenes]
     command += ["--backend", args.backend]
 
-    result = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    log = result.stdout
+    start = time.monotonic()
+    if args.jobs > 1:
+        returncode, log = run_shards(command, env, make_shards(exe, selected, args.jobs), args.jobs)
+    else:
+        result = subprocess.run(command + (["--scenes", scenes] if args.scenes else []), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace")
+        returncode, log = result.returncode, result.stdout
     (ROOT / "build" / args.preset / "image-tests.log").write_text(log, encoding="utf-8")
 
     devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log)))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
+    if args.jobs > 1:
+        table = log[log.rindex("test           result"):].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
     print(f"device: {', '.join(devices) or 'unknown'}")
     print("\n".join(table))
     print(f"validation and engine messages: {len(messages)}")
     for line in sorted(set(messages))[:20]:
         print(f"  {line}")
-    print(f"full log: build/{args.preset}/image-tests.log")
+    print(f"full log: build/{args.preset}/image-tests.log ({time.monotonic() - start:.0f} s)")
 
-    if not devices and result.returncode != 0:
+    if not devices and returncode != 0:
         print("rasm_image_tests stopped before it made a device:")
         print("\n".join(log.splitlines()[-10:]))
-        return result.returncode
+        return returncode
     if vulkan and (not devices or any("llvmpipe" not in device for device in devices)):
         print("The tests did not run on lavapipe (llvmpipe): the Vulkan loader did not take VK_DRIVER_FILES. An elevated "
               "process ignores it; run unelevated, or register the driver as CI does (.github/workflows/ci.yml).")
@@ -248,7 +299,7 @@ def main():
         return 1
     if messages:
         return 1
-    return result.returncode
+    return returncode
 
 
 if __name__ == "__main__":

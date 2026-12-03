@@ -16,10 +16,11 @@ namespace rasm
     {
         // numthreads of taaMain in shaders/passes/taa.slang.
         constexpr uint32_t TAA_GROUP_SIZE = 8;
-        // The flags in the high half of TaaPushConstants::targetAndReset. Without a sky, nothing writes the motion of the
-        // background, which holds the target's clear color, so the shader takes it as still.
-        constexpr uint32_t TAA_RESET = 1;
-        constexpr uint32_t TAA_NO_SKY = 2;
+        // The flags above the storage slot in TaaPushConstants::depthAndTarget. Without a sky, nothing writes the motion
+        // of the background, which holds the target's clear color, so the shader takes it as still.
+        constexpr uint32_t TAA_RESET = 1u << 26;
+        constexpr uint32_t TAA_NO_SKY = 1u << 27;
+        static_assert(MAX_BINDLESS_STORAGE_IMAGES <= 1u << 10, "the history's storage slot takes bits 16 to 25 of depthAndTarget");
 
         float getHalton(uint32_t index, uint32_t base)
         {
@@ -43,11 +44,11 @@ namespace rasm
             return 0.5f * std::abs(camera.projection.orthographic.right - camera.projection.orthographic.left);
         }
 
-        // Bindless indices and storage slots are below 2^16 (MAX_BINDLESS_TEXTURES, MAX_BINDLESS_STORAGE_IMAGES), so two
-        // fit in a push-constant word.
-        uint32_t packIndices(uint32_t low, uint32_t high)
+        // Two slots in a push-constant word: a bindless index's slot is its low 16 bits (MAX_BINDLESS_TEXTURES), and the
+        // bits above, a sampler's on D3D12, are left out. A texture the shader only loads texels from needs no sampler.
+        uint32_t packSlots(uint32_t low, uint32_t high)
         {
-            return (low & 0xFFFFu) | (high << 16);
+            return (low & (MAX_BINDLESS_TEXTURES - 1)) | ((high & (MAX_BINDLESS_TEXTURES - 1)) << 16);
         }
     }
 
@@ -166,9 +167,10 @@ namespace rasm
                 *state = {.size = size, .version = target.version, .historyResets = cameraData.historyResets, .position = cameraData.rig.transform.position, .rotation = cameraData.rig.transform.rotation, .valid = true};
 
                 const gfx::TaaPushConstants pushConstants{
-                    .colorAndMotion = packIndices(getBindlessTextureIndex(getRenderTargetTexture(source, 0)), getBindlessTextureIndex(getRenderTargetTexture(source, 1))),
-                    .depthAndHistory = packIndices(getBindlessTextureIndex(getRenderTargetDepthTexture(source)), getBindlessTextureIndex(getPreviousRenderTargetTexture(history))),
-                    .targetAndReset = packIndices(getRenderTargetStorageIndex(history), (reset ? TAA_RESET : 0u) | (sourceView->sky ? 0u : TAA_NO_SKY)),
+                    .colorAndMotion = packSlots(getBindlessTextureIndex(getRenderTargetTexture(source, 0)), getBindlessTextureIndex(getRenderTargetTexture(source, 1))),
+                    .depthAndTarget = packSlots(getBindlessTextureIndex(getRenderTargetDepthTexture(source)), getRenderTargetStorageIndex(history)) | (reset ? TAA_RESET : 0u) |
+                                      (sourceView->sky ? 0u : TAA_NO_SKY),
+                    .history = getBindlessTextureIndex(getPreviousRenderTargetTexture(history)),
                     .exposure = cameraData.exposure};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
                 ctx.bindPipeline(commandBuffer, taaPipeline);

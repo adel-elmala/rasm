@@ -10,9 +10,9 @@
 // Must match gfx::TaaPushConstants in src/renderer/uberMaterialTypes.h; validateRasmStructs checks it by name.
 struct TaaPushConstants
 {
-    uint32_t    colorAndMotion;     // bindless indices: this frame's color (low 16 bits), its motion (high 16)
-    uint32_t    depthAndHistory;    // bindless indices: this frame's depth (low 16), the history's last frame (high 16)
-    uint32_t    targetAndReset;     // storage slot of this frame's history (low 16); bit 16: drop the history; bit 17: no sky
+    uint32_t    colorAndMotion;     // bindless slots, loaded from: this frame's color (low 16 bits), its motion (high 16)
+    uint32_t    depthAndTarget;     // this frame's depth's slot (low 16), its history's storage slot (bits 16-25); bit 26: drop the history; bit 27: no sky
+    uint32_t    history;            // bindless index of the history's last frame, sampled: its sampler's bits too (D3D12)
     float       exposure;           // the camera's, so "bright" means bright on screen
 };
 
@@ -93,14 +93,14 @@ float3 clipToBox(float3 history, float3 boxMin, float3 boxMax)
 [numthreads(8, 8, 1)]
 void taaMain(uint3 id : SV_DispatchThreadID)
 {
-    uint target     = pc.targetAndReset & 0xFFFF;
+    uint target     = (pc.depthAndTarget >> 16) & 0x3FF;
     uint width, height, layers;
     getStorageImage(target).GetDimensions(width, height, layers);
     if (id.x >= width || id.y >= height)
         return;
     BindlessTexture color = getTexture(pc.colorAndMotion & 0xFFFF);
     BindlessTexture motion = getTexture(pc.colorAndMotion >> 16);
-    BindlessTexture depth = getTexture(pc.depthAndHistory & 0xFFFF);
+    BindlessTexture depth = getTexture(pc.depthAndTarget & 0xFFFF);
     int2 pixel      = int2(id.xy);
     int2 last       = int2(width, height) - 1;
 
@@ -135,10 +135,10 @@ void taaMain(uint3 id : SV_DispatchThreadID)
     float2 pixelMotion = motion.Load(int3(nearestPixel, 0)).xy;
     // Without a sky, a pixel with nothing drawn around it (reversed-Z: depth 0) holds the clear color in both
     // targets, which is no motion: the background stays where it is.
-    if ((pc.targetAndReset & 0x20000) != 0 && nearest <= 0.0)
+    if ((pc.depthAndTarget & 0x8000000) != 0 && nearest <= 0.0)
         pixelMotion = float2(0.0);
     float2 previousUV = uv - pixelMotion;
-    bool reset      = (pc.targetAndReset & 0x10000) != 0;
+    bool reset      = (pc.depthAndTarget & 0x4000000) != 0;
     if (reset || any(previousUV < 0.0) || any(previousUV > 1.0))
     {
         getStorageImage(target)[uint3(id.xy, 0)] = float4(decompress(fromYCoCg(current)), 1.0);
@@ -147,7 +147,7 @@ void taaMain(uint3 id : SV_DispatchThreadID)
 
     float3 mean     = sum / 9.0;
     float3 sigma    = sqrt(max(squares / 9.0 - mean * mean, 0.0));
-    float3 history  = toYCoCg(compress(sampleHistory(getTexture(pc.depthAndHistory >> 16), previousUV, size)));
+    float3 history  = toYCoCg(compress(sampleHistory(getTexture(pc.history), previousUV, size)));
     history         = clipToBox(history, mean - CLIP_SIGMAS * sigma, mean + CLIP_SIGMAS * sigma);
 
     float currentWeight = lerp(CURRENT_WEIGHT_STILL, CURRENT_WEIGHT_MOVING, saturate(length(pixelMotion * size) / MOVING_PIXELS));

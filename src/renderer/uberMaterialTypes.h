@@ -891,13 +891,15 @@ namespace rasm::gfx
         float            exposure;
     };
 
-    // The TAA pass's push constants (shaders/passes/taa.slang): two 16-bit bindless indices or slots per word, the
-    // history's reset in bit 16 of targetAndReset, "the view has no sky" in bit 17.
+    // The TAA pass's push constants (shaders/passes/taa.slang). The textures it loads texels from go as their 16-bit
+    // slots, two per word; depthAndTarget also holds the history target's storage slot in bits 16 to 25, the history's
+    // reset in bit 26 and "the view has no sky" in bit 27. The history it samples goes as its whole bindless index, whose
+    // high bits name its sampler on D3D12.
     struct TaaPushConstants
     {
         uint32_t         colorAndMotion;
-        uint32_t         depthAndHistory;
-        uint32_t         targetAndReset;
+        uint32_t         depthAndTarget;
+        uint32_t         history;
         float            exposure;
     };
 

@@ -19,9 +19,10 @@
 // a shipped game that has no sources. So a load reads one file and inflates its textures, with no PNG or JPEG decode,
 // no mip building and no meshoptimizer work.
 //
-// Its build cooks the shader pack too (rasm_cook_shaders): EngineConfig::shaderPack names it, so the renderer reads every
-// shader's SPIR-V from it and compiles none, even on a first start with an empty shader cache. A RASM built without Slang
-// (-DRASM_SLANG=OFF) draws only from such a pack.
+// Its build cooks the shader packs too (rasm_cook_shaders), one per backend: shaders.spirv.rpak, and with RASM_D3D12
+// shaders.dxil.rpak. EngineConfig::shaderPack names shaders.{target}.rpak, so the renderer reads every shader's code from
+// the pack of the backend that runs and compiles none, even on a first start with an empty shader cache. A RASM built
+// without Slang (-DRASM_SLANG=OFF) draws only from such a pack.
 //
 // --source loads the sources instead (no cookedRoot), to compare the frames and the times; --no-pack compiles the shaders
 // (or reads them from the disk cache). --measure prints the time the engine took to start and to its first frame, the

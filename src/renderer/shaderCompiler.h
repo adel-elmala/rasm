@@ -106,7 +106,7 @@ namespace rasm
                             ShaderCompiler();
                             ~ShaderCompiler();
 
-        bool                initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0, const std::string& packFile = {},
+        bool                initialize(Target target, const std::string& shaderDir, const std::string& cacheDir, uint32_t workerThreads = 0, const std::string& packPattern = {},
                                        bool onlyPack = false, const std::string& recordPath = {});
         void                shutdown();
 
