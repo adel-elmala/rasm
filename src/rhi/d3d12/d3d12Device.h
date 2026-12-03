@@ -99,7 +99,7 @@ namespace rasm::rhi
     private:
         bool                        createFactory(const DeviceDesc& desc);
         bool                        createDeviceOnAdapter(std::string& reason);
-        bool                        createRootSignature();
+        bool                        createRootSignature(ComPtr<ID3DBlob>& blob);
         bool                        createPools();
         ComPtr<ID3D12CommandSignature> createDrawSignature(uint32_t stride);
         void                        createBufferViews(D3D12Buffer& buffer, uint64_t width);
@@ -133,6 +133,7 @@ namespace rasm::rhi
         double                          nanosecondsPerTick      = 0.0;
         uint32_t                        sampleCounts            = 1;
         bool                            heapTier2               = false;    // any textures share a heap; tier 1 keeps render targets apart
+        bool                            unalignedBlockTextures  = false;    // a block-compressed texture's first mip may end in partial blocks
         bool                            unrestrictedCopyPitch   = false;    // copies between buffers and textures take any row pitch and offset
         bool                            validation              = false;
         bool                            removedReported         = false;

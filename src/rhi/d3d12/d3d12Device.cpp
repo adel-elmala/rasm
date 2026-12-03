@@ -204,9 +204,18 @@ namespace rasm::rhi
                     .Flags = getTextureFlags(desc)};
         }
 
-        // D3D12 may make an oversized texture instead of failing, so it is checked here. A cube's faces are square.
-        bool fitsDevice(const TextureDesc &desc)
+        // D3D12 may make an oversized texture instead of failing, so it is checked here. A cube's faces are square, and a
+        // block-compressed texture's first mip is whole blocks unless the device takes partial ones.
+        bool fitsDevice(const TextureDesc &desc, bool unalignedBlocks)
         {
+            const FormatBlock block = getFormatBlock(desc.format);
+            if (!unalignedBlocks && (desc.width % block.width != 0 || desc.height % block.height != 0))
+            {
+                spdlog::error("Texture '{}' is {}x{}, and this D3D12 device takes a block-compressed texture only in whole {}x{} blocks "
+                              "(D3D12_FEATURE_DATA_D3D12_OPTIONS8::UnalignedBlockTexturesSupported).",
+                              desc.name, desc.width, desc.height, block.width, block.height);
+                return false;
+            }
             if (desc.cube && desc.width != desc.height)
             {
                 spdlog::error("Cube texture '{}' is {}x{}, and a cube's faces must be square.", desc.name, desc.width, desc.height);
@@ -371,7 +380,8 @@ namespace rasm::rhi
             !rtvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_HEAP_CAPACITY, false, "Render Target Views") ||
             !dsvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, DSV_HEAP_CAPACITY, false, "Depth Stencil Views"))
             return false;
-        if (!createRootSignature() || !createPools())
+        ComPtr<ID3DBlob> rootSignatureBlob;
+        if (!createRootSignature(rootSignatureBlob) || !createPools())
             return false;
 
         // Copies between buffers and textures put each row at a multiple of 256 bytes, from an offset that is a multiple
@@ -389,7 +399,7 @@ namespace rasm::rhi
             spdlog::error("D3D12: failed to create the indirect command signatures: {}.", toHresultString(result));
             return false;
         }
-        pipelineCache.load(device.Get(), adapter.Get(), desc.cacheDir);
+        pipelineCache.load(device.Get(), adapter.Get(), rootSignatureBlob.Get(), desc.cacheDir);
         for (const uint32_t samples : {2u, 4u, 8u})
         {
             bool supported = true;
@@ -492,6 +502,7 @@ namespace rasm::rhi
         D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS13 options13 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS21 options21 = {};
         const bool sm66 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) && shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
         const bool tier3 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
@@ -501,6 +512,7 @@ namespace rasm::rhi
                                   options21.ExecuteIndirectTier >= D3D12_EXECUTE_INDIRECT_TIER_1_1;
         unrestrictedCopyPitch = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS13, &options13, sizeof(options13))) && options13.UnrestrictedBufferTextureCopyPitchSupported;
         heapTier2 = options.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
+        unalignedBlockTextures = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, &options8, sizeof(options8))) && options8.UnalignedBlockTexturesSupported;
         if (!sm66 || !tier3 || !enhancedBarriers || !indirectTier)
         {
             reason = "'" + name + "' lacks what RASM's D3D12 backend needs: shader model 6.6 (" + (sm66 ? "yes" : "no") + "), resource binding tier 3 (" +
@@ -527,7 +539,7 @@ namespace rasm::rhi
     // The one root signature every pipeline shares (development plan, phase 6, "Binding"): 4 root constants for the 16
     // bytes of push constants (b0, which Slang gives [[vk::push_constant]] on DXIL), 2 for the ExecuteIndirect
     // command's draw constants (b1), and both heaps indexed directly by the shaders.
-    bool D3D12Device::createRootSignature()
+    bool D3D12Device::createRootSignature(ComPtr<ID3DBlob> &blob)
     {
         const D3D12_ROOT_PARAMETER1 parameters[2] = {
             {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -542,7 +554,6 @@ namespace rasm::rhi
                          .pParameters = parameters,
                          .Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED};
         ComPtr<ID3D12DeviceConfiguration> configuration;
-        ComPtr<ID3DBlob> blob;
         ComPtr<ID3DBlob> errors;
         HRESULT result = device.As(&configuration);
         if (SUCCEEDED(result))
@@ -596,7 +607,8 @@ namespace rasm::rhi
         return signature;
     }
 
-    // RASM's draws are DeviceFacts::indirectDrawStride bytes apart; an application's own may be further.
+    // RASM's draws are DeviceFacts::indirectDrawStride bytes apart; an application's own may be further. A stride D3D12
+    // takes no signature for (under 20 bytes, or not a multiple of 4) gives null, and the draw is not made.
     ID3D12CommandSignature *D3D12Device::getDrawSignature(uint32_t stride)
     {
         if (stride == facts.indirectDrawStride)
@@ -607,8 +619,10 @@ namespace rasm::rhi
             if (otherStride == stride)
                 return signature.Get();
         }
-        otherDrawSignatures.emplace_back(stride, createDrawSignature(stride));
-        return otherDrawSignatures.back().second.Get();
+        ComPtr<ID3D12CommandSignature> signature = createDrawSignature(stride);
+        if (signature)
+            otherDrawSignatures.emplace_back(stride, signature);
+        return signature.Get();
     }
 
     ID3D12CommandSignature *D3D12Device::getDispatchSignature() const
@@ -697,7 +711,7 @@ namespace rasm::rhi
             spdlog::error("D3D12: texture '{}' has a format D3D12 lacks ({}).", desc.name, static_cast<uint32_t>(desc.format));
             return nullptr;
         }
-        if (!fitsDevice(desc))
+        if (!fitsDevice(desc, unalignedBlockTextures))
             return nullptr;
         const D3D12_RESOURCE_DESC1 resourceDesc = getTextureResourceDesc(desc, formats.resource);
         const D3D12MA::ALLOCATION_DESC allocationDesc = {.Flags = desc.usage == TextureUsage::SAMPLED ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_COMMITTED,
@@ -827,7 +841,7 @@ namespace rasm::rhi
     Texture *D3D12Device::createPlacedTexture(const TextureDesc &desc, Heap *heap, uint64_t offset)
     {
         const TextureFormats formats = getTextureFormats(desc);
-        if (formats.view == DXGI_FORMAT_UNKNOWN || !fitsDevice(desc))
+        if (formats.view == DXGI_FORMAT_UNKNOWN || !fitsDevice(desc, unalignedBlockTextures))
         {
             spdlog::error("D3D12: texture '{}' can't be placed: its format or size does not fit.", desc.name);
             return nullptr;

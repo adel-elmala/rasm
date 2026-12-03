@@ -796,7 +796,7 @@ float takeCpuWaitMs();</pre>
     <dl>
       <dt>slot</dt><dd><code>ANY_BINDLESS_SLOT</code> (the default; <code>MAX_BINDLESS_TEXTURES</code> still means it on Vulkan): the texture's own slot when it has one, unchanged (a frame in flight may sample it; another sampler logs an error: make a second texture), else a freed slot, else the next one never used. A slot, or a bindless index this returned (its slot is the index without the sampler's bits), takes that slot: the texture that held it loses it, and the texture gives back the slot it had. A slot that waits for the GPU after a destroy is refused. Only name a slot no frame in flight samples.</dd>
     </dl>
-    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots or an unknown set or texture.</p>
+    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots, <code>MAX_BINDLESS_TEXTURES</code> on a backend whose samplers add bits to an index (D3D12), or an unknown set or texture.</p>
   </div>
 </div>
 

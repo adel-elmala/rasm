@@ -1893,6 +1893,9 @@ namespace rasm
         if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type."))
             return UINT32_MAX;
         const bool any = impl->asksForAnySlot(slot);
+        // On D3D12 it is also slot 0's index with sampler 1, but an application that passes it most likely means any slot.
+        if (!checkArgument(any || slot != MAX_BINDLESS_TEXTURES, __func__, "MAX_BINDLESS_TEXTURES asks for any free slot only where samplers add no bits to an index (Vulkan); pass ANY_BINDLESS_SLOT, or the slot itself."))
+            return UINT32_MAX;
         if (!any)
             slot = impl->toSlot(slot);
         if (!checkArgument(any || slot < impl->bindlessCapacity, __func__, "the slot is past the bindless set's slots (RendererConfig::maxBindlessTextures)."))

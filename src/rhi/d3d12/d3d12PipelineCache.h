@@ -18,7 +18,7 @@ namespace rasm::rhi
     class D3D12PipelineCache
     {
     public:
-        void                            load(ID3D12Device10* device, IDXGIAdapter1* adapter, const std::string& cacheDir);
+        void                            load(ID3D12Device10* device, IDXGIAdapter1* adapter, ID3DBlob* rootSignature, const std::string& cacheDir);
         void                            save();
         HRESULT                         createGraphics(ID3D12Device10* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, ComPtr<ID3D12PipelineState>& state);
         HRESULT                         createCompute(ID3D12Device10* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, ComPtr<ID3D12PipelineState>& state);

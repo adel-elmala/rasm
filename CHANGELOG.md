@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- `MAX_BINDLESS_TEXTURES` as the `slot` argument asks for any free slot only on a backend whose samplers add no bits to an index (Vulkan); on D3D12 it is slot 0 with sampler 1. Pass `ANY_BINDLESS_SLOT`, or leave the default (`D70`).
+- `MAX_BINDLESS_TEXTURES` as the `slot` argument asks for any free slot only on a backend whose samplers add no bits to an index (Vulkan); on D3D12 it is refused with an error (it is also slot 0's index with sampler 1). Pass `ANY_BINDLESS_SLOT`, or leave the default (`D70`).
 - On D3D12 an indexed indirect draw record is Vulkan's 20 bytes (`RenderContext::getIndirectDrawStride`), not 28: `ExecuteIndirect` counts each draw's index in its call itself.
 - DXIL's `getStorageImage(index)` reads the heap past the bindless textures' slots, so storage images and textures no longer share heap indices.
 

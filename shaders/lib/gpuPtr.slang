@@ -153,11 +153,11 @@ typealias GpuPtr<T> = T*;
 [ForceInline] __generic<T> bool isNull(GpuPtr<T> p)   { return p == nullptr; }
 [ForceInline] __generic<T> bool notNull(GpuPtr<T> p)  { return p != nullptr; }
 
-// HLSL's Interlocked functions on p[index], with their other arguments after index: the value (compare and value for
-// atomicCompareExchange), then the out variable for the original value, if any.
 // p[index]: a pointer's loads see every earlier write of the dispatch on SPIR-V.
 #define loadWritten(p, index)                   ((p)[index])
 
+// HLSL's Interlocked functions on p[index], with their other arguments after index: the value (compare and value for
+// atomicCompareExchange), then the out variable for the original value, if any.
 #define atomicAdd(p, index, ...)                InterlockedAdd((p)[index], __VA_ARGS__)
 #define atomicMin(p, index, ...)                InterlockedMin((p)[index], __VA_ARGS__)
 #define atomicMax(p, index, ...)                InterlockedMax((p)[index], __VA_ARGS__)

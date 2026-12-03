@@ -308,19 +308,26 @@ namespace rasm::rhi
     }
 
     // ExecuteIndirect counts each draw's index in its call into the draw constants' first word (the command signature's
-    // incrementing constant), which leaves the draw constants unknown after it. The records are Vulkan's.
+    // incrementing constant), which leaves the draw constants unknown after it. The records are Vulkan's. One draw's
+    // stride is not used (Vulkan takes 0), so it is the device's.
     void D3D12CommandBuffer::drawIndexedIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
     {
+        ID3D12CommandSignature *signature = device.getDrawSignature(drawCount <= 1 ? device.getFacts().indirectDrawStride : stride);
+        if (signature == nullptr)
+            return;
         setGraphicsState();
-        list->ExecuteIndirect(device.getDrawSignature(stride), drawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset, nullptr, 0);
+        list->ExecuteIndirect(signature, drawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset, nullptr, 0);
         drawConstantsSet = false;
     }
 
     void D3D12CommandBuffer::drawIndexedIndirectCount(Buffer *buffer, uint64_t offset, Buffer *countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride)
     {
+        ID3D12CommandSignature *signature = device.getDrawSignature(maxDrawCount <= 1 ? device.getFacts().indirectDrawStride : stride);
+        if (signature == nullptr)
+            return;
         setGraphicsState();
-        list->ExecuteIndirect(device.getDrawSignature(stride), maxDrawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset,
-                              static_cast<D3D12Buffer *>(countBuffer)->resource.Get(), countOffset);
+        list->ExecuteIndirect(signature, maxDrawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset, static_cast<D3D12Buffer *>(countBuffer)->resource.Get(),
+                              countOffset);
         drawConstantsSet = false;
     }
 
@@ -506,7 +513,9 @@ namespace rasm::rhi
         const D3D12_BUFFER_BARRIER rowsBarrier = bufferBarrier(target, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE);
         const D3D12_BARRIER_GROUP rowsGroup = {.Type = D3D12_BARRIER_TYPE_BUFFER, .NumBarriers = 1, .pBufferBarriers = &rowsBarrier};
         list->Barrier(1, &rowsGroup);
-        for (uint32_t row = 0; row < height; ++row)
+        // A row of blocks at a time: a block-compressed format's rows are its blocks' height of texels.
+        const uint32_t blockHeight = getFormatBlock(src->desc.format).height;
+        for (uint32_t row = 0; row < (height + blockHeight - 1) / blockHeight; ++row)
             list->CopyBufferRegion(static_cast<D3D12Buffer *>(dst)->resource.Get(), dstOffset + row * rowPitch, target, row * pitch, rowPitch);
     }
 

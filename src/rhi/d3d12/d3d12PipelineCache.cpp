@@ -109,8 +109,9 @@ namespace rasm::rhi
     }
 
     // One file per GPU and driver: a library from another driver does not load (D3D12_ERROR_DRIVER_VERSION_MISMATCH), and
-    // a damaged or stale one is replaced by an empty one.
-    void D3D12PipelineCache::load(ID3D12Device10 *device, IDXGIAdapter1 *adapter, const std::string &cacheDir)
+    // a damaged or stale one is replaced by an empty one. Every pipeline state has the one root signature, which is not in
+    // the states' names: a new one makes the file stale.
+    void D3D12PipelineCache::load(ID3D12Device10 *device, IDXGIAdapter1 *adapter, ID3DBlob *rootSignature, const std::string &cacheDir)
     {
         ZoneScoped;
 
@@ -126,6 +127,7 @@ namespace rasm::rhi
         hashNumber(identity, adapterDesc.Revision);
         hashNumber(identity, static_cast<uint64_t>(driverVersion.QuadPart));
         hashNumber(identity, D3D12_SDK_VERSION);
+        hashBytes(identity, rootSignature->GetBufferPointer(), rootSignature->GetBufferSize());
         path = pathFromUtf8(cacheDir) / fmt::format("d3d12-{:04x}-{:04x}.pipelines", adapterDesc.VendorId, adapterDesc.DeviceId);
 
         const CacheFileStatus status = readCacheFile(path, PIPELINE_LIBRARY_MAGIC, PIPELINE_LIBRARY_VERSION, identity, data);
