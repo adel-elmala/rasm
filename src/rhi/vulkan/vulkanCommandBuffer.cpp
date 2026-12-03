@@ -490,14 +490,14 @@ namespace rasm::rhi
 
     void VulkanCommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
-        // The copies may overwrite data that earlier submissions on this queue still read or write, and any
-        // later command may read the result. Earlier submissions are in the first barrier's scope, later
-        // ones in the second's, so the same queue needs no semaphore.
+        // The copies may overwrite data that earlier submissions on this queue still read or write, may read data
+        // that earlier commands wrote (the GPU's counters, P42), and any later command may read the result. Earlier
+        // submissions are in the first barrier's scope, later ones in the second's, so the same queue needs no semaphore.
         VkMemoryBarrier2 before = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
                                    .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                    .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
                                    .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT};
+                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT};
         VkDependencyInfo dependencyInfo = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &before};
         vk.vkCmdPipelineBarrier2(commandBuffer, &dependencyInfo);
 

@@ -473,12 +473,12 @@ namespace rasm::rhi
                       D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
     }
 
-    // The copies may overwrite what earlier commands of this list read or write, and any later command may read the
-    // result. Earlier submits are done before this one starts.
+    // The copies may overwrite what earlier commands of this list read or write, may read what they wrote (the GPU's
+    // counters, P42), and any later command may read the result. Earlier submits are done before this one starts.
     void D3D12CommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
         globalBarrier(D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY,
-                      D3D12_BARRIER_ACCESS_COPY_DEST);
+                      D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST);
         ID3D12Resource *source = static_cast<D3D12Buffer *>(src)->resource.Get();
         for (uint32_t i = 0; i < copyCount; ++i)
         {
