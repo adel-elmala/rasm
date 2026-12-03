@@ -138,6 +138,15 @@ BindlessTexture getTexture(uint index)
     return result;
 }
 
+// A texture whose index may differ between neighbouring threads (a decal's, a particle emitter's): both heap indices
+// are marked non-uniform. NonUniformResourceIndex around the whole index does not reach them through the split above.
+BindlessTexture getTextureNonUniform(uint index)
+{
+    BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(NonUniformResourceIndex(index & 0xFFFF), 0)),
+                               *DescriptorHandle<SamplerState>(uint2(NonUniformResourceIndex(index >> 16), 0)) };
+    return result;
+}
+
 BindlessCubeTexture getCubeTexture(uint index)
 {
     BindlessCubeTexture result = { *DescriptorHandle<TextureCube<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
@@ -227,6 +236,7 @@ typealias BindlessTexture = Sampler2D;
 typealias BindlessCubeTexture = SamplerCube;
 
 Sampler2D getTexture(uint index)                    { return gTextures[index]; }
+Sampler2D getTextureNonUniform(uint index)          { return gTextures[NonUniformResourceIndex(index)]; }
 SamplerCube getCubeTexture(uint index)              { return gCubeTextures[index]; }
 Sampler2DMS<float4> getMsTexture(uint index)        { return gMsTextures[index]; }
 Sampler2DMS<float> getMsDepthTexture(uint index)    { return gMsDepthTextures[index]; }

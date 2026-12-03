@@ -56,10 +56,12 @@ void applyDecal(GpuPtr<SceneData> scene, uint row, DecalFootprint footprint, ino
     float2 uvDx         = float2(dot(rowX, footprint.dx), -dot(rowY, footprint.dx)) * (0.5 * footprint.lodScale);
     float2 uvDy         = float2(dot(rowX, footprint.dy), -dot(rowY, footprint.dy)) * (0.5 * footprint.lodScale);
     float4 color        = (*decal).tint;
+    // Neighbouring pixels may be under different decals, so the textures' indices are not uniform (D3D12's GPU-based
+    // validation stops on it; Vulkan's NonUniform rule is the same): getTextureNonUniform.
     uint albedo         = (*decal).albedo;
     if (hasTexture(albedo))
     {
-        float4 texel    = sampleDecal(getTexture(albedo), uv, uvDx, uvDy);
+        float4 texel    = sampleDecal(getTextureNonUniform(albedo), uv, uvDx, uvDy);
         color.rgb      *= texel.rgb;
         mask           *= texel.a;
     }
@@ -68,7 +70,7 @@ void applyDecal(GpuPtr<SceneData> scene, uint row, DecalFootprint footprint, ino
     uint orm            = (*decal).orm;
     if (hasTexture(orm))
     {
-        float3 texel    = sampleDecal(getTexture(orm), uv, uvDx, uvDy).rgb;
+        float3 texel    = sampleDecal(getTextureNonUniform(orm), uv, uvDx, uvDy).rgb;
         float weight    = saturate(mask * (*decal).ormStrength);
         surface.ao      = lerp(surface.ao, surface.ao * texel.r, weight);
         surface.roughness = clamp(lerp(surface.roughness, texel.g, weight), 0.045, 1.0);
@@ -79,7 +81,7 @@ void applyDecal(GpuPtr<SceneData> scene, uint row, DecalFootprint footprint, ino
     uint normal         = (*decal).normal;
     if (hasTexture(normal))
     {
-        float3 tangentNormal = sampleDecal(getTexture(normal), uv, uvDx, uvDy).xyz * 2.0 - 1.0;
+        float3 tangentNormal = sampleDecal(getTextureNonUniform(normal), uv, uvDx, uvDy).xyz * 2.0 - 1.0;
         if (((*decal).flags & DECAL_NORMAL_XY) != 0)
             tangentNormal.z = sqrt(saturate(1.0 - dot(tangentNormal.xy, tangentNormal.xy)));
         tangentNormal.xy *= (*decal).normalStrength;
