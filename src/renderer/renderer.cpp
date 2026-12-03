@@ -920,16 +920,9 @@ namespace rasm
             // updateFrameStats reads the cull stats on the host after the slot's fence, from a host-cached copy: the
             // counters themselves are in memory the CPU reads uncached (P42). After the compute queue's work, so they
             // hold every culling pass's counts.
-            ctx.copyBuffer(frameResources[frameCount].commandBuffer, gpuScene->cullStats[frameCount], gpuScene->cullStatsRead[frameCount], CULL_STATS_WORDS * sizeof(uint32_t));
-            // And each view's weighted range words that this frame started over (prepareWeightedBlend).
-            for (SceneView &view : gpuScene->views)
-            {
-                if (!view.copyWeightedRange)
-                    continue;
-                view.copyWeightedRange = false;
-                view.weightedRangeCopied[frameCount] =
-                    ctx.copyBuffer(frameResources[frameCount].commandBuffer, view.weightedRange[frameCount], view.weightedRangeRead[frameCount], 2 * sizeof(uint32_t));
-            }
+            // The views' weighted ranges follow them in the same buffer, so one copy takes all (prepareWeightedBlend).
+            gpuScene->cullStatsCopied[frameCount] =
+                ctx.copyBuffer(frameResources[frameCount].commandBuffer, gpuScene->cullStats[frameCount], gpuScene->cullStatsRead[frameCount], COUNTER_WORDS * sizeof(uint32_t));
         }
         closeBatch(QueueType::COMPUTE);
         closeBatch(QueueType::GRAPHICS);

@@ -78,7 +78,7 @@ namespace rasm
         const uint64_t fenceValue = frameResources[frame].fenceValue;
         // The frame's end copied the counters into host-cached memory (P42).
         uint32_t culled[CULL_STATS_WORDS] = {};
-        if (fenceValue != slot.readFenceValue)
+        if (fenceValue != slot.readFenceValue && gpuScene->cullStatsCopied[frame])
             ctx.readBuffer(gpuScene->cullStatsRead[frame], culled, sizeof(culled));
         if (slot.measuring && fenceValue != slot.readFenceValue)
         {

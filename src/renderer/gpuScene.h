@@ -38,6 +38,9 @@ namespace rasm
     constexpr uint32_t                  CULL_STATS_DECALS_VISIBLE                                           = CULL_STATS_GLYPHS_VISIBLE + 1;    // lightClusters.slang
     constexpr uint32_t                  CULL_STATS_DECALS_DROPPED                                           = CULL_STATS_DECALS_VISIBLE + 1;
     constexpr uint32_t                  CULL_STATS_WORDS                                                    = CULL_STATS_DECALS_DROPPED + 1;
+    // The counter buffer of a frame slot (GpuScene::cullStats): the cull stats, then each view's weighted range, two words.
+    constexpr uint32_t                  COUNTER_WEIGHTED_RANGES                                             = CULL_STATS_WORDS;
+    constexpr uint32_t                  COUNTER_WORDS                                                       = COUNTER_WEIGHTED_RANGES + 2 * MAX_SCENE_VIEWS;
 
     constexpr uint8_t                   POINT_RUN_NONE                                                      = 0;
     constexpr uint8_t                   POINT_RUN_POINTS                                                    = 1;
@@ -157,10 +160,7 @@ namespace rasm
         bool                            drawWeightedGlyphs                                                  = false;
         bool                            drawAdditive                                                        = false;
         RenderTargetHandle              weightedTarget                                                      = {};   // the weighted sums, coverage and motion (getWeightedTargetDesc), made at the first weighted frame
-        BufferHandle                    weightedRange[MAX_FRAMES_IN_FLIGHT]                                 = {};   // the cull's nearest and farthest weighted depth, read back two frames later
-        BufferHandle                    weightedRangeRead[MAX_FRAMES_IN_FLIGHT]                             = {};   // its copy at the frame's end, in host-cached memory (P42)
-        bool                            copyWeightedRange                                                   = false;    // this frame emptied its slot's words: the frame's end copies them
-        bool                            weightedRangeCopied[MAX_FRAMES_IN_FLIGHT]                           = {};   // the slot's copy holds words a frame's end copied
+        bool                            weightedRangeStarted[MAX_FRAMES_IN_FLIGHT]                          = {};   // the slot's weighted range words (COUNTER_WEIGHTED_RANGES) are this view's, read back two frames later
         WeightedRange                   weightedDepths                                                      = {};   // the span of the weights over frames
         uint32_t                        groupCount                                                          = 0;
         uint32_t                        hizLevelCount                                                       = 0;
@@ -262,8 +262,9 @@ namespace rasm
         PipelineHandle                  glyphResetPipeline                                                  = {};
         PipelineHandle                  glyphCountPipeline                                                  = {};
         PipelineHandle                  glyphWritePipeline                                                  = {};
-        BufferHandle                    cullStats[MAX_FRAMES_IN_FLIGHT]                                     = {};
-        BufferHandle                    cullStatsRead[MAX_FRAMES_IN_FLIGHT]                                 = {};   // the frame's copy, in host-cached memory (P42)
+        BufferHandle                    cullStats[MAX_FRAMES_IN_FLIGHT]                                     = {};   // COUNTER_WORDS the GPU's atomics add to
+        BufferHandle                    cullStatsRead[MAX_FRAMES_IN_FLIGHT]                                 = {};   // their copy at the frame's end, in host-cached memory (P42)
+        bool                            cullStatsCopied[MAX_FRAMES_IN_FLIGHT]                               = {};
         SceneView                       views[MAX_SCENE_VIEWS];
         DrawTotals                      drawTotals[MAX_FRAMES_IN_FLIGHT]                                    = {};
         std::vector<EntityDrawState>    entities;
