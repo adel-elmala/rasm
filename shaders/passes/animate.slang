@@ -194,12 +194,12 @@ void addToLayer(inout LayerSum sum, NodePose pose, float weight, float4 referenc
 
 // The layer's tracks blend by their weights; the layer covers the pose below by min(their sum, 1) times its weight
 // (cover > 0). With one track of weight 1 the pose is the track's sample, to the bit.
-void applyLayer(inout NodePose pose, LayerSum sum, float cover, uint blend)
+void applyLayer(inout NodePose pose, LayerSum sum, float cover, bool additive)
 {
     float3 translation = sum.translation / sum.weight;
     float4 rotation = sum.rotation / sum.weight;
     float3 scale = sum.scale / sum.weight;
-    if (blend == BLEND_ADDITIVE)
+    if (additive)
     {
         float4 turn = normalize(lerp(IDENTITY_ROTATION, alignRotation(rotation, IDENTITY_ROTATION), cover));
         pose.translation += cover * translation;
@@ -538,7 +538,9 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             float cover = min(sum.weight, 1.0) * layerWeights[layer];
             if (sum.weight > 0.0 && cover > 0.0)
             {
-                applyLayer(pose, sum, cover, layerBlends[layer]);
+                // additive, not layerBlends[layer] again: Slang 2026.2's HLSL reads that as layerBlends[trackLayers[t]],
+                // with t past the layer by now (B42).
+                applyLayer(pose, sum, cover, additive);
                 moved = true;
             }
         }
