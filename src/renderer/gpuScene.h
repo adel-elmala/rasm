@@ -265,6 +265,7 @@ namespace rasm
         BufferHandle                    cullStats[MAX_FRAMES_IN_FLIGHT]                                     = {};   // COUNTER_WORDS the GPU's atomics add to
         BufferHandle                    cullStatsRead[MAX_FRAMES_IN_FLIGHT]                                 = {};   // their copy at the frame's end, in host-cached memory (P42)
         bool                            cullStatsCopied[MAX_FRAMES_IN_FLIGHT]                               = {};
+        uint32_t                        counters[COUNTER_WORDS]                                             = {};   // the current slot's copy, read once a frame after its fence (updateFrameStats)
         SceneView                       views[MAX_SCENE_VIEWS];
         DrawTotals                      drawTotals[MAX_FRAMES_IN_FLIGHT]                                    = {};
         std::vector<EntityDrawState>    entities;

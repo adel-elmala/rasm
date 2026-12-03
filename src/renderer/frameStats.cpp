@@ -76,10 +76,11 @@ namespace rasm
         // The slot's fence value moves only when a frame in it was submitted, so a frame that was recorded but not
         // submitted is skipped: its queries were never written.
         const uint64_t fenceValue = frameResources[frame].fenceValue;
-        // The frame's end copied the counters into host-cached memory (P42).
-        uint32_t culled[CULL_STATS_WORDS] = {};
-        if (fenceValue != slot.readFenceValue && gpuScene->cullStatsCopied[frame])
-            ctx.readBuffer(gpuScene->cullStatsRead[frame], culled, sizeof(culled));
+        // The frame's end copied the slot's counters into host-cached memory (P42): read once, here, for the stats and
+        // for prepareWeightedBlend's weighted ranges.
+        if (gpuScene->cullStatsCopied[frame])
+            ctx.readBuffer(gpuScene->cullStatsRead[frame], gpuScene->counters, sizeof(gpuScene->counters));
+        const uint32_t *culled = gpuScene->counters;
         if (slot.measuring && fenceValue != slot.readFenceValue)
         {
             // Timer 0 spans the frame on the graphics queue and its begin is the first query, so the frame's GPU time

@@ -240,7 +240,7 @@ namespace rasm
         const size_t rangeOffset = (COUNTER_WEIGHTED_RANGES + 2 * viewIndex) * sizeof(uint32_t);
         uint32_t words[2] = {EMPTY_RANGE[0], EMPTY_RANGE[1]};
         if (view.weightedRangeStarted[frame] && gpuScene->cullStatsCopied[frame])
-            ctx.readBuffer(gpuScene->cullStatsRead[frame], words, sizeof(words), rangeOffset);
+            std::copy_n(gpuScene->counters + COUNTER_WEIGHTED_RANGES + 2 * viewIndex, 2, words);
         emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
         const bool orthographic = sceneData.projection[3][3] != 0.0f;
         if (words[0] <= words[1])
