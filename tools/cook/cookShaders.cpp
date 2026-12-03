@@ -182,6 +182,8 @@ namespace rasm
             uint32_t shardSlot = 0;
             if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getTarget() == options.target && pack.getCompiler() == compilerVersion && pack.readAll(previous))
                 sameEngine = pack.getEngine() == engine;
+            else
+                previous.clear(); // a pack read only in part keeps none of its shaders
             const size_t outShaders = previous.size();
             bool fromOtherPack = false;
             // The --from packs' shaders are kept the same way, so a pack of the shards' shaders compiles none.

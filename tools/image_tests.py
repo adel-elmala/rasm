@@ -20,7 +20,8 @@ the GPU. On D3D12 the backend_* tests run, and the renderer's tests marked d3d12
 (examples 01 and 04's graphs) and the scenes of examples 02, 09 and 11 (helmet_ibl, materials, many_lights,
 local_shadows), with D3D12 tolerances written beside each test; phase 6 PR 8 brings the rest, and rasm_image_tests
 counts them as skipped, listing those that need a feature D3D12 lacks. D3D12 reads the renderer's shaders from
-build/dxil/shaders.rpak when tools/dxil_check.py made it (CI does, the step before), so DXC compiles none of them.
+build/dxil/shaders.rpak when tools/dxil_check.py made it after the last change to shaders/ and rasm-cook (CI does,
+the step before), so DXC compiles none of them.
 
 The script also fetches Sponza, which the sponza test draws, from a pinned commit of KhronosGroup/glTF-Sample-Assets,
 checked by SHA-256, into build/test-assets/. Its license (CRYENGINE Limited License) does not allow it in the repository.
@@ -203,13 +204,17 @@ def main():
     if warp:
         env["RASM_D3D12_WARP"] = str(warp)
     # DXC is slow (minutes for the renderer's shaders on CI's four threads), so D3D12 reads them from the DXIL pack that
-    # tools/dxil_check.py made, which CI runs first. A shader the pack lacks (a stale pack, an example's own) is compiled.
+    # tools/dxil_check.py made, which CI runs first. A shader the pack lacks (an example's own) is compiled. A pack's key
+    # leaves out the compiler, so a pack older than the shaders or this build's rasm-cook (a new Slang or DXC) is not used.
     if args.backend == "d3d12":
-        if DXIL_PACK.exists():
+        cook = ROOT / "build" / args.preset / "tools" / "cook" / ("rasm-cook.exe" if os.name == "nt" else "rasm-cook")
+        newer = [f for f in [cook, *(ROOT / "shaders").rglob("*")] if f.is_file() and DXIL_PACK.exists() and f.stat().st_mtime > DXIL_PACK.stat().st_mtime]
+        if DXIL_PACK.exists() and not newer:
             command += ["--shader-pack", str(DXIL_PACK)]
             print(f"shaders from {DXIL_PACK.relative_to(ROOT)} (tools/dxil_check.py)")
         else:
-            print("no DXIL pack (python tools/dxil_check.py makes build/dxil/shaders.rpak): every shader is compiled")
+            reason = f"older than {newer[0].relative_to(ROOT)}" if newer else "none"
+            print(f"no DXIL pack to use ({reason}; python tools/dxil_check.py makes build/dxil/shaders.rpak): every shader is compiled")
     if args.update:
         command.append("--update")
     if args.scenes:

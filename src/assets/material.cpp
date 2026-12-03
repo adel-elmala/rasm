@@ -148,6 +148,11 @@ namespace rasm
             spdlog::error("Invalid material handle for updating material.");
             return;
         }
+        if (values.type == MaterialType::GLYPHS && registry.materials[material.index].type != MaterialType::GLYPHS && config.preferredBackend == Backend::DX12)
+        {
+            spdlog::error("updateMaterial: glyphs (MaterialType::GLYPHS) do not run on D3D12 yet (D71, development plan, phase 6, PR 8); the material is left as it was.");
+            return;
+        }
 
         bool texturesLoading = false;
         for (auto texture : values.textures)
