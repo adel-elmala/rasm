@@ -5,7 +5,8 @@ backend against the same goldens.
     python tools/image_tests.py --lavapipe                      # run every test, print a table
     python tools/image_tests.py --lavapipe --update             # render new goldens into tests/golden/lavapipe
     python tools/image_tests.py --lavapipe --update --scenes sponza,taa
-    python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it
+    python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it on main
+    python tools/image_tests.py --backend d3d12 --warp --suite pr   # as CI runs it on a pull request
     python tools/image_tests.py --backend d3d12 --jobs 4        # D3D12 on this machine's GPU, in 4 processes
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
@@ -20,6 +21,9 @@ the GPU. D3D12 runs every test against the same goldens, with D3D12 tolerances w
 renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 34's
 (build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
 (build/dxil/shaders.rpak), so DXC compiles none of them.
+
+--suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP for a pull request; pushes to
+main run every test.
 
 --jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
 compared with (rasm_image_tests --list). WARP and lavapipe each draw on several threads, so the gain is less than N
@@ -59,6 +63,26 @@ LAVAPIPE_ENV = {"LP_NATIVE_VECTOR_WIDTH": "256"}
 WARP_VERSION = "1.0.22"
 WARP_URL = f"https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/{WARP_VERSION}/microsoft.direct3d.warp.{WARP_VERSION}.nupkg"
 WARP_SHA256 = "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be"
+
+# --suite pr: one or two tests per feature and path, for pull requests on WARP, where all 103 take half an hour. The
+# whole list runs on pushes to main (.github/workflows/ci.yml). A test compared with another (sameAs) renders that one too.
+PR_SUITE = [
+    "backend_clear", "backend_fullscreen", "backend_present",   # a RenderContext alone, and a window's swapchain
+    "render_graph", "compute",                                  # examples 01 and 04's graphs
+    "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
+    "no_light",
+    "msaa4", "points_msaa4",                                    # MSAA, alpha-to-coverage
+    "labels_taa",                                               # TAA, labels
+    "mesh_helmet",                                              # mesh shaders
+    "points",                                                   # compute points (64-bit atomics)
+    "glyphs",                                                   # glyphs, indirect first instance
+    "weighted_ortho",                                           # weighted blended transparency
+    "particles", "particles_far",                               # particles, far from the origin
+    "decals",
+    "animation_blend", "attachments",                           # the animation blend kernel (B45), attachments
+    "export_labels", "export_labels_single",                    # tiled export, one tile against tiles
+    "far_shadows", "views",
+]
 
 SPONZA_COMMIT = "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
 SPONZA_URL = f"https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/{SPONZA_COMMIT}/Models/Sponza/glTF/"
@@ -211,6 +235,8 @@ def main():
     parser.add_argument("--build", action="store_true", help="build rasm_image_tests first")
     parser.add_argument("--update", action="store_true", help="write the rendered images as the new goldens")
     parser.add_argument("--scenes", help="only these tests, comma-separated (rasm_image_tests --list names them)")
+    parser.add_argument("--suite", choices=["all", "pr"], default="all",
+                        help="all (the default) or pr: one or two tests per feature, as CI runs on pull requests (PR_SUITE)")
     parser.add_argument("--fetch-only", action="store_true", help="fetch lavapipe and Sponza, print the driver's manifest path, run nothing")
     parser.add_argument("--backend", choices=["vulkan", "d3d12", "metal", "webgpu"], default="vulkan",
                         help="the backend the tests render with, compared with the same goldens (default vulkan; d3d12 needs a build with -DRASM_D3D12=ON)")
@@ -243,6 +269,10 @@ def main():
     if not exe.exists():
         sys.exit(f"{exe} is not built: run with --build, or cmake --build --preset {args.preset} --target rasm_image_tests.")
 
+    if args.suite == "pr" and args.scenes:
+        sys.exit("--suite pr is a list of tests itself: leave out --scenes.")
+    if args.suite == "pr":
+        args.scenes = ",".join(PR_SUITE)
     scenes = ",".join(name.strip() for name in args.scenes.split(",") if name.strip()) if args.scenes else ""
     selected = set(scenes.split(",")) if scenes else None
     command = [str(exe)]

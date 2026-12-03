@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly, so the full D3D12 image tests on WARP run even in a week with no push to main.
+  schedule:
+    - cron: "0 4 * * 1"
 
 permissions:
   contents: read
@@ -186,13 +189,15 @@ jobs:
 
       # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches
       # pinned by SHA-256 (test only, never shipped): every image test, against the lavapipe goldens with D3D12 tolerances,
-      # with the debug layer and GPU-based validation, shaders from the DXIL pack above. One process: WARP already draws on
-      # every hardware thread (four processes took 28 minutes against 31 for one), and WARP processes that starve each
-      # other made its validation report a new shadow map's layout at a test's first frames (B47).
+      # with the debug layer and GPU-based validation, shaders from the DXIL pack above. A pull request runs --suite pr,
+      # one or two tests per feature and path (tools/image_tests.py, PR_SUITE); a push to main, a manual run and the
+      # weekly one run all 103, about half an hour. One process: WARP already draws on every hardware thread (four
+      # processes took 28 minutes against 31 for one), and WARP processes that starve each other made its validation
+      # report a new shadow map's layout at a test's first frames (B47).
       - name: D3D12 image tests on WARP
         id: warp
         if: ${{ matrix.warp && !cancelled() && steps.build-release.outcome == 'success' }}
-        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }}
+        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }} ${{ github.event_name == 'pull_request' && '--suite pr' || '' }}
 
       # C API 1.19 from C: cimgui, a copy of Dear ImGui of its own, draws a window into RASM's context from a UI
       # callback, and a scripted click moves its slider. The example checks the frame and exits with 1 on a failure.
