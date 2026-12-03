@@ -23,8 +23,5 @@ namespace rasm::rhi
     bool                    getTextureState(TextureUsage usage, D3D12TextureState& state);
     std::string             toHresultString(HRESULT result);
     std::string             toUtf8(const wchar_t* text);
-    // The error for a part of the device that a later PR of the D3D12 backend brings (development plan, phase 6): once
-    // per process, the later ones at debug level.
-    void                    logNotYet(const char* what, uint32_t pr);
 }
 // clang-format on

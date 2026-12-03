@@ -570,7 +570,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM has an optional compute queue. With <code>EngineConfig::asyncCompute</code> on, and a GPU with a compute family that has no graphics, the frame's animation passes and each scene view's culling and Hi-Z passes run on it. They are added with <code>RenderGraph::addAsyncComputePass</code>, and the graph places the semaphore waits. With the option off (the default), or without such a family, every pass runs on the graphics queue in one submit, as before.</p>
+<p>RASM has an optional compute queue. With <code>EngineConfig::asyncCompute</code> on, and a GPU with a compute family that has no graphics, the frame's animation passes and each scene view's culling and Hi-Z passes run on it. They are added with <code>RenderGraph::addAsyncComputePass</code>, and the graph places the semaphore waits. With the option off (the default), or without such a family, every pass runs on the graphics queue in one submit, as before. Direct3D 12 always has a compute queue; its lists know no depth layouts, so a depth an async pass reads (the Hi-Z's) leaves its attachment layout on the graphics queue before the queues switch, on both backends (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</p>
 
 <div class="legend">
   <span><i class="shader"></i>compute batches</span>

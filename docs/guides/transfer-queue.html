@@ -373,7 +373,7 @@ acquire.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;</code></pre>
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM has a transfer queue for the loads' copies, on by default (<code>EngineConfig::transferQueue</code>). Everything a load fills goes there; the frames' own fills stay on the graphics queue. A load counts as loaded once its copies are on the GPU, so the frames never wait for copies in flight. On a GPU without a copy-only family the same code runs with the graphics queue in place of the transfer queue.</p>
+<p>RASM has a transfer queue for the loads' copies, on by default (<code>EngineConfig::transferQueue</code>). Everything a load fills goes there; the frames' own fills stay on the graphics queue. A load counts as loaded once its copies are on the GPU, so the frames never wait for copies in flight. On a GPU without a copy-only family the same code runs with the graphics queue in place of the transfer queue. On Direct3D 12 the transfer queue is a copy queue, which every device has, and a texture crosses from it to the graphics queue through the <samp>COMMON</samp> layout instead of queue family indices (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>main thread</span>

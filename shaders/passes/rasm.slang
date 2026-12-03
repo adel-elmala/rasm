@@ -223,7 +223,8 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
 #if defined(RASM_GLYPHS)
     // A visible glyph of the view's list (passes/glyphCull.slang): its chunk's slot and its index in the chunk. The chunk's
     // row names its shape's geometry row, whose vertices the draw's indices pick. A scalar outside its range draws nothing.
-    uint entry                    = (*pc.scene).glyphListPtr[getInstanceIndex(instanceId)];
+    // The draw is one of glyphCommandsPtr's (Renderer::drawGlyphs: the weighted ones from pc.firstDraw).
+    uint entry                    = (*pc.scene).glyphListPtr[getIndirectInstanceIndex((*pc.scene).glyphCommandsPtr, instanceId)];
     GpuPtr<GlyphChunkSlot> slot   = (*pc.scene).glyphChunksPtr + (entry >> 16);
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*slot).row;
     GpuPtr<GeometryData> shape    = (*pc.scene).geometryPtr + uint((*instance).meshletVisibility);
@@ -261,7 +262,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
 void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
               OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<VSOutput, MESHLET_MAX_VERTICES> vertices)
 {
-    MeshletDraw meshlet = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
+    MeshletDraw meshlet = getMeshletDraw(pc.scene, meshletPayload.chunk, meshletPayload.lanes[groupId.x]);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
     uint lod            = 0;
     uint meshletKey     = 0;

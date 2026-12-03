@@ -204,6 +204,39 @@ namespace rasm::rhi
                     .Flags = getTextureFlags(desc)};
         }
 
+        // Vulkan's pipeline state (VulkanDevice::createRasterPipeline): no vertex input (the shaders pull their vertices),
+        // reversed-Z (GREATER_EQUAL), counter-clockwise front faces in the Y-up clip space. No shaders and no cull mode.
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC getGraphicsStateDesc(const PipelineDesc &desc, ID3D12RootSignature *rootSignature)
+        {
+            const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC stateDesc = {
+                .pRootSignature = rootSignature,
+                .BlendState = toBlendDesc(desc),
+                .SampleMask = UINT_MAX,
+                .RasterizerState = {.FillMode = D3D12_FILL_MODE_SOLID,
+                                    .CullMode = D3D12_CULL_MODE_NONE,
+                                    .FrontCounterClockwise = TRUE,
+                                    .DepthClipEnable = TRUE},
+                .DepthStencilState = {.DepthEnable = hasDepth && desc.depthTest ? TRUE : FALSE,
+                                      .DepthWriteMask = hasDepth && desc.depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO,
+                                      .DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL},
+                .IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED,
+                .PrimitiveTopologyType = toTopologyType(desc.topology),
+                .NumRenderTargets = colorAttachmentCount(desc.colorAttachmentFormats),
+                .DSVFormat = toDxgiFormat(desc.depthStencilAttachmentFormat),
+                .SampleDesc = {.Count = std::max(desc.samples, 1u)}};
+            for (uint32_t i = 0; i < stateDesc.NumRenderTargets; ++i)
+                stateDesc.RTVFormats[i] = toDxgiFormat(desc.colorAttachmentFormats[i]);
+            return stateDesc;
+        }
+
+        D3D12_SHADER_BYTECODE toBytecode(const Shader *shader)
+        {
+            if (shader == nullptr)
+                return {};
+            return {.pShaderBytecode = shader->desc.code.data(), .BytecodeLength = shader->desc.code.size()};
+        }
+
         // D3D12 may make an oversized texture instead of failing, so it is checked here. A cube's faces are square, and a
         // block-compressed texture's first mip is whole blocks unless the device takes partial ones.
         bool fitsDevice(const TextureDesc &desc, bool unalignedBlocks)
@@ -246,9 +279,12 @@ namespace rasm::rhi
             infoQueue->UnregisterMessageCallback(messageCookie);
         idleFence.Reset();
         graphicsQueue.reset();
+        computeQueue.reset();
+        copyQueue.reset();
         pipelineCache.save();
         drawSignature.Reset();
         dispatchSignature.Reset();
+        meshSignature.Reset();
         otherDrawSignatures.clear();
         hostWritePool.Reset();
         hostReadPool.Reset();
@@ -347,21 +383,9 @@ namespace rasm::rhi
                 spdlog::warn("D3D12: the debug layer's messages can't be read ({}); they go to the debugger only.", toHresultString(result));
         }
 
-        const D3D12_COMMAND_QUEUE_DESC queueDesc = {.Type = D3D12_COMMAND_LIST_TYPE_DIRECT, .Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL};
-        ComPtr<ID3D12CommandQueue> queue;
-        HRESULT result = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue));
-        if (FAILED(result))
-        {
-            spdlog::error("D3D12: failed to create the graphics queue: {}.", toHresultString(result));
+        if (!createQueues(desc))
             return false;
-        }
-        queue->SetName(L"Graphics Queue");
-        UINT64 frequency = 0;
-        if (SUCCEEDED(queue->GetTimestampFrequency(&frequency)) && frequency > 0)
-            nanosecondsPerTick = 1.0e9 / static_cast<double>(frequency);
-        graphicsQueue = std::make_unique<D3D12Queue>(*this, queue);
-
-        result = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&idleFence));
+        HRESULT result = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&idleFence));
         if (FAILED(result))
         {
             spdlog::error("D3D12: failed to create a fence: {}.", toHresultString(result));
@@ -396,6 +420,13 @@ namespace rasm::rhi
         const D3D12_INDIRECT_ARGUMENT_DESC dispatch = {.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH};
         const D3D12_COMMAND_SIGNATURE_DESC dispatchDesc = {.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS), .NumArgumentDescs = 1, .pArgumentDescs = &dispatch};
         result = device->CreateCommandSignature(&dispatchDesc, nullptr, IID_PPV_ARGS(&dispatchSignature));
+        // A task draw's three group counts, Vulkan's VkDrawMeshTasksIndirectCommandEXT.
+        if (SUCCEEDED(result) && meshShaders)
+        {
+            const D3D12_INDIRECT_ARGUMENT_DESC mesh = {.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH};
+            const D3D12_COMMAND_SIGNATURE_DESC meshDesc = {.ByteStride = sizeof(D3D12_DISPATCH_MESH_ARGUMENTS), .NumArgumentDescs = 1, .pArgumentDescs = &mesh};
+            result = device->CreateCommandSignature(&meshDesc, nullptr, IID_PPV_ARGS(&meshSignature));
+        }
         if (!drawSignature || FAILED(result))
         {
             spdlog::error("D3D12: failed to create the indirect command signatures: {}.", toHresultString(result));
@@ -413,6 +444,52 @@ namespace rasm::rhi
             if (supported)
                 sampleCounts |= samples;
         }
+        return true;
+    }
+
+    // The direct queue, and the ones asked for: a compute queue for async compute and a copy queue (the GPU's copy
+    // engine) for the loads' uploads, as Vulkan takes them. Every D3D12 device has both kinds. The compute queue is kept
+    // only when its ticks are the direct queue's, as the frame's timers on it are read with the direct queue's period
+    // (Vulkan takes it only with the same valid bits). The copy queue has no timestamps here: they need a query heap of
+    // their own (D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP).
+    bool D3D12Device::createQueues(const DeviceDesc &desc)
+    {
+        const D3D12_COMMAND_LIST_TYPE types[3] = {D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY};
+        const wchar_t *names[3] = {L"Graphics Queue", L"Compute Queue", L"Copy Queue"};
+        const bool wanted[3] = {true, desc.asyncCompute, desc.transferQueue};
+        std::unique_ptr<D3D12Queue> *queues[3] = {&graphicsQueue, &computeQueue, &copyQueue};
+        UINT64 frequencies[3] = {};
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            if (!wanted[i])
+                continue;
+            const D3D12_COMMAND_QUEUE_DESC queueDesc = {.Type = types[i], .Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL};
+            ComPtr<ID3D12CommandQueue> queue;
+            const HRESULT result = device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue));
+            if (FAILED(result))
+            {
+                // Only the direct queue is needed: the others' work goes to it.
+                spdlog::log(i == 0 ? spdlog::level::err : spdlog::level::warn, "D3D12: failed to create the {}: {}.", toUtf8(names[i]), toHresultString(result));
+                if (i == 0)
+                    return false;
+                continue;
+            }
+            queue->SetName(names[i]);
+            if (i < 2 && FAILED(queue->GetTimestampFrequency(&frequencies[i])))
+                frequencies[i] = 0;
+            *queues[i] = std::make_unique<D3D12Queue>(*this, queue);
+        }
+        if (frequencies[0] > 0)
+            nanosecondsPerTick = 1.0e9 / static_cast<double>(frequencies[0]);
+        if (computeQueue && frequencies[1] != frequencies[0])
+        {
+            spdlog::info("D3D12: the compute queue's timestamps tick at another rate than the graphics queue's; compute passes run on the graphics queue.");
+            computeQueue.reset();
+        }
+        if (computeQueue)
+            spdlog::info("D3D12: async compute on a compute queue.");
+        if (copyQueue)
+            spdlog::info("D3D12: load uploads on the copy queue.");
         return true;
     }
 
@@ -507,6 +584,9 @@ namespace rasm::rhi
         D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS21 options21 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS11 options11 = {};
         const bool sm66 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) && shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
         const bool tier3 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
         const bool enhancedBarriers = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12))) && options12.EnhancedBarriersSupported;
@@ -518,6 +598,11 @@ namespace rasm::rhi
         unalignedBlockTextures = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, &options8, sizeof(options8))) && options8.UnalignedBlockTexturesSupported;
         // Video memory the CPU writes through the bus (resizable BAR): where the host's buffers go when it is there (P38).
         gpuUploadHeap = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &options16, sizeof(options16))) && options16.GPUUploadHeapSupported;
+        // Amplification and mesh shaders (SM 6.5), drawn by ExecuteIndirect's DispatchMesh: the meshlets' mesh-shader path.
+        meshShaders = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7))) && options7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1;
+        // InterlockedMax64 on a buffer the shader takes from the heap (ResourceDescriptorHeap): the compute point rasterizer.
+        int64Atomics = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))) && options1.Int64ShaderOps &&
+                       SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS11, &options11, sizeof(options11))) && options11.AtomicInt64OnDescriptorHeapResourceSupported;
         if (!sm66 || !tier3 || !enhancedBarriers || !indirectTier)
         {
             reason = "'" + name + "' lacks what RASM's D3D12 backend needs: shader model 6.6 (" + (sm66 ? "yes" : "no") + "), resource binding tier 3 (" +
@@ -535,8 +620,9 @@ namespace rasm::rhi
             if (warpModule != nullptr && GetModuleFileNameW(warpModule, path, MAX_PATH) > 0)
                 warpFile = ", " + toUtf8(path);
         }
-        spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, GPU upload heap {}, validation {}).", name, warpFile, D3D12_SDK_VERSION,
-                     unrestrictedCopyPitch ? "yes" : "no", gpuUploadHeap ? "yes" : "no", validation ? "debug layer and GPU-based" : "off");
+        spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, GPU upload heap {}, mesh shaders {}, 64-bit atomics {}, validation {}).", name,
+                     warpFile, D3D12_SDK_VERSION, unrestrictedCopyPitch ? "yes" : "no", gpuUploadHeap ? "yes" : "no", meshShaders ? "yes" : "no", int64Atomics ? "yes" : "no",
+                     validation ? "debug layer and GPU-based" : "off");
         device->SetName(L"RASM Device");
         return true;
     }
@@ -669,6 +755,11 @@ namespace rasm::rhi
         return dispatchSignature.Get();
     }
 
+    ID3D12CommandSignature *D3D12Device::getMeshSignature() const
+    {
+        return meshSignature.Get();
+    }
+
     // A staging or readback buffer (TRANSFER) is only copied, in an upload or readback heap. Any other is read and
     // written by shaders through its raw views: its GPU reference is its SRV's heap index in the high 32 bits and a byte
     // offset of 0 (gpuPtr.slang). The host's buffers stay mapped for their whole life. Where the device has a GPU upload
@@ -796,6 +887,9 @@ namespace rasm::rhi
             return nullptr;
         }
         texture->memoryBytes = texture->allocation->GetSize();
+        // A copy queue leaves a texture it filled in COMMON, the layout every queue may take it from, and the direct
+        // queue moves it on (CommandBuffer::acquireTextures): the queue ownership transfer of enhanced barriers.
+        texture->ownershipTransfer = copyQueue != nullptr;
         return finishTexture(*texture) ? texture : nullptr;
     }
 
@@ -968,34 +1062,13 @@ namespace rasm::rhi
         return shader;
     }
 
-    // Vulkan's pipeline state (VulkanDevice::createRasterPipeline): no vertex input (the shaders pull their vertices),
-    // reversed-Z (GREATER_EQUAL), counter-clockwise front faces in the Y-up clip space. D3D12 has no dynamic cull mode,
-    // so each cull mode gets a pipeline state of its own, all made here, from the pipeline library when it has them.
+    // getGraphicsStateDesc's state. D3D12 has no dynamic cull mode, so each cull mode gets a pipeline state of its own, all
+    // made here, from the pipeline library when it has them.
     Pipeline *D3D12Device::createGraphicsPipeline(const PipelineDesc &desc, Shader *vertexShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
     {
-        const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC stateDesc = {
-            .pRootSignature = rootSignature.Get(),
-            .VS = {.pShaderBytecode = vertexShader->desc.code.data(), .BytecodeLength = vertexShader->desc.code.size()},
-            .BlendState = toBlendDesc(desc),
-            .SampleMask = UINT_MAX,
-            .RasterizerState = {.FillMode = D3D12_FILL_MODE_SOLID,
-                                .CullMode = D3D12_CULL_MODE_NONE,
-                                .FrontCounterClockwise = TRUE,
-                                .DepthClipEnable = TRUE},
-            .DepthStencilState = {.DepthEnable = hasDepth && desc.depthTest ? TRUE : FALSE,
-                                  .DepthWriteMask = hasDepth && desc.depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO,
-                                  .DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL},
-            .IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED,
-            .PrimitiveTopologyType = toTopologyType(desc.topology),
-            .NumRenderTargets = colorAttachmentCount(desc.colorAttachmentFormats),
-            .DSVFormat = toDxgiFormat(desc.depthStencilAttachmentFormat),
-            .SampleDesc = {.Count = std::max(desc.samples, 1u)}};
-        if (fragmentShader != nullptr)
-            stateDesc.PS = {.pShaderBytecode = fragmentShader->desc.code.data(), .BytecodeLength = fragmentShader->desc.code.size()};
-        for (uint32_t i = 0; i < stateDesc.NumRenderTargets; ++i)
-            stateDesc.RTVFormats[i] = toDxgiFormat(desc.colorAttachmentFormats[i]);
-
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC stateDesc = getGraphicsStateDesc(desc, rootSignature.Get());
+        stateDesc.VS = toBytecode(vertexShader);
+        stateDesc.PS = toBytecode(fragmentShader);
         auto *pipeline = new D3D12Pipeline();
         pipeline->desc = desc;
         pipeline->topology = toTopology(desc.topology);
@@ -1035,10 +1108,35 @@ namespace rasm::rhi
         return pipeline;
     }
 
-    Pipeline *D3D12Device::createMeshPipeline(const PipelineDesc &desc, Shader * /*taskShader*/, Shader * /*meshShader*/, Shader * /*fragmentShader*/, DescriptorSetLayout * /*layout*/)
+    // An amplification (task) shader, a mesh shader and a pixel shader with a graphics pipeline's state, one pipeline state
+    // per cull mode as there.
+    Pipeline *D3D12Device::createMeshPipeline(const PipelineDesc &desc, Shader *taskShader, Shader *meshShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
     {
-        logNotYet(("A mesh shader pipeline ('" + desc.name + "')").c_str(), 8);
-        return nullptr;
+        if (!meshShaders)
+        {
+            spdlog::error("D3D12: mesh pipeline '{}' on a device without mesh shaders (hasMeshShaders).", desc.name);
+            return nullptr;
+        }
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC stateDesc = getGraphicsStateDesc(desc, rootSignature.Get());
+        stateDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        stateDesc.PS = toBytecode(fragmentShader);
+        auto *pipeline = new D3D12Pipeline();
+        pipeline->desc = desc;
+        const D3D12_CULL_MODE cullModes[3] = {D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK}; // CullMode's order
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            stateDesc.RasterizerState.CullMode = cullModes[i];
+            const HRESULT result = pipelineCache.createMesh(device.Get(), stateDesc, toBytecode(taskShader), toBytecode(meshShader), pipeline->states[i]);
+            if (FAILED(result))
+            {
+                spdlog::error("D3D12: failed to create the mesh pipeline '{}': {}.", desc.name, toHresultString(result));
+                checkDeviceRemoved(result);
+                delete pipeline;
+                return nullptr;
+            }
+            pipeline->states[i]->SetName(toWide(desc.name).c_str());
+        }
+        return pipeline;
     }
 
     DescriptorSetLayout *D3D12Device::createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc &desc)
@@ -1063,10 +1161,10 @@ namespace rasm::rhi
         return descriptorSet;
     }
 
-    // One queue so far: every command buffer records for it, as getQueue gives it for every queue type.
-    CommandBuffer *D3D12Device::createCommandBuffer(QueueType /*queueType*/, const std::string &name)
+    // A queue the device does not have is the direct queue, as in getQueue.
+    CommandBuffer *D3D12Device::createCommandBuffer(QueueType queueType, const std::string &name)
     {
-        auto *commandBuffer = new D3D12CommandBuffer(*this);
+        auto *commandBuffer = new D3D12CommandBuffer(*this, getListType(queueType));
         if (!commandBuffer->initialize(name))
         {
             delete commandBuffer;
@@ -1220,30 +1318,42 @@ namespace rasm::rhi
         delete d3d12Pool;
     }
 
-    Queue *D3D12Device::getQueue(QueueType /*queueType*/)
+    Queue *D3D12Device::getQueue(QueueType queueType)
     {
+        if (queueType == QueueType::COMPUTE && computeQueue)
+            return computeQueue.get();
+        if (queueType == QueueType::TRANSFER && copyQueue)
+            return copyQueue.get();
         return graphicsQueue.get();
     }
 
-    // The compute and copy queues come with phase 6 PR 8.
+    D3D12_COMMAND_LIST_TYPE D3D12Device::getListType(QueueType queueType) const
+    {
+        if (queueType == QueueType::COMPUTE && computeQueue)
+            return D3D12_COMMAND_LIST_TYPE_COMPUTE;
+        if (queueType == QueueType::TRANSFER && copyQueue)
+            return D3D12_COMMAND_LIST_TYPE_COPY;
+        return D3D12_COMMAND_LIST_TYPE_DIRECT;
+    }
+
     bool D3D12Device::hasAsyncCompute() const
     {
-        return false;
+        return computeQueue != nullptr;
     }
 
     bool D3D12Device::hasTransferQueue() const
     {
-        return false;
+        return copyQueue != nullptr;
     }
 
     bool D3D12Device::hasMeshShaders() const
     {
-        return false;
+        return meshShaders;
     }
 
     bool D3D12Device::hasBufferInt64Atomics() const
     {
-        return false;
+        return int64Atomics;
     }
 
     uint32_t D3D12Device::maxImageSize() const
@@ -1262,8 +1372,10 @@ namespace rasm::rhi
         return true;
     }
 
-    bool D3D12Device::hasTimestamps(QueueType /*queueType*/) const
+    bool D3D12Device::hasTimestamps(QueueType queueType) const
     {
+        if (getListType(queueType) == D3D12_COMMAND_LIST_TYPE_COPY)
+            return false;
         return nanosecondsPerTick > 0.0;
     }
 
@@ -1425,13 +1537,19 @@ namespace rasm::rhi
                 .hostUsage = system.UsageBytes};
     }
 
+    // Each queue in turn, so the fence's values only grow.
     void D3D12Device::waitIdle()
     {
-        if (!graphicsQueue || !idleFence)
+        if (!idleFence)
             return;
-        ++idleValue;
-        if (SUCCEEDED(graphicsQueue->getCommandQueue()->Signal(idleFence.Get(), idleValue)))
-            idleFence->SetEventOnCompletion(idleValue, nullptr);
+        for (const std::unique_ptr<D3D12Queue> *queue : {&graphicsQueue, &computeQueue, &copyQueue})
+        {
+            if (!*queue)
+                continue;
+            ++idleValue;
+            if (SUCCEEDED((*queue)->getCommandQueue()->Signal(idleFence.Get(), idleValue)))
+                idleFence->SetEventOnCompletion(idleValue, nullptr);
+        }
     }
 
     ID3D12Device10 *D3D12Device::getD3D12Device() const
@@ -1509,8 +1627,10 @@ namespace rasm::rhi
     // The debug layer's errors and warnings, GPU-based validation's among them, go to the log like Vulkan's validation.
     void D3D12Device::onDebugMessage(D3D12_MESSAGE_CATEGORY /*category*/, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void * /*context*/)
     {
-        // A pipeline state the pipeline library lacks is made and stored (D3D12PipelineCache): no warning.
-        if (id == D3D12_MESSAGE_ID_LOADPIPELINE_NAMENOTFOUND)
+        // A pipeline state the pipeline library lacks is made and stored (D3D12PipelineCache): no warning. A submit of a
+        // list with only barriers is a hint: with async compute a culling pass with nothing to cull this frame still has
+        // its pass's barriers, which Vulkan's queues take as they are.
+        if (id == D3D12_MESSAGE_ID_LOADPIPELINE_NAMENOTFOUND || id == D3D12_MESSAGE_ID_NON_OPTIMAL_BARRIER_ONLY_EXECUTE_COMMAND_LISTS)
             return;
         if (severity == D3D12_MESSAGE_SEVERITY_CORRUPTION || severity == D3D12_MESSAGE_SEVERITY_ERROR)
             spdlog::error("[D3D12 validation] {} (id {})", description, static_cast<int>(id));

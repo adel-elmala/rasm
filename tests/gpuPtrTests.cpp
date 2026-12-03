@@ -61,9 +61,18 @@ TEST_CASE("core.slang's field offsets, which DXIL stores and atomics use, are th
         {"SCENE_RUN_MESHLET_FIRST_OFFSET", offsetof(SceneData, runMeshletFirst)},
         {"SCENE_RUN_MESHLET_BUDGET_OFFSET", offsetof(SceneData, runMeshletBudget)},
         {"GEOMETRY_LODS_OFFSET", offsetof(GeometryData, lods)},
+        {"PARTICLE_EMITTER_COLORS_OFFSET", offsetof(ParticleEmitterData, colors)},
+        {"PARTICLE_EMITTER_SIZES_OFFSET", offsetof(ParticleEmitterData, sizes)},
+        {"ANIMATION_BLEND_LAYERS_OFFSET", offsetof(AnimationBlendData, layers)},
+        {"ANIMATION_BLEND_TRACKS_OFFSET", offsetof(AnimationBlendData, tracks)},
+        {"PARTICLE_VIEW_LIST_FIRST_OFFSET", offsetof(ParticleView, listFirst)},
+        {"PARTICLE_FRAME_BURST_COUNTS_OFFSET", offsetof(ParticleEmitterFrame, burstCounts)},
+        {"PARTICLE_FRAME_BURST_AGES_OFFSET", offsetof(ParticleEmitterFrame, burstAges)},
     };
     std::map<std::string, size_t> offsets = readOffsets(RASM_TEST_SHADER_DIR "/lib/core.slang");
     offsets.merge(readOffsets(RASM_TEST_SHADER_DIR "/lib/geometryTypes.slang"));
+    offsets.merge(readOffsets(RASM_TEST_SHADER_DIR "/lib/particleTypes.slang"));
+    offsets.merge(readOffsets(RASM_TEST_SHADER_DIR "/lib/animationTypes.slang"));
     for (const auto &[name, offset] : expected)
     {
         CAPTURE(name);

@@ -34,8 +34,8 @@ uint getDrawLod(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, uint fir
     GpuPtr<GeometryData> geometry = (*scene).geometryPtr + (*instance).geometryIndex;
     for (uint i = 1; i < min((*geometry).lodCount, MAX_MESH_LODS); ++i)
     {
-        uint lodFirst = (*geometry).lods[i].firstIndex;
-        uint lodEnd = lodFirst + (*geometry).lods[i].indexCount;
+        uint lodFirst = loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, i, GeometryLod).firstIndex;
+        uint lodEnd = lodFirst + loadArrayField(geometry, lods, GEOMETRY_LODS_OFFSET, i, GeometryLod).indexCount;
         if (first >= lodFirst && first < lodEnd)
             return i;
     }

@@ -70,12 +70,13 @@ namespace rasm::rhi
             return {.SyncBefore = syncBefore, .SyncAfter = syncAfter, .AccessBefore = accessBefore, .AccessAfter = accessAfter, .pResource = resource, .Offset = 0, .Size = UINT64_MAX};
         }
 
-        void globalBarrier(ID3D12GraphicsCommandList7 *list, D3D12_BARRIER_SYNC syncBefore, D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_SYNC syncAfter, D3D12_BARRIER_ACCESS accessAfter)
-        {
-            const D3D12_GLOBAL_BARRIER barrier = {.SyncBefore = syncBefore, .SyncAfter = syncAfter, .AccessBefore = accessBefore, .AccessAfter = accessAfter};
-            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &barrier};
-            list->Barrier(1, &group);
-        }
+        // What a compute queue's barriers may name: the stages and accesses of dispatches and copies. A copy queue's are
+        // only the copies'.
+        constexpr D3D12_BARRIER_SYNC COMPUTE_QUEUE_SYNC = D3D12_BARRIER_SYNC_ALL | D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_EXECUTE_INDIRECT | D3D12_BARRIER_SYNC_COPY |
+                                                          D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW;
+        constexpr D3D12_BARRIER_ACCESS COMPUTE_QUEUE_ACCESS = SHADER_ACCESS | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT | D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
+        constexpr D3D12_BARRIER_SYNC COPY_QUEUE_SYNC = D3D12_BARRIER_SYNC_ALL | D3D12_BARRIER_SYNC_COPY;
+        constexpr D3D12_BARRIER_ACCESS COPY_QUEUE_ACCESS = D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
 
         uint64_t alignUp(uint64_t value, uint64_t alignment)
         {
@@ -83,14 +84,14 @@ namespace rasm::rhi
         }
     }
 
-    D3D12CommandBuffer::D3D12CommandBuffer(D3D12Device &device) : device(device) {}
+    D3D12CommandBuffer::D3D12CommandBuffer(D3D12Device &device, D3D12_COMMAND_LIST_TYPE type) : device(device), type(type) {}
 
     bool D3D12CommandBuffer::initialize(const std::string &name)
     {
         ID3D12Device10 *d3d12 = device.getD3D12Device();
-        HRESULT result = d3d12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+        HRESULT result = d3d12->CreateCommandAllocator(type, IID_PPV_ARGS(&allocator));
         if (SUCCEEDED(result))
-            result = d3d12->CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&list));
+            result = d3d12->CreateCommandList1(0, type, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(&list));
         if (FAILED(result))
         {
             spdlog::error("D3D12: failed to create the command list '{}': {}.", name, toHresultString(result));
@@ -103,7 +104,8 @@ namespace rasm::rhi
     }
 
     // The heaps come before the root signature, which indexes them directly. Root constants start at 0, as a shader may
-    // read the draw constants of a draw that set none, and every pipeline shares the one root signature.
+    // read the draw constants of a draw that set none, and every pipeline shares the one root signature. A compute list
+    // sets only the compute side, a copy list none.
     bool D3D12CommandBuffer::begin()
     {
         HRESULT result = allocator->Reset();
@@ -115,17 +117,23 @@ namespace rasm::rhi
             device.checkDeviceRemoved(result);
             return false;
         }
-        ID3D12DescriptorHeap *heaps[2] = {device.getResourceHeap(), device.getSamplerHeap()};
-        list->SetDescriptorHeaps(2, heaps);
-        list->SetGraphicsRootSignature(device.getRootSignature());
-        list->SetComputeRootSignature(device.getRootSignature());
         constexpr uint32_t ZEROS[PUSH_CONSTANTS_SIZE / 4] = {};
-        list->SetGraphicsRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
-        list->SetGraphicsRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
-        list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
-        list->SetComputeRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
-        list->SetGraphicsRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
-        list->SetComputeRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
+        if (type != D3D12_COMMAND_LIST_TYPE_COPY)
+        {
+            ID3D12DescriptorHeap *heaps[2] = {device.getResourceHeap(), device.getSamplerHeap()};
+            list->SetDescriptorHeaps(2, heaps);
+            list->SetComputeRootSignature(device.getRootSignature());
+            list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
+            list->SetComputeRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
+            list->SetComputeRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
+        }
+        if (type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+        {
+            list->SetGraphicsRootSignature(device.getRootSignature());
+            list->SetGraphicsRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
+            list->SetGraphicsRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
+            list->SetGraphicsRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
+        }
         pipeline = nullptr;
         computeState = nullptr;
         boundState = nullptr;
@@ -174,9 +182,62 @@ namespace rasm::rhi
         constexpr D3D12_RESOURCE_FLAGS DISCARDABLE = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (oldUsage == TextureUsage::UNKNOWN && (resource->GetDesc().Flags & DISCARDABLE) != 0)
             barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
-        const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = 1, .pTextureBarriers = &barrier};
-        list->Barrier(1, &group);
+        textureBarriers(&barrier, 1);
         return true;
+    }
+
+    // A direct list's barriers are as given. On the compute queue the shading of any stage is the compute shader's, and
+    // the draws' stages and accesses (index buffers, render targets, depth) go; on the copy queue all but the copies'.
+    // A barrier with no stage left on a side has no access on it.
+    D3D12_BARRIER_SYNC D3D12CommandBuffer::fitSync(D3D12_BARRIER_SYNC sync) const
+    {
+        if (type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+            return sync;
+        if (type == D3D12_COMMAND_LIST_TYPE_COPY)
+            return sync & COPY_QUEUE_SYNC;
+        D3D12_BARRIER_SYNC fitted = sync & COMPUTE_QUEUE_SYNC;
+        if ((sync & (D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_NON_PIXEL_SHADING)) != 0)
+            fitted |= D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+        return fitted;
+    }
+
+    D3D12_BARRIER_ACCESS D3D12CommandBuffer::fitAccess(D3D12_BARRIER_ACCESS access, D3D12_BARRIER_SYNC fittedSync) const
+    {
+        if (type == D3D12_COMMAND_LIST_TYPE_DIRECT || access == D3D12_BARRIER_ACCESS_NO_ACCESS)
+            return access;
+        if (fittedSync == D3D12_BARRIER_SYNC_NONE)
+            return D3D12_BARRIER_ACCESS_NO_ACCESS;
+        const D3D12_BARRIER_ACCESS fitted = access & (type == D3D12_COMMAND_LIST_TYPE_COPY ? COPY_QUEUE_ACCESS : COMPUTE_QUEUE_ACCESS);
+        return fitted == D3D12_BARRIER_ACCESS_COMMON && access != D3D12_BARRIER_ACCESS_COMMON ? D3D12_BARRIER_ACCESS_NO_ACCESS : fitted;
+    }
+
+    void D3D12CommandBuffer::globalBarrier(D3D12_BARRIER_SYNC syncBefore, D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_SYNC syncAfter, D3D12_BARRIER_ACCESS accessAfter)
+    {
+        syncBefore = fitSync(syncBefore);
+        syncAfter = fitSync(syncAfter);
+        if (syncBefore == D3D12_BARRIER_SYNC_NONE && syncAfter == D3D12_BARRIER_SYNC_NONE)
+            return;
+        const D3D12_GLOBAL_BARRIER barrier = {.SyncBefore = syncBefore,
+                                              .SyncAfter = syncAfter,
+                                              .AccessBefore = fitAccess(accessBefore, syncBefore),
+                                              .AccessAfter = fitAccess(accessAfter, syncAfter)};
+        const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &barrier};
+        list->Barrier(1, &group);
+    }
+
+    void D3D12CommandBuffer::textureBarriers(D3D12_TEXTURE_BARRIER *barriers, uint32_t count)
+    {
+        if (count == 0)
+            return;
+        for (uint32_t i = 0; type != D3D12_COMMAND_LIST_TYPE_DIRECT && i < count; ++i)
+        {
+            barriers[i].SyncBefore = fitSync(barriers[i].SyncBefore);
+            barriers[i].SyncAfter = fitSync(barriers[i].SyncAfter);
+            barriers[i].AccessBefore = fitAccess(barriers[i].AccessBefore, barriers[i].SyncBefore);
+            barriers[i].AccessAfter = fitAccess(barriers[i].AccessAfter, barriers[i].SyncAfter);
+        }
+        const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = count, .pTextureBarriers = barriers};
+        list->Barrier(1, &group);
     }
 
     // A render pass with the load and store ops of Vulkan's dynamic rendering. Every color shares the load op and the
@@ -359,9 +420,22 @@ namespace rasm::rhi
         drawConstantsSet = false;
     }
 
-    void D3D12CommandBuffer::drawMeshTasksIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
+    // Each record is three group counts, as on Vulkan. ExecuteIndirect's records are 12 bytes apart: records further
+    // apart are dispatched one at a time. The mesh shaders read no draw constants.
+    void D3D12CommandBuffer::drawMeshTasksIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
     {
-        logNotYet("drawMeshTasksIndirect (mesh shaders)", 8);
+        ID3D12CommandSignature *signature = device.getMeshSignature();
+        if (signature == nullptr)
+            return;
+        setGraphicsState();
+        ID3D12Resource *resource = static_cast<D3D12Buffer *>(buffer)->resource.Get();
+        if (drawCount <= 1 || stride == sizeof(D3D12_DISPATCH_MESH_ARGUMENTS))
+        {
+            list->ExecuteIndirect(signature, drawCount, resource, offset, nullptr, 0);
+            return;
+        }
+        for (uint32_t i = 0; i < drawCount; ++i)
+            list->ExecuteIndirect(signature, 1, resource, offset + static_cast<uint64_t>(i) * stride, nullptr, 0);
     }
 
     void D3D12CommandBuffer::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
@@ -386,7 +460,7 @@ namespace rasm::rhi
         if (syncBefore == D3D12_BARRIER_SYNC_NONE || syncAfter == D3D12_BARRIER_SYNC_NONE)
             return;
         // Each sync scope names an access it has: the indirect stage's is the records' read.
-        globalBarrier(list.Get(), syncBefore, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, syncAfter, toReadAccess(after));
+        globalBarrier(syncBefore, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, syncAfter, toReadAccess(after));
     }
 
     // Textures placed in the same memory: the next one's attachment and storage writes wait for every use of the ones
@@ -395,7 +469,7 @@ namespace rasm::rhi
     // first use of a texture placed over others.
     void D3D12CommandBuffer::aliasingBarrier()
     {
-        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_ALL_SHADING,
+        globalBarrier(D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_ALL_SHADING,
                       D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
     }
 
@@ -403,7 +477,7 @@ namespace rasm::rhi
     // result. Earlier submits are done before this one starts.
     void D3D12CommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
-        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY,
+        globalBarrier(D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY,
                       D3D12_BARRIER_ACCESS_COPY_DEST);
         ID3D12Resource *source = static_cast<D3D12Buffer *>(src)->resource.Get();
         for (uint32_t i = 0; i < copyCount; ++i)
@@ -411,12 +485,13 @@ namespace rasm::rhi
             const BufferCopy &copy = copies[i];
             list->CopyBufferRegion(static_cast<D3D12Buffer *>(copy.dst)->resource.Get(), copy.dstOffset, source, copy.srcOffset, copy.size);
         }
-        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_ALL, ANY_BUFFER_ACCESS);
+        globalBarrier(D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_ALL, ANY_BUFFER_ACCESS);
     }
 
     // A texture's first copy of its fill discards it (UNDEFINED to COPY_DEST); a fill that an earlier batch began left it
-    // in COPY_DEST. After its fill's last copy it goes to SHADER_RESOURCE, the layout of a sampled texture. Each copy
-    // takes rows [y, y + height) of a mip of layer 0, their rows rowPitch bytes apart in the staging ring (256-byte
+    // in COPY_DEST. After its fill's last copy it goes to SHADER_RESOURCE, the layout of a sampled texture. A copy queue
+    // copies only into COMMON, the one layout every queue shares, and leaves the texture there: the release half of the
+    // queue ownership transfer, which acquireTextures completes on the direct queue. Each copy takes rows [y, y + height) of a mip of layer 0, their rows rowPitch bytes apart in the staging ring (256-byte
     // multiples, DeviceFacts::copyRowAlignment), from a 512-byte aligned offset. A block-compressed mip's copy covers
     // whole blocks, as D3D12 lays it out.
     void D3D12CommandBuffer::copyToTextures(Buffer *src, const TextureCopy *copies, uint32_t copyCount)
@@ -427,17 +502,16 @@ namespace rasm::rhi
         getTextureState(TextureUsage::UNKNOWN, discarded);
         getTextureState(TextureUsage::TRANSFER_DST, copyState);
         getTextureState(TextureUsage::SAMPLED, sampled);
+        const bool copyList = type == D3D12_COMMAND_LIST_TYPE_COPY;
+        if (copyList)
+            copyState.layout = D3D12_BARRIER_LAYOUT_COMMON;
         std::vector<D3D12_TEXTURE_BARRIER> barriers;
         for (uint32_t i = 0; i < copyCount; ++i)
         {
             if (copies[i].discard)
                 barriers.push_back(textureBarrier(static_cast<D3D12Texture *>(copies[i].dst)->resource.Get(), discarded, copyState, ALL_SUBRESOURCES));
         }
-        if (!barriers.empty())
-        {
-            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = static_cast<UINT32>(barriers.size()), .pTextureBarriers = barriers.data()};
-            list->Barrier(1, &group);
-        }
+        textureBarriers(barriers.data(), static_cast<uint32_t>(barriers.size()));
 
         ID3D12Resource *source = static_cast<D3D12Buffer *>(src)->resource.Get();
         barriers.clear();
@@ -457,14 +531,23 @@ namespace rasm::rhi
             const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = texture->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = copy.mip};
             const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = source, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = footprint};
             list->CopyTextureRegion(&to, 0, copy.y, 0, &from, nullptr);
-            if (copy.last)
+            if (copy.last && !copyList)
                 barriers.push_back(textureBarrier(texture->resource.Get(), copyState, {sampled.layout, D3D12_BARRIER_SYNC_ALL, sampled.access}, ALL_SUBRESOURCES));
         }
-        if (!barriers.empty())
-        {
-            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = static_cast<UINT32>(barriers.size()), .pTextureBarriers = barriers.data()};
-            list->Barrier(1, &group);
-        }
+        textureBarriers(barriers.data(), static_cast<uint32_t>(barriers.size()));
+    }
+
+    // The direct queue takes the textures a copy queue left in COMMON (copyToTextures) after its wait for that submit's
+    // fence, which ordered the copies before it: the layout moves on to the sampled one for every later read.
+    void D3D12CommandBuffer::acquireTextures(Texture *const *textures, uint32_t count)
+    {
+        D3D12TextureState sampled;
+        getTextureState(TextureUsage::SAMPLED, sampled);
+        const D3D12TextureState released = {D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS};
+        std::vector<D3D12_TEXTURE_BARRIER> barriers;
+        for (uint32_t i = 0; i < count; ++i)
+            barriers.push_back(textureBarrier(static_cast<D3D12Texture *>(textures[i])->resource.Get(), released, {sampled.layout, D3D12_BARRIER_SYNC_ALL, sampled.access}, ALL_SUBRESOURCES));
+        textureBarriers(barriers.data(), static_cast<uint32_t>(barriers.size()));
     }
 
     // The texture leaves its state for COPY_SOURCE only around the copy, as on Vulkan. The rows land packed in dst. A
@@ -518,8 +601,7 @@ namespace rasm::rhi
                                                        .FirstPlane = 0,
                                                        .NumPlanes = hasStencilFormat(src->desc.format) ? 2u : 1u};
         D3D12_TEXTURE_BARRIER barrier = textureBarrier(texture->resource.Get(), before, copy, range);
-        const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = 1, .pTextureBarriers = &barrier};
-        list->Barrier(1, &group);
+        textureBarriers(&barrier, 1);
 
         // The footprint's format is the copied plane's (a depth texture gives its depth).
         const D3D12_RESOURCE_DESC desc = texture->resource->GetDesc();
@@ -536,7 +618,7 @@ namespace rasm::rhi
         list->CopyTextureRegion(&to, 0, 0, 0, &from, depth ? nullptr : &box);
 
         barrier = textureBarrier(texture->resource.Get(), copy, before, range);
-        list->Barrier(1, &group);
+        textureBarriers(&barrier, 1);
         if (!padded)
             return;
         const D3D12_BUFFER_BARRIER rowsBarrier = bufferBarrier(target, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE);

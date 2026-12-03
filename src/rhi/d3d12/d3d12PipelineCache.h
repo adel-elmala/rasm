@@ -22,6 +22,7 @@ namespace rasm::rhi
         void                            save();
         HRESULT                         createGraphics(ID3D12Device10* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, ComPtr<ID3D12PipelineState>& state);
         HRESULT                         createCompute(ID3D12Device10* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, ComPtr<ID3D12PipelineState>& state);
+        HRESULT                         createMesh(ID3D12Device10* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, const D3D12_SHADER_BYTECODE& task, const D3D12_SHADER_BYTECODE& mesh, ComPtr<ID3D12PipelineState>& state);
 
     private:
         void                            store(const std::wstring& name, ID3D12PipelineState* state);

@@ -678,7 +678,7 @@ namespace rasm
         const std::string source = getShaderVariant(defines, readShaderFile(config, shaderFile));
         auto taskShader = shaderCompiler->compileFromString(source, name + ".task.slang", "taskMain", pending == nullptr);
         auto meshShader = shaderCompiler->compileFromString(source, name + ".mesh.slang", meshEntryPoint, pending == nullptr);
-        auto fragShader = shaderCompiler->compileFromString(source, name + ".frag.slang", fragmentEntryPoint, pending == nullptr);
+        auto fragShader = shaderCompiler->compileFromString(MESH_PIXELS_DEFINE + source, name + ".frag.slang", fragmentEntryPoint, pending == nullptr);
         if (taskShader.pending || meshShader.pending || fragShader.pending)
         {
             *pending = true;

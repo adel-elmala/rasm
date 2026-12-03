@@ -177,6 +177,7 @@ NodePose getAdditiveDelta(NodePose pose, NodePose reference)
     NodePose delta;
     delta.translation = pose.translation - reference.translation;
     delta.rotation = multiplyRotation(pose.rotation, inverse);
+    DXIL_UNROLL
     for (uint i = 0; i < 3; ++i)
         delta.scale[i] = abs(reference.scale[i]) > 1e-12 ? pose.scale[i] / reference.scale[i] : 1.0;
     return delta;
@@ -264,6 +265,7 @@ float3x4 composeTrs(float3 t, float4 q, float3 s)
 float3x4 mulAffine(float3x4 a, float3x4 b)
 {
     float3x4 m;
+    DXIL_UNROLL
     for (uint i = 0; i < 3; ++i)
     {
         float4 row = a[i].x * b[0] + a[i].y * b[1] + a[i].z * b[2];
@@ -440,6 +442,7 @@ void poseFromLocals(GpuPtr<AnimationFrame> frame, AnimatedEntity entity, GpuPtr<
             transform.skinnedVertex = int(entity.firstSkinnedVertex + subMesh.firstSkinnedVertex);
             transform.skinnedMotion = reset ? 0 : 1;
         }
+        DXIL_UNROLL
         for (uint i = 0; i < 3; ++i)
             transform.world[i] = float4(world[i].xyz, entity.entity[i].w);
         transform.translationLow = entity.translationLow + float3(world[0].w, world[1].w, world[2].w);
@@ -448,6 +451,7 @@ void poseFromLocals(GpuPtr<AnimationFrame> frame, AnimatedEntity entity, GpuPtr<
         InstanceTransform previous = reset ? transform : (*frame).previousTransforms[row];
         float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                      float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
+        DXIL_UNROLL
         for (uint i = 0; i < 3; ++i)
             transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
         (*frame).transforms[row] = transform;
@@ -480,7 +484,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // Each track's time and weight and each layer's weight, once for the group.
     if (threadId.x < trackCount)
     {
-        AnimationTrackData track = (*blend).tracks[threadId.x];
+        AnimationTrackData track = loadArrayField(blend, tracks, ANIMATION_BLEND_TRACKS_OFFSET, threadId.x, AnimationTrackData);
         trackTimes[threadId.x] = getTrackTime(track, (*frame).clock);
         trackWeights[threadId.x] = getTrackWeight(track, (*frame).clock);
         trackClips[threadId.x] = track.clip;
@@ -488,7 +492,7 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
     if (threadId.x < MAX_ANIMATION_LAYERS)
     {
-        AnimationLayerData layer = (*blend).layers[threadId.x];
+        AnimationLayerData layer = loadArrayField(blend, layers, ANIMATION_BLEND_LAYERS_OFFSET, threadId.x, AnimationLayerData);
         layerWeights[threadId.x] = getFade(layer.weightFrom, layer.weightTo, layer.fadeStart, layer.fadeEnd, (*frame).clock);
         layerBlends[threadId.x] = layer.blend;
         layerMasks[threadId.x] = layer.maskNode;
@@ -623,6 +627,7 @@ void attachMain(uint3 dispatchId : SV_DispatchThreadID)
     transform.boundsRadius = -1.0;
     transform.skinnedVertex = -1;
     transform.skinnedMotion = 0;
+    DXIL_UNROLL
     for (uint i = 0; i < 3; ++i)
         transform.world[i] = float4(world[i].xyz, parent.entity[i].w);
     transform.translationLow = parent.translationLow + float3(world[0].w, world[1].w, world[2].w);
@@ -633,6 +638,7 @@ void attachMain(uint3 dispatchId : SV_DispatchThreadID)
     InstanceTransform previous = reset ? transform : (*frame).previousTransforms[attachment.transformRow];
     float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                  float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
+    DXIL_UNROLL
     for (uint i = 0; i < 3; ++i)
         transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
     (*frame).transforms[attachment.transformRow] = transform;
@@ -760,6 +766,7 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             transform.skinnedVertex = int(entity.firstSkinnedVertex + subMesh.firstSkinnedVertex);
             transform.skinnedMotion = reset ? 0 : 1;
         }
+        DXIL_UNROLL
         for (uint i = 0; i < 3; ++i)
             transform.world[i] = float4(world[i].xyz, entity.entity[i].w);
         transform.translationLow = entity.translationLow + float3(world[0].w, world[1].w, world[2].w);
@@ -768,6 +775,7 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         InstanceTransform previous = reset ? transform : (*frame).previousTransforms[row];
         float3 moved = subtractSplit(float3(previous.world[0].w, previous.world[1].w, previous.world[2].w), previous.translationLow,
                                      float3(transform.world[0].w, transform.world[1].w, transform.world[2].w), transform.translationLow, pc.zero);
+        DXIL_UNROLL
         for (uint i = 0; i < 3; ++i)
             transform.previousWorld[i] = float4(previous.world[i].xyz, moved[i]);
         (*frame).transforms[row] = transform;

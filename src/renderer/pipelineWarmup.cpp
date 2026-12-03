@@ -36,7 +36,7 @@ namespace rasm
         {
             requests.push_back({.source = source, .outputPath = name + ".task.slang", .entryPoint = "taskMain"});
             requests.push_back({.source = source, .outputPath = name + ".mesh.slang", .entryPoint = meshEntryPoint});
-            requests.push_back({.source = source, .outputPath = name + ".frag.slang", .entryPoint = fragmentEntryPoint});
+            requests.push_back({.source = MESH_PIXELS_DEFINE + source, .outputPath = name + ".frag.slang", .entryPoint = fragmentEntryPoint});
         }
 
         void addCompute(std::vector<ShaderCompiler::Request> &requests, const std::string &name, const std::string &source, const char *entryPoint)

@@ -53,15 +53,17 @@ struct MeshletDraw
     uint                  triangleCount;
 };
 
-MeshletDraw getMeshletDraw(GpuPtr<SceneData> scene, MeshletPayload payload, uint group)
+// The caller reads the meshlet's lane from its payload: a payload passed whole is copied, all its lanes, to scratch
+// memory on DXIL.
+MeshletDraw getMeshletDraw(GpuPtr<SceneData> scene, uint chunk, uint lane)
 {
-    uint4 entry         = (*scene).meshletChunksPtr[payload.chunk];
+    uint4 entry         = (*scene).meshletChunksPtr[chunk];
     MeshletDraw meshlet;
     meshlet.draw        = (*scene).allDrawsPtr[entry.x];
     meshlet.instance    = (*scene).instancesPtr + meshlet.draw.firstInstance;
     meshlet.lod         = entry.y & CHUNK_LOD_MASK;
-    GeometryLod lod     = (*scene).geometryPtr[(*meshlet.instance).geometryIndex].lods[meshlet.lod];
-    GeometryMeshlet geometry = (*scene).meshletsPtr[lod.firstMeshlet + entry.z + payload.lanes[group]];
+    GeometryLod lod     = loadElementArrayField((*scene).geometryPtr, (*meshlet.instance).geometryIndex, lods, GEOMETRY_LODS_OFFSET, meshlet.lod, GeometryLod);
+    GeometryMeshlet geometry = (*scene).meshletsPtr[lod.firstMeshlet + entry.z + lane];
     meshlet.firstIndex  = geometry.firstIndex;
     meshlet.firstData   = geometry.firstData;
     meshlet.vertexCount = geometry.vertexCount;
