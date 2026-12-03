@@ -688,7 +688,8 @@ struct ParticleVertex
     float4  uv              : TEXCOORD0;    // this flipbook frame's uv, the next one's
     float3  shape           : TEXCOORD1;    // the corner in [-1, 1], the blend between the two frames
     float   depth           : TEXCOORD2;    // view depth, for soft particles
-    nointerpolation uint emitter : TEXCOORD3;
+    nointerpolation uint texture : TEXCOORD3;   // the emitter's, and its softness: per particle, not read per pixel (P39)
+    nointerpolation float softness : TEXCOORD6;
 #if defined(RASM_MOTION_VECTORS)
     float4  currentClip     : TEXCOORD4;
     float4  previousClip    : TEXCOORD5;
@@ -755,7 +756,8 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
     output.clipPosition     = mul((*scene).projection, mul((*scene).view, float4(position, 1.0)));
     output.color            = getCurveColor(emitter, life) * float4(float3((*emitter).intensity), 1.0);
     output.depth            = -mul((*scene).view, float4(position, 1.0)).z;
-    output.emitter          = group.emitter;
+    output.texture          = (*emitter).texture;
+    output.softness         = (*emitter).softness;
 
     uint frames             = max((*emitter).flipbook >> 16, 1u);
     float frameTime         = (*emitter).flipbookFps > 0.0 ? particle.age * (*emitter).flipbookFps + getRandom((*emitter).seed, index, STREAM_FLIPBOOK) * float(frames) : life * float(frames - 1);
@@ -777,11 +779,10 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
 float4 shadeParticle(ParticleVertex input)
 {
     GpuPtr<ParticleView> view      = pc.view;
-    GpuPtr<ParticleEmitterData> emitter = (*(*view).frame).emitters + input.emitter;
     float4 texel;
-    if (hasTexture((*emitter).texture))
+    if (hasTexture(input.texture))
     {
-        BindlessTexture texture   = getTextureNonUniform((*emitter).texture);
+        BindlessTexture texture   = getTextureNonUniform(input.texture);
         texel               = lerp(texture.Sample(input.uv.xy), texture.Sample(input.uv.zw), input.shape.z);
     }
     else
@@ -790,15 +791,15 @@ float4 shadeParticle(ParticleVertex input)
         texel               = float4(1.0, 1.0, 1.0, fall * fall);
     }
     float4 color            = input.color * texel;
-    if ((*emitter).softness > 0.0)
+    if (input.softness > 0.0)
     {
         if (notNull((*view).depth))
         {
             int2 pixel      = clamp(int2(input.clipPosition.xy), int2(0), int2((*view).depthWidth, (*view).depthHeight) - 1);
             float scene     = (*view).depth[pixel.y * (*view).depthWidth + pixel.x];
-            color.a        *= saturate((scene - input.depth) / (*emitter).softness);
+            color.a        *= saturate((scene - input.depth) / input.softness);
         }
-        color.a            *= saturate((input.depth - (*(*view).scene).nearZ) / (*emitter).softness);
+        color.a            *= saturate((input.depth - (*(*view).scene).nearZ) / input.softness);
     }
     return float4(color.rgb * color.a, color.a);
 }
