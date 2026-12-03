@@ -363,9 +363,24 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | D3D12 against Vulkan | the GPU frame of 09 was 6× Vulkan's, 05's and 11's 3.5×: `(*scene).shadowMaps[i]` copied the scene's 16 shadow maps (1 KiB) to scratch memory on every pixel, and the cull's LOD and run arrays on every draw (148 of the 291 DXIL shaders had such copies) | `loadArrayField` reads the one element on DXIL (the old line on SPIR-V: every SPIR-V variant the same but `blendMain`); `DXIL_UNROLL`; the rest is `P40` |
   | | the rest of the gap: Slang splits every load into 32-bit loads on DXIL (`P39`) | measured and explained below, for PR 8 |
   | the host's buffers in video memory (`P38`) | neither device here has a GPU upload heap; giving Vulkan D3D12's placement costs it 1 to 3 % of the GPU frame | the GPU upload heap where the device has it, every buffer the CPU writes but a staged one, as Vulkan's VMA; its fallback tested |
-  | WARP's D3D12 tests take about 3 minutes, DXC compiling every shader | | the DXIL pack of `dxil_check.py`, which CI makes the step before: 100 s with four scenes more |
+  | WARP's D3D12 tests take about 3 minutes, DXC compiling every shader | | the DXIL pack of `dxil_check.py`, which CI makes the step before: 53 s with four scenes more |
 
-  Every example on D3D12 (debug build, debug layer and GPU-based validation, frame 60 against Vulkan's on the RTX 3060): see the PR.
+  Every example on D3D12 (debug build, debug layer and GPU-based validation, frame 60 against Vulkan's frame on the RTX 3060): every one runs with no validation message and draws Vulkan's frame up to texture filtering, but 30 (glyphs: refused with the error), 31 (its glyph arrows: the same error, the rest drawn), 32 (its one-tile export: `D72`), 18 (one warning: no mesh shaders, vertex pulling instead) and 34 (it hands D3D12 its SPIR-V pack, which is refused with an error, and compiles instead).
+
+  `perf_compare.py --backend d3d12` (RTX 3060, Release, 1920 x 1080, 12 rounds; milliseconds, IQR in brackets):
+
+  | Workload | GPU frame, Vulkan | GPU frame, D3D12 | CPU work, Vulkan | CPU work, D3D12 |
+  |---|---|---|---|---|
+  | `backend_clear` | 0.003 (0.000) | 0.002 (0.000) | 0.010 (0.001) | 0.023 (0.002) |
+  | `backend_fullscreen` | 0.056 (0.000) | 0.055 (0.000) | 0.010 (0.000) | 0.022 (0.000) |
+  | `01_render_graph` | 0.308 (0.008) | 0.282 (0.006) | 0.054 (0.020) | 0.069 (0.013) |
+  | `02_gltf` | 0.493 (0.000) | 0.575 (0.008) | 0.084 (0.017) | 0.133 (0.028) |
+  | `04_compute` | 0.023 (0.000) | 0.018 (0.000) | 0.015 (0.002) | 0.027 (0.009) |
+  | `05_city` | 2.444 (0.009) | 8.448 (0.096) | 0.740 (0.027) | 2.454 (0.271) |
+  | `09_gltf_materials` | 1.184 (0.004) | 1.714 (0.006) | 0.227 (0.030) | 0.390 (0.105) |
+  | `11_many_lights` | 2.895 (0.003) | 6.664 (0.008) | 0.744 (0.069) | 1.740 (0.177) |
+
+  Before `loadArrayField` (the same machine, 4 rounds): 09's GPU frame was 7.09 ms, 11's 9.87, 05's 8.89. What is left of the GPU gap is DXIL's 32-bit loads (`P39`): 11's clustered light loop takes 3.9 ms of its Scene 1 pass's 4.4 ms (removed on DXIL: 0.6 ms; Vulkan's whole pass: 1.6), and 05's Cull 1 and Cull 2 3.4 and 1.9 ms against 0.22 and 0.15. The CPU work grows with the scene, unlike PR 5's 11 to 18 us: the GPU tables go through the staging ring (`P38`) and more of the frame is outside RASM's zones (`P41`). Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39): nothing flagged, every GPU frame within 0.3 %; 39's CPU work +14.8 % within its IQR, and -2.2 % when measured again.
 - [ ] **PR 8, D3D12 complete.** Mesh shaders, 64-bit atomics, async compute and the copy queue, MSAA and TAA, particles, OIT, decals; every example in order; CI runs every image test on WARP. Gaps to Vulkan explained.
 - [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
 - [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.
