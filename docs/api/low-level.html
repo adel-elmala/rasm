@@ -1308,7 +1308,7 @@ glm::uvec2                 getSwapchainExtent(const WindowHandle&amp; window = {
 <div class="api" id="queryVRAMStats">
   <pre class="sig">VRAMStats queryVRAMStats();</pre>
   <div class="body">
-    <p>The memory budget and usage of the GPU heaps, from the driver, right now. See <a href="types.html#VRAMStats">VRAMStats</a>. <code>Renderer::queryMemoryStats</code> returns the same.</p>
+    <p>The memory budget and usage of the GPU heaps, from the memory allocator's budget: the driver's numbers as the allocator last fetched them (at the start, then after every 30 allocations and frees) plus the memory blocks it made or freed since (VMA on Vulkan, D3D12MA on D3D12). It makes no call into the driver, so it is cheap enough for every frame. See <a href="types.html#VRAMStats">VRAMStats</a>. <code>Renderer::queryMemoryStats</code> returns the same.</p>
   </div>
 </div>
 

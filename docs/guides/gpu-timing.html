@@ -791,7 +791,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
 <p>RASM collects one set of numbers per frame into a public <code>FrameStats</code>. The application reads it with <code>Renderer::getFrameStats</code>; the <a href="bitmap-text.html#in-rasm">stats overlay</a> draws it on screen. Everything follows sections 3 to 9: timestamp pairs per pass, one query pool and one counter buffer per frame slot, read after the slot's fence.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 -12 760 312" role="img" aria-label="Five sources fill FrameStats: pollEvents gives cpuFrameMs, cpuWorkMs and cpuThreadMs, the timestamp query pool of the slot gives gpuFrameMs and gpuTimers, drawTotals gives draws and triangles, the cull stats buffer gives the visible counts and LOD counts, and queryVRAMStats gives memory. getFrameStats and the overlay read FrameStats.">
+  <svg viewBox="0 -12 760 312" role="img" aria-label="Five sources fill FrameStats: pollEvents gives cpuFrameMs, cpuWorkMs and cpuThreadMs, the timestamp query pool of the slot gives gpuFrameMs and gpuTimers, drawTotals gives draws and triangles, the cull stats buffer gives the visible counts and LOD counts, and queryVRAMStats gives memory from VMA's budget. getFrameStats and the overlay read FrameStats.">
     <rect x="15" y="20"  width="230" height="44" rx="6" class="cpu"/>
     <text x="130" y="39" class="mid title">pollEvents</text>
     <text x="130" y="56" class="mid small">frame time, waits, thread CPU time</text>
@@ -806,7 +806,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
     <text x="130" y="218" class="mid small">atomics from cull.slang</text>
     <rect x="15" y="236" width="230" height="44" rx="6" class="cpu"/>
     <text x="130" y="255" class="mid title">queryVRAMStats</text>
-    <text x="130" y="272" class="mid small">VK_EXT_memory_budget</text>
+    <text x="130" y="272" class="mid small">VMA's budget, VK_EXT_memory_budget</text>
 
     <line x1="245" y1="42"  x2="328" y2="42"  class="arrow" marker-end="url(#ah)"/>
     <line x1="245" y1="96"  x2="328" y2="96"  class="arrow" marker-end="url(#ah)"/>
@@ -971,7 +971,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
   <tr><td>64-bit counts</td><td>two words and a carry</td><td>The same, in <code>addCount64</code>; the CPU joins them in <code>readCount64</code>.</td></tr>
   <tr><td>Smoothing</td><td>average, EMA, max, graph</td><td>None. <code>FrameStats</code> holds one frame's values. The overlay uses sample and hold: it rebuilds its text every 0.25 s of frame time, the sum of <code>deltaTime</code>, so with <code>EngineConfig::fixedDeltaTime</code> the same frames show in every run (<code>C15</code>).</td></tr>
   <tr><td>Measure on demand</td><td>only while someone looks</td><td>A slot is measured while <code>showStats</code> is on (<kbd>F1</kbd>), or for good once <code>getFrameStats</code> has been called. Otherwise no timestamps are written and nothing is read; only <code>cpuFrameMs</code> updates. The cull shader always adds to its counters; they are zeroed before each measured frame.</td></tr>
-  <tr><td>Memory</td><td>budget and usage per heap</td><td><code>queryVRAMStats</code> adds up the device-local heaps into <code>vramBudget</code> and <code>vramUsage</code> (whole blocks), and VMA's allocation bytes in them into <code>vramAllocated</code>, and the other heaps into <code>hostBudget</code> and <code>hostUsage</code> (<code>VRAMStats</code>). Read every measured frame.</td></tr>
+  <tr><td>Memory</td><td>budget and usage per heap</td><td><code>queryVRAMStats</code> adds up the device-local heaps into <code>vramBudget</code> and <code>vramUsage</code> (whole blocks), and VMA's allocation bytes in them into <code>vramAllocated</code>, and the other heaps into <code>hostBudget</code> and <code>hostUsage</code> (<code>VRAMStats</code>). Read every measured frame, from VMA's budget (<code>vmaGetHeapBudgets</code>): the driver's usage and budget as VMA last fetched them (at the start, then after every 30 allocations and frees) plus the blocks VMA made or freed since. Asking the driver every frame is a call into the kernel, 1.4 us of the frame's CPU work (<code>P42</code>). D3D12 reads D3D12MA's budget the same way.</td></tr>
   <tr><td>No timestamp support</td><td>valid bits = 0</td><td>The pool is not created (with a warning). The stats then have no GPU times; the rest still works.</td></tr>
 </table>
 </div>
@@ -998,7 +998,7 @@ ticks = 0x00001000 − 0xFFFFF000 = 0x2000 (mod 2^32) = 8192 ticks
   <ul>
     <li>The <code>STATS_*</code> words in <code>cull.slang</code> match the <code>CULL_STATS_*</code> words in <code>gpuScene.h</code>.</li>
     <li>A slot's pool and counter buffer are read and reset only after that slot's fence wait (the frame order in <code>beginFrame</code>).</li>
-    <li><code>endFrame</code> copies the counters into host-cached memory after the last pass and the compute queue's work; the copy's barrier makes them visible to the host. Reading the counters themselves would cross the bus uncached on every word (<code>P42</code>).</li>
+    <li><code>endFrame</code> copies the counters into host-cached memory after the last pass and the compute queue's work; the copy's barriers make the counters visible to the copy and its result to the host. Reading the counters themselves would cross the bus uncached on every word (<code>P42</code>).</li>
     <li>Only timers on the graphics queue count toward <code>gpuFrameMs</code>. A timer begins and ends on one queue.</li>
     <li><code>beginGpuTimer</code> may return <code>UINT32_MAX</code>; <code>endGpuTimer</code> must accept it and do nothing.</li>
   </ul>
