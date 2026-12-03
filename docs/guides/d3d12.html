@@ -801,7 +801,7 @@
   <tr><th>What cost</th><th>Where</th><th>Now</th></tr>
   <tr><td>An array in a struct copied to scratch memory: <code>(*scene).shadowMaps[i]</code> put 1 KiB in each pixel's scratch memory to read one map</td><td>09's Scene 1: 4.7 ms (Vulkan 0.3)</td><td><code>loadArrayField</code> loads the one element (PR 7)</td></tr>
   <tr><td>The culling's atomics on counters in cached system memory</td><td>05's culling: 5.3 ms (Vulkan 0.4)</td><td>write-combined memory (<code>gpuAtomics</code>, above): 0.31 ms, and Vulkan's own fell to 0.31</td></tr>
-  <tr><td>The scene data read through a raw buffer by every vertex and pixel, about 100 words each, and again in every pass of a light loop</td><td>05's Scene 1: 2.3 ms (Vulkan 1.7)</td><td>a constant buffer at <samp>b2</samp> (below): 1.5 ms, faster than Vulkan</td></tr>
+  <tr><td>The scene data read through a raw buffer by every vertex and pixel, about 100 words each, and again in every pass of a light loop</td><td>05's Scene 1: 2.6 ms (Vulkan 1.9)</td><td>a constant buffer at <samp>b2</samp> (below): 1.7 ms, faster than Vulkan</td></tr>
   <tr><td>Loads through the raw SRV: in a loop whose loads depend on each other (a cluster's light index, then the light) they run much slower than the same loads through the UAV</td><td>11's Scene 1: 4.4 ms (Vulkan 1.6)</td><td>every load goes through the UAV: 3.1 ms, and 2.3 with the scene data above</td></tr>
   <tr><td>A raw buffer's loads themselves: a light's 17 words, through a descriptor whose bounds every load checks, where Vulkan reads a pointer</td><td>11's light loop: 1.1 ms (Vulkan 0.46)</td><td>left: with the loop's loads replaced by one light, D3D12's pass takes Vulkan's time (1.18 against 1.13 ms)</td></tr>
 </table>

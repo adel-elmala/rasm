@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Direct3D 12 performance (phase 6, PR 7b; RTX 3060, Release, 1920 x 1080): the GPU frame of examples 02, 05 and 09 is now shorter on D3D12 than on Vulkan, and 11's is 1.27 times Vulkan's (was 1.2 to 3.5 times), with the CPU work at Vulkan's (`P39`, `P41`). The view's scene data is a root constant buffer view on D3D12 (`core.slang`'s `(*scene)` on DXIL), so each view's scene data starts at a multiple of 256 bytes in its buffer; and shaders read every buffer through its UAV on DXIL.
+- Direct3D 12 performance (phase 6, PR 7b; RTX 3060, Release, 1920 x 1080): the GPU frame of examples 02, 05 and 09 is now shorter on D3D12 than on Vulkan, and 11's is 1.28 times Vulkan's (was 1.2 to 3.5 times); the CPU work is Vulkan's on 05 and 09 (`P39`, `P41`). The view's scene data is a root constant buffer view on D3D12 (`core.slang`'s `(*scene)` on DXIL), so each view's scene data starts at a multiple of 256 bytes in its buffer; and shaders read every buffer through its UAV on DXIL.
 - `shaders/lib/gpuPtr.slang`: `loadWritten` is gone. Every load on DXIL goes through the buffer's UAV now, so `p[i]` sees what the same dispatch or draw wrote, as on SPIR-V.
 - `FrameStats::cpuWorkMs` also leaves out the frame's waits for the GPU in its uploads (`UploadManager::flush` reusing a batch the GPU still runs), which it counted as work before (`P41`).
 

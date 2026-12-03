@@ -381,7 +381,7 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | `11_many_lights` | 2.895 (0.003) | 6.664 (0.008) | 0.744 (0.069) | 1.740 (0.177) |
 
   Before `loadArrayField` (the same machine, 4 rounds): 09's GPU frame was 7.09 ms, 11's 9.87, 05's 8.89. What is left of the GPU gap is DXIL's 32-bit loads (`P39`): 11's clustered light loop takes 3.9 ms of its Scene 1 pass's 4.4 ms (removed on DXIL: 0.6 ms; Vulkan's whole pass: 1.6), and 05's Cull 1 and Cull 2 3.4 and 1.9 ms against 0.22 and 0.15. The CPU work grows with the scene, unlike PR 5's 11 to 18 us: the GPU tables go through the staging ring (`P38`) and more of the frame is outside RASM's zones (`P41`). Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39): nothing flagged, every GPU frame within 0.3 %; 39's CPU work +14.8 % within its IQR, and -2.2 % when measured again.
-- [x] **PR 7b, D3D12 performance** (done 2026-12-03). D3D12's GPU frame on the RTX 3060 is shorter than Vulkan's on examples 02, 05 and 09 and 1.27 times it on 11 (was 1.2 to 3.5 times), and its CPU work is Vulkan's on 02, 05 and 09 (`P39`, `P41`). The view's scene data is a root constant buffer view at `b2` on DXIL (`core.slang`'s `(*scene)`, `D3D12CommandBuffer::pushConstants`; each view's at a multiple of 256 bytes, `SCENE_DATA_STRIDE`); every DXIL access goes through the buffer's UAV (`loadWritten` is gone); counters the GPU's atomics add to and the CPU reads are `BufferDesc::gpuAtomics`, in write-combined memory on D3D12 and the BAR window on Vulkan. `UploadManager::flush`'s fence waits count as CPU waits, a D3D12 command buffer resolves its timestamps a run at a time, and examples take `--stats-timers` (`perf_compare.py --backend d3d12 --timers`: every pass on both backends). What it found:
+- [x] **PR 7b, D3D12 performance** (done 2026-12-03). D3D12's GPU frame on the RTX 3060 is shorter than Vulkan's on examples 02, 05 and 09 and 1.28 times it on 11 (was 1.2 to 3.5 times), and its CPU work is Vulkan's on 05 and 09, 0.02 ms more on 02 (`P39`, `P41`). The view's scene data is a root constant buffer view at `b2` on DXIL (`core.slang`'s `(*scene)`, `D3D12CommandBuffer::pushConstants`; each view's at a multiple of 256 bytes, `SCENE_DATA_STRIDE`); every DXIL access goes through the buffer's UAV (`loadWritten` is gone); counters the GPU's atomics add to and the CPU reads are `BufferDesc::gpuAtomics`, in write-combined memory on D3D12 and the BAR window on Vulkan. `UploadManager::flush`'s fence waits count as CPU waits, a D3D12 command buffer resolves its timestamps a run at a time, and examples take `--stats-timers` (`perf_compare.py --backend d3d12 --timers`: every pass on both backends). What it found:
 
   | Plan said (PR 7) | Found | Now |
   |---|---|---|
@@ -393,7 +393,31 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | a sampling profile of D3D12's CPU time (`P41`) | the CPU work follows the GPU frame on both backends: the core slows while the thread sleeps in its fence wait. With one other core busy, 11's CPU work is 0.31 ms on Vulkan and 0.35 on D3D12 (0.69 and 0.88 idle) | explained in `P41` and the build guide; `UploadManager::flush`'s waits counted; timestamps resolved in runs |
   | what is left | 11's per-light loads: with them replaced by one light, D3D12's Scene 1 takes Vulkan's time (1.18 against 1.13 ms); with them, 2.30 against 1.59. A raw buffer's loads go through a descriptor whose bounds each checks; Vulkan reads pointers | left (`P39`); the arrays some features' shaders still copy to scratch memory stay with PR 8 (`P40`) |
 
-PERF_TABLES_7B
+  `perf_compare.py --backend d3d12 --timers` (RTX 3060, Release, 1920 x 1080, 12 rounds, with the pass timers on; milliseconds, IQR in brackets), against PR 7's run:
+
+  | Workload | GPU frame, Vulkan | GPU frame, D3D12 (PR 7) | GPU frame, D3D12 | CPU work, Vulkan | CPU work, D3D12 (PR 7) | CPU work, D3D12 |
+  |---|---|---|---|---|---|---|
+  | `01_render_graph` | 0.309 (0.007) | 0.282 | 0.251 (0.003) | 0.063 (0.009) | 0.069 | 0.057 (0.014) |
+  | `02_gltf` | 0.493 (0.001) | 0.575 | 0.430 (0.001) | 0.087 (0.043) | 0.133 | 0.108 (0.020) |
+  | `04_compute` | 0.023 (0.000) | 0.018 | 0.018 (0.000) | 0.018 (0.003) | 0.027 | 0.027 (0.015) |
+  | `05_city` | 2.377 (0.011) | 8.448 | 2.176 (0.009) | 0.738 (0.028) | 2.454 | 0.735 (0.008) |
+  | `09_gltf_materials` | 1.178 (0.003) | 1.714 | 1.080 (0.003) | 0.239 (0.030) | 0.390 | 0.240 (0.118) |
+  | `11_many_lights` | 2.892 (0.006) | 6.664 | 3.693 (0.003) | 0.752 (0.055) | 1.740 | 0.935 (0.069) |
+
+  The passes of 05 and 11 (milliseconds; before: this branch's first run, 1 round, on PR 7's code):
+
+  | Pass | 05 Vulkan | 05 D3D12 before | 05 D3D12 | 11 Vulkan | 11 D3D12 before | 11 D3D12 |
+  |---|---|---|---|---|---|---|
+  | Cull 1 | 0.164 | 3.361 | 0.168 | 0.105 | 0.153 | 0.122 |
+  | Light Clusters | 0.017 | | 0.017 | 0.092 | 0.093 | 0.109 |
+  | Scene 1 | 1.869 | 2.630 | 1.697 | 1.605 | 4.430 | 2.320 |
+  | Hi-Z | 0.069 | 0.073 | 0.052 | 0.065 | 0.068 | 0.048 |
+  | Cull 2 | 0.152 | 2.015 | 0.152 | 0.036 | 0.056 | 0.044 |
+  | Scene 2 | 0.048 | 0.076 | 0.056 | 0.005 | | 0.009 |
+  | Transparent | | | | 0.361 | 1.051 | 0.545 |
+  | Tone Map | 0.050 | 0.052 | 0.052 | 0.048 | 0.046 | 0.046 |
+
+  11's gap is its light loop's loads (Scene 1 and Transparent, the same loop): with them replaced by one light both backends take the same time (`P39`). Its CPU work follows its GPU frame (`P41`); 02's 0.02 ms more is per-submit cost (PR 5). Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39, 12 rounds): nothing flagged; 05's GPU frame −3.0 % (the cull stats in the BAR window), 09's −1.0 %, every other GPU frame within 0.3 %, every CPU work within its IQR.
 - [ ] **PR 8, D3D12 complete.** Mesh shaders, 64-bit atomics, async compute and the copy queue, MSAA and TAA, particles, OIT, decals; every example in order; CI runs every image test on WARP. Gaps to Vulkan explained.
 - [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
 - [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.
