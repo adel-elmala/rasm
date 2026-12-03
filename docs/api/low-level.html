@@ -519,6 +519,16 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
   </div>
 </div>
 
+<div class="api" id="copyBuffer">
+  <pre class="sig">bool copyBuffer(const CommandBufferHandle&amp; commandBuffer, const BufferHandle&amp; src,
+                const BufferHandle&amp; dst, uint64_t size, uint64_t srcOffset = 0,
+                uint64_t dstOffset = 0);</pre>
+  <div class="body">
+    <p>Records a copy of <code>size</code> bytes of <code>src</code> at <code>srcOffset</code> into <code>dst</code> at <code>dstOffset</code>, outside a render pass. It waits for every command recorded before it, and every command after it, and the host after the command buffer's fence, sees what it wrote: copy into a <code>hostReadable</code> <code>TRANSFER</code> buffer, then <a href="#readBuffer">readBuffer</a> it after the fence. The engine copies the counters the GPU's atomics add to (<code>BufferDesc::gpuAtomics</code>, kept where those atomics are fast, which the CPU reads uncached) into host-cached memory this way at the end of each frame.</p>
+    <p><span class="tag">errors</span> an unknown handle, a range past the end of either buffer, size 0, or a call inside a render pass is refused and returns <code>false</code>.</p>
+  </div>
+</div>
+
 <div class="api" id="fillBuffer">
   <pre class="sig">bool fillBuffer(const BufferHandle&amp; buffer, const void* data, size_t size,
                 size_t offset = 0);</pre>
@@ -751,10 +761,17 @@ float takeCpuWaitMs();</pre>
   </div>
 </div>
 
+<div class="api" id="getMaxStorageBufferSize">
+  <pre class="sig">uint64_t getMaxStorageBufferSize() const;</pre>
+  <div class="body">
+    <p>The largest buffer shaders may reach, in bytes: Vulkan's <samp>maxBufferSize</samp> (<samp>VkPhysicalDeviceMaintenance4Properties</samp>, terabytes on a desktop GPU); on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words. 0 without a device. <code>createBuffer</code> refuses a larger one with an error. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
+  </div>
+</div>
+
 <div class="api" id="getIndirectDrawStride">
   <pre class="sig">uint32_t getIndirectDrawStride() const;</pre>
   <div class="body">
-    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan, where the record is the <code>DrawInfo</code>. On Direct3D 12, 28: its <samp>ExecuteIndirect</samp> records start with two root constants. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
+    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan and on Direct3D 12, where the record is the <code>DrawInfo</code> (<samp>ExecuteIndirect</samp> counts each draw's index in its call itself). A backend with a longer record would put its words in front. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
   </div>
 </div>
 

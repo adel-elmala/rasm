@@ -564,7 +564,7 @@
   <li>Each queue has one open batch (<code>Renderer::useQueue</code>), and <code>FrameResources::commandBuffer</code> names the one being recorded.</li>
   <li>A batch is closed when the other queue needs what it did (<code>Renderer::waitForQueue</code>, called by the graph) or at the end of the frame.</li>
   <li><code>endFrame</code> submits all batches together, in the order they were closed (<code>Renderer::submitBatches</code>), so every wait is on a submit that already went out.</li>
-  <li>Their command buffers end only there, so the frame's last compute batch, closed long before the end, still takes the cull stats barrier.</li>
+  <li>Their command buffers end only there, so the frame's last compute batch, closed long before the end, is ended with the rest.</li>
 </ul>
 
 <div class="callout warn">
@@ -877,7 +877,7 @@
   <tr><td><code>recordSceneCulling</code>, <code>recordHiz</code></td><td>the <code>Cull</code> and <code>Hi-Z</code> compute passes</td><td>dispatches are not allowed inside a render pass</td></tr>
   <tr><td><code>drawSceneView</code></td><td>the <code>Scene</code> graphics passes</td><td>records draws; needs a rendering scope</td></tr>
   <tr><td>tone map</td><td>the <code>Tone Map</code> pass, the graph's last</td><td>reads the finished HDR image; the overlay draws after it, in <code>endFrame</code>, so the overlay is not tone mapped</td></tr>
-  <tr><td>cull stats barrier</td><td><code>endFrame</code>, after the last pass; with a compute queue, <code>submitBatches</code>, at the end of the last compute batch</td><td><code>COMPUTE → HOST</code>, so the CPU can read the counters after the fences</td></tr>
+  <tr><td>counter copy</td><td><code>endFrame</code>, after the last pass and, with a compute queue, after its work</td><td>the slot's counter buffer (the cull stats, each view's weighted range), which the GPU's atomics fill in mapped video memory, copied into host-cached memory (<code>RenderContext::copyBuffer</code>) that the CPU reads after the fences (<code>P42</code>)</td></tr>
   <tr><td>submits</td><td><code>submitBatches</code>, at the end of <code>endFrame</code></td><td>the GPU starts the frame once it is recorded, and every wait is on a submit already made</td></tr>
   <tr><td>upload flush</td><td>inside <code>RenderContext::submit</code></td><td>the copies must run before the frame that reads them</td></tr>
   <tr><td><code>tagReleases</code></td><td><code>endFrame</code>, after <code>submitBatches</code>, also for a dropped frame</td><td>what was destroyed since the last frame waits for the values the queues and the uploads signaled last (<a href="resource-lifetime.html">deferred destruction</a>)</td></tr>

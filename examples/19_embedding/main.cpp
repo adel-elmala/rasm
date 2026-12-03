@@ -519,7 +519,8 @@ namespace
             renderer.render(views, second.isValid() ? 2 : 1);
 
 #if defined(RASM_IMGUI)
-            if (window != nullptr && ImGui::GetIO().WantTextInput != textInput)
+            // With the UI off (--stats) there is no ImGui context to ask (B46).
+            if (window != nullptr && ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput != textInput)
             {
                 textInput = ImGui::GetIO().WantTextInput;
                 if (textInput)

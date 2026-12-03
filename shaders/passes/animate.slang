@@ -225,9 +225,26 @@ void applyLayer(inout NodePose pose, LayerSum sum, float cover, bool additive)
 NodePose sampleNode(GpuPtr<AnimationMeshData> mesh, AnimationNodeData node, int translation, int rotation, int scale, float time)
 {
     NodePose pose;
-    pose.translation = translation >= 0 ? sampleChannel(mesh, translation, time, false).xyz : node.translation;
-    pose.rotation = rotation >= 0 ? sampleChannel(mesh, rotation, time, true) : node.rotation;
-    pose.scale = scale >= 0 ? sampleChannel(mesh, scale, time, false).xyz : node.scale;
+    pose.translation = node.translation;
+    pose.rotation = node.rotation;
+    pose.scale = node.scale;
+    // One sampleChannel in a loop over the three paths, not three: with blendMain's other calls, nine copies of the key
+    // search inlined into its loops were more than WARP's shader compiler took once GPU-based validation had patched
+    // them (B45). The same samples, in the same order.
+    [loop]
+    for (uint path = 0; path < 3; ++path)
+    {
+        int sampler = path == 0 ? translation : (path == 1 ? rotation : scale);
+        if (sampler < 0)
+            continue;
+        float4 value = sampleChannel(mesh, sampler, time, path == 1);
+        if (path == 0)
+            pose.translation = value.xyz;
+        else if (path == 1)
+            pose.rotation = value;
+        else
+            pose.scale = value.xyz;
+    }
     return pose;
 }
 

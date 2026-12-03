@@ -245,7 +245,7 @@ namespace rasm
         Backend      preferredBackend        = Backend::VULKAN;
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
-        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
+        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder. {target} in it is the backend's code, spirv or dxil (shaders.{target}.rpak)
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s
@@ -300,7 +300,7 @@ namespace rasm
         std::string  assetRoot               = {};
         std::string  shaderDir               = {};
         std::string  cacheDir                = "cache";  // compiled shaders and the pipeline cache, beside the executable (an absolute path as is); "": no disk caches
-        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder
+        std::string  shaderPack              = {};       // rasm-cook's shader pack (shaders.rpak): its shaders are read, not compiled; relative: against the executable's folder. {target} in it is the backend's code, spirv or dxil (shaders.{target}.rpak)
         bool         shaderPackOnly          = false;    // with shaderPack: every shader comes from the pack, found by its name, entry point and defines; shaderDir is not read, so a game ships no .slang. The pack must be this RASM's
         std::string  shaderRecord            = {};       // a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record; "": none
         uint32_t     shaderThreads           = 0;        // shaders compiled in the background; 0: half the hardware threads, at most 8. A cold cache costs about 100 MB a thread for about 1 s

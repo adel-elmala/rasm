@@ -907,16 +907,18 @@ namespace rasm
                 if (windowFrames[i].acquired)
                     ctx.transitionImageLayout(currentFrame.commandBuffer, windowFrames[i].swapchain.imageHandles[windowFrames[i].imageIdx], TextureUsage::PRESENT_SRC);
             }
-            // updateFrameStats reads the cull stats on the host, after the slot's fence. With a compute queue the
-            // culling runs there, and submitBatches puts the barrier in its last batch.
-            if (!asyncCompute)
-                ctx.memoryBarrier(currentFrame.commandBuffer, PipelineStage::COMPUTE, PipelineStage::HOST);
             endGpuTimer(currentFrame.commandBuffer, frameStats->frameTimer);
 
             // The frame ends when both queues are done with it: compute work that nothing drew with still finishes
             // before this slot's graphics fence says so, and before the next frame's graphics work starts.
             if (asyncCompute)
                 waitForQueueWork(QueueType::GRAPHICS, QueueType::COMPUTE);
+            // updateFrameStats reads the cull stats on the host after the slot's fence, from a host-cached copy: the
+            // counters themselves are in memory the CPU reads uncached (P42). After the compute queue's work, so they
+            // hold every culling pass's counts.
+            // The views' weighted ranges follow them in the same buffer, so one copy takes all (prepareWeightedBlend).
+            gpuScene->cullStatsCopied[frameCount] =
+                ctx.copyBuffer(frameResources[frameCount].commandBuffer, gpuScene->cullStats[frameCount], gpuScene->cullStatsRead[frameCount], COUNTER_WORDS * sizeof(uint32_t));
         }
         closeBatch(QueueType::COMPUTE);
         closeBatch(QueueType::GRAPHICS);
@@ -1036,25 +1038,18 @@ namespace rasm
         ZoneScoped;
 
         size_t presentBatch = closedBatches.size();
-        size_t lastCompute = closedBatches.size();
         for (size_t i = 0; i < closedBatches.size(); ++i)
         {
             if (closedBatches[i].queue == QueueType::GRAPHICS)
                 presentBatch = i;
-            else
-                lastCompute = i;
         }
 
-        // Command buffers end only here, so the frame's last compute batch, often closed long before the end,
-        // still takes the barrier: updateFrameStats reads the cull stats on the host, after the slot's fences.
-        // Every one is ended, so none is still recording at its next begin.
+        // Command buffers end only here. Every one is ended, so none is still recording at its next begin. No barrier to
+        // the host is needed: what the host reads after the fences comes through copies that make it visible (the
+        // counters, P42; readbacks, picks) or a barrier of its own (exports).
         bool recorded = !recordingFailed;
         for (size_t i = 0; i < closedBatches.size(); ++i)
-        {
-            if (i == lastCompute)
-                ctx.memoryBarrier(closedBatches[i].commandBuffer, PipelineStage::COMPUTE, PipelineStage::HOST);
             recorded = ctx.endCommandBuffer(closedBatches[i].commandBuffer) && recorded;
-        }
         if (!recorded)
         {
             ctx.discardRecording();

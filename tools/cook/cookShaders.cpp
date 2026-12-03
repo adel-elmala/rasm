@@ -246,7 +246,8 @@ namespace rasm
                     missingShaders.push_back(shaders.size() - 1);
                 }
             }
-            stats.written = !missing.empty() || outShaders != shaders.size() || !sameEngine || fromOtherPack;
+            // A shard with no shader still writes its (empty) pack, so the build sees its output and the merge reads it.
+            stats.written = !missing.empty() || outShaders != shaders.size() || !sameEngine || fromOtherPack || !std::filesystem::exists(out, error);
         }
 
         if (ok && !missing.empty())

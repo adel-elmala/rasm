@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Weekly, so the full D3D12 image tests on WARP run even in a week with no push to main.
+  schedule:
+    - cron: "0 4 * * 1"
 
 permissions:
   contents: read
@@ -21,16 +24,19 @@ env:
   LLVM_VERSION: 22.1.8
 
 jobs:
-  # One job per OS runs both presets: they share the vcpkg packages, so they are built and cached once.
+  # One job per OS runs both presets: they share the vcpkg packages, so they are built and cached once. A third job,
+  # d3d12-warp, builds the release preset's image tests and DXIL shader pack only and runs every image test on D3D12 on
+  # WARP: WARP draws on the CPU, so those tests take about half an hour, beside the Windows job instead of after it.
   build:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, debug: x64-debug, release: x64-release, options: -DRASM_D3D12=ON }
-          - { os: macos-latest, debug: macOS, release: macOS-release, options: "" }
+          - { name: windows-latest, os: windows-latest, debug: x64-debug, release: x64-release, options: -DRASM_D3D12=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, warp: false, targets: "" }
+          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: "", warp: false, targets: "" }
+          - { name: d3d12-warp, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON, warp: true, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil }
     defaults:
       run:
         shell: bash
@@ -44,7 +50,7 @@ jobs:
       # vcpkg, and volk loads the loader at run time (D24), so the unit tests start on a machine without Vulkan, as on
       # macOS here. The image tests use the runner's own loader (1.3): RASM needs a 1.3 loader and a 1.4 device.
       - uses: jakoch/install-vulkan-sdk-action@v1
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !matrix.warp
         with:
           cache: true
           stripdown: true
@@ -70,8 +76,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg-cache
-          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ github.run_id }}
-          restore-keys: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ matrix.name }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ matrix.name }}-
+            vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
 
       # After msvc-dev-cmd, which points VCPKG_ROOT at the copy bundled with Visual Studio.
       - name: Set up vcpkg
@@ -95,16 +103,20 @@ jobs:
 
       # RASM_C_IMGUI_EXAMPLE downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window and the ctypes run.
       - name: Configure ${{ matrix.debug }}
+        if: ${{ !matrix.warp }}
         run: cmake --preset ${{ matrix.debug }} -DRASM_C_IMGUI_EXAMPLE=ON ${{ matrix.options }}
 
       - name: Build ${{ matrix.debug }}
+        if: ${{ !matrix.warp }}
         run: cmake --build --preset ${{ matrix.debug }}
 
       - name: Test ${{ matrix.debug }}
+        if: ${{ !matrix.warp }}
         run: ctest --preset ${{ matrix.debug }}
 
       # volk loads the Vulkan loader at run time (D24), so no executable or DLL of the build may import it.
       - name: Check that nothing links the Vulkan loader
+        if: ${{ !matrix.warp }}
         run: |
           dir=build/${{ matrix.debug }}
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -129,22 +141,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: cmake --preset ${{ matrix.release }} -DRASM_C_IMGUI_EXAMPLE=ON ${{ matrix.options }}
 
+      # The d3d12-warp job builds only the image tests and example 34's DXIL shader pack (RASM_EXAMPLE_DXIL_PACK): every
+      # shader of the warm-up list compiled to DXIL, shader model 6.6, by the DXC that RASM_D3D12 puts beside rasm-cook,
+      # with its structs checked against the C++ ones (development plan, phase 6), in a rasm-cook process per hardware
+      # thread. The D3D12 image tests read their shaders from it.
       - name: Build ${{ matrix.release }}
         id: build-release
         if: ${{ !cancelled() && steps.configure-release.outcome == 'success' }}
-        run: cmake --build --preset ${{ matrix.release }}
+        run: cmake --build --preset ${{ matrix.release }} ${{ matrix.targets }}
 
       - name: Test ${{ matrix.release }}
-        if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build-release.outcome == 'success' && !matrix.warp }}
         run: ctest --preset ${{ matrix.release }}
-
-      # Every shader of the warm-up list (the shader pack's) compiles to DXIL, shader model 6.6, with the DXC that
-      # RASM_D3D12 puts beside rasm-cook, and its structs match the C++ ones (development plan, phase 6): rasm-cook
-      # shaders --target dxil, in a process per hardware thread, merged into build/dxil/shaders.rpak, which the D3D12
-      # image tests below read their shaders from.
-      - name: Shaders to DXIL
-        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
-        run: python tools/dxil_check.py --cook build/${{ matrix.release }}/tools/cook/rasm-cook.exe
 
       # The golden-image tests run on lavapipe, Mesa's CPU Vulkan driver, which the goldens come from. The script fetches
       # it and Sponza, both pinned by SHA-256; the cache keeps them between runs.
@@ -153,14 +161,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/test-assets
-          key: image-test-assets-${{ hashFiles('tools/image_tests.py') }}
-          restore-keys: image-test-assets-
+          key: image-test-assets-${{ matrix.name }}-${{ hashFiles('tools/image_tests.py') }}
+          restore-keys: |
+            image-test-assets-${{ matrix.name }}-
+            image-test-assets-
 
       # The runner's processes are elevated, and the Vulkan loader of an elevated process ignores VK_DRIVER_FILES and
       # VK_LAYER_PATH, so lavapipe and the validation layer are registered instead.
       - name: Install lavapipe
         id: lavapipe
-        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
+        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' && !matrix.warp }}
         shell: pwsh
         run: |
           $icd = (python tools/image_tests.py --lavapipe --fetch-only | Select-Object -Last 1)
@@ -178,15 +188,16 @@ jobs:
         run: python tools/image_tests.py --lavapipe --preset ${{ matrix.release }}
 
       # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches
-      # pinned by SHA-256 (test only, never shipped): the backend_* tests, a clear, a full-screen pass and a present through
-      # a hidden window, the graphs of examples 01 and 04 (render_graph, compute) and the GPU-driven scenes with shadows of
-      # examples 02, 09 and 11 (helmet_ibl, materials, many_lights, local_shadows), against the lavapipe goldens, with the
-      # debug layer and GPU-based validation. The renderer's shaders come from the DXIL pack the step "Shaders to DXIL"
-      # made (build/dxil/shaders.rpak), so DXC compiles none here. The tests that need what D3D12 does not run yet are
-      # counted as skipped (development plan, phase 6, PR 8).
+      # pinned by SHA-256 (test only, never shipped): every image test, against the lavapipe goldens with D3D12 tolerances,
+      # with the debug layer and GPU-based validation, shaders from the DXIL pack above. A pull request runs --suite pr,
+      # one or two tests per feature and path (tools/image_tests.py, PR_SUITE); a push to main, a manual run and the
+      # weekly one run all 103, about half an hour. One process: WARP already draws on every hardware thread (four
+      # processes took 28 minutes against 31 for one), and WARP processes that starve each other made its validation
+      # report a new shadow map's layout at a test's first frames (B47).
       - name: D3D12 image tests on WARP
-        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
-        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }}
+        id: warp
+        if: ${{ matrix.warp && !cancelled() && steps.build-release.outcome == 'success' }}
+        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }} ${{ github.event_name == 'pull_request' && '--suite pr' || '' }}
 
       # C API 1.19 from C: cimgui, a copy of Dear ImGui of its own, draws a window into RASM's context from a UI
       # callback, and a scripted click moves its slider. The example checks the frame and exits with 1 on a failure.
@@ -199,7 +210,7 @@ jobs:
           if grep -E "\[(ERROR|WARNING): Validation\]" $dir/c_ui.log; then exit 1; fi
 
       # A renderer built without Slang (-DRASM_SLANG=OFF) draws from the shader pack the release build cooked
-      # (examples/cooked/shaders.rpak): no shader is compiled, and its frames are the release build's own, byte for byte.
+      # (examples/cooked/shaders.spirv.rpak): no shader is compiled, and its frames are the release build's own, byte for byte.
       # Then from the pack alone (--shader-pack-only), with the shaders/ folder gone, as a game that ships no .slang file:
       # 04_compute's shaders made in code come into its pack through a recorded run (--record-shaders, rasm-cook --record).
       - name: Renderer without Slang on lavapipe
@@ -208,7 +219,7 @@ jobs:
           cmake --preset ${{ matrix.release }} -B build/no-slang -DRASM_SLANG=OFF -DRASM_C_API=OFF -DRASM_BUILD_TESTS=OFF -DRASM_BUILD_TOOLS=OFF -DRASM_INSTALL=OFF
           cmake --build build/no-slang --target 21_renderer 09_gltf_materials 04_compute
           release=build/${{ matrix.release }}
-          pack=$PWD/$release/examples/cooked/shaders.rpak
+          pack=$PWD/$release/examples/cooked/shaders.spirv.rpak
           for example in 21_renderer 09_gltf_materials; do
             $release/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --out build/no-slang/${example}_slang.png > /dev/null 2>&1
             build/no-slang/examples/$example --headless --frames 30 --fixed-step --wait-for-loads --no-cache --shader-pack "$pack" --out build/no-slang/$example.png 2>&1 | tee build/no-slang/$example.log
@@ -235,7 +246,7 @@ jobs:
       # a C consumer of the C API's shared libraries (with no vcpkg), check what those libraries export and import, and on
       # Windows, where lavapipe gives a Vulkan device, render with the installed rasm_c from Python (ctypes).
       - name: Install consumers and the C API
-        if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build-release.outcome == 'success' && !matrix.warp }}
         run: |
           args=""
           if [ "${{ steps.lavapipe.outcome }}" = "success" ]; then args="--ctypes --validation"; fi
@@ -243,10 +254,10 @@ jobs:
           $py tools/check_install.py --preset ${{ matrix.release }} $args
 
       - name: Upload the image test failures
-        if: ${{ failure() && steps.lavapipe.outcome == 'success' }}
+        if: ${{ failure() && (steps.lavapipe.outcome == 'success' || steps.warp.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
-          name: image-test-failures
+          name: image-test-failures-${{ matrix.name }}
           path: build/${{ matrix.release }}/image-tests/
           if-no-files-found: ignore
 

@@ -33,6 +33,10 @@ option(RASM_INSTALL "Generate the install and export rules" ${PROJECT_IS_TOP_LEV
 option(RASM_BUILD_TOOLS "Build rasm-cook, the asset cooker (tools/cook)" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_C_API "Build the C API's shared libraries, rasm_c and rasm_c_renderer (include/rasm/rasm_c.h)" ${PROJECT_IS_TOP_LEVEL})
 # Downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window from C; never part of RASM's libraries.
+# Example 34 ships a shader pack per backend; with RASM_D3D12 its build also cooks the DXIL one, which takes DXC several
+# minutes of CPU on a first build (in a process per hardware thread). CI's Windows job leaves it out, and its
+# d3d12-warp job cooks it for the D3D12 image tests.
+option(RASM_EXAMPLE_DXIL_PACK "With RASM_D3D12: cook example 34's DXIL shader pack in the build" ON)
 option(RASM_C_IMGUI_EXAMPLE "Draw a Dear ImGui window from C in 33_c_render_graph, through a cimgui built for it (downloaded)" OFF)
 if (RASM_C_IMGUI_EXAMPLE AND NOT (RASM_C_API AND RASM_IMGUI AND RASM_BUILD_EXAMPLES))
     message(FATAL_ERROR "RASM_C_IMGUI_EXAMPLE needs RASM_C_API, RASM_IMGUI and RASM_BUILD_EXAMPLES")

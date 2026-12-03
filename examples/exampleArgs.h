@@ -27,7 +27,8 @@
 //   --cooked <dir>     EngineConfig::cookedRoot: the example's models and textures load from the package rasm-cook
 //                      made in <dir> (for instance build/<preset>/examples/cooked, which 34_cooked_assets' build makes)
 //   --shader-pack <file>  EngineConfig::shaderPack: shaders come from the pack rasm-cook shaders made (for instance
-//                      build/<preset>/examples/cooked/shaders.rpak), not from the compiler
+//                      build/<preset>/examples/cooked/shaders.{target}.rpak: {target} is the backend's spirv or dxil),
+//                      not from the compiler
 //   --shader-pack-only EngineConfig::shaderPackOnly: with --shader-pack, every shader comes from the pack, found by its
 //                      name, entry point and defines; the shader folder is not read
 //   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with

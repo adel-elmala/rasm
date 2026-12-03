@@ -48,6 +48,14 @@ namespace rasm
         {
             return std::ceil(value / step) * step;
         }
+
+        // The view's words in its slot's counter buffer start over; the frame's end copies them for the host (P42). A
+        // frame with no weighted draws empties only words a weighted frame started, as nothing else writes them.
+        void emptyWeightedRange(RenderContext &ctx, const GpuScene &gpuScene, SceneView &view, uint32_t viewIndex, uint32_t frame)
+        {
+            ctx.fillBuffer(gpuScene.cullStats[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE), (COUNTER_WEIGHTED_RANGES + 2 * viewIndex) * sizeof(uint32_t));
+            view.weightedRangeStarted[frame] = true;
+        }
     }
 
     RenderTargetDesc getWeightedTargetDesc(const RenderTargetDesc &sceneTarget)
@@ -146,8 +154,8 @@ namespace rasm
         sceneData.additiveRun = late ? view.additiveRun : gfx::MAX_DRAW_RUNS;
         if (view.debugView != DebugView::NONE)
         {
-            if (view.weightedRange[frame].isValid())
-                ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+            if (view.weightedRangeStarted[frame])
+                emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
             return;
         }
 
@@ -171,8 +179,8 @@ namespace rasm
         // what its own cull wrote.
         if (!weightedRun && !weightedGlyphs && !weightedParticles)
         {
-            if (view.weightedRange[frame].isValid())
-                ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+            if (view.weightedRangeStarted[frame])
+                emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
             return;
         }
         // With motion (TAA) the coverage shares a target with the motion sums, as its alpha: two targets, not three.
@@ -229,20 +237,14 @@ namespace rasm
                 return;
             }
         }
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT && !view.weightedRange[i].isValid(); ++i)
-        {
-            view.weightedRange[i] = ctx.createBuffer({.name = "Weighted Range " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = sizeof(EMPTY_RANGE), .hostVisible = true, .hostReadable = true, .gpuAtomics = true});
-            if (!view.weightedRange[i].isValid() || !ctx.fillBuffer(view.weightedRange[i], EMPTY_RANGE, sizeof(EMPTY_RANGE)))
-            {
-                spdlog::error("Failed to create a weighted blend range buffer; the scene is drawn without its weighted materials.");
-                return;
-            }
-        }
-
-        // This slot's frame before wrote its words, and the fence wait covered it.
+        // This slot's frame before wrote the view's words, and the frame's end copied them into host-cached memory, which
+        // the fence wait covered (the words themselves are in memory the CPU reads uncached, P42). Words this view did
+        // not start (its first weighted frame, a view slot taken again) are empty.
+        const size_t rangeOffset = (COUNTER_WEIGHTED_RANGES + 2 * viewIndex) * sizeof(uint32_t);
         uint32_t words[2] = {EMPTY_RANGE[0], EMPTY_RANGE[1]};
-        ctx.readBuffer(view.weightedRange[frame], words, sizeof(words));
-        ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+        if (view.weightedRangeStarted[frame] && gpuScene->cullStatsCopied[frame])
+            std::copy_n(gpuScene->counters + COUNTER_WEIGHTED_RANGES + 2 * viewIndex, 2, words);
+        emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
         const bool orthographic = sceneData.projection[3][3] != 0.0f;
         if (words[0] <= words[1])
             stepWeightedRange(view.weightedDepths, fromDepthBits(words[0]), fromDepthBits(words[1]), orthographic, deltaTime);
@@ -250,7 +252,7 @@ namespace rasm
             view.weightedDepths = {};
 
         const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
-        sceneData.weightedRangePtr = ctx.getBufferDeviceAddress(view.weightedRange[frame]);
+        sceneData.weightedRangePtr = ctx.getBufferDeviceAddress(gpuScene->cullStats[frame]) + rangeOffset;
         sceneData.weightedDepths = getWeightedDepths(view.weightedDepths);
         // An export's survey gathers its tiles' words, and its tiles take the span they found: the same in every tile.
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;

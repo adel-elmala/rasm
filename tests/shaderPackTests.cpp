@@ -324,7 +324,7 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
     }
 }
 
-TEST_CASE("a pack-only compiler finds shaders by their variant, and refuses a pack of another RASM, layout or target")
+TEST_CASE("a pack-only compiler finds shaders by their variant, refuses a pack of another RASM, layout or target, and takes its target's pack")
 {
     PackFolder folder;
     const fs::path file = folder.root / "shaders.rpak";
@@ -371,6 +371,18 @@ TEST_CASE("a pack-only compiler finds shaders by their variant, and refuses a pa
         CHECK(pack.getTarget() == rasm::ShaderCompiler::Target::DXIL);
         rasm::ShaderCompiler compiler;
         CHECK_FALSE(compiler.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, rasm::pathToUtf8(file), true));
+    }
+    SUBCASE("{target} in the path is the backend's pack")
+    {
+        REQUIRE(rasm::writeShaderPack(folder.root / "shaders.spirv.rpak", rasm::ShaderCompiler::Target::SPIRV, "slang 1", rasm::ShaderCompiler::getEngineVersion(), shaders));
+        REQUIRE(rasm::writeShaderPack(folder.root / "shaders.dxil.rpak", rasm::ShaderCompiler::Target::DXIL, "slang 1", rasm::ShaderCompiler::getEngineVersion(), shaders));
+        const std::string pattern = rasm::pathToUtf8(folder.root / "shaders.{target}.rpak");
+        rasm::ShaderCompiler spirv;
+        CHECK(spirv.initialize(rasm::ShaderCompiler::Target::SPIRV, folder.shaderDir(), "", 0, pattern, true));
+        rasm::ShaderCompiler dxil;
+        CHECK(dxil.initialize(rasm::ShaderCompiler::Target::DXIL, folder.shaderDir(), "", 0, pattern, true));
+        rasm::ShaderCompiler msl;
+        CHECK_FALSE(msl.initialize(rasm::ShaderCompiler::Target::MSL, folder.shaderDir(), "", 0, pattern, true));
     }
     SUBCASE("no pack")
     {

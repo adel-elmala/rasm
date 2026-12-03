@@ -158,7 +158,7 @@ namespace
 TEST_CASE("an export's tiles cover the image once, inside render rects of one size aligned to 64, with their guard")
 {
     rasm::ExportLayout layout;
-    REQUIRE(rasm::getExportLayout(1000, 700, 256, rasm::EXPORT_BLOOM_GUARD, 16384, layout));
+    REQUIRE(rasm::getExportLayout(1000, 700, 256, rasm::EXPORT_BLOOM_GUARD, 16384, UINT64_MAX, layout));
     CHECK(layout.virtualWidth == 1024);
     CHECK(layout.virtualHeight == 704);
     CHECK(layout.columns == 4);
@@ -166,7 +166,7 @@ TEST_CASE("an export's tiles cover the image once, inside render rects of one si
     CHECK(layout.renderWidth == 1024);
     CHECK(layout.renderHeight == 704);
 
-    REQUIRE(rasm::getExportLayout(5000, 3000, 1000, 100, 16384, layout));
+    REQUIRE(rasm::getExportLayout(5000, 3000, 1000, 100, 16384, UINT64_MAX, layout));
     CHECK(layout.tileSize == 960);
     CHECK(layout.guard == 128);
     CHECK(layout.renderWidth == 960 + 256);
@@ -188,16 +188,22 @@ TEST_CASE("an export's tiles cover the image once, inside render rects of one si
     CHECK(std::count(covered.begin(), covered.end(), 1u) == static_cast<std::ptrdiff_t>(covered.size()));
 
     // The device's largest image bounds a tile and its guard.
-    REQUIRE(rasm::getExportLayout(20000, 20000, 8192, 384, 4096, layout));
+    REQUIRE(rasm::getExportLayout(20000, 20000, 8192, 384, 4096, UINT64_MAX, layout));
     CHECK(layout.renderWidth <= 4096);
-    CHECK_FALSE(rasm::getExportLayout(20000, 20000, 8192, 384, 512, layout));
-    CHECK_FALSE(rasm::getExportLayout(0, 100, 256, 64, 4096, layout));
+    CHECK_FALSE(rasm::getExportLayout(20000, 20000, 8192, 384, 512, UINT64_MAX, layout));
+    CHECK_FALSE(rasm::getExportLayout(0, 100, 256, 64, 4096, UINT64_MAX, layout));
+
+    // A tile's sum, 16 bytes a pixel, fits a buffer of D3D12's 512 MiB views: 5792 pixels square, 5760 aligned (D72).
+    REQUIRE(rasm::getExportLayout(16000, 16000, 16384, 64, 16384, uint64_t{1} << 29, layout));
+    CHECK(layout.tileSize == 5760);
+    CHECK(static_cast<uint64_t>(layout.tileSize) * layout.tileSize * rasm::EXPORT_PIXEL_BYTES <= uint64_t{1} << 29);
+    CHECK_FALSE(rasm::getExportLayout(1000, 1000, 256, 64, 16384, 1000, layout));
 }
 
 TEST_CASE("a tile's clip matrix moves a point of the image to the same pixel of its render rect, for any projection")
 {
     rasm::ExportLayout layout;
-    REQUIRE(rasm::getExportLayout(3000, 2000, 512, 64, 16384, layout));
+    REQUIRE(rasm::getExportLayout(3000, 2000, 512, 64, 16384, UINT64_MAX, layout));
     const glm::dmat4 perspective = glm::perspective(glm::radians(50.0), 1.5, 0.1, 100.0);
     const glm::dmat4 orthographic = glm::ortho(-30.0, 30.0, -20.0, 20.0, 0.1, 100.0);
     for (const glm::dmat4 &projection : {perspective, orthographic})
@@ -244,7 +250,7 @@ TEST_CASE("an export's jitter is a stratified grid for a square count and Halton
 TEST_CASE("an export's survey tests each label in the one tile that keeps its anchor, and its tiles keep the fades")
 {
     rasm::ExportLayout layout;
-    REQUIRE(rasm::getExportLayout(1024, 1024, 256, 64, 16384, layout));
+    REQUIRE(rasm::getExportLayout(1024, 1024, 256, 64, 16384, UINT64_MAX, layout));
     rasm::ExportViewFrame frame{.survey = true, .imageWidth = 1024, .imageHeight = 1024};
     const glm::vec4 probe(300.5f, 260.25f, 0.4f, rasm::LABEL_PROBE_DEPTH);
     uint32_t tested = 0;

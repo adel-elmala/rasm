@@ -31,14 +31,13 @@
 //   --scenes a,b         only these tests
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
-//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs the
-//                        backend_* tests and the renderer's tests marked d3d12 (examples 01 and 04's graphs and PR 7's
-//                        scenes), with its own tolerances; Metal and WebGPU the backend_* tests. The others are counted
-//                        as skipped, and those that need a feature D3D12 lacks are listed with it.
+//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs every
+//                        test, with its own tolerances where it needs them; Metal and WebGPU the backend_* tests, and
+//                        the others are counted as skipped.
 //   --shader-pack <file> rasm-cook's shader pack of the backend's code (EngineConfig::shaderPack): its shaders are read,
 //                        not compiled, and the others compiled as without it. tools/image_tests.py --backend d3d12 passes
 //                        the DXIL pack of tools/dxil_check.py, as DXC is slow on the CI's few threads
-//   --list               print the tests and quit
+//   --list               print the tests, each with the group it runs in one process with, and quit
 //   --stats <file.json>  with --scenes naming one backend_* test: render it at 1920 x 1080, no validation, for --frames
 //                        frames (1000), and write the frame times after --stats-warmup (200) for tools/perf_compare.py
 //                        --backend, instead of comparing an image
@@ -178,7 +177,6 @@ namespace
         uint32_t exportTile = 0;                 // drawn by Engine::exportView (4 samples, no bloom) in tiles of this size instead of a frame
         BackendScene scene = BackendScene::NONE; // drawn by a RenderContext alone (backendTests.cpp), on every backend
         BuildPasses passes = nullptr;            // the graph of an example, in place of buildGraph's
-        bool d3d12 = false;                      // an engine test that runs on D3D12 (phase 6 PRs 7 and 8a; PR 8b brings the others)
         uint32_t d3d12Threshold = 0;             // on D3D12, against the same golden: 0 keeps threshold and fraction
         double d3d12Fraction = 0.0;
         bool window = false; // a backend test that presents through a hidden window's swapchain (Windows)
@@ -2062,11 +2060,11 @@ namespace
         // through a hidden window's swapchain, compared with the pass drawn offscreen by the same backend. The clear's sRGB
         // encoding may round a channel the other way on another driver. The pass's blend rounds differently per driver:
         // the RTX 3060 (Vulkan and D3D12 alike) lands one pixel 3 off lavapipe, in the dark blue rings, and WARP 1 off.
-        // The window's test comes first: on Vulkan a device with a window after a headless one in the same process
-        // crashes (B41).
-        {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
+        // The window's test comes after the headless ones: a device with a window after a headless one in the same
+        // process crashed on Vulkan (B41).
         {.name = "backend_clear",       .build = nullptr, .threshold = 1, .fraction = 0.0,   .scene = BackendScene::CLEAR},
         {.name = "backend_fullscreen",  .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::FULLSCREEN},
+        {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
         // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit bunny, a history target and
         // two color attachments sampled by later passes; a compute pass that writes a storage buffer a draw then reads.
         // Each GPU filters the bunny's minified texture anisotropically its own way: against lavapipe, 0.25 % of the
@@ -2074,8 +2072,8 @@ namespace
         // match pixel for pixel with anisotropy off. The particles are triangles of 1 to 2 pixels whose corners come from
         // sin and cos, which each compiler rounds its own way, so whole pixels flip: 0.22 % on WARP, 0.40 % and 0.33 %
         // with D3D12 and Vulkan on the RTX 3060.
-        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .d3d12 = true},
-        {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses, .d3d12 = true},
+        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses},
+        {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses},
         // D3D12 (phase 6 PR 7) runs the scenes of examples 02 (a glTF model, image-based light, the sun's cascades), 09 (its
         // materials), 11 (clustered lights) and the shadows of local lights. Each rasterizer filters a texture seen at a
         // slant anisotropically its own way, so against lavapipe some textured pixels land more than 16 off; the
@@ -2089,116 +2087,124 @@ namespace
         // glyphs' thin shapes flip whole pixels between rasterizers: 2.2 %, and 2.5 to 5.3 % for the glyph tests, where the
         // RTX 3060's own Vulkan is 9 to 12 % off lavapipe at 3 levels. A test compared with another test of the same run
         // (sameAs) keeps its tolerance, but mesh_sponza on WARP, whose mesh shaders round a few positions of the alpha-tested
-        // leaves and the chains differently from its vertex shaders (0.29 % past 3 levels; the RTX 3060: none). The
-        // animation blend's tests (animation_blend, attachments) stay off: WARP's validation stops in that pass (B45).
-        {.name = "helmet_ibl",    .build = buildHelmet,        .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.014},
-        {.name = "sponza",        .build = buildSponza, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0228},
-        {.name = "alpha_modes",   .build = buildAlphaModes},
-        {.name = "msaa4",         .build = buildAlphaModes,    .samples = 4},
-        {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4},
-        {.name = "taa",           .build = buildHelmet,        .taa = true, .frames = 16},
-        {.name = "bloom",         .build = buildEmissive,      .bloom = true},
-        {.name = "many_lights",   .build = buildManyLights,    .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0055},
-        {.name = "local_shadows", .build = buildLocalShadows,  .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
-        {.name = "ktx2",          .build = buildKtx2},
-        {.name = "cooked_helmet", .build = buildCookedHelmet},
-        {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0091},
+        // leaves and the chains differently from its vertex shaders (0.29 % past 3 levels; the RTX 3060: none).
+        // Phase 6 PR 8b runs every other test on D3D12 the same way: T 16, and the larger of WARP's and the RTX 3060's share
+        // of the pixels past it, plus a tenth of a percent. With anisotropy off, D3D12 renders each of them on the RTX 3060
+        // as Vulkan does there, to 1 level, but three kinds. MSAA's alpha-to-coverage: NVIDIA's D3D12 driver spreads a
+        // coverage over the 4 samples its own way (msaa4 0.28 %, sponza_msaa4 1.35 %, points_msaa4 0.26 % of the pixels
+        // more than 3 off its Vulkan, at the cut-outs' edges), and so does WARP (msaa4 0.41 % past 16 against lavapipe,
+        // the RTX 3060 0.85 %). The labels and draped lines under TAA (labels_taa, draped_taa: 0.2 %, up to 43 levels,
+        // on the glyphs' and lines' edges, the same before TAA's history kept the sampler; no row is offset). And
+        // mesh_msaa4 on WARP, whose mesh shaders round a few leaf positions differently from its vertex shaders (0.36 %
+        // past 3 levels; the RTX 3060: none).
+        {.name = "helmet_ibl",    .build = buildHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014},
+        {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228},
+        {.name = "alpha_modes",   .build = buildAlphaModes, .d3d12Threshold = 16, .d3d12Fraction = 0.0113},
+        {.name = "msaa4",         .build = buildAlphaModes,    .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0095},
+        {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0192},
+        {.name = "taa",           .build = buildHelmet,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0065},
+        {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},
+        {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055},
+        {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067},
+        {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014},
+        {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.0091},
         {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
-        {.name = "skinning",      .build = buildSkinning,      .time = 1.25, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0052},
-        {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25},
+        {.name = "skinning",      .build = buildSkinning,      .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0052},
+        {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
-        {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true},
-        {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true},
+        {.name = "attachments",   .build = buildAttachments,   .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0064},
+        {.name = "attachments_taa", .build = buildAttachments, .taa = true, .frames = 16, .time = 0.6, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Particles spawned by one step at their own times, sorted, weighted, soft against the crates; then made again.
-        {.name = "particles",     .build = buildParticles,     .time = 2.0, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},
-        {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0},
-        {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles", .d3d12 = true},
-        {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0011},
+        {.name = "particles",     .build = buildParticles,     .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},
+        {.name = "particles_taa", .build = buildParticles,     .taa = true, .frames = 16, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0014},
+        {.name = "particles_determinism", .build = buildParticlesAgain, .time = 2.0, .threshold = 0, .fraction = 0.0, .sameAs = "particles"},
+        {.name = "particles_alone", .build = buildParticlesAlone, .time = 2.0, .d3d12Threshold = 16, .d3d12Fraction = 0.0011},
         // Decals projected from oriented boxes: albedo, normal and ORM maps, priority, the angle fade, an entity that
         // takes none, mips from the surface's own derivatives at a grazing angle.
-        {.name = "decals",        .build = buildDecals, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0022},
-        {.name = "decals_taa",    .build = buildDecals,        .taa = true, .frames = 16},
-        {.name = "decals_msaa4",  .build = buildDecals,        .samples = 4},
-        {.name = "morph",         .build = buildMorph, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0081},
-        {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.002},
-        {.name = "materials",     .build = buildMaterials,     .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0078},
-        {.name = "views",         .build = buildViews,         .views = true},
-        {.name = "views_window2", .build = buildViews,         .views = true, .secondWindow = true},
-        {.name = "views_shadows", .build = buildViews,         .views = true, .viewShadows = true},
-        {.name = "tile_streaming", .build = buildTiles},
-        {.name = "terrain",       .build = buildTerrain},
-        {.name = "vectors",       .build = buildVectors},
-        {.name = "vectors_msaa4", .build = buildVectors,       .samples = 4},
-        {.name = "vectors_taa",   .build = buildVectors,       .taa = true, .frames = 16},
-        {.name = "labels",        .build = buildLabels},
-        {.name = "labels_msaa4",  .build = buildLabels,        .samples = 4},
-        {.name = "labels_taa",    .build = buildLabels,        .taa = true, .frames = 16},
-        {.name = "draped",        .build = buildDraped},
-        {.name = "draped_msaa4",  .build = buildDraped,        .samples = 4},
-        {.name = "draped_taa",    .build = buildDraped,        .taa = true, .frames = 16},
+        {.name = "decals",        .build = buildDecals, .d3d12Threshold = 16, .d3d12Fraction = 0.0022},
+        {.name = "decals_taa",    .build = buildDecals,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0018},
+        {.name = "decals_msaa4",  .build = buildDecals,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0019},
+        {.name = "morph",         .build = buildMorph, .d3d12Threshold = 16, .d3d12Fraction = 0.0081},
+        {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.002},
+        {.name = "materials",     .build = buildMaterials, .d3d12Threshold = 16, .d3d12Fraction = 0.0078},
+        {.name = "views",         .build = buildViews,         .views = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0137},
+        {.name = "views_window2", .build = buildViews,         .views = true, .secondWindow = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0147},
+        {.name = "views_shadows", .build = buildViews,         .views = true, .viewShadows = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0135},
+        {.name = "tile_streaming", .build = buildTiles, .d3d12Threshold = 16, .d3d12Fraction = 0.0053},
+        {.name = "terrain",       .build = buildTerrain, .d3d12Threshold = 16, .d3d12Fraction = 0.0012},
+        {.name = "vectors",       .build = buildVectors, .d3d12Threshold = 16, .d3d12Fraction = 0.0035},
+        {.name = "vectors_msaa4", .build = buildVectors,       .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
+        {.name = "vectors_taa",   .build = buildVectors,       .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0024},
+        {.name = "labels",        .build = buildLabels, .d3d12Threshold = 16, .d3d12Fraction = 0.0068},
+        {.name = "labels_msaa4",  .build = buildLabels,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
+        {.name = "labels_taa",    .build = buildLabels,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0065},
+        {.name = "draped",        .build = buildDraped, .d3d12Threshold = 16, .d3d12Fraction = 0.005},
+        {.name = "draped_msaa4",  .build = buildDraped,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0047},
+        {.name = "draped_taa",    .build = buildDraped,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0042},
         // Picks of the scene as drawn: with MSAA and TAA the answer is the pixel's centre without jitter, the same.
-        {.name = "picking",       .build = buildPicking,       .time = 0.5, .picks = true},
-        {.name = "picking_msaa4", .build = buildPicking,       .samples = 4, .time = 0.5, .picks = true},
-        {.name = "picking_taa",   .build = buildPicking,       .taa = true, .frames = 16, .time = 0.5, .picks = true},
+        {.name = "picking",       .build = buildPicking,       .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "picking_msaa4", .build = buildPicking,       .samples = 4, .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
+        {.name = "picking_taa",   .build = buildPicking,       .taa = true, .frames = 16, .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Orthographic views: the picking scene from the same eye (shadows, Hi-Z, terrain, skinning, vectors and labels in
         // pixels, picks), with a bounded grid just over its ground. The grid tests: levels from 1 cm cells to the horizon,
         // under perspective, an oblique orthographic box, MSAA and TAA.
-        {.name = "ortho",         .build = buildOrtho,         .time = 0.5, .picks = true},
-        {.name = "ortho_taa",     .build = buildOrtho,         .taa = true, .frames = 16, .time = 0.5, .picks = true},
-        {.name = "grid",          .build = buildGrid},
-        {.name = "grid_ortho",    .build = buildGridOrtho},
-        {.name = "grid_msaa4",    .build = buildGrid,          .samples = 4},
-        {.name = "grid_taa",      .build = buildGrid,          .taa = true, .frames = 16},
+        {.name = "ortho",         .build = buildOrtho,         .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
+        {.name = "ortho_taa",     .build = buildOrtho,         .taa = true, .frames = 16, .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.002},
+        {.name = "grid",          .build = buildGrid, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "grid_ortho",    .build = buildGridOrtho, .d3d12Threshold = 16, .d3d12Fraction = 0.0079},
+        {.name = "grid_msaa4",    .build = buildGrid,          .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
+        {.name = "grid_taa",      .build = buildGrid,          .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0021},
         // Point clouds: a triangle a point, cut to its shape, or the compute path for the small ones; LOD by prefix;
         // colormaps; picks of single points.
-        {.name = "points",        .build = buildPoints,        .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0035},
-        {.name = "points_msaa4",  .build = buildPoints,        .samples = 4, .picks = true},
-        {.name = "points_taa",    .build = buildPoints,        .taa = true, .frames = 16, .picks = true},
-        {.name = "points_ortho",  .build = buildPointsOrtho,   .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0034},
+        {.name = "points",        .build = buildPoints,        .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0035},
+        {.name = "points_msaa4",  .build = buildPoints,        .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0037},
+        {.name = "points_taa",    .build = buildPoints,        .taa = true, .frames = 16, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0024},
+        {.name = "points_ortho",  .build = buildPointsOrtho,   .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0034},
         // Instanced glyphs: each glyph culled and given its shape's LOD by a compute pass, drawn by one indirect draw; a
         // second shape in the same draw; data lines colored per point and through a colormap; picks of a glyph.
-        {.name = "glyphs",        .build = buildGlyphs,        .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0261},
-        {.name = "glyphs_msaa4",  .build = buildGlyphs,        .samples = 4, .picks = true},
-        {.name = "glyphs_taa",    .build = buildGlyphs,        .taa = true, .frames = 16, .picks = true},
-        {.name = "glyphs_ortho",  .build = buildGlyphsOrtho,   .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0286},
+        {.name = "glyphs",        .build = buildGlyphs,        .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0261},
+        {.name = "glyphs_msaa4",  .build = buildGlyphs,        .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0105},
+        {.name = "glyphs_taa",    .build = buildGlyphs,        .taa = true, .frames = 16, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0036},
+        {.name = "glyphs_ortho",  .build = buildGlyphsOrtho,   .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0286},
         // Weighted blended transparency: nested shells, slices in one mesh and see-through arrows in any order, an
         // additive glow, a sorted pane over them; picks through the shells by minAlpha.
-        {.name = "weighted",      .build = buildWeighted,      .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0543},
-        {.name = "weighted_msaa4", .build = buildWeighted,     .samples = 4, .picks = true},
-        {.name = "weighted_taa",  .build = buildWeighted,      .taa = true, .frames = 16, .picks = true},
-        {.name = "weighted_ortho", .build = buildWeightedOrtho, .picks = true, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0281},
+        {.name = "weighted",      .build = buildWeighted,      .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0543},
+        {.name = "weighted_msaa4", .build = buildWeighted,     .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0532},
+        {.name = "weighted_taa",  .build = buildWeighted,      .taa = true, .frames = 16, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0528},
+        {.name = "weighted_ortho", .build = buildWeightedOrtho, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0281},
         // No light and no environment: the light loops run for no light (B38).
-        {.name = "no_light",      .build = buildNoLight},
+        {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
-        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0037},
+        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037},
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
-        {.name = "points_large",  .build = buildPointsLarge, .d3d12 = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
-        {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large", .d3d12 = true},
+        {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
+        {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},
         // The same points by triangles only, as a device without 64-bit atomics draws them: both paths take the same
         // pixels, so the image matches the one the compute path drew. Under MSAA a view without the compute path keeps
         // the points' triangles as they are, which leave out the samples of a pixel's edge past the square's left,
         // bottom and diagonal sides (0.7% of the pixels here), where the compute path covers them all.
-        {.name = "points_triangles", .build = buildPoints,     .computePoints = false, .sameAs = "points", .picks = true, .d3d12 = true},
+        {.name = "points_triangles", .build = buildPoints,     .computePoints = false, .sameAs = "points", .picks = true},
         {.name = "points_msaa4_triangles", .build = buildPoints, .samples = 4, .computePoints = false, .fraction = 0.01, .sameAs = "points_msaa4", .picks = true},
         {.name = "points_taa_triangles", .build = buildPoints, .taa = true, .frames = 16, .computePoints = false, .sameAs = "points_taa", .picks = true},
         // The same images drawn by meshlets: the same triangles, so the same pixels. The mesh_ tests take the mesh shaders
         // where the device has them (lavapipe and the desktop GPUs do), else vertex pulling. lavapipe's mesh shaders round a
         // few positions differently from its vertex shaders: up to 3 levels on 0.2% of the pixels after TAA, and a few edge
         // pixels (3 of Sponza's 147456) that a triangle's neighbour covers. So they allow 3 levels, and 0.01% beyond them.
-        {.name = "meshlets",      .build = buildHelmet,        .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl", .d3d12 = true},
-        {.name = "meshlet_sponza", .build = buildSponza,       .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "sponza", .d3d12 = true},
-        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .d3d12 = true},
-        {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12 = true, .d3d12Threshold = 3, .d3d12Fraction = 0.004},
-        {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4"},
+        {.name = "meshlets",      .build = buildHelmet,        .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
+        {.name = "meshlet_sponza", .build = buildSponza,       .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "sponza"},
+        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl"},
+        {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.004},
+        {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4", .d3d12Threshold = 3, .d3d12Fraction = 0.0047},
         {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa"},
-        {.name = "mesh_normals",  .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "debug_normals", .d3d12 = true},
+        {.name = "mesh_normals",  .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "debug_normals"},
         // The same scenes moved 6370 km from the world's origin (Earth-centred coordinates of Paris): each view draws in
         // its camera's render space, so they look the same. Only the shadow maps' texel grids, which stay the world's,
         // move by part of a texel, so a few shadow edge pixels differ.
-        {.name = "far_shadows",   .build = buildLocalShadows,  .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "local_shadows", .d3d12 = true},
-        {.name = "far_skinning",  .build = buildSkinning,      .time = 1.25, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "skinning", .d3d12 = true},
-        {.name = "particles_far", .build = buildParticles,     .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "particles", .d3d12 = true},
-        {.name = "decals_far",    .build = buildDecals,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "decals", .d3d12 = true},
+        {.name = "far_shadows",   .build = buildLocalShadows,  .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "local_shadows"},
+        {.name = "far_skinning",  .build = buildSkinning,      .time = 1.25, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "skinning"},
+        {.name = "particles_far", .build = buildParticles,     .time = 2.0, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.002, .sameAs = "particles"},
+        {.name = "decals_far",    .build = buildDecals,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "decals"},
         {.name = "far_attachments", .build = buildAttachments, .time = 0.6, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "attachments", .picks = true},
         {.name = "far_taa",       .build = buildHelmet,        .taa = true, .frames = 16, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "taa"},
         {.name = "far_terrain",   .build = buildTerrain,       .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "terrain"},
@@ -2206,9 +2212,9 @@ namespace
         {.name = "far_picking",   .build = buildPicking,       .time = 0.5, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "picking", .picks = true},
         {.name = "far_grid",      .build = buildGrid,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "grid"},
         {.name = "far_points",    .build = buildPoints,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "points", .picks = true},
-        {.name = "far_glyphs",    .build = buildGlyphs,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "glyphs", .picks = true, .d3d12 = true},
+        {.name = "far_glyphs",    .build = buildGlyphs,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "glyphs", .picks = true},
         // The see-through shells' hashed shadows are noise per shadow texel, so the texel grid's move shifts more of them.
-        {.name = "far_weighted",  .build = buildWeighted,      .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.003, .sameAs = "weighted", .picks = true, .d3d12 = true},
+        {.name = "far_weighted",  .build = buildWeighted,      .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.003, .sameAs = "weighted", .picks = true},
         // An export in tiles of 128 pixels, each drawn in a rect of 256 with its guard, and the same export in one tile.
         {.name = "export_labels", .build = buildLabels,        .exportTile = 128},
         {.name = "export_labels_single", .build = buildLabels, .sameAs = "export_labels", .exportTile = 4096},
@@ -2319,6 +2325,16 @@ namespace
             if (std::strcmp(test.name, name) == 0)
                 return &test;
         return nullptr;
+    }
+
+    // What a test must share one process with, which tools/image_tests.py --jobs keeps together: the test it is compared
+    // with (sameAs), followed to its end; the exports are one group, as export_points must follow export_weighted (B39).
+    const char *getProcessGroup(const ImageTest &test)
+    {
+        const ImageTest *root = &test;
+        while (root->sameAs && findTest(root->sameAs))
+            root = findTest(root->sameAs);
+        return root->exportTile > 0 ? "export" : root->name;
     }
 
     Comparison compareImages(const rasm::ReadbackImage &actual, const rasm::ReadbackImage &expected, uint32_t threshold, rasm::ReadbackImage &diff)
@@ -2771,11 +2787,10 @@ namespace
         return test.scene == BackendScene::NONE;
     }
 
-    // Vulkan runs every test. D3D12 runs the renderer's tests marked d3d12 so far, and Metal and WebGPU none of them
-    // (development plan, phase 6).
+    // Vulkan and D3D12 run every test, Metal and WebGPU only the backend_* ones so far (development plan, phase 6).
     bool runsOnBackend(const ImageTest &test, rasm::Backend backend)
     {
-        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || (backend == rasm::Backend::DX12 && test.d3d12);
+        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || backend == rasm::Backend::DX12;
     }
 
     // One engine for every test, so the pipelines are compiled once, from source: no disk caches, so every run takes the
@@ -2864,7 +2879,7 @@ int main(int argc, char **argv)
     if (options.list)
     {
         for (const ImageTest &test : TESTS)
-            std::printf("%s\n", test.name);
+            std::printf("%s %s\n", test.name, getProcessGroup(test));
         return 0;
     }
 

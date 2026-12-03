@@ -122,7 +122,7 @@ namespace rasm
         }
     }
 
-    bool getExportLayout(uint32_t width, uint32_t height, uint32_t tileSize, uint32_t guard, uint32_t maxImageSize, ExportLayout &layout)
+    bool getExportLayout(uint32_t width, uint32_t height, uint32_t tileSize, uint32_t guard, uint32_t maxImageSize, uint64_t maxBufferBytes, ExportLayout &layout)
     {
         layout = {};
         if (width == 0 || height == 0 || tileSize == 0)
@@ -138,6 +138,15 @@ namespace rasm
         if (deviceLimit < 2 * layout.guard + EXPORT_ALIGNMENT)
             return false;
         size = std::min(size, deviceLimit - 2 * layout.guard);
+        // And a tile's sum fits one buffer.
+        const uint64_t bufferPixels = maxBufferBytes / EXPORT_PIXEL_BYTES;
+        uint64_t bufferSide = static_cast<uint64_t>(std::sqrt(static_cast<double>(bufferPixels)));
+        while (bufferSide * bufferSide > bufferPixels)
+            --bufferSide;
+        const uint32_t bufferLimit = static_cast<uint32_t>(std::min<uint64_t>(bufferSide, UINT32_MAX)) / EXPORT_ALIGNMENT * EXPORT_ALIGNMENT;
+        if (bufferLimit == 0)
+            return false;
+        size = std::min(size, bufferLimit);
         layout.tileSize = size;
         layout.columns = (layout.virtualWidth + size - 1) / size;
         layout.rows = (layout.virtualHeight + size - 1) / size;
@@ -310,9 +319,11 @@ namespace rasm
         }
         const uint32_t guard = hasBloom(view, config) ? EXPORT_BLOOM_GUARD : EXPORT_GUARD;
         ExportLayout layout;
-        if (!getExportLayout(desc.width, desc.height, desc.tileSize > 0 ? desc.tileSize : DEFAULT_EXPORT_TILE_SIZE, guard, ctx.getMaxImageSize(), layout))
+        if (!getExportLayout(desc.width, desc.height, desc.tileSize > 0 ? desc.tileSize : DEFAULT_EXPORT_TILE_SIZE, guard, ctx.getMaxImageSize(), ctx.getMaxStorageBufferSize(), layout))
         {
-            spdlog::error("exportView: the device's largest image ({} pixels) cannot hold a tile and its guard of {} pixels.", ctx.getMaxImageSize(), guard);
+            spdlog::error("exportView: the device's largest image ({} pixels) cannot hold a tile and its guard of {} pixels, or its largest shader buffer ({} bytes) "
+                          "a tile's sum.",
+                          ctx.getMaxImageSize(), guard, ctx.getMaxStorageBufferSize());
             return {};
         }
         auto job = std::make_unique<ExportJob>();
@@ -416,7 +427,7 @@ namespace rasm
             .samples = getExportSamples(ctx, job.view, config, desc.msaa),
         });
         const uint64_t pixels = static_cast<uint64_t>(layout.tileSize) * layout.tileSize;
-        job.accum = ctx.createBuffer({.name = "Export Sum", .usage = BufferUsage::STORAGE, .size = pixels * 16});
+        job.accum = ctx.createBuffer({.name = "Export Sum", .usage = BufferUsage::STORAGE, .size = pixels * EXPORT_PIXEL_BYTES});
         bool created = job.target.isValid() && job.accum.isValid();
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT && created; ++i)
         {

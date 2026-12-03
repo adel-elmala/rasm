@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <filesystem>
 #include <unordered_map>
 
@@ -452,8 +454,8 @@ namespace rasm
             {
                 return validateStruct(pushConstants, "TaaPushConstants", sizeof(gfx::TaaPushConstants),
                                       {{"colorAndMotion", offsetof(gfx::TaaPushConstants, colorAndMotion)},
-                                       {"depthAndHistory", offsetof(gfx::TaaPushConstants, depthAndHistory)},
-                                       {"targetAndReset", offsetof(gfx::TaaPushConstants, targetAndReset)},
+                                       {"depthAndTarget", offsetof(gfx::TaaPushConstants, depthAndTarget)},
+                                       {"history", offsetof(gfx::TaaPushConstants, history)},
                                        {"exposure", offsetof(gfx::TaaPushConstants, exposure)}});
             }
             if (pcName == "BloomPushConstants")
@@ -897,6 +899,21 @@ namespace rasm
             return "an unknown target";
         }
 
+        // "{target}" in a pack's path is the target's name as rasm-cook's --target takes it, so one path names the pack of
+        // whichever backend runs (shaders.{target}.rpak: shaders.spirv.rpak on Vulkan, shaders.dxil.rpak on D3D12).
+        std::string getPackFile(const std::string &pattern, ShaderCompiler::Target target)
+        {
+            constexpr std::string_view TOKEN = "{target}";
+            const size_t at = pattern.find(TOKEN);
+            if (at == std::string::npos)
+                return pattern;
+            std::string name = getTargetName(target);
+            name.erase(std::remove(name.begin(), name.end(), '-'), name.end());
+            std::transform(name.begin(), name.end(), name.begin(), [](char c)
+                           { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+            return pattern.substr(0, at) + name + pattern.substr(at + TOKEN.size());
+        }
+
         // A pack's code is for one target: a renderer for another cannot use it.
         bool checkPackTarget(const ShaderPack &pack, ShaderCompiler::Target target, std::string &error)
         {
@@ -934,9 +951,10 @@ namespace rasm
     // from packFile (rasm-cook's shader pack), else from the disk cache, else compiled; no Slang session is made until a
     // shader has to be compiled. With onlyPack every shader comes from the pack, found by its variant key, and shaderDir
     // is not read; recordPath (RendererConfig::shaderRecord) gets the shaders asked for that the pack lacks.
-    bool ShaderCompiler::initialize(Target shaderTarget, const std::string &shaderDir, const std::string &cacheDir, uint32_t workerThreads, const std::string &packFile,
+    bool ShaderCompiler::initialize(Target shaderTarget, const std::string &shaderDir, const std::string &cacheDir, uint32_t workerThreads, const std::string &packPattern,
                                     bool onlyPack, const std::string &recordPath)
     {
+        const std::string packFile = getPackFile(packPattern, shaderTarget);
         if (onlyPack)
             return initializePackOnly(shaderTarget, workerThreads, packFile);
         recordFile = pathFromUtf8(recordPath);

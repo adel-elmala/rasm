@@ -415,7 +415,8 @@ namespace rasm::rhi
         // itself (an incrementing constant), so the record holds no root constants.
         facts = {.copyOffsetAlignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
                  .copyRowAlignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
-                 .indirectDrawStride = static_cast<uint32_t>(sizeof(D3D12_DRAW_INDEXED_ARGUMENTS))};
+                 .indirectDrawStride = static_cast<uint32_t>(sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)),
+                 .maxStorageBufferBytes = MAX_VIEWED_BUFFER_BYTES};
         drawSignature = createDrawSignature(facts.indirectDrawStride);
         const D3D12_INDIRECT_ARGUMENT_DESC dispatch = {.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH};
         const D3D12_COMMAND_SIGNATURE_DESC dispatchDesc = {.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS), .NumArgumentDescs = 1, .pArgumentDescs = &dispatch};

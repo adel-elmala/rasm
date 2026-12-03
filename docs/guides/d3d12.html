@@ -650,7 +650,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). It is phase 6 of the development plan: the renderer's GPU-driven scene runs on it, culling, Hi-Z, light clusters, the shadows of the sun's cascades and of local lights and the indirect draws included (examples 01, 02, 04, 05, 06, 09 and 11 match Vulkan, among others), and so do the GPU features of PR 8a: mesh shaders, 64-bit atomics, the compute and copy queues, and glyphs. Every other example and every image test on WARP come with PR 8b.</p>
+<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). It is phase 6 of the development plan: the renderer's GPU-driven scene runs on it, culling, Hi-Z, light clusters, the shadows of the sun's cascades and of local lights and the indirect draws included and so do the GPU features of PR 8a: mesh shaders, 64-bit atomics, the compute and copy queues, and glyphs. Since PR 8b every example runs on it and draws Vulkan's frame on the same GPU up to texture filtering, and every image test runs on WARP in CI (<a href="#vs-vulkan">below</a>).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
@@ -660,7 +660,7 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 500" role="img" aria-label="D3D12Device. createFactory loads Agility SDK 1.619 from the D3D12 folder beside the module, with the debug layer and GPU-based validation when validation is on. The adapter is the first GPU with shader model 6.6, resource binding tier 3, enhanced barriers and ExecuteIndirect tier 1.1, or WARP. The device has a D3D12MA allocator with two custom pools for the host's buffers, a pipeline library, up to three queues, three command signatures, and four heaps. The Resource Heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and the buffers' SRV and UAV pairs from 66,560. One root signature: 4 root constants at b0, the push constants; 2 at b1, the draw constants; a root constant buffer view at b2, the view's scene data. On the right, what works: buffers, textures, placed textures, uploads, readbacks, graphics, compute and mesh pipelines, indirect draws, dispatches and mesh dispatches, 64-bit atomics, timestamps, the swapchain, and three queues: direct, compute and copy.">
+  <svg viewBox="0 0 760 500" role="img" aria-label="D3D12Device. createFactory loads Agility SDK 1.619 from the D3D12 folder beside the module, with the debug layer and GPU-based validation when validation is on. The adapter is the first GPU with shader model 6.6, resource binding tier 3, enhanced barriers and ExecuteIndirect tier 1.1, or WARP. The device has a D3D12MA allocator with two custom pools for the host's buffers, a pipeline library, up to three queues, three command signatures, and four heaps. The Resource Heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and the buffers' SRV and UAV pairs from 66,560. One root signature: 4 root constants at b0, the push constants; 2 at b1, the draw constants; a root constant buffer view at b2, the view's scene data. On the right, what works: buffers, textures, placed textures, uploads, readbacks, graphics, compute and mesh pipelines, indirect draws, dispatches and mesh dispatches, 64-bit atomics, timestamps, the swapchain, and three queues: direct, compute and copy; since PR 8b every example and every image test.">
     <rect x="20" y="16" width="440" height="470" rx="8" class="zone"/>
     <text x="240" y="38" class="mid mono title">D3D12Device</text>
 
@@ -724,6 +724,10 @@
     <text x="496" y="366" class="small">· mesh shaders, 64-bit atomics</text>
     <text x="496" y="388" class="small">· async compute, the copy queue</text>
     <text x="496" y="410" class="small">· glyphs (D71)</text>
+
+    <text x="480" y="444" class="title t-ok">PR 8b</text>
+    <rect x="480" y="452" width="260" height="34" rx="6" class="ok"/>
+    <text x="496" y="474" class="small">· every example, every image test</text>
   </svg>
   <figcaption>Everything is made in <code>D3D12Device::initialize</code>. Where the device lacks mesh shaders or 64-bit atomics, <code>hasMeshShaders</code> or <code>hasBufferInt64Atomics</code> says so and the renderer takes its fallback path (vertex pulling, points by triangles).</figcaption>
 </figure>
@@ -734,9 +738,10 @@
   <div><b>512</b><span><code>copyOffsetAlignment</code></span><small>where a copy between a buffer and a texture starts</small></div>
   <div><b>256</b><span><code>copyRowAlignment</code></span><small>each row of such a copy</small></div>
   <div><b>20</b><span><code>indirectDrawStride</code></span><small>Vulkan's record: the draw index is an incrementing constant</small></div>
+  <div><b>512 MiB</b><span><code>maxStorageBufferBytes</code></span><small>a raw view counts at most 2<sup>27</sup> words</small></div>
 </div>
 
-<p>The first two are <code>D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT</code> and <code>D3D12_TEXTURE_DATA_PITCH_ALIGNMENT</code>; the draw is a <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>.</p>
+<p>The first two are <code>D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT</code> and <code>D3D12_TEXTURE_DATA_PITCH_ALIGNMENT</code>; the draw is a <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>. The last is <code>D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP</code> words of 4 bytes: <code>createBuffer</code> refuses a larger buffer, and an export keeps its tiles small enough that a tile's sum fits (<code>RenderContext::getMaxStorageBufferSize</code>, <code>D72</code>), 5760 pixels square.</p>
 
 <p>A pipeline is three PSOs, one per cull mode, all made with it. Measured on the RTX 3060 with example 01's graphics pipelines: with no library the first PSO of a pipeline costs about 3.1 ms and each of the other two about 0.06 ms, since the driver reuses the compiled shaders; from the library the first costs about 0.35 ms and the others 0.06 ms each. The two extra PSOs add about 0.12 ms to a pipeline (4 % of a cold one) and nothing to a frame, so they are made up front, never in the middle of a frame.</p>
 
@@ -874,6 +879,62 @@ uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
 
 <p>The scene data is the one struct every thread of a draw reads alike, which is what a constant buffer is for: the GPU reads it once into a cache all threads share. <code>pc.scene</code>, the first 8 bytes of the push constants, names it; <code>D3D12CommandBuffer::pushConstants</code> turns that reference into the buffer's GPU address and binds it as a root constant buffer view, and <code>core.slang</code> reads <code>(*scene)</code> from there on DXIL. A constant buffer starts at a multiple of 256 bytes, so each view's scene data does too (<code>SCENE_DATA_STRIDE</code>). Its fields are laid out as on Vulkan: the buffer is read as rows of 16 bytes, which a constant buffer keeps in order, and <code>reinterpret</code> puts them in the struct.</p>
 
+<h3 id="vs-vulkan">Every example against Vulkan</h3>
+
+<p>Since phase 6 PR 8b every example runs on D3D12 with the debug layer and GPU-based validation, with no message, and every image test runs on WARP in CI. Each example's frame 60 was compared with Vulkan's on the same GPU (an RTX 3060), and so were frames 40 and 41 of examples that move under TAA and MSAA. Two runs told the causes apart: one as the examples are, and one with anisotropic filtering off and no UI.</p>
+
+<div class="stats">
+  <div><b>21 of 39</b><span>examples equal to 2 levels</span><small>anisotropy off, no UI (19, with two windows, ran with its UI only)</small></div>
+  <div><b>37 of 39</b><span>within 0.06 % of the pixels</span><small>more than 3 levels off, anisotropy off; the others: 29's streaming, 30's thin glyphs</small></div>
+  <div><b>0</b><span>validation messages</span><small>debug layer and GPU-based validation, 40 examples</small></div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>What differs</th><th>Examples</th><th>Why</th></tr>
+  <tr><td>Textures seen at a slant</td><td>most: the city's windows (05: 3 % of the pixels past 16 levels), the IBL and glTF scenes, the UI's own font</td><td>Each driver filters anisotropically its own way, within the API's rules. With anisotropy off the two match to 1 level.</td></tr>
+  <tr><td>The UI's numbers</td><td>every example with the stats window</td><td>The frame times differ between runs and backends.</td></tr>
+  <tr><td>MSAA's alpha-to-coverage</td><td>02 and 09 with <samp>--aa msaa4</samp>, the cut-out leaves of Sponza</td><td>The driver spreads a coverage over the samples its own way for each API: 0.3 to 0.5 % of the pixels, at the cut-outs' edges.</td></tr>
+  <tr><td>Particles of 1 to 2 pixels</td><td>04, 33</td><td>Their corners come from <samp>sin</samp> and <samp>cos</samp>, which each compiler rounds its own way: 0.06 % of the pixels flip.</td></tr>
+  <tr><td>Thin shapes and text edges</td><td>24, 25, 27, 30, 32</td><td>Glyphs, lines and labels a pixel wide: 0.01 to 0.7 % of their edge pixels land on the other side.</td></tr>
+  <tr><td>Streaming</td><td>29</td><td>What is in by frame 60 depends on timing, on any backend.</td></tr>
+</table>
+</div>
+
+<p>TAA on D3D12 now samples its history with the history's own sampler. Its push constants had kept 16 bits of each texture's index, which on D3D12 dropped the sampler's heap slot (<a href="#heaps">above</a>); they now hold the history's whole index and only the slots of the textures it loads texels from. The frames of the TAA examples moved toward Vulkan's (28: 0.024 % of the pixels more than 3 off, now 0.001 %).</p>
+
+<h3 id="final-standing">Speed against Vulkan</h3>
+
+<p>The same examples on the same GPU, each frame's time on both APIs (<samp>perf_compare.py --backend d3d12 --timers</samp>, RTX 3060, Release, 1920 × 1080, 8 rounds, milliseconds; measured before the counters were copied to host-cached memory at the frame's end, <code>P42</code>, which changes no GPU frame):</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Example</th><th>GPU frame, Vulkan</th><th>GPU frame, D3D12</th><th>D3D12 vs Vulkan</th><th>CPU work, Vulkan</th><th>CPU work, D3D12</th></tr>
+  <tr><td>02_gltf</td><td>0.486</td><td>0.501</td><td>+3.1 %</td><td>0.041</td><td>0.065</td></tr>
+  <tr><td>05_city</td><td>2.378</td><td>2.188</td><td>-8.0 %</td><td>0.716</td><td>0.730</td></tr>
+  <tr><td>09_gltf_materials</td><td>1.174</td><td>1.105</td><td>-5.9 %</td><td>0.073</td><td>0.090</td></tr>
+  <tr><td>11_many_lights</td><td>2.890</td><td>3.692</td><td>+27.8 %</td><td>0.299</td><td>0.346</td></tr>
+  <tr><td>18_meshlets</td><td>2.029</td><td>1.886</td><td>-7.0 %</td><td>0.095</td><td>0.125</td></tr>
+  <tr><td>20_views</td><td>4.210</td><td>3.867</td><td>-8.2 %</td><td>0.431</td><td>0.387</td></tr>
+  <tr><td>28_point_cloud</td><td>1.781</td><td>1.520</td><td>-14.7 %</td><td>0.064</td><td>0.069</td></tr>
+  <tr><td>30_glyphs</td><td>6.286</td><td>6.300</td><td>+0.2 %</td><td>0.124</td><td>0.141</td></tr>
+  <tr><td>31_oit</td><td>1.545</td><td>1.339</td><td>-13.4 %</td><td>0.082</td><td>0.087</td></tr>
+  <tr><td>36_animation_player</td><td>1.238</td><td>1.193</td><td>-3.6 %</td><td>0.094</td><td>0.114</td></tr>
+  <tr><td>38_particles</td><td>2.223</td><td>2.339</td><td>+5.2 %</td><td>0.113</td><td>0.163</td></tr>
+  <tr><td>39_decals</td><td>1.425</td><td>1.398</td><td>-1.8 %</td><td>0.098</td><td>0.117</td></tr>
+</table>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Gap</th><th>Where</th><th>Why</th></tr>
+  <tr><td>D3D12 faster</td><td>compute passes: Hi-Z 0.65 to 0.77 times Vulkan's, the shadow maps' Hi-Z 0.71 to 0.78, TAA 0.75; the frames of 28 and 31 0.85 and 0.87</td><td>the same shaders and dispatches on both: the difference is in each API's driver</td></tr>
+  <tr><td>D3D12 slower in the draws</td><td>Scene 1 1.08 to 1.17 times Vulkan's; 11's light loop 1.44, its Transparent 1.51</td><td>pixels that read lights and materials from raw buffers: each load goes through a descriptor that checks its bounds, where Vulkan reads a pointer (<code>P39</code>)</td></tr>
+  <tr><td>Particles</td><td>38's passes 1.16 times (were 1.55)</td><td>each pixel read its emitter's row; the vertex shader now passes the texture and softness on (<code>P39</code>, fixed in PR 8b)</td></tr>
+  <tr><td>CPU work</td><td>5 to 50 us more a frame on the small scenes, less on 20</td><td>a submit's cost (PR 5), and the CPU slowing down while it waits for the GPU (<code>P41</code>)</td></tr>
+</table>
+</div>
+
 <h3>This page and RASM</h3>
 
 <div class="table-wrap">
@@ -914,7 +975,8 @@ uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createD3D12Device</code> in a <code>RASM_D3D12</code> build</td></tr>
   <tr><td>DXIL's side of the heaps and root constants</td><td><code>getBuffer</code>, <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code>, <code>loadArrayField</code>, <code>DXIL_UNROLL</code>, <code>loadElementArrayField</code>, <code>DrawConstants</code> in <code>shaders/lib/gpuPtr.slang</code>; the scene data's constant buffer, <code>gSceneData</code>, and <code>getIndirectInstanceIndex</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>Build: the option, the DLLs</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>cmake/RasmRuntimeDlls.cmake</code>, <code>cmake/RasmInstall.cmake</code>, <code>vcpkg.json</code> (feature <samp>d3d12</samp>)</td></tr>
-  <tr><td>Tests on D3D12</td><td><code>tests/image/backendTests.cpp</code> and the tests marked <code>d3d12</code> in <code>tests/image/imageTests.cpp</code> (the scenes of PR 7, and since PR 8a the meshlets and mesh shaders, the compute points, glyphs, weighted transparency, animation, particles and decals), each with its D3D12 tolerance and its reason; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp> (<a href="image-tests.html#in-rasm">image tests</a>)</td></tr>
+  <tr><td>Tests on D3D12</td><td><code>tests/image/backendTests.cpp</code> and every test of <code>tests/image/imageTests.cpp</code>, each with its D3D12 tolerance and its reason where it needs one; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp> (<a href="image-tests.html#in-rasm">image tests</a>)</td></tr>
+  <tr><td>Shader packs per backend</td><td><samp>{target}</samp> in <code>RendererConfig::shaderPack</code> (<code>getPackFile</code> in <code>src/renderer/shaderCompiler.cpp</code>); <code>rasm_cook_shaders(... TARGET dxil JOBS &lt;n&gt;)</code> in <code>cmake/RasmCook.cmake</code>; example 34's two packs in <code>examples/CMakeLists.txt</code></td></tr>
 </table>
 </div>
 
@@ -935,8 +997,8 @@ uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
 </div>
 
 <div class="callout">
-  <strong>Not done yet</strong>
-  <p>Phase 6 PR 8b brings the rest: every example in order, MSAA and TAA's details (TAA's packed texture indices, which leave no sampler bits), the export of a view whose sum needs a buffer over 512 MiB (<code>D72</code>), and every image test on WARP in CI. The GPU upload heap path (<code>P38</code>) waits for a device with resizable BAR to be measured on.</p>
+  <strong>Still open</strong>
+  <p>The GPU upload heap path (<code>P38</code>) waits for a device with resizable BAR to be measured on. 11's light loop reads its lights through raw buffers at 1.3 times Vulkan's cost (<code>P39</code>). WARP 1.0.22's shader compiler overflows its stack on a large kernel once GPU-based validation patches it (<code>B45</code>, worked around in the animation blend kernel).</p>
 </div>
 
 <h3>Further reading</h3>
