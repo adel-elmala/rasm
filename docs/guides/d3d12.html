@@ -905,7 +905,7 @@ uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
 
 <h3 id="final-standing">Speed against Vulkan</h3>
 
-<p>The same examples on the same GPU, each frame's time on both APIs (<samp>perf_compare.py --backend d3d12 --timers</samp>, RTX 3060, Release, 1920 × 1080, 8 rounds, milliseconds):</p>
+<p>The same examples on the same GPU, each frame's time on both APIs (<samp>perf_compare.py --backend d3d12 --timers</samp>, RTX 3060, Release, 1920 × 1080, 8 rounds, milliseconds; measured before the counters were copied to host-cached memory at the frame's end, <code>P42</code>, which changes no GPU frame):</p>
 
 <div class="table-wrap">
 <table>

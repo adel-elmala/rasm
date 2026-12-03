@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Direct3D 12 backend runs every example and every image test (phase 6, PR 8b): each example draws Vulkan's frame on the same GPU up to texture filtering and MSAA's alpha-to-coverage, and CI runs every image test on WARP with the debug layer and GPU-based validation.
 - `RenderContext::getMaxStorageBufferSize`: the largest buffer shaders may reach (Vulkan's `maxBufferSize`, D3D12's 512 MiB). `Engine::exportView` keeps a tile small enough that its sum fits it, so example 32's one-tile export draws in tiles on D3D12 (`D72`).
 - Shader packs per backend: `"{target}"` in `RendererConfig::shaderPack` (and `--shader-pack`) is the backend's code, `spirv` or `dxil`, so one path names the pack of whichever backend runs (`shaders.{target}.rpak`). `rasm_cook_shaders` takes `TARGET spirv|dxil` and `JOBS <n>` (a `rasm-cook` process per share of the shaders, merged), and example 34 cooks `cooked/shaders.spirv.rpak` and, with `RASM_D3D12`, `cooked/shaders.dxil.rpak` (`RASM_EXAMPLE_DXIL_PACK`), so it reads its shaders from a pack on D3D12 too.
+- `RenderContext::copyBuffer`: a buffer-to-buffer copy recorded in a command buffer, which the host sees after the fence. The frame's end copies the GPU's counters into host-cached memory with it (`P42`).
+- `tools/image_tests.py --suite pr`: one or two tests per feature and path, as CI runs them on WARP for a pull request.
 - `tools/image_tests.py --jobs N`: the tests in N processes at once, a test with those it is compared with (`rasm_image_tests --list` prints each test's group).
 - `tools/perf_compare.py`: Release frame times of `main`, a branch and the v0.1.0 reference, built clean in worktrees and run interleaved, with regressions and drift flagged. The plan for phase 6 (D3D12 and WebGPU backends) is in `docs/development_plan.md`.
 
@@ -37,7 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - TAA's push constants hold the whole bindless index of the history it samples, with its sampler's bits on D3D12, and only the slots of the textures it loads texels from (`TaaPushConstants::depthAndTarget`, `history`).
 - The animation blend kernel samples a node's three paths in one loop, which WARP's shader compiler takes under GPU-based validation (`B45`); the same samples and images.
-- CI: a third job, `d3d12-warp`, builds the image tests and example 34's DXIL pack (in place of the step that ran `tools/dxil_check.py`) and runs every image test on D3D12 on WARP, beside the Windows job; the Windows job builds no DXIL pack (`RASM_EXAMPLE_DXIL_PACK=OFF`). Example 34's SPIR-V pack is `cooked/shaders.spirv.rpak` (was `cooked/shaders.rpak`).
+- CI: a third job, `d3d12-warp`, builds the image tests and example 34's DXIL pack (in place of the step that ran `tools/dxil_check.py`) and runs the image tests on D3D12 on WARP beside the Windows job: `--suite pr` (26 tests, one or two per feature) on a pull request, all 103 on a push to `main`, a manual run and weekly; the Windows job builds no DXIL pack (`RASM_EXAMPLE_DXIL_PACK=OFF`). Example 34's SPIR-V pack is `cooked/shaders.spirv.rpak` (was `cooked/shaders.rpak`).
 
 - DXIL copies no array in a struct to scratch memory any more but in four small kernels (79 of the 291 shaders did): the particles' curves and lists, the animation blend's tracks and layers, the frustum planes and the meshlets' LODs are read an element at a time, and the small loops over matrix rows, axes and planes are unrolled (`P40`). SPIR-V is the same.
 - A mesh pipeline's pixel shader reads its material's textures with non-uniform indices (`RASM_MESH_PIXELS`, `B44`): a wave of it may shade the triangles of several meshlets, so several materials.
@@ -61,6 +63,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A Vulkan device with a window, made after a headless one in the same process, crashed in vk-bootstrap's surface query: a headless instance now takes the surface extensions too where the loader has them (`B41`).
 - On WARP with GPU-based validation, the animation blend pass ended the process (WARP's shader compiler ran out of stack on its patched loops, `B45`).
 - On D3D12 an export whose tile's sum needed a buffer over 512 MiB failed (example 32's one-tile export, `D72`).
+- The CPU read the counters the GPU's atomics add to (the cull stats, the weighted ranges) from mapped video memory, uncached: 2 to 6 us more CPU work a frame since the counters moved there (`P42`). It reads host-cached copies now.
+- `19_embedding` crashed with `--stats` (the UI off), and `26_picking`'s morph cube pick check failed at 1920 x 1080 (`B46`, `C21`).
 - An animation layer with additive blend broke the pose on D3D12: Slang 2026.2's HLSL read the layer's blend after its track loop with the loop's index (`B42`).
 - Particles drawn after the weighted ones were tested against a discarded depth when no pass after Transparent read it: D3D12 on an RTX 3060 drew none. The Transparent pass now stores its depth (`Pass::restartsRendering`, `B43`).
 - Example 06's inset pushed `uint[4]`, which DXIL spreads over 16-byte rows: it pushes a `uint4`.

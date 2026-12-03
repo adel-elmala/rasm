@@ -519,6 +519,16 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
   </div>
 </div>
 
+<div class="api" id="copyBuffer">
+  <pre class="sig">bool copyBuffer(const CommandBufferHandle&amp; commandBuffer, const BufferHandle&amp; src,
+                const BufferHandle&amp; dst, uint64_t size, uint64_t srcOffset = 0,
+                uint64_t dstOffset = 0);</pre>
+  <div class="body">
+    <p>Records a copy of <code>size</code> bytes of <code>src</code> at <code>srcOffset</code> into <code>dst</code> at <code>dstOffset</code>, outside a render pass. It waits for every command recorded before it, and every command after it, and the host after the command buffer's fence, sees what it wrote: copy into a <code>hostReadable</code> <code>TRANSFER</code> buffer, then <a href="#readBuffer">readBuffer</a> it after the fence. The engine copies the counters the GPU's atomics add to (<code>BufferDesc::gpuAtomics</code>, kept where those atomics are fast, which the CPU reads uncached) into host-cached memory this way at the end of each frame.</p>
+    <p><span class="tag">errors</span> an unknown handle, a range past the end of either buffer, size 0, or a call inside a render pass is refused and returns <code>false</code>.</p>
+  </div>
+</div>
+
 <div class="api" id="fillBuffer">
   <pre class="sig">bool fillBuffer(const BufferHandle&amp; buffer, const void* data, size_t size,
                 size_t offset = 0);</pre>
