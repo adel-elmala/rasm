@@ -810,7 +810,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>Only Vulkan runs the renderer. The D3D12 backend is in its bring-up: device, queue, fences, swapchain, render targets, readbacks and full-screen passes, checked by the image tests <samp>backend_present</samp>, <samp>backend_clear</samp> and <samp>backend_fullscreen</samp> (<a href="image-tests.html#in-rasm">image tests</a>). Its first missing part stops an example with one error that names the phase 6 PR that brings it: buffers that shaders reach, textures, uploads and compute in PR 6, indirect draws in PR 7, mesh shaders and more queues in PR 8 (<a href="d3d12.html#in-rasm">Direct3D 12</a>). Still open: the root constants at the start of a Direct3D 12 draw record, which the CPU's draw lists leave 0 for now, a WebGPU backend, and the low-level API's Vulkan names (<b>D69</b>).</p>
+  <p>Vulkan runs every example. The D3D12 backend runs the renderer for examples 01 and 04 (resources, bindless heaps, uploads, compute and indirect draws), checked by the image tests <samp>render_graph</samp> and <samp>compute</samp> besides the <samp>backend_*</samp> ones (<a href="image-tests.html#in-rasm">image tests</a>). A part it does not have yet stops with one error that names the phase 6 PR that brings it: shadows and the other scene examples in PR 7, mesh shaders, 64-bit atomics and more queues in PR 8 (<a href="d3d12.html#in-rasm">Direct3D 12</a>). Still open: a WebGPU backend, and the low-level API's Vulkan names (<b>D69</b>).</p>
 </div>
 
 <h3>Further reading</h3>

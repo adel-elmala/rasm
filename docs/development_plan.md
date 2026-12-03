@@ -337,6 +337,17 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | example 01's push constants, an array of two words | | a `uint2` |
   | anisotropic filtering | the bunny's minified texture filters differently per API on the same GPU: with anisotropy off, D3D12 and Vulkan on the RTX 3060 match pixel for pixel | `render_graph`'s tolerance covers it (threshold 16, 0.4 % of the pixels) |
 
+  `perf_compare.py --backend d3d12` (RTX 3060, Release, 1920 x 1080, 12 rounds; milliseconds, IQR in brackets):
+
+  | Workload | GPU frame, Vulkan | GPU frame, D3D12 | CPU work, Vulkan | CPU work, D3D12 |
+  |---|---|---|---|---|
+  | `backend_clear` | 0.003 (0.000) | 0.002 (0.000) | 0.010 (0.001) | 0.021 (0.010) |
+  | `backend_fullscreen` | 0.056 (0.000) | 0.055 (0.000) | 0.010 (0.000) | 0.021 (0.001) |
+  | `01_render_graph` | 0.310 (0.006) | 0.288 (0.003) | 0.055 (0.022) | 0.069 (0.014) |
+  | `04_compute` | 0.023 (0.000) | 0.018 (0.000) | 0.015 (0.004) | 0.033 (0.013) |
+
+  The GPU does the same work in the same time or less. D3D12's frame costs the CPU 11 to 18 us more, the per-submit cost PR 5 measured (`ExecuteCommandLists` 11.7 us, `begin` 4.8 us), which does not grow with the scene. Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39): nothing flagged, every GPU frame within 0.2 %.
+
   Left for the next PRs: an indirect draw's first instance on DXIL (`D71`, with the glyphs: `SV_StartInstanceLocation`); TAA's packed indices without sampler bits (`D70`'s note); example 06's array of push constants; the host's buffers in video memory where a GPU upload heap exists (`P38`).
 - [ ] **PR 7, the D3D12 GPU-driven scene.** Shadows (cascades and local lights) and the rest of the scene passes on D3D12 (`ExecuteIndirect` with a count, indirect dispatch, culling, Hi-Z and light clusters came with PR 6, for example 01). Examples 02, 05, 09, 11, their image tests on WARP; D3D12 against Vulkan in the PR's perf table, the host's buffers in video memory where the device has a GPU upload heap (`P38`).
 - [ ] **PR 8, D3D12 complete.** Mesh shaders, 64-bit atomics, async compute and the copy queue, MSAA and TAA, particles, OIT, decals; every example in order; CI runs every image test on WARP. Gaps to Vulkan explained.

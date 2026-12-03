@@ -38,15 +38,16 @@ namespace rasm::rhi
         constexpr D3D12_BARRIER_ACCESS ANY_BUFFER_ACCESS = SHADER_ACCESS | D3D12_BARRIER_ACCESS_INDEX_BUFFER | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
                                                            D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
 
-        // Shaders write; an indirect dispatch reads its group counts, and a draw its records, in the indirect stage too.
-        D3D12_BARRIER_SYNC toSync(PipelineStage stages, bool reads)
+        // An indirect dispatch reads its group counts, and a draw its records, in the indirect stage: before a barrier it
+        // has to finish (a write after it may overwrite the records), after it the writes must reach it.
+        D3D12_BARRIER_SYNC toSync(PipelineStage stages)
         {
             D3D12_BARRIER_SYNC sync = D3D12_BARRIER_SYNC_NONE;
             if (hasStage(stages, PipelineStage::COMPUTE))
                 sync |= D3D12_BARRIER_SYNC_COMPUTE_SHADING;
             if (hasStage(stages, PipelineStage::GRAPHICS))
                 sync |= D3D12_BARRIER_SYNC_DRAW;
-            if (reads && sync != D3D12_BARRIER_SYNC_NONE)
+            if (sync != D3D12_BARRIER_SYNC_NONE)
                 sync |= D3D12_BARRIER_SYNC_EXECUTE_INDIRECT;
             return sync;
         }
@@ -353,11 +354,12 @@ namespace rasm::rhi
     // seen by the next submit, and the GPU's by the host once the submit's fence is reached.
     void D3D12CommandBuffer::memoryBarrier(PipelineStage before, PipelineStage after)
     {
-        const D3D12_BARRIER_SYNC syncBefore = toSync(before, false);
-        const D3D12_BARRIER_SYNC syncAfter = toSync(after, true);
+        const D3D12_BARRIER_SYNC syncBefore = toSync(before);
+        const D3D12_BARRIER_SYNC syncAfter = toSync(after);
         if (syncBefore == D3D12_BARRIER_SYNC_NONE || syncAfter == D3D12_BARRIER_SYNC_NONE)
             return;
-        globalBarrier(list.Get(), syncBefore, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, syncAfter, toReadAccess(after));
+        // Each sync scope names an access it has: the indirect stage's is the records' read.
+        globalBarrier(list.Get(), syncBefore, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, syncAfter, toReadAccess(after));
     }
 
     // Textures placed in the same memory: the next one's attachment and storage writes wait for every use of the ones
