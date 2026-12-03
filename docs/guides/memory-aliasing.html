@@ -776,7 +776,7 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
 <table>
   <tr><th>API</th><th>The barrier for a takeover</th></tr>
   <tr><td>Vulkan</td><td>A global memory barrier (<samp>VkMemoryBarrier2</samp>): wait for the stages that used the old resources, flush their writes, before the stages of the new one. Then the image barrier from <samp>UNDEFINED</samp> as usual.</td></tr>
-  <tr><td>Direct3D 12</td><td>An <b>aliasing barrier</b>, <samp>D3D12_RESOURCE_BARRIER_TYPE_ALIASING</samp>, naming the resource before and the resource after (or none, meaning "any").</td></tr>
+  <tr><td>Direct3D 12</td><td>With the old barriers, an <b>aliasing barrier</b>, <samp>D3D12_RESOURCE_BARRIER_TYPE_ALIASING</samp>, naming the resource before and the resource after (or none, meaning "any"). With enhanced barriers, the new resource's barrier from <samp>UNDEFINED</samp>, after the old one's work, with <samp>D3D12_TEXTURE_BARRIER_FLAG_DISCARD</samp> for a render target, depth or UAV texture (RASM's <code>aliasingBarrier</code> adds a global barrier for storage writes).</td></tr>
   <tr><td>Metal</td><td>Resources from a heap are usually not tracked. A <samp>MTLFence</samp>, updated after the old resource's last pass and waited for before the new one's first pass.</td></tr>
 </table>
 </div>
@@ -1041,7 +1041,7 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
   <tr><td>One request per</td><td>resource</td><td>Texture: each color and the depth of a target is its own request, with the target's lifetime (<code>attachmentTextureDescs</code>).</td></tr>
   <tr><td>Asking</td><td>needs from the description</td><td><code>VulkanDevice::getTextureMemoryRequirements</code>, with <code>vkGetDeviceImageMemoryRequirements</code>.</td></tr>
   <tr><td>Packing</td><td>greedy, biggest first, lowest free aligned offset</td><td>The same (<code>rhi::packAliased</code>). Equal sizes keep their order (a stable sort).</td></tr>
-  <tr><td>Memory types</td><td>same mask, or a shared type</td><td>Same kind: one heap per <code>MemoryRequirements::heapKind</code>, an opaque key the backend gives (on Vulkan the exact memory type bits; Direct3D 12 can put its heap tier's split there).</td></tr>
+  <tr><td>Memory types</td><td>same mask, or a shared type</td><td>Same kind: one heap per <code>MemoryRequirements::heapKind</code>, an opaque key the backend gives (on Vulkan the exact memory type bits; on Direct3D 12 0 with resource heap tier 2, and render targets apart from other textures with tier 1).</td></tr>
   <tr><td>Heap</td><td>one allocation</td><td><code>VulkanDevice::createHeap</code>: one dedicated VMA allocation (<code>vmaAllocateMemory</code>), device-local preferred, with the largest alignment. Textures are placed with <code>vmaCreateAliasingImage2</code>.</td></tr>
   <tr><td>When</td><td>once, or every frame</td><td>Once per compile that changes the lifetimes. A resize places a layout again if one of its targets is sized from the window (<code>RenderTargetDesc::swapchainScale</code>), or when <code>Renderer::resizeRenderTarget</code> gives one of its targets a new size; the textures keep their handles.</td></tr>
   <tr><td>First use</td><td>a full write</td><td>The first pass on a target draws it and clears it (<code>RenderGraph::assignAttachmentOps</code>). <code>compile</code> fails if a pass reads a transient target first: <samp>Pass '...' reads a transient render target that no pass before it draws.</samp></td></tr>

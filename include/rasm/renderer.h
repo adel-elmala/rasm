@@ -411,7 +411,7 @@ namespace rasm
         // and the stats overlay. Returns UINT32_MAX, which endGpuTimer ignores, when nothing is measured.
         uint32_t                    beginGpuTimer(const CommandBufferHandle& commandBuffer, const std::string& name);
         void                        endGpuTimer(const CommandBufferHandle& commandBuffer, uint32_t timer);
-        uint32_t                    addBindlessTexture(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = MAX_BINDLESS_TEXTURES);
+        uint32_t                    addBindlessTexture(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
         uint32_t                    getBindlessTextureIndex(const TextureHandle& texture);
         // The render target's color texture for the current frame slot, so fetch it every frame.
         TextureHandle               getRenderTargetTexture(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);

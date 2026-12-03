@@ -100,9 +100,9 @@ namespace rasm
         BufferDesc                          getBufferDesc(const BufferHandle& buffer);
         const TextureDesc&                  getTextureDesc(const TextureHandle& texture);
         VRAMStats                           queryVRAMStats();
-        // Puts the texture in a slot of binding 0 (slot, or a free one for MAX_BINDLESS_TEXTURES) and returns its bindless
-        // index, or UINT32_MAX on failure.
-        uint32_t                            updateBindlessDescriptorSet(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = MAX_BINDLESS_TEXTURES);
+        // Puts the texture in a slot of binding 0 (slot, or a free one for ANY_BINDLESS_SLOT) and returns its bindless
+        // index, or UINT32_MAX on failure. A bindless index it returned may be passed as slot: its low 16 bits are the slot.
+        uint32_t                            updateBindlessDescriptorSet(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
         // What a shader passes to getTexture, or UINT32_MAX for none: the texture's slot in binding 0 of the bindless set,
         // with the bits the backend adds for its sampler (none on Vulkan; D3D12 puts the sampler's heap slot above bit 16).
         uint32_t                            getBindlessTextureIndex(const TextureHandle& texture) const;

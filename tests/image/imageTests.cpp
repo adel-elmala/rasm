@@ -31,9 +31,9 @@
 //   --scenes a,b         only these tests
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
-//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. On a backend the
-//                        renderer does not run on yet (D3D12 until phase 6 PR 6), only the backend_* tests run, and
-//                        every other test is listed as skipped.
+//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs the
+//                        backend_* tests and the renderer's tests marked d3d12 (examples 01 and 04's graphs) so far,
+//                        Metal and WebGPU the backend_* tests; the others are counted as skipped.
 //   --list               print the tests and quit
 //   --stats <file.json>  with --scenes naming one backend_* test: render it at 1920 x 1080, no validation, for --frames
 //                        frames (1000), and write the frame times after --stats-warmup (200) for tools/perf_compare.py
@@ -140,6 +140,8 @@ namespace
     };
 
     using BuildContent = bool (*)(rasm::Engine &, const Assets &, Content &);
+    // A graph of the test's own in place of the scene passes, tone map and the rest (buildGraph).
+    using BuildPasses = bool (*)(rasm::Engine &, const Content &, rasm::CameraHandle, rasm::RenderGraph &);
 
     // A terrain tile and the samples of its heights, which vectors drape on.
     struct DrapeTile
@@ -170,6 +172,8 @@ namespace
         bool picks = false;                      // also checks the content's pick probes, and picks under the centre in the steady frames
         uint32_t exportTile = 0;                 // drawn by Engine::exportView (4 samples, no bloom) in tiles of this size instead of a frame
         BackendScene scene = BackendScene::NONE; // drawn by a RenderContext alone (backendTests.cpp), on every backend
+        BuildPasses passes = nullptr;            // the graph of an example, in place of buildGraph's
+        bool d3d12 = false;                      // an engine test that runs on D3D12 already (phase 6: the others from PRs 7 and 8)
         bool window = false;                     // a backend test that presents through a hidden window's swapchain (Windows)
     };
 
@@ -1764,6 +1768,287 @@ namespace
         }
     }
 
+    // Example 01's scene: its bunny, unlit, seen from its camera.
+    bool buildRenderGraph(rasm::Engine &engine, const Assets & /*assets*/, Content &content)
+    {
+        const rasm::MeshHandle bunny = engine.loadMesh("models/obj/bunny/bunny.obj");
+        const rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
+        if (!bunny.isValid() || !albedo.isValid())
+            return false;
+        std::vector<rasm::TextureHandle> textures = {albedo};
+        addEntity(engine, content, "bunny", bunny, engine.createMaterial(rasm::MaterialType::UNLIT, textures), makeTransform(glm::vec3(0.0f, 0.0f, -10.0f), 0.005f));
+        content.eye = glm::vec3(0.0f, 0.0f, -1.0f);
+        content.center = glm::vec3(0.0f, 0.0f, -10.0f);
+        content.fovY = 45.0f;
+        return true;
+    }
+
+    // Example 04 draws no scene.
+    bool buildNothing(rasm::Engine & /*engine*/, const Assets & /*assets*/, Content & /*content*/)
+    {
+        return true;
+    }
+
+    // What the example graphs' passes keep between frames: made once for the run's engine.
+    struct ExampleGraphState
+    {
+        rasm::RenderTargetHandle scene;
+        rasm::RenderTargetHandle trail;
+        rasm::RenderTargetHandle composite;
+        rasm::PipelineHandle present;
+        rasm::PipelineHandle trailPipeline;
+        rasm::PipelineHandle background;
+        rasm::BufferHandle particles;
+        rasm::PipelineHandle animate;
+        rasm::PipelineHandle draw;
+    };
+
+    ExampleGraphState exampleGraph;
+
+    // Records one full-screen triangle that samples two bindless textures, as example 01 does.
+    void drawFullScreen(rasm::Engine &engine, rasm::RenderContext &ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
+    {
+        const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+        const uint32_t indices[2] = {first, second};
+        ctx.bindPipeline(commandBuffer, pipeline);
+        ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0);
+        ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
+        ctx.draw(commandBuffer, 3);
+    }
+
+    // examples/01_render_graph's graph: the scene passes into an HDR target, a history target that keeps a fading trail,
+    // a pass with two color attachments, and the present pass that samples both. Its shaders are the example's.
+    bool buildRenderGraphPasses(rasm::Engine &engine, const Content &content, rasm::CameraHandle camera, rasm::RenderGraph &graph)
+    {
+        const rasm::Format colorFormat = engine.getRenderContext().getSwapchainImageFormat();
+        exampleGraph.scene = graph.createRenderTarget({.name = "offscreen_rt", .swapchainScale = 1.0f, .colorFormats = {rasm::SCENE_COLOR_FORMAT}, .depthFormat = rasm::Format::D32_SFLOAT});
+        if (!engine.addScenePasses(graph, content.scene, camera, exampleGraph.scene))
+            return false;
+        const std::string fullScreenTriangle = R"(
+            struct VSOutput
+            {
+                float4 Pos : SV_POSITION;
+                float2 UV : TEXCOORD0;
+            };
+
+            [shader("vertex")]
+            VSOutput vertMain(uint vertexID : SV_VertexID)
+            {
+                VSOutput output;
+                output.UV = float2((vertexID << 1) & 2, vertexID & 2);
+                output.Pos = float4(output.UV.x * 2.0 - 1.0, 1.0 - output.UV.y * 2.0, 0.0, 1.0);
+                return output;
+            }
+
+            #include "gpuPtr.slang"
+
+            struct PushConstants
+            {
+                uint2 indices;
+            };
+
+            [[vk::push_constant]]
+            ConstantBuffer<PushConstants> pc;
+        )";
+        exampleGraph.present = engine.createPipeline("present", fullScreenTriangle + R"(
+            [shader("fragment")]
+            float4 fragMain(VSOutput input) : SV_TARGET
+            {
+                float4 color = getTexture(pc.indices[0]).Sample(input.UV);
+                float mask = getTexture(pc.indices[1]).Sample(input.UV).r;
+                if (mask < 0.5)
+                    return float4(0.0, 1.0, 0.0, 1.0);
+                return float4(color.rgb, 1.0);
+            }
+        )");
+        graph.addPass(
+            "Trail",
+            [colorFormat](rasm::PassBuilder &builder)
+            {
+                exampleGraph.trail = builder.createRenderTarget({.name = "trail_rt", .swapchainScale = 1.0f, .colorFormats = {colorFormat}, .depthFormat = rasm::Format::D32_SFLOAT, .history = true});
+                builder.read(exampleGraph.scene);
+                builder.readPrevious(exampleGraph.trail);
+                builder.write(exampleGraph.trail);
+            },
+            [&engine](rasm::RenderContext &ctx)
+            {
+                drawFullScreen(engine, ctx, exampleGraph.trailPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.scene)),
+                               engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(exampleGraph.trail)));
+            });
+        exampleGraph.trailPipeline = engine.createPipeline("trail", fullScreenTriangle + R"(
+            [shader("fragment")]
+            float4 fragMain(VSOutput input) : SV_TARGET
+            {
+                float4 current = getTexture(pc.indices[0]).Sample(input.UV);
+                float4 previous = getTexture(pc.indices[1]).Sample(input.UV);
+                return max(current, previous * 0.85);
+            }
+        )",
+                                                           exampleGraph.trail);
+        graph.addPass(
+            "Background",
+            [colorFormat](rasm::PassBuilder &builder)
+            {
+                exampleGraph.composite = builder.createRenderTarget({.name = "composite_rt", .swapchainScale = 1.0f, .colorFormats = {colorFormat, rasm::Format::R8G8B8A8_UNORM}, .depthFormat = rasm::Format::D32_SFLOAT});
+                builder.read(exampleGraph.trail);
+                builder.write(exampleGraph.composite);
+            },
+            [&engine](rasm::RenderContext &ctx)
+            { drawFullScreen(engine, ctx, exampleGraph.background, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.trail)), 0); });
+        exampleGraph.background = engine.createPipeline("background", fullScreenTriangle + R"(
+            struct Targets
+            {
+                float4 color : SV_TARGET0;
+                float4 mask : SV_TARGET1;
+            };
+
+            [shader("fragment")]
+            Targets fragMain(VSOutput input)
+            {
+                Targets targets;
+                targets.color = getTexture(pc.indices[0]).Sample(input.UV);
+                targets.mask = float4(targets.color.a < 0.5 ? 0.0 : 1.0);
+                return targets;
+            }
+        )",
+                                                        exampleGraph.composite);
+        graph.addPass(
+            "Present",
+            [](rasm::PassBuilder &builder)
+            {
+                builder.read(exampleGraph.composite);
+                builder.writeSwapchain();
+            },
+            [&engine](rasm::RenderContext &ctx)
+            {
+                drawFullScreen(engine, ctx, exampleGraph.present, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.composite, 0)),
+                               engine.getBindlessTextureIndex(engine.getRenderTargetTexture(exampleGraph.composite, 1)));
+            });
+        return exampleGraph.present.isValid() && exampleGraph.trailPipeline.isValid() && exampleGraph.background.isValid();
+    }
+
+    struct ComputePushConstants
+    {
+        uint64_t positions;
+        uint32_t count;
+        float time;
+    };
+
+    struct ComputeDrawPushConstants
+    {
+        uint64_t positions;
+        float aspect;
+        uint32_t count;
+    };
+
+    // examples/04_compute's graph: a compute pass writes a storage buffer of positions, at the time of the example's
+    // frame 10, and a draw pass pulls its triangles' corners from it. Its shaders are the example's.
+    bool buildComputePasses(rasm::Engine &engine, const Content & /*content*/, rasm::CameraHandle /*camera*/, rasm::RenderGraph &graph)
+    {
+        constexpr uint32_t PARTICLE_COUNT = 4096;
+        constexpr float TIME = 10.0f / 60.0f;
+        if (!exampleGraph.particles.isValid())
+        {
+            exampleGraph.particles = engine.createBuffer({.name = "Particle Positions", .usage = rasm::BufferUsage::STORAGE, .size = uint64_t{PARTICLE_COUNT} * 2 * sizeof(float)});
+            exampleGraph.animate = engine.createComputePipeline("animate", R"(
+                #include "gpuPtr.slang"
+
+                struct PushConstants
+                {
+                    GpuPtr<float2> positions;
+                    uint count;
+                    float time;
+                };
+
+                [[vk::push_constant]]
+                ConstantBuffer<PushConstants> pc;
+
+                [shader("compute")]
+                [numthreads(64, 1, 1)]
+                void compMain(uint3 id : SV_DispatchThreadID)
+                {
+                    uint i = id.x;
+                    if (i >= pc.count)
+                        return;
+                    float radius = sqrt((i + 0.5) / pc.count) * (0.85 + 0.1 * sin(pc.time * 2.0 - i * 0.004));
+                    float angle = i * 2.39996 + pc.time * 0.3;
+                    pc.positions[i] = float2(cos(angle), sin(angle)) * radius;
+                }
+            )");
+            exampleGraph.draw = engine.createPipeline("particles", R"(
+                #include "gpuPtr.slang"
+
+                struct PushConstants
+                {
+                    GpuPtr<float2> positions;
+                    float aspect;
+                    uint count;
+                };
+
+                [[vk::push_constant]]
+                ConstantBuffer<PushConstants> pc;
+
+                struct VSOutput
+                {
+                    float4 pos : SV_POSITION;
+                    float3 color : COLOR0;
+                };
+
+                [shader("vertex")]
+                VSOutput vertMain(uint vertexID : SV_VertexID)
+                {
+                    uint particle = vertexID / 3;
+                    uint corner = vertexID % 3;
+                    float angle = corner * 2.0943951;
+                    float2 offset = float2(cos(angle), sin(angle)) * 0.008;
+                    float2 center = pc.positions[particle];
+                    VSOutput output;
+                    output.pos = float4((center.x + offset.x) / pc.aspect, center.y + offset.y, 0.0, 1.0);
+                    float t = float(particle) / pc.count;
+                    output.color = 0.5 + 0.5 * cos(6.2831853 * (t + float3(0.0, 0.33, 0.67)));
+                    return output;
+                }
+
+                [shader("fragment")]
+                float4 fragMain(VSOutput input) : SV_TARGET
+                {
+                    return float4(input.color, 1.0);
+                }
+            )");
+        }
+        if (!exampleGraph.particles.isValid() || !exampleGraph.animate.isValid() || !exampleGraph.draw.isValid())
+            return false;
+        const uint64_t positions = engine.getRenderContext().getBufferDeviceAddress(exampleGraph.particles);
+        graph.addComputePass(
+            "Animate",
+            [](rasm::PassBuilder &builder)
+            { builder.write(exampleGraph.particles); },
+            [&engine, positions](rasm::RenderContext &ctx)
+            {
+                const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+                const ComputePushConstants pushConstants = {.positions = positions, .count = PARTICLE_COUNT, .time = TIME};
+                ctx.bindPipeline(commandBuffer, exampleGraph.animate);
+                ctx.pushConstants(commandBuffer, exampleGraph.animate, &pushConstants, sizeof(pushConstants));
+                ctx.dispatch(commandBuffer, PARTICLE_COUNT / 64);
+            });
+        graph.addPass(
+            "Draw",
+            [](rasm::PassBuilder &builder)
+            {
+                builder.read(exampleGraph.particles);
+                builder.writeSwapchain();
+            },
+            [&engine, positions](rasm::RenderContext &ctx)
+            {
+                const rasm::CommandBufferHandle commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+                const ComputeDrawPushConstants pushConstants = {.positions = positions, .aspect = static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), .count = PARTICLE_COUNT};
+                ctx.bindPipeline(commandBuffer, exampleGraph.draw);
+                ctx.pushConstants(commandBuffer, exampleGraph.draw, &pushConstants, sizeof(pushConstants));
+                ctx.draw(commandBuffer, PARTICLE_COUNT * 3);
+            });
+        return true;
+    }
+
     // clang-format off
     const ImageTest TESTS[] = {
         // Every backend's first tests (phase 6): a clear and a full-screen pass, with no renderer, and the pass again
@@ -1775,6 +2060,15 @@ namespace
         {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
         {.name = "backend_clear",       .build = nullptr, .threshold = 1, .fraction = 0.0,   .scene = BackendScene::CLEAR},
         {.name = "backend_fullscreen",  .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::FULLSCREEN},
+        // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit bunny, a history target and
+        // two color attachments sampled by later passes; a compute pass that writes a storage buffer a draw then reads.
+        // Each GPU filters the bunny's minified texture anisotropically its own way: against lavapipe, 0.25 % of the
+        // pixels are more than 16 off on WARP, 0.31 % with D3D12 and 0.24 % with Vulkan on an RTX 3060, whose two APIs
+        // match pixel for pixel with anisotropy off. The particles are triangles of 1 to 2 pixels whose corners come from
+        // sin and cos, which each compiler rounds its own way, so whole pixels flip: 0.22 % on WARP, 0.40 % and 0.33 %
+        // with D3D12 and Vulkan on the RTX 3060.
+        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .d3d12 = true},
+        {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses, .d3d12 = true},
         {.name = "helmet_ibl",    .build = buildHelmet},
         {.name = "sponza",        .build = buildSponza},
         {.name = "alpha_modes",   .build = buildAlphaModes},
@@ -2161,7 +2455,9 @@ namespace
         engine.resetCameraHistory(camera);
         engine.setDebugView(test.view);
         engine.setMeshletPath(test.meshlets);
-        engine.setComputePoints(test.computePoints);
+        // Asked only on a change: a device without 64-bit atomics warns when they are asked for.
+        if (engine.getComputePoints() != test.computePoints)
+            engine.setComputePoints(test.computePoints);
 
         // A views test draws through Engine::render: the view texture first, then the split screen, the map, and the
         // security camera in the second window. With viewShadows the perspective views draw the sun's shadow: the split
@@ -2202,7 +2498,7 @@ namespace
             else
                 graph.execute(camera);
         };
-        if (!test.views && test.exportTile == 0 && !buildGraph(engine, test, *content, camera, graph, sceneTarget))
+        if (!test.views && test.exportTile == 0 && !(test.passes != nullptr ? test.passes(engine, *content, camera, graph) : buildGraph(engine, test, *content, camera, graph, sceneTarget)))
         {
             engine.setDebugView(rasm::DebugView::NONE);
             engine.setMeshletPath(rasm::MeshletPath::OFF);
@@ -2442,15 +2738,16 @@ namespace
         return static_cast<bool>(file);
     }
 
-    // Only Vulkan runs the renderer so far; on another backend only the backend tests run (development plan, phase 6).
-    bool rendererRuns(rasm::Backend backend)
-    {
-        return backend == rasm::Backend::VULKAN;
-    }
-
     bool isEngineTest(const ImageTest &test)
     {
         return test.scene == BackendScene::NONE;
+    }
+
+    // Vulkan runs every test. D3D12 runs the renderer's tests marked d3d12 so far, and Metal and WebGPU none of them
+    // (development plan, phase 6).
+    bool runsOnBackend(const ImageTest &test, rasm::Backend backend)
+    {
+        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || (backend == rasm::Backend::DX12 && test.d3d12);
     }
 
     // One engine for every test, so the pipelines are compiled once, from source: no disk caches, so every run takes the
@@ -2459,10 +2756,16 @@ namespace
     {
         std::vector<Rendered> rendered;
         bool engineTests = false;
+        uint32_t skipped = 0;
         for (const ImageTest &test : TESTS)
         {
             if (!isRun(options, test))
                 continue;
+            if (!runsOnBackend(test, options.backend))
+            {
+                ++skipped;
+                continue;
+            }
             if (isEngineTest(test))
             {
                 engineTests = true;
@@ -2472,16 +2775,10 @@ namespace
             failed += runBackendTest(options, test, rendered) ? 0 : 1;
             std::fflush(stdout);
         }
+        if (skipped > 0)
+            std::printf("skipped: %u tests that need parts of the renderer this backend does not run yet (development plan, phase 6, PRs 7 and 8).\n", skipped);
         if (!engineTests)
             return true;
-        if (!rendererRuns(options.backend))
-        {
-            uint32_t skipped = 0;
-            for (const ImageTest &test : TESTS)
-                skipped += isRun(options, test) && isEngineTest(test) ? 1 : 0;
-            std::printf("skipped: the %u tests that render with the renderer, which does not run on this backend yet (development plan, phase 6, PRs 6 to 8).\n", skipped);
-            return true;
-        }
 
         const rasm::EngineConfig config = {
             .appName = "rasm_image_tests",
@@ -2507,7 +2804,7 @@ namespace
         for (size_t i = 0; i < std::size(TESTS); ++i)
         {
             const ImageTest &test = TESTS[i];
-            if (!isRun(options, test) || !isEngineTest(test))
+            if (!isRun(options, test) || !isEngineTest(test) || !runsOnBackend(test, options.backend))
                 continue;
             ++run;
             failed += runTest(engine, assets, camera, options, test, built, rendered) ? 0 : 1;

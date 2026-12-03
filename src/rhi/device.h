@@ -107,8 +107,12 @@ namespace rasm::rhi
         uint32_t                            bytes               = 0;
     };
 
+    // A full chain of the largest texture any GPU allows (32768) has 16 levels.
+    constexpr uint32_t                      MAX_TEXTURE_MIPS    = 16;
+
     FormatBlock                             getFormatBlock(Format format);
     uint64_t                                getTextureLevelSize(Format format, uint32_t width, uint32_t height);
+    uint32_t                                getMipLevelCount(const TextureDesc& desc);
 
     // Textures of one heap kind may share a heap. The kind is the backend's own key (Vulkan: the memory types that fit).
     struct MemoryRequirements

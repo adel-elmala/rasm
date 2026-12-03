@@ -7,7 +7,8 @@
 
 namespace rasm::rhi
 {
-    bool D3D12DescriptorHeap::initialize(ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t heapCapacity, bool shaderVisible, const std::string &heapName)
+    bool D3D12DescriptorHeap::initialize(ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type, uint32_t heapCapacity, bool shaderVisible, const std::string &heapName, uint32_t first,
+                                         uint32_t slotsPerRun)
     {
         const D3D12_DESCRIPTOR_HEAP_DESC desc = {.Type = type,
                                                  .NumDescriptors = heapCapacity,
@@ -23,6 +24,8 @@ namespace rasm::rhi
         cpuStart = heap->GetCPUDescriptorHandleForHeapStart();
         increment = device->GetDescriptorHandleIncrementSize(type);
         capacity = heapCapacity;
+        step = slotsPerRun;
+        next = first;
         name = heapName;
         return true;
     }
@@ -41,12 +44,13 @@ namespace rasm::rhi
             freeSlots.pop_back();
             return slot;
         }
-        if (next == capacity)
+        if (capacity - next < step)
         {
             spdlog::error("D3D12: the descriptor heap '{}' is full ({} descriptors).", name, capacity);
             return NO_DESCRIPTOR;
         }
-        return next++;
+        next += step;
+        return next - step;
     }
 
     void D3D12DescriptorHeap::free(uint32_t slot)

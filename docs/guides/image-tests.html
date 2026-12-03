@@ -323,7 +323,7 @@
     <line x1="500" y1="220" x2="500" y2="250" class="arrow ok" marker-end="url(#ah-ok)"/>
     <text x="500" y="270" class="mid small">a table: test, result, share over T, largest difference, seconds</text>
   </svg>
-  <figcaption>One engine runs all the renderer's tests, so lavapipe compiles each pipeline once. On a backend the renderer does not run on yet (D3D12), only the <samp>backend_*</samp> tests run, and the runner prints how many it skipped.</figcaption>
+  <figcaption>One engine runs all the renderer's tests, so lavapipe compiles each pipeline once. On D3D12 the <samp>backend_*</samp> tests run, and of the renderer's tests those marked <code>d3d12</code> (<samp>render_graph</samp> and <samp>compute</samp>, the graphs of examples 01 and 04); the runner prints how many it skipped.</figcaption>
 </figure>
 
 <h3>The tests</h3>
@@ -368,7 +368,7 @@
   <tr><td>An asset that can't be stored</td><td>Sponza (CRYENGINE Limited License) is fetched from a pinned commit of KhronosGroup/glTF-Sample-Assets into <samp>build/test-assets/</samp>.</td></tr>
   <tr><td>Run the driver only on request</td><td><code>tools/image_tests.py</code> downloads and runs Mesa only with <code class="lang-text">--lavapipe</code>; <code>verify-change</code> calls it only with <code class="lang-text">--images</code>. The presets' <code class="lang-text">ctest</code> leaves out the label <code class="lang-text">image</code>.</td></tr>
   <tr><td>Real GPUs</td><td>Not against the goldens: <code>verify-change</code> compares every example with a baseline taken on the same machine. The <samp>backend_*</samp> tests are the exception: they pass against the goldens on a GPU too.</td></tr>
-  <tr><td>Another backend</td><td><samp>--backend d3d12</samp> (a build with <code>RASM_D3D12</code>) runs the <samp>backend_*</samp> tests on D3D12, with the debug layer and GPU-based validation, against the lavapipe goldens. The renderer's tests are listed as skipped (<samp>skipped: the N tests that render with the renderer ...</samp>) until it runs on D3D12 (development plan, phase 6, PRs 6 to 8). With <samp>--warp</samp> the script downloads (once) WARP, Microsoft's CPU rasterizer for D3D12, from the <samp>Microsoft.Direct3D.WARP</samp> NuGet package 1.0.22 (SHA-256 checked, test only), sets <code>RASM_D3D12_WARP</code> to its <samp>d3d10warp.dll</samp>, and fails when the log's adapter is not that file; without it, D3D12 runs on the GPU. <samp>--update</samp> runs only on lavapipe with Vulkan: the goldens stay lavapipe's (<a href="d3d12.html">Direct3D 12</a>).</td></tr>
+  <tr><td>Another backend</td><td><samp>--backend d3d12</samp> (a build with <code>RASM_D3D12</code>) runs the <samp>backend_*</samp> tests on D3D12, with the debug layer and GPU-based validation, against the lavapipe goldens, and the renderer's tests marked <code>d3d12</code>, <samp>render_graph</samp> and <samp>compute</samp> (examples 01 and 04's graphs, <code>BuildPasses</code>). The others are counted as skipped (<samp>skipped: N tests that need parts of the renderer this backend does not run yet ...</samp>) until D3D12 runs them (development plan, phase 6, PRs 7 and 8). With <samp>--warp</samp> the script downloads (once) WARP, Microsoft's CPU rasterizer for D3D12, from the <samp>Microsoft.Direct3D.WARP</samp> NuGet package 1.0.22 (SHA-256 checked, test only), sets <code>RASM_D3D12_WARP</code> to its <samp>d3d10warp.dll</samp>, and fails when the log's adapter is not that file; without it, D3D12 runs on the GPU. <samp>--update</samp> runs only on lavapipe with Vulkan: the goldens stay lavapipe's (<a href="d3d12.html">Direct3D 12</a>).</td></tr>
   <tr><td>Continuous integration</td><td>The Windows job runs the tests after the Release tests (about 1 minute), then the step <samp>D3D12 image tests on WARP</samp> (<samp>--backend d3d12 --warp</samp>), and uploads <samp>actual.png</samp>, <samp>expected.png</samp> and <samp>diff.png</samp> as <samp>image-test-failures</samp> when one fails.</td></tr>
 </table>
 </div>
@@ -381,7 +381,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The tests, scenes and compare</td><td><code>tests/image/imageTests.cpp</code>: the <code>TESTS</code> table, <code>buildGraph</code>, <code>renderTest</code>, <code>compareImages</code>, <code>runTests</code>, <code>rendererRuns</code></td></tr>
+  <tr><td>The tests, scenes and compare</td><td><code>tests/image/imageTests.cpp</code>: the <code>TESTS</code> table, <code>buildGraph</code>, <code>renderTest</code>, <code>compareImages</code>, <code>runTests</code>, <code>runsOnBackend</code></td></tr>
   <tr><td>The backend tests</td><td><code>tests/image/backendTests.cpp</code>: <code>renderBackendTest</code>, a <code>RenderContext</code> with no renderer; <code>runBackendTest</code> in <code>tests/image/imageTests.cpp</code></td></tr>
   <tr><td>The goldens</td><td><code>tests/golden/lavapipe/</code></td></tr>
   <tr><td>Fetch, run, report</td><td><code>tools/image_tests.py</code> (<code class="lang-text">--lavapipe</code>, <code class="lang-text">--update</code>, <code class="lang-text">--scenes</code>, <code class="lang-text">--backend</code>, <code class="lang-text">--warp</code>, <code class="lang-text">--fetch-only</code>)</td></tr>

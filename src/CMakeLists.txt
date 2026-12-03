@@ -147,6 +147,7 @@ if (RASM_D3D12)
         "rhi/d3d12/d3d12CommandBuffer.cpp"
         "rhi/d3d12/d3d12DescriptorHeap.cpp"
         "rhi/d3d12/d3d12Device.cpp"
+        "rhi/d3d12/d3d12PipelineCache.cpp"
         "rhi/d3d12/d3d12Queue.cpp"
         "rhi/d3d12/d3d12Swapchain.cpp"
         "rhi/d3d12/d3d12Utils.cpp"

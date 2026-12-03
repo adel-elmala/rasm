@@ -12,6 +12,10 @@
 // Shaders read a reference only in the forms every target has: (*p).field, p[i], p + n, isNull(p), notNull(p) and the
 // atomic functions below. 0 is null, and adding to a reference adds to its offset.
 //
+// On DXIL a load reads the buffer through its SRV, which need not see what the same dispatch or draw wrote through the
+// UAV: a load of data that this dispatch wrote (the same thread before, or other threads before a barrier) is
+// loadWritten(p, i), which reads through the UAV. Data an earlier dispatch wrote, past a barrier, is read with p[i].
+//
 // A store to one field, or an atomic on one, goes through storeField and the atomic*Field forms below: DXIL has no
 // reference to a field. On it Slang 2026.2 makes p[i].field = v a load and a store of the whole element (a store another
 // thread made to the element in between is lost), stops with an internal error on p[i].array[j] = v, and (*p).field is
@@ -42,6 +46,8 @@ struct GpuPtr<T>
 }
 
 [ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
+// A load through the UAV, which sees what this dispatch or draw wrote before it (the SRV's loads may not).
+[ForceInline] __generic<T> T loadWritten(GpuPtr<T> p, uint index) { return getWriteBuffer(p.bits).Load<T>(uint(p.bits) + index * sizeof(T)); }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> result = { p.bits + count * sizeof(T) }; return result; }
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
@@ -130,7 +136,11 @@ BindlessCubeTexture getCubeTexture(uint index)
 
 Texture2DMS<float4> getMsTexture(uint index)        { return *DescriptorHandle<Texture2DMS<float4>>(uint2(index & 0xFFFF, 0)); }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return *DescriptorHandle<Texture2DMS<float>>(uint2(index & 0xFFFF, 0)); }
-RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<RWTexture2DArray<float4>>(uint2(index, 0)); }
+
+// The storage images come after the textures' slots in the heap: MAX_BINDLESS_TEXTURES (rasm/types.h) is the first.
+static const uint STORAGE_IMAGE_HEAP_BASE = 65536;
+
+RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<RWTexture2DArray<float4>>(uint2(STORAGE_IMAGE_HEAP_BASE + index, 0)); }
 
 #elif defined(RASM_WGSL)
 
@@ -142,6 +152,9 @@ typealias GpuPtr<T> = T*;
 
 [ForceInline] __generic<T> bool isNull(GpuPtr<T> p)   { return p == nullptr; }
 [ForceInline] __generic<T> bool notNull(GpuPtr<T> p)  { return p != nullptr; }
+
+// p[index]: a pointer's loads see every earlier write of the dispatch on SPIR-V.
+#define loadWritten(p, index)                   ((p)[index])
 
 // HLSL's Interlocked functions on p[index], with their other arguments after index: the value (compare and value for
 // atomicCompareExchange), then the out variable for the original value, if any.

@@ -46,7 +46,7 @@ const SECTIONS = [
         pages: [
             { path: "guides/graphics-apis-rhi.html",     title: "Graphics APIs and the RHI",           blurb: "What Vulkan, D3D12, Metal and WebGPU share, and the layer on top." },
             { path: "guides/vulkan-loader.html",         title: "The Vulkan loader",                   blurb: "How a call reaches the driver, and why RASM loads Vulkan at run time." },
-            { path: "guides/d3d12.html",                 title: "Direct3D 12",                         blurb: "D3D12 for a Vulkan reader: the Agility SDK, descriptor heaps, root signatures, enhanced barriers, DXGI." },
+            { path: "guides/d3d12.html",                 title: "Direct3D 12",                         blurb: "D3D12 for a Vulkan reader: the Agility SDK, descriptor heaps, root signatures, enhanced barriers, ExecuteIndirect, DXGI." },
             { path: "guides/shader-caching.html",        title: "Shader and pipeline caches",          blurb: "Keep compiled shaders and pipelines on disk, and know when they are stale." },
             { path: "guides/shader-warmup.html",         title: "Shader warm-up",                      blurb: "Compile every shader a frame can need on workers, before a frame asks for it." },
             { path: "guides/frames-in-flight.html",      title: "Frames in flight",                    blurb: "The CPU and the GPU work on different frames at once." },

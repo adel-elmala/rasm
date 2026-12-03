@@ -2,7 +2,6 @@
 #include "rhi/vulkan/vulkanCommandBuffer.h"
 #include "rhi/vulkan/vulkanSwapchain.h"
 #include "rhi/vulkan/vulkanUtils.h"
-#include "rhi/mipChain.h"
 #include "rhi/vulkan/vulkanSurface.h"
 
 #include "spdlog/spdlog.h"
@@ -416,20 +415,6 @@ namespace rasm::rhi
             return false;
         }
 
-        // Only sampled RGBA8 images get the full chain by default (RenderContext::fillTexture makes it). Render targets and
-        // other formats keep one level, unless the desc asks for more; a count past the full chain is clamped to it.
-        uint32_t mipLevelCount(const TextureDesc &desc)
-        {
-            const uint32_t fullChain = std::min(getFullMipCount(desc.width, desc.height), MAX_TEXTURE_MIPS);
-            if (desc.mipLevels > 0)
-                return std::min(desc.mipLevels, fullChain);
-            if (desc.usage == TextureUsage::SAMPLED &&
-                (desc.format == Format::R8G8B8A8_UNORM || desc.format == Format::R8G8B8A8_SRGB ||
-                 desc.format == Format::B8G8R8A8_SRGB))
-                return fullChain;
-            return 1;
-        }
-
         // An image used by several queue families is shared by them (VulkanDevice::getImageFamilies). Concurrent sharing
         // needs no ownership transfers between the queues; some GPUs compress such images less.
         // A sampled texture is filled either on the host (host image copy) or by a copy from the staging ring.
@@ -803,7 +788,7 @@ namespace rasm::rhi
 
         auto *texture = new VulkanTexture();
         texture->desc = desc;
-        texture->mipLevels = mipLevelCount(desc);
+        texture->mipLevels = getMipLevelCount(desc);
 
         // Sampled textures share VMA's blocks, so making or freeing one is rarely a vkAllocateMemory or vkFreeMemory
         // (P22); attachments and storage textures, few and often large, get their own. No image asks for host access: a
@@ -852,7 +837,7 @@ namespace rasm::rhi
     {
         uint32_t familyCount = 0;
         const uint32_t *families = getImageFamilies(desc, usesHostCopy(desc), familyCount);
-        const VkImageCreateInfo imageInfo = imageCreateInfo(desc, mipLevelCount(desc), usesHostCopy(desc), families, familyCount);
+        const VkImageCreateInfo imageInfo = imageCreateInfo(desc, getMipLevelCount(desc), usesHostCopy(desc), families, familyCount);
         const VkDeviceImageMemoryRequirements info = {.sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS, .pCreateInfo = &imageInfo};
         VkMemoryRequirements2 requirements = {.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
         vk.vkGetDeviceImageMemoryRequirements(device.device, &info, &requirements);
@@ -889,7 +874,7 @@ namespace rasm::rhi
         if (!fitsDevice(desc, physicalDevice.properties.limits))
             return nullptr;
 
-        const uint32_t mipLevels = mipLevelCount(desc);
+        const uint32_t mipLevels = getMipLevelCount(desc);
         const bool hostCopy = usesHostCopy(desc);
         uint32_t familyCount = 0;
         const uint32_t *families = getImageFamilies(desc, hostCopy, familyCount);

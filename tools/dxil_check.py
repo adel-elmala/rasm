@@ -1,6 +1,6 @@
 """Every shader of the warm-up list compiled to DXIL, shader model 6.6, with its structs checked against the C++ ones:
-the check that the shaders stay portable to D3D12 (development plan, phase 6), which CI runs. Compile only: there is no
-D3D12 device yet.
+the check that the shaders stay portable to D3D12 (development plan, phase 6), which CI runs. Compile only: the D3D12
+image tests run what the D3D12 backend draws.
 
     python tools/dxil_check.py [--cook <rasm-cook>] [--shaders shaders] [--jobs N]
 

@@ -1,10 +1,13 @@
 #include "rhi/device.h"
+#include "rhi/mipChain.h"
 #include "rhi/vulkan/vulkanDevice.h"
 #if defined(RASM_D3D12)
 #include "rhi/d3d12/d3d12Device.h"
 #endif
 
 #include "spdlog/spdlog.h"
+
+#include <algorithm>
 
 namespace rasm::rhi
 {
@@ -63,6 +66,20 @@ namespace rasm::rhi
         const uint64_t blocksX = (width + block.width - 1) / block.width;
         const uint64_t blocksY = (height + block.height - 1) / block.height;
         return blocksX * blocksY * block.bytes;
+    }
+
+    // Only sampled RGBA8 images get the full chain by default (RenderContext::fillTexture makes it). Render targets and
+    // other formats keep one level, unless the desc asks for more; a count past the full chain is clamped to it.
+    uint32_t getMipLevelCount(const TextureDesc &desc)
+    {
+        const uint32_t fullChain = std::min(getFullMipCount(desc.width, desc.height), MAX_TEXTURE_MIPS);
+        if (desc.mipLevels > 0)
+            return std::min(desc.mipLevels, fullChain);
+        if (desc.usage == TextureUsage::SAMPLED &&
+            (desc.format == Format::R8G8B8A8_UNORM || desc.format == Format::R8G8B8A8_SRGB ||
+             desc.format == Format::B8G8R8A8_SRGB))
+            return fullChain;
+        return 1;
     }
 
     std::unique_ptr<Device> createDevice(Backend backend, const DeviceDesc &desc)
