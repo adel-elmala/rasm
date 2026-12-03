@@ -1767,6 +1767,7 @@ namespace rasm
             destroyViewBuffer(ctx, view.pointRaster[i]);
             destroyViewBuffer(ctx, view.glyphCull[i]);
             destroyViewBuffer(ctx, view.weightedRange[i]);
+            destroyViewBuffer(ctx, view.weightedRangeRead[i]);
             destroyViewBuffer(ctx, view.particleDraws[i]);
             destroyViewBuffer(ctx, view.particleDepth[i]);
         }

@@ -158,6 +158,9 @@ namespace rasm
         bool                            drawAdditive                                                        = false;
         RenderTargetHandle              weightedTarget                                                      = {};   // the weighted sums, coverage and motion (getWeightedTargetDesc), made at the first weighted frame
         BufferHandle                    weightedRange[MAX_FRAMES_IN_FLIGHT]                                 = {};   // the cull's nearest and farthest weighted depth, read back two frames later
+        BufferHandle                    weightedRangeRead[MAX_FRAMES_IN_FLIGHT]                             = {};   // its copy at the frame's end, in host-cached memory (P42)
+        bool                            copyWeightedRange                                                   = false;    // this frame emptied its slot's words: the frame's end copies them
+        bool                            weightedRangeCopied[MAX_FRAMES_IN_FLIGHT]                           = {};   // the slot's copy holds words a frame's end copied
         WeightedRange                   weightedDepths                                                      = {};   // the span of the weights over frames
         uint32_t                        groupCount                                                          = 0;
         uint32_t                        hizLevelCount                                                       = 0;

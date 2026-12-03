@@ -48,6 +48,15 @@ namespace rasm
         {
             return std::ceil(value / step) * step;
         }
+
+        // The slot's words start over, and the frame's end copies them for the host (P42).
+        void emptyWeightedRange(RenderContext &ctx, SceneView &view, uint32_t frame)
+        {
+            if (!view.weightedRange[frame].isValid())
+                return;
+            ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+            view.copyWeightedRange = true;
+        }
     }
 
     RenderTargetDesc getWeightedTargetDesc(const RenderTargetDesc &sceneTarget)
@@ -146,8 +155,7 @@ namespace rasm
         sceneData.additiveRun = late ? view.additiveRun : gfx::MAX_DRAW_RUNS;
         if (view.debugView != DebugView::NONE)
         {
-            if (view.weightedRange[frame].isValid())
-                ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+            emptyWeightedRange(ctx, view, frame);
             return;
         }
 
@@ -171,8 +179,7 @@ namespace rasm
         // what its own cull wrote.
         if (!weightedRun && !weightedGlyphs && !weightedParticles)
         {
-            if (view.weightedRange[frame].isValid())
-                ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+            emptyWeightedRange(ctx, view, frame);
             return;
         }
         // With motion (TAA) the coverage shares a target with the motion sums, as its alpha: two targets, not three.
@@ -232,17 +239,22 @@ namespace rasm
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT && !view.weightedRange[i].isValid(); ++i)
         {
             view.weightedRange[i] = ctx.createBuffer({.name = "Weighted Range " + std::to_string(i), .usage = BufferUsage::STORAGE, .size = sizeof(EMPTY_RANGE), .hostVisible = true, .hostReadable = true, .gpuAtomics = true});
-            if (!view.weightedRange[i].isValid() || !ctx.fillBuffer(view.weightedRange[i], EMPTY_RANGE, sizeof(EMPTY_RANGE)))
+            view.weightedRangeRead[i] = ctx.createBuffer({.name = "Weighted Range Readback " + std::to_string(i), .usage = BufferUsage::TRANSFER, .size = sizeof(EMPTY_RANGE), .hostReadable = true});
+            view.weightedRangeCopied[i] = false;
+            if (!view.weightedRange[i].isValid() || !view.weightedRangeRead[i].isValid() || !ctx.fillBuffer(view.weightedRange[i], EMPTY_RANGE, sizeof(EMPTY_RANGE)))
             {
                 spdlog::error("Failed to create a weighted blend range buffer; the scene is drawn without its weighted materials.");
                 return;
             }
         }
 
-        // This slot's frame before wrote its words, and the fence wait covered it.
+        // This slot's frame before wrote its words, and the frame's end copied them into host-cached memory, which the
+        // fence wait covered (the words themselves are in memory the CPU reads uncached, P42). A buffer just made holds
+        // its empty words.
         uint32_t words[2] = {EMPTY_RANGE[0], EMPTY_RANGE[1]};
-        ctx.readBuffer(view.weightedRange[frame], words, sizeof(words));
-        ctx.fillBuffer(view.weightedRange[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE));
+        if (view.weightedRangeCopied[frame])
+            ctx.readBuffer(view.weightedRangeRead[frame], words, sizeof(words));
+        emptyWeightedRange(ctx, view, frame);
         const bool orthographic = sceneData.projection[3][3] != 0.0f;
         if (words[0] <= words[1])
             stepWeightedRange(view.weightedDepths, fromDepthBits(words[0]), fromDepthBits(words[1]), orthographic, deltaTime);
