@@ -790,13 +790,13 @@ float takeCpuWaitMs();</pre>
     const DescriptorSetHandle&amp; bindlessSet,
     const TextureHandle&amp; texture,
     SamplerType sampler = SamplerType::LINEAR_REPEAT,
-    uint32_t slot = MAX_BINDLESS_TEXTURES);</pre>
+    uint32_t slot = ANY_BINDLESS_SLOT);</pre>
   <div class="body">
     <p>Writes <code>texture</code> with <code>sampler</code> into a slot of the bindless set and returns the texture's bindless index, which shaders pass to <code>getTexture</code> (the slot on Vulkan; see <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a>). The descriptor promises the sampled layout, so the texture must be in it when a shader reads it. A texture holds one slot until it is destroyed; <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a> gives it. <a href="materials.html#addBindlessTexture">Renderer::addBindlessTexture</a> calls this.</p>
     <dl>
-      <dt>slot</dt><dd><code>MAX_BINDLESS_TEXTURES</code> (the default): the texture's own slot when it has one, unchanged (a frame in flight may sample it; another sampler logs an error: make a second texture), else a freed slot, else the next one never used. A smaller value takes that slot: the texture that held it loses it, and the texture gives back the slot it had. A slot that waits for the GPU after a destroy is refused. Only name a slot no frame in flight samples.</dd>
+      <dt>slot</dt><dd><code>ANY_BINDLESS_SLOT</code> (the default; <code>MAX_BINDLESS_TEXTURES</code> still means it on Vulkan): the texture's own slot when it has one, unchanged (a frame in flight may sample it; another sampler logs an error: make a second texture), else a freed slot, else the next one never used. A slot, or a bindless index this returned (its slot is the index without the sampler's bits), takes that slot: the texture that held it loses it, and the texture gives back the slot it had. A slot that waits for the GPU after a destroy is refused. Only name a slot no frame in flight samples.</dd>
     </dl>
-    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots (other than <code>MAX_BINDLESS_TEXTURES</code>) or an unknown set or texture.</p>
+    <p><span class="tag">errors</span> When every slot is held or still waits for the GPU, it logs how many wait and returns <code>UINT32_MAX</code>, as does a slot past the set's slots or an unknown set or texture.</p>
   </div>
 </div>
 

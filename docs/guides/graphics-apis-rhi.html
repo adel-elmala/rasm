@@ -634,7 +634,7 @@
     <rect x="250" y="328" width="150" height="74" rx="6" class="box"/>
     <text x="325" y="350" class="mid mono">D3D12Device ...</text>
     <text x="325" y="368" class="mid small">src/rhi/d3d12/</text>
-    <text x="325" y="386" class="mid small">RASM_D3D12 · bring-up</text>
+    <text x="325" y="386" class="mid small">RASM_D3D12 · phase 6</text>
     <rect x="420" y="328" width="150" height="74" rx="6" class="ghost"/>
     <text x="495" y="361" class="mid mono t-faint">METAL</text>
     <text x="495" y="379" class="mid small t-faint">logs, returns null</text>
@@ -697,7 +697,7 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 350" role="img" aria-label="Three facts. One: a 10 by 6 RGBA8 mip has rows of 40 bytes. On Vulkan they sit packed one after another in the staging ring; on Direct3D 12 each row starts 256 bytes after the last, with unused bytes between. Two: an indexed indirect draw record. On Vulkan it is the five words indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, 20 bytes. On Direct3D 12 two root constants, drawIndex and firstInstance, come first, 28 bytes, with the five words last. Three: a texture's 32-bit bindless index. On Vulkan the high 16 bits are 0 and the low 16 bits are the slot; on Direct3D 12 the high 16 bits are the sampler's heap slot.">
+  <svg viewBox="0 0 760 350" role="img" aria-label="Three facts. One: a 10 by 6 RGBA8 mip has rows of 40 bytes. On Vulkan they sit packed one after another in the staging ring; on Direct3D 12 each row starts 256 bytes after the last, with unused bytes between. Two: an indexed indirect draw record. On Vulkan it is the five words indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, 20 bytes. On Direct3D 12 it is the same 20 bytes: ExecuteIndirect counts the draw's index into a root constant itself. Three: a texture's 32-bit bindless index. On Vulkan the high 16 bits are 0 and the low 16 bits are the slot; on Direct3D 12 the high 16 bits are the sampler's heap slot.">
     <text x="20" y="30" class="title">1 · a texture's rows in the staging ring</text>
     <text x="440" y="30" class="small">a 10 × 6 RGBA8 mip: 40 bytes a row</text>
     <text x="20" y="67" class="small">Vulkan</text>
@@ -720,15 +720,14 @@
     <rect x="464" y="166" width="76" height="26" rx="3" class="gpu"/><text x="502" y="183" class="mid small">firstInst.</text>
     <text x="550" y="183" class="small">20 bytes</text>
     <text x="20" y="219" class="small">Direct3D 12</text>
-    <rect x="160" y="202" width="76" height="26" rx="3" class="accent"/><text x="198" y="219" class="mid small">drawIndex</text>
-    <rect x="236" y="202" width="76" height="26" rx="3" class="accent"/><text x="274" y="219" class="mid small">firstInst.</text>
-    <rect x="312" y="202" width="76" height="26" rx="3" class="gpu"/><text x="350" y="219" class="mid small">indexCount</text>
-    <rect x="388" y="202" width="76" height="26" rx="3" class="gpu"/><text x="426" y="219" class="mid small">instances</text>
-    <rect x="464" y="202" width="76" height="26" rx="3" class="gpu"/><text x="502" y="219" class="mid small">firstIndex</text>
-    <rect x="540" y="202" width="76" height="26" rx="3" class="gpu"/><text x="578" y="219" class="mid small">vertexOffset</text>
-    <rect x="616" y="202" width="76" height="26" rx="3" class="gpu"/><text x="654" y="219" class="mid small">firstInst.</text>
-    <text x="702" y="219" class="small">28 bytes</text>
-    <text x="20" y="246" class="small t-faint">indirectDrawStride: the engine sizes and draws every list with it; the five words are always last</text>
+    <rect x="160" y="202" width="76" height="26" rx="3" class="gpu"/><text x="198" y="219" class="mid small">indexCount</text>
+    <rect x="236" y="202" width="76" height="26" rx="3" class="gpu"/><text x="274" y="219" class="mid small">instances</text>
+    <rect x="312" y="202" width="76" height="26" rx="3" class="gpu"/><text x="350" y="219" class="mid small">firstIndex</text>
+    <rect x="388" y="202" width="76" height="26" rx="3" class="gpu"/><text x="426" y="219" class="mid small">vertexOffset</text>
+    <rect x="464" y="202" width="76" height="26" rx="3" class="gpu"/><text x="502" y="219" class="mid small">firstInst.</text>
+    <text x="550" y="219" class="small">20 bytes too; drawIndex is</text>
+    <text x="550" y="233" class="small">counted by ExecuteIndirect</text>
+    <text x="20" y="252" class="small t-faint">indirectDrawStride: the engine sizes and draws every list with it; the five words are always last</text>
 
     <text x="20" y="274" class="title">3 · a texture's bindless index, 32 bits</text>
     <text x="20" y="299" class="small">Vulkan</text>
@@ -738,14 +737,14 @@
     <rect x="160" y="318" width="270" height="24" rx="3" class="accent"/><text x="295" y="334" class="mid small">the sampler's heap slot</text>
     <rect x="430" y="318" width="270" height="24" rx="3" class="mem"/><text x="565" y="334" class="mid small">the slot</text>
   </svg>
-  <figcaption>Vulkan's numbers are the ones the engine always used, so its buffers, copies and draws stay the same. The Direct3D 12 values are the ones <code>D3D12Device</code> sets. Its sampled textures come with phase 6 PR 6 and its indirect draws with PR 7, so the sampler bits and the 28-byte record are set, and not used yet.</figcaption>
+  <figcaption>Vulkan's numbers are the ones the engine always used, so its buffers, copies and draws stay the same. The Direct3D 12 values are the ones <code>D3D12Device</code> sets. A backend whose records needed more words would put them first, and the engine would follow the stride.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Fact or hook</th><th>Where the engine reads it</th><th>Vulkan</th><th>Direct3D 12</th></tr>
   <tr><td><code>DeviceFacts::copyOffsetAlignment</code>, <code>copyRowAlignment</code></td><td><code>UploadManager::initialize</code>; each copy's <code>TextureCopy::rowPitch</code></td><td>16, 1 (rows packed)</td><td>512, 256</td></tr>
-  <tr><td><code>DeviceFacts::indirectDrawStride</code></td><td><code>RenderContext::getIndirectDrawStride</code>, for every buffer of draw records</td><td>20 (<code>VkDrawIndexedIndirectCommand</code>)</td><td>28: two root constants, then <code>D3D12_DRAW_INDEXED_ARGUMENTS</code></td></tr>
+  <tr><td><code>DeviceFacts::indirectDrawStride</code></td><td><code>RenderContext::getIndirectDrawStride</code>, for every buffer of draw records</td><td>20 (<code>VkDrawIndexedIndirectCommand</code>)</td><td>20: <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>; the draw's index is an incrementing constant of the command signature</td></tr>
   <tr><td><code>Buffer::gpuReference</code></td><td>set when the buffer is made; <code>getBufferDeviceAddress</code> returns it</td><td>the buffer device address</td><td>0 so far: only staging and readback buffers (a heap index and an offset from PR 6)</td></tr>
   <tr><td><code>Sampler::textureIndexBits</code></td><td>ORed into each texture's index by <code>getBindlessTextureIndex</code></td><td>0</td><td>the sampler's slot in the sampler heap, shifted up 16 bits</td></tr>
   <tr><td><code>MemoryRequirements::heapKind</code></td><td><code>packAliased</code>: one heap per kind; <code>createHeap</code></td><td>the memory type bits</td><td>none yet: placed textures come with PR 6</td></tr>
