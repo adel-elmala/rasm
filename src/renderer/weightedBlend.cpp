@@ -49,7 +49,8 @@ namespace rasm
             return std::ceil(value / step) * step;
         }
 
-        // The view's words in its slot's counter buffer start over; the frame's end copies them for the host (P42).
+        // The view's words in its slot's counter buffer start over; the frame's end copies them for the host (P42). A
+        // frame with no weighted draws empties only words a weighted frame started, as nothing else writes them.
         void emptyWeightedRange(RenderContext &ctx, const GpuScene &gpuScene, SceneView &view, uint32_t viewIndex, uint32_t frame)
         {
             ctx.fillBuffer(gpuScene.cullStats[frame], EMPTY_RANGE, sizeof(EMPTY_RANGE), (COUNTER_WEIGHTED_RANGES + 2 * viewIndex) * sizeof(uint32_t));
@@ -153,7 +154,8 @@ namespace rasm
         sceneData.additiveRun = late ? view.additiveRun : gfx::MAX_DRAW_RUNS;
         if (view.debugView != DebugView::NONE)
         {
-            emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
+            if (view.weightedRangeStarted[frame])
+                emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
             return;
         }
 
@@ -177,7 +179,8 @@ namespace rasm
         // what its own cull wrote.
         if (!weightedRun && !weightedGlyphs && !weightedParticles)
         {
-            emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
+            if (view.weightedRangeStarted[frame])
+                emptyWeightedRange(ctx, *gpuScene, view, viewIndex, frame);
             return;
         }
         // With motion (TAA) the coverage shares a target with the motion sums, as its alpha: two targets, not three.
