@@ -139,7 +139,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     // The chunk's first batch writes its commands: a LOD with no glyph draws no instance.
     if (batch.glyph == threadId.x && threadId.x < batch.slot.lodCount)
     {
-        GeometryLod lodRange = (*batch.shape).lods[threadId.x];
+        GeometryLod lodRange = loadArrayField(batch.shape, lods, GEOMETRY_LODS_OFFSET, threadId.x, GeometryLod);
         uint count      = batch.slot.counts[threadId.x];
         DrawInfo command;
         command.indexCount      = lodRange.indexCount;

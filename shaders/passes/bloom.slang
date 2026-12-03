@@ -78,6 +78,7 @@ float3 downsample(float2 uv, bool karis)
     float  weights[5] = { 0.5, 0.125, 0.125, 0.125, 0.125 };
     float3 sum = float3(0.0);
     float  weightSum = 0.0;
+    DXIL_UNROLL
     for (uint n = 0; n < 5; ++n)
     {
         float w = weights[n] * (karis ? getKarisWeight(boxes[n]) : 1.0);

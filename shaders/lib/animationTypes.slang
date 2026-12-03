@@ -165,6 +165,9 @@ struct AnimationBlendData
     AnimationTrackData  tracks[MAX_ANIMATION_TRACKS];
 };
 
+static const uint ANIMATION_BLEND_LAYERS_OFFSET     = 16;
+static const uint ANIMATION_BLEND_TRACKS_OFFSET     = 112;
+
 // A sub-mesh of an entity attached to a node of an animated one: its transform is the parent entity's matrix, times the
 // node's world matrix, times local.
 struct AnimationAttachmentData

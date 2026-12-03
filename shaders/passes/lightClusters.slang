@@ -121,6 +121,7 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             float3 center       = toRenderSpace(scene, (*decal).centerHigh, (*decal).centerLow);
             float3 axes[3];
             float radius2   = 0.0;
+            DXIL_UNROLL
             for (uint a = 0; a < 3; ++a)
             {
                 float3 row  = (*decal).rows[a];
@@ -141,6 +142,7 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             decalClusters[boxWord + 1] = asuint(viewCenter.y);
             decalClusters[boxWord + 2] = asuint(viewCenter.z);
             float depthExtent = 0.0;
+            DXIL_UNROLL
             for (uint a = 0; a < 3; ++a)
             {
                 float3 axis = mul((*scene).view, float4(axes[a], 0.0)).xyz;
@@ -211,6 +213,7 @@ float4 loadSphere(GpuPtr<uint32_t> clusters, uint light)
 // that is fully outside one of them is not in the column.
 bool touchesTile(float4 planes[4], float4 sphere)
 {
+    DXIL_UNROLL
     for (uint i = 0; i < 4; ++i)
     {
         if (dot(planes[i].xyz, sphere.xyz) + planes[i].w < -sphere.w)
@@ -226,6 +229,7 @@ void getTilePlanes(GpuPtr<SceneData> scene, uint tile, float sliceNear, float sl
     float2 ndcMin, ndcMax;
     getTileRect(tile, ndcMin, ndcMax);
     float3 nearCorners[4], farCorners[4];
+    DXIL_UNROLL
     for (uint c = 0; c < 4; ++c)
     {
         float2 ndc          = float2((c & 1) != 0 ? ndcMax.x : ndcMin.x, (c & 2) != 0 ? ndcMax.y : ndcMin.y);
@@ -234,6 +238,7 @@ void getTilePlanes(GpuPtr<SceneData> scene, uint tile, float sliceNear, float sl
     }
     float3 centre           = getViewPoint((*scene).projection, (ndcMin + ndcMax) * 0.5, (sliceNear + sliceFar) * 0.5);
     const uint2 edges[4]    = { uint2(0, 1), uint2(1, 3), uint2(3, 2), uint2(2, 0) };
+    DXIL_UNROLL
     for (uint e = 0; e < 4; ++e)
     {
         float3 a            = nearCorners[edges[e].x];
@@ -313,6 +318,7 @@ void getClusterBox(GpuPtr<SceneData> scene, uint tile, uint slice, float sliceNe
     float depths[2]         = { getClusterSliceDepth(slice, sliceNear, sliceFar, even), getClusterSliceDepth(slice + 1, sliceNear, sliceFar, even) };
     boxMin                  = float3(FLOAT_MAX);
     boxMax                  = float3(-FLOAT_MAX);
+    DXIL_UNROLL
     for (uint corner = 0; corner < 8; ++corner)
     {
         float2 ndc          = float2((corner & 1) != 0 ? ndcMax.x : ndcMin.x, (corner & 2) != 0 ? ndcMax.y : ndcMin.y);
@@ -375,6 +381,7 @@ bool touchesCluster(float3 center, float3 axes[3], float3 boxCenter, float3 boxH
     float3 reach            = abs(axes[0]) + abs(axes[1]) + abs(axes[2]);
     if (any(abs(offset) > boxHalf + reach))
         return false;
+    DXIL_UNROLL
     for (uint a = 0; a < 3; ++a)
     {
         // Both sides times the axis's length: the decal reaches |axis|^2 along it.
@@ -390,6 +397,7 @@ void loadDecalBox(GpuPtr<uint32_t> decals, uint decal, out float3 center, out fl
 {
     uint word               = DECAL_BOXES + DECAL_BOX_WORDS * decal;
     center                  = float3(asfloat(decals[word + 0]), asfloat(decals[word + 1]), asfloat(decals[word + 2]));
+    DXIL_UNROLL
     for (uint a = 0; a < 3; ++a)
         axes[a]             = float3(asfloat(decals[word + 3 + 3 * a]), asfloat(decals[word + 4 + 3 * a]), asfloat(decals[word + 5 + 3 * a]));
 }
@@ -398,6 +406,7 @@ void loadDecalBox(GpuPtr<uint32_t> decals, uint decal, out float3 center, out fl
 // its half axes along the plane's normal.
 bool boxTouchesTile(float4 planes[4], float3 center, float3 axes[3])
 {
+    DXIL_UNROLL
     for (uint i = 0; i < 4; ++i)
     {
         float3 n            = planes[i].xyz;

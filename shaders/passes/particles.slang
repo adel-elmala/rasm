@@ -63,14 +63,18 @@ float4 getCurveColor(GpuPtr<ParticleEmitterData> emitter, float t)
 {
     float x     = saturate(t) * float(PARTICLE_CURVE_SAMPLES - 1);
     uint i      = min(uint(x), PARTICLE_CURVE_SAMPLES - 2);
-    return lerp((*emitter).colors[i], (*emitter).colors[i + 1], x - float(i));
+    float4 a    = loadArrayField(emitter, colors, PARTICLE_EMITTER_COLORS_OFFSET, i, float4);
+    float4 b    = loadArrayField(emitter, colors, PARTICLE_EMITTER_COLORS_OFFSET, i + 1, float4);
+    return lerp(a, b, x - float(i));
 }
 
 float getCurveSize(GpuPtr<ParticleEmitterData> emitter, float t)
 {
     float x     = saturate(t) * float(PARTICLE_CURVE_SAMPLES - 1);
     uint i      = min(uint(x), PARTICLE_CURVE_SAMPLES - 2);
-    return lerp((*emitter).sizes[i], (*emitter).sizes[i + 1], x - float(i));
+    float a     = loadArrayField(emitter, sizes, PARTICLE_EMITTER_SIZES_OFFSET, i, float);
+    float b     = loadArrayField(emitter, sizes, PARTICLE_EMITTER_SIZES_OFFSET, i + 1, float);
+    return lerp(a, b, x - float(i));
 }
 
 // The quad's width at its age.
@@ -256,12 +260,12 @@ ParticleData spawnParticle(GpuPtr<ParticleEmitterData> emitter, GpuPtr<ParticleE
         age         = (*step).burstAges[PARTICLE_BURST_EVENTS - 1];
         for (uint e = 0; e < PARTICLE_BURST_EVENTS; ++e)
         {
-            if (burst < (*step).burstCounts[e])
+            if (burst < loadArrayField(step, burstCounts, PARTICLE_FRAME_BURST_COUNTS_OFFSET, e, uint))
             {
-                age = (*step).burstAges[e];
+                age = loadArrayField(step, burstAges, PARTICLE_FRAME_BURST_AGES_OFFSET, e, float);
                 break;
             }
-            burst -= (*step).burstCounts[e];
+            burst -= loadArrayField(step, burstCounts, PARTICLE_FRAME_BURST_COUNTS_OFFSET, e, uint);
         }
     }
     age             = clamp(age, 0.0, (*step).dt);
@@ -324,6 +328,7 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint slot               = group.first + thread;
     uint ringSlot           = slot - (*emitter).first;
     uint spawned            = (*step).rateCount;
+    DXIL_UNROLL
     for (uint e = 0; e < PARTICLE_BURST_EVENTS; ++e)
         spawned += (*step).burstCounts[e];
 
@@ -350,6 +355,7 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (particle.age < PARTICLE_DEAD && isAlive(emitter, particle))
     {
         float reach = getParticleReach(emitter, particle);
+        DXIL_UNROLL
         for (uint axis = 0; axis < 3; ++axis)
         {
             InterlockedMin(boundsBits[axis], toOrderedBits(particle.position[axis] - reach));
@@ -413,7 +419,7 @@ bool isBoxInView(GpuPtr<SceneData> scene, float3 low, float3 high)
 {
     for (uint i = 0; i < 6; ++i)
     {
-        float4 plane    = (*scene).frustumPlanes[i];
+        float4 plane    = loadArrayField(scene, frustumPlanes, SCENE_FRUSTUM_PLANES_OFFSET, i, float4);
         float3 corner   = float3(plane.x >= 0.0 ? high.x : low.x, plane.y >= 0.0 ? high.y : low.y, plane.z >= 0.0 ? high.z : low.z);
         if (dot(plane.xyz, corner) + plane.w < 0.0)
             return false;
@@ -547,7 +553,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint total;
     uint place          = groupExclusiveSum(group.alive ? 1 : 0, threadId.x, total);
     if (group.alive)
-        (*view).entries[(*view).listFirst[getBlend(group.emitter)] + (*view).groupPlaces[groupId.x] + place] = groupId.x << 8 | threadId.x;
+        (*view).entries[loadArrayField(view, listFirst, PARTICLE_VIEW_LIST_FIRST_OFFSET, getBlend(group.emitter), uint) + (*view).groupPlaces[groupId.x] + place] = groupId.x << 8 | threadId.x;
 }
 
 // ---- The SORTED list, back to front ---------------------------------------------------------------------------------
@@ -706,7 +712,7 @@ ParticleVertex vertMain(uint vertexId : SV_VertexID, uint instance : SV_Instance
     GpuPtr<ParticleView> view      = pc.view;
     GpuPtr<SceneData> scene        = (*view).scene;
     GpuPtr<ParticleFrame> frame    = (*view).frame;
-    uint entry              = (*view).entries[(*view).listFirst[pc.argument] + instance];
+    uint entry              = (*view).entries[loadArrayField(view, listFirst, PARTICLE_VIEW_LIST_FIRST_OFFSET, pc.argument, uint) + instance];
     ParticleGroup group     = (*frame).groups[entry >> 8];
     GpuPtr<ParticleEmitterData> emitter = (*frame).emitters + group.emitter;
     GpuPtr<ParticleEmitterFrame> step = (*frame).emitterFrames + group.emitter;

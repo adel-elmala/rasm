@@ -83,6 +83,10 @@ struct ParticleEmitterData
     float                    sizes[PARTICLE_CURVE_SAMPLES];
 };
 
+// The curves' byte offsets, for loadArrayField (lib/gpuPtr.slang).
+static const uint PARTICLE_EMITTER_COLORS_OFFSET    = 136;
+static const uint PARTICLE_EMITTER_SIZES_OFFSET     = 1160;
+
 struct ParticleEmitterFrame
 {
     float3              anchorHigh;
@@ -112,6 +116,9 @@ struct ParticleEmitterFrame
     uint32_t            depthHeight;
     GpuPtr<float>       depth;
 };
+
+static const uint PARTICLE_FRAME_BURST_COUNTS_OFFSET    = 148;
+static const uint PARTICLE_FRAME_BURST_AGES_OFFSET      = 164;
 
 struct ParticleGroup
 {
@@ -148,6 +155,8 @@ struct ParticleView
     uint32_t              groupCount;
     uint32_t              sceneIndex;
 };
+
+static const uint PARTICLE_VIEW_LIST_FIRST_OFFSET   = 64;
 
 struct ParticlePushConstants
 {
