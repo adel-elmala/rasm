@@ -26,6 +26,11 @@ find_package(nlohmann_json CONFIG REQUIRED)
 if (RASM_IMGUI)
     find_package(imgui CONFIG REQUIRED)
 endif()
+# The D3D12 backend (src/rhi/d3d12/, Windows): the DirectX headers of the Agility SDK it loads, and D3D12MA.
+if (RASM_D3D12)
+    find_package(directx-headers CONFIG REQUIRED)
+    find_package(D3D12MemoryAllocator CONFIG REQUIRED)
+endif()
 
 # Two libraries. rasm::renderer is the renderer alone (rasm::Renderer, RenderContext, the UI, the native and headless
 # platforms, the camera and input helpers): it links no SDL3, tinygltf, tinyobjloader or libktx. rasm::rasm adds the
@@ -135,6 +140,20 @@ target_sources(rasm_renderer PRIVATE
     "rhi/vulkan/vulkanSwapchain.cpp"
     "rhi/vulkan/vulkanUtils.cpp"
 )
+# Chosen at run time (EngineConfig::preferredBackend); built only with RASM_D3D12. d3d12.lib and dxgi.lib come with
+# D3D12MA, and Agility's D3D12Core.dll is loaded from the D3D12 folder beside the module (RasmRuntimeDlls.cmake).
+if (RASM_D3D12)
+    target_sources(rasm_renderer PRIVATE
+        "rhi/d3d12/d3d12CommandBuffer.cpp"
+        "rhi/d3d12/d3d12DescriptorHeap.cpp"
+        "rhi/d3d12/d3d12Device.cpp"
+        "rhi/d3d12/d3d12Queue.cpp"
+        "rhi/d3d12/d3d12Swapchain.cpp"
+        "rhi/d3d12/d3d12Utils.cpp"
+    )
+    target_link_libraries(rasm_renderer PRIVATE Microsoft::DirectX-Headers Microsoft::DirectX-Guids GPUOpen::D3D12MemoryAllocator)
+    target_compile_definitions(rasm_renderer PRIVATE RASM_D3D12=1)
+endif()
 
 target_sources(rasm PRIVATE
     "engine.cpp"

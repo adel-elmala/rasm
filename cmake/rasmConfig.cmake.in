@@ -36,6 +36,12 @@ if ("renderer" IN_LIST _rasm_components OR "rasm" IN_LIST _rasm_components)
         find_dependency(slang CONFIG)
     endif()
     find_dependency(ZLIB)
+    # Only a rasm built with RASM_D3D12 (Windows) links the DirectX headers' GUIDs and D3D12MA (a DLL, which the
+    # consumer copies beside its executable like the others, with Agility's D3D12Core.dll in a D3D12 folder there).
+    if (@RASM_D3D12@)
+        find_dependency(directx-headers CONFIG)
+        find_dependency(D3D12MemoryAllocator CONFIG)
+    endif()
     # Only a rasm built with RASM_IMGUI links Dear ImGui (the vcpkg port, static).
     if (@RASM_IMGUI@)
         find_dependency(imgui CONFIG)

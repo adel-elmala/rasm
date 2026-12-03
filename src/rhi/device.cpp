@@ -1,5 +1,8 @@
 #include "rhi/device.h"
 #include "rhi/vulkan/vulkanDevice.h"
+#if defined(RASM_D3D12)
+#include "rhi/d3d12/d3d12Device.h"
+#endif
 
 #include "spdlog/spdlog.h"
 
@@ -69,8 +72,12 @@ namespace rasm::rhi
         case Backend::VULKAN:
             return createVulkanDevice(desc);
         case Backend::DX12:
-            spdlog::error("The backend is DX12 (EngineConfig::preferredBackend): this RASM has no Direct3D 12 backend yet, only Vulkan (development plan, phase 6).");
+#if defined(RASM_D3D12)
+            return createD3D12Device(desc);
+#else
+            spdlog::error("The backend is DX12 (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_D3D12=ON (Windows).");
             return nullptr;
+#endif
         case Backend::METAL:
             spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM has no Metal backend yet, only Vulkan (development plan, phase 6).");
             return nullptr;

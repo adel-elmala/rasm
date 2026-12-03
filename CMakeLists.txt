@@ -9,9 +9,10 @@ option(RASM_SLANG "Build with Slang, which compiles the shaders at run time; OFF
 if (RASM_SLANG)
     list(APPEND VCPKG_MANIFEST_FEATURES "slang")
 endif()
-# Phase 6 of the development plan builds the D3D12 backend in steps. So far the option brings DXC, which Slang needs to
-# compile the shaders to DXIL (rasm-cook shaders --target dxil), and puts its DLLs next to each executable.
-option(RASM_D3D12 "Build for D3D12 (Windows). So far: DXC, for the DXIL shader target" OFF)
+# The D3D12 backend (src/rhi/d3d12/, development plan phase 6), chosen at run time with EngineConfig::preferredBackend.
+# The option also brings DXC, which Slang needs to compile the shaders to DXIL (rasm-cook shaders --target dxil), and
+# puts its DLLs and the Agility SDK's next to each executable.
+option(RASM_D3D12 "Build the D3D12 backend (Windows), with DXC for the DXIL shader target" OFF)
 if (RASM_D3D12)
     list(APPEND VCPKG_MANIFEST_FEATURES "d3d12")
 endif()
@@ -64,6 +65,12 @@ if (RASM_D3D12)
     # Slang loads dxcompiler.dll, which loads dxil.dll; nothing links them. The port names dxil.dll's Release path wrong,
     # so both are found beside dxcompiler.dll.
     find_package(directx-dxc CONFIG REQUIRED)
+    # The directx12-agility port's D3D12Core.dll, which the device loads from a D3D12 folder beside the executable
+    # (rasm_copy_runtime_dlls), and its debug layer, d3d12SDKLayers.dll, installed with the Debug files only; nothing
+    # links them. Found by name: the port's CMake package asks for d3d12.lib by a search that misses the Windows SDK.
+    set(rasm_agility_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    find_file(RASM_D3D12_CORE_DLL D3D12Core.dll PATHS "${rasm_agility_dir}/bin" NO_DEFAULT_PATH REQUIRED)
+    find_file(RASM_D3D12_LAYERS_DLL d3d12SDKLayers.dll PATHS "${rasm_agility_dir}/debug/bin" NO_DEFAULT_PATH REQUIRED)
 endif()
 
 include(GNUInstallDirs)
