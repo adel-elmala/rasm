@@ -650,7 +650,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). It is phase 6 of the development plan: the renderer's GPU-driven scene runs on it, culling, Hi-Z, light clusters, the shadows of the sun's cascades and of local lights and the indirect draws included (examples 01, 02, 04, 05, 06, 09 and 11 match Vulkan, among others); mesh shaders, 64-bit atomics, the other queues and glyphs come next.</p>
+<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). It is phase 6 of the development plan: the renderer's GPU-driven scene runs on it, culling, Hi-Z, light clusters, the shadows of the sun's cascades and of local lights and the indirect draws included (examples 01, 02, 04, 05, 06, 09 and 11 match Vulkan, among others), and so do the GPU features of PR 8a: mesh shaders, 64-bit atomics, the compute and copy queues, and glyphs. Every other example and every image test on WARP come with PR 8b.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
@@ -660,7 +660,7 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 500" role="img" aria-label="D3D12Device. createFactory loads Agility SDK 1.619 from the D3D12 folder beside the module, with the debug layer and GPU-based validation when validation is on. The adapter is the first GPU with shader model 6.6, resource binding tier 3, enhanced barriers and ExecuteIndirect tier 1.1, or WARP. The device has a D3D12MA allocator with two custom pools for the host's buffers, a pipeline library, one graphics queue, two command signatures, and four heaps. The Resource Heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and the buffers' SRV and UAV pairs from 66,560. One root signature: 4 root constants at b0, the push constants; 2 at b1, the draw constants; a root constant buffer view at b2, the view's scene data. On the right, what works: buffers, textures, placed textures, uploads, readbacks, graphics and compute pipelines, indirect draws and dispatches, timestamps, the swapchain. Not yet: mesh shaders, 64-bit atomics, the async compute and copy queues, in PR 8.">
+  <svg viewBox="0 0 760 500" role="img" aria-label="D3D12Device. createFactory loads Agility SDK 1.619 from the D3D12 folder beside the module, with the debug layer and GPU-based validation when validation is on. The adapter is the first GPU with shader model 6.6, resource binding tier 3, enhanced barriers and ExecuteIndirect tier 1.1, or WARP. The device has a D3D12MA allocator with two custom pools for the host's buffers, a pipeline library, up to three queues, three command signatures, and four heaps. The Resource Heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and the buffers' SRV and UAV pairs from 66,560. One root signature: 4 root constants at b0, the push constants; 2 at b1, the draw constants; a root constant buffer view at b2, the view's scene data. On the right, what works: buffers, textures, placed textures, uploads, readbacks, graphics, compute and mesh pipelines, indirect draws, dispatches and mesh dispatches, 64-bit atomics, timestamps, the swapchain, and three queues: direct, compute and copy.">
     <rect x="20" y="16" width="440" height="470" rx="8" class="zone"/>
     <text x="240" y="38" class="mid mono title">D3D12Device</text>
 
@@ -676,10 +676,11 @@
     <text x="346" y="139" class="mid small">D3D12PipelineCache</text>
 
     <rect x="36" y="158" width="196" height="40" rx="6" class="gpu o-50"/>
-    <text x="134" y="183" class="mid small">one graphics queue</text>
+    <text x="134" y="176" class="mid small">queues: direct,</text>
+    <text x="134" y="191" class="mid small">compute, copy</text>
     <rect x="248" y="158" width="196" height="40" rx="6" class="cpu o-50"/>
-    <text x="346" y="176" class="mid small">2 command signatures</text>
-    <text x="346" y="191" class="mid small">indexed draw · dispatch</text>
+    <text x="346" y="176" class="mid small">3 command signatures</text>
+    <text x="346" y="191" class="mid small">draw · dispatch · mesh</text>
 
     <rect x="36" y="208" width="408" height="148" rx="6" class="paper"/>
     <text x="52" y="226" class="small t-faint">Resource Heap · 262,144 slots · shader-visible</text>
@@ -710,21 +711,21 @@
     <text x="496" y="92" class="small">· sampled, storage, cube, MSAA textures</text>
     <text x="496" y="114" class="small">· placed textures (transient targets)</text>
     <text x="496" y="136" class="small">· uploads, 256-byte rows; readbacks</text>
-    <text x="496" y="158" class="small">· graphics PSOs, 1 per CullMode; compute</text>
+    <text x="496" y="158" class="small">· graphics and mesh PSOs; compute</text>
     <text x="496" y="180" class="small">· enhanced texture and global barriers</text>
     <text x="496" y="202" class="small">· ExecuteIndirect: draws with a count,</text>
-    <text x="496" y="218" class="small">  dispatches</text>
+    <text x="496" y="218" class="small">  dispatches, DispatchMesh</text>
     <text x="496" y="240" class="small">· timestamps, DXGI swapchain, offscreen</text>
     <text x="496" y="262" class="small">· the GPU-driven scene and its shadows:</text>
     <text x="496" y="278" class="small">  examples 01, 02, 04, 05, 06, 09, 11</text>
 
-    <text x="480" y="334" class="title t-faint">not yet: one error, logNotYet</text>
-    <rect x="480" y="344" width="260" height="76" rx="6" class="ghost"/>
-    <text x="496" y="366" class="small">PR 8 · mesh shaders, 64-bit atomics,</text>
-    <text x="496" y="388" class="small">async compute and copy queues,</text>
-    <text x="496" y="404" class="small">glyphs (refused: D71)</text>
+    <text x="480" y="334" class="title t-ok">PR 8a</text>
+    <rect x="480" y="344" width="260" height="76" rx="6" class="ok"/>
+    <text x="496" y="366" class="small">· mesh shaders, 64-bit atomics</text>
+    <text x="496" y="388" class="small">· async compute, the copy queue</text>
+    <text x="496" y="410" class="small">· glyphs (D71)</text>
   </svg>
-  <figcaption>Everything is made in <code>D3D12Device::initialize</code>. A part a later PR brings fails with one error per process that names the PR (<code>logNotYet</code>); the renderer takes its fallback path where the device says it lacks a feature.</figcaption>
+  <figcaption>Everything is made in <code>D3D12Device::initialize</code>. Where the device lacks mesh shaders or 64-bit atomics, <code>hasMeshShaders</code> or <code>hasBufferInt64Atomics</code> says so and the renderer takes its fallback path (vertex pulling, points by triangles).</figcaption>
 </figure>
 
 <p>The numbers the engine reads from the device (<code>DeviceFacts</code>, see <a href="graphics-apis-rhi.html#in-rasm">the RHI</a>) are D3D12's own:</p>
@@ -738,6 +739,68 @@
 <p>The first two are <code>D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT</code> and <code>D3D12_TEXTURE_DATA_PITCH_ALIGNMENT</code>; the draw is a <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>.</p>
 
 <p>A pipeline is three PSOs, one per cull mode, all made with it. Measured on the RTX 3060 with example 01's graphics pipelines: with no library the first PSO of a pipeline costs about 3.1 ms and each of the other two about 0.06 ms, since the driver reuses the compiled shaders; from the library the first costs about 0.35 ms and the others 0.06 ms each. The two extra PSOs add about 0.12 ms to a pipeline (4 % of a cold one) and nothing to a frame, so they are made up front, never in the middle of a frame.</p>
+
+<h3>Mesh shaders, 64-bit atomics, queues and the first instance</h3>
+
+<p>Four GPU features came with phase 6 PR 8a. Each is a device fact, asked once when the device is made, and each has a fallback the renderer already had for Vulkan devices without it.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Feature</th><th>What the device needs</th><th>How RASM uses it</th><th>Without it</th></tr>
+  <tr><td>Mesh shaders</td><td>mesh shader tier 1 (<samp>D3D12_FEATURE_DATA_D3D12_OPTIONS7</samp>)</td><td>A mesh pipeline is a <b>pipeline state stream</b> (an amplification, a mesh and a pixel shader, and the graphics state), one per cull mode as a graphics pipeline. A task draw is <code>ExecuteIndirect</code> with a third command signature, <samp>DISPATCH_MESH</samp>: three group counts, Vulkan's record.</td><td>vertex pulling</td></tr>
+  <tr><td>64-bit atomics</td><td><samp>AtomicInt64OnDescriptorHeapResourceSupported</samp> (<samp>OPTIONS11</samp>) and <samp>Int64ShaderOps</samp>: the shaders take every buffer from the heap, so the plain SM 6.6 rule for raw buffers is not enough</td><td>The compute point rasterizer's <samp>InterlockedMax64</samp> on a pixel's depth and id</td><td>points by triangles</td></tr>
+  <tr><td>Async compute</td><td>a compute queue (every device has one)</td><td>The renderer's async passes record into a compute list. Its barriers keep only the stages a compute queue has (<code>fitSync</code>, <code>fitAccess</code>: any shading becomes compute shading, draw stages go)</td><td>the direct queue</td></tr>
+  <tr><td>The copy queue</td><td>a copy queue (every device has one)</td><td>The loads' uploads (<code>UploadManager</code> on <code>QueueType::TRANSFER</code>), next to the frames' work, on the GPU's copy engine</td><td>the direct queue</td></tr>
+</table>
+</div>
+
+<p>A texture a load fills moves between queues. A copy queue knows only one texture layout, <samp>COMMON</samp>, which every queue shares: the texture leaves <samp>UNDEFINED</samp> for it, takes its copies in it, and stays there. That is the <b>release</b>. The direct queue waits for the copy queue's fence, then moves the texture from <samp>COMMON</samp> to <samp>SHADER_RESOURCE</samp> (<code>acquireTextures</code>): the <b>acquire</b>. It is Vulkan's queue ownership transfer, with the layout <samp>COMMON</samp> in the place of the queue family indices. Buffers need nothing: they have no layout, and the fence orders their writes.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the copy queue</span>
+  <span><i class="gpu"></i>the direct queue</span>
+  <span><i class="mem"></i>the texture's layout</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Two queues on a time line. The copy queue: a barrier from UNDEFINED to COMMON, the copies from the staging ring into the texture, then a signal of the copy fence to 7. The direct queue: it draws frame N, then waits for the copy fence to reach 7, then a barrier from COMMON to SHADER_RESOURCE, then the frame's draws sample the texture. Below, the texture's layout over time: COMMON while the copy queue owns it, SHADER_RESOURCE after the acquire.">
+    <text x="20" y="54" class="small title">copy queue</text>
+    <rect x="130" y="34" width="150" height="34" rx="5" class="cpu"/>
+    <text x="205" y="55" class="mid small">UNDEFINED → COMMON</text>
+    <rect x="290" y="34" width="190" height="34" rx="5" class="cpu"/>
+    <text x="385" y="55" class="mid small">copies from the ring</text>
+    <rect x="490" y="34" width="90" height="34" rx="5" class="cpu"/>
+    <text x="535" y="55" class="mid small">Signal 7</text>
+
+    <text x="20" y="134" class="small title">direct queue</text>
+    <rect x="130" y="114" width="330" height="34" rx="5" class="gpu o-50"/>
+    <text x="295" y="135" class="mid small">frame N (does not touch the texture)</text>
+    <rect x="590" y="114" width="56" height="34" rx="5" class="gpu"/>
+    <text x="618" y="135" class="mid small">Wait 7</text>
+    <rect x="652" y="114" width="96" height="34" rx="5" class="gpu"/>
+    <text x="700" y="129" class="mid small">COMMON →</text>
+    <text x="700" y="143" class="mid small">SHADER_RES.</text>
+    <path d="M580,60 C600,80 610,90 616,110" class="arrow" marker-end="url(#ah)"/>
+    <text x="628" y="88" class="small t-faint">fence</text>
+
+    <text x="20" y="200" class="small title">layout</text>
+    <rect x="130" y="184" width="150" height="26" rx="4" class="ghost"/>
+    <text x="205" y="201" class="mid small">UNDEFINED</text>
+    <rect x="280" y="184" width="372" height="26" rx="4" class="mem"/>
+    <text x="466" y="201" class="mid small">COMMON: the copy queue's, then free to take</text>
+    <rect x="652" y="184" width="96" height="26" rx="4" class="ok"/>
+    <text x="700" y="201" class="mid small">sampled</text>
+    <text x="440" y="236" class="mid small t-faint">the acquire runs in the frame after the CPU saw the fence reach 7 (isLoadUploadDone)</text>
+  </svg>
+  <figcaption>A texture of a load, from the copy queue to the direct queue: release to <samp>COMMON</samp> on the copy queue, acquire from it on the direct queue after the fence. <code>D3D12CommandBuffer::copyToTextures</code> and <code>acquireTextures</code>; the texture's <code>ownershipTransfer</code> is set wherever the device has a copy queue.</figcaption>
+</figure>
+
+<p>Two more rules came from the compute queue. It has no depth or render target layouts, so it cannot move a depth out of one: the render graph moves a depth an async pass reads (the Hi-Z's) to <samp>SHADER_RESOURCE</samp> on the direct queue, where it was drawn, before the queues switch, and the pass waits for that. And the debug layer warns about a submit of a list with only barriers, a hint for drivers: an async culling pass with nothing to cull in a frame still records its barriers, so that one message is not logged.</p>
+
+<p><b>The first instance.</b> <samp>SV_InstanceID</samp> starts at 0 in every draw, so a shader that needs the draw's first instance must get it some other way. A direct draw puts it in the draw constants. An indirect draw's record has it, but <code>ExecuteIndirect</code> does not hand it to the shader (only shader model 6.8's <samp>SV_StartInstanceLocation</samp> does, and RASM's DXIL is 6.6). The glyphs are the one indirect draw whose shader needs it: each glyph draw's first instance is where its glyphs start in the view's list. On DXIL, <code>core.slang</code>'s <code>getIndirectInstanceIndex</code> reads it from the draw's own record, which the draw's index in its call finds; on SPIR-V it is Vulkan's <samp>InstanceIndex</samp>, the same code as before (<code>D71</code>). One uniform load a vertex, on every device with shader model 6.6.</p>
+
+<pre><code>DrawInfo record = glyphCommandsPtr[pc.firstDraw + drawIndexInCall]; // 20 bytes
+uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
 
 <h3>Where the CPU's data lives</h3>
 
@@ -818,20 +881,20 @@
   <tr><th>This page</th><th>RASM</th></tr>
   <tr><td>Getting a runtime</td><td>A device factory: <code>D3D12GetInterface</code>, then <code>CreateDeviceFactory</code> with <code>D3D12_SDK_VERSION</code> (Agility 1.619) and the <samp>D3D12</samp> folder beside the module RASM is linked into (the executable, or <samp>rasm_c.dll</samp> under a binding). No executable needs a <code>D3D12SDKVersion</code> export. <code>rasm_copy_runtime_dlls</code> copies <samp>D3D12Core.dll</samp> and <samp>d3d12SDKLayers.dll</samp> there; <samp>cmake --install</samp> puts them beside the C API's libraries.</td></tr>
   <tr><td>Adapters and WARP</td><td>The first hardware adapter, fastest first, that makes a feature level 12.0 device with shader model 6.6, resource binding tier 3, enhanced barriers and <code>ExecuteIndirect</code> tier 1.1; otherwise one error naming what each GPU lacks. The environment variable <code>RASM_D3D12_WARP</code> picks WARP; when it is a path to a <samp>d3d10warp.dll</samp>, that file is loaded first. The log's <samp>D3D12 adapter:</samp> line names the adapter and the WARP file.</td></tr>
-  <tr><td>Queues and fences</td><td>One direct queue, which <code>getQueue</code> returns for every <code>QueueType</code>; <code>hasAsyncCompute</code> and <code>hasTransferQueue</code> are false. A <code>D3D12Fence</code> holds an <code>ID3D12Fence</code>: an <code>rhi::Fence</code> is a timeline on both backends. <code>D3D12Queue::submit</code> calls <code>Wait</code> for each wait, <code>ExecuteCommandLists</code>, then <code>Signal</code>.</td></tr>
-  <tr><td>Command lists</td><td>A <code>D3D12CommandBuffer</code> owns one allocator and one <code>ID3D12GraphicsCommandList7</code>, both reset in <code>begin</code>, like a Vulkan command buffer with its own pool. <code>begin</code> also sets the two heaps, the root signature and zeros in every root constant. A list has one pipeline state for draws and dispatches, so a draw after a dispatch (or the other way round) sets its own again.</td></tr>
+  <tr><td>Queues and fences</td><td>A direct queue, a compute queue with <code>DeviceDesc::asyncCompute</code> and a copy queue with <code>DeviceDesc::transferQueue</code> (<code>createQueues</code>); <code>getQueue</code> and <code>createCommandBuffer</code> give the direct one for a queue the device did not make (<code>getListType</code>). The compute queue's timestamps count only when its ticks are the direct queue's; the copy queue has none (they need a query heap of their own). A <code>D3D12Fence</code> holds an <code>ID3D12Fence</code>: an <code>rhi::Fence</code> is a timeline on both backends. <code>D3D12Queue::submit</code> calls <code>Wait</code> for each wait, <code>ExecuteCommandLists</code>, then <code>Signal</code>.</td></tr>
+  <tr><td>Command lists</td><td>A <code>D3D12CommandBuffer</code> owns one allocator and one <code>ID3D12GraphicsCommandList7</code>, both reset in <code>begin</code>, like a Vulkan command buffer with its own pool. <code>begin</code> also sets the two heaps, the root signature and zeros in every root constant (a compute list only the compute side, a copy list none). A compute or copy list keeps its barriers to the stages and accesses its queue has (<code>fitSync</code>, <code>fitAccess</code>). A list has one pipeline state for draws and dispatches, so a draw after a dispatch (or the other way round) sets its own again.</td></tr>
   <tr><td>Descriptor heaps</td><td><code>D3D12DescriptorHeap</code>: a fixed-size heap with a free list, under a mutex, that hands out runs of slots (the resource heap: SRV and UAV pairs from <code>BUFFER_VIEW_HEAP_BASE</code>). The bindless set is the two shader-visible heaps, so <code>D3D12DescriptorSetLayout</code>, <code>D3D12DescriptorPool</code> and <code>D3D12DescriptorSet</code> hold nothing, and <code>bindDescriptorSet</code> records nothing.</td></tr>
   <tr><td>Root signature</td><td>One for every pipeline (<code>createRootSignature</code>): <code>PUSH_CONSTANTS_ROOT</code> (4 constants, the 16 bytes of <code>PUSH_CONSTANTS_SIZE</code>, which Slang gives <code>[[vk::push_constant]]</code> on DXIL), <code>DRAW_CONSTANTS_ROOT</code> (<code>DRAW_CONSTANTS_WORDS</code>, the draw's index in its call and a direct draw's first instance, which <code>gpuPtr.slang</code> reads as <code>DrawConstants</code>) and <code>SCENE_CONSTANTS_ROOT</code> (a root constant buffer view at <samp>b2</samp>, which <code>core.slang</code> reads as <code>gSceneData</code>). <code>pushConstants</code> sets the graphics or the compute root arguments, by the pipeline's kind, and binds the buffer the push constants' first 8 bytes point to at <samp>b2</samp> when it is a live buffer at a 256-byte aligned address (<code>getBufferAddress</code>), and 4 KiB of zeros otherwise (<code>createZeroConstants</code>), which <code>begin</code> binds too: <samp>b2</samp> is never unbound.</td></tr>
   <tr><td>Buffers</td><td><code>createBuffer</code> gives every buffer but a <code>TRANSFER</code> one a raw SRV and UAV pair (<code>createBufferViews</code>), and its <code>gpuReference</code> is the SRV's index in the high 32 bits. Device-only buffers are in the default heap; host-visible ones and counters (<code>gpuAtomics</code>) in a custom pool of write-combined system memory with unordered access, host-readable ones in one of cached system memory (<code>createPools</code>), since shaders write some of them. Where the device has a GPU upload heap (<code>GPUUploadHeapSupported</code>, resizable BAR), every buffer the CPU writes but a staged one, and the counters, are mapped video memory there instead, as on Vulkan (below). Shaders load, store and run atomics through the UAV.</td></tr>
   <tr><td>Texture and sampler index</td><td>A texture's bindless slot is its heap index: <code>updateBindlessTexture</code> writes its SRV there (a sampled depth is typeless, viewed as <samp>R32_FLOAT</samp>). A sampler is a slot of the Sampler Heap; <code>createSampler</code> sets <code>Sampler::textureIndexBits</code> to that slot shifted up 16 bits, and <code>getBindlessTextureIndex</code> ORs it into the texture's slot. DXIL's <code>getTexture</code> splits it again. A storage image is a UAV at <code>STORAGE_IMAGE_HEAP_BASE</code> + its slot (<code>updateBindlessStorageImage</code>), which <code>getStorageImage</code> adds.</td></tr>
   <tr><td>Barriers</td><td>Enhanced barriers only. <code>getTextureState</code> maps each <code>TextureUsage</code> to a layout, sync and access (<code>D3D12TextureState</code>), and <code>transitionTexture</code> records one texture barrier over all subresources; from <code>TextureUsage::UNKNOWN</code> it is <samp>UNDEFINED</samp>, and a render target, depth or storage texture is discarded. <code>memoryBarrier</code> and <code>aliasingBarrier</code> are global barriers; <code>copyBuffers</code> puts one on each side of its copies.</td></tr>
   <tr><td>Placed resources</td><td><code>getTextureMemoryRequirements</code> asks <code>GetResourceAllocationInfo2</code>; the heap kind is 0 with resource heap tier 2. <code>createHeap</code> is D3D12MA's <code>AllocateMemory</code>, <code>createPlacedTexture</code> its <code>CreateAliasingResource2</code>.</td></tr>
-  <tr><td>Pipelines</td><td><code>D3D12Pipeline</code> holds a PSO per <code>CullMode</code>, made in <code>createGraphicsPipeline</code>, or one for a compute pipeline; the next draw sets the one for the current cull mode. Each comes from <code>D3D12PipelineCache</code>, a pipeline library in the cache folder named <samp>d3d12-&lt;vendor&gt;-&lt;device&gt;.pipelines</samp>, under a name hashed from the shaders' DXIL and the state; it is saved when the device goes. The state matches Vulkan's: no vertex input, reversed-Z (<samp>GREATER_EQUAL</samp>), counter-clockwise front faces. D3D12's clip space is Y-up like RASM's, so the viewport is not flipped.</td></tr>
-  <tr><td>Indirect work</td><td><code>drawIndexedIndirect</code> and <code>drawIndexedIndirectCount</code> call <code>ExecuteIndirect</code> with the draw signature: an incrementing constant into the draw constants' first word, then an indexed draw, 20 bytes a record (<code>getDrawSignature</code> makes one for any other stride when first asked). <code>dispatchIndirect</code> uses the dispatch signature. After an indirect draw the next direct draw sets the draw constants again.</td></tr>
+  <tr><td>Pipelines</td><td><code>D3D12Pipeline</code> holds a PSO per <code>CullMode</code>, made in <code>createGraphicsPipeline</code> or <code>createMeshPipeline</code> (a pipeline state stream, <code>D3D12PipelineCache::createMesh</code>), or one for a compute pipeline; the next draw sets the one for the current cull mode. Each comes from <code>D3D12PipelineCache</code>, a pipeline library in the cache folder named <samp>d3d12-&lt;vendor&gt;-&lt;device&gt;.pipelines</samp>, under a name hashed from the shaders' DXIL and the state; it is saved when the device goes. The state matches Vulkan's: no vertex input, reversed-Z (<samp>GREATER_EQUAL</samp>), counter-clockwise front faces. D3D12's clip space is Y-up like RASM's, so the viewport is not flipped.</td></tr>
+  <tr><td>Indirect work</td><td><code>drawIndexedIndirect</code> and <code>drawIndexedIndirectCount</code> call <code>ExecuteIndirect</code> with the draw signature: an incrementing constant into the draw constants' first word, then an indexed draw, 20 bytes a record (<code>getDrawSignature</code> makes one for any other stride when first asked). <code>dispatchIndirect</code> uses the dispatch signature, <code>drawMeshTasksIndirect</code> the mesh one (<samp>DISPATCH_MESH</samp>, 12 bytes a record; records further apart are dispatched one at a time). After an indirect draw the next direct draw sets the draw constants again.</td></tr>
   <tr><td>Render passes</td><td><code>beginRendering</code> calls <code>BeginRenderPass</code> with Vulkan's load and store ops; depth clears to 0 (reversed-Z). Through the UNORM view, the clear color is sRGB-encoded first (<code>encodeSrgb</code>), as the blend there works on sRGB numbers.</td></tr>
   <tr><td>Swapchain</td><td><code>D3D12Swapchain</code>: flip-discard, <code>BUFFER_COUNT</code> = <code>MAX_FRAMES_IN_FLIGHT</code> + 1 = 3 buffers of <code>DXGI_FORMAT_B8G8R8A8_UNORM</code>, an sRGB render target view (<code>Format::B8G8R8A8_SRGB</code> to the code above) and a UNORM one (<code>getEncodedFormat</code>, for the UI). <code>acquireNextImage</code> waits on the frame-latency object (1 s at most), <code>present</code> calls <code>Present(1, 0)</code>, and DXGI's Alt+Enter is off. Headless, <code>RenderContext</code> uses its <code>OffscreenSwapchain</code>.</td></tr>
-  <tr><td>Validation</td><td><code>enableValidation</code> turns on the debug layer and GPU-based validation on the factory. <code>onDebugMessage</code>, registered with <code>RegisterMessageCallback</code>, logs errors and warnings as <samp>[D3D12 validation]</samp>, but a pipeline library's miss, which is expected. A removed device is reported once (<code>checkDeviceRemoved</code>).</td></tr>
-  <tr><td>Copies</td><td><code>copyToTextures</code> copies the staging ring's chunks into each mip with their 256-byte row pitch, from <samp>UNDEFINED</samp> to <samp>COPY_DEST</samp> and on to <samp>SHADER_RESOURCE</samp>; no texture is copied on the host. <code>copyFromTexture</code> writes packed rows: straight into the buffer on a device with <code>UnrestrictedBufferTextureCopyPitchSupported</code> (<code>hasUnrestrictedCopyPitch</code>) or when a row is a multiple of 256 bytes at a 512-byte offset, otherwise through a buffer of padded rows and a copy per row.</td></tr>
+  <tr><td>Validation</td><td><code>enableValidation</code> turns on the debug layer and GPU-based validation on the factory. <code>onDebugMessage</code>, registered with <code>RegisterMessageCallback</code>, logs errors and warnings as <samp>[D3D12 validation]</samp>, but a pipeline library's miss, which is expected, and the hint about a list with only barriers (above). A removed device is reported once (<code>checkDeviceRemoved</code>).</td></tr>
+  <tr><td>Copies</td><td><code>copyToTextures</code> copies the staging ring's chunks into each mip with their 256-byte row pitch, from <samp>UNDEFINED</samp> to <samp>COPY_DEST</samp> and on to <samp>SHADER_RESOURCE</samp>, or on the copy queue in <samp>COMMON</samp>, which <code>acquireTextures</code> takes on (above); no texture is copied on the host. <code>copyFromTexture</code> writes packed rows: straight into the buffer on a device with <code>UnrestrictedBufferTextureCopyPitchSupported</code> (<code>hasUnrestrictedCopyPitch</code>) or when a row is a multiple of 256 bytes at a 512-byte offset, otherwise through a buffer of padded rows and a copy per row.</td></tr>
 </table>
 </div>
 
@@ -847,11 +910,11 @@
   <tr><td>Submit, waits, signals</td><td><code>D3D12Queue::submit</code> in <code>src/rhi/d3d12/d3d12Queue.cpp</code></td></tr>
   <tr><td>Swapchain</td><td><code>D3D12Swapchain</code> in <code>src/rhi/d3d12/d3d12Swapchain.cpp</code></td></tr>
   <tr><td>Descriptor slots</td><td><code>D3D12DescriptorHeap</code> in <code>src/rhi/d3d12/d3d12DescriptorHeap.cpp</code></td></tr>
-  <tr><td>Formats, texture states, errors, <code>logNotYet</code></td><td><code>src/rhi/d3d12/d3d12Utils.cpp</code>: <code>toDxgiFormat</code>, <code>getTextureState</code>, <code>toHresultString</code></td></tr>
+  <tr><td>Formats, texture states, errors</td><td><code>src/rhi/d3d12/d3d12Utils.cpp</code>: <code>toDxgiFormat</code>, <code>getTextureState</code>, <code>toHresultString</code></td></tr>
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createD3D12Device</code> in a <code>RASM_D3D12</code> build</td></tr>
-  <tr><td>DXIL's side of the heaps and root constants</td><td><code>getBuffer</code>, <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code>, <code>loadArrayField</code>, <code>DXIL_UNROLL</code>, <code>DrawConstants</code> in <code>shaders/lib/gpuPtr.slang</code>; the scene data's constant buffer, <code>gSceneData</code>, in <code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>DXIL's side of the heaps and root constants</td><td><code>getBuffer</code>, <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code>, <code>loadArrayField</code>, <code>DXIL_UNROLL</code>, <code>loadElementArrayField</code>, <code>DrawConstants</code> in <code>shaders/lib/gpuPtr.slang</code>; the scene data's constant buffer, <code>gSceneData</code>, and <code>getIndirectInstanceIndex</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>Build: the option, the DLLs</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>cmake/RasmRuntimeDlls.cmake</code>, <code>cmake/RasmInstall.cmake</code>, <code>vcpkg.json</code> (feature <samp>d3d12</samp>)</td></tr>
-  <tr><td>Tests on D3D12</td><td><code>tests/image/backendTests.cpp</code> and the tests marked <code>d3d12</code> in <code>tests/image/imageTests.cpp</code> (<samp>render_graph</samp>, <samp>compute</samp>, <samp>helmet_ibl</samp>, <samp>materials</samp>, <samp>many_lights</samp>, <samp>local_shadows</samp>), each with its D3D12 tolerance and its reason; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp> (<a href="image-tests.html#in-rasm">image tests</a>)</td></tr>
+  <tr><td>Tests on D3D12</td><td><code>tests/image/backendTests.cpp</code> and the tests marked <code>d3d12</code> in <code>tests/image/imageTests.cpp</code> (the scenes of PR 7, and since PR 8a the meshlets and mesh shaders, the compute points, glyphs, weighted transparency, animation, particles and decals), each with its D3D12 tolerance and its reason; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp> (<a href="image-tests.html#in-rasm">image tests</a>)</td></tr>
 </table>
 </div>
 
@@ -864,15 +927,16 @@
     <li>A shader reaches textures through <code>getTexture</code> and storage images through <code>getStorageImage</code>: never index <code>ResourceDescriptorHeap</code> with a raw bindless index, which carries the sampler in its high bits.</li>
     <li>Data every thread of a draw reads alike belongs in a constant buffer, and data the GPU's atomics add up and the CPU reads in write-combined memory (<code>gpuAtomics</code>), not in cached system memory.</li>
     <li>A barrier's sync and access bits must fit each other (the debug layer checks): <samp>NO_ACCESS</samp> is a bit of its own, not 0.</li>
-    <li>A part that is not there yet fails with <code>logNotYet</code> and the PR that brings it, never with a crash or a silent no-op. A feature the backend draws wrong is refused where the application asks for it, with one error (glyphs: <code>createMaterial</code>, <code>D71</code>).</li>
-    <li>Shaders index an array inside a struct with a variable only through <code>loadArrayField</code> (<a href="portable-gpu-references.html">portable GPU references</a>): <samp>(*p).array[i]</samp> copies the whole struct into scratch memory on DXIL.</li>
+    <li>A feature the device lacks is a device fact (<code>hasMeshShaders</code>, <code>hasBufferInt64Atomics</code>, <code>hasAsyncCompute</code>, <code>hasTransferQueue</code>) that the renderer's fallback reads, never a crash or a silent no-op. A feature the backend would draw wrong is refused where the application asks for it, with one error.</li>
+    <li>A compute or copy list's barriers name only what its queue has; a texture crosses queues through <samp>COMMON</samp>.</li>
+    <li>Shaders index an array inside a struct with a variable only through <code>loadArrayField</code> (<a href="portable-gpu-references.html">portable GPU references</a>): <samp>(*p).array[i]</samp> copies the whole struct into scratch memory on DXIL. A small loop over a local array or a vector's components gets <code>DXIL_UNROLL</code>, and a struct is not passed whole to a function that reads one element of its array.</li>
     <li>Test with <code>enableValidation</code>, on WARP and on a GPU. A change that adds <samp>[D3D12 validation]</samp> messages is not done.</li>
   </ul>
 </div>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>Phase 6 PR 8 brings the rest: mesh shaders, 64-bit atomics, async compute and the copy queue, glyphs (an indirect draw's first instance does not reach <code>getInstanceIndex</code> yet, <code>D71</code>, so <code>createMaterial</code> refuses them), every example and every image test on WARP, and the arrays some of those features' shaders still copy to scratch memory (<code>P40</code>). The GPU upload heap path (<code>P38</code>) waits for a device with resizable BAR to be measured on.</p>
+  <p>Phase 6 PR 8b brings the rest: every example in order, MSAA and TAA's details (TAA's packed texture indices, which leave no sampler bits), the export of a view whose sum needs a buffer over 512 MiB (<code>D72</code>), and every image test on WARP in CI. The GPU upload heap path (<code>P38</code>) waits for a device with resizable BAR to be measured on.</p>
 </div>
 
 <h3>Further reading</h3>
