@@ -16,8 +16,8 @@ backend runs only on it.
 --warp (with --backend d3d12) downloads (once) and runs WARP, Microsoft's CPU D3D12 rasterizer, from the
 Microsoft.Direct3D.WARP NuGet package 1.0.22, pinned by its SHA-256, for testing only (it is not shipped with RASM):
 RASM_D3D12_WARP names its d3d10warp.dll, which the D3D12 device loads before it is made. Without --warp D3D12 runs on
-the GPU. Until the renderer runs on D3D12 (phase 6, PRs 6 to 8), only the backend_* tests run there; rasm_image_tests
-lists the others as skipped.
+the GPU. On D3D12 the backend_* tests run, and the renderer's tests that run on D3D12 so far (render_graph and compute,
+examples 01 and 04's graphs; phase 6, PRs 7 and 8 bring the rest); rasm_image_tests counts the others as skipped.
 
 The script also fetches Sponza, which the sponza test draws, from a pinned commit of KhronosGroup/glTF-Sample-Assets,
 checked by SHA-256, into build/test-assets/. Its license (CRYENGINE Limited License) does not allow it in the repository.
