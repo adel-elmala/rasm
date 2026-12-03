@@ -72,6 +72,11 @@ if (RASM_C_API)
             FRAMEWORK DESTINATION "${CMAKE_INSTALL_LIBDIR}"
             FILE_SET HEADERS)
     install(EXPORT rasmCTargets NAMESPACE rasm:: DESTINATION "${RASM_INSTALL_CONFIG_DIR}")
+    # The D3D12 device loads the Agility SDK from a D3D12 folder beside the library that holds RASM.
+    if (RASM_D3D12)
+        install(FILES "${RASM_D3D12_CORE_DLL}" "${RASM_D3D12_LAYERS_DLL}"
+                DESTINATION "${rasm_c_library_dir}/D3D12")
+    endif()
     # An absolute RASM_SHADER_DIR is where the libraries look, wherever they are: nothing goes beside them then.
     if (NOT IS_ABSOLUTE "${RASM_SHADER_DIR}")
         install(DIRECTORY "${PROJECT_SOURCE_DIR}/shaders/lib" "${PROJECT_SOURCE_DIR}/shaders/passes"

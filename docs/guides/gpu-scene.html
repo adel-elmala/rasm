@@ -583,7 +583,7 @@
 
 <ol class="steps">
   <li><b>Rebuild sets <code>staleSlots</code> to both bits.</b> The CPU list in <code>draws</code> is now newer than both slot buffers.</li>
-  <li><b>Each slot uploads in its own frame.</b> <code>uploadDrawList</code> writes <code>draws</code> into <code>buffers[frame]</code> and clears that slot's bit. If the buffer is too small, it destroys it and creates one with <code>max(drawCount, capacity × 2)</code> rows. Only this slot's last frame used the old buffer, and the fence wait covered it.</li>
+  <li><b>Each slot uploads in its own frame.</b> <code>uploadDrawList</code> writes <code>draws</code> into <code>buffers[frame]</code> and clears that slot's bit. A row is <code>RenderContext::getIndirectDrawStride</code> bytes, its <code>DrawInfo</code> last: on Vulkan 20, the <code>DrawInfo</code> alone, so the draws are copied as they are. If the buffer is too small, it destroys it and creates one with <code>max(drawCount, capacity × 2)</code> rows. Only this slot's last frame used the old buffer, and the fence wait covered it.</li>
   <li><b><code>prepareSceneView</code> skips a list that is not ready.</b> If the list is empty, or this slot's bit is still set (the upload failed), the scene passes record nothing this frame and the target keeps its clear color.</li>
 </ol>
 

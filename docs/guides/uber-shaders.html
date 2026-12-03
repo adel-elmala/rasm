@@ -679,7 +679,7 @@ default:         return shadeStandard(material, input);
   <strong>Not done yet</strong>
   <ul>
     <li><code>P9</code>: the PBR path copies the material and all lights into registers up front.</li>
-    <li><code>D12</code>: <code>rasm.slang</code> reads its data through <code>GpuPtr</code> and its textures through <code>getTexture</code> (<a href="portable-gpu-references.html">portable GPU references</a>), but the libraries it calls (<code>pbr.slang</code>, <code>shadow.slang</code>, <code>decals.slang</code>, <code>debugViews.slang</code>, ...) still use SPIR-V pointers and take <code>gTextures</code>, so it is Vulkan-only today.</li>
+    <li>Vulkan only today. <code>rasm.slang</code> and the libraries it calls (<code>pbr.slang</code>, <code>shadow.slang</code>, <code>decals.slang</code>, <code>debugViews.slang</code>, ...) read their data through <code>GpuPtr</code> and their textures through <code>getTexture</code>, and every variant compiles to DXIL too (<a href="portable-gpu-references.html">portable GPU references</a>). The D3D12 device is in its bring-up: the renderer, and so the uber shader, runs on it from phase 6 PR 6 on (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</li>
   </ul>
 </div>
 

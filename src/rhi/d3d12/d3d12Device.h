@@ -1,0 +1,123 @@
+// clang-format off
+#pragma once
+
+#include "rhi/device.h"
+#include "rhi/d3d12/d3d12Types.h"
+#include "rhi/d3d12/d3d12DescriptorHeap.h"
+#include "rhi/d3d12/d3d12Queue.h"
+
+#include <memory>
+#include <string>
+
+namespace rasm::rhi
+{
+    // The D3D12 device (development plan, phase 6, "D3D12 (tier A)"): Agility SDK 1.619 made through a device factory, so
+    // no executable needs a D3D12SDKVersion export; shader model 6.6, enhanced barriers and resource binding tier 3, or
+    // one error. So far it brings up the device, its queue and fences, render targets, readbacks, full-screen passes,
+    // timestamps and the DXGI swapchain; the rest of the RHI (storage buffers, sampled textures, uploads, compute,
+    // indirect draws) fails with an error that names the PR that brings it.
+    class D3D12Device final : public Device
+    {
+    public:
+                                    D3D12Device() = default;
+                                    ~D3D12Device() override;
+        bool                        initialize(const DeviceDesc& desc);
+        Buffer*                     createBuffer(const BufferDesc& desc) override;
+        Texture*                    createTexture(const TextureDesc& desc) override;
+        MemoryRequirements          getTextureMemoryRequirements(const TextureDesc& desc) override;
+        Heap*                       createHeap(uint64_t size, uint64_t alignment, uint32_t heapKind, const std::string& name) override;
+        Texture*                    createPlacedTexture(const TextureDesc& desc, Heap* heap, uint64_t offset) override;
+        Sampler*                    createSampler(const SamplerDesc& desc) override;
+        Shader*                     createShader(const ShaderDesc& desc) override;
+        Pipeline*                   createGraphicsPipeline(const PipelineDesc& desc, Shader* vertexShader, Shader* fragmentShader, DescriptorSetLayout* layout) override;
+        Pipeline*                   createComputePipeline(const PipelineDesc& desc, Shader* computeShader, DescriptorSetLayout* layout) override;
+        Pipeline*                   createMeshPipeline(const PipelineDesc& desc, Shader* taskShader, Shader* meshShader, Shader* fragmentShader, DescriptorSetLayout* layout) override;
+        DescriptorSetLayout*        createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc& desc) override;
+        DescriptorPool*             createDescriptorPool(const DescriptorPoolDesc& desc) override;
+        DescriptorSet*              allocateDescriptorSet(const std::string& name, DescriptorPool* pool, DescriptorSetLayout* layout) override;
+        CommandBuffer*              createCommandBuffer(QueueType queueType, const std::string& name) override;
+        Fence*                      createFence(uint64_t initialValue, const std::string& name) override;
+        Swapchain*                  createSwapchain(const SwapchainDesc& desc) override;
+        QueryPool*                  createTimestampQueryPool(uint32_t count, const std::string& name) override;
+        void                        destroyBuffer(Buffer* buffer) override;
+        void                        destroyTexture(Texture* texture) override;
+        void                        destroyHeap(Heap* heap) override;
+        void                        destroySampler(Sampler* sampler) override;
+        void                        destroyShader(Shader* shader) override;
+        void                        destroyPipeline(Pipeline* pipeline) override;
+        void                        destroyDescriptorSetLayout(DescriptorSetLayout* layout) override;
+        void                        destroyDescriptorPool(DescriptorPool* pool) override;
+        void                        destroyDescriptorSet(DescriptorSet* descriptorSet) override;
+        void                        destroyCommandBuffer(CommandBuffer* commandBuffer) override;
+        void                        destroyFence(Fence* fence) override;
+        void                        destroySwapchain(Swapchain* swapchain) override;
+        void                        destroyQueryPool(QueryPool* pool) override;
+        Queue*                      getQueue(QueueType queueType) override;
+        bool                        hasAsyncCompute() const override;
+        bool                        hasTransferQueue() const override;
+        bool                        hasMeshShaders() const override;
+        bool                        hasBufferInt64Atomics() const override;
+        uint32_t                    maxImageSize() const override;
+        bool                        hasIndependentBlend() const override;
+        bool                        hasSampleRateShading() const override;
+        bool                        hasTimestamps(QueueType queueType) const override;
+        bool                        fillBuffer(Buffer* buffer, const void* data, size_t size, size_t offset) override;
+        bool                        readBuffer(Buffer* buffer, void* data, size_t size, size_t offset) override;
+        void                        resetQueries(QueryPool* pool) override;
+        bool                        getTimestamps(QueryPool* pool, uint32_t firstQuery, uint32_t count, uint64_t* nanoseconds) override;
+        bool                        supportsTextureFormat(Format format) const override;
+        uint32_t                    supportedSampleCounts() const override;
+        uint32_t                    maxBindlessTextures() const override;
+        bool                        fillTexture(Texture* texture, const TextureLevel* levels, uint32_t levelCount) override;
+        void                        updateBindlessTexture(DescriptorSet* descriptorSet, uint32_t slot, Texture* texture, Sampler* sampler) override;
+        void                        updateBindlessStorageImage(DescriptorSet* descriptorSet, uint32_t slot, Texture* texture, uint32_t mip) override;
+        bool                        waitForFence(Fence* fence, uint64_t value, uint64_t timeout) override;
+        uint64_t                    getFenceValue(Fence* fence) override;
+        VRAMStats                   queryVRAMStats() override;
+        void                        waitIdle() override;
+        ID3D12Device10*             getD3D12Device() const;
+        ID3D12RootSignature*        getRootSignature() const;
+        ID3D12DescriptorHeap*       getResourceHeap() const;
+        ID3D12DescriptorHeap*       getSamplerHeap() const;
+        D3D12_CPU_DESCRIPTOR_HANDLE getRtv(uint32_t slot) const;
+        D3D12_CPU_DESCRIPTOR_HANDLE getDsv(uint32_t slot) const;
+        D3D12Queue*                 getGraphicsQueue() const;
+        IDXGIFactory6*              getDxgiFactory() const;
+        bool                        hasUnrestrictedCopyPitch() const;
+        void                        checkDeviceRemoved(HRESULT result);
+        bool                        createRenderTargetViews(D3D12Texture& texture);
+        void                        freeViews(D3D12Texture& texture);
+
+    private:
+        bool                        createFactory(const DeviceDesc& desc);
+        bool                        createDeviceOnAdapter(std::string& reason);
+        bool                        createRootSignature();
+        static void                 onDebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void* context);
+
+        HMODULE                         warpLibrary             = nullptr;  // RASM_D3D12_WARP's d3d10warp.dll, loaded before the device
+        ComPtr<ID3D12DeviceFactory>     deviceFactory;
+        ComPtr<IDXGIFactory6>           dxgiFactory;
+        ComPtr<IDXGIAdapter1>           adapter;
+        ComPtr<ID3D12Device10>          device;
+        ComPtr<ID3D12InfoQueue1>        infoQueue;
+        DWORD                           messageCookie           = 0;
+        ComPtr<D3D12MA::Allocator>      allocator;
+        ComPtr<ID3D12RootSignature>     rootSignature;
+        std::unique_ptr<D3D12Queue>     graphicsQueue;
+        ComPtr<ID3D12Fence>             idleFence;
+        uint64_t                        idleValue               = 0;
+        D3D12DescriptorHeap             resourceHeap;                       // CBV_SRV_UAV, shader-visible: ResourceDescriptorHeap
+        D3D12DescriptorHeap             samplerHeap;                        // shader-visible: SamplerDescriptorHeap
+        D3D12DescriptorHeap             rtvHeap;
+        D3D12DescriptorHeap             dsvHeap;
+        NativeWindow                    window                  = {};       // the main window's (DeviceDesc::window); type NONE headless
+        double                          nanosecondsPerTick      = 0.0;
+        uint32_t                        sampleCounts            = 1;
+        bool                            unrestrictedCopyPitch   = false;    // copies between buffers and textures take any row pitch and offset
+        bool                            validation              = false;
+        bool                            removedReported         = false;
+    };
+
+    std::unique_ptr<Device>         createD3D12Device(const DeviceDesc& desc);
+}
+// clang-format on

@@ -214,10 +214,10 @@
                          const BufferHandle&amp; drawInfoBuffer, uint32_t offset,
                          uint32_t drawCount, uint32_t stride);</pre>
   <div class="body">
-    <p>Draws <code>drawCount</code> indexed draws whose parameters the GPU reads from <code>drawInfoBuffer</code> (usage <code>INDIRECT</code>). Each record starts with five 32-bit values: index count, instance count, first index, vertex offset, first instance.</p>
+    <p>Draws <code>drawCount</code> indexed draws whose parameters the GPU reads from <code>drawInfoBuffer</code> (usage <code>INDIRECT</code>). Each record holds five 32-bit values: index count, instance count, first index, vertex offset, first instance. On Vulkan they start the record. The engine's own records are <a href="#getIndirectDrawStride">getIndirectDrawStride</a> bytes with the five values last: 20 bytes on Vulkan, so the same thing, and they also fit a backend that puts more in front.</p>
     <dl>
       <dt>offset</dt><dd>Byte offset of the first record.</dd>
-      <dt>stride</dt><dd>Bytes from one record to the next; at least 20.</dd>
+      <dt>stride</dt><dd>Bytes from one record to the next; at least 20. The engine passes <code>getIndirectDrawStride()</code>.</dd>
     </dl>
   </div>
 </div>
@@ -751,7 +751,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="getIndirectDrawStride">
   <pre class="sig">uint32_t getIndirectDrawStride() const;</pre>
   <div class="body">
-    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan, where the record is the <code>DrawInfo</code>. Direct3D 12's <samp>ExecuteIndirect</samp> records will start with two root constants (28 bytes). The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
+    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan, where the record is the <code>DrawInfo</code>. On Direct3D 12, 28: its <samp>ExecuteIndirect</samp> records start with two root constants. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
   </div>
 </div>
 
@@ -781,7 +781,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="getBindlessTextureIndex">
   <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture) const;</pre>
   <div class="body">
-    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 will put the sampler's heap slot in bits 16 to 31. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
+    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 puts the sampler's heap slot in bits 16 to 31. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
   </div>
 </div>
 

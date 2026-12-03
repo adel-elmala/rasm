@@ -457,7 +457,7 @@
 </table>
 </div>
 
-<p>A storage target is still a render target: it is sized from the window (<code>swapchainScale</code>) and resized with it, its memory is laid out with the graph's other transient targets, and its colors are in the bindless set for sampling. Each color also has a <b>storage slot</b> in binding 1 of the bindless set for the target's life, which <code>Renderer::getRenderTargetStorageIndex</code> returns. The shader writes it as <code>gStorageImages[pc.target][uint3(id.xy, 0)]</code>.</p>
+<p>A storage target is still a render target: it is sized from the window (<code>swapchainScale</code>) and resized with it, its memory is laid out with the graph's other transient targets, and its colors are in the bindless set for sampling. Each color also has a <b>storage slot</b> in binding 1 of the bindless set for the target's life, which <code>Renderer::getRenderTargetStorageIndex</code> returns. The shader writes it as <code>getStorageImage(pc.target)[uint3(id.xy, 0)]</code>.</p>
 
 <div class="callout">
   <strong>Write-only, read by sampling</strong>

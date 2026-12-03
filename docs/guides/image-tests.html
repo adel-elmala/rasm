@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Image Tests: Golden Images · RASM</title>
 <meta name="description" content="Testing a renderer by comparing each frame with a stored golden image: why exact matches break, a threshold per channel plus a share of pixels, perceptual metrics like FLIP, a software rasterizer for the same pixels on every machine, and the rule for updating goldens.">
-<meta name="rasm-sources" content="tests/image/imageTests.cpp tests/CMakeLists.txt tools/image_tests.py CMakePresets.json .github/workflows/ci.yml include/rasm/readback.h src/renderer/readback.cpp">
+<meta name="rasm-sources" content="tests/image/imageTests.cpp tests/image/backendTests.h tests/image/backendTests.cpp tests/CMakeLists.txt tools/image_tests.py CMakePresets.json .github/workflows/ci.yml include/rasm/readback.h src/renderer/readback.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -288,10 +288,10 @@
 
 <h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
 
-<p>RASM's image tests are one executable, <code>rasm_image_tests</code> (<code>tests/image/imageTests.cpp</code>), and one script that runs it on lavapipe, <code>tools/image_tests.py</code>. Each test renders a scene headless at 512 × 288 and compares the frame with its golden in <code>tests/golden/lavapipe/</code>.</p>
+<p>RASM's image tests are one executable, <code>rasm_image_tests</code> (<code>tests/image/imageTests.cpp</code>), and one script that runs it on lavapipe, or on another backend, <code>tools/image_tests.py</code>. Each test renders a scene headless at 512 × 288 and compares the frame with its golden in <code>tests/golden/lavapipe/</code>. The first three, the <samp>backend_*</samp> tests, need no renderer: a <code>RenderContext</code> alone draws them, so a new backend runs them before the renderer runs on it.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 290" role="img" aria-label="tools/image_tests.py fetches lavapipe and Sponza, checks their SHA-256, and runs rasm_image_tests with VK_DRIVER_FILES pointing at lavapipe. The runner makes one engine and runs every test in it, in order. Each test waits for all loads, renders a fixed number of frames at a fixed animation time, reads the frame back and compares it with its golden. A failure writes actual, expected and diff images.">
+  <svg viewBox="0 0 760 290" role="img" aria-label="tools/image_tests.py fetches lavapipe and Sponza, or with --backend d3d12 --warp the WARP NuGet package, checks their SHA-256, and runs rasm_image_tests with VK_DRIVER_FILES pointing at lavapipe, or RASM_D3D12_WARP at WARP. The runner first runs the backend tests, each with a RenderContext of its own, then makes one engine and runs every other test in it, in order. Each test waits for all loads, renders a fixed number of frames at a fixed animation time, reads the frame back and compares it with its golden. A failure writes actual, expected and diff images.">
     <rect x="20" y="20" width="190" height="64" rx="6" class="cpu"/>
     <text x="115" y="44" class="mid mono small">tools/image_tests.py</text>
     <text x="115" y="62" class="mid small">--lavapipe: fetch, check,</text>
@@ -300,16 +300,19 @@
     <text x="65" y="129" class="mid small">Mesa 26.3.0</text><text x="65" y="145" class="mid small">sha256</text>
     <rect x="120" y="110" width="90" height="44" rx="6" class="mem"/>
     <text x="165" y="129" class="mid small">Sponza</text><text x="165" y="145" class="mid small">sha256</text>
+    <rect x="20" y="166" width="190" height="44" rx="6" class="mem"/>
+    <text x="115" y="185" class="mid small">--warp: WARP 1.0.22, sha256</text><text x="115" y="201" class="mid small">sets RASM_D3D12_WARP</text>
     <line x1="210" y1="52" x2="256" y2="52" class="arrow" marker-end="url(#ah)"/>
     <rect x="260" y="20" width="480" height="200" rx="8" class="zone"/>
     <text x="500" y="40" class="mid mono">rasm_image_tests</text>
     <rect x="276" y="54" width="294" height="150" rx="6" class="gpu"/>
-    <text x="423" y="74" class="mid small title">one engine, the tests in order</text>
-    <text x="423" y="96" class="mid small">helmet, sponza, alpha modes, msaa4, taa,</text>
-    <text x="423" y="114" class="mid small">bloom, many lights, local shadows, ktx2,</text>
-    <text x="423" y="132" class="mid small">debug normals, determinism, skinning,</text>
-    <text x="423" y="150" class="mid small">morph, node animation, materials, views, meshlets</text>
-    <text x="423" y="180" class="mid small t-faint">tests with the same build share its scene</text>
+    <text x="423" y="74" class="mid small title">the tests in order</text>
+    <text x="423" y="96" class="mid small t-hot">backend_*: a RenderContext alone, first</text>
+    <text x="423" y="116" class="mid small">then one engine: helmet, sponza, alpha modes,</text>
+    <text x="423" y="132" class="mid small">msaa4, taa, bloom, many lights, local shadows,</text>
+    <text x="423" y="148" class="mid small">ktx2, debug normals, determinism, skinning,</text>
+    <text x="423" y="164" class="mid small">morph, node animation, materials, views, ...</text>
+    <text x="423" y="190" class="mid small t-faint">tests with the same build share its scene</text>
     <rect x="586" y="54" width="140" height="150" rx="6" class="paper"/>
     <text x="656" y="74" class="mid small title">each test</text>
     <text x="656" y="96" class="mid small">waitForLoads</text>
@@ -320,13 +323,14 @@
     <line x1="500" y1="220" x2="500" y2="250" class="arrow ok" marker-end="url(#ah-ok)"/>
     <text x="500" y="270" class="mid small">a table: test, result, share over T, largest difference, seconds</text>
   </svg>
-  <figcaption>One engine runs all the tests, so lavapipe compiles each pipeline once.</figcaption>
+  <figcaption>One engine runs all the renderer's tests, so lavapipe compiles each pipeline once. On a backend the renderer does not run on yet (D3D12), only the <samp>backend_*</samp> tests run, and the runner prints how many it skipped.</figcaption>
 </figure>
 
 <h3>The tests</h3>
 <div class="table-wrap">
 <table>
   <tr><th>Test</th><th>What it guards</th></tr>
+  <tr><td><samp>backend_present</samp>, <samp>backend_clear</samp>, <samp>backend_fullscreen</samp></td><td>a backend with no renderer (<code>tests/image/backendTests.cpp</code>): a clear of the swapchain image, then a full-screen triangle with 16 bytes of push constants, blended premultiplied over the clear, and read back. Its colors show the image's orientation, the push constants and the blend. <samp>backend_present</samp> draws the triangle again into a hidden window's real swapchain (Windows) and presents it; it must equal <samp>backend_fullscreen</samp> (T = 0, F = 0).</td></tr>
   <tr><td><samp>helmet_ibl</samp></td><td>DamagedHelmet: image-based lighting (venice sunset), four shadow cascades, emissive</td></tr>
   <tr><td><samp>sponza</samp></td><td>Sponza (fetched): many materials, MASK foliage, cascades in a large scene. The sky's light is not shadowed (<code>D23</code>), so the atrium is lit everywhere.</td></tr>
   <tr><td><samp>alpha_modes</samp>, <samp>msaa4</samp>, <samp>sponza_msaa4</samp></td><td>AlphaBlendModeTest: opaque, MASK with <code class="lang-text">discard</code>, BLEND sorted; the same at 4 samples with alpha-to-coverage; Sponza at 4 samples</td></tr>
@@ -347,7 +351,7 @@
 
 <h3>The numbers</h3>
 
-<p>Every test uses T = 3/255 and F = 0.1% (147 of the 147,456 pixels), except the tests that compare with another test of the same run (<samp>determinism</samp>, <samp>meshlets</samp>, <samp>mesh_helmet</samp>, ...). They come from the noise measured on lavapipe, which was none: all runs were on one CPU model (AMD EPYC 7763), so T and F are a margin for a runner with another CPU, not for noise seen so far.</p>
+<p>Every test uses T = 3/255 and F = 0.1% (147 of the 147,456 pixels), except the tests that compare with another test of the same run (<samp>determinism</samp>, <samp>meshlets</samp>, <samp>mesh_helmet</samp>, ...). They come from the noise measured on lavapipe, which was none: all runs were on one CPU model (AMD EPYC 7763), so T and F are a margin for a runner with another CPU, not for noise seen so far. The <samp>backend_*</samp> tests run on every backend against the same goldens, so their numbers come from the other drivers: <samp>backend_clear</samp> has T = 1 (the sRGB encoding of the clear color may round a channel the other way) and <samp>backend_fullscreen</samp> T = 3, both with F = 0. The blend rounds differently per driver: on an RTX 3060, Vulkan and D3D12 alike, one pixel of the rings is 3 off lavapipe, and on WARP 1 off.</p>
 
 <div class="stats">
   <div><b>0</b><span>largest difference, the same job twice</span><small>15 tests, every pixel equal</small></div>
@@ -363,8 +367,9 @@
   <tr><td>A software rasterizer, pinned</td><td>lavapipe from mesa-dist-win 26.3.0, SHA-256 checked, with <code class="lang-text">LP_NATIVE_VECTOR_WIDTH=256</code>. The thread count did not change a pixel (<code class="lang-text">LP_NUM_THREADS=1</code> against the default gave the same PNG), so it is not pinned.</td></tr>
   <tr><td>An asset that can't be stored</td><td>Sponza (CRYENGINE Limited License) is fetched from a pinned commit of KhronosGroup/glTF-Sample-Assets into <samp>build/test-assets/</samp>.</td></tr>
   <tr><td>Run the driver only on request</td><td><code>tools/image_tests.py</code> downloads and runs Mesa only with <code class="lang-text">--lavapipe</code>; <code>verify-change</code> calls it only with <code class="lang-text">--images</code>. The presets' <code class="lang-text">ctest</code> leaves out the label <code class="lang-text">image</code>.</td></tr>
-  <tr><td>Real GPUs</td><td>Not against the goldens: <code>verify-change</code> compares every example with a baseline taken on the same machine.</td></tr>
-  <tr><td>Continuous integration</td><td>The Windows job runs the tests after the Release tests (about 1 minute) and uploads <samp>actual.png</samp>, <samp>expected.png</samp> and <samp>diff.png</samp> as <samp>image-test-failures</samp> when one fails.</td></tr>
+  <tr><td>Real GPUs</td><td>Not against the goldens: <code>verify-change</code> compares every example with a baseline taken on the same machine. The <samp>backend_*</samp> tests are the exception: they pass against the goldens on a GPU too.</td></tr>
+  <tr><td>Another backend</td><td><samp>--backend d3d12</samp> (a build with <code>RASM_D3D12</code>) runs the <samp>backend_*</samp> tests on D3D12, with the debug layer and GPU-based validation, against the lavapipe goldens. The renderer's tests are listed as skipped (<samp>skipped: the N tests that render with the renderer ...</samp>) until it runs on D3D12 (development plan, phase 6, PRs 6 to 8). With <samp>--warp</samp> the script downloads (once) WARP, Microsoft's CPU rasterizer for D3D12, from the <samp>Microsoft.Direct3D.WARP</samp> NuGet package 1.0.22 (SHA-256 checked, test only), sets <code>RASM_D3D12_WARP</code> to its <samp>d3d10warp.dll</samp>, and fails when the log's adapter is not that file; without it, D3D12 runs on the GPU. <samp>--update</samp> runs only on lavapipe with Vulkan: the goldens stay lavapipe's (<a href="d3d12.html">Direct3D 12</a>).</td></tr>
+  <tr><td>Continuous integration</td><td>The Windows job runs the tests after the Release tests (about 1 minute), then the step <samp>D3D12 image tests on WARP</samp> (<samp>--backend d3d12 --warp</samp>), and uploads <samp>actual.png</samp>, <samp>expected.png</samp> and <samp>diff.png</samp> as <samp>image-test-failures</samp> when one fails.</td></tr>
 </table>
 </div>
 
@@ -376,11 +381,12 @@
 <div class="table-wrap">
 <table>
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The tests, scenes and compare</td><td><code>tests/image/imageTests.cpp</code>: the <code>TESTS</code> table, <code>buildGraph</code>, <code>renderTest</code>, <code>compareImages</code>, <code>runTests</code></td></tr>
+  <tr><td>The tests, scenes and compare</td><td><code>tests/image/imageTests.cpp</code>: the <code>TESTS</code> table, <code>buildGraph</code>, <code>renderTest</code>, <code>compareImages</code>, <code>runTests</code>, <code>rendererRuns</code></td></tr>
+  <tr><td>The backend tests</td><td><code>tests/image/backendTests.cpp</code>: <code>renderBackendTest</code>, a <code>RenderContext</code> with no renderer; <code>runBackendTest</code> in <code>tests/image/imageTests.cpp</code></td></tr>
   <tr><td>The goldens</td><td><code>tests/golden/lavapipe/</code></td></tr>
-  <tr><td>Fetch, run, report</td><td><code>tools/image_tests.py</code> (<code class="lang-text">--lavapipe</code>, <code class="lang-text">--update</code>, <code class="lang-text">--scenes</code>, <code class="lang-text">--backend</code>, <code class="lang-text">--fetch-only</code>)</td></tr>
+  <tr><td>Fetch, run, report</td><td><code>tools/image_tests.py</code> (<code class="lang-text">--lavapipe</code>, <code class="lang-text">--update</code>, <code class="lang-text">--scenes</code>, <code class="lang-text">--backend</code>, <code class="lang-text">--warp</code>, <code class="lang-text">--fetch-only</code>)</td></tr>
   <tr><td>Registration and presets</td><td><code>tests/CMakeLists.txt</code> (label <code class="lang-text">image</code>), <code>CMakePresets.json</code> (the default test presets leave it out)</td></tr>
-  <tr><td>CI</td><td><samp>.github/workflows/ci.yml</samp>: the steps <samp>Install lavapipe</samp> and <samp>Image tests</samp></td></tr>
+  <tr><td>CI</td><td><samp>.github/workflows/ci.yml</samp>: the steps <samp>Install lavapipe</samp>, <samp>Image tests</samp> and <samp>D3D12 image tests on WARP</samp></td></tr>
   <tr><td>Reading a PNG</td><td><code>readPng</code> in <code>src/renderer/readback.cpp</code></td></tr>
 </table>
 </div>

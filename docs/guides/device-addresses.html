@@ -610,7 +610,7 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
   <figcaption>The twelve pointers that culling and drawing follow. The other 36 include <code>colorsPtr</code>, <code>sortKeysPtr</code>, <code>lightsPtr</code>, <code>clustersPtr</code>, <code>animatedTransformsPtr</code>, <code>skinnedVertsPtr</code>, <code>meshletsPtr</code>, <code>labelsPtr</code>, <code>pointsPtr</code>, <code>glyphCullPtr</code>, <code>weightedRangePtr</code> and <code>decalsPtr</code>. The three orange ones are computed on the CPU by pointer math into one buffer (section 5, "sub-arrays"), and are set only for a culled view (the normal case); <code>visibilityPtr</code> and <code>hizPtr</code> only with occlusion culling. Otherwise they stay 0. <code>drawInfoPtr</code> points at the visible draws of a culled view, and at the whole draw list otherwise. The visible draws, the visibility flags and the Hi-Z belong to the scene view (<code>SceneView</code>).</figcaption>
 </figure>
 
-<p>In the shaders a pointer field has the type <code>GpuPtr</code>&lt;<var>T</var>&gt; (<code>shaders/lib/gpuPtr.slang</code>). On Vulkan it is exactly <var>T</var>*, so the SPIR-V is the same as with plain pointers. The files moved to it write <code>(*p).field</code> where C writes <code>p-&gt;field</code>: the form every graphics API can read (<a href="portable-gpu-references.html">portable GPU references</a>).</p>
+<p>In the shaders a pointer field has the type <code>GpuPtr</code>&lt;<var>T</var>&gt; (<code>shaders/lib/gpuPtr.slang</code>). On Vulkan it is exactly <var>T</var>*, so the SPIR-V is the same as with plain pointers. Every shader writes <code>(*p).field</code> where C writes <code>p-&gt;field</code>: the form every graphics API can read (<a href="portable-gpu-references.html">portable GPU references</a>).</p>
 
 <p>The vertex shader in <code>shaders/passes/rasm.slang</code> follows the chain like this (line breaks added; <code>getVertexOutput</code> makes the <code>getVertex</code> call):</p>
 
@@ -627,12 +627,16 @@ if (skinned &gt;= 0)
     return (*scene).skinnedVertsPtr[uint(skinned) + vertexID];
 return (*scene).vertsPtr[vertexID + vertexOffset];</code></pre>
 
-<p>And <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code> does the CPU-side pointer math for the sub-arrays (line breaks added):</p>
+<p>And <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code> does the CPU-side pointer math for the sub-arrays, with the byte offsets of <code>getVisibleDrawLayout</code>. A draw record is <code>RenderContext::getIndirectDrawStride</code> bytes (<code>drawStride</code>, 20 on Vulkan); line breaks added:</p>
 
-<pre><code>sceneData.cullSlotsPtr =
-    sceneData.drawInfoPtr + static_cast&lt;uint64_t&gt;(visibleCapacity) * sizeof(gfx::DrawInfo);
-sceneData.groupCountsPtr =
-    sceneData.cullSlotsPtr + static_cast&lt;uint64_t&gt;(visibleCapacity) * sizeof(uint32_t);</code></pre>
+<pre><code>layout.meshletDraws = static_cast&lt;uint64_t&gt;(capacity) * drawStride;
+layout.cullSlots =
+    layout.meshletDraws + static_cast&lt;uint64_t&gt;(meshletCapacity) * drawStride;
+layout.groupCounts =
+    layout.cullSlots + static_cast&lt;uint64_t&gt;(capacity) * sizeof(uint32_t);
+
+sceneData.cullSlotsPtr = sceneData.drawInfoPtr + layout.cullSlots;
+sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;</code></pre>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
 
@@ -674,7 +678,7 @@ sceneData.groupCountsPtr =
     <li>Write every address in <code>SceneData</code> from the current buffers every frame; never cache an address across a buffer that can be recreated or resized.</li>
     <li>Destroy a buffer only when no frame in flight can still read its address.</li>
     <li>A pointer that is 0 must not be read. Guard it with a count or a flag, like <code>hizLevelCount</code>.</li>
-    <li>In a file moved to <code>GpuPtr</code>, write only the portable forms (<a href="portable-gpu-references.html#in-rasm">the list</a>): never <code>-&gt;</code>.</li>
+    <li>In every shader, write only the portable forms (<a href="portable-gpu-references.html#in-rasm">the list</a>): never <code>-&gt;</code>.</li>
     <li>Keep 64-bit fields at 8-byte aligned offsets in every shared struct. <code>SceneData</code> and <code>PushConstants</code> are CPU↔GPU structs: follow <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
   </ul>
 </div>

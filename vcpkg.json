@@ -38,8 +38,20 @@
             ]
         },
         "d3d12": {
-            "description": "D3D12 (CMake option RASM_D3D12). So far DXC, which Slang compiles the shaders to DXIL with",
+            "description": "D3D12 (CMake option RASM_D3D12): the headers, the Agility SDK's D3D12Core.dll, D3D12MA, and DXC, which Slang compiles the shaders to DXIL with",
             "dependencies": [
+                {
+                    "name": "directx-headers",
+                    "platform": "windows"
+                },
+                {
+                    "name": "directx12-agility",
+                    "platform": "windows"
+                },
+                {
+                    "name": "d3d12-memory-allocator",
+                    "platform": "windows"
+                },
                 {
                     "name": "directx-dxc",
                     "platform": "windows"
