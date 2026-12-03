@@ -39,7 +39,7 @@
   <h3>In short</h3>
   <ul>
     <li>A struct on the CPU keeps a plain <b>64-bit number</b>. Only the meaning of its bits changes per API.</li>
-    <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset.</li>
+    <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset, read as two 32-bit words: WGSL has no 64-bit integers.</li>
     <li>Adding <var>n</var> elements adds <var>n</var> × the element size on every API. Buffers stay under <b>4 GB</b>, so the offset fits in the low 32 bits. 0 is null.</li>
     <li>In the shader, <var>Ref</var>&lt;<var>T</var>&gt; is a plain pointer on Vulkan (the same code as before) and a small struct elsewhere. Shaders write only the forms both can read: <b>(*p).field</b>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, a null test and atomic functions. A store to one field, or an atomic on one, names the field and its byte offset.</li>
     <li>The draw index, the instance index and texture access differ per API too, so they get the same treatment: one helper, written once per API.</li>
@@ -158,7 +158,7 @@
   <tr><th>API</th><th>Bits 63..32</th><th>Bits 31..0</th><th>The shader reads it with</th></tr>
   <tr><td>Vulkan</td><td colspan="2">a buffer device address</td><td>a pointer: <var>PhysicalStorageBuffer</var> loads and stores</td></tr>
   <tr><td>D3D12</td><td>the buffer's raw SRV in the descriptor heap; its raw UAV is the next index</td><td>a byte offset in the buffer</td><td>a <var>RWByteAddressBuffer</var> from the heap: loads, stores and atomics through the UAV</td></tr>
-  <tr><td>WebGPU</td><td>a storage pool slot</td><td>a byte offset in the pool</td><td>pool buffers bound once, read as <var>array&lt;u32&gt;</var></td></tr>
+  <tr><td>WebGPU</td><td>a storage pool slot</td><td>a byte offset in the pool</td><td>pool buffers bound once, read as <var>array&lt;u32&gt;</var>; the shader holds the reference as a <var>uint2</var> (x the offset, y the slot)</td></tr>
 </table>
 </div>
 
@@ -623,7 +623,7 @@ if (notNull((*scene).stats))
   <tr><td><code>getTexture</code> under <code>RASM_MESH_PIXELS</code></td><td colspan="2">a mesh pipeline's pixel shader: one wave may shade the meshlets of several draws, so <code>getTexture</code> is <code>getTextureNonUniform</code> on both targets (<code>B44</code>)</td></tr>
   <tr><td><code>BindlessTexture</code>, <code>BindlessCubeTexture</code></td><td><code>Sampler2D</code>, <code>SamplerCube</code></td><td>a texture and a sampler side by side, with the methods the shaders call: Slang 2026.2 hands a <code>Sampler2D</code>'s sampler to <var>GetDimensions</var> and <var>Load</var>, which DXC refuses</td></tr>
   <tr><td><code>PushConstantPadding2</code></td><td><code>uint[2]</code></td><td><code>uint2</code>: push constants are a constant buffer on DXIL, which puts each array element in a 16-byte row</td></tr>
-  <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">not written yet: an <code>#error</code> until WebGPU's storage pools exist (phase 6, PR 10)</td></tr>
+  <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">a first cut of PR 10's design, which <code>tools/wgsl_check.py</code> compiles every shader with and the WebGPU device binds none of yet: <code>GpuPtr</code> holds a <var>uint2</var> (WGSL has no 64-bit integers), and <var>[i]</var> is a <var>Load</var>&lt;<var>T</var>&gt; or <var>Store</var>&lt;<var>T</var>&gt; on the pool a <var>switch</var> on the slot picks, <code>gPool0</code> to <code>gPool5</code>; the atomics go to <code>gAtomicPool</code>, a pool seen only as <var>atomic&lt;u32&gt;</var>; textures are fixed bindings of a pass's and a material's groups (<a href="webgpu.html#in-rasm">WebGPU</a>)</td></tr>
 </table>
 </div>
 
@@ -710,7 +710,7 @@ python tools/dxil_check.py</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>On D3D12 the renderer runs the GPU-driven scene, mesh shaders, the compute points and glyphs (<a href="d3d12.html">Direct3D 12</a>); phase 6 PR 8b brings the other examples. TAA packs two texture indices in one word, leaving no bits for their samplers: it changes when D3D12 runs TAA. WGSL follows with WebGPU's storage pools.</p>
+  <p>D3D12 runs every example (<a href="d3d12.html">Direct3D 12</a>). WGSL has a first cut of its forms; the WGSL check of phase 6 PR 9 finds 10 of the 291 warm-up shaders that compile and that Tint takes, with their structs as C++'s, and lists why the rest fail: the scene modules' task and mesh entry points, groupshared <var>Interlocked*</var>, a texture picked at run time, 64-bit atomics (<a href="webgpu.html#in-rasm">WebGPU</a>). PR 10 binds the pools and works through that list.</p>
 </div>
 
 <h3>Further reading</h3>

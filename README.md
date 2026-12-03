@@ -94,7 +94,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 | macOS (Apple Silicon, Intel) | Apple Clang | Vulkan 1.4 through MoltenVK | Supported, built and unit-tested in CI |
 | Linux | Clang | Vulkan 1.4 | Not tested yet |
 
-RASM needs a GPU driver with Vulkan 1.4. Metal, Direct3D 12 and WebGPU backends are planned (see the [roadmap](#status-and-roadmap)).
+RASM needs a GPU driver with Vulkan 1.4, or Direct3D 12 in a build with `-DRASM_D3D12=ON` (Windows). A WebGPU backend through Dawn is in its bring-up (`-DRASM_WEBGPU=ON`, Windows), and Metal is planned (see the [roadmap](#status-and-roadmap)).
 
 ## Getting started
 
@@ -224,7 +224,7 @@ The documentation is a set of HTML pages in [`docs/`](docs). Open [`docs/index.h
 
 Development follows a phased [development plan](docs/development_plan.md). Phases 0 to 5 are complete: stabilization, foundations, the GPU-driven scene, the render graph, the core rendering features, and integration for the target audiences (embedding, map engines, visualization tools and games). Version 0.1.0 is the first release; the [changelog](CHANGELOG.md) lists what it contains.
 
-Next, phase 6: new backends, Metal, Direct3D 12 and WebGPU.
+Phase 6, new backends, is under way: Direct3D 12 runs every example; WebGPU through Dawn is in its bring-up; Metal comes later.
 
 Known issues and design notes are tracked in [`docs/code_review.md`](docs/code_review.md).
 
