@@ -97,6 +97,7 @@ namespace
         Surface surface = Surface::NEAR;
         glm::dvec3 normal = glm::dvec3(0.0, 1.0, 0.0); // PLANE
         double pixels = 3.0;                           // NEAR: the tolerance in pixels at the probe's distance
+        double depth = 0.0;                            // NEAR: and in metres, for a point inside an object whose surface is hit
         uint32_t skip = 0;
         float minAlpha = 0.5f;
         uint32_t size = 1;                // the rect, size x size around the pixel; above 1 the entity or feature may be any hit
@@ -436,7 +437,7 @@ namespace
         else
         {
             error = glm::length(hit->position - probe.point);
-            tolerance = probe.pixels * getPixelSize(engine, camera, view, probe.point);
+            tolerance = probe.pixels * getPixelSize(engine, camera, view, probe.point) + probe.depth;
         }
         ok = ok && error <= tolerance;
         std::printf("pick check %-18s %s: %s, %u pixels, off by %.5f m (at most %.5f)\n", probe.name, ok ? "ok  " : "FAIL", describe(*hit).c_str(), hit->pixels, error, tolerance);
@@ -513,7 +514,8 @@ int main(int argc, char **argv)
         {.name = "building side", .point = content.buildingTops[0] - glm::dvec3(0.0, 4.0, -4.0), .entity = content.buildings[0], .surface = Surface::PLANE, .normal = glm::dvec3(0.0, 0.0, 1.0)},
         {.name = "terrain", .point = content.groundPoint, .entity = content.terrain.entity, .flags = rasm::PICK_HIT_TERRAIN, .surface = Surface::TERRAIN},
         {.name = "skinned figure", .point = engine.getTransform(content.man).position + glm::dvec3(0.0, 4.0, 0.0), .entity = content.man, .pixels = 40.0},
-        {.name = "morph cube", .point = engine.getTransform(content.morph).position, .entity = content.morph, .pixels = 30.0},
+        // Its centre: the hit is on the front face, about 3.7 m nearer whatever the view's size (C21).
+        {.name = "morph cube", .point = engine.getTransform(content.morph).position, .entity = content.morph, .depth = 4.0},
         {.name = "road", .point = content.roadPoint, .entity = content.road, .feature = 101, .flags = rasm::PICK_HIT_FEATURE},
         {.name = "marker", .point = content.markerPoints[3], .entity = content.markers, .feature = 304, .flags = rasm::PICK_HIT_FEATURE, .pixels = 8.0},
         {.name = "label", .point = content.labelPoint, .entity = content.labels, .feature = 405, .flags = rasm::PICK_HIT_LABEL, .pixels = 40.0, .size = 9},
