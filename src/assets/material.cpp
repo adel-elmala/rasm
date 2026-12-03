@@ -7,6 +7,12 @@ namespace rasm
 {
     MaterialHandle Renderer::createMaterial(MaterialType type, std::vector<TextureHandle> textures, bool doubleSided)
     {
+        // Refused, not drawn wrong: DXIL's glyph vertex shader reads a stale first instance in an indirect draw (D71).
+        if (type == MaterialType::GLYPHS && config.preferredBackend == Backend::DX12)
+        {
+            spdlog::error("createMaterial: glyphs (MaterialType::GLYPHS) do not run on D3D12 yet (D71, development plan, phase 6, PR 8); use Vulkan for them.");
+            return {};
+        }
         const HandleSlot slot = registry.materialHandles.allocate();
         if (slot.index == 0)
         {
@@ -140,6 +146,11 @@ namespace rasm
         if (!isLive(material))
         {
             spdlog::error("Invalid material handle for updating material.");
+            return;
+        }
+        if (values.type == MaterialType::GLYPHS && registry.materials[material.index].type != MaterialType::GLYPHS && config.preferredBackend == Backend::DX12)
+        {
+            spdlog::error("updateMaterial: glyphs (MaterialType::GLYPHS) do not run on D3D12 yet (D71, development plan, phase 6, PR 8); the material is left as it was.");
             return;
         }
 

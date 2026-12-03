@@ -349,7 +349,38 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   The GPU does the same work in the same time or less. D3D12's frame costs the CPU 11 to 18 us more, the per-submit cost PR 5 measured (`ExecuteCommandLists` 11.7 us, `begin` 4.8 us), which does not grow with the scene. Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39): nothing flagged, every GPU frame within 0.2 %.
 
   Left for the next PRs: an indirect draw's first instance on DXIL (`D71`, with the glyphs: `SV_StartInstanceLocation`); TAA's packed indices without sampler bits (`D70`'s note); example 06's array of push constants; the host's buffers in video memory where a GPU upload heap exists (`P38`).
-- [ ] **PR 7, the D3D12 GPU-driven scene.** Shadows (cascades and local lights) and the rest of the scene passes on D3D12 (`ExecuteIndirect` with a count, indirect dispatch, culling, Hi-Z and light clusters came with PR 6, for example 01). Examples 02, 05, 09, 11, their image tests on WARP; D3D12 against Vulkan in the PR's perf table, the host's buffers in video memory where the device has a GPU upload heap (`P38`).
+- [x] **PR 7, the D3D12 GPU-driven scene** (done 2026-12-03). The scene passes and their shadows (the sun's cascades, spot and point lights) draw on D3D12 what they draw on Vulkan: examples 02, 05, 06, 09 and 11, and every other example the sweep below names, on the RTX 3060 and on WARP with the debug layer and GPU-based validation clean. Image tests `helmet_ibl`, `materials`, `many_lights` and `local_shadows` (examples 02, 09 and 11's scenes) run on D3D12 with D3D12 tolerances, on WARP in CI; the tests that need glyphs or mesh shaders are listed when D3D12 skips them. Where the device has a GPU upload heap, the buffers the CPU writes are mapped video memory there (`P38`). `tools/dxil_check.py` merges its shards into a DXIL shader pack (`rasm-cook shaders --from`), which the D3D12 image tests read (`rasm_image_tests --shader-pack`). What it found:
+
+  | Plan said | Found | Now |
+  |---|---|---|
+  | shadows and the other scene passes on D3D12 | they ran already: PR 6's buffers, barriers and `ExecuteIndirect` were all they needed. Running every image test on D3D12 against Vulkan on the same GPU found three silent failures instead | fixed or refused, below |
+  | | an additive animation layer folded the fox into a heap: Slang 2026.2's HLSL read `layerBlends[layer]` after the layer's loop as `layerBlends[trackLayers[t]]` (`B42`) | the flag computed before the loop is passed on |
+  | | no particle drew without TAA: the Transparent pass ends and begins its rendering around the weighted particles, and discarded its depth in between, which NVIDIA's Vulkan driver and lavapipe keep and D3D12 does not (`B43`) | `Pass::restartsRendering` stores it |
+  | | glyphs drew the wrong glyphs: `D71` | `createMaterial(GLYPHS)` is refused with one error on D3D12 until PR 8 |
+  | example 06 pushes an array of words (PR 3) | | a `uint4` |
+  | `NonUniformResourceIndex` around a whole index may not reach DXIL's two heap indices (PR 3) | it does not: no handle was marked, and GPU-based validation stopped on example 39's decals | `getTextureNonUniform` marks both; the decals use it (their SPIR-V gains the `NonUniform` decorations Vulkan's rule asks for too), the particles and points too (the same SPIR-V) |
+  | every example on D3D12 | example 32's one-tile export needs a 3.9 GB buffer, past D3D12's 512 MiB views: refused with an error (`D72`) | for PR 8 |
+  | D3D12 against Vulkan | the GPU frame of 09 was 6× Vulkan's, 05's and 11's 3.5×: `(*scene).shadowMaps[i]` copied the scene's 16 shadow maps (1 KiB) to scratch memory on every pixel, and the cull's LOD and run arrays on every draw (148 of the 291 DXIL shaders had such copies) | `loadArrayField` reads the one element on DXIL (the old line on SPIR-V: every SPIR-V variant the same but `blendMain`); `DXIL_UNROLL`; the rest is `P40` |
+  | | the rest of the gap: Slang splits every load into 32-bit loads on DXIL (`P39`) | measured and explained below, for PR 8 |
+  | the host's buffers in video memory (`P38`) | neither device here has a GPU upload heap; giving Vulkan D3D12's placement costs it 1 to 3 % of the GPU frame | the GPU upload heap where the device has it, every buffer the CPU writes but a staged one, as Vulkan's VMA; its fallback tested |
+  | WARP's D3D12 tests take about 3 minutes, DXC compiling every shader | | the DXIL pack of `dxil_check.py`, which CI makes the step before: 53 s with four scenes more |
+
+  Every example on D3D12 (debug build, debug layer and GPU-based validation, frame 60 against Vulkan's frame on the RTX 3060): every one runs with no validation message and draws Vulkan's frame up to texture filtering, but 30 (glyphs: refused with the error), 31 (its glyph arrows: the same error, the rest drawn), 32 (its one-tile export: `D72`), 18 (one warning: no mesh shaders, vertex pulling instead) and 34 (it hands D3D12 its SPIR-V pack, which is refused with an error, and compiles instead).
+
+  `perf_compare.py --backend d3d12` (RTX 3060, Release, 1920 x 1080, 12 rounds; milliseconds, IQR in brackets):
+
+  | Workload | GPU frame, Vulkan | GPU frame, D3D12 | CPU work, Vulkan | CPU work, D3D12 |
+  |---|---|---|---|---|
+  | `backend_clear` | 0.003 (0.000) | 0.002 (0.000) | 0.010 (0.001) | 0.023 (0.002) |
+  | `backend_fullscreen` | 0.056 (0.000) | 0.055 (0.000) | 0.010 (0.000) | 0.022 (0.000) |
+  | `01_render_graph` | 0.308 (0.008) | 0.282 (0.006) | 0.054 (0.020) | 0.069 (0.013) |
+  | `02_gltf` | 0.493 (0.000) | 0.575 (0.008) | 0.084 (0.017) | 0.133 (0.028) |
+  | `04_compute` | 0.023 (0.000) | 0.018 (0.000) | 0.015 (0.002) | 0.027 (0.009) |
+  | `05_city` | 2.444 (0.009) | 8.448 (0.096) | 0.740 (0.027) | 2.454 (0.271) |
+  | `09_gltf_materials` | 1.184 (0.004) | 1.714 (0.006) | 0.227 (0.030) | 0.390 (0.105) |
+  | `11_many_lights` | 2.895 (0.003) | 6.664 (0.008) | 0.744 (0.069) | 1.740 (0.177) |
+
+  Before `loadArrayField` (the same machine, 4 rounds): 09's GPU frame was 7.09 ms, 11's 9.87, 05's 8.89. What is left of the GPU gap is DXIL's 32-bit loads (`P39`): 11's clustered light loop takes 3.9 ms of its Scene 1 pass's 4.4 ms (removed on DXIL: 0.6 ms; Vulkan's whole pass: 1.6), and 05's Cull 1 and Cull 2 3.4 and 1.9 ms against 0.22 and 0.15. The CPU work grows with the scene, unlike PR 5's 11 to 18 us: the GPU tables go through the staging ring (`P38`) and more of the frame is outside RASM's zones (`P41`). Vulkan against `main` and the v0.1.0 reference (examples 05, 09, 11, 20, 28, 31, 36, 39): nothing flagged, every GPU frame within 0.3 %; 39's CPU work +14.8 % within its IQR, and -2.2 % when measured again.
 - [ ] **PR 8, D3D12 complete.** Mesh shaders, 64-bit atomics, async compute and the copy queue, MSAA and TAA, particles, OIT, decals; every example in order; CI runs every image test on WARP. Gaps to Vulkan explained.
 - [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
 - [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.

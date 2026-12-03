@@ -88,7 +88,7 @@ bool isShadowedLight(GpuPtr<SceneData> scene, uint row)
 {
     for (uint s = 0; s < (*scene).shadowedLightCount; ++s)
     {
-        if ((*scene).shadowedLights[s].light == row)
+        if (loadArrayField(scene, shadowedLights, SCENE_SHADOWED_LIGHTS_OFFSET, s, ShadowedLight).light == row)
             return true;
     }
     return false;

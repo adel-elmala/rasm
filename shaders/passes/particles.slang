@@ -775,7 +775,7 @@ float4 shadeParticle(ParticleVertex input)
     float4 texel;
     if (hasTexture((*emitter).texture))
     {
-        BindlessTexture texture   = getTexture(NonUniformResourceIndex((*emitter).texture));
+        BindlessTexture texture   = getTextureNonUniform((*emitter).texture);
         texel               = lerp(texture.Sample(input.uv.xy), texture.Sample(input.uv.zw), input.shape.z);
     }
     else

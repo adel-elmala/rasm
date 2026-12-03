@@ -33,7 +33,7 @@ namespace rasm
     void Renderer::setComputePoints(bool on)
     {
         if (on && !ctx.hasBufferInt64Atomics())
-            spdlog::warn("setComputePoints: this GPU has no 64-bit buffer atomics (shaderBufferInt64Atomics); every point is drawn by triangles.");
+            spdlog::warn("setComputePoints: this device has no 64-bit buffer atomics (Vulkan: shaderBufferInt64Atomics; D3D12: phase 6 PR 8); every point is drawn by triangles.");
         config.computePoints = on;
     }
 

@@ -256,7 +256,7 @@ ResolveOutput resolveFrag(ResolveVertex input)
     float colormapAt        = getPointColormapPosition(style, chunk, packed.y >> 16);
     float4 color            = getPointBaseColor(scene, style, chunk, base, point);
     if (colormapAt >= 0.0)
-        color *= getTexture(NonUniformResourceIndex(style.colormap)).SampleLevel(getColormapCoordinate(colormapAt), 0.0);
+        color *= getTextureNonUniform(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0);
     if (colormapAt == POINT_OUT_OF_RANGE)
         color = float4(0.0);
     if (color.a <= 0.0)

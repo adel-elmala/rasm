@@ -21,6 +21,11 @@
 // thread made to the element in between is lost), stops with an internal error on p[i].array[j] = v, and (*p).field is
 // no l-value. Each form takes the field's name, for SPIR-V, and its byte offset in the struct, for DXIL: a *_OFFSET
 // constant beside the struct.
+//
+// An element of an array in a struct, at an index that is not a constant, is loadArrayField(p, field, offset, index,
+// Type). On DXIL (*p).array[i] loads the whole struct, array and all, into a local array and indexes that: DXC keeps
+// it in scratch memory, which a pixel shader then fills on every pixel (SceneData::shadowMaps: 1 KiB). loadArrayField
+// loads the one element. SPIR-V reads it through the pointer either way: (*p).array[i], the same code.
 
 #if defined(RASM_DXIL)
 
@@ -76,6 +81,11 @@ void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  
 #define atomicMaxField(p, field, offset, ...)                   getWriteBuffer((p).bits).InterlockedMax(uint((p).bits) + (offset), __VA_ARGS__)
 #define atomicCompareExchangeField(p, field, offset, ...)       getWriteBuffer((p).bits).InterlockedCompareExchange(uint((p).bits) + (offset), __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
+#define loadArrayField(p, field, offset, index, Type)           getReadBuffer((p).bits).Load<Type>(uint((p).bits) + (offset) + (index) * sizeof(Type))
+
+// Unrolls a small loop whose counter indexes a vector or a local array: DXC leaves such a loop rolled, and keeps the
+// vector in scratch memory to index it (the PCF's weights in lib/shadow.slang). SPIR-V indexes a vector directly.
+#define DXIL_UNROLL                                             [unroll]
 
 // Two words of padding in push constants. DXIL's push constants are a constant buffer, which puts each element of an
 // array in a 16-byte row of its own, so there they are a uint2.
@@ -128,6 +138,15 @@ BindlessTexture getTexture(uint index)
     return result;
 }
 
+// A texture whose index may differ between neighbouring threads (a decal's, a particle emitter's): both heap indices
+// are marked non-uniform. NonUniformResourceIndex around the whole index does not reach them through the split above.
+BindlessTexture getTextureNonUniform(uint index)
+{
+    BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(NonUniformResourceIndex(index & 0xFFFF), 0)),
+                               *DescriptorHandle<SamplerState>(uint2(NonUniformResourceIndex(index >> 16), 0)) };
+    return result;
+}
+
 BindlessCubeTexture getCubeTexture(uint index)
 {
     BindlessCubeTexture result = { *DescriptorHandle<TextureCube<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
@@ -169,6 +188,9 @@ typealias GpuPtr<T> = T*;
 #define atomicMaxField(p, field, offset, ...)                   InterlockedMax((*(p)).field, __VA_ARGS__)
 #define atomicCompareExchangeField(p, field, offset, ...)       InterlockedCompareExchange((*(p)).field, __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     InterlockedAdd((p)[index].field, __VA_ARGS__)
+#define loadArrayField(p, field, offset, index, Type)           ((*(p)).field[index])
+
+#define DXIL_UNROLL
 
 typealias PushConstantPadding2 = uint[2];
 
@@ -214,6 +236,7 @@ typealias BindlessTexture = Sampler2D;
 typealias BindlessCubeTexture = SamplerCube;
 
 Sampler2D getTexture(uint index)                    { return gTextures[index]; }
+Sampler2D getTextureNonUniform(uint index)          { return gTextures[NonUniformResourceIndex(index)]; }
 SamplerCube getCubeTexture(uint index)              { return gCubeTextures[index]; }
 Sampler2DMS<float4> getMsTexture(uint index)        { return gMsTextures[index]; }
 Sampler2DMS<float> getMsDepthTexture(uint index)    { return gMsDepthTextures[index]; }

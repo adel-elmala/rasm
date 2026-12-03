@@ -503,6 +503,7 @@ namespace rasm::rhi
         D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS13 options13 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS8 options8 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS16 options16 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS21 options21 = {};
         const bool sm66 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) && shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
         const bool tier3 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
@@ -513,6 +514,8 @@ namespace rasm::rhi
         unrestrictedCopyPitch = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS13, &options13, sizeof(options13))) && options13.UnrestrictedBufferTextureCopyPitchSupported;
         heapTier2 = options.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
         unalignedBlockTextures = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, &options8, sizeof(options8))) && options8.UnalignedBlockTexturesSupported;
+        // Video memory the CPU writes through the bus (resizable BAR): where the host's buffers go when it is there (P38).
+        gpuUploadHeap = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, &options16, sizeof(options16))) && options16.GPUUploadHeapSupported;
         if (!sm66 || !tier3 || !enhancedBarriers || !indirectTier)
         {
             reason = "'" + name + "' lacks what RASM's D3D12 backend needs: shader model 6.6 (" + (sm66 ? "yes" : "no") + "), resource binding tier 3 (" +
@@ -530,8 +533,8 @@ namespace rasm::rhi
             if (warpModule != nullptr && GetModuleFileNameW(warpModule, path, MAX_PATH) > 0)
                 warpFile = ", " + toUtf8(path);
         }
-        spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, validation {}).", name, warpFile, D3D12_SDK_VERSION, unrestrictedCopyPitch ? "yes" : "no",
-                     validation ? "debug layer and GPU-based" : "off");
+        spdlog::info("D3D12 adapter: {}{} (Agility SDK {}, unrestricted copy pitch {}, GPU upload heap {}, validation {}).", name, warpFile, D3D12_SDK_VERSION,
+                     unrestrictedCopyPitch ? "yes" : "no", gpuUploadHeap ? "yes" : "no", validation ? "debug layer and GPU-based" : "off");
         device->SetName(L"RASM Device");
         return true;
     }
@@ -572,7 +575,8 @@ namespace rasm::rhi
 
     // Shaders write the host's buffers too (a readback that a compute pass fills, a pick's results), so they are in
     // custom heaps, which allow unordered access: write-combined system memory for what the CPU writes, cached for what
-    // it reads, as the upload and readback heaps are.
+    // it reads, as the upload and readback heaps are. A device with a GPU upload heap puts what the CPU writes there
+    // instead (createBuffer).
     bool D3D12Device::createPools()
     {
         for (const bool read : {false, true})
@@ -632,7 +636,10 @@ namespace rasm::rhi
 
     // A staging or readback buffer (TRANSFER) is only copied, in an upload or readback heap. Any other is read and
     // written by shaders through its raw views: its GPU reference is its SRV's heap index in the high 32 bits and a byte
-    // offset of 0 (gpuPtr.slang). The host's buffers stay mapped for their whole life.
+    // offset of 0 (gpuPtr.slang). The host's buffers stay mapped for their whole life. Where the device has a GPU upload
+    // heap (resizable BAR), the buffers the CPU writes are mapped video memory, as Vulkan's are in its host-visible video
+    // memory; otherwise a host-visible buffer is in system memory, which shaders read across the bus, and a GPU table is
+    // filled through the staging ring (P38).
     Buffer *D3D12Device::createBuffer(const BufferDesc &desc)
     {
         const bool views = desc.usage != BufferUsage::TRANSFER;
@@ -643,9 +650,14 @@ namespace rasm::rhi
             spdlog::error("Buffer '{}' is {} bytes, and D3D12's views of a buffer reach {} bytes.", desc.name, desc.size, MAX_VIEWED_BUFFER_BYTES);
             return nullptr;
         }
+        // Vulkan's choice (VulkanDevice::createBuffer, P1, P35): a buffer the CPU may write, every one but a staged one,
+        // is mapped video memory where the GPU has it; the CPU then writes the per-frame tables straight into it.
+        const bool gpuUpload = views && gpuUploadHeap && !desc.hostReadable && (desc.hostVisible || !desc.staged);
         D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT};
         if (!views && (desc.hostReadable || desc.hostVisible))
             allocationDesc.HeapType = desc.hostReadable ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_UPLOAD;
+        else if (gpuUpload)
+            allocationDesc.HeapType = D3D12_HEAP_TYPE_GPU_UPLOAD;
         else if (desc.hostReadable || desc.hostVisible)
             allocationDesc.CustomPool = desc.hostReadable ? hostReadPool.Get() : hostWritePool.Get();
         const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -659,7 +671,20 @@ namespace rasm::rhi
         auto *buffer = new D3D12Buffer();
         buffer->desc = desc;
         HRESULT result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &buffer->allocation, IID_PPV_ARGS(&buffer->resource));
-        if (SUCCEEDED(result) && (desc.hostReadable || desc.hostVisible))
+        // The GPU upload heap may be full: a host-visible buffer goes to system memory then, another to the default heap,
+        // unmapped (filled through the staging ring).
+        if (FAILED(result) && gpuUpload)
+        {
+            // Once: the next ones that do not fit follow the same way.
+            if (!gpuUploadFull.exchange(true))
+                spdlog::warn("D3D12: buffer '{}' does not fit the GPU upload heap ({}); it and the next ones that do not go to system memory, or unmapped "
+                             "video memory where the CPU does not write them.",
+                             desc.name, toHresultString(result));
+            allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT, .CustomPool = desc.hostVisible ? hostWritePool.Get() : nullptr};
+            result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &buffer->allocation, IID_PPV_ARGS(&buffer->resource));
+        }
+        const bool mapped = desc.hostReadable || desc.hostVisible || allocationDesc.HeapType == D3D12_HEAP_TYPE_GPU_UPLOAD;
+        if (SUCCEEDED(result) && mapped)
         {
             // The CPU writes a write-combined buffer and never reads it.
             const D3D12_RANGE noRead = {};

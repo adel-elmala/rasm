@@ -545,7 +545,7 @@ namespace rasm
             return false;
         }
         if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
-            spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this GPU has no mesh shaders (VK_EXT_mesh_shader): meshlets are drawn by vertex pulling.");
+            spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: phase 6 PR 8): meshlets are drawn by vertex pulling.");
         gpuScene->instanceRows.reset(config.maxInstances);
         gpuScene->instanceCullModes.assign(config.maxInstances, CullMode::NONE);
         gpuScene->instanceAlphaModes.assign(config.maxInstances, AlphaMode::NONE);
@@ -1098,8 +1098,8 @@ namespace rasm
             }
         }
 
-        // A record is drawStride bytes and ends with its DrawInfo. A longer one (D3D12's) starts with per-draw root
-        // constants, left 0 here until that backend's GPU-driven scene (development plan, phase 6, PR 7).
+        // A record is drawStride bytes and ends with its DrawInfo; the words before it in a longer one are 0. Every
+        // backend so far has Vulkan's 20 bytes (D3D12 counts the draw's index itself: an incrementing constant).
         bool filled = false;
         if (drawStride == sizeof(gfx::DrawInfo))
             filled = ctx.fillBuffer(buffer, drawList.draws.data(), drawList.draws.size() * sizeof(gfx::DrawInfo), 0);
@@ -1514,6 +1514,8 @@ namespace rasm
                     drawParticles(view, ParticleBlend::SORTED);
                     drawCullingGhosts(view);
                 });
+            // drawWeightedParticles ends the pass's rendering and begins it again, loading the depth (B43).
+            graph.passes.back().restartsRendering = true;
         };
         if (!occlusion)
         {
@@ -2959,7 +2961,7 @@ namespace rasm
         }
         // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders.
         if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
-            spdlog::warn("setMeshletPath: this GPU has no mesh shaders (VK_EXT_mesh_shader); meshlets are drawn by vertex pulling.");
+            spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: phase 6 PR 8); meshlets are drawn by vertex pulling.");
         config.meshletPath = path;
     }
 

@@ -28,7 +28,7 @@ namespace
         "options are unchanged since the last cook is skipped.\n"
         "\n"
         "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--target spirv|dxil] [--list <file>] [--record <file>] [--depfile <file>]\n"
-        "                    [--threads <n>] [--shard <i>/<n>]\n"
+        "                    [--threads <n>] [--shard <i>/<n>] [--from <file.rpak>]...\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
         "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
@@ -36,6 +36,7 @@ namespace
         "  --target spirv|dxil      spirv (default): Vulkan's code; dxil: D3D12's, shader model 6.6, which needs DXC beside\n"
         "                           Slang (a build with RASM_D3D12)\n"
         "  --shard <i>/<n>          only every n-th shader, from the i-th (0 to n - 1), so n processes share a cook\n"
+        "  --from <file.rpak>       a pack whose shaders are kept like the --out pack's (dxil_check.py merges its shards)\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
         "                           <file>, with the name given to createPipeline, createComputePipeline or createShader\n"
         "  --record <file>          the application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them\n"
@@ -99,6 +100,8 @@ namespace
                 options.record = argv[++i];
             else if (std::strcmp(arg, "--depfile") == 0 && hasValue)
                 options.depfile = argv[++i];
+            else if (std::strcmp(arg, "--from") == 0 && hasValue)
+                options.from.emplace_back(argv[++i]);
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             else if (std::strcmp(arg, "--shard") == 0 && hasValue)

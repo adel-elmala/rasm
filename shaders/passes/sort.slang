@@ -71,7 +71,7 @@ void sortKeysMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     GpuPtr<SceneData> scene    = pc.scene;
     uint count          = getBlendCount(scene);
-    uint first          = (*scene).runFirst[(*scene).blendRun];
+    uint first          = loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, (*scene).blendRun, uint);
     uint blockStart     = groupId.x * SORT_BLOCK;
     for (uint e = threadId.x; e < SORT_BLOCK; e += SORT_GROUP_SIZE)
     {
@@ -140,6 +140,6 @@ void sortWriteMain(uint3 dispatchId : SV_DispatchThreadID)
     GpuPtr<SceneData> scene    = pc.scene;
     uint i              = dispatchId.x;
     if (i < getBlendCount(scene))
-        (*scene).drawInfoPtr[(*scene).runFirst[(*scene).blendRun] + i] = (*scene).sortDrawsPtr[(*scene).sortKeysPtr[i].y];
+        (*scene).drawInfoPtr[loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, (*scene).blendRun, uint) + i] = (*scene).sortDrawsPtr[(*scene).sortKeysPtr[i].y];
 }
 // clang-format on
