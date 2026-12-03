@@ -61,6 +61,15 @@ namespace rasm::rhi
         }
     }
 
+    DXGI_FORMAT getEncodedFormat(DXGI_FORMAT format)
+    {
+        if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+            return DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+            return DXGI_FORMAT_B8G8R8A8_UNORM;
+        return DXGI_FORMAT_UNKNOWN;
+    }
+
     bool isDepthFormat(Format format)
     {
         return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT || format == Format::D32_SFLOAT_S8_UINT;

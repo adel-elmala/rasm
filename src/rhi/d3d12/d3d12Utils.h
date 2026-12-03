@@ -16,6 +16,8 @@ namespace rasm::rhi
     };
 
     DXGI_FORMAT             toDxgiFormat(Format format);
+    // The UNORM format an sRGB view's encoded view has (AttachmentOps::encodedColor), or UNKNOWN.
+    DXGI_FORMAT             getEncodedFormat(DXGI_FORMAT format);
     bool                    isDepthFormat(Format format);
     bool                    hasStencilFormat(Format format);
     bool                    getTextureState(TextureUsage usage, D3D12TextureState& state);

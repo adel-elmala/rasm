@@ -115,8 +115,9 @@ namespace rasm::rhi
         RECT client = {};
         if (GetClientRect(window, &client) && (client.right <= client.left || client.bottom <= client.top))
             return SwapchainStatus::OUT_OF_DATE;
-        if (frameLatency != nullptr)
-            WaitForSingleObjectEx(frameLatency, FRAME_LATENCY_TIMEOUT_MS, FALSE);
+        // An image acquired and dropped by a resize still holds the count it took.
+        if (frameLatency != nullptr && !latencyTaken)
+            latencyTaken = WaitForSingleObjectEx(frameLatency, FRAME_LATENCY_TIMEOUT_MS, FALSE) == WAIT_OBJECT_0;
         imageIndex = swapchain->GetCurrentBackBufferIndex();
         acquired = true;
         outImageIndex = imageIndex;
@@ -146,6 +147,7 @@ namespace rasm::rhi
             return SwapchainStatus::FAILURE;
         }
         presentPending = false;
+        latencyTaken = false;
         const HRESULT result = swapchain->Present(1, 0);
         if (result == S_OK || result == DXGI_STATUS_OCCLUDED)
             return SwapchainStatus::OK;

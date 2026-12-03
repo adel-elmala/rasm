@@ -4,6 +4,7 @@
 
 #include "spdlog/spdlog.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace rasm::rhi
@@ -115,7 +116,7 @@ namespace rasm::rhi
             const bool encoded = ops.encodedColor && i == 0 && color->encodedRtv != NO_DESCRIPTOR;
             const glm::vec4 clear = encoded ? glm::vec4(encodeSrgb(clearColor.r), encodeSrgb(clearColor.g), encodeSrgb(clearColor.b), clearColor.a) : clearColor;
             D3D12_RENDER_PASS_BEGINNING_ACCESS beginning = {.Type = ops.loadColor ? D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE : D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR};
-            beginning.Clear.ClearValue.Format = color->viewFormat;
+            beginning.Clear.ClearValue.Format = encoded ? getEncodedFormat(color->viewFormat) : color->viewFormat;
             beginning.Clear.ClearValue.Color[0] = clear.r;
             beginning.Clear.ClearValue.Color[1] = clear.g;
             beginning.Clear.ClearValue.Color[2] = clear.b;
@@ -267,12 +268,19 @@ namespace rasm::rhi
     }
 
     // The texture leaves its state for COPY_SOURCE only around the copy, as on Vulkan. The rows are packed: a pitch that
-    // D3D12 takes only with unrestricted copy pitches, or when it is a multiple of 256 bytes at a 512-byte offset. The
-    // host reads the buffer after the submit's fence, and the end of the submit makes the copy visible to it.
+    // D3D12 takes only with unrestricted copy pitches, or when it is a multiple of 256 bytes at a 512-byte offset. A depth
+    // texture gives its depth plane, 4 bytes a texel, and only whole: D3D12 copies no part of a depth texture. The host
+    // reads the buffer after the submit's fence, and the end of the submit makes the copy visible to it.
     void D3D12CommandBuffer::copyFromTexture(Texture *src, TextureUsage state, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
         auto *texture = static_cast<D3D12Texture *>(src);
-        const uint64_t rowPitch = getTextureLevelSize(src->desc.format, width, 1);
+        const bool depth = isDepthFormat(src->desc.format);
+        const uint64_t rowPitch = depth ? uint64_t{4} * width : getTextureLevelSize(src->desc.format, width, 1);
+        if (depth && (width != std::max(1u, src->desc.width >> mip) || height != std::max(1u, src->desc.height >> mip)))
+        {
+            logNotYet("a readback of part of a depth texture", 6);
+            return;
+        }
         if (!device.hasUnrestrictedCopyPitch() && (rowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0 || dstOffset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0))
         {
             logNotYet("a readback whose rows are not a multiple of 256 bytes, on a device without unrestricted copy pitches,", 6);
@@ -304,7 +312,7 @@ namespace rasm::rhi
         const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = static_cast<D3D12Buffer *>(dst)->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = footprint};
         const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = texture->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = subresource};
         const D3D12_BOX box = {.left = 0, .top = 0, .front = 0, .right = width, .bottom = height, .back = 1};
-        list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, depth ? nullptr : &box);
 
         barrier = textureBarrier(texture->resource.Get(), copy, before, range);
         list->Barrier(1, &group);

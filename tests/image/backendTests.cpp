@@ -115,6 +115,13 @@ float4 fragMain(VSOutput input) : SV_TARGET
         return context.createShader({.name = std::string("Backend Test") + suffix, .type = type, .entryPoint = entryPoint, .code = std::move(compiled.code)});
     }
 
+    // Every object of the context goes before it, so neither backend reports one left over on a failure.
+    bool endBackendTest(rasm::RenderContext &context, bool ok)
+    {
+        context.cleanup();
+        return ok;
+    }
+
     // The images' bytes as RGBA, whatever the swapchain's channel order.
     void toRgba(rasm::Format format, std::vector<uint8_t> &pixels)
     {
@@ -175,12 +182,12 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
         rasm::ShaderCompiler compiler;
         const auto target = run.backend == rasm::Backend::DX12 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
         if (!compiler.initialize(target, run.shaderDir, "", 1))
-            return false;
+            return endBackendTest(context, false);
         const rasm::ShaderHandle vertex = compileShader(compiler, context, rasm::ShaderType::VERTEX, "vertMain");
         const rasm::ShaderHandle fragment = compileShader(compiler, context, rasm::ShaderType::FRAGMENT, "fragMain");
         compiler.shutdown();
         if (!vertex.isValid() || !fragment.isValid())
-            return false;
+            return endBackendTest(context, false);
         rasm::PipelineDesc desc = {.name = "Backend Test",
                                    .vertexShader = vertex,
                                    .fragmentShader = fragment,
@@ -191,7 +198,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
         desc.colorAttachmentFormats[0] = format;
         pipeline = context.createPipeline(desc);
         if (!pipeline.isValid())
-            return false;
+            return endBackendTest(context, false);
     }
 
     const uint64_t bytes = uint64_t{4} * run.width * run.height;
@@ -206,10 +213,10 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
         if (stats != nullptr)
             timers[i] = context.createTimestampQueryPool("Backend Test Timer " + std::to_string(i), 2);
         if (!commandBuffers[i].isValid() || (stats != nullptr && !timers[i].isValid()))
-            return false;
+            return endBackendTest(context, false);
     }
     if (!readback.isValid() || !fence.isValid())
-        return false;
+        return endBackendTest(context, false);
 
     const double ticksPerMs = rasm::getThreadCpuTicksPerMs();
     uint64_t fenceValue = 0;
@@ -291,8 +298,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
     if (!ok)
     {
         std::printf("A frame of the backend test failed.\n");
-        context.cleanup();
-        return false;
+        return endBackendTest(context, false);
     }
 
     ok = context.waitForFence(fence, fenceValue);
@@ -300,6 +306,5 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
     image.pixels.resize(bytes);
     ok = ok && context.readBuffer(readback, image.pixels.data(), bytes);
     toRgba(format, image.pixels);
-    context.cleanup();
-    return ok;
+    return endBackendTest(context, ok);
 }

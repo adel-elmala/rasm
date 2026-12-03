@@ -43,6 +43,7 @@ namespace rasm::rhi
         glm::uvec2                  extent                      = glm::uvec2(0);
         uint32_t                    imageIndex                  = 0;
         bool                        acquired                    = false;
+        bool                        latencyTaken                = false;    // the frame-latency object's count, taken by an acquire and given back by a present
         bool                        presentPending              = false;
     };
 }

@@ -90,7 +90,7 @@ namespace rasm::rhi
 
     private:
         bool                        createFactory(const DeviceDesc& desc);
-        bool                        createDeviceOnAdapter();
+        bool                        createDeviceOnAdapter(std::string& reason);
         bool                        createRootSignature();
         static void                 onDebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void* context);
 

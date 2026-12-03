@@ -136,16 +136,6 @@ namespace rasm::rhi
             }
             return blendDesc;
         }
-
-        // The UNORM format an sRGB view's encoded view has (AttachmentOps::encodedColor), or UNKNOWN.
-        DXGI_FORMAT getEncodedFormat(DXGI_FORMAT format)
-        {
-            if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
-                return DXGI_FORMAT_R8G8B8A8_UNORM;
-            if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
-                return DXGI_FORMAT_B8G8R8A8_UNORM;
-            return DXGI_FORMAT_UNKNOWN;
-        }
     }
 
     std::unique_ptr<Device> createD3D12Device(const DeviceDesc &desc)
@@ -214,29 +204,42 @@ namespace rasm::rhi
                 spdlog::error("D3D12: no WARP adapter (RASM_D3D12_WARP): {}.", toHresultString(result));
                 return false;
             }
-            if (!createDeviceOnAdapter())
+            std::string reason;
+            if (!createDeviceOnAdapter(reason))
+            {
+                spdlog::error("D3D12: {} Set RASM_D3D12_WARP to the d3d10warp.dll of the Microsoft.Direct3D.WARP NuGet package, 1.0.11 or newer.", reason);
                 return false;
+            }
         }
         else
         {
+            // A GPU passed over is no error when a later one works.
+            std::string reasons;
             for (UINT i = 0; !device; ++i)
             {
                 ComPtr<IDXGIAdapter1> candidate;
-                if (dxgiFactory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&candidate)) == DXGI_ERROR_NOT_FOUND)
+                if (FAILED(dxgiFactory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&candidate))))
                     break;
                 DXGI_ADAPTER_DESC1 adapterDesc = {};
                 candidate->GetDesc1(&adapterDesc);
                 if ((adapterDesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
                     continue;
                 adapter = candidate;
-                if (!createDeviceOnAdapter())
+                std::string reason;
+                if (!createDeviceOnAdapter(reason))
+                {
                     adapter.Reset();
+                    reasons += " " + reason;
+                }
             }
             if (!device)
             {
-                spdlog::error("D3D12: no GPU can run RASM's D3D12 backend (the reasons are above). Use --backend vulkan, or set RASM_D3D12_WARP to run on WARP.");
+                spdlog::error("D3D12: no GPU can run RASM's D3D12 backend.{} Update the driver, use --backend vulkan, or set RASM_D3D12_WARP to run on WARP.",
+                              reasons.empty() ? std::string(" There is none.") : reasons);
                 return false;
             }
+            if (!reasons.empty())
+                spdlog::info("D3D12: passed over:{}", reasons);
         }
 
         if (validation && SUCCEEDED(device.As(&infoQueue)))
@@ -307,12 +310,22 @@ namespace rasm::rhi
     bool D3D12Device::createFactory(const DeviceDesc &desc)
     {
         const std::filesystem::path folder = getModuleFolder() / "D3D12";
+        const std::string folderText = toUtf8(folder.c_str());
         std::error_code error;
         if (!std::filesystem::is_regular_file(folder / "D3D12Core.dll", error))
         {
             spdlog::error("D3D12: no D3D12Core.dll in {}. The D3D12 backend loads the Agility SDK {} from there; a RASM_D3D12 build copies it beside each "
                           "executable (rasm_copy_runtime_dlls), and an application copies it from the directx12-agility package.",
-                          folder.string(), D3D12_SDK_VERSION);
+                          folderText, D3D12_SDK_VERSION);
+            return false;
+        }
+        // The factory takes the folder in the ANSI code page, which may lack a character of it.
+        const std::wstring wideFolder = folder.wstring() + L"\\";
+        BOOL lossy = FALSE;
+        std::string path(static_cast<size_t>(WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, wideFolder.c_str(), -1, nullptr, 0, nullptr, &lossy)), '\0');
+        if (path.empty() || lossy || WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, wideFolder.c_str(), -1, path.data(), static_cast<int>(path.size()), nullptr, &lossy) == 0 || lossy)
+        {
+            spdlog::error("D3D12: the folder {} has a character outside this Windows' code page, so the Agility SDK can't be loaded from it.", folderText);
             return false;
         }
         ComPtr<ID3D12SDKConfiguration1> configuration;
@@ -324,13 +337,14 @@ namespace rasm::rhi
                           toHresultString(result));
             return false;
         }
-        const std::string path = (folder.string() + "\\");
         result = configuration->CreateDeviceFactory(D3D12_SDK_VERSION, path.c_str(), IID_PPV_ARGS(&deviceFactory));
         if (FAILED(result))
         {
-            spdlog::error("D3D12: the Agility SDK {} in {} does not load: {}.", D3D12_SDK_VERSION, folder.string(), toHresultString(result));
+            spdlog::error("D3D12: the Agility SDK {} in {} does not load: {}.", D3D12_SDK_VERSION, folderText, toHresultString(result));
             return false;
         }
+        // Each device of RASM's is its own, never the adapter's shared one: two render contexts at once get two devices.
+        deviceFactory->SetFlags(D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON);
 
         if (desc.enableValidation)
         {
@@ -343,7 +357,7 @@ namespace rasm::rhi
             else
             {
                 validation = false;
-                spdlog::warn("D3D12: the debug layer (d3d12SDKLayers.dll in {}) is missing, validation is off.", folder.string());
+                spdlog::warn("D3D12: the debug layer (d3d12SDKLayers.dll in {}) is missing, validation is off.", folderText);
             }
         }
 
@@ -363,7 +377,7 @@ namespace rasm::rhi
 
     // RASM's shaders are DXIL of shader model 6.6 that index the descriptor heaps directly (resource binding tier 3), and
     // its barriers are enhanced barriers. A GPU without one of them is named with what it lacks.
-    bool D3D12Device::createDeviceOnAdapter()
+    bool D3D12Device::createDeviceOnAdapter(std::string &reason)
     {
         DXGI_ADAPTER_DESC1 adapterDesc = {};
         adapter->GetDesc1(&adapterDesc);
@@ -371,7 +385,7 @@ namespace rasm::rhi
         HRESULT result = deviceFactory->CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device));
         if (FAILED(result))
         {
-            spdlog::error("D3D12: '{}' makes no feature level 12.0 device with the Agility SDK {}: {}.", name, D3D12_SDK_VERSION, toHresultString(result));
+            reason = "'" + name + "' makes no feature level 12.0 device with the Agility SDK: " + toHresultString(result) + ".";
             return false;
         }
 
@@ -385,10 +399,8 @@ namespace rasm::rhi
         unrestrictedCopyPitch = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS13, &options13, sizeof(options13))) && options13.UnrestrictedBufferTextureCopyPitchSupported;
         if (!sm66 || !tier3 || !enhancedBarriers)
         {
-            const bool software = (adapterDesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
-            spdlog::error("D3D12: '{}' can't run RASM's D3D12 backend, which needs shader model 6.6 ({}), resource binding tier 3 ({}) and enhanced barriers ({}). {}",
-                          name, sm66 ? "yes" : "no", tier3 ? "yes" : "no", enhancedBarriers ? "yes" : "no",
-                          software ? "Set RASM_D3D12_WARP to the d3d10warp.dll of the Microsoft.Direct3D.WARP NuGet package, 1.0.11 or newer." : "Update its driver.");
+            reason = "'" + name + "' lacks what RASM's D3D12 backend needs: shader model 6.6 (" + (sm66 ? "yes" : "no") + "), resource binding tier 3 (" +
+                     (tier3 ? "yes" : "no") + ") and enhanced barriers (" + (enhancedBarriers ? "yes" : "no") + ").";
             device.Reset();
             return false;
         }
@@ -560,7 +572,9 @@ namespace rasm::rhi
             return true;
         }
 
-        const DXGI_FORMAT encodedFormat = texture.desc.encodedView ? getEncodedFormat(texture.viewFormat) : DXGI_FORMAT_UNKNOWN;
+        // Only a resource made in another format than its view (typeless, or a swapchain's UNORM buffer) takes a UNORM view.
+        const bool castable = texture.resource->GetDesc().Format != texture.viewFormat;
+        const DXGI_FORMAT encodedFormat = texture.desc.encodedView && castable ? getEncodedFormat(texture.viewFormat) : DXGI_FORMAT_UNKNOWN;
         for (const DXGI_FORMAT format : {texture.viewFormat, encodedFormat})
         {
             if (format == DXGI_FORMAT_UNKNOWN)
