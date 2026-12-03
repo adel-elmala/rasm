@@ -448,9 +448,10 @@ namespace rasm::rhi
     }
 
     // The direct queue, and the ones asked for: a compute queue for async compute and a copy queue (the GPU's copy
-    // engine) for the loads' uploads, as Vulkan takes them. Every D3D12 device has both kinds; a compute queue's
-    // timestamps count only when its ticks are the direct queue's. The copy queue has no timestamps here: they need a
-    // query heap of their own (D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP).
+    // engine) for the loads' uploads, as Vulkan takes them. Every D3D12 device has both kinds. The compute queue is kept
+    // only when its ticks are the direct queue's, as the frame's timers on it are read with the direct queue's period
+    // (Vulkan takes it only with the same valid bits). The copy queue has no timestamps here: they need a query heap of
+    // their own (D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP).
     bool D3D12Device::createQueues(const DeviceDesc &desc)
     {
         const D3D12_COMMAND_LIST_TYPE types[3] = {D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_COPY};
@@ -480,7 +481,11 @@ namespace rasm::rhi
         }
         if (frequencies[0] > 0)
             nanosecondsPerTick = 1.0e9 / static_cast<double>(frequencies[0]);
-        computeTimestamps = computeQueue && frequencies[1] == frequencies[0];
+        if (computeQueue && frequencies[1] != frequencies[0])
+        {
+            spdlog::info("D3D12: the compute queue's timestamps tick at another rate than the graphics queue's; compute passes run on the graphics queue.");
+            computeQueue.reset();
+        }
         if (computeQueue)
             spdlog::info("D3D12: async compute on a compute queue.");
         if (copyQueue)
@@ -1369,8 +1374,7 @@ namespace rasm::rhi
 
     bool D3D12Device::hasTimestamps(QueueType queueType) const
     {
-        const D3D12_COMMAND_LIST_TYPE type = getListType(queueType);
-        if (type == D3D12_COMMAND_LIST_TYPE_COPY || (type == D3D12_COMMAND_LIST_TYPE_COMPUTE && !computeTimestamps))
+        if (getListType(queueType) == D3D12_COMMAND_LIST_TYPE_COPY)
             return false;
         return nanosecondsPerTick > 0.0;
     }

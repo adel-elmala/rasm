@@ -151,7 +151,6 @@ namespace rasm::rhi
         bool                            gpuUploadHeap           = false;    // D3D12_HEAP_TYPE_GPU_UPLOAD: video memory the CPU writes (P38)
         bool                            meshShaders             = false;    // mesh shader tier 1 (SM 6.5 amplification and mesh shaders)
         bool                            int64Atomics            = false;    // 64-bit atomics on the heap's buffers (SM 6.6)
-        bool                            computeTimestamps       = false;    // the compute queue's ticks are the direct queue's
         std::atomic<bool>               gpuUploadFull           = false;    // a buffer did not fit it: said once
         bool                            validation              = false;
         bool                            removedReported         = false;
