@@ -16,6 +16,7 @@ namespace rasm
         std::string                 list;                                   // empty: none. The application's own shaders, one per line
         std::string                 record;                                 // empty: none. The application's shaders made in code (RendererConfig::shaderRecord)
         std::string                 depfile;                                // empty: none. Make syntax: the pack, then every file read
+        std::vector<std::string>    from;                                   // packs whose shaders are kept like out's (tools/dxil_check.py merges its shards)
         uint32_t                    threads         = 0;                    // 0: the hardware's
         ShaderCompiler::Target      target          = ShaderCompiler::Target::SPIRV;    // SPIRV or DXIL (needs DXC beside Slang: RASM_D3D12)
         uint32_t                    shardIndex      = 0;                    // with shardCount > 1, only every shardCount-th shader from this one
@@ -25,7 +26,7 @@ namespace rasm
     struct ShaderCookStats
     {
         uint32_t                    shaders         = 0;
-        uint32_t                    reused          = 0;                    // from the pack that was at out
+        uint32_t                    reused          = 0;                    // from the pack that was at out, or a --from pack
         uint32_t                    compiled        = 0;
         bool                        written         = false;                // false: the pack at out had every shader already
     };

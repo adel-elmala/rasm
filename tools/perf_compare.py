@@ -33,9 +33,9 @@ Delete build/perf and run `git worktree prune` to free the space.
 --backend measures one revision (--head) on Vulkan and on another backend, interleaved the same way, built with that
 backend (-DRASM_D3D12=ON, and the tests) into build/perf/<sha>-<backend>. Its workloads are the examples it names, run
 with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
-full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and examples 01 and 04
-are what runs on D3D12 so far, so they are the default (development plan, phase 6, PR 6). Nothing is flagged: the table shows the gaps,
-which the PR explains. --warp runs the D3D12 side on WARP (RASM_D3D12_WARP, the NuGet package tools/image_tests.py
+full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
+GPU-driven scenes of examples 01, 02, 04, 05, 09 and 11 are the default (development plan, phase 6, PR 7). Nothing is
+flagged: the table shows the gaps, which the PR explains. --warp runs the D3D12 side on WARP (RASM_D3D12_WARP, the NuGet package tools/image_tests.py
 fetches), which measures the CPU only.
 """
 
@@ -52,7 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
-BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "04_compute"]
+BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "02_gltf", "04_compute", "05_city", "09_gltf_materials", "11_many_lights"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0

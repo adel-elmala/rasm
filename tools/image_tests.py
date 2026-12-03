@@ -16,8 +16,11 @@ backend runs only on it.
 --warp (with --backend d3d12) downloads (once) and runs WARP, Microsoft's CPU D3D12 rasterizer, from the
 Microsoft.Direct3D.WARP NuGet package 1.0.22, pinned by its SHA-256, for testing only (it is not shipped with RASM):
 RASM_D3D12_WARP names its d3d10warp.dll, which the D3D12 device loads before it is made. Without --warp D3D12 runs on
-the GPU. On D3D12 the backend_* tests run, and the renderer's tests that run on D3D12 so far (render_graph and compute,
-examples 01 and 04's graphs; phase 6, PRs 7 and 8 bring the rest); rasm_image_tests counts the others as skipped.
+the GPU. On D3D12 the backend_* tests run, and the renderer's tests marked d3d12 so far: render_graph and compute
+(examples 01 and 04's graphs) and the scenes of examples 02, 09 and 11 (helmet_ibl, materials, many_lights,
+local_shadows), with D3D12 tolerances written beside each test; phase 6 PR 8 brings the rest, and rasm_image_tests
+counts them as skipped, listing those that need a feature D3D12 lacks. D3D12 reads the renderer's shaders from
+build/dxil/shaders.rpak when tools/dxil_check.py made it (CI does, the step before), so DXC compiles none of them.
 
 The script also fetches Sponza, which the sponza test draws, from a pinned commit of KhronosGroup/glTF-Sample-Assets,
 checked by SHA-256, into build/test-assets/. Its license (CRYENGINE Limited License) does not allow it in the repository.
@@ -39,6 +42,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_ASSETS = ROOT / "build" / "test-assets"
+DXIL_PACK = ROOT / "build" / "dxil" / "shaders.rpak"
 
 MESA_VERSION = "26.3.0"
 MESA_URL = f"https://github.com/pal1000/mesa-dist-win/releases/download/{MESA_VERSION}/mesa3d-{MESA_VERSION}-release-msvc.7z"
@@ -198,6 +202,14 @@ def main():
     warp = fetch_warp() if args.warp else None
     if warp:
         env["RASM_D3D12_WARP"] = str(warp)
+    # DXC is slow (minutes for the renderer's shaders on CI's four threads), so D3D12 reads them from the DXIL pack that
+    # tools/dxil_check.py made, which CI runs first. A shader the pack lacks (a stale pack, an example's own) is compiled.
+    if args.backend == "d3d12":
+        if DXIL_PACK.exists():
+            command += ["--shader-pack", str(DXIL_PACK)]
+            print(f"shaders from {DXIL_PACK.relative_to(ROOT)} (tools/dxil_check.py)")
+        else:
+            print("no DXIL pack (python tools/dxil_check.py makes build/dxil/shaders.rpak): every shader is compiled")
     if args.update:
         command.append("--update")
     if args.scenes:

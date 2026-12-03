@@ -99,6 +99,8 @@ namespace
                 options.record = argv[++i];
             else if (std::strcmp(arg, "--depfile") == 0 && hasValue)
                 options.depfile = argv[++i];
+            else if (std::strcmp(arg, "--from") == 0 && hasValue)
+                options.from.emplace_back(argv[++i]);
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
             else if (std::strcmp(arg, "--shard") == 0 && hasValue)

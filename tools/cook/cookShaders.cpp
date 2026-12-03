@@ -181,11 +181,26 @@ namespace rasm
             bool sameEngine = true;
             uint32_t shardSlot = 0;
             if (std::filesystem::exists(out, error) && pack.open(out, packError) && pack.getTarget() == options.target && pack.getCompiler() == compilerVersion && pack.readAll(previous))
-            {
                 sameEngine = pack.getEngine() == engine;
-                for (size_t i = 0; i < previous.size(); ++i)
-                    previousIndex.emplace(toHex(previous[i].key), i);
+            const size_t outShaders = previous.size();
+            bool fromOtherPack = false;
+            // The --from packs' shaders are kept the same way, so a pack of the shards' shaders compiles none.
+            for (const std::string &from : options.from)
+            {
+                ShaderPack fromPack;
+                std::vector<PackedShader> fromShaders;
+                packError.clear();
+                if (!fromPack.open(pathFromUtf8(from), packError) || fromPack.getTarget() != options.target || fromPack.getCompiler() != compilerVersion ||
+                    fromPack.getEngine() != engine || !fromPack.readAll(fromShaders))
+                {
+                    spdlog::warn("rasm-cook shaders: --from {}: not a pack of this RASM, target and compiler{}; its shaders are compiled again.", from,
+                                 packError.empty() ? "" : " (" + packError + ")");
+                    continue;
+                }
+                std::move(fromShaders.begin(), fromShaders.end(), std::back_inserter(previous));
             }
+            for (size_t i = 0; i < previous.size(); ++i)
+                previousIndex.emplace(toHex(previous[i].key), i);
             for (size_t i = 0; i < requests.size(); ++i)
             {
                 const ShaderCompiler::Request &request = requests[i];
@@ -220,6 +235,7 @@ namespace rasm
                 if (found != previousIndex.end())
                 {
                     shader.shader = std::move(previous[found->second].shader);
+                    fromOtherPack = fromOtherPack || found->second >= outShaders;
                     ++stats.reused;
                 }
                 else
@@ -228,7 +244,7 @@ namespace rasm
                     missingShaders.push_back(shaders.size() - 1);
                 }
             }
-            stats.written = !missing.empty() || previous.size() != shaders.size() || !sameEngine;
+            stats.written = !missing.empty() || outShaders != shaders.size() || !sameEngine || fromOtherPack;
         }
 
         if (ok && !missing.empty())
