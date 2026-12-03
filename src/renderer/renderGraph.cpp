@@ -770,7 +770,8 @@ namespace rasm
         for (uint32_t passIdx : order)
         {
             Pass &pass = passes[passIdx];
-            pass.attachmentOps = {.encodedColor = pass.encodedSwapchain};
+            // A pass whose rendering the renderer ends and begins again keeps its depth for the second part.
+            pass.attachmentOps = {.storeDepth = pass.restartsRendering, .encodedColor = pass.encodedSwapchain};
             for (auto renderTarget : pass.depthRenderTargets)
             {
                 auto it = lastWriters.find(renderTarget);
@@ -793,7 +794,7 @@ namespace rasm
             {
                 pass.attachmentOps.loadColor = true;
                 pass.attachmentOps.loadDepth = !pass.writesSwapchain;
-                passes[*previous].attachmentOps.storeDepth = !pass.writesSwapchain;
+                passes[*previous].attachmentOps.storeDepth = passes[*previous].attachmentOps.storeDepth || !pass.writesSwapchain;
             }
             *previous = passIdx;
         }
