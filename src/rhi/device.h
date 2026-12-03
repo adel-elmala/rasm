@@ -193,7 +193,8 @@ namespace rasm::rhi
         virtual void                copyBuffers(Buffer* src, const BufferCopy* copies, uint32_t copyCount) = 0;
         virtual void                copyToTextures(Buffer* src, const TextureCopy* copies, uint32_t copyCount) = 0;
         // On the graphics queue, after a wait for the transfer queue's submit that released them (Texture::ownershipTransfer).
-        // A backend whose queues share textures with no transfer sets no ownershipTransfer, and never gets the call.
+        // A backend whose queues share textures with no transfer sets no ownershipTransfer and never gets the call; one
+        // that sets it must override this.
         virtual void                acquireTextures(Texture* const* /*textures*/, uint32_t /*count*/) {}
         // Copies one layer and mip of a single-sample texture to dst at dstOffset, rows tightly packed, for the host to
         // read after the submit's fence. The texture is in state before and after; a depth texture gives its depth.

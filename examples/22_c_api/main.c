@@ -89,6 +89,7 @@ static ExampleArgs parseArgs(int argc, char **argv)
             static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu"};
             int b;
             ++i;
+            args.backend = -1;
             for (b = 0; b < 4; ++b)
                 args.backend = strcmp(argv[i], backends[b]) == 0 ? b : args.backend;
             if (args.backend < 0)

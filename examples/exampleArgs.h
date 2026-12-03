@@ -90,6 +90,7 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
         {
             const char* name = argv[++i];
             const char* names[] = {"vulkan", "d3d12", "metal", "webgpu"}; // rasm::Backend's order
+            args.backend = -1;
             for (int b = 0; b < 4; ++b)
                 args.backend = std::strcmp(name, names[b]) == 0 ? b : args.backend;
             if (args.backend < 0)
