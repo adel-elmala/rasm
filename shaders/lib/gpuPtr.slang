@@ -166,7 +166,180 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<
 
 #elif defined(RASM_WGSL)
 
-#error "GpuPtr on WGSL reads the storage pools, which come with WebGPU's tier B bindings (development plan, phase 6, PR 10)."
+// A first cut of PR 10's tier B (development plan, phase 6, "WebGPU (tier B)"), which PR 9's spike compiles every shader
+// with (tools/wgsl_check.py); the WebGPU device binds none of it yet. WGSL has no 64-bit integers: the reference is two
+// words, the C++ uint64_t's low one a byte offset (x), its high one a storage pool's slot (y). The pools are POOL_COUNT buffers in group 0 after the push constants, read as
+// words (array<u32>) with Slang's Load<T>, which keeps C++'s scalar layout where WGSL's own structs align a vec3 to 16
+// bytes. WGSL has no Interlocked* functions on such words, and WebGPU refuses a second, atomic view of a written
+// binding, so atomics reach their words through a pool of their own, bound only as atomic<u32>.
+
+static const uint POOL_COUNT = 6;
+
+[[vk::binding(1, 0)]] RWByteAddressBuffer gPool0;
+[[vk::binding(2, 0)]] RWByteAddressBuffer gPool1;
+[[vk::binding(3, 0)]] RWByteAddressBuffer gPool2;
+[[vk::binding(4, 0)]] RWByteAddressBuffer gPool3;
+[[vk::binding(5, 0)]] RWByteAddressBuffer gPool4;
+[[vk::binding(6, 0)]] RWByteAddressBuffer gPool5;
+[[vk::binding(7, 0)]] RWStructuredBuffer<Atomic<uint>> gAtomicPool;
+
+struct GpuPtr<T>
+{
+    uint2       bits;
+
+    __subscript(uint index) -> T
+    {
+        [ForceInline] get
+        {
+            const uint offset = bits.x + index * sizeof(T);
+            switch (bits.y)
+            {
+            case 0:     return gPool0.Load<T>(offset);
+            case 1:     return gPool1.Load<T>(offset);
+            case 2:     return gPool2.Load<T>(offset);
+            case 3:     return gPool3.Load<T>(offset);
+            case 4:     return gPool4.Load<T>(offset);
+            default:    return gPool5.Load<T>(offset);
+            }
+        }
+        [nonmutating] set
+        {
+            const uint offset = bits.x + index * sizeof(T);
+            switch (bits.y)
+            {
+            case 0:     gPool0.Store<T>(offset, newValue); break;
+            case 1:     gPool1.Store<T>(offset, newValue); break;
+            case 2:     gPool2.Store<T>(offset, newValue); break;
+            case 3:     gPool3.Store<T>(offset, newValue); break;
+            case 4:     gPool4.Store<T>(offset, newValue); break;
+            default:    gPool5.Store<T>(offset, newValue); break;
+            }
+        }
+    }
+}
+
+[ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
+__generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> result = { uint2(p.bits.x + count * sizeof(T), p.bits.y) }; return result; }
+__generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { uint2(p.bits.x + uint(count * int(sizeof(T))), p.bits.y) }; return result; }
+__generic<T> bool isNull(GpuPtr<T> p)                           { return all(p.bits == 0); }
+__generic<T> bool notNull(GpuPtr<T> p)                          { return any(p.bits != 0); }
+__generic<T, V> void storeAt(GpuPtr<T> p, uint offset, V value) { GpuPtr<V> at = { uint2(p.bits.x + offset, p.bits.y) }; at[0] = value; }
+__generic<V, T> V loadAt(GpuPtr<T> p, uint offset, uint index)  { GpuPtr<V> at = { uint2(p.bits.x + offset, p.bits.y) }; return at[index]; }
+
+uint getAtomicWord(GpuPtr<uint> p, uint index)                  { return (p.bits.x + index * 4) / 4; }
+
+void atomicAdd(GpuPtr<uint> p, uint index, uint value)                          { gAtomicPool[getAtomicWord(p, index)].add(value); }
+void atomicAdd(GpuPtr<uint> p, uint index, uint value, out uint original)       { original = gAtomicPool[getAtomicWord(p, index)].add(value); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value)                          { gAtomicPool[getAtomicWord(p, index)].min(value); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value, out uint original)       { original = gAtomicPool[getAtomicWord(p, index)].min(value); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value)                          { gAtomicPool[getAtomicWord(p, index)].max(value); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value, out uint original)       { original = gAtomicPool[getAtomicWord(p, index)].max(value); }
+void atomicCompareExchange(GpuPtr<uint> p, uint index, uint compare, uint value, out uint original)
+{
+    original = gAtomicPool[getAtomicWord(p, index)].compareExchange(compare, value);
+}
+
+void atomicAddWord(uint word, uint value)                                       { gAtomicPool[word].add(value); }
+void atomicAddWord(uint word, uint value, out uint original)                    { original = gAtomicPool[word].add(value); }
+void atomicMinWord(uint word, uint value)                                       { gAtomicPool[word].min(value); }
+void atomicMinWord(uint word, uint value, out uint original)                    { original = gAtomicPool[word].min(value); }
+void atomicMaxWord(uint word, uint value)                                       { gAtomicPool[word].max(value); }
+void atomicMaxWord(uint word, uint value, out uint original)                    { original = gAtomicPool[word].max(value); }
+void atomicCompareExchangeWord(uint word, uint compare, uint value, out uint original) { original = gAtomicPool[word].compareExchange(compare, value); }
+
+#define storeField(p, field, offset, value)                     storeAt(p, offset, value)
+#define atomicAddField(p, field, offset, ...)                   atomicAddWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
+#define atomicMinField(p, field, offset, ...)                   atomicMinWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
+#define atomicMaxField(p, field, offset, ...)                   atomicMaxWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
+#define atomicCompareExchangeField(p, field, offset, ...)       atomicCompareExchangeWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
+#define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
+#define loadArrayField(p, field, offset, index, Type)           loadAt<Type>(p, offset, index)
+#define loadElementArrayField(p, element, field, offset, index, Type)   loadArrayField((p) + (element), field, offset, index, Type)
+
+#define DXIL_UNROLL
+
+// WGSL's uniforms, like DXIL's constant buffers, put each array element in a 16-byte row.
+typealias PushConstantPadding2 = uint2;
+
+// A draw's index in its call, from a per-draw uniform (PR 11's per-draw indirect). WGSL's instance_index counts from the
+// draw's first instance already.
+struct DrawConstants
+{
+    uint        drawIndex;
+    uint        firstInstance;
+};
+
+[[vk::binding(0, 3)]] ConstantBuffer<DrawConstants> gDrawConstants;
+
+uint getCallDrawIndex()                 { return gDrawConstants.drawIndex; }
+uint getInstanceIndex(uint instanceId)  { return instanceId; }
+
+// Core WGSL has no arrays of textures: a pass's textures and a material's are bind groups of a few slots (group 1: the
+// pass's, group 2: the material's 5), and an index names a slot.
+struct BindlessTexture
+{
+    Texture2D<float4>   texture;
+    SamplerState        sampler;
+
+    float4 Sample(float2 uv)                                                        { return texture.Sample(sampler, uv); }
+    float4 SampleBias(float2 uv, float bias)                                        { return texture.SampleBias(sampler, uv, bias); }
+    float4 SampleGrad(float2 uv, float2 dx, float2 dy)                              { return texture.SampleGrad(sampler, uv, dx, dy); }
+    float4 SampleLevel(float2 uv, float lod)                                        { return texture.SampleLevel(sampler, uv, lod); }
+    float4 Gather(float2 uv)                                                        { return texture.Gather(sampler, uv); }
+    float4 Load(int3 location)                                                      { return texture.Load(location); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+};
+
+struct BindlessCubeTexture
+{
+    TextureCube<float4> texture;
+    SamplerState        sampler;
+
+    float4 SampleLevel(float3 direction, float lod)                                 { return texture.SampleLevel(sampler, direction, lod); }
+    float4 Gather(float3 direction)                                                 { return texture.Gather(sampler, direction); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+    void GetDimensions(uint mip, out uint width, out uint height, out uint levels)  { texture.GetDimensions(mip, width, height, levels); }
+};
+
+[[vk::binding(0, 1)]] Texture2D<float4>         gPassTexture0;
+[[vk::binding(1, 1)]] Texture2D<float4>         gPassTexture1;
+[[vk::binding(2, 1)]] TextureCube<float4>       gPassCubeTexture;
+[[vk::binding(3, 1)]] Texture2DMS<float4>       gPassMsTexture;
+[[vk::binding(4, 1)]] Texture2DMS<float>        gPassMsDepthTexture;
+[[vk::binding(5, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage;
+[[vk::binding(6, 1)]] SamplerState              gPassSampler;
+[[vk::binding(0, 2)]] Texture2D<float4>         gMaterialTexture0;
+[[vk::binding(1, 2)]] Texture2D<float4>         gMaterialTexture1;
+[[vk::binding(2, 2)]] Texture2D<float4>         gMaterialTexture2;
+[[vk::binding(3, 2)]] Texture2D<float4>         gMaterialTexture3;
+[[vk::binding(4, 2)]] Texture2D<float4>         gMaterialTexture4;
+[[vk::binding(5, 2)]] SamplerState              gMaterialSampler;
+
+Texture2D<float4> getSlotTexture(uint slot)
+{
+    switch (slot)
+    {
+    case 0:     return gMaterialTexture0;
+    case 1:     return gMaterialTexture1;
+    case 2:     return gMaterialTexture2;
+    case 3:     return gMaterialTexture3;
+    case 4:     return gMaterialTexture4;
+    case 5:     return gPassTexture0;
+    default:    return gPassTexture1;
+    }
+}
+
+BindlessTexture getTexture(uint index)
+{
+    BindlessTexture result = { getSlotTexture(index & 7), index >= 5 ? gPassSampler : gMaterialSampler };
+    return result;
+}
+
+BindlessTexture getTextureNonUniform(uint index)    { return getTexture(index); }
+BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { gPassCubeTexture, gPassSampler }; return result; }
+Texture2DMS<float4> getMsTexture(uint index)        { return gPassMsTexture; }
+Texture2DMS<float> getMsDepthTexture(uint index)    { return gPassMsDepthTexture; }
+RWTexture2DArray<float4> getStorageImage(uint index) { return gPassStorageImage; }
 
 #else
 

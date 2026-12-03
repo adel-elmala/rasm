@@ -25,15 +25,28 @@ namespace rasm
         // forms for it.
         constexpr const char *DXIL_PROFILE = "sm_6_6";
         constexpr const char *DXIL_DEFINE = "RASM_DXIL";
-        // WGSL (WebGPU): RASM_WGSL names the push constants' binding (group 0, binding 0) in place of [[vk::push_constant]],
-        // which Slang 2026.2 lowers to a uniform with no binding.
+        // WGSL (WebGPU): RASM_WGSL picks gpuPtr.slang's forms for it.
         constexpr const char *WGSL_DEFINE = "RASM_WGSL";
+        // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
+        // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
+        constexpr const char *WGSL_UNIFORM = "var<uniform>";
+        constexpr const char *WGSL_PUSH_CONSTANTS = "@binding(0) @group(0) ";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
 
     namespace
     {
+        // A line that starts with var<uniform> declares a uniform with no binding: Slang writes the bindings first.
+        void bindPushConstants(std::vector<uint8_t> &code)
+        {
+            std::string text(code.begin(), code.end());
+            const std::string declaration = std::string("\n") + WGSL_UNIFORM;
+            for (size_t at = text.find(declaration); at != std::string::npos; at = text.find(declaration, at + declaration.size()))
+                text.insert(at + 1, WGSL_PUSH_CONSTANTS);
+            code.assign(text.begin(), text.end());
+        }
+
         void diagnoseIfNeeded(slang::IBlob *diagnosticsBlob)
         {
             if (diagnosticsBlob != nullptr)
@@ -309,6 +322,7 @@ namespace rasm
         // files it read, so a fix on disk, of a lib/ file too, would not be seen.
         context.modules.clear();
         context.session = nullptr;
+        context.target = target;
         if (!context.globalSession)
         {
             const SlangResult result = createGlobalSession(context.globalSession.writeRef());
@@ -478,6 +492,8 @@ namespace rasm
 
         const auto *code = static_cast<const uint8_t *>(compiledBlob->getBufferPointer());
         shader.code.assign(code, code + compiledBlob->getBufferSize());
+        if (context.target == ShaderCompiler::Target::WGSL)
+            bindPushConstants(shader.code);
         return true;
     }
 
@@ -500,6 +516,7 @@ namespace rasm
         else if (target == ShaderCompiler::Target::WGSL)
         {
             hashString(key, WGSL_DEFINE);
+            hashString(key, WGSL_PUSH_CONSTANTS);
         }
         else
         {

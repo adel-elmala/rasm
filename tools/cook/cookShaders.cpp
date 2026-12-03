@@ -6,11 +6,14 @@
 #include "renderer/pipelineWarmup.h"
 #include "renderer/shaderCompiler.h"
 #include "renderer/shaderPack.h"
+#include "rhi/device.h"
 
+#include "spdlog/sinks/ringbuffer_sink.h"
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -55,6 +58,36 @@ namespace rasm
         bool isStage(const std::string &stage)
         {
             return stage == "vert" || stage == "frag" || stage == "comp" || stage == "task" || stage == "mesh";
+        }
+
+        // A variant's #define lines (getShaderVariant puts them first), on one line, for the WGSL check's report.
+        std::string getDefines(const std::string &source)
+        {
+            std::string defines;
+            size_t start = 0;
+            while (source.compare(start, 8, "#define ") == 0)
+            {
+                const size_t end = std::min(source.find('\n', start), source.size());
+                defines += (defines.empty() ? "" : " ") + source.substr(start + 8, end - start - 8);
+                start = end + 1;
+            }
+            return defines;
+        }
+
+        // The first error a step logged, on one line, for the WGSL check's report.
+        std::string firstError(spdlog::sinks::ringbuffer_sink_mt &sink)
+        {
+            for (const spdlog::details::log_msg_buffer &message : sink.last_raw())
+            {
+                if (message.level >= spdlog::level::err)
+                {
+                    std::string text(message.payload.data(), message.payload.size());
+                    std::replace(text.begin(), text.end(), '\n', ' ');
+                    std::replace(text.begin(), text.end(), '\t', ' ');
+                    return text;
+                }
+            }
+            return {};
         }
     }
 
@@ -286,5 +319,84 @@ namespace rasm
         spdlog::info("rasm-cook shaders: {}: {} shaders, {} compiled, {} kept{} ({:.1f} s).", options.out, stats.shaders, stats.compiled, stats.reused,
                      stats.written ? "" : ", up to date", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
         return true;
+    }
+
+    // Every shader of the warm-up list compiled to WGSL (phase 6, PR 9's spike): Slang, the C++ structs against Slang's
+    // WGSL layout, and Dawn's Tint through a headless WebGPU device (a build with RASM_WEBGPU), each shader on its own, so
+    // one failure stops nothing. options.out gets a line per shader: name, entry point, defines, then slang, structs and
+    // tint as ok, failed or skipped, and the first error. No pack is written: the WGSL shaders compile from PR 10 on.
+    bool checkWgslShaders(const ShaderCookOptions &options, ShaderCookStats &stats)
+    {
+        if (!ShaderCompiler::hasSlang())
+        {
+            spdlog::error("rasm-cook shaders --target wgsl: this rasm-cook was built without Slang (RASM_SLANG off).");
+            return false;
+        }
+        std::vector<ShaderCompiler::Request> requests;
+        listPackShaders(options.shaderDir, requests);
+        ShaderCompiler compiler;
+        if (!compiler.initialize(ShaderCompiler::Target::WGSL, options.shaderDir, "", 0))
+            return false;
+        std::unique_ptr<rhi::Device> device;
+#if defined(RASM_WEBGPU)
+        device = rhi::createDevice(Backend::WEBGPU, {.appName = "rasm-cook"});
+        if (!device)
+            return false;
+#else
+        spdlog::warn("rasm-cook shaders --target wgsl: built without RASM_WEBGPU, so Tint checks nothing.");
+#endif
+        std::ofstream report(pathFromUtf8(options.out), std::ios::binary);
+        if (!report)
+        {
+            spdlog::error("rasm-cook shaders --target wgsl: can't write {}.", options.out);
+            return false;
+        }
+        std::unordered_map<std::string, size_t> seen;
+        uint32_t shardSlot = 0;
+        uint32_t passed = 0;
+        for (const ShaderCompiler::Request &request : requests)
+        {
+            const CacheKey key = compiler.getKey(request.source, request.outputPath, request.entryPoint);
+            if (!seen.emplace(toHex(key), seen.size()).second)
+                continue;
+            if (options.shardCount > 1 && shardSlot++ % options.shardCount != options.shardIndex)
+                continue;
+            ++stats.shaders;
+            const std::string defines = getDefines(request.source);
+
+            // Each step's log goes to a sink of its own as well, which gives the report its first error.
+            auto slangLog = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+            spdlog::default_logger()->sinks().push_back(slangLog);
+            CachedShader shader;
+            bool packable = true;
+            const bool structsMatch = compiler.compileShaders(&request, 1, &shader, &packable);
+            spdlog::default_logger()->sinks().pop_back();
+            const bool compiled = !shader.code.empty();
+            std::string error = firstError(*slangLog);
+
+            const char *tint = "skipped";
+            if (compiled && device)
+            {
+                auto tintLog = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);
+                spdlog::default_logger()->sinks().push_back(tintLog);
+                rhi::Shader *module = device->createShader({.name = request.outputPath, .entryPoint = request.entryPoint, .code = shader.code});
+                spdlog::default_logger()->sinks().pop_back();
+                tint = module != nullptr ? "ok" : "failed";
+                if (module != nullptr)
+                    device->destroyShader(module);
+                else
+                    error = firstError(*tintLog);
+            }
+            const bool ok = compiled && structsMatch && std::strcmp(tint, "ok") == 0;
+            passed += ok ? 1 : 0;
+            report << request.outputPath << '\t' << request.entryPoint << '\t' << defines << '\t' << (compiled ? "ok" : "failed") << '\t'
+                   << (!compiled ? "skipped" : structsMatch ? "ok"
+                                                            : "differ")
+                   << '\t' << tint << '\t' << error << '\n';
+        }
+        stats.compiled = passed;
+        spdlog::info("rasm-cook shaders --target wgsl: {} of {} shaders compile to WGSL that Tint takes, their structs as C++'s; report in {}.", passed, stats.shaders,
+                     options.out);
+        return static_cast<bool>(report);
     }
 }

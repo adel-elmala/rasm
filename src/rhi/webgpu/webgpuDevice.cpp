@@ -29,7 +29,8 @@ namespace rasm::rhi
     namespace
     {
         // The environment variable that picks Dawn's backend: d3d12 or vulkan (Dawn on lavapipe: vulkan, with the Vulkan
-        // loader's VK_DRIVER_FILES naming lavapipe). Unset: Dawn's choice, D3D12 on Windows.
+        // loader's VK_DRIVER_FILES naming lavapipe), or null, which draws nothing and checks shaders with no GPU
+        // (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows.
         constexpr const char *BACKEND_VARIABLE = "RASM_WEBGPU_BACKEND";
         constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
 
@@ -129,7 +130,9 @@ namespace rasm::rhi
                 return WGPUBackendType_D3D12;
             if (value == "vulkan")
                 return WGPUBackendType_Vulkan;
-            spdlog::warn("{}={}: expected d3d12 or vulkan; Dawn picks its backend.", BACKEND_VARIABLE, value);
+            if (value == "null")
+                return WGPUBackendType_Null;
+            spdlog::warn("{}={}: expected d3d12, vulkan or null; Dawn picks its backend.", BACKEND_VARIABLE, value);
             return WGPUBackendType_Undefined;
         }
 
