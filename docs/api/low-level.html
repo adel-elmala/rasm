@@ -214,10 +214,10 @@
                          const BufferHandle&amp; drawInfoBuffer, uint32_t offset,
                          uint32_t drawCount, uint32_t stride);</pre>
   <div class="body">
-    <p>Draws <code>drawCount</code> indexed draws whose parameters the GPU reads from <code>drawInfoBuffer</code> (usage <code>INDIRECT</code>). Each record starts with five 32-bit values: index count, instance count, first index, vertex offset, first instance.</p>
+    <p>Draws <code>drawCount</code> indexed draws whose parameters the GPU reads from <code>drawInfoBuffer</code> (usage <code>INDIRECT</code>). Each record holds five 32-bit values: index count, instance count, first index, vertex offset, first instance. On Vulkan they start the record. The engine's own records are <a href="#getIndirectDrawStride">getIndirectDrawStride</a> bytes with the five values last: 20 bytes on Vulkan, so the same thing, and they also fit a backend that puts more in front.</p>
     <dl>
       <dt>offset</dt><dd>Byte offset of the first record.</dd>
-      <dt>stride</dt><dd>Bytes from one record to the next; at least 20.</dd>
+      <dt>stride</dt><dd>Bytes from one record to the next; at least 20. The engine passes <code>getIndirectDrawStride()</code>.</dd>
     </dl>
   </div>
 </div>

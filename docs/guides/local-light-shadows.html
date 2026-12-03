@@ -761,7 +761,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
   <tr><td>Mirrored faces</td><td>swap the cull mode</td><td><code>SceneView::mirrored</code> is set when the view's 3×3 determinant is negative, and <code>Renderer::drawSceneView</code> swaps <code>CullMode::BACK</code> and <code>CullMode::FRONT</code>.</td></tr>
   <tr><td>Depth compared</td><td>along the face's axis</td><td>The depth the hardware writes. <code>sampleShadowCube</code> turns the depth on the face's axis into clip depth with the face projection, which is the map's <code>matrix</code> for a point light.</td></tr>
   <tr><td>Bias</td><td>about one texel, from the texel size at the point</td><td><code>offsetLookup</code>: along the normal 1 to 3 texels, and 1 texel toward the light. <code>sampleShadowMap</code> takes the texel from 2 · w / (|row 0| · size), right for cascades and spot maps; <code>sampleShadowCube</code> from 2 · depth / size.</td></tr>
-  <tr><td>Filtering</td><td>PCF through the cube, seamless</td><td>3x3 PCF with bilinear weights as four 2x2 <code>Gather</code>s (<code>getPcfWeights</code>). For the cube, each gather's corner becomes a direction into <code>gCubeTextures</code>, a <code>SamplerCube</code> array on the same binding as <code>gTextures</code>, and each gather compares with the depth along the axis of the face it reads (<code>getCubeFace</code> of the corner, <code>getCubeDepth</code>).</td></tr>
+  <tr><td>Filtering</td><td>PCF through the cube, seamless</td><td>3x3 PCF with bilinear weights as four 2x2 <code>Gather</code>s (<code>getPcfWeights</code>). For the cube, each gather's corner becomes a direction into the <code>BindlessCubeTexture</code> of <code>getCubeTexture</code> (on Vulkan an element of <code>gCubeTextures</code>, a <code>SamplerCube</code> array on the same binding as <code>gTextures</code>), and each gather compares with the depth along the axis of the face it reads (<code>getCubeFace</code> of the corner, <code>getCubeDepth</code>).</td></tr>
   <tr><td>Cost</td><td>1 render per spot, 6 per point light</td><td>One scene view per map: a sun with 4 cascades, a spot light, a point light and the shaded view take 12 of the <code>MAX_SCENE_VIEWS</code> (32). Drawing all faces in one view is <code>D20</code> in <code>docs/code_review.md</code>.</td></tr>
 </table>
 </div>
@@ -792,7 +792,7 @@ engine.addScenePasses(graph, scene, camera, sceneTarget, shadows, 2);
     <li>A cube render target is depth-only and square, with a fixed size. <code>addScenePasses</code> does not take one as its color target.</li>
     <li>Only the cube's first pass of the frame may drop its contents (<code>AttachmentOps::firstWrite</code>). One barrier covers the whole cube, so the later face passes must keep the faces drawn before them.</li>
     <li>A point light's <code>gfx::ShadowMap</code> holds only the faces' projection. The shader builds the face's view from the light's position, so it must use the same tables as <code>getCubeFaceView</code>.</li>
-    <li>Every index into <code>gTextures</code> and <code>gCubeTextures</code> comes from the scene data and is the same for every pixel of the draw.</li>
+    <li>Every index passed to <code>getTexture</code> and <code>getCubeTexture</code> comes from the scene data and is the same for every pixel of the draw.</li>
   </ul>
 </div>
 
