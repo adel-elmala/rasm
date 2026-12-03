@@ -5,6 +5,7 @@
 #include "rasm/rasm.h"
 
 #include "allocationCounter.h"
+#include "backendTests.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -29,10 +31,15 @@
 //   --scenes a,b         only these tests
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
-//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend
+//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. On a backend the
+//                        renderer does not run on yet (D3D12 until phase 6 PR 6), only the backend_* tests run, and
+//                        every other test is listed as skipped.
 //   --list               print the tests and quit
+//   --stats <file.json>  with --scenes naming one backend_* test: render it at 1920 x 1080, no validation, for --frames
+//                        frames (1000), and write the frame times after --stats-warmup (200) for tools/perf_compare.py
+//                        --backend, instead of comparing an image
 // After its frame is read, a test renders STEADY_FRAMES more and fails if the main thread allocates on the heap in them
-// (Windows only, allocationCounter.cpp).
+// (Windows only, allocationCounter.cpp). The backend_* tests render with a RenderContext alone (backendTests.cpp).
 
 namespace
 {
@@ -55,6 +62,9 @@ namespace
         rasm::Backend backend = rasm::Backend::VULKAN;
         bool update = false;
         bool list = false;
+        std::string stats;
+        uint32_t frames = 1000;
+        uint32_t statsWarmup = 200;
     };
 
     // A tile of the tile_streaming test: its record, and the box its content is.
@@ -150,15 +160,17 @@ namespace
         double time = 0.0;                   // the animation clock of every frame, in seconds
         glm::dvec3 origin = glm::dvec3(0.0); // the scene, its lights and the camera moved here by a translation
         rasm::MeshletPath meshlets = rasm::MeshletPath::OFF;
-        bool computePoints = true;    // small points by the compute rasterizer where the device has 64-bit atomics
-        uint32_t threshold = 3;       // a channel differs when it is off by more than this (0-255)
-        double fraction = 0.001;      // the test fails when more of the pixels than this differ
-        bool views = false;           // drawn by Engine::render with the content's views instead of a graph
-        bool secondWindow = false;    // a views test that reads the content's second window instead of the main one
-        bool viewShadows = false;     // a views test whose perspective views draw the sun's shadow, each fitted to its camera
-        const char *sameAs = nullptr; // compare with this test's image of the same run instead of a golden
-        bool picks = false;           // also checks the content's pick probes, and picks under the centre in the steady frames
-        uint32_t exportTile = 0;      // drawn by Engine::exportView (4 samples, no bloom) in tiles of this size instead of a frame
+        bool computePoints = true;               // small points by the compute rasterizer where the device has 64-bit atomics
+        uint32_t threshold = 3;                  // a channel differs when it is off by more than this (0-255)
+        double fraction = 0.001;                 // the test fails when more of the pixels than this differ
+        bool views = false;                      // drawn by Engine::render with the content's views instead of a graph
+        bool secondWindow = false;               // a views test that reads the content's second window instead of the main one
+        bool viewShadows = false;                // a views test whose perspective views draw the sun's shadow, each fitted to its camera
+        const char *sameAs = nullptr;            // compare with this test's image of the same run instead of a golden
+        bool picks = false;                      // also checks the content's pick probes, and picks under the centre in the steady frames
+        uint32_t exportTile = 0;                 // drawn by Engine::exportView (4 samples, no bloom) in tiles of this size instead of a frame
+        BackendScene scene = BackendScene::NONE; // drawn by a RenderContext alone (backendTests.cpp), on every backend
+        bool window = false;                     // a backend test that presents through a hidden window's swapchain (Windows)
     };
 
     struct Comparison
@@ -1754,6 +1766,15 @@ namespace
 
     // clang-format off
     const ImageTest TESTS[] = {
+        // Every backend's first tests (phase 6): a clear and a full-screen pass, with no renderer, and the pass again
+        // through a hidden window's swapchain, compared with the pass drawn offscreen by the same backend. The clear's sRGB
+        // encoding may round a channel the other way on another driver. The pass's blend rounds differently per driver:
+        // the RTX 3060 (Vulkan and D3D12 alike) lands one pixel 3 off lavapipe, in the dark blue rings, and WARP 1 off.
+        // The window's test comes first: on Vulkan a device with a window after a headless one in the same process
+        // crashes (B41).
+        {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
+        {.name = "backend_clear",       .build = nullptr, .threshold = 1, .fraction = 0.0,   .scene = BackendScene::CLEAR},
+        {.name = "backend_fullscreen",  .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::FULLSCREEN},
         {.name = "helmet_ibl",    .build = buildHelmet},
         {.name = "sponza",        .build = buildSponza},
         {.name = "alpha_modes",   .build = buildAlphaModes},
@@ -1894,7 +1915,8 @@ namespace
         {
             const bool hasValue = i + 1 < argc;
             const bool takesValue = std::strcmp(argv[i], "--golden-dir") == 0 || std::strcmp(argv[i], "--out-dir") == 0 ||
-                                    std::strcmp(argv[i], "--sponza") == 0 || std::strcmp(argv[i], "--scenes") == 0 || std::strcmp(argv[i], "--backend") == 0;
+                                    std::strcmp(argv[i], "--sponza") == 0 || std::strcmp(argv[i], "--scenes") == 0 || std::strcmp(argv[i], "--backend") == 0 ||
+                                    std::strcmp(argv[i], "--stats") == 0 || std::strcmp(argv[i], "--frames") == 0 || std::strcmp(argv[i], "--stats-warmup") == 0;
             if (takesValue && !hasValue)
             {
                 std::printf("%s needs a value.\n", argv[i]);
@@ -1910,6 +1932,12 @@ namespace
                 options.outDir = argv[++i];
             else if (std::strcmp(argv[i], "--sponza") == 0 && hasValue)
                 options.sponza = argv[++i];
+            else if (std::strcmp(argv[i], "--stats") == 0 && hasValue)
+                options.stats = argv[++i];
+            else if (std::strcmp(argv[i], "--frames") == 0 && hasValue)
+                options.frames = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
+            else if (std::strcmp(argv[i], "--stats-warmup") == 0 && hasValue)
+                options.statsWarmup = static_cast<uint32_t>(std::max(0, std::atoi(argv[++i])));
             else if (std::strcmp(argv[i], "--backend") == 0 && hasValue)
             {
                 const char *names[] = {"vulkan", "d3d12", "metal", "webgpu"}; // rasm::Backend's order
@@ -1947,6 +1975,11 @@ namespace
                 std::printf("No test is called '%s' (--list shows them).\n", name.c_str());
                 return false;
             }
+        if (!options.stats.empty() && (options.scenes.size() != 1 || options.scenes[0].rfind("backend_", 0) != 0 || options.statsWarmup >= options.frames))
+        {
+            std::printf("--stats takes --scenes with one backend_* test, and --frames past --stats-warmup.\n");
+            return false;
+        }
         return true;
     }
 
@@ -2252,30 +2285,10 @@ namespace
         return ok;
     }
 
-    // Renders one test and compares it, printing its line. Returns whether it passed.
-    bool runTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const Options &options, const ImageTest &test, std::vector<BuiltContent> &built,
-                 std::vector<Rendered> &rendered)
+    // Writes the image as the test's golden (--update), or compares it with expected (another test's image of this run,
+    // when the test has sameAs) or with its golden, printing its line. Returns whether it passed.
+    bool judgeImage(const Options &options, const ImageTest &test, rasm::ReadbackImage actual, rasm::ReadbackImage expected, double seconds, std::vector<Rendered> &rendered)
     {
-        const auto start = std::chrono::steady_clock::now();
-        rasm::ReadbackImage actual;
-        AllocationCount steady;
-        uint32_t pickFailures = 0;
-        const bool renderedOk = renderTest(engine, assets, camera, test, built, actual, steady, pickFailures);
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        if (!renderedOk)
-        {
-            std::printf("%-14s %-6s %10s %8s %8.1f  (it did not render)\n", test.name, "FAIL", "-", "-", seconds);
-            return false;
-        }
-        // A test whose pick checks failed fails (each printed its line), but its image is still written or compared.
-        if (pickFailures > 0)
-            std::printf("%-14s %-6s %10s %8s %8.1f  (%u pick checks failed)\n", test.name, "FAIL", "-", "-", seconds, pickFailures);
-        // A test whose steady frames allocate fails, but its image is still written or compared.
-        const bool allocated = steady.count > 0;
-        if (allocated)
-            std::printf("%-14s %-6s %10s %8s %8.1f  (%llu heap allocations, %llu bytes, in %u steady frames; the first of %llu bytes)\n", test.name, "FAIL", "-", "-", seconds,
-                        static_cast<unsigned long long>(steady.count), static_cast<unsigned long long>(steady.bytes), STEADY_FRAMES,
-                        static_cast<unsigned long long>(steady.firstSize));
         if (options.update)
         {
             std::error_code error;
@@ -2283,22 +2296,9 @@ namespace
             const bool written = rasm::writePng(joinPath(options.goldenDir, std::string(test.name) + ".png"), actual);
             std::printf("%-14s %-6s %10s %8s %8.1f\n", test.name, written ? "update" : "FAIL", "-", "-", seconds);
             rendered.push_back({test.name, std::move(actual)});
-            return written && !allocated && pickFailures == 0;
+            return written;
         }
-
-        // A test that compares with another test's image of this run renders that one first when it was not selected.
-        rasm::ReadbackImage expected;
-        uint32_t ignoredPicks = 0;
-        if (test.sameAs)
-        {
-            auto found = std::find_if(rendered.begin(), rendered.end(), [&](const Rendered &r)
-                                      { return r.name == test.sameAs; });
-            if (found != rendered.end())
-                expected = found->image;
-            else if (AllocationCount ignored; renderTest(engine, assets, camera, *findTest(test.sameAs), built, expected, ignored, ignoredPicks))
-                rendered.push_back({test.sameAs, expected});
-        }
-        else
+        if (!test.sameAs)
         {
             const std::string golden = joinPath(options.goldenDir, std::string(test.name) + ".png");
             if (std::filesystem::exists(golden) && !rasm::readPng(golden, expected))
@@ -2327,13 +2327,162 @@ namespace
         if (!pass)
             writeFailure(options, test, actual, &expected, comparison.sizeMatches ? &diff : nullptr);
         rendered.push_back({test.name, std::move(actual)});
-        return pass && !allocated && pickFailures == 0;
+        return pass;
+    }
+
+    // Renders one test and compares it, printing its line. Returns whether it passed.
+    bool runTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const Options &options, const ImageTest &test, std::vector<BuiltContent> &built,
+                 std::vector<Rendered> &rendered)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        rasm::ReadbackImage actual;
+        AllocationCount steady;
+        uint32_t pickFailures = 0;
+        const bool renderedOk = renderTest(engine, assets, camera, test, built, actual, steady, pickFailures);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (!renderedOk)
+        {
+            std::printf("%-14s %-6s %10s %8s %8.1f  (it did not render)\n", test.name, "FAIL", "-", "-", seconds);
+            return false;
+        }
+        // A test whose pick checks failed fails (each printed its line), but its image is still written or compared.
+        if (pickFailures > 0)
+            std::printf("%-14s %-6s %10s %8s %8.1f  (%u pick checks failed)\n", test.name, "FAIL", "-", "-", seconds, pickFailures);
+        // A test whose steady frames allocate fails, but its image is still written or compared.
+        const bool allocated = steady.count > 0;
+        if (allocated)
+            std::printf("%-14s %-6s %10s %8s %8.1f  (%llu heap allocations, %llu bytes, in %u steady frames; the first of %llu bytes)\n", test.name, "FAIL", "-", "-", seconds,
+                        static_cast<unsigned long long>(steady.count), static_cast<unsigned long long>(steady.bytes), STEADY_FRAMES,
+                        static_cast<unsigned long long>(steady.firstSize));
+        // A test that compares with another test's image of this run renders that one first when it was not selected.
+        rasm::ReadbackImage expected;
+        uint32_t ignoredPicks = 0;
+        if (test.sameAs && !options.update)
+        {
+            auto found = std::find_if(rendered.begin(), rendered.end(), [&](const Rendered &r)
+                                      { return r.name == test.sameAs; });
+            if (found != rendered.end())
+                expected = found->image;
+            else if (AllocationCount ignored; renderTest(engine, assets, camera, *findTest(test.sameAs), built, expected, ignored, ignoredPicks))
+                rendered.push_back({test.sameAs, expected});
+        }
+        return judgeImage(options, test, std::move(actual), std::move(expected), seconds, rendered) && !allocated && pickFailures == 0;
+    }
+
+    // A backend test renders with a RenderContext of its own, and a sameAs one compares with a backend test of this run.
+    bool runBackendTest(const Options &options, const ImageTest &test, std::vector<Rendered> &rendered)
+    {
+        if (test.window && !backendWindowsWork())
+        {
+            std::printf("%-14s %-6s  (no hidden windows on this platform)\n", test.name, "skip");
+            return true;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        const BackendRun run = {.backend = options.backend,
+                                .scene = test.scene,
+                                .window = test.window,
+                                .width = WIDTH,
+                                .height = HEIGHT,
+                                .frames = test.frames,
+                                .shaderDir = RASM_IMAGE_TESTS_SHADER_DIR};
+        rasm::ReadbackImage actual;
+        const bool renderedOk = renderBackendTest(run, actual, nullptr);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (!renderedOk)
+        {
+            std::printf("%-14s %-6s %10s %8s %8.1f  (it did not render)\n", test.name, "FAIL", "-", "-", seconds);
+            return false;
+        }
+        rasm::ReadbackImage expected;
+        if (test.sameAs && !options.update)
+        {
+            auto found = std::find_if(rendered.begin(), rendered.end(), [&](const Rendered &r)
+                                      { return r.name == test.sameAs; });
+            const ImageTest *other = findTest(test.sameAs);
+            BackendRun otherRun = run;
+            otherRun.scene = other->scene;
+            otherRun.window = other->window;
+            if (found != rendered.end())
+                expected = found->image;
+            else if (renderBackendTest(otherRun, expected, nullptr))
+                rendered.push_back({test.sameAs, expected});
+        }
+        return judgeImage(options, test, std::move(actual), std::move(expected), seconds, rendered);
+    }
+
+    void writeStatsList(std::ofstream &file, const char *name, const std::vector<float> &values, const char *end)
+    {
+        file << "\"" << name << "\": [";
+        for (size_t i = 0; i < values.size(); ++i)
+            file << (i > 0 ? ", " : "") << values[i];
+        file << "]" << end << "\n";
+    }
+
+    // --stats: one backend test's frame times, as an example's --stats writes them (examples/exampleArgs.h).
+    bool writeBackendStats(const Options &options, const ImageTest &test)
+    {
+        BackendStats stats = {.warmup = options.statsWarmup};
+        const BackendRun run = {.backend = options.backend,
+                                .scene = test.scene,
+                                .window = test.window,
+                                .validation = false,
+                                .width = 1920,
+                                .height = 1080,
+                                .frames = options.frames,
+                                .shaderDir = RASM_IMAGE_TESTS_SHADER_DIR};
+        rasm::ReadbackImage image;
+        if (!renderBackendTest(run, image, &stats))
+            return false;
+        std::ofstream file(options.stats);
+        file << "{\n";
+        writeStatsList(file, "gpuFrameMs", stats.gpuFrameMs, ",");
+        writeStatsList(file, "cpuWorkMs", stats.cpuWorkMs, ",");
+        writeStatsList(file, "cpuThreadMs", stats.cpuThreadMs, "");
+        file << "}\n";
+        return static_cast<bool>(file);
+    }
+
+    // Only Vulkan runs the renderer so far; on another backend only the backend tests run (development plan, phase 6).
+    bool rendererRuns(rasm::Backend backend)
+    {
+        return backend == rasm::Backend::VULKAN;
+    }
+
+    bool isEngineTest(const ImageTest &test)
+    {
+        return test.scene == BackendScene::NONE;
     }
 
     // One engine for every test, so the pipelines are compiled once, from source: no disk caches, so every run takes the
-    // same path. Counts the tests that ran and failed.
+    // same path. The backend tests come first, each with a render context of its own. Counts the tests that ran and failed.
     bool runTests(const Options &options, uint32_t &run, uint32_t &failed)
     {
+        std::vector<Rendered> rendered;
+        bool engineTests = false;
+        for (const ImageTest &test : TESTS)
+        {
+            if (!isRun(options, test))
+                continue;
+            if (isEngineTest(test))
+            {
+                engineTests = true;
+                continue;
+            }
+            ++run;
+            failed += runBackendTest(options, test, rendered) ? 0 : 1;
+            std::fflush(stdout);
+        }
+        if (!engineTests)
+            return true;
+        if (!rendererRuns(options.backend))
+        {
+            uint32_t skipped = 0;
+            for (const ImageTest &test : TESTS)
+                skipped += isRun(options, test) && isEngineTest(test) ? 1 : 0;
+            std::printf("skipped: the %u tests that render with the renderer, which does not run on this backend yet (development plan, phase 6, PRs 6 to 8).\n", skipped);
+            return true;
+        }
+
         const rasm::EngineConfig config = {
             .appName = "rasm_image_tests",
             .platform = rasm::PlatformType::HEADLESS,
@@ -2355,11 +2504,10 @@ namespace
             return false;
 
         std::vector<BuiltContent> built;
-        std::vector<Rendered> rendered;
         for (size_t i = 0; i < std::size(TESTS); ++i)
         {
             const ImageTest &test = TESTS[i];
-            if (!isRun(options, test))
+            if (!isRun(options, test) || !isEngineTest(test))
                 continue;
             ++run;
             failed += runTest(engine, assets, camera, options, test, built, rendered) ? 0 : 1;
@@ -2393,6 +2541,9 @@ int main(int argc, char **argv)
             std::printf("%s\n", test.name);
         return 0;
     }
+
+    if (!options.stats.empty())
+        return writeBackendStats(options, *findTest(options.scenes[0].c_str())) ? 0 : 1;
 
     uint32_t run = 0;
     uint32_t failed = 0;

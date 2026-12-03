@@ -140,7 +140,7 @@ jobs:
 
       # Every shader of the warm-up list (the shader pack's) compiles to DXIL, shader model 6.6, with the DXC that
       # RASM_D3D12 puts beside rasm-cook, and its structs match the C++ ones (development plan, phase 6): rasm-cook
-      # shaders --target dxil, in a process per hardware thread. Compile only: there is no D3D12 device yet.
+      # shaders --target dxil, in a process per hardware thread. Compile only: the renderer does not run on D3D12 yet.
       - name: Shaders to DXIL
         if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
         run: python tools/dxil_check.py --cook build/${{ matrix.release }}/tools/cook/rasm-cook.exe
@@ -175,6 +175,14 @@ jobs:
       - name: Image tests
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' }}
         run: python tools/image_tests.py --lavapipe --preset ${{ matrix.release }}
+
+      # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches
+      # pinned by SHA-256 (test only, never shipped): the backend_* tests, a clear, a full-screen pass and a present through
+      # a hidden window, against the lavapipe goldens, with the debug layer and GPU-based validation. The tests that need
+      # the renderer are listed as skipped until it runs on D3D12 (development plan, phase 6).
+      - name: D3D12 image tests on WARP
+        if: ${{ runner.os == 'Windows' && !cancelled() && steps.build-release.outcome == 'success' }}
+        run: python tools/image_tests.py --backend d3d12 --warp --preset ${{ matrix.release }}
 
       # C API 1.19 from C: cimgui, a copy of Dear ImGui of its own, draws a window into RASM's context from a UI
       # callback, and a scripted click moves its slider. The example checks the frame and exits with 1 on a failure.

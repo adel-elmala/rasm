@@ -130,8 +130,10 @@ endif()
 
 # Golden-image tests: render scenes headless and compare them with tests/golden/lavapipe. The goldens are lavapipe's,
 # so tools/image_tests.py runs them on that driver; the presets' ctest leaves out the label "image".
-add_executable(rasm_image_tests "image/imageTests.cpp" "image/allocationCounter.cpp")
+add_executable(rasm_image_tests "image/imageTests.cpp" "image/allocationCounter.cpp" "image/backendTests.cpp")
 target_link_libraries(rasm_image_tests PRIVATE rasm::rasm)
+# The backend tests render with a RenderContext alone and compile their shader with the private ShaderCompiler.
+target_include_directories(rasm_image_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(rasm_image_tests PRIVATE RASM_IMAGE_TESTS_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
                                                     RASM_IMAGE_TESTS_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders"
                                                     RASM_IMAGE_TESTS_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/lavapipe"

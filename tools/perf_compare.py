@@ -27,10 +27,21 @@ numbers"): the GPU frame of one build varies by about 0.2 % between runs, so 1 %
 a millisecond, varies by 5 to 10 %, so for it only a larger loss is seen; the CPU thread's noise is in the plan.
 The table is printed, and written as Markdown with --out (for the PR body). The exit code is 1 when anything is flagged.
 Delete build/perf and run `git worktree prune` to free the space.
+
+    python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen] [--warp]
+
+--backend measures one revision (--head) on Vulkan and on another backend, interleaved the same way, built with that
+backend (-DRASM_D3D12=ON, and the tests) into build/perf/<sha>-<backend>. Its workloads are the examples it names, run
+with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
+full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). Only those tests run on
+D3D12 so far, so they are the default (development plan, phase 6, PR 5). Nothing is flagged: the table shows the gaps,
+which the PR explains. --warp runs the D3D12 side on WARP (RASM_D3D12_WARP, the NuGet package tools/image_tests.py
+fetches), which measures the CPU only.
 """
 
 import argparse
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -41,6 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
+BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
@@ -60,42 +72,59 @@ def find_reference(head):
     return commits[-1] if commits else None
 
 
-def executable(sha, example):
-    return PERF / sha[:12] / "examples" / (example + (".exe" if sys.platform == "win32" else ""))
+# A backend build (--backend) has a folder of its own: it is made with that backend and the tests.
+def build_folder(sha, backend=None):
+    return PERF / (sha[:12] + (f"-{backend}" if backend else ""))
 
 
-def build(sha, examples):
+# A workload named backend_* is that test of rasm_image_tests; any other is an example.
+def executable(sha, example, backend=None):
+    suffix = ".exe" if sys.platform == "win32" else ""
+    if example.startswith("backend_"):
+        return build_folder(sha, backend) / "tests" / ("rasm_image_tests" + suffix)
+    return build_folder(sha, backend) / "examples" / (example + suffix)
+
+
+def build(sha, examples, backend=None):
     # The examples read their shaders and assets from the worktree, so it must exist even for a finished build.
     src = PERF / "src" / sha[:12]
     if not src.exists():
         git("worktree", "prune")
         git("worktree", "add", "--detach", str(src), sha)
-    out = PERF / sha[:12]
+    out = build_folder(sha, backend)
     done = out / "perf-build.done"
-    if done.exists() and all(executable(sha, e).exists() for e in examples):
+    if done.exists() and all(executable(sha, e, backend).exists() for e in examples):
         return
     if out.exists() and not done.exists():
         subprocess.run(["cmake", "-E", "rm", "-rf", str(out)], check=True)
     print(f"building {sha[:12]} into {out} ...", flush=True)
-    configure = ["cmake", "--preset", "x64-release", "-B", str(out), "-DRASM_BUILD_TESTS=OFF", "-DRASM_INSTALL=OFF",
+    options = ["-DRASM_BUILD_TESTS=ON", f"-DRASM_{backend.upper()}=ON"] if backend else ["-DRASM_BUILD_TESTS=OFF"]
+    configure = ["cmake", "--preset", "x64-release", "-B", str(out), *options, "-DRASM_INSTALL=OFF",
                  f"-DVCPKG_INSTALLED_DIR={PERF / 'vcpkg_installed'}"]
-    for command in (configure, ["cmake", "--build", str(out), "--target", *examples]):
+    targets = sorted({"rasm_image_tests" if e.startswith("backend_") else e for e in examples})
+    for command in (configure, ["cmake", "--build", str(out), "--target", *targets]):
         proc = subprocess.run(command, cwd=src, capture_output=True, text=True, errors="replace")
         if proc.returncode != 0:
             sys.exit(f"{' '.join(command)} failed:\n{proc.stdout[-4000:]}\n{proc.stderr[-4000:]}")
     done.write_text(sha + "\n")
 
 
-def run(sha, example, args):
-    exe = executable(sha, example)
+# backend: the --backend a backend build's workload runs with (None: a build of the default backend, run as it is).
+def run(sha, example, args, backend=None, build_backend=None, env=None):
+    exe = executable(sha, example, build_backend)
     runs = PERF / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     stats = runs / f"{example}.json"
     stats.unlink(missing_ok=True)
-    command = [str(exe), "--headless", "--fixed-step", "--wait-for-loads", "--frames", str(args.frames), "--out", str(runs / f"{example}.png"),
-               "--stats", str(stats), "--stats-warmup", str(args.warmup)]
+    if example.startswith("backend_"):
+        command = [str(exe), "--scenes", example, "--frames", str(args.frames), "--stats", str(stats), "--stats-warmup", str(args.warmup)]
+    else:
+        command = [str(exe), "--headless", "--fixed-step", "--wait-for-loads", "--frames", str(args.frames), "--out", str(runs / f"{example}.png"),
+                   "--stats", str(stats), "--stats-warmup", str(args.warmup)]
+    if backend:
+        command += ["--backend", backend]
     try:
-        proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900)
+        proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900, env=env)
     except subprocess.TimeoutExpired as e:
         output = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         sys.exit(f"{example} ({sha[:12]}) did not end within 900 s; its last output:\n{output[-3000:]}")
@@ -131,21 +160,70 @@ def change(value, against):
     return "n/a" if value is None or against is None else f"{percent(value, against):+.1f} %"
 
 
+# --backend: the head on Vulkan and on the other backend, interleaved; the table shows the other's change against Vulkan.
+def compare_backends(args):
+    head = resolve(args.head)
+    examples = [e for e in (args.examples or ",".join(BACKEND_WORKLOADS)).split(",") if e]
+    if git("status", "--porcelain", "--untracked-files=no"):
+        print("note: the working tree has changes; only committed code is measured.")
+    print(f"head       {head[:12]}  {git('log', '-1', '--format=%s', head)}")
+    build(head, examples, args.backend)
+    env = dict(os.environ)
+    env.pop("RASM_D3D12_WARP", None)
+    other_env = dict(env)
+    if args.warp:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import image_tests
+        other_env["RASM_D3D12_WARP"] = str(image_tests.fetch_warp())
+    arms = [("vulkan", env), (args.backend, other_env)]
+    results = {(name, example): {key: [] for key, _ in METRICS} for name, _ in arms for example in examples}
+    for round_index in range(args.rounds):
+        order = arms[round_index % 2:] + arms[:round_index % 2]
+        print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _ in order)}", flush=True)
+        for example in examples:
+            for name, arm_env in order:
+                for key, value in run(head, example, args, name, args.backend, arm_env).items():
+                    results[(name, example)][key].append(value)
+
+    header = f"| Workload | Time | Vulkan (IQR) | {args.backend.upper()} (IQR) | {args.backend.upper()} vs Vulkan |"
+    lines = [header, "|" + "---|" * (header.count("|") - 1)]
+    for example in examples:
+        for key, label in METRICS:
+            vulkan, vulkan_iqr = summary(results[("vulkan", example)][key])
+            other, other_iqr = summary(results[(args.backend, example)][key])
+            lines.append(f"| {example} | {label} | {cell(vulkan, vulkan_iqr)} | {cell(other, other_iqr)} | {change(other, vulkan)} |")
+    device = f"{args.backend.upper()} on WARP" if args.warp else "both on the GPU"
+    caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), Release, "
+               f"headless 1920 x 1080, {device}. Head {head[:12]}.")
+    table = caption + "\n\n" + "\n".join(lines) + "\n"
+    print("\n" + table)
+    if args.out:
+        Path(args.out).write_text(table, encoding="utf-8")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="main")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--reference", default="auto", help="auto: the first commit with this script; none: leave it out")
-    parser.add_argument("--examples", default=",".join(EXAMPLES))
+    parser.add_argument("--examples", help=f"the workloads (default: {','.join(EXAMPLES)}; with --backend, {','.join(BACKEND_WORKLOADS)})")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--frames", type=int, default=1000)
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--out", help="also write the table as Markdown to this file")
+    parser.add_argument("--backend", choices=["d3d12"], help="compare the head on Vulkan and on this backend instead of revisions")
+    parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
     args = parser.parse_args()
     if args.warmup >= args.frames:
         sys.exit("--warmup must be less than --frames")
     if args.rounds < 1:
         sys.exit("--rounds must be 1 or more")
+    if args.warp and args.backend != "d3d12":
+        sys.exit("--warp is for --backend d3d12")
+    if args.backend:
+        return compare_backends(args)
+    args.examples = args.examples or ",".join(EXAMPLES)
 
     examples = [e for e in args.examples.split(",") if e]
     arms = [("base", resolve(args.base)), ("head", resolve(args.head))]

@@ -32,7 +32,7 @@
 //                      cpuThreadMs, and exampleExit writes them to <file.json>
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
-//   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (only vulkan works yet; another stops the run with
+//   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (only vulkan runs the examples yet; another stops the run with
 //                      one error)
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
