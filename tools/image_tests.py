@@ -5,8 +5,8 @@ backend against the same goldens.
     python tools/image_tests.py --lavapipe                      # run every test, print a table
     python tools/image_tests.py --lavapipe --update             # render new goldens into tests/golden/lavapipe
     python tools/image_tests.py --lavapipe --update --scenes sponza,taa
-    python tools/image_tests.py --backend d3d12 --warp --jobs 4 # D3D12 on WARP, as CI runs it
-    python tools/image_tests.py --backend d3d12                 # D3D12 on this machine's GPU
+    python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it
+    python tools/image_tests.py --backend d3d12 --jobs 4        # D3D12 on this machine's GPU, in 4 processes
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
 mesa-dist-win 26.3.0, pinned by its SHA-256. Nothing is downloaded or run without that flag. It works on Windows

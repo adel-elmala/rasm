@@ -647,7 +647,7 @@ GpuPtr&lt;InstanceData&gt; instance =
 <table>
   <tr><th>Step</th><th>What runs</th></tr>
   <tr><td>Compile every variant</td><td><samp>rasm-cook shaders --target dxil</samp>: the warm-up list, each shader's structs checked; the shader pack's header names the target, and a renderer refuses a pack of another one</td></tr>
-  <tr><td>The CI check</td><td><samp>python tools/dxil_check.py</samp>: the same cook in a process per hardware thread (<samp>--shard i/n</samp>), merged into <samp>build/dxil/shaders.rpak</samp> (<samp>--from</samp>), which the D3D12 image tests read</td></tr>
+  <tr><td>The CI check</td><td>CI's <samp>d3d12-warp</samp> job cooks example 34's DXIL pack, <samp>examples/cooked/shaders.dxil.rpak</samp>, the same cook in a process per hardware thread (<code>rasm_cook_shaders(... TARGET dxil JOBS n)</code>: <samp>--shard i/n</samp>, merged with <samp>--from</samp>), which the D3D12 image tests read; <samp>python tools/dxil_check.py</samp> does it by hand into <samp>build/dxil/shaders.rpak</samp></td></tr>
   <tr><td>Why processes</td><td>DXC spends most of its time inlining the loads of whole structs (5 s for the uber shader's fragment stage), and many threads of one process compile hardly faster than one: one process on 16 threads had not finished after 19 minutes, 24 processes take about 4</td></tr>
 </table>
 </div>

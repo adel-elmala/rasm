@@ -751,10 +751,17 @@ float takeCpuWaitMs();</pre>
   </div>
 </div>
 
+<div class="api" id="getMaxStorageBufferSize">
+  <pre class="sig">uint64_t getMaxStorageBufferSize() const;</pre>
+  <div class="body">
+    <p>The largest buffer shaders may reach, in bytes: Vulkan's <samp>maxBufferSize</samp> (<samp>VkPhysicalDeviceMaintenance4Properties</samp>, terabytes on a desktop GPU); on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words. 0 without a device. <code>createBuffer</code> refuses a larger one with an error. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
+  </div>
+</div>
+
 <div class="api" id="getIndirectDrawStride">
   <pre class="sig">uint32_t getIndirectDrawStride() const;</pre>
   <div class="body">
-    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan, where the record is the <code>DrawInfo</code>. On Direct3D 12, 28: its <samp>ExecuteIndirect</samp> records start with two root constants. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
+    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan and on Direct3D 12, where the record is the <code>DrawInfo</code> (<samp>ExecuteIndirect</samp> counts each draw's index in its call itself). A backend with a longer record would put its words in front. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
   </div>
 </div>
 
