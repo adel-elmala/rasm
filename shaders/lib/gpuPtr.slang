@@ -27,7 +27,8 @@
 // An element of an array in a struct, at an index that is not a constant, is loadArrayField(p, field, offset, index,
 // Type). On DXIL (*p).array[i] loads the whole struct, array and all, into a local array and indexes that: DXC keeps
 // it in scratch memory, which a pixel shader then fills on every pixel (SceneData::shadowMaps: 1 KiB). loadArrayField
-// loads the one element. SPIR-V reads it through the pointer either way: (*p).array[i], the same code.
+// loads the one element. SPIR-V reads it through the pointer either way: (*p).array[i], the same code. The same element
+// of an array in element e of p, p[e].array[i], is loadElementArrayField(p, e, field, offset, i, Type).
 
 #if defined(RASM_DXIL)
 
@@ -77,6 +78,7 @@ void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  
 #define atomicCompareExchangeField(p, field, offset, ...)       getBuffer((p).bits).InterlockedCompareExchange(uint((p).bits) + (offset), __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
 #define loadArrayField(p, field, offset, index, Type)           getBuffer((p).bits).Load<Type>(uint((p).bits) + (offset) + (index) * sizeof(Type))
+#define loadElementArrayField(p, element, field, offset, index, Type)   loadArrayField((p) + (element), field, offset, index, Type)
 
 // Unrolls a small loop whose counter indexes a vector or a local array: DXC leaves such a loop rolled, and keeps the
 // vector in scratch memory to index it (the PCF's weights in lib/shadow.slang). SPIR-V indexes a vector directly.
@@ -181,6 +183,7 @@ typealias GpuPtr<T> = T*;
 #define atomicCompareExchangeField(p, field, offset, ...)       InterlockedCompareExchange((*(p)).field, __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     InterlockedAdd((p)[index].field, __VA_ARGS__)
 #define loadArrayField(p, field, offset, index, Type)           ((*(p)).field[index])
+#define loadElementArrayField(p, element, field, offset, index, Type)   ((p)[element].field[index])
 
 #define DXIL_UNROLL
 

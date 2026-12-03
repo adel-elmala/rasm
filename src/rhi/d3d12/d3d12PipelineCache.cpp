@@ -2,6 +2,8 @@
 #include "platform/paths.h"
 #include "rhi/d3d12/d3d12Utils.h"
 
+#include <directx/d3dx12_pipeline_state_stream.h>
+
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
 
@@ -43,10 +45,8 @@ namespace rasm::rhi
         }
 
         // Field by field: the structs' padding bytes are not set.
-        std::wstring getName(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
+        void hashGraphicsState(CacheKey &key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
         {
-            CacheKey key;
-            hashNumber(key, 1);
             hashShader(key, desc.VS);
             hashShader(key, desc.PS);
             hashNumber(key, desc.BlendState.AlphaToCoverageEnable);
@@ -94,6 +94,24 @@ namespace rasm::rhi
             hashNumber(key, desc.DSVFormat);
             hashNumber(key, desc.SampleDesc.Count);
             hashNumber(key, desc.SampleDesc.Quality);
+        }
+
+        std::wstring getName(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
+        {
+            CacheKey key;
+            hashNumber(key, 1);
+            hashGraphicsState(key, desc);
+            const std::string hex = toHex(key);
+            return {hex.begin(), hex.end()};
+        }
+
+        std::wstring getName(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc, const D3D12_SHADER_BYTECODE &task, const D3D12_SHADER_BYTECODE &mesh)
+        {
+            CacheKey key;
+            hashNumber(key, 3);
+            hashShader(key, task);
+            hashShader(key, mesh);
+            hashGraphicsState(key, desc);
             const std::string hex = toHex(key);
             return {hex.begin(), hex.end()};
         }
@@ -205,6 +223,42 @@ namespace rasm::rhi
                 return S_OK;
         }
         const HRESULT result = device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&state));
+        if (SUCCEEDED(result) && library)
+            store(name, state.Get());
+        return result;
+    }
+
+    // A mesh pipeline is a pipeline state stream: the graphics state with an amplification and a mesh shader in place of
+    // the vertex shader, and no index buffer strip cut.
+    HRESULT D3D12PipelineCache::createMesh(ID3D12Device10 *device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc, const D3D12_SHADER_BYTECODE &task, const D3D12_SHADER_BYTECODE &mesh,
+                                           ComPtr<ID3D12PipelineState> &state)
+    {
+        D3DX12_MESH_SHADER_PIPELINE_STATE_DESC meshDesc = {};
+        meshDesc.pRootSignature = desc.pRootSignature;
+        meshDesc.AS = task;
+        meshDesc.MS = mesh;
+        meshDesc.PS = desc.PS;
+        meshDesc.BlendState = desc.BlendState;
+        meshDesc.SampleMask = desc.SampleMask;
+        meshDesc.RasterizerState = desc.RasterizerState;
+        meshDesc.DepthStencilState = desc.DepthStencilState;
+        meshDesc.PrimitiveTopologyType = desc.PrimitiveTopologyType;
+        meshDesc.NumRenderTargets = desc.NumRenderTargets;
+        for (uint32_t i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+            meshDesc.RTVFormats[i] = desc.RTVFormats[i];
+        meshDesc.DSVFormat = desc.DSVFormat;
+        meshDesc.SampleDesc = desc.SampleDesc;
+        CD3DX12_PIPELINE_MESH_STATE_STREAM stream(meshDesc);
+        const D3D12_PIPELINE_STATE_STREAM_DESC streamDesc = {.SizeInBytes = sizeof(stream), .pPipelineStateSubobjectStream = &stream};
+        std::wstring name;
+        if (library)
+        {
+            name = getName(desc, task, mesh);
+            std::lock_guard lock(mutex);
+            if (SUCCEEDED(library->LoadPipeline(name.c_str(), &streamDesc, IID_PPV_ARGS(&state))))
+                return S_OK;
+        }
+        const HRESULT result = device->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&state));
         if (SUCCEEDED(result) && library)
             store(name, state.Get());
         return result;

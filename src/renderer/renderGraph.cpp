@@ -564,6 +564,23 @@ namespace rasm
             // A window with no image this frame (minimized, out of date, removed) draws nothing.
             if (pass.writesSwapchain && !(renderer->isLive(pass.window) && renderer->frameOf(pass.window).acquired))
                 continue;
+            // A depth an async pass reads leaves its attachment layout on the graphics queue, where it was drawn: D3D12's
+            // compute queue has no depth layouts to move it from. The pass then waits for that queue's use of it.
+            if (pass.async && renderer->asyncCompute && !pass.depthRenderTargets.empty())
+            {
+                if (!renderer->useQueue(QueueType::GRAPHICS))
+                    break;
+                const uint64_t value = renderer->openBatchValue(QueueType::GRAPHICS);
+                for (auto renderTarget : pass.depthRenderTargets)
+                {
+                    const TextureHandle depth = renderer->getRenderTargetDepthTexture(renderTarget);
+                    auto &access = textureAccess[depth];
+                    waitForOtherQueue(access, QueueType::GRAPHICS, true);
+                    ctx.transitionImageLayout(renderer->getCurrentFrameResources().commandBuffer, depth, TextureUsage::SAMPLED);
+                    access = {};
+                    access.queues[static_cast<uint32_t>(QueueType::GRAPHICS)] = {.writeStages = PipelineStage::GRAPHICS, .value = value};
+                }
+            }
             if (!renderer->useQueue(pass.async ? QueueType::COMPUTE : QueueType::GRAPHICS))
                 break;
             const QueueType queue = renderer->recordingQueue;

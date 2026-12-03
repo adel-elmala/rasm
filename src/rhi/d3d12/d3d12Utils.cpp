@@ -2,7 +2,6 @@
 
 #include "spdlog/spdlog.h"
 
-#include <atomic>
 #include <cstdio>
 
 namespace rasm::rhi
@@ -168,18 +167,5 @@ namespace rasm::rhi
         std::string result(static_cast<size_t>(size - 1), '\0');
         WideCharToMultiByte(CP_UTF8, 0, text, -1, result.data(), size, nullptr, nullptr);
         return result;
-    }
-
-    // An application stops at its first missing part, and the others it tries on the way out add nothing: only the first
-    // is an error.
-    void logNotYet(const char *what, uint32_t pr)
-    {
-        static std::atomic<bool> reported = false;
-        if (reported.exchange(true))
-        {
-            spdlog::debug("D3D12: {} is not in the backend yet (phase 6, PR {}).", what, pr);
-            return;
-        }
-        spdlog::error("D3D12: {} is not in RASM's D3D12 backend yet (development plan, phase 6, PR {}). Use --backend vulkan.", what, pr);
     }
 }

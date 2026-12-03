@@ -45,7 +45,7 @@ struct DepthVertex
 void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
               OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<DepthVertex, MESHLET_MAX_VERTICES> vertices)
 {
-    MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
+    MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload.chunk, meshletPayload.lanes[groupId.x]);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
     if (threadId.x < meshlet.vertexCount)
         vertices[threadId.x].clipPosition = getDepthPosition(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));
@@ -102,7 +102,7 @@ MaskOutput vertMask(VSInput input)
 void meshMask(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in payload MeshletPayload meshletPayload,
               OutputIndices<uint3, MESHLET_MAX_TRIANGLES> triangles, OutputVertices<MaskOutput, MESHLET_MAX_VERTICES> vertices)
 {
-    MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload, groupId.x);
+    MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload.chunk, meshletPayload.lanes[groupId.x]);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
     if (threadId.x < meshlet.vertexCount)
         vertices[threadId.x] = getMaskOutput(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));

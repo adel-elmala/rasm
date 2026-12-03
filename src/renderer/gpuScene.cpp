@@ -545,7 +545,7 @@ namespace rasm
             return false;
         }
         if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
-            spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: phase 6 PR 8): meshlets are drawn by vertex pulling.");
+            spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1): meshlets are drawn by vertex pulling.");
         gpuScene->instanceRows.reset(config.maxInstances);
         gpuScene->instanceCullModes.assign(config.maxInstances, CullMode::NONE);
         gpuScene->instanceAlphaModes.assign(config.maxInstances, AlphaMode::NONE);
@@ -2961,7 +2961,7 @@ namespace rasm
         }
         // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders.
         if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
-            spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: phase 6 PR 8); meshlets are drawn by vertex pulling.");
+            spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1); meshlets are drawn by vertex pulling.");
         config.meshletPath = path;
     }
 

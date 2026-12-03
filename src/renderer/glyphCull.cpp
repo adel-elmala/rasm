@@ -161,13 +161,15 @@ namespace rasm
             drawGlyphs(sceneAddress, view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity, true, pipeline, cullMode, 0);
     }
 
-    // The opaque chunks' commands, or the weighted chunks' (weighted), with the count the cull left in the header.
+    // The opaque chunks' commands, or the weighted chunks' (weighted), with the count the cull left in the header. The
+    // weighted ones follow commandCapacity opaque ones, which firstDraw counts for DXIL's vertex shader: it reads its
+    // draw's first instance from the record (core.slang's getIndirectInstanceIndex, D71).
     void Renderer::drawGlyphs(uint64_t sceneAddress, BufferHandle buffer, uint64_t headerOffset, uint64_t commandsOffset, uint32_t commandCapacity, bool weighted, PipelineHandle pipeline, CullMode cullMode,
                               uint32_t argument)
     {
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Glyphs");
-        const gfx::PushConstants pushConstants{.scene = sceneAddress, .argument = argument};
+        const gfx::PushConstants pushConstants{.scene = sceneAddress, .firstDraw = weighted ? commandCapacity : 0, .argument = argument};
         ctx.bindPipeline(commandBuffer, pipeline);
         ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);

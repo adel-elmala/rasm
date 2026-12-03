@@ -19,9 +19,10 @@ namespace rasm::rhi
     // The D3D12 device (development plan, phase 6, "D3D12 (tier A)"): Agility SDK 1.619 made through a device factory, so
     // no executable needs a D3D12SDKVersion export; shader model 6.6, enhanced barriers, resource binding tier 3 and
     // ExecuteIndirect tier 1.1 (incrementing constants), or one error. It has buffers with their views in the
-    // shader-visible heap, sampled and storage textures, placed textures, uploads, readbacks, graphics and compute
-    // pipelines with a pipeline library, indirect draws and dispatches, timestamps and the DXGI swapchain, on one direct
-    // queue. Mesh shaders, 64-bit atomics and the other queues fail with an error that names the PR that brings them.
+    // shader-visible heap, sampled and storage textures, placed textures, uploads, readbacks, graphics, compute and mesh
+    // pipelines with a pipeline library, indirect draws, dispatches and mesh dispatches, timestamps and the DXGI
+    // swapchain. A direct queue, and when asked a compute queue (async compute) and a copy queue (the loads' uploads).
+    // Mesh shaders and 64-bit atomics on the heap's buffers where the device has them.
     class D3D12Device final : public Device
     {
     public:
@@ -91,9 +92,11 @@ namespace rasm::rhi
         D3D12_CPU_DESCRIPTOR_HANDLE getRtv(uint32_t slot) const;
         D3D12_CPU_DESCRIPTOR_HANDLE getDsv(uint32_t slot) const;
         D3D12Queue*                 getGraphicsQueue() const;
+        D3D12_COMMAND_LIST_TYPE     getListType(QueueType queueType) const;
         IDXGIFactory6*              getDxgiFactory() const;
         ID3D12CommandSignature*     getDrawSignature(uint32_t stride);
         ID3D12CommandSignature*     getDispatchSignature() const;
+        ID3D12CommandSignature*     getMeshSignature() const;
         bool                        hasUnrestrictedCopyPitch() const;
         void                        checkDeviceRemoved(HRESULT result);
         bool                        createRenderTargetViews(D3D12Texture& texture);
@@ -101,6 +104,7 @@ namespace rasm::rhi
 
     private:
         bool                        createFactory(const DeviceDesc& desc);
+        bool                        createQueues(const DeviceDesc& desc);
         bool                        createDeviceOnAdapter(std::string& reason);
         bool                        createRootSignature(ComPtr<ID3DBlob>& blob);
         bool                        createPools();
@@ -124,10 +128,13 @@ namespace rasm::rhi
         ComPtr<ID3D12Resource>          zeroConstants;                      // b2 until push constants name a scene data (ZERO_CONSTANTS_BYTES)
         ComPtr<ID3D12CommandSignature>  drawSignature;                      // an indexed draw of DeviceFacts::indirectDrawStride bytes
         ComPtr<ID3D12CommandSignature>  dispatchSignature;
+        ComPtr<ID3D12CommandSignature>  meshSignature;                      // DispatchMesh's group counts; null without mesh shaders
         std::vector<std::pair<uint32_t, ComPtr<ID3D12CommandSignature>>> otherDrawSignatures;   // other strides, made when first drawn
         std::mutex                      signatureMutex;
         D3D12PipelineCache              pipelineCache;
         std::unique_ptr<D3D12Queue>     graphicsQueue;
+        std::unique_ptr<D3D12Queue>     computeQueue;                       // DeviceDesc::asyncCompute; null without
+        std::unique_ptr<D3D12Queue>     copyQueue;                          // DeviceDesc::transferQueue, the loads' uploads; null without
         ComPtr<ID3D12Fence>             idleFence;
         uint64_t                        idleValue               = 0;
         D3D12DescriptorHeap             resourceHeap;                       // CBV_SRV_UAV, shader-visible: ResourceDescriptorHeap (d3d12Types.h)
@@ -142,6 +149,9 @@ namespace rasm::rhi
         bool                            unalignedBlockTextures  = false;    // a block-compressed texture's first mip may end in partial blocks
         bool                            unrestrictedCopyPitch   = false;    // copies between buffers and textures take any row pitch and offset
         bool                            gpuUploadHeap           = false;    // D3D12_HEAP_TYPE_GPU_UPLOAD: video memory the CPU writes (P38)
+        bool                            meshShaders             = false;    // mesh shader tier 1 (SM 6.5 amplification and mesh shaders)
+        bool                            int64Atomics            = false;    // 64-bit atomics on the heap's buffers (SM 6.6)
+        bool                            computeTimestamps       = false;    // the compute queue's ticks are the direct queue's
         std::atomic<bool>               gpuUploadFull           = false;    // a buffer did not fit it: said once
         bool                            validation              = false;
         bool                            removedReported         = false;

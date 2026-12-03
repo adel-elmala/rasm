@@ -500,6 +500,15 @@ uint getDrawIndex()
 {
     return getCallDrawIndex() + pc.firstDraw;
 }
+
+// The instance of an indirect draw whose records are at draws (pc.firstDraw counted from there): its first instance plus
+// instanceId. SPIR-V's InstanceIndex has the first instance. ExecuteIndirect writes none where DXIL reads it (D71), so
+// there the draw reads it from its own record, which is a DrawInfo on both backends (DeviceFacts::indirectDrawStride).
+#if defined(RASM_DXIL)
+#define getIndirectInstanceIndex(draws, instanceId)     ((draws)[getDrawIndex()].firstInstance + (instanceId))
+#else
+#define getIndirectInstanceIndex(draws, instanceId)     getInstanceIndex(instanceId)
+#endif
 #endif
 
 bool hasTexture(uint textureIndex)

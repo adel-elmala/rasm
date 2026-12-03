@@ -60,7 +60,7 @@ namespace rasm::rhi
     {
         uint32_t                            copyOffsetAlignment = 16;       // a buffer-to-texture copy's rows start at a multiple of it (and of the format's block); D3D12: 512
         uint32_t                            copyRowAlignment    = 1;        // the bytes from one row of the copy to the next are a multiple of it; 1: rows packed. D3D12: 256
-        uint32_t                            indirectDrawStride  = 20;       // an indexed indirect draw's record, its 5 words last; D3D12: 28, the ExecuteIndirect root constants first
+        uint32_t                            indirectDrawStride  = 20;       // an indexed indirect draw's record, its 5 words last; D3D12: the same 20 (ExecuteIndirect counts the draw index itself)
     };
 
     struct Buffer

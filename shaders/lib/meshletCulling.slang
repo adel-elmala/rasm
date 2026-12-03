@@ -100,7 +100,7 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
     uint4 entry         = chunk.entry;
     DrawInfo draw       = (*scene).allDrawsPtr[entry.x];
     GpuPtr<InstanceData> instance = (*scene).instancesPtr + draw.firstInstance;
-    GeometryLod lod     = (*scene).geometryPtr[(*instance).geometryIndex].lods[entry.y & CHUNK_LOD_MASK];
+    GeometryLod lod     = loadElementArrayField((*scene).geometryPtr, (*instance).geometryIndex, lods, GEOMETRY_LODS_OFFSET, entry.y & CHUNK_LOD_MASK, GeometryLod);
     bool late           = (*scene).hizLevelCount > 0 && phase == CULL_LATE;
     bool hasBits        = (*scene).hizLevelCount > 0 && notNull((*scene).meshletVisibilityPtr) && (*instance).meshletVisibility >= 0;
     if (lane < 2)
