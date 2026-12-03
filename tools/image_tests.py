@@ -181,16 +181,26 @@ def run_shards(command, env, shards, jobs):
         results = list(pool.map(run, shards))
     logs = [result.stdout for result in results]
     rows = []
-    passed = total = 0
-    for log in logs:
-        rows += [line for line in log.splitlines() if re.match(r"^\S+ +(pass|FAIL|update) ", line)]
-        for done, count in re.findall(r"^(\d+) of (\d+) tests passed", log, re.M):
+    notes = []
+    passed = total = skipped = 0
+    for shard, result in zip(shards, results):
+        rows += [line for line in result.stdout.splitlines() if re.match(r"^\S+ +(pass|FAIL|update|skip) ", line)]
+        found = re.findall(r"^(\d+) of (\d+) tests passed", result.stdout, re.M)
+        for done, count in found:
             passed += int(done)
             total += int(count)
+        skipped += sum(int(n) for n in re.findall(r"^skipped: (\d+) tests", result.stdout, re.M))
+        # A process that stopped before its total counts its tests as failed.
+        if not found:
+            total += len(shard)
+            notes.append(f"  a process of {len(shard)} tests ({shard[0]}, ...) stopped with exit code {result.returncode}")
     names = [name for shard in shards for name in shard]
     rows.sort(key=lambda line: names.index(line.split()[0]) if line.split()[0] in names else len(names))
     code = max((result.returncode for result in results), key=abs)
-    summary = ["test           result  differing max diff  seconds", *rows, f"{passed} of {total} tests passed in {len(shards)} processes."]
+    summary = ["test           result  differing max diff  seconds", *rows, *notes]
+    if skipped:
+        summary.append(f"skipped: {skipped} tests that need parts of the renderer this backend does not run yet (development plan, phase 6).")
+    summary.append(f"{passed} of {total} tests passed in {len(shards)} processes.")
     return code, "\n".join(logs + summary) + "\n"
 
 
@@ -238,10 +248,11 @@ def main():
     command = [str(exe)]
     env = dict(os.environ)
     env.pop("RASM_D3D12_WARP", None)
+    # Sponza is fetched for any backend, for every test that draws it (sponza, mesh_sponza, ...).
+    if not selected or any("sponza" in name for name in selected):
+        command += ["--sponza", str(fetch_sponza())]
     if vulkan:
         icd = fetch_lavapipe()
-        if not selected or "sponza" in selected:
-            command += ["--sponza", str(fetch_sponza())]
         env.update(VK_DRIVER_FILES=str(icd), **LAVAPIPE_ENV)
         env.pop("VK_ICD_FILENAMES", None)
     warp = fetch_warp() if args.warp else None
@@ -266,8 +277,11 @@ def main():
     command += ["--backend", args.backend]
 
     start = time.monotonic()
-    if args.jobs > 1:
-        returncode, log = run_shards(command, env, make_shards(exe, selected, args.jobs), args.jobs)
+    shards = make_shards(exe, selected, args.jobs) if args.jobs > 1 else []
+    if args.jobs > 1 and not shards:
+        sys.exit(f"No test is named {scenes} (rasm_image_tests --list names them).")
+    if shards:
+        returncode, log = run_shards(command, env, shards, args.jobs)
     else:
         result = subprocess.run(command + (["--scenes", scenes] if args.scenes else []), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")

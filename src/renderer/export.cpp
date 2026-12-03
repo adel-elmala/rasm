@@ -321,7 +321,9 @@ namespace rasm
         ExportLayout layout;
         if (!getExportLayout(desc.width, desc.height, desc.tileSize > 0 ? desc.tileSize : DEFAULT_EXPORT_TILE_SIZE, guard, ctx.getMaxImageSize(), ctx.getMaxStorageBufferSize(), layout))
         {
-            spdlog::error("exportView: the device's largest image ({} pixels) cannot hold a tile and its guard of {} pixels.", ctx.getMaxImageSize(), guard);
+            spdlog::error("exportView: the device's largest image ({} pixels) cannot hold a tile and its guard of {} pixels, or its largest shader buffer ({} bytes) "
+                          "a tile's sum.",
+                          ctx.getMaxImageSize(), guard, ctx.getMaxStorageBufferSize());
             return {};
         }
         auto job = std::make_unique<ExportJob>();

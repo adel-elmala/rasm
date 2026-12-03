@@ -33,7 +33,7 @@ jobs:
         include:
           - { name: windows-latest, os: windows-latest, debug: x64-debug, release: x64-release, options: -DRASM_D3D12=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, warp: false, targets: "" }
           - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: "", warp: false, targets: "" }
-          - { name: d3d12-warp, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_C_API=OFF, warp: true, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil }
+          - { name: d3d12-warp, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON, warp: true, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil }
     defaults:
       run:
         shell: bash
@@ -73,8 +73,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg-cache
-          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ github.run_id }}
-          restore-keys: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ matrix.name }}-${{ github.run_id }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ matrix.name }}-
+            vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
 
       # After msvc-dev-cmd, which points VCPKG_ROOT at the copy bundled with Visual Studio.
       - name: Set up vcpkg
@@ -156,8 +158,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/test-assets
-          key: image-test-assets-${{ hashFiles('tools/image_tests.py') }}
-          restore-keys: image-test-assets-
+          key: image-test-assets-${{ matrix.name }}-${{ hashFiles('tools/image_tests.py') }}
+          restore-keys: |
+            image-test-assets-${{ matrix.name }}-
+            image-test-assets-
 
       # The runner's processes are elevated, and the Vulkan loader of an elevated process ignores VK_DRIVER_FILES and
       # VK_LAYER_PATH, so lavapipe and the validation layer are registered instead.
