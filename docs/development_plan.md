@@ -309,6 +309,16 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | the debug layer's messages | they go to the debugger only, unless read | an `ID3D12InfoQueue1` callback logs them as `[D3D12 validation]` errors and warnings, which the scripts count |
   | the image test against Vulkan | D3D12 on the RTX 3060 matches Vulkan there pixel for pixel; against lavapipe both are one pixel 3 off, WARP 1 off | `backend_fullscreen` threshold 3, no pixel over it |
   | — | a Vulkan device with a window after a headless one in one process crashes in vk-bootstrap (`B41`) | `backend_present` runs first |
+  | timestamps (PR 6) | resolved as they were written, the copy between two timestamps counted in the time they measured (a clear: 5 us against Vulkan's 3) | a command buffer resolves its timestamps when it ends (`ResolveQueryData`) |
+
+  `perf_compare.py --backend d3d12` (RTX 3060, Release, 1920 x 1080, 12 rounds; milliseconds, IQR in brackets):
+
+  | Workload | GPU frame, Vulkan | GPU frame, D3D12 | CPU work, Vulkan | CPU work, D3D12 |
+  |---|---|---|---|---|
+  | `backend_clear` | 0.003 (0.000) | 0.002 (0.000) | 0.010 (0.000) | 0.022 (0.001) |
+  | `backend_fullscreen` | 0.056 (0.000) | 0.055 (0.000) | 0.010 (0.000) | 0.021 (0.000) |
+
+  The GPU does the same work in the same time. D3D12's frame costs the CPU 11 us more: timed in the backend, `ExecuteCommandLists` takes 11.7 us of it (the runtime's and the driver's submit, once per submit), and `begin` 4.8 us (the command list's reset, the heaps, both root signatures and their constants), against `vkQueueSubmit2` and `vkBeginCommandBuffer`. A renderer's frame has one or two submits, so the cost does not grow with the scene; PR 7 measures it on the examples. Vulkan against `main` and the v0.1.0 reference: nothing flagged (the perf builds have no `RASM_D3D12`; with it, Vulkan's code is the same).
 
   Left for the next PRs: the shaders' storage images and textures index the same heap from 0 on DXIL (`getStorageImage(index)` reads `ResourceDescriptorHeap[index]`, `getTexture` its low 16 bits), so PR 6 gives one of them a base; and `B41`.
 - [ ] **PR 6, D3D12 resources and bindless.** Buffers with SRV and UAV references (heap index 0 stays empty, since a reference of 0 is null; `gpuPtr.slang` loads through the SRV, so a buffer a dispatch both reads and writes, such as the cull's slots, must be read through its UAV instead, or the loads miss that dispatch's writes), textures (a texture's bindless index carries its sampler's heap slot in the high 16 bits, which `getTexture` reads on DXIL), uploads (copy queue, 256-byte row pitch), readbacks, the root signature, pipelines and the pipeline cache, enhanced barriers, timestamps. Examples 01 and 04; image tests on WARP.
