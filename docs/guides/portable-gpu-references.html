@@ -397,6 +397,44 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
 
 <p>The offset is a constant written beside the struct. It must stay the field's real offset, so a test compares each constant with the C++ struct's <var>offsetof</var>, and the C++ struct is checked against the shader's layout at every start.</p>
 
+<h3>Reading one element of an array in a struct</h3>
+
+<p>Reading has a trap of its own. On D3D12, (*<var>p</var>) loads the whole struct. When the shader then picks an element of an array inside it with an index the compiler does not know, the compiler cannot keep the array in registers: it copies the whole array into scratch memory, a slow memory private to each thread, and reads the one element back from there. A pixel shader does that for every pixel.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 170" role="img" aria-label="(*scene).shadowMaps[i] on D3D12: the 16 shadow maps of the scene data, 1 KiB, are loaded and written to scratch memory, then the one at i is read back. Every pixel does it.">
+      <text x="160" y="18" class="mid mono small">(*scene).shadowMaps[i]</text>
+      <text x="10" y="40" class="small">the scene data in memory</text>
+      <rect x="10" y="46" width="300" height="24" class="mem"/>
+      <rect x="10" y="46" width="300" height="24" class="hot o-50"/>
+      <text x="160" y="62" class="mid mono small">shadowMaps[0 .. 15]: 1 KiB</text>
+      <path d="M160,72 V92" class="arrow" marker-end="url(#ah)"/>
+      <rect x="10" y="96" width="300" height="24" class="bad"/>
+      <text x="160" y="112" class="mid small">a copy in each thread's scratch memory</text>
+      <text x="160" y="140" class="mid small">then the one at i is read back</text>
+      <text x="160" y="160" class="mid small t-bad">09's scene pass: 4.7 ms instead of 0.3</text>
+    </svg>
+    <h4>A variable index into a loaded struct on D3D12</h4>
+    <p>The whole array is loaded and kept in scratch memory, every time. Vulkan reads the one element through the pointer.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 170" role="img" aria-label="loadArrayField of scene, shadowMaps, the offset 468, i and ShadowMap: on D3D12 one load of the element at the reference's offset plus 468 plus i times its size. On SPIR-V the macro is the line the shader had before.">
+      <text x="160" y="18" class="mid mono small">loadArrayField(scene, shadowMaps, …, i, …)</text>
+      <text x="10" y="40" class="small">the scene data in memory</text>
+      <rect x="10" y="46" width="300" height="24" class="mem"/>
+      <rect x="150" y="46" width="20" height="24" class="ok"/>
+      <text x="160" y="88" class="mid small t-ok">offset + 468 + i × 80</text>
+      <text x="10" y="116" class="small title">D3D12</text><text x="66" y="116" class="small">one element's loads, nothing copied</text>
+      <text x="10" y="138" class="small title">Vulkan</text><text x="66" y="138" class="mono small">(*(scene)).shadowMaps[i]</text>
+    </svg>
+    <h4>Load the element at its byte offset</h4>
+    <p>The macro takes the field's name for Vulkan, which gets the line it had before, and the array's byte offset and the element's type for D3D12, which loads that element only.</p>
+  </div>
+</div>
+
+<p>A small loop whose counter picks a component of a vector has the same trap: DXC leaves it rolled and puts the vector in scratch memory. <code>DXIL_UNROLL</code> before such a loop unrolls it on D3D12 only, and Vulkan keeps the code it had.</p>
+
 <p>So the portable forms are:</p>
 
 <div class="table-wrap">
@@ -410,6 +448,7 @@ WebGPU   pool = p &gt;&gt; 32           word = (p &amp; 0xFFFFFFFF) / 4</code></
   <tr><td>(*<var>p</var>).<var>field</var> = <var>v</var></td><td><var>storeField</var>(<var>p</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>)</td></tr>
   <tr><td>an atomic on (*<var>p</var>).<var>field</var></td><td><var>atomicAddField</var>(<var>p</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>), <var>atomicMinField</var>, <var>atomicMaxField</var>, <var>atomicCompareExchangeField</var></td></tr>
   <tr><td>an atomic add on <var>p</var>[<var>i</var>].<var>field</var></td><td><var>atomicAddElementField</var>(<var>p</var>, <var>i</var>, <var>field</var>, <var>FIELD_OFFSET</var>, <var>v</var>)</td></tr>
+  <tr><td>(*<var>p</var>).<var>array</var>[<var>i</var>], <var>i</var> not a constant</td><td><var>loadArrayField</var>(<var>p</var>, <var>array</var>, <var>ARRAY_OFFSET</var>, <var>i</var>, <var>Type</var>)</td></tr>
   <tr><td>an atomic on a group-shared variable</td><td>no change: it is not reached through a reference</td></tr>
 </table>
 </div>
@@ -575,10 +614,11 @@ if (notNull((*scene).stats))
   <tr><td><code>isNull</code>, <code>notNull</code></td><td>compare with <code>nullptr</code></td><td>compare <code>bits</code> with 0</td></tr>
   <tr><td><code>atomicAdd</code>, <code>atomicMin</code>, <code>atomicMax</code>, <code>atomicCompareExchange</code></td><td>macros: <code>atomicAdd(p, i, v)</code> is <code>InterlockedAdd((p)[i], v)</code></td><td>functions on the UAV, at the offset + <var>i</var> × 4 (<code>getWordOffset</code>); <code>atomicMax</code> on a <code>GpuPtr&lt;uint64_t&gt;</code> is <var>InterlockedMax64</var></td></tr>
   <tr><td><code>storeField</code>, <code>atomicAddField</code>, <code>atomicMinField</code>, <code>atomicMaxField</code>, <code>atomicCompareExchangeField</code>, <code>atomicAddElementField</code></td><td>macros: <code>storeField(p, count, OFFSET, v)</code> is <code>(*(p)).count = (v)</code></td><td>a store or an atomic on the UAV at the reference's offset + the field's byte offset</td></tr>
+  <tr><td><code>loadArrayField</code>, <code>DXIL_UNROLL</code></td><td><code>loadArrayField(p, shadowMaps, OFFSET, i, ShadowMap)</code> is <code>((*(p)).shadowMaps[i])</code>; <code>DXIL_UNROLL</code> is nothing</td><td>one <code>Load&lt;Type&gt;</code> at the reference's offset + the array's offset + <code>i</code> × the element's size; <code>[unroll]</code></td></tr>
   <tr><td><code>loadWritten</code>(<var>p</var>, <var>i</var>)</td><td>a macro: <var>p</var>[<var>i</var>], the same code</td><td><var>Load</var>&lt;<var>T</var>&gt; through the UAV, which sees what the same dispatch or draw wrote; <var>p</var>[<var>i</var>] reads through the SRV, which may not</td></tr>
   <tr><td><code>getCallDrawIndex</code></td><td><var>DrawIndex</var>, through <code>spirv_asm</code></td><td><code>gDrawConstants</code>' first word: 0 in a direct draw, counted by <var>ExecuteIndirect</var> in an indirect one</td></tr>
   <tr><td><code>getInstanceIndex</code>(<var>instanceId</var>)</td><td><var>InstanceIndex</var>, which includes the draw's <var>firstInstance</var></td><td><var>SV_InstanceID</var> + <code>gDrawConstants</code>' second word, a direct draw's first instance (an indirect draw's is not there yet: <code>D71</code>)</td></tr>
-  <tr><td><code>getTexture</code>, <code>getCubeTexture</code>, <code>getMsTexture</code>, <code>getMsDepthTexture</code>, <code>getStorageImage</code></td><td>the bindless arrays <code>gTextures</code>, <code>gCubeTextures</code>, <code>gMsTextures</code>, <code>gMsDepthTextures</code> (binding 0) and <code>gStorageImages</code> (binding 1), declared only here</td><td>the descriptor heap: the low 16 bits of a sampled texture's index pick the texture, the high 16 bits its sampler; a storage image is at <code>STORAGE_IMAGE_HEAP_BASE</code> + its slot, past the textures' slots</td></tr>
+  <tr><td><code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getCubeTexture</code>, <code>getMsTexture</code>, <code>getMsDepthTexture</code>, <code>getStorageImage</code></td><td>the bindless arrays <code>gTextures</code>, <code>gCubeTextures</code>, <code>gMsTextures</code>, <code>gMsDepthTextures</code> (binding 0) and <code>gStorageImages</code> (binding 1), declared only here</td><td>the descriptor heap: the low 16 bits of a sampled texture's index pick the texture, the high 16 bits its sampler; a storage image is at <code>STORAGE_IMAGE_HEAP_BASE</code> + its slot, past the textures' slots</td></tr>
   <tr><td><code>BindlessTexture</code>, <code>BindlessCubeTexture</code></td><td><code>Sampler2D</code>, <code>SamplerCube</code></td><td>a texture and a sampler side by side, with the methods the shaders call: Slang 2026.2 hands a <code>Sampler2D</code>'s sampler to <var>GetDimensions</var> and <var>Load</var>, which DXC refuses</td></tr>
   <tr><td><code>PushConstantPadding2</code></td><td><code>uint[2]</code></td><td><code>uint2</code>: push constants are a constant buffer on DXIL, which puts each array element in a 16-byte row</td></tr>
   <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">not written yet: an <code>#error</code> until WebGPU's storage pools exist (phase 6, PR 10)</td></tr>
@@ -605,7 +645,7 @@ GpuPtr&lt;InstanceData&gt; instance =
 <table>
   <tr><th>Step</th><th>What runs</th></tr>
   <tr><td>Compile every variant</td><td><samp>rasm-cook shaders --target dxil</samp>: the warm-up list, each shader's structs checked; the shader pack's header names the target, and a renderer refuses a pack of another one</td></tr>
-  <tr><td>The CI check</td><td><samp>python tools/dxil_check.py</samp>: the same cook in a process per hardware thread (<samp>--shard i/n</samp>)</td></tr>
+  <tr><td>The CI check</td><td><samp>python tools/dxil_check.py</samp>: the same cook in a process per hardware thread (<samp>--shard i/n</samp>), merged into <samp>build/dxil/shaders.rpak</samp> (<samp>--from</samp>), which the D3D12 image tests read</td></tr>
   <tr><td>Why processes</td><td>DXC spends most of its time inlining the loads of whole structs (5 s for the uber shader's fragment stage), and many threads of one process compile hardly faster than one: one process on 16 threads had not finished after 19 minutes, 24 processes take about 4</td></tr>
 </table>
 </div>
@@ -656,7 +696,7 @@ python tools/dxil_check.py</code></pre>
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Write only the portable forms: <code>(*p).field</code>, <code>p[i]</code>, <code>p + n</code>, <code>isNull</code>, <code>notNull</code>, the <code>atomic*</code> macros, and <code>storeField</code> and the <code>atomic*Field</code> forms for one field. Never <code>-&gt;</code>, <code>nullptr</code>, <code>InterlockedAdd</code> on a reference, or <code>(*p).field = v</code>.</li>
+    <li>Write only the portable forms: <code>(*p).field</code>, <code>p[i]</code>, <code>p + n</code>, <code>isNull</code>, <code>notNull</code>, the <code>atomic*</code> macros, <code>storeField</code> and the <code>atomic*Field</code> forms for one field, and <code>loadArrayField</code> for an element of an array in a struct at a variable index. Never <code>-&gt;</code>, <code>nullptr</code>, <code>InterlockedAdd</code> on a reference, or <code>(*p).field = v</code>.</li>
     <li>A new <code>*_OFFSET</code> constant gets its line in <code>tests/gpuPtrTests.cpp</code>.</li>
     <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays itself; a function takes a texture as <code>BindlessTexture</code>.</li>
     <li>Every value a vertex or mesh shader passes on has a semantic, and push constants have no arrays but <code>PushConstantPadding2</code>.</li>

@@ -1074,7 +1074,7 @@ const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb"); // open
 
 <div class="api" id="rasm-cook-shaders">
   <pre class="sig">rasm-cook shaders --shaders &lt;dir&gt; --out &lt;file.rpak&gt; [--target spirv|dxil] [--list &lt;file&gt;] [--record &lt;file&gt;] [--depfile &lt;file&gt;]
-                  [--threads &lt;n&gt;] [--shard &lt;i&gt;/&lt;n&gt;]</pre>
+                  [--threads &lt;n&gt;] [--shard &lt;i&gt;/&lt;n&gt;] [--from &lt;file.rpak&gt;]...</pre>
   <div class="body">
     <p>Cooks a <b>shader pack</b>: the code (SPIR-V, or DXIL with <samp>--target dxil</samp>) and struct layouts of every shader the renderer can ask for, on any device (each anti-aliasing and sample count, mesh shaders, the optional device features, every debug view, exports, the stats overlay and the UI), for <code>EngineConfig::shaderPack</code>. A shader is keyed by its source with its variant's <code>#define</code> lines, its module name, its entry point and the files of <samp>&lt;dir&gt;/lib</samp>, not by the compiler, so a RASM built without Slang (<samp>-DRASM_SLANG=OFF</samp>) reads it. Cook it from the shader folder the game ships, which it still reads at run time to find each shader's key. Every shader's structs are checked against the C++ ones, as a renderer checks them. A shader the pack at <samp>--out</samp> already holds, cooked by the same Slang library with the same options for the same target, is kept; a pack with nothing new is not written again; the same shaders give the same bytes. Exit code 0 when the pack is written or up to date, 1 when a shader failed, 2 for a bad command line.</p>
     <dl>
@@ -1086,6 +1086,7 @@ const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb"); // open
       <dt>--depfile</dt><dd><samp>&lt;file&gt;</samp>: the pack, then every shader file, the list and the files it names (Make syntax).</dd>
       <dt>--threads</dt><dd><samp>&lt;n&gt;</samp>; 0 (default): every hardware thread. The bytes do not depend on it.</dd>
       <dt>--shard</dt><dd><samp>&lt;i&gt;/&lt;n&gt;</samp>: only every <var>n</var>-th shader, from the <var>i</var>-th (0 to <var>n</var> − 1), so <var>n</var> processes share one cook, each into its own pack (<samp>tools/dxil_check.py</samp>).</dd>
+      <dt>--from</dt><dd><samp>&lt;file.rpak&gt;</samp>, one or more: packs whose shaders are kept as the <samp>--out</samp> pack's are, when they come from this RASM, target and Slang (others are compiled again, with a warning). <samp>tools/dxil_check.py</samp> merges its shards this way into <samp>build/dxil/shaders.rpak</samp>, compiling nothing.</dd>
     </dl>
     <pre><code class="lang-text"># shaders.txt: the post pass of a game, made with createPipeline("post", source)
 post vert vertMain shaders/post.slang

@@ -866,7 +866,7 @@ free(slot):
   <tr><td>Slot numbers into the row</td><td><code>convertToGfxMaterial</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Materials that take slots</td><td><code>Renderer::createMaterial</code>, <code>Renderer::updateMaterial</code>, <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
   <tr><td>Waiting for textures</td><td><code>texturesLoaded</code>, <code>Renderer::refreshEntitiesAfterMaterialChange</code>, <code>Renderer::syncGpuScene</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Shader side</td><td><code>gTextures</code>, <code>gCubeTextures</code>, <code>gStorageImages</code> and <code>getTexture</code>, <code>getStorageImage</code> in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code>; <code>fragMain</code> in <code>shaders/passes/rasm.slang</code>, <code>loadDepth</code> in <code>shaders/passes/hiz.slang</code></td></tr>
+  <tr><td>Shader side</td><td><code>gTextures</code>, <code>gCubeTextures</code>, <code>gStorageImages</code> and <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code> in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code>; <code>fragMain</code> in <code>shaders/passes/rasm.slang</code>, <code>loadDepth</code> in <code>shaders/passes/hiz.slang</code></td></tr>
 </table>
 </div>
 
@@ -875,6 +875,7 @@ free(slot):
   <ul>
     <li>"No texture" is <code>INVALID_TEXTURE_INDEX</code> in the row, never 0: slot 0 is a real texture. The shader must check <code>hasTexture</code> before it reads the slot (<code>getTexture</code>).</li>
     <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays again: they are declared there.</li>
+    <li>A texture index that may differ between the threads of a wave (a decal's, a particle emitter's, a colormap per point) is read with <code>getTextureNonUniform</code>, not <code>getTexture(NonUniformResourceIndex(i))</code>: on D3D12 the index is split into a texture and a sampler heap index, and the mark around the whole index does not reach them.</li>
     <li>An image must be in the shader-read layout whenever a draw may sample its slot: the descriptor promises <code>VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL</code>. That is why <code>endPass</code> moves a render target's color attachment there (<code>B10</code>).</li>
     <li>Do not rewrite a slot that a frame in flight may read. A destroyed texture's slot comes back through the release queue; a rebuilt render target rewrites its own slots with the device idle.</li>
     <li>A new texture field in <code>gfx::Material</code> is a CPU↔GPU struct change: see <a href="struct-layout.html">struct layout</a>.</li>

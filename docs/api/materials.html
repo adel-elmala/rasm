@@ -118,7 +118,7 @@
       <dt>textures</dt><dd>In <code>PbrSlot</code> order: albedo, metallic, roughness, normal, occlusion, emissive. Leave the end out, or pass <code>{}</code> for an empty slot. Entries after the sixth are ignored. Textures that still load are fine.</dd>
       <dt>doubleSided</dt><dd>True: back faces are drawn too (no culling) and lit with the flipped normal.</dd>
     </dl>
-    <p>Returns an invalid handle and logs an error when <code>EngineConfig::maxMaterials</code> materials are alive (the default material is one of them); the error names the field. <a href="#destroyMaterial"><code>destroyMaterial</code></a> gives a row back.</p>
+    <p>Returns an invalid handle and logs an error when <code>EngineConfig::maxMaterials</code> materials are alive (the default material is one of them); the error names the field. <a href="#destroyMaterial"><code>destroyMaterial</code></a> gives a row back. On Direct3D 12 a <code>GLYPHS</code> material is refused the same way until phase 6 PR 8, as D3D12 does not draw glyphs right yet (<code>D71</code>).</p>
     <pre><code>// examples/00_hello_scene
 rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
 rasm::MaterialHandle material =

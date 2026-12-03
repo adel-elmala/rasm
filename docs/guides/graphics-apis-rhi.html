@@ -810,7 +810,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>Vulkan runs every example. The D3D12 backend runs the renderer for examples 01 and 04 (resources, bindless heaps, uploads, compute and indirect draws), checked by the image tests <samp>render_graph</samp> and <samp>compute</samp> besides the <samp>backend_*</samp> ones (<a href="image-tests.html#in-rasm">image tests</a>). A part it does not have yet stops with one error that names the phase 6 PR that brings it: shadows and the other scene examples in PR 7, mesh shaders, 64-bit atomics and more queues in PR 8 (<a href="d3d12.html#in-rasm">Direct3D 12</a>). Still open: a WebGPU backend, and the low-level API's Vulkan names (<b>D69</b>).</p>
+  <p>Vulkan runs every example. The D3D12 backend runs the renderer's GPU-driven scene with its shadows (examples 01, 02, 04, 05, 06, 09 and 11 among others: resources, bindless heaps, uploads, compute, culling, the shadow passes and indirect draws), checked by the image tests <samp>render_graph</samp>, <samp>compute</samp>, <samp>helmet_ibl</samp>, <samp>materials</samp>, <samp>many_lights</samp> and <samp>local_shadows</samp> besides the <samp>backend_*</samp> ones (<a href="image-tests.html#in-rasm">image tests</a>). A part it does not have yet stops with one error that names the phase 6 PR that brings it: mesh shaders, 64-bit atomics, more queues and glyphs in PR 8 (<a href="d3d12.html#in-rasm">Direct3D 12</a>). Still open: a WebGPU backend, and the low-level API's Vulkan names (<b>D69</b>).</p>
 </div>
 
 <h3>Further reading</h3>
