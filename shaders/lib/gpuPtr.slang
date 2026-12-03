@@ -127,21 +127,27 @@ struct BindlessCubeTexture
     void GetDimensions(uint mip, out uint width, out uint height, out uint levels)  { texture.GetDimensions(mip, width, height, levels); }
 };
 
-// A sampled texture's index holds its sampler's in the high 16 bits. A multisampled texture is read with Load, with no
-// sampler, so callers keep it in a var: Sampler2DMS on SPIR-V, Texture2DMS here.
-BindlessTexture getTexture(uint index)
-{
-    BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
-    return result;
-}
-
 // A texture whose index may differ between neighbouring threads (a decal's, a particle emitter's): both heap indices
-// are marked non-uniform. NonUniformResourceIndex around the whole index does not reach them through the split above.
+// are marked non-uniform. NonUniformResourceIndex around the whole index does not reach them through the split below.
 BindlessTexture getTextureNonUniform(uint index)
 {
     BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(NonUniformResourceIndex(index & 0xFFFF), 0)),
                                *DescriptorHandle<SamplerState>(uint2(NonUniformResourceIndex(index >> 16), 0)) };
     return result;
+}
+
+// A sampled texture's index holds its sampler's in the high 16 bits. A multisampled texture is read with Load, with no
+// sampler, so callers keep it in a var: Sampler2DMS on SPIR-V, Texture2DMS here. A mesh pipeline's pixel shader
+// (RASM_MESH_PIXELS) takes every texture as non-uniform: a wave of it may shade the meshlets of several draws, so
+// several materials (B44).
+BindlessTexture getTexture(uint index)
+{
+#if defined(RASM_MESH_PIXELS)
+    return getTextureNonUniform(index);
+#else
+    BindlessTexture result = { *DescriptorHandle<Texture2D<float4>>(uint2(index & 0xFFFF, 0)), *DescriptorHandle<SamplerState>(uint2(index >> 16, 0)) };
+    return result;
+#endif
 }
 
 BindlessCubeTexture getCubeTexture(uint index)
@@ -230,8 +236,12 @@ RWTexture2DArray<float4> gStorageImages[];
 typealias BindlessTexture = Sampler2D;
 typealias BindlessCubeTexture = SamplerCube;
 
-Sampler2D getTexture(uint index)                    { return gTextures[index]; }
 Sampler2D getTextureNonUniform(uint index)          { return gTextures[NonUniformResourceIndex(index)]; }
+#if defined(RASM_MESH_PIXELS)
+Sampler2D getTexture(uint index)                    { return getTextureNonUniform(index); }
+#else
+Sampler2D getTexture(uint index)                    { return gTextures[index]; }
+#endif
 SamplerCube getCubeTexture(uint index)              { return gCubeTextures[index]; }
 Sampler2DMS<float4> getMsTexture(uint index)        { return gMsTextures[index]; }
 Sampler2DMS<float> getMsDepthTexture(uint index)    { return gMsDepthTextures[index]; }
