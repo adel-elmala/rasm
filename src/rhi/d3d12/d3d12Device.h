@@ -7,6 +7,7 @@
 #include "rhi/d3d12/d3d12PipelineCache.h"
 #include "rhi/d3d12/d3d12Queue.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -135,6 +136,8 @@ namespace rasm::rhi
         bool                            heapTier2               = false;    // any textures share a heap; tier 1 keeps render targets apart
         bool                            unalignedBlockTextures  = false;    // a block-compressed texture's first mip may end in partial blocks
         bool                            unrestrictedCopyPitch   = false;    // copies between buffers and textures take any row pitch and offset
+        bool                            gpuUploadHeap           = false;    // D3D12_HEAP_TYPE_GPU_UPLOAD: video memory the CPU writes (P38)
+        std::atomic<bool>               gpuUploadFull           = false;    // a buffer did not fit it: said once
         bool                            validation              = false;
         bool                            removedReported         = false;
     };

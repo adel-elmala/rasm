@@ -242,9 +242,11 @@ int main(int argc, char **argv)
 
         #include "gpuPtr.slang"
 
+        // A uint4, not uint[4]: DXIL's push constants are a constant buffer, which puts each element of an array in a
+        // 16-byte row of its own.
         struct PushConstants
         {
-            uint cascades[4];
+            uint4 cascades;
         };
 
         [[vk::push_constant]]
