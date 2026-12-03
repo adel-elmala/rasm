@@ -378,7 +378,7 @@
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The tests, scenes and compare</td><td><code>tests/image/imageTests.cpp</code>: the <code>TESTS</code> table, <code>buildGraph</code>, <code>renderTest</code>, <code>compareImages</code>, <code>runTests</code></td></tr>
   <tr><td>The goldens</td><td><code>tests/golden/lavapipe/</code></td></tr>
-  <tr><td>Fetch, run, report</td><td><code>tools/image_tests.py</code> (<code class="lang-text">--lavapipe</code>, <code class="lang-text">--update</code>, <code class="lang-text">--scenes</code>, <code class="lang-text">--fetch-only</code>)</td></tr>
+  <tr><td>Fetch, run, report</td><td><code>tools/image_tests.py</code> (<code class="lang-text">--lavapipe</code>, <code class="lang-text">--update</code>, <code class="lang-text">--scenes</code>, <code class="lang-text">--backend</code>, <code class="lang-text">--fetch-only</code>)</td></tr>
   <tr><td>Registration and presets</td><td><code>tests/CMakeLists.txt</code> (label <code class="lang-text">image</code>), <code>CMakePresets.json</code> (the default test presets leave it out)</td></tr>
   <tr><td>CI</td><td><samp>.github/workflows/ci.yml</samp>: the steps <samp>Install lavapipe</samp> and <samp>Image tests</samp></td></tr>
   <tr><td>Reading a PNG</td><td><code>readPng</code> in <code>src/renderer/readback.cpp</code></td></tr>

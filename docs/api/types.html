@@ -262,7 +262,7 @@ public:
 <div class="api" id="Backend">
   <pre class="sig">enum class Backend { VULKAN, DX12, METAL, WEBGPU };</pre>
   <div class="body">
-    <p><code>EngineConfig::preferredBackend</code>. Only <code>VULKAN</code> exists today. The others log <code>The … backend is not implemented yet.</code>, and the engine does not start (<code>running</code> returns false).</p>
+    <p><code>EngineConfig::preferredBackend</code>. Only <code>VULKAN</code> exists today. The others log one error, <samp>this RASM has no … backend yet, only Vulkan</samp>, and the engine does not start (<code>running</code> returns false). The examples, <code>rasm_image_tests</code> and <code>tools/image_tests.py</code> pick it with <samp>--backend vulkan|d3d12|metal|webgpu</samp>.</p>
   </div>
 </div>
 

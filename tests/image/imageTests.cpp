@@ -29,6 +29,7 @@
 //   --scenes a,b         only these tests
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
+//   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend
 //   --list               print the tests and quit
 // After its frame is read, a test renders STEADY_FRAMES more and fails if the main thread allocates on the heap in them
 // (Windows only, allocationCounter.cpp).
@@ -51,6 +52,7 @@ namespace
         std::string outDir = RASM_IMAGE_TESTS_OUT_DIR;
         std::string sponza = RASM_IMAGE_TESTS_SPONZA;
         std::vector<std::string> scenes;
+        rasm::Backend backend = rasm::Backend::VULKAN;
         bool update = false;
         bool list = false;
     };
@@ -1892,7 +1894,7 @@ namespace
         {
             const bool hasValue = i + 1 < argc;
             const bool takesValue = std::strcmp(argv[i], "--golden-dir") == 0 || std::strcmp(argv[i], "--out-dir") == 0 ||
-                                    std::strcmp(argv[i], "--sponza") == 0 || std::strcmp(argv[i], "--scenes") == 0;
+                                    std::strcmp(argv[i], "--sponza") == 0 || std::strcmp(argv[i], "--scenes") == 0 || std::strcmp(argv[i], "--backend") == 0;
             if (takesValue && !hasValue)
             {
                 std::printf("%s needs a value.\n", argv[i]);
@@ -1908,6 +1910,19 @@ namespace
                 options.outDir = argv[++i];
             else if (std::strcmp(argv[i], "--sponza") == 0 && hasValue)
                 options.sponza = argv[++i];
+            else if (std::strcmp(argv[i], "--backend") == 0 && hasValue)
+            {
+                const char *names[] = {"vulkan", "d3d12", "metal", "webgpu"}; // rasm::Backend's order
+                const char *name = argv[++i];
+                const auto found = std::find_if(std::begin(names), std::end(names), [name](const char *known)
+                                                { return std::strcmp(name, known) == 0; });
+                if (found == std::end(names))
+                {
+                    std::printf("--backend %s: the backends are vulkan, d3d12, metal and webgpu.\n", name);
+                    return false;
+                }
+                options.backend = static_cast<rasm::Backend>(found - std::begin(names));
+            }
             else if (std::strcmp(argv[i], "--scenes") == 0 && hasValue)
             {
                 const std::string list = argv[++i];
@@ -2325,7 +2340,7 @@ namespace
             .windowWidth = WIDTH,
             .windowHeight = HEIGHT,
             .enableValidation = true,
-            .preferredBackend = rasm::Backend::VULKAN,
+            .preferredBackend = options.backend,
             .assetRoot = RASM_IMAGE_TESTS_ASSET_ROOT,
             .shaderDir = RASM_IMAGE_TESTS_SHADER_DIR,
             .cacheDir = ""};

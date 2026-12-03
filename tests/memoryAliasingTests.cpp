@@ -7,12 +7,12 @@
 
 namespace
 {
-    constexpr uint32_t DEVICE_LOCAL = 0b0011;
-    constexpr uint32_t OTHER_TYPES = 0b0100;
+    constexpr uint32_t MAIN_KIND = 0b0011;
+    constexpr uint32_t OTHER_KIND = 0b0100;
 
-    rasm::rhi::AliasRequest request(uint64_t size, uint32_t firstPass, uint32_t lastPass, uint64_t alignment = 256, uint32_t memoryTypeBits = DEVICE_LOCAL)
+    rasm::rhi::AliasRequest request(uint64_t size, uint32_t firstPass, uint32_t lastPass, uint64_t alignment = 256, uint32_t heapKind = MAIN_KIND)
     {
-        return {.size = size, .alignment = alignment, .memoryTypeBits = memoryTypeBits, .firstPass = firstPass, .lastPass = lastPass};
+        return {.size = size, .alignment = alignment, .heapKind = heapKind, .firstPass = firstPass, .lastPass = lastPass};
     }
 
     bool rangesOverlap(const rasm::rhi::AliasPlacement &a, uint64_t sizeA, const rasm::rhi::AliasPlacement &b, uint64_t sizeB)
@@ -80,9 +80,9 @@ TEST_CASE("offsets keep each texture's alignment")
     CHECK(heaps[0].size == 4096 + 500);
 }
 
-TEST_CASE("textures with other memory types go to another heap")
+TEST_CASE("textures of another heap kind go to another heap")
 {
-    const rasm::rhi::AliasRequest requests[] = {request(1024, 0, 0), request(1024, 1, 1, 256, OTHER_TYPES)};
+    const rasm::rhi::AliasRequest requests[] = {request(1024, 0, 0), request(1024, 1, 1, 256, OTHER_KIND)};
     rasm::rhi::AliasPlacement placements[2] = {};
     std::vector<rasm::rhi::AliasHeap> heaps;
 
@@ -90,7 +90,7 @@ TEST_CASE("textures with other memory types go to another heap")
 
     REQUIRE(heaps.size() == 2);
     CHECK(placements[0].heap != placements[1].heap);
-    CHECK(heaps[placements[1].heap].memoryTypeBits == OTHER_TYPES);
+    CHECK(heaps[placements[1].heap].heapKind == OTHER_KIND);
 }
 
 TEST_CASE("no two overlapping lifetimes share a byte")

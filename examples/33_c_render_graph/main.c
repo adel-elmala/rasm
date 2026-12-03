@@ -36,7 +36,7 @@
  * every frame, the window's title bar has its color and the click moved the slider. It exits with 1 when one fails or the frame was not written.
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
- * --wait-for-loads, --no-cache, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
+ * --wait-for-loads, --no-cache, --backend vulkan|d3d12|metal|webgpu, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
  * culling|light-count|meshlets (1.18: the scene passes draw that debug view).
  */
 
@@ -56,6 +56,7 @@ typedef struct ExampleArgs
     int waitForLoads;
     int noCache;
     int dump;
+    int backend; /* a rasm_backend, -1 the default */
     rasm_debug_view debugView;
     unsigned frames;
     const char *out;
@@ -104,7 +105,7 @@ static ExampleArgs parseArgs(int argc, char **argv)
 {
     /* --debug-view's names, in the order of the rasm_debug_view constants. */
     static const char *const debugViews[] = {"none", "normals", "uvs", "overdraw", "lods", "culling", "light-count", "meshlets"};
-    ExampleArgs args = {0, 0, 0, 0, 0, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
+    ExampleArgs args = {0, 0, 0, 0, 0, -1, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
     int i;
     rasm_debug_view view;
     for (i = 1; i < argc; ++i)
@@ -126,6 +127,21 @@ static ExampleArgs parseArgs(int argc, char **argv)
         }
         else if (i + 1 < argc && strcmp(argv[i], "--out") == 0)
             args.out = argv[++i];
+        else if (i + 1 < argc && strcmp(argv[i], "--backend") == 0)
+        {
+            /* rasm_backend's order */
+            static const char *const backends[] = {"vulkan", "d3d12", "metal", "webgpu"};
+            int b;
+            ++i;
+            args.backend = -1;
+            for (b = 0; b < 4; ++b)
+                args.backend = strcmp(argv[i], backends[b]) == 0 ? b : args.backend;
+            if (args.backend < 0)
+            {
+                fprintf(stderr, "--backend %s: the backends are vulkan, d3d12, metal and webgpu.\n", argv[i]);
+                exit(1);
+            }
+        }
         else if (i + 1 < argc && strcmp(argv[i], "--debug-view") == 0)
         {
             ++i;
@@ -729,6 +745,8 @@ int main(int argc, char **argv)
         rendererConfig.fixed_delta_time = 1.0f / 60.0f;
     if (args.noCache)
         rendererConfig.cache_dir = NULL;
+    if (args.backend >= 0)
+        rendererConfig.preferred_backend = (rasm_backend)args.backend;
     rasm_asset_loader_config_init(&loaderConfig, sizeof(loaderConfig));
     loaderConfig.asset_root = RASM_EXAMPLE_ASSET_ROOT;
     rasm_engine_config_init(&engineConfig, sizeof(engineConfig));

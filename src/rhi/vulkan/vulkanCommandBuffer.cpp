@@ -5,6 +5,7 @@
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <vector>
 
@@ -562,6 +563,8 @@ namespace rasm::rhi
         {
             const auto &copy = copies[i];
             auto *texture = static_cast<VulkanTexture *>(copy.dst);
+            // DeviceFacts::copyRowAlignment is 1, so the rows are packed: bufferRowLength 0.
+            assert(copy.rowPitch == getTextureLevelSize(texture->desc.format, std::max(1u, texture->desc.width >> copy.mip), 1));
             const VkBufferImageCopy2 region = {.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2,
                                                .bufferOffset = copy.srcOffset,
                                                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = copy.mip, .baseArrayLayer = 0, .layerCount = 1},

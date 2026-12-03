@@ -442,6 +442,13 @@ namespace rasm
             return nextBindlessTextureIndex < bindlessCapacity ? nextBindlessTextureIndex++ : UINT32_MAX;
         }
 
+        // What a shader passes to getTexture for the slot: the slot, with its sampler's bits (none on Vulkan; the sampler
+        // heap slot in the high 16 bits on D3D12).
+        uint32_t getTextureIndex(uint32_t slot) const
+        {
+            return slot | samplers[static_cast<size_t>(slotSamplers[slot])]->textureIndexBits;
+        }
+
         // The frames submitted so far, and the one being recorded, may still sample the slot's old texture.
         void releaseBindlessSlot(uint32_t slot)
         {
@@ -1188,7 +1195,7 @@ namespace rasm
                 const auto requirements = impl->device->getTextureMemoryRequirements(textureDescs[t]);
                 requests.push_back({.size = requirements.size,
                                     .alignment = requirements.alignment,
-                                    .memoryTypeBits = requirements.memoryTypeBits,
+                                    .heapKind = requirements.heapKind,
                                     .firstPass = group.firstPasses[i],
                                     .lastPass = group.lastPasses[i]});
             }
@@ -1203,7 +1210,7 @@ namespace rasm
         bool placed = true;
         for (uint32_t h = 0; h < layout.size() && placed; ++h)
         {
-            auto *heap = impl->device->createHeap(layout[h].size, layout[h].alignment, layout[h].memoryTypeBits, "Transient Render Targets " + std::to_string(h));
+            auto *heap = impl->device->createHeap(layout[h].size, layout[h].alignment, layout[h].heapKind, "Transient Render Targets " + std::to_string(h));
             placed = heap != nullptr;
             if (heap)
                 group.heaps.push_back(heap);
@@ -1805,6 +1812,11 @@ namespace rasm
         return impl->device ? impl->device->maxImageSize() : 0;
     }
 
+    uint32_t RenderContext::getIndirectDrawStride() const
+    {
+        return impl->device ? impl->device->getFacts().indirectDrawStride : rhi::DeviceFacts{}.indirectDrawStride;
+    }
+
     bool RenderContext::supportsTextureFormat(Format format) const
     {
         return impl->device && impl->device->supportsTextureFormat(format);
@@ -1816,12 +1828,12 @@ namespace rasm
         if (!rhiBuffer)
             return 0;
 
-        if (rhiBuffer->deviceAddress == 0)
+        if (rhiBuffer->gpuReference == 0)
         {
-            spdlog::error("Buffer '{}' has no device address.", rhiBuffer->desc.name);
+            spdlog::error("Buffer '{}' has no GPU reference (a TRANSFER buffer).", rhiBuffer->desc.name);
             return 0;
         }
-        return rhiBuffer->deviceAddress;
+        return rhiBuffer->gpuReference;
     }
 
     BufferDesc RenderContext::getBufferDesc(const BufferHandle &buffer)
@@ -1865,7 +1877,7 @@ namespace rasm
             if (impl->slotSamplers[textureSlot] != sampler)
                 spdlog::error("updateBindlessDescriptorSet: texture '{}' already has slot {} with another sampler; a texture holds one slot. Make a second texture to sample it another way.",
                               rhiTexture->desc.name, textureSlot);
-            return textureSlot;
+            return impl->getTextureIndex(textureSlot);
         }
         if (!checkArgument(slot == MAX_BINDLESS_TEXTURES || !impl->slotWaiting[slot], __func__, "the slot was freed, and frames in flight may still sample its old texture."))
             return UINT32_MAX;
@@ -1901,14 +1913,15 @@ namespace rasm
         textureSlot = targetSlot;
         impl->slotTextures[targetSlot] = texture;
         impl->slotSamplers[targetSlot] = sampler;
-        return targetSlot;
+        return impl->getTextureIndex(targetSlot);
     }
 
     uint32_t RenderContext::getBindlessTextureIndex(const TextureHandle &texture) const
     {
         if (!impl->textures.handles.isAlive(texture.index, texture.generation))
             return UINT32_MAX;
-        return impl->textures.slots[texture.index];
+        const uint32_t slot = impl->textures.slots[texture.index];
+        return slot == UINT32_MAX ? UINT32_MAX : impl->getTextureIndex(slot);
     }
 
     bool RenderContext::isAlive(const TextureHandle &texture) const

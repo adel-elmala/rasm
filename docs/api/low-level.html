@@ -748,6 +748,13 @@ float takeCpuWaitMs();</pre>
   </div>
 </div>
 
+<div class="api" id="getIndirectDrawStride">
+  <pre class="sig">uint32_t getIndirectDrawStride() const;</pre>
+  <div class="body">
+    <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan, where the record is the <code>DrawInfo</code>. Direct3D 12's <samp>ExecuteIndirect</samp> records will start with two root constants (28 bytes). The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
+  </div>
+</div>
+
 <div class="api" id="getTextureState">
   <pre class="sig">TextureUsage getTextureState(const TextureHandle&amp; texture);</pre>
   <div class="body">
@@ -774,7 +781,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="getBindlessTextureIndex">
   <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture) const;</pre>
   <div class="body">
-    <p>The texture's slot in binding 0 of the bindless set, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed. One array access, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
+    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 will put the sampler's heap slot in bits 16 to 31. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
   </div>
 </div>
 
@@ -785,7 +792,7 @@ float takeCpuWaitMs();</pre>
     SamplerType sampler = SamplerType::LINEAR_REPEAT,
     uint32_t slot = MAX_BINDLESS_TEXTURES);</pre>
   <div class="body">
-    <p>Writes <code>texture</code> with <code>sampler</code> into a slot of the bindless set and returns the slot, which shaders use as the array index. The descriptor promises the sampled layout, so the texture must be in it when a shader reads it. A texture holds one slot until it is destroyed; <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a> gives it. <a href="materials.html#addBindlessTexture">Renderer::addBindlessTexture</a> calls this.</p>
+    <p>Writes <code>texture</code> with <code>sampler</code> into a slot of the bindless set and returns the texture's bindless index, which shaders pass to <code>getTexture</code> (the slot on Vulkan; see <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a>). The descriptor promises the sampled layout, so the texture must be in it when a shader reads it. A texture holds one slot until it is destroyed; <a href="#getBindlessTextureIndex">getBindlessTextureIndex</a> gives it. <a href="materials.html#addBindlessTexture">Renderer::addBindlessTexture</a> calls this.</p>
     <dl>
       <dt>slot</dt><dd><code>MAX_BINDLESS_TEXTURES</code> (the default): the texture's own slot when it has one, unchanged (a frame in flight may sample it; another sampler logs an error: make a second texture), else a freed slot, else the next one never used. A smaller value takes that slot: the texture that held it loses it, and the texture gives back the slot it had. A slot that waits for the GPU after a destroy is refused. Only name a slot no frame in flight samples.</dd>
     </dl>

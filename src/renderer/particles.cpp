@@ -66,10 +66,16 @@ namespace rasm
         }
     }
 
-    ParticleViewLayout getParticleViewLayout(uint32_t groups, uint32_t entries, uint32_t sortCapacity)
+    // A ParticleDraws with its draws drawStride bytes apart (RenderContext::getIndirectDrawStride).
+    uint64_t getParticleDrawsBytes(uint32_t drawStride)
+    {
+        return sizeof(gfx::ParticleDraws) + static_cast<uint64_t>(gfx::PARTICLE_LISTS) * (drawStride - sizeof(gfx::DrawInfo));
+    }
+
+    ParticleViewLayout getParticleViewLayout(uint32_t groups, uint32_t entries, uint32_t sortCapacity, uint32_t drawStride)
     {
         ParticleViewLayout layout;
-        layout.groupCounts = sizeof(gfx::ParticleDraws);
+        layout.groupCounts = getParticleDrawsBytes(drawStride);
         layout.groupPlaces = layout.groupCounts + static_cast<uint64_t>(groups) * sizeof(uint32_t);
         layout.entries = layout.groupPlaces + static_cast<uint64_t>(groups) * sizeof(uint32_t);
         layout.sortKeys = alignUp(layout.entries + static_cast<uint64_t>(entries) * sizeof(uint32_t), 8);
@@ -665,7 +671,7 @@ namespace rasm
             return;
         const uint32_t sortCapacity = rings[static_cast<uint32_t>(ParticleBlend::SORTED)] > 0 ? getBlendSortCapacity(rings[static_cast<uint32_t>(ParticleBlend::SORTED)]) : 0;
         const auto groups = static_cast<uint32_t>(particles.groups.size());
-        const ParticleViewLayout layout = getParticleViewLayout(groups, total, sortCapacity);
+        const ParticleViewLayout layout = getParticleViewLayout(groups, total, sortCapacity, ctx.getIndirectDrawStride());
         if (layout.size > view.particleDrawBytes[frame])
         {
             const uint64_t grown = std::max(layout.size, 2 * view.particleDrawBytes[frame]);
@@ -808,8 +814,11 @@ namespace rasm
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         // The count is the command's own instance count, capped at 1: an empty list draws nothing. (lavapipe also loses a
         // plain indirect draw of arguments a compute pass wrote.)
-        const uint64_t command = offsetof(gfx::ParticleDraws, draws) + list * sizeof(gfx::DrawInfo);
-        ctx.drawIndexedIndirectCount(commandBuffer, view.particleDraws[frame], command, view.particleDraws[frame], command + offsetof(gfx::DrawInfo, instanceCount), 1, sizeof(gfx::DrawInfo));
+        // A record ends with its DrawInfo (RenderContext::getIndirectDrawStride).
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
+        const uint64_t command = offsetof(gfx::ParticleDraws, draws) + list * drawStride;
+        const uint64_t count = command + drawStride - sizeof(gfx::DrawInfo) + offsetof(gfx::DrawInfo, instanceCount);
+        ctx.drawIndexedIndirectCount(commandBuffer, view.particleDraws[frame], command, view.particleDraws[frame], count, 1, drawStride);
         endGpuTimer(commandBuffer, timer);
     }
 

@@ -69,16 +69,16 @@ namespace rasm::rhi
         case Backend::VULKAN:
             return createVulkanDevice(desc);
         case Backend::DX12:
-            spdlog::error("The Direct3D 12 backend is not implemented yet.");
+            spdlog::error("The backend is DX12 (EngineConfig::preferredBackend): this RASM has no Direct3D 12 backend yet, only Vulkan (development plan, phase 6).");
             return nullptr;
         case Backend::METAL:
-            spdlog::error("The Metal backend is not implemented yet.");
+            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM has no Metal backend yet, only Vulkan (development plan, phase 6).");
             return nullptr;
         case Backend::WEBGPU:
-            spdlog::error("The WebGPU backend is not implemented yet.");
+            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM has no WebGPU backend yet, only Vulkan (development plan, phase 6).");
             return nullptr;
         default:
-            spdlog::error("Unknown backend.");
+            spdlog::error("Unknown backend {}.", static_cast<uint32_t>(backend));
             return nullptr;
         }
     }

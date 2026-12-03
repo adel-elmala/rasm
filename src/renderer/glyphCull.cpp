@@ -16,8 +16,8 @@ namespace rasm
 {
     // The header, a GlyphChunkSlot per chunk, a word per batch, a draw command per chunk and LOD twice (the chunks with
     // an opaque material, then the weighted ones: lib/glyphs.slang), then a word per glyph of the batches twice: the
-    // cull's slots, then the list the draw reads.
-    GlyphCullLayout getGlyphCullLayout(uint32_t chunkCapacity, uint32_t batchCapacity)
+    // cull's slots, then the list the draw reads. A command is drawStride bytes (RenderContext::getIndirectDrawStride).
+    GlyphCullLayout getGlyphCullLayout(uint32_t chunkCapacity, uint32_t batchCapacity, uint32_t drawStride)
     {
         const uint64_t glyphs = static_cast<uint64_t>(batchCapacity) * gfx::GLYPH_BATCH_GLYPHS;
         GlyphCullLayout layout;
@@ -25,8 +25,8 @@ namespace rasm
         layout.chunks = sizeof(gfx::GlyphCullHeader);
         layout.batches = layout.chunks + static_cast<uint64_t>(chunkCapacity) * sizeof(gfx::GlyphChunkSlot);
         layout.commands = layout.batches + static_cast<uint64_t>(batchCapacity) * sizeof(uint32_t);
-        layout.weightedCommands = layout.commands + static_cast<uint64_t>(layout.commandCapacity) * sizeof(gfx::DrawInfo);
-        layout.slots = layout.weightedCommands + static_cast<uint64_t>(layout.commandCapacity) * sizeof(gfx::DrawInfo);
+        layout.weightedCommands = layout.commands + static_cast<uint64_t>(layout.commandCapacity) * drawStride;
+        layout.slots = layout.weightedCommands + static_cast<uint64_t>(layout.commandCapacity) * drawStride;
         layout.list = layout.slots + glyphs * sizeof(uint32_t);
         layout.size = layout.list + glyphs * sizeof(uint32_t);
         return layout;
@@ -94,7 +94,7 @@ namespace rasm
             chunks = std::min(std::max(needChunks, 2 * chunks), gfx::GLYPH_MAX_CHUNKS);
         if (needBatches > batches)
             batches = std::min(std::max(needBatches, 2 * batches), gfx::GLYPH_MAX_BATCHES);
-        const GlyphCullLayout layout = getGlyphCullLayout(chunks, batches);
+        const GlyphCullLayout layout = getGlyphCullLayout(chunks, batches, ctx.getIndirectDrawStride());
         if (view.glyphCullBytes[frame] < layout.size)
         {
             if (!ctx.resizeBuffer(view.glyphCull[frame], layout.size))
@@ -149,7 +149,7 @@ namespace rasm
         if (!view.ready || !view.drawGlyphs)
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
-        const GlyphCullLayout layout = getGlyphCullLayout(view.glyphChunkCapacity[frame], view.glyphBatchCapacity[frame]);
+        const GlyphCullLayout layout = getGlyphCullLayout(view.glyphChunkCapacity[frame], view.glyphBatchCapacity[frame], ctx.getIndirectDrawStride());
         CullMode cullMode = gpuScene->drawLists[view.scene.index].glyphCullMode;
         if (view.mirrored && cullMode != CullMode::NONE)
             cullMode = CullMode::FRONT;
@@ -174,7 +174,7 @@ namespace rasm
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, cullMode);
         const uint64_t countOffset = weighted ? offsetof(gfx::GlyphCullHeader, weightedCommandCount) : offsetof(gfx::GlyphCullHeader, commandCount);
-        ctx.drawIndexedIndirectCount(commandBuffer, buffer, headerOffset + commandsOffset, buffer, headerOffset + countOffset, commandCapacity, sizeof(gfx::DrawInfo));
+        ctx.drawIndexedIndirectCount(commandBuffer, buffer, headerOffset + commandsOffset, buffer, headerOffset + countOffset, commandCapacity, ctx.getIndirectDrawStride());
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         endGpuTimer(commandBuffer, timer);
     }

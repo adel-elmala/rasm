@@ -100,8 +100,11 @@ namespace rasm
         BufferDesc                          getBufferDesc(const BufferHandle& buffer);
         const TextureDesc&                  getTextureDesc(const TextureHandle& texture);
         VRAMStats                           queryVRAMStats();
+        // Puts the texture in a slot of binding 0 (slot, or a free one for MAX_BINDLESS_TEXTURES) and returns its bindless
+        // index, or UINT32_MAX on failure.
         uint32_t                            updateBindlessDescriptorSet(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = MAX_BINDLESS_TEXTURES);
-        // The texture's slot in binding 0 of the bindless set, or UINT32_MAX for none.
+        // What a shader passes to getTexture, or UINT32_MAX for none: the texture's slot in binding 0 of the bindless set,
+        // with the bits the backend adds for its sampler (none on Vulkan; D3D12 puts the sampler's heap slot above bit 16).
         uint32_t                            getBindlessTextureIndex(const TextureHandle& texture) const;
         bool                                isAlive(const TextureHandle& texture) const;
         bool                                isAlive(const BufferHandle& buffer) const;
@@ -140,6 +143,9 @@ namespace rasm
         bool                                supportsSampleCount(uint32_t samples) const;
         // The widest and tallest 2D texture or render target the device makes, in pixels; 0 without a device.
         uint32_t                            getMaxImageSize() const;
+        // Bytes from one indexed indirect draw record to the next, the draw's 5 words last: 20 on Vulkan (the
+        // DrawInfo), 28 on D3D12, whose ExecuteIndirect records start with two root constants.
+        uint32_t                            getIndirectDrawStride() const;
         // At the window's pixel size now.
         [[nodiscard]] SwapchainStatus       recreateSwapchain(const Window& window);
         bool                                beginRendering(const CommandBufferHandle& commandBuffer, const TextureHandle* colorAttachments, uint32_t colorCount, TextureHandle depthAttachment, const glm::vec4& clearColor, const AttachmentOps& ops = {}, uint32_t face = 0);

@@ -54,10 +54,19 @@ namespace rasm::rhi
         std::string             cacheDir;                           // the pipeline cache's folder; empty: none
     };
 
+    // What the code above the RHI must know about a backend, read once when the device is made (Device::getFacts).
+    // The defaults are Vulkan's.
+    struct DeviceFacts
+    {
+        uint32_t                            copyOffsetAlignment = 16;       // a buffer-to-texture copy's rows start at a multiple of it (and of the format's block); D3D12: 512
+        uint32_t                            copyRowAlignment    = 1;        // the bytes from one row of the copy to the next are a multiple of it; 1: rows packed. D3D12: 256
+        uint32_t                            indirectDrawStride  = 20;       // an indexed indirect draw's record, its 5 words last; D3D12: 28, the ExecuteIndirect root constants first
+    };
+
     struct Buffer
     {
         BufferDesc                          desc;
-        uint64_t                            deviceAddress       = 0;
+        uint64_t                            gpuReference        = 0;        // what a shader's GpuPtr holds (Vulkan: the device address); 0 for a TRANSFER buffer
         bool                                mapped              = false;
     };
 
@@ -75,7 +84,7 @@ namespace rasm::rhi
         TextureUsage                        state               = TextureUsage::UNKNOWN;
         uint32_t                            mipLevels           = 1;
         bool                                hostCopy            = false;    // filled on the host; otherwise copied from the staging ring
-        bool                                ownershipTransfer   = false;    // exclusive to the graphics family: filled on the transfer queue, it is released there and acquired on the graphics queue
+        bool                                ownershipTransfer   = false;    // filled on the transfer queue, released there and acquired on the graphics queue (CommandBuffer::acquireTextures)
         uint64_t                            memoryBytes         = 0;        // its own allocation's size; 0 when placed in a shared heap
     };
 
@@ -84,6 +93,7 @@ namespace rasm::rhi
         Texture*                            dst                 = nullptr;
         uint64_t                            srcOffset           = 0;
         uint32_t                            mip                 = 0;
+        uint32_t                            rowPitch            = 0;        // bytes from one row of blocks to the next in the buffer (DeviceFacts::copyRowAlignment)
         uint32_t                            y                   = 0;        // rows [y, y + height) of the mip, in texels
         uint32_t                            height              = 0;
         bool                                discard             = false;    // the texture's first copy: its old contents may go
@@ -100,22 +110,24 @@ namespace rasm::rhi
     FormatBlock                             getFormatBlock(Format format);
     uint64_t                                getTextureLevelSize(Format format, uint32_t width, uint32_t height);
 
+    // Textures of one heap kind may share a heap. The kind is the backend's own key (Vulkan: the memory types that fit).
     struct MemoryRequirements
     {
         uint64_t                            size                = 0;
         uint64_t                            alignment           = 1;
-        uint32_t                            memoryTypeBits      = 0;
+        uint32_t                            heapKind            = 0;
     };
 
     struct Heap
     {
         uint64_t                            size                = 0;
-        uint32_t                            memoryTypeBits      = 0;
+        uint32_t                            heapKind            = 0;
     };
 
     struct Sampler
     {
         SamplerDesc                         desc;
+        uint32_t                            textureIndexBits    = 0;        // ORed into the bindless index of a texture sampled with it (D3D12: its sampler heap slot << 16); Vulkan: 0
     };
 
     struct Shader
@@ -181,7 +193,9 @@ namespace rasm::rhi
         virtual void                copyBuffers(Buffer* src, const BufferCopy* copies, uint32_t copyCount) = 0;
         virtual void                copyToTextures(Buffer* src, const TextureCopy* copies, uint32_t copyCount) = 0;
         // On the graphics queue, after a wait for the transfer queue's submit that released them (Texture::ownershipTransfer).
-        virtual void                acquireTextures(Texture* const* textures, uint32_t count) = 0;
+        // A backend whose queues share textures with no transfer sets no ownershipTransfer and never gets the call; one
+        // that sets it must override this.
+        virtual void                acquireTextures(Texture* const* /*textures*/, uint32_t /*count*/) {}
         // Copies one layer and mip of a single-sample texture to dst at dstOffset, rows tightly packed, for the host to
         // read after the submit's fence. The texture is in state before and after; a depth texture gives its depth.
         virtual void                copyFromTexture(Texture* src, TextureUsage state, uint32_t layer, uint32_t mip, Buffer* dst, uint64_t dstOffset, uint32_t width, uint32_t height) = 0; // the texels from (0, 0), rows packed
@@ -241,7 +255,7 @@ namespace rasm::rhi
         virtual Buffer*                 createBuffer(const BufferDesc& desc) = 0;
         virtual Texture*                createTexture(const TextureDesc& desc) = 0;
         virtual MemoryRequirements      getTextureMemoryRequirements(const TextureDesc& desc) = 0;
-        virtual Heap*                   createHeap(uint64_t size, uint64_t alignment, uint32_t memoryTypeBits, const std::string& name) = 0;
+        virtual Heap*                   createHeap(uint64_t size, uint64_t alignment, uint32_t heapKind, const std::string& name) = 0;
         virtual Texture*                createPlacedTexture(const TextureDesc& desc, Heap* heap, uint64_t offset) = 0;
         virtual Sampler*                createSampler(const SamplerDesc& desc) = 0;
         virtual Shader*                 createShader(const ShaderDesc& desc) = 0;
@@ -295,6 +309,10 @@ namespace rasm::rhi
         virtual uint64_t                getFenceValue(Fence* fence) = 0;
         virtual VRAMStats               queryVRAMStats() = 0;
         virtual void                    waitIdle() = 0;
+        const DeviceFacts&              getFacts() const { return facts; }
+
+    protected:
+        DeviceFacts                     facts;
     };
 
     std::unique_ptr<Device>             createDevice(Backend backend, const DeviceDesc& desc);
