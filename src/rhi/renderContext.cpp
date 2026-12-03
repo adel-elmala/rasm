@@ -449,6 +449,34 @@ namespace rasm
             return slot | samplers[static_cast<size_t>(slotSamplers[slot])]->textureIndexBits;
         }
 
+        // Before ANY_BINDLESS_SLOT, MAX_BINDLESS_TEXTURES asked for any free slot. It still does where no bindless index
+        // can be that value: where the samplers add no bits to an index (Vulkan). On D3D12 it is slot 0 with sampler 1 (D70).
+        bool asksForAnySlot(uint32_t slot) const
+        {
+            if (slot == ANY_BINDLESS_SLOT)
+                return true;
+            if (slot != MAX_BINDLESS_TEXTURES)
+                return false;
+            for (const rhi::Sampler *sampler : samplers)
+            {
+                if (sampler->textureIndexBits != 0)
+                    return false;
+            }
+            return true;
+        }
+
+        // A bindless index names its slot: the index without its sampler's bits. Any other value stays as it is.
+        uint32_t toSlot(uint32_t slotOrIndex) const
+        {
+            const uint32_t bits = slotOrIndex & ~(MAX_BINDLESS_TEXTURES - 1);
+            for (const rhi::Sampler *sampler : samplers)
+            {
+                if (bits != 0 && sampler->textureIndexBits == bits)
+                    return slotOrIndex & (MAX_BINDLESS_TEXTURES - 1);
+            }
+            return slotOrIndex;
+        }
+
         // The frames submitted so far, and the one being recorded, may still sample the slot's old texture.
         void releaseBindlessSlot(uint32_t slot)
         {
@@ -1273,7 +1301,7 @@ namespace rasm
         auto slotOf = [this](TextureHandle texture)
         {
             const uint32_t slot = impl->takeBindlessSlot(texture);
-            return slot == UINT32_MAX ? MAX_BINDLESS_TEXTURES : slot;
+            return slot == UINT32_MAX ? ANY_BINDLESS_SLOT : slot;
         };
         uint32_t colorSlots[MAX_FRAMES_IN_FLIGHT][MAX_COLOR_ATTACHMENTS];
         uint32_t depthSlots[MAX_FRAMES_IN_FLIGHT];
@@ -1856,13 +1884,18 @@ namespace rasm
         return impl->device->queryVRAMStats();
     }
 
-    // A texture holds one slot. Asked for any slot (MAX_BINDLESS_TEXTURES), it keeps the one it has, with the new
-    // sampler, or takes a free one. Asked for a slot, it takes that one from the texture that held it, which then has
-    // none, and gives back the one it had. A slot is free again once the GPU is done with its last texture.
+    // A texture holds one slot. Asked for any slot (ANY_BINDLESS_SLOT), it keeps the one it has, with the new sampler, or
+    // takes a free one. Asked for a slot, it takes that one from the texture that held it, which then has none, and gives
+    // back the one it had. A slot is free again once the GPU is done with its last texture. A bindless index this
+    // returned names its slot too: its slot is the index without the sampler's bits a backend adds (D70).
     uint32_t RenderContext::updateBindlessDescriptorSet(const DescriptorSetHandle &bindlessSet, const TextureHandle &texture, SamplerType sampler, uint32_t slot)
     {
-        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type.") ||
-            !checkArgument(slot < impl->bindlessCapacity || slot == MAX_BINDLESS_TEXTURES, __func__, "the slot is past the bindless set's slots (RendererConfig::maxBindlessTextures)."))
+        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type."))
+            return UINT32_MAX;
+        const bool any = impl->asksForAnySlot(slot);
+        if (!any)
+            slot = impl->toSlot(slot);
+        if (!checkArgument(any || slot < impl->bindlessCapacity, __func__, "the slot is past the bindless set's slots (RendererConfig::maxBindlessTextures)."))
             return UINT32_MAX;
 
         auto *descriptorSet = lookup(impl->descriptorSets, bindlessSet, __func__);
@@ -1872,17 +1905,17 @@ namespace rasm
 
         uint32_t &textureSlot = impl->textures.slots[texture.index];
         // A frame in flight may sample the slot, so its descriptor stays as it is.
-        if (slot == MAX_BINDLESS_TEXTURES && textureSlot != UINT32_MAX)
+        if (any && textureSlot != UINT32_MAX)
         {
             if (impl->slotSamplers[textureSlot] != sampler)
                 spdlog::error("updateBindlessDescriptorSet: texture '{}' already has slot {} with another sampler; a texture holds one slot. Make a second texture to sample it another way.",
                               rhiTexture->desc.name, textureSlot);
             return impl->getTextureIndex(textureSlot);
         }
-        if (!checkArgument(slot == MAX_BINDLESS_TEXTURES || !impl->slotWaiting[slot], __func__, "the slot was freed, and frames in flight may still sample its old texture."))
+        if (!checkArgument(any || !impl->slotWaiting[slot], __func__, "the slot was freed, and frames in flight may still sample its old texture."))
             return UINT32_MAX;
         uint32_t targetSlot = slot;
-        if (slot == MAX_BINDLESS_TEXTURES)
+        if (any)
         {
             targetSlot = impl->allocateBindlessSlot();
             if (targetSlot == UINT32_MAX)

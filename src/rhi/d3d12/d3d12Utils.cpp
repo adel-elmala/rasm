@@ -180,8 +180,6 @@ namespace rasm::rhi
             spdlog::debug("D3D12: {} is not in the backend yet (phase 6, PR {}).", what, pr);
             return;
         }
-        spdlog::error("D3D12: {} is not in RASM's D3D12 backend yet (development plan, phase 6, PR {}). Today it brings up the device, clears, draws "
-                      "full-screen passes, reads frames back and presents; the renderer does not run on it yet. Use --backend vulkan.",
-                      what, pr);
+        spdlog::error("D3D12: {} is not in RASM's D3D12 backend yet (development plan, phase 6, PR {}). Use --backend vulkan.", what, pr);
     }
 }

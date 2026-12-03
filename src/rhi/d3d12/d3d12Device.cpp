@@ -16,9 +16,12 @@ namespace rasm::rhi
 {
     namespace
     {
-        // The shader-visible heaps: the CBV/SRV/UAV one holds the bindless textures' slots and, from phase 6 PR 6, each
-        // storage buffer's two views; a sampler heap holds at most 2048 samplers. The CPU heaps hold the attachments' views.
+        // The shader-visible heaps: the CBV/SRV/UAV one holds the bindless textures' slots, the storage images and each
+        // buffer's two views (d3d12Types.h), about 97,000 buffers; a sampler heap holds at most 2048 samplers. The CPU
+        // heaps hold the attachments' views.
         constexpr uint32_t RESOURCE_HEAP_CAPACITY = 1u << 18;
+        // A raw view counts 4-byte words, at most 2^27 of them.
+        constexpr uint64_t MAX_VIEWED_BUFFER_BYTES = uint64_t{4} << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
         constexpr uint32_t SAMPLER_HEAP_CAPACITY = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
         constexpr uint32_t RTV_HEAP_CAPACITY = 4096;
         constexpr uint32_t DSV_HEAP_CAPACITY = 4096;
@@ -26,6 +29,16 @@ namespace rasm::rhi
         // d3d10warp.dll (the Microsoft.Direct3D.WARP NuGet package's), which is loaded first, or any other value for the
         // WARP that Windows has.
         constexpr const wchar_t *WARP_VARIABLE = L"RASM_D3D12_WARP";
+
+        // The formats of a texture's resource and its views. A sampled depth is made typeless, so it can have its depth
+        // view and a view that samples the depth as a color; so is an sRGB texture with an encoded view, for its sRGB and
+        // UNORM views.
+        struct TextureFormats
+        {
+            DXGI_FORMAT resource = DXGI_FORMAT_UNKNOWN;
+            DXGI_FORMAT view = DXGI_FORMAT_UNKNOWN;
+            DXGI_FORMAT sampled = DXGI_FORMAT_UNKNOWN;
+        };
 
         std::wstring getEnvironment(const wchar_t *name)
         {
@@ -136,6 +149,75 @@ namespace rasm::rhi
             }
             return blendDesc;
         }
+
+        bool isColorAttachment(TextureUsage usage)
+        {
+            return usage == TextureUsage::COLOR_ATTACHMENT || usage == TextureUsage::SAMPLED_COLOR_ATTACHMENT || usage == TextureUsage::TRANSIENT_ATTACHMENT ||
+                   usage == TextureUsage::INPUT_ATTACHMENT;
+        }
+
+        TextureFormats getTextureFormats(const TextureDesc &desc)
+        {
+            const DXGI_FORMAT view = toDxgiFormat(desc.format);
+            TextureFormats formats = {.resource = view, .view = view, .sampled = view};
+            if (isDepthFormat(desc.format))
+            {
+                formats.sampled = DXGI_FORMAT_UNKNOWN;
+                if (desc.usage != TextureUsage::SAMPLED_DEPTH_ATTACHMENT)
+                    return formats;
+                if (view == DXGI_FORMAT_D32_FLOAT)
+                    formats = {.resource = DXGI_FORMAT_R32_TYPELESS, .view = view, .sampled = DXGI_FORMAT_R32_FLOAT};
+                else if (view == DXGI_FORMAT_D24_UNORM_S8_UINT)
+                    formats = {.resource = DXGI_FORMAT_R24G8_TYPELESS, .view = view, .sampled = DXGI_FORMAT_R24_UNORM_X8_TYPELESS};
+                else if (view == DXGI_FORMAT_D32_FLOAT_S8X24_UINT)
+                    formats = {.resource = DXGI_FORMAT_R32G8X24_TYPELESS, .view = view, .sampled = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS};
+            }
+            else if (desc.encodedView && desc.format == Format::R8G8B8A8_SRGB && !desc.cube)
+            {
+                formats.resource = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+            }
+            return formats;
+        }
+
+        // A depth texture that is never sampled denies shader views, which lets the GPU keep it compressed.
+        D3D12_RESOURCE_FLAGS getTextureFlags(const TextureDesc &desc)
+        {
+            if (isDepthFormat(desc.format))
+                return D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | (desc.usage == TextureUsage::SAMPLED_DEPTH_ATTACHMENT ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+            if (isColorAttachment(desc.usage))
+                return D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            if (desc.usage == TextureUsage::STORAGE || desc.usage == TextureUsage::SAMPLED_STORAGE)
+                return D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            return D3D12_RESOURCE_FLAG_NONE;
+        }
+
+        D3D12_RESOURCE_DESC1 getTextureResourceDesc(const TextureDesc &desc, DXGI_FORMAT format)
+        {
+            return {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    .Width = desc.width,
+                    .Height = desc.height,
+                    .DepthOrArraySize = static_cast<UINT16>(desc.cube ? CUBE_FACES : 1),
+                    .MipLevels = static_cast<UINT16>(getMipLevelCount(desc)),
+                    .Format = format,
+                    .SampleDesc = {.Count = std::max(desc.samples, 1u)},
+                    .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                    .Flags = getTextureFlags(desc)};
+        }
+
+        // D3D12 may make an oversized texture instead of failing, so it is checked here. A cube's faces are square.
+        bool fitsDevice(const TextureDesc &desc)
+        {
+            if (desc.cube && desc.width != desc.height)
+            {
+                spdlog::error("Cube texture '{}' is {}x{}, and a cube's faces must be square.", desc.name, desc.width, desc.height);
+                return false;
+            }
+            const uint32_t maxExtent = desc.cube ? D3D12_REQ_TEXTURECUBE_DIMENSION : D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+            if (desc.width > 0 && desc.height > 0 && desc.width <= maxExtent && desc.height <= maxExtent)
+                return true;
+            spdlog::error("Texture '{}' is {}x{}, the device limit is {}.", desc.name, desc.width, desc.height, maxExtent);
+            return false;
+        }
     }
 
     std::unique_ptr<Device> createD3D12Device(const DeviceDesc &desc)
@@ -155,6 +237,12 @@ namespace rasm::rhi
             infoQueue->UnregisterMessageCallback(messageCookie);
         idleFence.Reset();
         graphicsQueue.reset();
+        pipelineCache.save();
+        drawSignature.Reset();
+        dispatchSignature.Reset();
+        otherDrawSignatures.clear();
+        hostWritePool.Reset();
+        hostReadPool.Reset();
         rootSignature.Reset();
         resourceHeap.destroy();
         samplerHeap.destroy();
@@ -278,19 +366,30 @@ namespace rasm::rhi
             return false;
         }
 
-        if (!resourceHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, RESOURCE_HEAP_CAPACITY, true, "Resource Heap") ||
+        if (!resourceHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, RESOURCE_HEAP_CAPACITY, true, "Resource Heap", BUFFER_VIEW_HEAP_BASE, 2) ||
             !samplerHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, SAMPLER_HEAP_CAPACITY, true, "Sampler Heap") ||
             !rtvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_HEAP_CAPACITY, false, "Render Target Views") ||
             !dsvHeap.initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, DSV_HEAP_CAPACITY, false, "Depth Stencil Views"))
             return false;
-        if (!createRootSignature())
+        if (!createRootSignature() || !createPools())
             return false;
 
         // Copies between buffers and textures put each row at a multiple of 256 bytes, from an offset that is a multiple
-        // of 512; an indexed indirect draw's record starts with the ExecuteIndirect command's two root constants.
+        // of 512. An indexed indirect draw's record is Vulkan's: ExecuteIndirect counts the draw's index in its call up
+        // itself (an incrementing constant), so the record holds no root constants.
         facts = {.copyOffsetAlignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
                  .copyRowAlignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
-                 .indirectDrawStride = static_cast<uint32_t>(DRAW_CONSTANTS_WORDS * sizeof(uint32_t) + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS))};
+                 .indirectDrawStride = static_cast<uint32_t>(sizeof(D3D12_DRAW_INDEXED_ARGUMENTS))};
+        drawSignature = createDrawSignature(facts.indirectDrawStride);
+        const D3D12_INDIRECT_ARGUMENT_DESC dispatch = {.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH};
+        const D3D12_COMMAND_SIGNATURE_DESC dispatchDesc = {.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS), .NumArgumentDescs = 1, .pArgumentDescs = &dispatch};
+        result = device->CreateCommandSignature(&dispatchDesc, nullptr, IID_PPV_ARGS(&dispatchSignature));
+        if (!drawSignature || FAILED(result))
+        {
+            spdlog::error("D3D12: failed to create the indirect command signatures: {}.", toHresultString(result));
+            return false;
+        }
+        pipelineCache.load(device.Get(), adapter.Get(), desc.cacheDir);
         for (const uint32_t samples : {2u, 4u, 8u})
         {
             bool supported = true;
@@ -393,14 +492,20 @@ namespace rasm::rhi
         D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
         D3D12_FEATURE_DATA_D3D12_OPTIONS13 options13 = {};
+        D3D12_FEATURE_DATA_D3D12_OPTIONS21 options21 = {};
         const bool sm66 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) && shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
         const bool tier3 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
         const bool enhancedBarriers = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12))) && options12.EnhancedBarriersSupported;
+        // ExecuteIndirect tier 1.1 counts each draw's index in its call (D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT).
+        const bool indirectTier = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21, &options21, sizeof(options21))) &&
+                                  options21.ExecuteIndirectTier >= D3D12_EXECUTE_INDIRECT_TIER_1_1;
         unrestrictedCopyPitch = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS13, &options13, sizeof(options13))) && options13.UnrestrictedBufferTextureCopyPitchSupported;
-        if (!sm66 || !tier3 || !enhancedBarriers)
+        heapTier2 = options.ResourceHeapTier >= D3D12_RESOURCE_HEAP_TIER_2;
+        if (!sm66 || !tier3 || !enhancedBarriers || !indirectTier)
         {
             reason = "'" + name + "' lacks what RASM's D3D12 backend needs: shader model 6.6 (" + (sm66 ? "yes" : "no") + "), resource binding tier 3 (" +
-                     (tier3 ? "yes" : "no") + ") and enhanced barriers (" + (enhancedBarriers ? "yes" : "no") + ").";
+                     (tier3 ? "yes" : "no") + "), enhanced barriers (" + (enhancedBarriers ? "yes" : "no") + ") and ExecuteIndirect tier 1.1 (" +
+                     (indirectTier ? "yes" : "no") + ").";
             device.Reset();
             return false;
         }
@@ -454,33 +559,102 @@ namespace rasm::rhi
         return true;
     }
 
-    // So far only staging and readback buffers: a buffer that shaders read through a GpuPtr needs its views in the
-    // heap, which phase 6 PR 6 brings.
+    // Shaders write the host's buffers too (a readback that a compute pass fills, a pick's results), so they are in
+    // custom heaps, which allow unordered access: write-combined system memory for what the CPU writes, cached for what
+    // it reads, as the upload and readback heaps are.
+    bool D3D12Device::createPools()
+    {
+        for (const bool read : {false, true})
+        {
+            D3D12MA::POOL_DESC poolDesc = {};
+            poolDesc.HeapProperties = {.Type = D3D12_HEAP_TYPE_CUSTOM,
+                                       .CPUPageProperty = read ? D3D12_CPU_PAGE_PROPERTY_WRITE_BACK : D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE,
+                                       .MemoryPoolPreference = D3D12_MEMORY_POOL_L0};
+            poolDesc.HeapFlags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+            const HRESULT result = allocator->CreatePool(&poolDesc, read ? &hostReadPool : &hostWritePool);
+            if (FAILED(result))
+            {
+                spdlog::error("D3D12: failed to create the memory pool of host-{} buffers: {}.", read ? "readable" : "visible", toHresultString(result));
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // An indexed draw whose draw constants' first word (getCallDrawIndex) ExecuteIndirect counts from 0 in each call.
+    ComPtr<ID3D12CommandSignature> D3D12Device::createDrawSignature(uint32_t stride)
+    {
+        D3D12_INDIRECT_ARGUMENT_DESC arguments[2] = {};
+        arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT;
+        arguments[0].IncrementingConstant = {.RootParameterIndex = DRAW_CONSTANTS_ROOT, .DestOffsetIn32BitValues = 0};
+        arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+        const D3D12_COMMAND_SIGNATURE_DESC desc = {.ByteStride = stride, .NumArgumentDescs = 2, .pArgumentDescs = arguments};
+        ComPtr<ID3D12CommandSignature> signature;
+        const HRESULT result = device->CreateCommandSignature(&desc, rootSignature.Get(), IID_PPV_ARGS(&signature));
+        if (FAILED(result))
+            spdlog::error("D3D12: failed to create the command signature of indirect draws {} bytes apart: {}.", stride, toHresultString(result));
+        return signature;
+    }
+
+    // RASM's draws are DeviceFacts::indirectDrawStride bytes apart; an application's own may be further.
+    ID3D12CommandSignature *D3D12Device::getDrawSignature(uint32_t stride)
+    {
+        if (stride == facts.indirectDrawStride)
+            return drawSignature.Get();
+        std::lock_guard lock(signatureMutex);
+        for (const auto &[otherStride, signature] : otherDrawSignatures)
+        {
+            if (otherStride == stride)
+                return signature.Get();
+        }
+        otherDrawSignatures.emplace_back(stride, createDrawSignature(stride));
+        return otherDrawSignatures.back().second.Get();
+    }
+
+    ID3D12CommandSignature *D3D12Device::getDispatchSignature() const
+    {
+        return dispatchSignature.Get();
+    }
+
+    // A staging or readback buffer (TRANSFER) is only copied, in an upload or readback heap. Any other is read and
+    // written by shaders through its raw views: its GPU reference is its SRV's heap index in the high 32 bits and a byte
+    // offset of 0 (gpuPtr.slang). The host's buffers stay mapped for their whole life.
     Buffer *D3D12Device::createBuffer(const BufferDesc &desc)
     {
-        if (desc.usage != BufferUsage::TRANSFER)
+        const bool views = desc.usage != BufferUsage::TRANSFER;
+        // Raw views count 4-byte words.
+        const uint64_t width = std::max<uint64_t>((desc.size + 3) & ~uint64_t{3}, 4);
+        if (views && width > MAX_VIEWED_BUFFER_BYTES)
         {
-            logNotYet(("A buffer that shaders reach ('" + desc.name + "')").c_str(), 6);
+            spdlog::error("Buffer '{}' is {} bytes, and D3D12's views of a buffer reach {} bytes.", desc.name, desc.size, MAX_VIEWED_BUFFER_BYTES);
             return nullptr;
         }
-        const D3D12_HEAP_TYPE heapType = desc.hostReadable ? D3D12_HEAP_TYPE_READBACK : desc.hostVisible ? D3D12_HEAP_TYPE_UPLOAD
-                                                                                                         : D3D12_HEAP_TYPE_DEFAULT;
-        const D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = heapType};
+        D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT};
+        if (!views && (desc.hostReadable || desc.hostVisible))
+            allocationDesc.HeapType = desc.hostReadable ? D3D12_HEAP_TYPE_READBACK : D3D12_HEAP_TYPE_UPLOAD;
+        else if (desc.hostReadable || desc.hostVisible)
+            allocationDesc.CustomPool = desc.hostReadable ? hostReadPool.Get() : hostWritePool.Get();
         const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
-                                                   .Width = std::max<uint64_t>(desc.size, 1),
+                                                   .Width = width,
                                                    .Height = 1,
                                                    .DepthOrArraySize = 1,
                                                    .MipLevels = 1,
                                                    .SampleDesc = {.Count = 1},
-                                                   .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+                                                   .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                                                   .Flags = views ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE};
         auto *buffer = new D3D12Buffer();
         buffer->desc = desc;
         HRESULT result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &buffer->allocation, IID_PPV_ARGS(&buffer->resource));
-        if (SUCCEEDED(result) && heapType != D3D12_HEAP_TYPE_DEFAULT)
+        if (SUCCEEDED(result) && (desc.hostReadable || desc.hostVisible))
         {
-            // Mapped for its whole life. The CPU writes an upload buffer and never reads it.
+            // The CPU writes a write-combined buffer and never reads it.
             const D3D12_RANGE noRead = {};
-            result = buffer->resource->Map(0, heapType == D3D12_HEAP_TYPE_UPLOAD ? &noRead : nullptr, &buffer->mappedData);
+            result = buffer->resource->Map(0, desc.hostReadable ? nullptr : &noRead, &buffer->mappedData);
+        }
+        if (SUCCEEDED(result) && views)
+        {
+            buffer->views = resourceHeap.allocate();
+            result = buffer->views == NO_DESCRIPTOR ? E_OUTOFMEMORY : S_OK;
         }
         if (FAILED(result))
         {
@@ -491,41 +665,48 @@ namespace rasm::rhi
         }
         buffer->mapped = buffer->mappedData != nullptr;
         buffer->resource->SetName(toWide(desc.name).c_str());
+        if (views)
+            createBufferViews(*buffer, width);
         return buffer;
     }
 
-    // So far only attachments: sampled and storage textures need views in the heap and uploads (phase 6 PR 6). An sRGB
-    // texture with an encoded view is made typeless, so it can have the sRGB and the UNORM views.
+    // Loads go through the raw SRV and stores and atomics through the raw UAV right after it, which gpuPtr.slang reaches
+    // as the SRV's index + 1.
+    void D3D12Device::createBufferViews(D3D12Buffer &buffer, uint64_t width)
+    {
+        const auto words = static_cast<UINT>(width / 4);
+        const D3D12_SHADER_RESOURCE_VIEW_DESC srv = {.Format = DXGI_FORMAT_R32_TYPELESS,
+                                                     .ViewDimension = D3D12_SRV_DIMENSION_BUFFER,
+                                                     .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                                                     .Buffer = {.FirstElement = 0, .NumElements = words, .Flags = D3D12_BUFFER_SRV_FLAG_RAW}};
+        device->CreateShaderResourceView(buffer.resource.Get(), &srv, resourceHeap.getCpu(buffer.views));
+        const D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {.Format = DXGI_FORMAT_R32_TYPELESS,
+                                                      .ViewDimension = D3D12_UAV_DIMENSION_BUFFER,
+                                                      .Buffer = {.FirstElement = 0, .NumElements = words, .Flags = D3D12_BUFFER_UAV_FLAG_RAW}};
+        device->CreateUnorderedAccessView(buffer.resource.Get(), nullptr, &uav, resourceHeap.getCpu(buffer.views + 1));
+        buffer.gpuReference = static_cast<uint64_t>(buffer.views) << 32;
+    }
+
+    // Sampled textures share D3D12MA's heaps; attachments and storage textures, few and often large, get their own, like
+    // Vulkan's dedicated allocations. No texture is filled on the host: each goes through the staging ring.
     Texture *D3D12Device::createTexture(const TextureDesc &desc)
     {
-        if (desc.usage != TextureUsage::COLOR_ATTACHMENT && desc.usage != TextureUsage::DEPTH_STENCIL_ATTACHMENT)
-        {
-            logNotYet(("A sampled or storage texture ('" + desc.name + "')").c_str(), 6);
-            return nullptr;
-        }
-        const DXGI_FORMAT viewFormat = toDxgiFormat(desc.format);
-        if (viewFormat == DXGI_FORMAT_UNKNOWN)
+        const TextureFormats formats = getTextureFormats(desc);
+        if (formats.view == DXGI_FORMAT_UNKNOWN)
         {
             spdlog::error("D3D12: texture '{}' has a format D3D12 lacks ({}).", desc.name, static_cast<uint32_t>(desc.format));
             return nullptr;
         }
-        const bool depth = desc.usage == TextureUsage::DEPTH_STENCIL_ATTACHMENT;
-        const bool encoded = desc.encodedView && desc.format == Format::R8G8B8A8_SRGB && !desc.cube;
-        const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                                                   .Width = desc.width,
-                                                   .Height = desc.height,
-                                                   .DepthOrArraySize = static_cast<UINT16>(desc.cube ? CUBE_FACES : 1),
-                                                   .MipLevels = 1,
-                                                   .Format = encoded ? DXGI_FORMAT_R8G8B8A8_TYPELESS : viewFormat,
-                                                   .SampleDesc = {.Count = std::max(desc.samples, 1u)},
-                                                   .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
-                                                   .Flags = depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
-                                                                  : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
-        // Attachments are few and often large: each gets its own memory, like Vulkan's dedicated allocations.
-        const D3D12MA::ALLOCATION_DESC allocationDesc = {.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED, .HeapType = D3D12_HEAP_TYPE_DEFAULT};
+        if (!fitsDevice(desc))
+            return nullptr;
+        const D3D12_RESOURCE_DESC1 resourceDesc = getTextureResourceDesc(desc, formats.resource);
+        const D3D12MA::ALLOCATION_DESC allocationDesc = {.Flags = desc.usage == TextureUsage::SAMPLED ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_COMMITTED,
+                                                         .HeapType = D3D12_HEAP_TYPE_DEFAULT};
         auto *texture = new D3D12Texture();
         texture->desc = desc;
-        texture->viewFormat = viewFormat;
+        texture->mipLevels = resourceDesc.MipLevels;
+        texture->viewFormat = formats.view;
+        texture->sampledFormat = formats.sampled;
         const HRESULT result = allocator->CreateResource3(&allocationDesc, &resourceDesc, D3D12_BARRIER_LAYOUT_COMMON, nullptr, 0, nullptr, &texture->allocation, IID_PPV_ARGS(&texture->resource));
         if (FAILED(result))
         {
@@ -535,17 +716,23 @@ namespace rasm::rhi
             return nullptr;
         }
         texture->memoryBytes = texture->allocation->GetSize();
-        texture->resource->SetName(toWide(desc.name).c_str());
-        if (!createRenderTargetViews(*texture))
-        {
-            destroyTexture(texture);
-            return nullptr;
-        }
-        return texture;
+        return finishTexture(*texture) ? texture : nullptr;
     }
 
-    // A color texture's render target view, and its UNORM view when it is sRGB with an encoded one; a depth texture's
-    // depth view of each face.
+    // Names the texture and makes its attachment views.
+    bool D3D12Device::finishTexture(D3D12Texture &texture)
+    {
+        texture.resource->SetName(toWide(texture.desc.name).c_str());
+        if (!createRenderTargetViews(texture))
+        {
+            destroyTexture(&texture);
+            return false;
+        }
+        return true;
+    }
+
+    // A color attachment's render target view, and its UNORM view when it is sRGB with an encoded one; a depth texture's
+    // depth view of each face. Other textures have none.
     bool D3D12Device::createRenderTargetViews(D3D12Texture &texture)
     {
         const bool multisampled = texture.desc.samples > 1;
@@ -571,6 +758,8 @@ namespace rasm::rhi
             }
             return true;
         }
+        if (!isColorAttachment(texture.desc.usage))
+            return true;
 
         // Only a resource made in another format than its view (typeless, or a swapchain's UNORM buffer) takes a UNORM view.
         const bool castable = texture.resource->GetDesc().Format != texture.viewFormat;
@@ -601,22 +790,64 @@ namespace rasm::rhi
         }
     }
 
-    // Placed textures (the transient render targets) come with phase 6 PR 6: createHeap reports it.
-    MemoryRequirements D3D12Device::getTextureMemoryRequirements(const TextureDesc & /*desc*/)
+    // With resource heap tier 2 any textures share a heap (kind 0); tier 1 keeps render targets and depths (kind 1) apart
+    // from the others (kind 2).
+    MemoryRequirements D3D12Device::getTextureMemoryRequirements(const TextureDesc &desc)
     {
-        return {};
+        const D3D12_RESOURCE_DESC1 resourceDesc = getTextureResourceDesc(desc, getTextureFormats(desc).resource);
+        const D3D12_RESOURCE_ALLOCATION_INFO info = device->GetResourceAllocationInfo2(0, 1, &resourceDesc, nullptr);
+        const bool attachment = (resourceDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
+        return {.size = info.SizeInBytes, .alignment = info.Alignment, .heapKind = heapTier2 ? 0u : (attachment ? 1u : 2u)};
     }
 
-    Heap *D3D12Device::createHeap(uint64_t /*size*/, uint64_t /*alignment*/, uint32_t /*heapKind*/, const std::string &name)
+    // A heap of its own (committed), like Vulkan's dedicated memory, made with the alignment asked for: a multisampled
+    // texture needs 4 MiB, more than D3D12MA's shared blocks have.
+    Heap *D3D12Device::createHeap(uint64_t size, uint64_t alignment, uint32_t heapKind, const std::string &name)
     {
-        logNotYet(("A heap of placed textures ('" + name + "')").c_str(), 6);
-        return nullptr;
+        const D3D12_HEAP_FLAGS kindFlags[3] = {D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES};
+        const D3D12MA::ALLOCATION_DESC allocationDesc = {.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED, .HeapType = D3D12_HEAP_TYPE_DEFAULT, .ExtraHeapFlags = kindFlags[std::min(heapKind, 2u)]};
+        const D3D12_RESOURCE_ALLOCATION_INFO info = {.SizeInBytes = size, .Alignment = alignment};
+        auto *heap = new D3D12Heap();
+        heap->size = size;
+        heap->heapKind = heapKind;
+        const HRESULT result = allocator->AllocateMemory(&allocationDesc, &info, &heap->allocation);
+        if (FAILED(result))
+        {
+            spdlog::error("D3D12: failed to allocate the heap '{}' of {} bytes: {}.", name, size, toHresultString(result));
+            checkDeviceRemoved(result);
+            delete heap;
+            return nullptr;
+        }
+        heap->allocation->SetName(toWide(name).c_str());
+        return heap;
     }
 
-    Texture *D3D12Device::createPlacedTexture(const TextureDesc &desc, Heap * /*heap*/, uint64_t /*offset*/)
+    // The texture does not own its memory: destroyTexture releases only the resource, and the heap outlives it. Its first
+    // barrier (from UNKNOWN) discards what the textures placed there before left.
+    Texture *D3D12Device::createPlacedTexture(const TextureDesc &desc, Heap *heap, uint64_t offset)
     {
-        logNotYet(("A placed texture ('" + desc.name + "')").c_str(), 6);
-        return nullptr;
+        const TextureFormats formats = getTextureFormats(desc);
+        if (formats.view == DXGI_FORMAT_UNKNOWN || !fitsDevice(desc))
+        {
+            spdlog::error("D3D12: texture '{}' can't be placed: its format or size does not fit.", desc.name);
+            return nullptr;
+        }
+        const D3D12_RESOURCE_DESC1 resourceDesc = getTextureResourceDesc(desc, formats.resource);
+        auto *texture = new D3D12Texture();
+        texture->desc = desc;
+        texture->mipLevels = resourceDesc.MipLevels;
+        texture->viewFormat = formats.view;
+        texture->sampledFormat = formats.sampled;
+        const HRESULT result = allocator->CreateAliasingResource2(static_cast<D3D12Heap *>(heap)->allocation.Get(), offset, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr,
+                                                                  IID_PPV_ARGS(&texture->resource));
+        if (FAILED(result))
+        {
+            spdlog::error("D3D12: failed to place the texture '{}' at offset {}: {}.", desc.name, offset, toHresultString(result));
+            checkDeviceRemoved(result);
+            destroyTexture(texture);
+            return nullptr;
+        }
+        return finishTexture(*texture) ? texture : nullptr;
     }
 
     // A sampler is a slot of the shader-visible sampler heap. Its slot goes in the high 16 bits of the bindless index of
@@ -659,7 +890,7 @@ namespace rasm::rhi
 
     // Vulkan's pipeline state (VulkanDevice::createRasterPipeline): no vertex input (the shaders pull their vertices),
     // reversed-Z (GREATER_EQUAL), counter-clockwise front faces in the Y-up clip space. D3D12 has no dynamic cull mode,
-    // so each cull mode gets a pipeline state of its own, all made here.
+    // so each cull mode gets a pipeline state of its own, all made here, from the pipeline library when it has them.
     Pipeline *D3D12Device::createGraphicsPipeline(const PipelineDesc &desc, Shader *vertexShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
     {
         const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
@@ -692,7 +923,7 @@ namespace rasm::rhi
         for (uint32_t i = 0; i < 3; ++i)
         {
             stateDesc.RasterizerState.CullMode = cullModes[i];
-            const HRESULT result = device->CreateGraphicsPipelineState(&stateDesc, IID_PPV_ARGS(&pipeline->states[i]));
+            const HRESULT result = pipelineCache.createGraphics(device.Get(), stateDesc, pipeline->states[i]);
             if (FAILED(result))
             {
                 spdlog::error("D3D12: failed to create the graphics pipeline '{}': {}.", desc.name, toHresultString(result));
@@ -705,10 +936,23 @@ namespace rasm::rhi
         return pipeline;
     }
 
-    Pipeline *D3D12Device::createComputePipeline(const PipelineDesc &desc, Shader * /*computeShader*/, DescriptorSetLayout * /*layout*/)
+    Pipeline *D3D12Device::createComputePipeline(const PipelineDesc &desc, Shader *computeShader, DescriptorSetLayout * /*layout*/)
     {
-        logNotYet(("A compute pipeline ('" + desc.name + "')").c_str(), 6);
-        return nullptr;
+        const D3D12_COMPUTE_PIPELINE_STATE_DESC stateDesc = {.pRootSignature = rootSignature.Get(),
+                                                             .CS = {.pShaderBytecode = computeShader->desc.code.data(), .BytecodeLength = computeShader->desc.code.size()}};
+        auto *pipeline = new D3D12Pipeline();
+        pipeline->desc = desc;
+        pipeline->compute = true;
+        const HRESULT result = pipelineCache.createCompute(device.Get(), stateDesc, pipeline->states[0]);
+        if (FAILED(result))
+        {
+            spdlog::error("D3D12: failed to create the compute pipeline '{}': {}.", desc.name, toHresultString(result));
+            checkDeviceRemoved(result);
+            delete pipeline;
+            return nullptr;
+        }
+        pipeline->states[0]->SetName(toWide(desc.name).c_str());
+        return pipeline;
     }
 
     Pipeline *D3D12Device::createMeshPipeline(const PipelineDesc &desc, Shader * /*taskShader*/, Shader * /*meshShader*/, Shader * /*fragmentShader*/, DescriptorSetLayout * /*layout*/)
@@ -819,6 +1063,7 @@ namespace rasm::rhi
     void D3D12Device::destroyBuffer(Buffer *buffer)
     {
         auto *d3d12Buffer = static_cast<D3D12Buffer *>(buffer);
+        resourceHeap.free(d3d12Buffer->views);
         d3d12Buffer->resource.Reset();
         d3d12Buffer->allocation.Reset();
         delete d3d12Buffer;
@@ -835,7 +1080,7 @@ namespace rasm::rhi
 
     void D3D12Device::destroyHeap(Heap *heap)
     {
-        delete heap;
+        delete static_cast<D3D12Heap *>(heap);
     }
 
     void D3D12Device::destroySampler(Sampler *sampler)
@@ -1003,20 +1248,46 @@ namespace rasm::rhi
         return MAX_BINDLESS_TEXTURES;
     }
 
-    bool D3D12Device::fillTexture(Texture * /*texture*/, const TextureLevel * /*levels*/, uint32_t /*levelCount*/)
+    // D3D12 copies no texture on the host: every texture is made with hostCopy false and filled from the staging ring.
+    bool D3D12Device::fillTexture(Texture *texture, const TextureLevel * /*levels*/, uint32_t /*levelCount*/)
     {
-        logNotYet("fillTexture", 6);
+        spdlog::error("D3D12: texture '{}' is filled through the staging ring, not on the host.", texture->desc.name);
         return false;
     }
 
-    void D3D12Device::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, Sampler * /*sampler*/)
+    // The slot is the texture's heap index; its sampler is in the high bits of its bindless index (getTexture), so the
+    // view holds none. A frame in flight never samples the slot (RenderContext keeps a freed slot until the GPU is done).
+    void D3D12Device::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t slot, Texture *texture, Sampler * /*sampler*/)
     {
-        logNotYet(("A bindless texture ('" + texture->desc.name + "')").c_str(), 6);
+        auto *d3d12Texture = static_cast<D3D12Texture *>(texture);
+        assert(slot < STORAGE_IMAGE_HEAP_BASE && d3d12Texture->sampledFormat != DXGI_FORMAT_UNKNOWN);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view = {.Format = d3d12Texture->sampledFormat, .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING};
+        if (texture->desc.cube)
+        {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            view.TextureCube = {.MostDetailedMip = 0, .MipLevels = texture->mipLevels};
+        }
+        else if (texture->desc.samples > 1)
+        {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        }
+        else
+        {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Texture2D = {.MostDetailedMip = 0, .MipLevels = texture->mipLevels};
+        }
+        device->CreateShaderResourceView(d3d12Texture->resource.Get(), &view, resourceHeap.getCpu(slot));
     }
 
-    void D3D12Device::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, uint32_t /*mip*/)
+    // One mip of every layer, as a 2D array (getStorageImage's RWTexture2DArray), after the textures' slots.
+    void D3D12Device::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t slot, Texture *texture, uint32_t mip)
     {
-        logNotYet(("A bindless storage image ('" + texture->desc.name + "')").c_str(), 6);
+        auto *d3d12Texture = static_cast<D3D12Texture *>(texture);
+        assert(texture->desc.usage == TextureUsage::SAMPLED_STORAGE && mip < texture->mipLevels && slot < MAX_BINDLESS_STORAGE_IMAGES);
+        const D3D12_UNORDERED_ACCESS_VIEW_DESC view = {.Format = d3d12Texture->viewFormat,
+                                                       .ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY,
+                                                       .Texture2DArray = {.MipSlice = mip, .FirstArraySlice = 0, .ArraySize = texture->desc.cube ? CUBE_FACES : 1}};
+        device->CreateUnorderedAccessView(d3d12Texture->resource.Get(), nullptr, &view, resourceHeap.getCpu(STORAGE_IMAGE_HEAP_BASE + slot));
     }
 
     // No event waits for good; a finite wait takes an event of its own.
@@ -1086,6 +1357,11 @@ namespace rasm::rhi
         return device.Get();
     }
 
+    D3D12MA::Allocator *D3D12Device::getAllocator() const
+    {
+        return allocator.Get();
+    }
+
     ID3D12RootSignature *D3D12Device::getRootSignature() const
     {
         return rootSignature.Get();
@@ -1140,6 +1416,9 @@ namespace rasm::rhi
     // The debug layer's errors and warnings, GPU-based validation's among them, go to the log like Vulkan's validation.
     void D3D12Device::onDebugMessage(D3D12_MESSAGE_CATEGORY /*category*/, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void * /*context*/)
     {
+        // A pipeline state the pipeline library lacks is made and stored (D3D12PipelineCache): no warning.
+        if (id == D3D12_MESSAGE_ID_LOADPIPELINE_NAMENOTFOUND)
+            return;
         if (severity == D3D12_MESSAGE_SEVERITY_CORRUPTION || severity == D3D12_MESSAGE_SEVERITY_ERROR)
             spdlog::error("[D3D12 validation] {} (id {})", description, static_cast<int>(id));
         else if (severity == D3D12_MESSAGE_SEVERITY_WARNING)

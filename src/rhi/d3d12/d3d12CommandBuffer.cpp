@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace rasm::rhi
 {
@@ -31,6 +32,53 @@ namespace rasm::rhi
         }
 
         constexpr D3D12_BARRIER_SUBRESOURCE_RANGE ALL_SUBRESOURCES = {.IndexOrFirstMipLevel = 0xFFFFFFFF};
+
+        // Every way a stage reads or writes a buffer: through a view, as indices, as ExecuteIndirect's records.
+        constexpr D3D12_BARRIER_ACCESS SHADER_ACCESS = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER;
+        constexpr D3D12_BARRIER_ACCESS ANY_BUFFER_ACCESS = SHADER_ACCESS | D3D12_BARRIER_ACCESS_INDEX_BUFFER | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT |
+                                                           D3D12_BARRIER_ACCESS_COPY_SOURCE | D3D12_BARRIER_ACCESS_COPY_DEST;
+
+        // Shaders write; an indirect dispatch reads its group counts, and a draw its records, in the indirect stage too.
+        D3D12_BARRIER_SYNC toSync(PipelineStage stages, bool reads)
+        {
+            D3D12_BARRIER_SYNC sync = D3D12_BARRIER_SYNC_NONE;
+            if (hasStage(stages, PipelineStage::COMPUTE))
+                sync |= D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+            if (hasStage(stages, PipelineStage::GRAPHICS))
+                sync |= D3D12_BARRIER_SYNC_DRAW;
+            if (reads && sync != D3D12_BARRIER_SYNC_NONE)
+                sync |= D3D12_BARRIER_SYNC_EXECUTE_INDIRECT;
+            return sync;
+        }
+
+        // D3D12_BARRIER_ACCESS_NO_ACCESS is a bit of its own, not 0, so the bits start from COMMON (0).
+        D3D12_BARRIER_ACCESS toReadAccess(PipelineStage stages)
+        {
+            D3D12_BARRIER_ACCESS access = D3D12_BARRIER_ACCESS_COMMON;
+            if (hasStage(stages, PipelineStage::COMPUTE))
+                access |= SHADER_ACCESS | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT;
+            if (hasStage(stages, PipelineStage::GRAPHICS))
+                access |= SHADER_ACCESS | D3D12_BARRIER_ACCESS_INDEX_BUFFER | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT;
+            return access;
+        }
+
+        D3D12_BUFFER_BARRIER bufferBarrier(ID3D12Resource *resource, D3D12_BARRIER_SYNC syncBefore, D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_SYNC syncAfter,
+                                           D3D12_BARRIER_ACCESS accessAfter)
+        {
+            return {.SyncBefore = syncBefore, .SyncAfter = syncAfter, .AccessBefore = accessBefore, .AccessAfter = accessAfter, .pResource = resource, .Offset = 0, .Size = UINT64_MAX};
+        }
+
+        void globalBarrier(ID3D12GraphicsCommandList7 *list, D3D12_BARRIER_SYNC syncBefore, D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_SYNC syncAfter, D3D12_BARRIER_ACCESS accessAfter)
+        {
+            const D3D12_GLOBAL_BARRIER barrier = {.SyncBefore = syncBefore, .SyncAfter = syncAfter, .AccessBefore = accessBefore, .AccessAfter = accessAfter};
+            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_GLOBAL, .NumBarriers = 1, .pGlobalBarriers = &barrier};
+            list->Barrier(1, &group);
+        }
+
+        uint64_t alignUp(uint64_t value, uint64_t alignment)
+        {
+            return (value + alignment - 1) / alignment * alignment;
+        }
     }
 
     D3D12CommandBuffer::D3D12CommandBuffer(D3D12Device &device) : device(device) {}
@@ -75,9 +123,13 @@ namespace rasm::rhi
         list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
         list->SetComputeRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
         pipeline = nullptr;
+        computeState = nullptr;
+        boundState = nullptr;
         cullMode = CullMode::NONE;
         firstInstance = 0;
+        drawConstantsSet = true;
         timestamps.clear();
+        readbackRows.clear();
         return true;
     }
 
@@ -97,13 +149,19 @@ namespace rasm::rhi
         return true;
     }
 
+    // From UNKNOWN the contents go: a render target, depth or storage texture is discarded, which is also the first use
+    // that a texture placed over others needs (RenderContext's transient targets).
     bool D3D12CommandBuffer::transitionTexture(Texture *texture, TextureUsage oldUsage, TextureUsage newUsage)
     {
         D3D12TextureState before;
         D3D12TextureState after;
         if (newUsage == TextureUsage::UNKNOWN || !getTextureState(oldUsage, before) || !getTextureState(newUsage, after))
             return false;
-        const D3D12_TEXTURE_BARRIER barrier = textureBarrier(static_cast<D3D12Texture *>(texture)->resource.Get(), before, after, ALL_SUBRESOURCES);
+        ID3D12Resource *resource = static_cast<D3D12Texture *>(texture)->resource.Get();
+        D3D12_TEXTURE_BARRIER barrier = textureBarrier(resource, before, after, ALL_SUBRESOURCES);
+        constexpr D3D12_RESOURCE_FLAGS DISCARDABLE = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (oldUsage == TextureUsage::UNKNOWN && (resource->GetDesc().Flags & DISCARDABLE) != 0)
+            barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
         const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = 1, .pTextureBarriers = &barrier};
         list->Barrier(1, &group);
         return true;
@@ -168,23 +226,38 @@ namespace rasm::rhi
         list->RSSetScissorRects(1, &rect);
     }
 
+    // The next draw sets the state of the new cull mode.
     void D3D12CommandBuffer::setCullMode(CullMode mode)
     {
         cullMode = mode;
-        if (pipeline != nullptr)
-            setPipelineState();
     }
 
+    // Draws and dispatches share the list's pipeline state, which each sets before it runs (setGraphicsState, dispatch).
     void D3D12CommandBuffer::bindPipeline(Pipeline *newPipeline)
     {
-        pipeline = static_cast<D3D12Pipeline *>(newPipeline);
+        auto *bound = static_cast<D3D12Pipeline *>(newPipeline);
+        if (bound->compute)
+        {
+            computeState = bound->states[0].Get();
+            setState(computeState);
+            return;
+        }
+        pipeline = bound;
         list->IASetPrimitiveTopology(pipeline->topology);
-        setPipelineState();
+        setGraphicsState();
     }
 
-    void D3D12CommandBuffer::setPipelineState()
+    void D3D12CommandBuffer::setState(ID3D12PipelineState *state)
     {
-        list->SetPipelineState(pipeline->states[static_cast<uint32_t>(cullMode)].Get());
+        if (state == boundState)
+            return;
+        list->SetPipelineState(state);
+        boundState = state;
+    }
+
+    void D3D12CommandBuffer::setGraphicsState()
+    {
+        setState(pipeline->states[static_cast<uint32_t>(cullMode)].Get());
     }
 
     void D3D12CommandBuffer::bindIndexBuffer(Buffer *buffer, uint64_t offset, Format indexType)
@@ -199,42 +272,56 @@ namespace rasm::rhi
     // The heaps were set in begin(): every shader indexes them directly.
     void D3D12CommandBuffer::bindDescriptorSet(Pipeline * /*pipeline*/, DescriptorSet * /*descriptorSet*/, uint32_t /*setIndex*/) {}
 
-    void D3D12CommandBuffer::pushConstants(Pipeline * /*pipeline*/, const void *data, uint32_t size, uint32_t offset)
+    // Graphics and compute have root arguments of their own: the constants go to the side the pipeline is on.
+    void D3D12CommandBuffer::pushConstants(Pipeline *bound, const void *data, uint32_t size, uint32_t offset)
     {
-        list->SetGraphicsRoot32BitConstants(PUSH_CONSTANTS_ROOT, size / 4, data, offset / 4);
+        if (static_cast<D3D12Pipeline *>(bound)->compute)
+            list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, size / 4, data, offset / 4);
+        else
+            list->SetGraphicsRoot32BitConstants(PUSH_CONSTANTS_ROOT, size / 4, data, offset / 4);
     }
 
     // SV_InstanceID starts at 0 whatever the first instance is, so getInstanceIndex adds the draw constants' second word.
     // A direct draw is the only draw of its call: index 0, as Vulkan's DrawIndex.
     void D3D12CommandBuffer::setDrawConstants(uint32_t first)
     {
-        if (first == firstInstance)
+        if (drawConstantsSet && first == firstInstance)
             return;
         const uint32_t words[DRAW_CONSTANTS_WORDS] = {0, first};
         list->SetGraphicsRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, words, 0);
         firstInstance = first;
+        drawConstantsSet = true;
     }
 
     void D3D12CommandBuffer::draw(uint32_t vertexCount, uint32_t instanceCount)
     {
+        setGraphicsState();
         setDrawConstants(0);
         list->DrawInstanced(vertexCount, instanceCount, 0, 0);
     }
 
     void D3D12CommandBuffer::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t vertexOffset, uint32_t firstIndex, uint32_t first)
     {
+        setGraphicsState();
         setDrawConstants(first);
         list->DrawIndexedInstanced(indexCount, instanceCount, firstIndex, static_cast<INT>(vertexOffset), first);
     }
 
-    void D3D12CommandBuffer::drawIndexedIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
+    // ExecuteIndirect counts each draw's index in its call into the draw constants' first word (the command signature's
+    // incrementing constant), which leaves the draw constants unknown after it. The records are Vulkan's.
+    void D3D12CommandBuffer::drawIndexedIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
     {
-        logNotYet("drawIndexedIndirect (ExecuteIndirect)", 7);
+        setGraphicsState();
+        list->ExecuteIndirect(device.getDrawSignature(stride), drawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset, nullptr, 0);
+        drawConstantsSet = false;
     }
 
-    void D3D12CommandBuffer::drawIndexedIndirectCount(Buffer * /*buffer*/, uint64_t /*offset*/, Buffer * /*countBuffer*/, uint64_t /*countOffset*/, uint32_t /*maxDrawCount*/, uint32_t /*stride*/)
+    void D3D12CommandBuffer::drawIndexedIndirectCount(Buffer *buffer, uint64_t offset, Buffer *countBuffer, uint64_t countOffset, uint32_t maxDrawCount, uint32_t stride)
     {
-        logNotYet("drawIndexedIndirectCount (ExecuteIndirect with a count)", 7);
+        setGraphicsState();
+        list->ExecuteIndirect(device.getDrawSignature(stride), maxDrawCount, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset,
+                              static_cast<D3D12Buffer *>(countBuffer)->resource.Get(), countOffset);
+        drawConstantsSet = false;
     }
 
     void D3D12CommandBuffer::drawMeshTasksIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
@@ -242,40 +329,111 @@ namespace rasm::rhi
         logNotYet("drawMeshTasksIndirect (mesh shaders)", 8);
     }
 
-    void D3D12CommandBuffer::dispatch(uint32_t /*groupCountX*/, uint32_t /*groupCountY*/, uint32_t /*groupCountZ*/)
+    void D3D12CommandBuffer::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
     {
-        logNotYet("dispatch (compute pipelines)", 6);
+        setState(computeState);
+        list->Dispatch(groupCountX, groupCountY, groupCountZ);
     }
 
-    void D3D12CommandBuffer::dispatchIndirect(Buffer * /*buffer*/, uint64_t /*offset*/)
+    void D3D12CommandBuffer::dispatchIndirect(Buffer *buffer, uint64_t offset)
     {
-        logNotYet("dispatchIndirect", 7);
+        setState(computeState);
+        list->ExecuteIndirect(device.getDispatchSignature(), 1, static_cast<D3D12Buffer *>(buffer)->resource.Get(), offset, nullptr, 0);
     }
 
-    void D3D12CommandBuffer::memoryBarrier(PipelineStage /*before*/, PipelineStage /*after*/)
+    // A global barrier, as Vulkan's memory barrier: the writes before it (shaders write buffers only through their UAVs)
+    // reach every read and write after it. Reads before it only have to finish. The host needs no barrier: its writes are
+    // seen by the next submit, and the GPU's by the host once the submit's fence is reached.
+    void D3D12CommandBuffer::memoryBarrier(PipelineStage before, PipelineStage after)
     {
-        logNotYet("memoryBarrier (the global barrier for storage buffers)", 6);
+        const D3D12_BARRIER_SYNC syncBefore = toSync(before, false);
+        const D3D12_BARRIER_SYNC syncAfter = toSync(after, true);
+        if (syncBefore == D3D12_BARRIER_SYNC_NONE || syncAfter == D3D12_BARRIER_SYNC_NONE)
+            return;
+        globalBarrier(list.Get(), syncBefore, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, syncAfter, toReadAccess(after));
     }
 
+    // Textures placed in the same memory: the next one's attachment and storage writes wait for every use of the ones
+    // there before, as on Vulkan. A global barrier names no layout, so it covers the storage writes; each new texture's
+    // first barrier comes from UNKNOWN, after all earlier work, and discards (transitionTexture), which D3D12 asks of the
+    // first use of a texture placed over others.
     void D3D12CommandBuffer::aliasingBarrier()
     {
-        logNotYet("aliasingBarrier (placed textures)", 6);
+        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_ALL_SHADING,
+                      D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
     }
 
-    void D3D12CommandBuffer::copyBuffers(Buffer * /*src*/, const BufferCopy * /*copies*/, uint32_t /*copyCount*/)
+    // The copies may overwrite what earlier commands of this list read or write, and any later command may read the
+    // result. Earlier submits are done before this one starts.
+    void D3D12CommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
-        logNotYet("copyBuffers (buffer uploads)", 6);
+        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS | D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY,
+                      D3D12_BARRIER_ACCESS_COPY_DEST);
+        ID3D12Resource *source = static_cast<D3D12Buffer *>(src)->resource.Get();
+        for (uint32_t i = 0; i < copyCount; ++i)
+        {
+            const BufferCopy &copy = copies[i];
+            list->CopyBufferRegion(static_cast<D3D12Buffer *>(copy.dst)->resource.Get(), copy.dstOffset, source, copy.srcOffset, copy.size);
+        }
+        globalBarrier(list.Get(), D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_ALL, ANY_BUFFER_ACCESS);
     }
 
-    void D3D12CommandBuffer::copyToTextures(Buffer * /*src*/, const TextureCopy * /*copies*/, uint32_t /*copyCount*/)
+    // A texture's first copy of its fill discards it (UNDEFINED to COPY_DEST); a fill that an earlier batch began left it
+    // in COPY_DEST. After its fill's last copy it goes to SHADER_RESOURCE, the layout of a sampled texture. Each copy
+    // takes rows [y, y + height) of a mip of layer 0, their rows rowPitch bytes apart in the staging ring (256-byte
+    // multiples, DeviceFacts::copyRowAlignment), from a 512-byte aligned offset. A block-compressed mip's copy covers
+    // whole blocks, as D3D12 lays it out.
+    void D3D12CommandBuffer::copyToTextures(Buffer *src, const TextureCopy *copies, uint32_t copyCount)
     {
-        logNotYet("copyToTextures (texture uploads)", 6);
+        D3D12TextureState discarded;
+        D3D12TextureState copyState;
+        D3D12TextureState sampled;
+        getTextureState(TextureUsage::UNKNOWN, discarded);
+        getTextureState(TextureUsage::TRANSFER_DST, copyState);
+        getTextureState(TextureUsage::SAMPLED, sampled);
+        std::vector<D3D12_TEXTURE_BARRIER> barriers;
+        for (uint32_t i = 0; i < copyCount; ++i)
+        {
+            if (copies[i].discard)
+                barriers.push_back(textureBarrier(static_cast<D3D12Texture *>(copies[i].dst)->resource.Get(), discarded, copyState, ALL_SUBRESOURCES));
+        }
+        if (!barriers.empty())
+        {
+            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = static_cast<UINT32>(barriers.size()), .pTextureBarriers = barriers.data()};
+            list->Barrier(1, &group);
+        }
+
+        ID3D12Resource *source = static_cast<D3D12Buffer *>(src)->resource.Get();
+        barriers.clear();
+        for (uint32_t i = 0; i < copyCount; ++i)
+        {
+            const TextureCopy &copy = copies[i];
+            auto *texture = static_cast<D3D12Texture *>(copy.dst);
+            const FormatBlock block = getFormatBlock(texture->desc.format);
+            const uint64_t width = alignUp(std::max(1u, texture->desc.width >> copy.mip), block.width);
+            const uint64_t mipHeight = alignUp(std::max(1u, texture->desc.height >> copy.mip), block.height);
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {.Offset = copy.srcOffset,
+                                                                  .Footprint = {.Format = texture->resource->GetDesc().Format,
+                                                                                .Width = static_cast<UINT>(width),
+                                                                                .Height = static_cast<UINT>(std::min<uint64_t>(alignUp(copy.height, block.height), mipHeight - copy.y)),
+                                                                                .Depth = 1,
+                                                                                .RowPitch = copy.rowPitch}};
+            const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = texture->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = copy.mip};
+            const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = source, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = footprint};
+            list->CopyTextureRegion(&to, 0, copy.y, 0, &from, nullptr);
+            if (copy.last)
+                barriers.push_back(textureBarrier(texture->resource.Get(), copyState, {sampled.layout, D3D12_BARRIER_SYNC_ALL, sampled.access}, ALL_SUBRESOURCES));
+        }
+        if (!barriers.empty())
+        {
+            const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = static_cast<UINT32>(barriers.size()), .pTextureBarriers = barriers.data()};
+            list->Barrier(1, &group);
+        }
     }
 
-    // The texture leaves its state for COPY_SOURCE only around the copy, as on Vulkan. The rows are packed: a pitch that
-    // D3D12 takes only with unrestricted copy pitches, or when it is a multiple of 256 bytes at a 512-byte offset. A depth
-    // texture gives its depth plane, 4 bytes a texel, and only whole: D3D12 copies no part of a depth texture. The host
-    // reads the buffer after the submit's fence, and the end of the submit makes the copy visible to it.
+    // The texture leaves its state for COPY_SOURCE only around the copy, as on Vulkan. The rows land packed in dst. A
+    // depth texture gives its depth plane, 4 bytes a texel, and only whole: D3D12 copies no part of a depth texture. The
+    // host reads the buffer after the submit's fence, and the end of the submit makes the copy visible to it.
     void D3D12CommandBuffer::copyFromTexture(Texture *src, TextureUsage state, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
         auto *texture = static_cast<D3D12Texture *>(src);
@@ -283,18 +441,40 @@ namespace rasm::rhi
         const uint64_t rowPitch = depth ? uint64_t{4} * width : getTextureLevelSize(src->desc.format, width, 1);
         if (depth && (width != std::max(1u, src->desc.width >> mip) || height != std::max(1u, src->desc.height >> mip)))
         {
-            logNotYet("a readback of part of a depth texture", 6);
-            return;
-        }
-        if (!device.hasUnrestrictedCopyPitch() && (rowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0 || dstOffset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0))
-        {
-            logNotYet("a readback whose rows are not a multiple of 256 bytes, on a device without unrestricted copy pitches,", 6);
+            spdlog::error("D3D12 copies only a whole mip of a depth texture ('{}').", src->desc.name);
             return;
         }
         D3D12TextureState before;
         D3D12TextureState copy;
         if (state == TextureUsage::UNKNOWN || !getTextureState(state, before) || !getTextureState(TextureUsage::TRANSFER_SRC, copy))
             return;
+
+        // Without unrestricted copy pitches a texture's rows go to a buffer 256 bytes apart, from a 512-byte aligned
+        // offset: they land in a buffer of their own first, and a copy per row packs them into dst.
+        const bool padded = !device.hasUnrestrictedCopyPitch() && (rowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0 || dstOffset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0);
+        const uint64_t pitch = padded ? alignUp(rowPitch, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT) : rowPitch;
+        ID3D12Resource *target = static_cast<D3D12Buffer *>(dst)->resource.Get();
+        if (padded)
+        {
+            const D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT};
+            const D3D12_RESOURCE_DESC1 rowsDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                                                   .Width = pitch * height,
+                                                   .Height = 1,
+                                                   .DepthOrArraySize = 1,
+                                                   .MipLevels = 1,
+                                                   .SampleDesc = {.Count = 1},
+                                                   .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+            ComPtr<D3D12MA::Allocation> rows;
+            const HRESULT result = device.getAllocator()->CreateResource3(&allocationDesc, &rowsDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, 0, nullptr, &rows, IID_NULL, nullptr);
+            if (FAILED(result))
+            {
+                spdlog::error("D3D12: failed to create the rows of a readback of '{}': {}.", src->desc.name, toHresultString(result));
+                return;
+            }
+            target = rows->GetResource();
+            readbackRows.push_back(rows);
+        }
+
         const D3D12_BARRIER_SUBRESOURCE_RANGE range = {.IndexOrFirstMipLevel = mip,
                                                        .NumMipLevels = 1,
                                                        .FirstArraySlice = layer,
@@ -302,7 +482,7 @@ namespace rasm::rhi
                                                        .FirstPlane = 0,
                                                        .NumPlanes = hasStencilFormat(src->desc.format) ? 2u : 1u};
         D3D12_TEXTURE_BARRIER barrier = textureBarrier(texture->resource.Get(), before, copy, range);
-        D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = 1, .pTextureBarriers = &barrier};
+        const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_TEXTURE, .NumBarriers = 1, .pTextureBarriers = &barrier};
         list->Barrier(1, &group);
 
         // The footprint's format is the copied plane's (a depth texture gives its depth).
@@ -310,17 +490,24 @@ namespace rasm::rhi
         const uint32_t subresource = mip + layer * desc.MipLevels;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
         device.getD3D12Device()->GetCopyableFootprints(&desc, subresource, 1, 0, &footprint, nullptr, nullptr, nullptr);
-        footprint.Offset = dstOffset;
+        footprint.Offset = padded ? 0 : dstOffset;
         footprint.Footprint.Width = width;
         footprint.Footprint.Height = height;
-        footprint.Footprint.RowPitch = static_cast<UINT>(rowPitch);
-        const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = static_cast<D3D12Buffer *>(dst)->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = footprint};
+        footprint.Footprint.RowPitch = static_cast<UINT>(pitch);
+        const D3D12_TEXTURE_COPY_LOCATION to = {.pResource = target, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = footprint};
         const D3D12_TEXTURE_COPY_LOCATION from = {.pResource = texture->resource.Get(), .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = subresource};
         const D3D12_BOX box = {.left = 0, .top = 0, .front = 0, .right = width, .bottom = height, .back = 1};
         list->CopyTextureRegion(&to, 0, 0, 0, &from, depth ? nullptr : &box);
 
         barrier = textureBarrier(texture->resource.Get(), copy, before, range);
         list->Barrier(1, &group);
+        if (!padded)
+            return;
+        const D3D12_BUFFER_BARRIER rowsBarrier = bufferBarrier(target, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        const D3D12_BARRIER_GROUP rowsGroup = {.Type = D3D12_BARRIER_TYPE_BUFFER, .NumBarriers = 1, .pBufferBarriers = &rowsBarrier};
+        list->Barrier(1, &rowsGroup);
+        for (uint32_t row = 0; row < height; ++row)
+            list->CopyBufferRegion(static_cast<D3D12Buffer *>(dst)->resource.Get(), dstOffset + row * rowPitch, target, row * pitch, rowPitch);
     }
 
     // getTimestamps reads the timestamp after the fence, once end() resolved it.

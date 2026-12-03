@@ -13,7 +13,9 @@ namespace rasm::rhi
     class D3D12Device;
 
     // A command allocator and a command list of its own, reset as a whole in begin(): like a Vulkan command buffer of
-    // RASM's, it is recorded again each time it is used, once the GPU is done with its last submit.
+    // RASM's, it is recorded again each time it is used, once the GPU is done with its last submit. A D3D12 command list
+    // has one pipeline state for draws and dispatches alike, so the graphics state is set again before a draw that
+    // follows a dispatch.
     class D3D12CommandBuffer final : public CommandBuffer
     {
     public:
@@ -47,16 +49,21 @@ namespace rasm::rhi
         ID3D12CommandList*          getCommandList() const;
 
     private:
-        void                        setPipelineState();
+        void                        setState(ID3D12PipelineState* state);
+        void                        setGraphicsState();
         void                        setDrawConstants(uint32_t firstInstance);
 
         D3D12Device&                            device;
         ComPtr<ID3D12CommandAllocator>          allocator;
         ComPtr<ID3D12GraphicsCommandList7>      list;
         D3D12Pipeline*                          pipeline            = nullptr;  // the bound graphics pipeline, whose state follows the cull mode
+        ID3D12PipelineState*                    computeState        = nullptr;  // the bound compute pipeline's
+        ID3D12PipelineState*                    boundState          = nullptr;  // the list's pipeline state, graphics or compute
         CullMode                                cullMode            = CullMode::NONE;
         uint32_t                                firstInstance       = 0;        // the draw constants' second word, as last set
+        bool                                    drawConstantsSet    = false;    // false after an indirect draw, which counted the first word up
         std::vector<std::pair<D3D12QueryPool*, uint32_t>> timestamps;          // written since begin(), resolved in end()
+        std::vector<ComPtr<D3D12MA::Allocation>> readbackRows;                  // copyFromTexture's padded rows, kept until the next begin()
     };
 }
 // clang-format on

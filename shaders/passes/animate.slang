@@ -272,12 +272,13 @@ float3x4 mulAffine(float3x4 a, float3x4 b)
     return m;
 }
 
+// Threads of the dispatch wrote the rows (storeRows) before a barrier: loadWritten (gpuPtr.slang).
 float3x4 loadRows(GpuPtr<float4> rows)
 {
     float3x4 m;
-    m[0] = rows[0];
-    m[1] = rows[1];
-    m[2] = rows[2];
+    m[0] = loadWritten(rows, 0);
+    m[1] = loadWritten(rows, 1);
+    m[2] = loadWritten(rows, 2);
     return m;
 }
 
@@ -309,7 +310,7 @@ float getMorphGrowth(GpuPtr<AnimationFrame> frame, GpuPtr<AnimationMeshData> mes
         return 0.0;
     float growth = 0.0;
     for (uint t = 0; t < morphed.morphTargetCount; ++t)
-        growth += abs((*frame).weights[entity.firstWeight + subMesh.firstWeight + t]) * (*mesh).morphRadii[subMesh.firstMorphRadius + t];
+        growth += abs(loadWritten((*frame).weights, entity.firstWeight + subMesh.firstWeight + t)) * (*mesh).morphRadii[subMesh.firstMorphRadius + t];
     return growth;
 }
 

@@ -4,18 +4,23 @@
 #include "rhi/device.h"
 #include "rhi/d3d12/d3d12Types.h"
 #include "rhi/d3d12/d3d12DescriptorHeap.h"
+#include "rhi/d3d12/d3d12PipelineCache.h"
 #include "rhi/d3d12/d3d12Queue.h"
 
 #include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rasm::rhi
 {
     // The D3D12 device (development plan, phase 6, "D3D12 (tier A)"): Agility SDK 1.619 made through a device factory, so
-    // no executable needs a D3D12SDKVersion export; shader model 6.6, enhanced barriers and resource binding tier 3, or
-    // one error. So far it brings up the device, its queue and fences, render targets, readbacks, full-screen passes,
-    // timestamps and the DXGI swapchain; the rest of the RHI (storage buffers, sampled textures, uploads, compute,
-    // indirect draws) fails with an error that names the PR that brings it.
+    // no executable needs a D3D12SDKVersion export; shader model 6.6, enhanced barriers, resource binding tier 3 and
+    // ExecuteIndirect tier 1.1 (incrementing constants), or one error. It has buffers with their views in the
+    // shader-visible heap, sampled and storage textures, placed textures, uploads, readbacks, graphics and compute
+    // pipelines with a pipeline library, indirect draws and dispatches, timestamps and the DXGI swapchain, on one direct
+    // queue. Mesh shaders, 64-bit atomics and the other queues fail with an error that names the PR that brings them.
     class D3D12Device final : public Device
     {
     public:
@@ -76,6 +81,7 @@ namespace rasm::rhi
         VRAMStats                   queryVRAMStats() override;
         void                        waitIdle() override;
         ID3D12Device10*             getD3D12Device() const;
+        D3D12MA::Allocator*         getAllocator() const;
         ID3D12RootSignature*        getRootSignature() const;
         ID3D12DescriptorHeap*       getResourceHeap() const;
         ID3D12DescriptorHeap*       getSamplerHeap() const;
@@ -83,6 +89,8 @@ namespace rasm::rhi
         D3D12_CPU_DESCRIPTOR_HANDLE getDsv(uint32_t slot) const;
         D3D12Queue*                 getGraphicsQueue() const;
         IDXGIFactory6*              getDxgiFactory() const;
+        ID3D12CommandSignature*     getDrawSignature(uint32_t stride);
+        ID3D12CommandSignature*     getDispatchSignature() const;
         bool                        hasUnrestrictedCopyPitch() const;
         void                        checkDeviceRemoved(HRESULT result);
         bool                        createRenderTargetViews(D3D12Texture& texture);
@@ -92,6 +100,10 @@ namespace rasm::rhi
         bool                        createFactory(const DeviceDesc& desc);
         bool                        createDeviceOnAdapter(std::string& reason);
         bool                        createRootSignature();
+        bool                        createPools();
+        ComPtr<ID3D12CommandSignature> createDrawSignature(uint32_t stride);
+        void                        createBufferViews(D3D12Buffer& buffer, uint64_t width);
+        bool                        finishTexture(D3D12Texture& texture);
         static void                 onDebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void* context);
 
         HMODULE                         warpLibrary             = nullptr;  // RASM_D3D12_WARP's d3d10warp.dll, loaded before the device
@@ -103,16 +115,24 @@ namespace rasm::rhi
         DWORD                           messageCookie           = 0;
         ComPtr<D3D12MA::Allocator>      allocator;
         ComPtr<ID3D12RootSignature>     rootSignature;
+        ComPtr<D3D12MA::Pool>           hostWritePool;                      // buffers the CPU writes and shaders read and write
+        ComPtr<D3D12MA::Pool>           hostReadPool;                       // buffers shaders write and the CPU reads
+        ComPtr<ID3D12CommandSignature>  drawSignature;                      // an indexed draw of DeviceFacts::indirectDrawStride bytes
+        ComPtr<ID3D12CommandSignature>  dispatchSignature;
+        std::vector<std::pair<uint32_t, ComPtr<ID3D12CommandSignature>>> otherDrawSignatures;   // other strides, made when first drawn
+        std::mutex                      signatureMutex;
+        D3D12PipelineCache              pipelineCache;
         std::unique_ptr<D3D12Queue>     graphicsQueue;
         ComPtr<ID3D12Fence>             idleFence;
         uint64_t                        idleValue               = 0;
-        D3D12DescriptorHeap             resourceHeap;                       // CBV_SRV_UAV, shader-visible: ResourceDescriptorHeap
+        D3D12DescriptorHeap             resourceHeap;                       // CBV_SRV_UAV, shader-visible: ResourceDescriptorHeap (d3d12Types.h)
         D3D12DescriptorHeap             samplerHeap;                        // shader-visible: SamplerDescriptorHeap
         D3D12DescriptorHeap             rtvHeap;
         D3D12DescriptorHeap             dsvHeap;
         NativeWindow                    window                  = {};       // the main window's (DeviceDesc::window); type NONE headless
         double                          nanosecondsPerTick      = 0.0;
         uint32_t                        sampleCounts            = 1;
+        bool                            heapTier2               = false;    // any textures share a heap; tier 1 keeps render targets apart
         bool                            unrestrictedCopyPitch   = false;    // copies between buffers and textures take any row pitch and offset
         bool                            validation              = false;
         bool                            removedReported         = false;
