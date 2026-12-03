@@ -1826,8 +1826,8 @@ namespace rasm
 
     float RenderContext::takeCpuWaitMs()
     {
-        // The frames' uploads wait for the GPU too, before reusing a batch (UploadManager::flush).
-        const uint64_t nanoseconds = std::exchange(impl->waitNanoseconds, 0) + impl->uploads.takeWaitNanoseconds();
+        // The uploads wait for the GPU too, before reusing a batch or ring space (UploadManager::flush, allocate).
+        const uint64_t nanoseconds = std::exchange(impl->waitNanoseconds, 0) + impl->uploads.takeWaitNanoseconds() + impl->transferUploads.takeWaitNanoseconds();
         return static_cast<float>(static_cast<double>(nanoseconds) / 1.0e6);
     }
 

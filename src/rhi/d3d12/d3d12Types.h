@@ -35,6 +35,7 @@ namespace rasm::rhi
     // constants (D3D12CommandBuffer::pushConstants): read through the constant cache, where every thread reads the same
     // words (P39).
     constexpr uint32_t                  SCENE_CONSTANTS_ROOT    = 2;
+    constexpr uint32_t                  ZERO_CONSTANTS_BYTES    = 4096;     // b2's zeros before a scene data is named: more than a SceneData
 
     // The shader-visible resource heap, which every shader indexes directly: a bindless texture's slot is its heap index
     // (getTexture reads the low 16 bits of its index), the storage images follow at STORAGE_IMAGE_HEAP_BASE

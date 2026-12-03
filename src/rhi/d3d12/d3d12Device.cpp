@@ -252,6 +252,7 @@ namespace rasm::rhi
         otherDrawSignatures.clear();
         hostWritePool.Reset();
         hostReadPool.Reset();
+        zeroConstants.Reset();
         rootSignature.Reset();
         resourceHeap.destroy();
         samplerHeap.destroy();
@@ -382,7 +383,7 @@ namespace rasm::rhi
             return false;
         viewAddresses = std::make_unique<std::atomic<uint64_t>[]>((RESOURCE_HEAP_CAPACITY - BUFFER_VIEW_HEAP_BASE) / 2);
         ComPtr<ID3DBlob> rootSignatureBlob;
-        if (!createRootSignature(rootSignatureBlob) || !createPools())
+        if (!createRootSignature(rootSignatureBlob) || !createPools() || !createZeroConstants())
             return false;
 
         // Copies between buffers and textures put each row at a multiple of 256 bytes, from an offset that is a multiple
@@ -602,6 +603,34 @@ namespace rasm::rhi
         return true;
     }
 
+    // What b2 holds until push constants name a scene data (D3D12CommandBuffer::begin, pushConstants): zeros, as a
+    // committed resource starts, so a shader that reads (*scene) with no scene reads zeros, never an unbound root view.
+    bool D3D12Device::createZeroConstants()
+    {
+        // Not through D3D12MA, whose default pools skip the zeroing (D3D12MA_RECOMMENDED_ALLOCATOR_FLAGS).
+        const D3D12_HEAP_PROPERTIES heap = {.Type = D3D12_HEAP_TYPE_DEFAULT};
+        const D3D12_RESOURCE_DESC1 resourceDesc = {.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                                                   .Width = ZERO_CONSTANTS_BYTES,
+                                                   .Height = 1,
+                                                   .DepthOrArraySize = 1,
+                                                   .MipLevels = 1,
+                                                   .SampleDesc = {.Count = 1},
+                                                   .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+        const HRESULT result = device->CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &resourceDesc, D3D12_BARRIER_LAYOUT_UNDEFINED, nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(&zeroConstants));
+        if (FAILED(result))
+        {
+            spdlog::error("D3D12: failed to create the zero constants: {}.", toHresultString(result));
+            return false;
+        }
+        zeroConstants->SetName(L"Zero Constants");
+        return true;
+    }
+
+    D3D12_GPU_VIRTUAL_ADDRESS D3D12Device::getZeroConstantsAddress() const
+    {
+        return zeroConstants->GetGPUVirtualAddress();
+    }
+
     // An indexed draw whose draw constants' first word (getCallDrawIndex) ExecuteIndirect counts from 0 in each call.
     ComPtr<ID3D12CommandSignature> D3D12Device::createDrawSignature(uint32_t stride)
     {
@@ -659,8 +688,8 @@ namespace rasm::rhi
         // Vulkan's choice (VulkanDevice::createBuffer, P1, P35): a buffer the CPU may write, every one but a staged one,
         // is mapped video memory where the GPU has it; the CPU then writes the per-frame tables straight into it.
         // Counters the GPU's atomics add to and the CPU reads (gpuAtomics) are write-combined memory, which the CPU
-        // reads slowly, as it reads them once a frame: atomics on the cached memory of a readback took example 05's
-        // culling from 0.3 to 5.3 ms (P39).
+        // reads slowly, as it reads them once a frame: atomics on the cached memory of a readback made example 05's
+        // culling (Cull 1 and Cull 2) take 5.3 ms instead of 0.31 (P39).
         const bool counters = views && desc.hostReadable && desc.gpuAtomics;
         const bool gpuUpload = views && gpuUploadHeap && (!desc.hostReadable || counters) && (desc.hostVisible || !desc.staged);
         D3D12MA::ALLOCATION_DESC allocationDesc = {.HeapType = D3D12_HEAP_TYPE_DEFAULT};
@@ -719,8 +748,9 @@ namespace rasm::rhi
         return buffer;
     }
 
-    // Loads go through the raw SRV and stores and atomics through the raw UAV right after it, which gpuPtr.slang reaches
-    // as the SRV's index + 1.
+    // The reference names the raw SRV; gpuPtr.slang's loads, stores and atomics all go through the raw UAV right after
+    // it (the SRV's index + 1), which sees what the same dispatch wrote (P39). Its GPU address is kept for the scene
+    // data's constant buffer (getBufferAddress).
     void D3D12Device::createBufferViews(D3D12Buffer &buffer, uint64_t width)
     {
         const auto words = static_cast<UINT>(width / 4);

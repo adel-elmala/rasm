@@ -33,8 +33,8 @@
 //   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with
 //                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs, cpuWorkMs and
 //                      cpuThreadMs, and exampleExit writes them to <file.json>
-//   --stats-timers     with --stats, also every GPU timer's time per measured frame (FrameStats::gpuTimers, by name),
-//                      for tools/perf_compare.py --timers
+//   --stats-timers     with --stats, also every GPU timer's time per measured frame (FrameStats::gpuTimers, by name; a
+//                      name timed several times in a frame, once per view, adds up), for tools/perf_compare.py --timers
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
 //   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (vulkan runs every example; d3d12, with RASM_D3D12,
@@ -193,7 +193,11 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
                 auto found = std::find_if(args.timers.begin(), args.timers.end(), [&](const std::pair<std::string, std::vector<float>>& entry) { return entry.first == timer.name; });
                 if (found == args.timers.end())
                     found = args.timers.insert(args.timers.end(), {timer.name, {}});
-                found->second.push_back(timer.milliseconds);
+                // Seen before in this frame (another view's): its times add up.
+                if (found->second.size() == args.gpuFrameMs.size())
+                    found->second.back() += timer.milliseconds;
+                else
+                    found->second.push_back(timer.milliseconds);
             }
         }
     }
@@ -215,10 +219,14 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     return true;
 }
 
-// --stats' file: JSON with one list per time, a value per measured frame.
+// --stats' file: JSON with one list per time, a value per measured frame. A name (a timer's, which an application's
+// pass names) has its quotes and backslashes escaped.
 inline void writeStatsList(std::ofstream& file, const char* name, const std::vector<float>& values, const char* end)
 {
-    file << "  \"" << name << "\": [";
+    file << "  \"";
+    for (const char* c = name; *c != '\0'; ++c)
+        file << (*c == '"' || *c == '\\' ? "\\" : "") << *c;
+    file << "\": [";
     for (size_t i = 0; i < values.size(); ++i)
         file << (i == 0 ? "" : ", ") << values[i];
     file << "]" << end << "\n";

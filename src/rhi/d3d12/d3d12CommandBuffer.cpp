@@ -124,6 +124,8 @@ namespace rasm::rhi
         list->SetGraphicsRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
         list->SetComputeRoot32BitConstants(PUSH_CONSTANTS_ROOT, PUSH_CONSTANTS_SIZE / 4, ZEROS, 0);
         list->SetComputeRoot32BitConstants(DRAW_CONSTANTS_ROOT, DRAW_CONSTANTS_WORDS, ZEROS, 0);
+        list->SetGraphicsRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
+        list->SetComputeRootConstantBufferView(SCENE_CONSTANTS_ROOT, device.getZeroConstantsAddress());
         pipeline = nullptr;
         computeState = nullptr;
         boundState = nullptr;
@@ -284,8 +286,9 @@ namespace rasm::rhi
 
     // Graphics and compute have root arguments of their own: the constants go to the side the pipeline is on. The first
     // 8 bytes of RASM's push constants are the view's scene data (core.slang's PushConstants::scene), which the shaders
-    // read through the constant buffer at b2: a reference to a live buffer at a 256-byte aligned address sets it. Push
-    // constants of another kind may start with other bits; their shaders do not read b2.
+    // read through the constant buffer at b2: a reference to a live buffer at a 256-byte aligned address (each view's,
+    // SCENE_DATA_STRIDE) sets it, and any other first 8 bytes (null, push constants of another kind, whose shaders do not
+    // read b2) set zeros. A push that leaves the first 8 bytes keeps b2.
     void D3D12CommandBuffer::pushConstants(Pipeline *bound, const void *data, uint32_t size, uint32_t offset)
     {
         const bool compute = static_cast<D3D12Pipeline *>(bound)->compute;
@@ -297,9 +300,9 @@ namespace rasm::rhi
             return;
         uint64_t scene = 0;
         std::memcpy(&scene, data, sizeof(scene));
-        const D3D12_GPU_VIRTUAL_ADDRESS address = device.getBufferAddress(scene);
+        D3D12_GPU_VIRTUAL_ADDRESS address = device.getBufferAddress(scene);
         if (address == 0 || address % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT != 0)
-            return;
+            address = device.getZeroConstantsAddress();
         if (compute)
             list->SetComputeRootConstantBufferView(SCENE_CONSTANTS_ROOT, address);
         else
