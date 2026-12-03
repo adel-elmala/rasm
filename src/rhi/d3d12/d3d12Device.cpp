@@ -1526,8 +1526,16 @@ namespace rasm::rhi
         return static_cast<D3D12Fence *>(fence)->fence->GetCompletedValue();
     }
 
+    // D3D12MA's budget: DXGI's usage and budget as D3D12MA last asked for them, plus what it allocated or freed since. It
+    // asks again after 30 allocations and frees or, here, MEMORY_BUDGET_REFRESH_MS, so memory made outside it shows (P42).
     VRAMStats D3D12Device::queryVRAMStats()
     {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - budgetFetched >= std::chrono::milliseconds(MEMORY_BUDGET_REFRESH_MS))
+        {
+            allocator->SetCurrentFrameIndex(++budgetFetches);
+            budgetFetched = now;
+        }
         D3D12MA::Budget local = {};
         D3D12MA::Budget system = {};
         allocator->GetBudget(&local, &system);

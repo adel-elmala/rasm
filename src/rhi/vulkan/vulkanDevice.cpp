@@ -1904,11 +1904,18 @@ namespace rasm::rhi
         return true;
     }
 
-    // From VMA's budget, as D3D12 takes D3D12MA's: the driver's usage and budget as VMA last fetched them (at the start,
-    // then after every 30 allocations and frees), plus the blocks VMA made or freed since. Asking the driver itself
-    // (vkGetPhysicalDeviceMemoryProperties2) is a call into the kernel, 1.4 us, which the frame stats paid every frame (P42).
+    // From VMA's budget, as D3D12 takes D3D12MA's: the driver's usage and budget as VMA last fetched them, plus the blocks
+    // VMA made or freed since. Asking the driver (vkGetPhysicalDeviceMemoryProperties2) is a call into the kernel, 1.4 us,
+    // which the frame stats paid in every measured frame (P42), so VMA asks it again only after 30 allocations and frees
+    // or, here, MEMORY_BUDGET_REFRESH_MS: memory made outside VMA (swapchain images, other processes) still shows.
     VRAMStats VulkanDevice::queryVRAMStats()
     {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - budgetFetched >= std::chrono::milliseconds(MEMORY_BUDGET_REFRESH_MS))
+        {
+            vmaSetCurrentFrameIndex(allocator, ++budgetFetches);
+            budgetFetched = now;
+        }
         VRAMStats vramStats{};
         const VkPhysicalDeviceMemoryProperties *memoryProperties = nullptr;
         vmaGetMemoryProperties(allocator, &memoryProperties);

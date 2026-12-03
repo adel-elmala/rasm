@@ -222,6 +222,7 @@ namespace rasm::rhi
         virtual glm::uvec2          getExtent() const = 0;
     };
 
+    constexpr uint32_t                  MEMORY_BUDGET_REFRESH_MS    = 250;  // queryVRAMStats asks the driver again after this long
     constexpr uint32_t                  MAX_SUBMIT_COMMAND_BUFFERS  = 8;
     constexpr uint32_t                  MAX_SUBMIT_WAITS            = 4;
     constexpr uint32_t                  MAX_SUBMIT_SWAPCHAINS       = 8;    // windows one submit waits for or presents
