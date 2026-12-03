@@ -36,7 +36,8 @@ with --backend, and the backend_* tests of rasm_image_tests, which render with a
 full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
 GPU-driven scenes of examples 01, 02, 04, 05, 09 and 11 are the default (development plan, phase 6, PR 7). Nothing is
 flagged: the table shows the gaps, which the PR explains. --warp runs the D3D12 side on WARP (RASM_D3D12_WARP, the NuGet package tools/image_tests.py
-fetches), which measures the CPU only.
+fetches), which measures the CPU only. --timers adds a table of every GPU timer (FrameStats::gpuTimers, the passes) of
+the examples on both backends (the examples' --stats-timers; median of the runs' medians), to find the passes a gap is in.
 """
 
 import argparse
@@ -123,6 +124,8 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
                    "--stats", str(stats), "--stats-warmup", str(args.warmup)]
     if backend:
         command += ["--backend", backend]
+    if args.timers and not example.startswith("backend_"):
+        command += ["--stats-timers"]
     try:
         proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900, env=env)
     except subprocess.TimeoutExpired as e:
@@ -136,7 +139,10 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     missing = [key for key, _ in METRICS if not frames.get(key) and key not in OPTIONAL_METRICS]
     if missing:
         sys.exit(f"{example} ({sha[:12]}) wrote no {', '.join(missing)} values")
-    return {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
+    values = {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
+    for name, times in frames.get("timers", {}).items():
+        values["timer:" + name] = statistics.median(times)
+    return values
 
 
 def summary(values):
@@ -158,6 +164,23 @@ def cell(value, iqr):
 
 def change(value, against):
     return "n/a" if value is None or against is None else f"{percent(value, against):+.1f} %"
+
+
+# --timers: each GPU timer of each example on both backends, in the order the frame recorded them.
+def timers_table(backend, examples, results):
+    header = f"| Workload | GPU timer | Vulkan | {backend.upper()} | {backend.upper()} / Vulkan |"
+    lines = [header, "|" + "---|" * (header.count("|") - 1)]
+    for example in examples:
+        keys = []
+        for name in ("vulkan", backend):
+            keys += [key for key in results[(name, example)] if key.startswith("timer:") and key not in keys]
+        for key in keys:
+            vulkan, _ = summary(results[("vulkan", example)].get(key, []))
+            other, _ = summary(results[(backend, example)].get(key, []))
+            ratio = "n/a" if vulkan is None or other is None or vulkan <= 0 else f"{other / vulkan:.2f}"
+            times = ["n/a" if value is None else f"{value:.3f}" for value in (vulkan, other)]
+            lines.append(f"| {example} | {key[len('timer:'):]} | {times[0]} | {times[1]} | {ratio} |")
+    return "GPU timers (the passes), milliseconds, median of the runs.\n\n" + "\n".join(lines) + "\n"
 
 
 # --backend: the head on Vulkan and on the other backend, interleaved; the table shows the other's change against Vulkan.
@@ -183,7 +206,7 @@ def compare_backends(args):
         for example in examples:
             for name, arm_env in order:
                 for key, value in run(head, example, args, name, args.backend, arm_env).items():
-                    results[(name, example)][key].append(value)
+                    results[(name, example)].setdefault(key, []).append(value)
 
     header = f"| Workload | Time | Vulkan (IQR) | {args.backend.upper()} (IQR) | {args.backend.upper()} vs Vulkan |"
     lines = [header, "|" + "---|" * (header.count("|") - 1)]
@@ -196,6 +219,8 @@ def compare_backends(args):
     caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), Release, "
                f"headless 1920 x 1080, {device}. Head {head[:12]}.")
     table = caption + "\n\n" + "\n".join(lines) + "\n"
+    if args.timers:
+        table += "\n" + timers_table(args.backend, examples, results)
     print("\n" + table)
     if args.out:
         Path(args.out).write_text(table, encoding="utf-8")
@@ -214,6 +239,7 @@ def main():
     parser.add_argument("--out", help="also write the table as Markdown to this file")
     parser.add_argument("--backend", choices=["d3d12"], help="compare the head on Vulkan and on this backend instead of revisions")
     parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
+    parser.add_argument("--timers", action="store_true", help="with --backend: also a table of the examples' GPU timers")
     args = parser.parse_args()
     if args.warmup >= args.frames:
         sys.exit("--warmup must be less than --frames")
@@ -221,6 +247,8 @@ def main():
         sys.exit("--rounds must be 1 or more")
     if args.warp and args.backend != "d3d12":
         sys.exit("--warp is for --backend d3d12")
+    if args.timers and not args.backend:
+        sys.exit("--timers is for --backend")
     if args.backend:
         return compare_backends(args)
     args.examples = args.examples or ",".join(EXAMPLES)
