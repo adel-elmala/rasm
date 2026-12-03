@@ -77,11 +77,16 @@ namespace rasm::rhi
         pipeline = nullptr;
         cullMode = CullMode::NONE;
         firstInstance = 0;
+        timestamps.clear();
         return true;
     }
 
+    // The timestamps are resolved into their pools' readback buffers last, so the copies fall between none of them.
     bool D3D12CommandBuffer::end()
     {
+        for (const auto &[pool, index] : timestamps)
+            list->ResolveQueryData(pool->heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index, 1, pool->readback.Get(), static_cast<uint64_t>(index) * sizeof(uint64_t));
+        timestamps.clear();
         const HRESULT result = list->Close();
         if (FAILED(result))
         {
@@ -318,12 +323,12 @@ namespace rasm::rhi
         list->Barrier(1, &group);
     }
 
-    // Each timestamp is resolved into the pool's readback buffer at once, so getTimestamps reads it after the fence.
+    // getTimestamps reads the timestamp after the fence, once end() resolved it.
     void D3D12CommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         auto *d3d12Pool = static_cast<D3D12QueryPool *>(pool);
         list->EndQuery(d3d12Pool->heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index);
-        list->ResolveQueryData(d3d12Pool->heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, index, 1, d3d12Pool->readback.Get(), static_cast<uint64_t>(index) * sizeof(uint64_t));
+        timestamps.push_back({d3d12Pool, index});
     }
 
     ID3D12CommandList *D3D12CommandBuffer::getCommandList() const

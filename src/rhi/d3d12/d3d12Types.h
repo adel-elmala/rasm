@@ -85,7 +85,7 @@ namespace rasm::rhi
         ComPtr<ID3D12Fence>             fence;
     };
 
-    // Each timestamp is resolved into the readback buffer as it is written; getTimestamps reads them there.
+    // A command buffer resolves its timestamps into the readback buffer when it ends; getTimestamps reads them there.
     struct D3D12QueryPool : QueryPool
     {
         ComPtr<ID3D12QueryHeap>         heap;

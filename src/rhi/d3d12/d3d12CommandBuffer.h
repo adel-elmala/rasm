@@ -5,6 +5,8 @@
 #include "rhi/d3d12/d3d12Types.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rasm::rhi
 {
@@ -54,6 +56,7 @@ namespace rasm::rhi
         D3D12Pipeline*                          pipeline            = nullptr;  // the bound graphics pipeline, whose state follows the cull mode
         CullMode                                cullMode            = CullMode::NONE;
         uint32_t                                firstInstance       = 0;        // the draw constants' second word, as last set
+        std::vector<std::pair<D3D12QueryPool*, uint32_t>> timestamps;          // written since begin(), resolved in end()
     };
 }
 // clang-format on
