@@ -92,7 +92,7 @@ namespace rasm::rhi
         BoundGroups                 bound;                          // in the open pass
         WGPUBindGroup               passGroup           = nullptr;  // group 1: setPassTextures's, or the empty slots'
         WGPUBindGroup               materialGroup       = nullptr;  // group 2: setMaterialTextures's, or the empty slots'
-        Texture*                    materialTextures[MATERIAL_TEXTURES] = {};   // materialGroup's
+        Texture*                    materialTextures[MATERIAL_GROUP_TEXTURES] = {};   // materialGroup's
         Texture*                    attachments[MAX_COLOR_ATTACHMENTS + 1] = {};    // the open render pass's, which no group may bind
         uint8_t                     pushData[PUSH_CONSTANTS_BYTES] = {};
         bool                        pushChanged         = true;     // since the last slot was taken

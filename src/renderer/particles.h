@@ -95,6 +95,7 @@ namespace rasm
         ParticleCollisionView           collision[MAX_SCENES][MAX_FRAMES_IN_FLIGHT]                         = {};
         double                          clock                                                               = 0.0;
         bool                            simulate                                                            = false;    // this frame's step is written
+        std::vector<TextureHandle>      passTextures;                                                               // tier B: scratch, the emitters' textures a draw binds
     };
 
     // The view buffer's parts: the draws, then per group its count and place, the entries, the sort keys.

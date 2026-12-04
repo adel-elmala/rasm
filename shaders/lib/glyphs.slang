@@ -154,6 +154,21 @@ float4 getGlyphColor(PointData style, GlyphChunk chunk, Glyph glyph)
     return float4(decodeSrgb(color.r), decodeSrgb(color.g), decodeSrgb(color.b), color.a);
 }
 
+#if defined(RASM_WGSL)
+// Tier B: glyphCullPtr is a buffer of the atomic pool (Renderer::prepareGlyphCull), where only atomics reach: the header,
+// then each chunk slot's visible glyphs per LOD, which GlyphChunkSlot::counts holds on the other targets.
+GpuPtr<uint> getGlyphCounts(GpuPtr<SceneData> scene)
+{
+    GpuPtr<uint> header = { (*scene).glyphCullPtr.bits };
+    return header + uint(sizeof(GlyphCullHeader) / 4);
+}
+
+uint loadGlyphCount(GpuPtr<SceneData> scene, uint slot, uint lod)
+{
+    return atomicLoad(getGlyphCounts(scene), slot * MAX_MESH_LODS + lod);
+}
+#endif
+
 // The cull pass keeps a glyph chunk in view (cull.slang's countMain): a slot of the view's glyph buffer, its batches of
 // GLYPH_BATCH_GLYPHS, each a group of the glyph cull's dispatches, and a draw command per LOD of its shape. The batches
 // are taken with a compare-exchange that adds only what fits, so every batch below the final count is written; a chunk
@@ -194,8 +209,16 @@ bool appendGlyphChunk(GpuPtr<SceneData> scene, uint row, uint glyphCount, uint l
     storeField(chunk, firstBatch, GLYPH_CHUNK_FIRST_BATCH_OFFSET, first);
     storeField(chunk, firstCommand, GLYPH_CHUNK_FIRST_COMMAND_OFFSET, firstCommand);
     storeField(chunk, lodCount, GLYPH_CHUNK_LOD_COUNT_OFFSET, lodCount);
+#if defined(RASM_WGSL)
+    for (uint l = 0; l < MAX_MESH_LODS; ++l)
+    {
+        uint previous   = 0;
+        atomicExchange(getGlyphCounts(scene), slot * MAX_MESH_LODS + l, 0, previous);
+    }
+#else
     for (uint l = 0; l < MAX_MESH_LODS; ++l)
         storeField(chunk, counts[l], GLYPH_CHUNK_COUNTS_OFFSET + l * 4, 0);
+#endif
     for (uint b = 0; b < batches; ++b)
         (*scene).glyphBatchesPtr[first + b] = slot << 8 | b;
     return true;

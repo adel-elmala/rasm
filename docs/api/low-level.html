@@ -782,13 +782,6 @@ float takeCpuWaitMs();</pre>
   </div>
 </div>
 
-<div class="api" id="hasConservativeDepth">
-  <pre class="sig">bool hasConservativeDepth() const;</pre>
-  <div class="body">
-    <p>Whether a fragment shader may write conservative depth (<samp>SV_DepthLessEqual</samp>), which the points' shaders do: true on Vulkan and Direct3D 12, false on WebGPU, where the warm-up leaves the points' shaders out.</p>
-  </div>
-</div>
-
 <div class="api" id="bindsPassTextures">
   <pre class="sig">bool bindsPassTextures() const;</pre>
   <div class="body">
@@ -801,7 +794,7 @@ float takeCpuWaitMs();</pre>
 void addPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
 void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const DescriptorSetHandle&amp; bindlessSet, const uint32_t* slots, uint32_t count);</pre>
   <div class="body">
-    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 6 2D textures that filter, 4 that do not (depth, such as a light's 4 shadow cascades, and 32-bit floats; they share one nearest sampler), 3 cubes that filter, a multisampled color and depth texture and 2 storage images; one more of a kind, or a cube that does not filter (a point light's shadow), is left out with an error. The render graph also names a compute pass's storage target as its storage images. A draw's material textures go through <a href="#setMaterialTextures">setMaterialTextures</a> instead. On Vulkan and Direct3D 12 they do nothing.</p>
+    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 12 2D textures that filter, of at most 6 samplers (slot <var>k</var> reads with sampler <var>k</var> mod 6), 8 that do not (depth, such as shadow maps, 32-bit floats and 16-bit UNORM; they share one nearest sampler), 3 cubes that filter, 4 that do not (a point light's shadow), 3 multisampled colors and a multisampled depth, and 2 storage images; one more of a kind is left out with an error. The render graph also names a compute pass's storage target as its storage images. A draw's material textures go through <a href="#setMaterialTextures">setMaterialTextures</a> instead. On Vulkan and Direct3D 12 they do nothing.</p>
     <dl>
       <dt>textures, count</dt><dd>Handles of textures in the bindless set; a dead one is skipped, a repeated one kept once.</dd>
       <dt>bindlessSet, slots</dt><dd>The set and the slots of its storage images; slots of another set replace the ones named before.</dd>
@@ -812,9 +805,9 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const De
 <div class="api" id="setMaterialTextures">
   <pre class="sig">void setMaterialTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);</pre>
   <div class="body">
-    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, a material's textures for the draws up to the next call: a group of their own beside the pass's (tier B's group 2), which a shader's <code>getTexture(index)</code> finds after the pass's slots. The scene binds them per draw slot, when the material changes. A slot keeps its place: texture <var>i</var> goes in slot <var>i</var>, the material's <code>PbrSlot</code> order. Each render pass starts with none, and a texture that is an attachment of the open render pass is left out and samples as 0 (WebGPU refuses a texture bound and drawn into in one pass). On Vulkan and Direct3D 12 it does nothing.</p>
+    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, a material's textures for the draws up to the next call: a group of their own beside the pass's (tier B's group 2), which a shader's <code>getTexture(index)</code> finds after the pass's slots. The scene binds them per draw slot, when the material changes. A slot keeps its place: texture <var>i</var> goes in slot <var>i</var>, the material's <code>PbrSlot</code> order; a texture that does not filter (the seventh, a terrain's heights, or a 32-bit float one) takes the group's raw slot, which the pass's nearest sampler reads. Each render pass starts with none, and a texture that is an attachment of the open render pass is left out and samples as 0 (WebGPU refuses a texture bound and drawn into in one pass). On Vulkan and Direct3D 12 it does nothing.</p>
     <dl>
-      <dt>textures, count</dt><dd>At most 6 (<code>MAX_TEXTURE_SLOTS</code>), more are ignored. An invalid or dead handle leaves its slot empty; a texture that is not a 2D texture that filters is left out with an error. <code>nullptr</code> and 0 bind the empty group.</dd>
+      <dt>textures, count</dt><dd>At most 7: the 6 slots (<code>MAX_TEXTURE_SLOTS</code>), then one for the raw slot; more are ignored. An invalid or dead handle leaves its slot empty; a cube, a multisampled texture or a second texture that does not filter is left out with an error. <code>nullptr</code> and 0 bind the empty group.</dd>
     </dl>
   </div>
 </div>

@@ -298,7 +298,6 @@ namespace rasm::rhi
         facts.maxStorageBufferBytes = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
         facts.passTextures = true;
         facts.indirectDrawCount = false;
-        facts.conservativeDepth = false;
         facts.placedTextures = false;
         return true;
     }
@@ -943,10 +942,11 @@ namespace rasm::rhi
         return true;
     }
 
-    // Per-sample shading is WGSL's @interpolate(..., sample), which Slang's WGSL does not make yet.
+    // A fragment shader that reads its sample index (SV_SampleIndex, WGSL's @builtin(sample_index), core WebGPU) runs once
+    // per sample: the weighted composite's per-sample variant.
     bool WebGPUDevice::hasSampleRateShading() const
     {
-        return false;
+        return true;
     }
 
     bool WebGPUDevice::hasTimestamps(QueueType /*queueType*/) const

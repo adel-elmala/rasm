@@ -124,6 +124,14 @@ float getPointCoverage(PointVertex input, float distance2)
 #endif
 }
 
+// A point's depth, never nearer than its triangle's, which keeps the early depth test. WGSL has no such semantic: a
+// plain depth there, with the test after the shader.
+#if defined(RASM_WGSL)
+#define POINT_DEPTH                 SV_Depth
+#else
+#define POINT_DEPTH                 SV_DepthLessEqual
+#endif
+
 #if !defined(RASM_PICK)
 struct PointOutput
 {
@@ -131,7 +139,7 @@ struct PointOutput
 #if defined(RASM_MOTION_VECTORS)
     float4 motion   : SV_TARGET1;
 #endif
-    float depth     : SV_DepthLessEqual;
+    float depth     : POINT_DEPTH;
 };
 
 [shader("fragment")]
@@ -163,7 +171,7 @@ struct PickOutput
 {
     uint4 id        : SV_TARGET0;
     uint4 position  : SV_TARGET1;
-    float depth     : SV_DepthLessEqual;
+    float depth     : POINT_DEPTH;
 };
 
 [shader("fragment")]

@@ -22,6 +22,28 @@
 static const uint   STATS_GLYPHS            = STATS_MESHLETS + 5;   // glyphs in the chunks the cull kept
 static const uint   STATS_GLYPHS_VISIBLE    = STATS_GLYPHS + 1;
 
+// A chunk's visible glyphs of a LOD, and the add to them: GlyphChunkSlot::counts, or on tier B the glyph buffer's atomic
+// part (lib/glyphs.slang).
+#if defined(RASM_WGSL)
+#define GLYPH_CHUNK_COUNT(scene, batch, lod)                    loadGlyphCount(scene, (batch).slotIndex, lod)
+#define ADD_GLYPH_CHUNK_COUNT(scene, batch, lod, value, first)  atomicAdd(getGlyphCounts(scene), (batch).slotIndex * MAX_MESH_LODS + (lod), value, first)
+static const uint   GLYPH_RESET_GROUP_SIZE  = 64;   // Must match GLYPH_RESET_GROUP_SIZE in glyphCull.cpp.
+
+// The high word of a * b: WGSL has no 64-bit integers.
+uint mulHigh(uint a, uint b)
+{
+    uint a0             = a & 0xFFFF;
+    uint a1             = a >> 16;
+    uint b0             = b & 0xFFFF;
+    uint b1             = b >> 16;
+    uint middle         = ((a0 * b0) >> 16) + ((a0 * b1) & 0xFFFF) + ((a1 * b0) & 0xFFFF);
+    return a1 * b1 + ((a0 * b1) >> 16) + ((a1 * b0) >> 16) + (middle >> 16);
+}
+#else
+#define GLYPH_CHUNK_COUNT(scene, batch, lod)                    ((batch).slot.counts[lod])
+#define ADD_GLYPH_CHUNK_COUNT(scene, batch, lod, value, first)  atomicAddElementField((*scene).glyphChunksPtr, (batch).slotIndex, counts[lod], GLYPH_CHUNK_COUNTS_OFFSET + (lod) * 4, value, first)
+#endif
+
 groupshared GroupAtomic lodCounts[MAX_MESH_LODS];
 groupshared uint    lodPlaces[MAX_MESH_LODS];
 
@@ -59,6 +81,23 @@ Sphere getGlyphSphere(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, Gp
     return sphere;
 }
 
+#if defined(RASM_WGSL)
+// Tier B: the header's words by atomics, and the 2 * pc.argument commands emptied, since the CPU draws each record with
+// no count (Renderer::drawGlyphs).
+[shader("compute")]
+[numthreads(GLYPH_RESET_GROUP_SIZE, 1, 1)]
+void resetMain(uint3 threadId : SV_DispatchThreadID)
+{
+    GpuPtr<uint> header = { (*pc.scene).glyphCullPtr.bits };
+    uint word           = threadId.x;
+    uint previous       = 0;
+    if (word < sizeof(GlyphCullHeader) / 4)
+        atomicExchange(header, word, word * 4 == GLYPH_CULL_GROUPS_Y_OFFSET || word * 4 == GLYPH_CULL_GROUPS_Z_OFFSET ? 1 : 0, previous);
+    DrawInfo empty      = {};
+    if (threadId.x < 2 * pc.argument)
+        (*pc.scene).glyphCommandsPtr[threadId.x] = empty;
+}
+#else
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void resetMain()
@@ -71,6 +110,7 @@ void resetMain()
     storeField(header, commandCount, GLYPH_CULL_COMMAND_COUNT_OFFSET, 0);
     storeField(header, weightedCommandCount, GLYPH_CULL_WEIGHTED_COMMAND_COUNT_OFFSET, 0);
 }
+#endif
 
 [shader("compute")]
 [numthreads(GLYPH_BATCH_GLYPHS, 1, 1)]
@@ -102,7 +142,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (threadId.x < batch.slot.lodCount && groupAtomicLoad(lodCounts[threadId.x]) > 0)
     {
         uint first      = 0;
-        atomicAddElementField((*scene).glyphChunksPtr, batch.slotIndex, counts[threadId.x], GLYPH_CHUNK_COUNTS_OFFSET + threadId.x * 4, groupAtomicLoad(lodCounts[threadId.x]), first);
+        ADD_GLYPH_CHUNK_COUNT(scene, batch, threadId.x, groupAtomicLoad(lodCounts[threadId.x]), first);
         lodPlaces[threadId.x] = first;
     }
     if (threadId.x == 0)
@@ -124,7 +164,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         uint first      = 0;
         for (uint l = 0; l < threadId.x; ++l)
-            first      += batch.slot.counts[l];
+            first      += GLYPH_CHUNK_COUNT(scene, batch, l);
         lodPlaces[threadId.x] = batch.slot.firstBatch * GLYPH_BATCH_GLYPHS + first;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -140,7 +180,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     if (batch.glyph == threadId.x && threadId.x < batch.slot.lodCount)
     {
         GeometryLod lodRange = loadArrayField(batch.shape, lods, GEOMETRY_LODS_OFFSET, threadId.x, GeometryLod);
-        uint count      = batch.slot.counts[threadId.x];
+        uint count      = GLYPH_CHUNK_COUNT(scene, batch, threadId.x);
         DrawInfo command;
         command.indexCount      = lodRange.indexCount;
         command.instanceCount   = count;
@@ -151,8 +191,12 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         if (count > 0)
         {
             atomicAdd((*scene).cullStatsPtr, STATS_GLYPHS_VISIBLE, count);
+#if defined(RASM_WGSL)
+            addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, count * (lodRange.indexCount / 3), mulHigh(count, lodRange.indexCount / 3));
+#else
             uint64_t triangles = uint64_t(count) * (lodRange.indexCount / 3);
             addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, uint(triangles), uint(triangles >> 32));
+#endif
         }
     }
 }

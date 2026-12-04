@@ -307,13 +307,13 @@ namespace rasm::rhi
     // pass (a material that shows a view's target, drawn into that target), where Vulkan reads it as it is.
     void WebGPUCommandBuffer::setMaterialTextures(Texture *const *textures, uint32_t count)
     {
-        Texture *named[MATERIAL_TEXTURES] = {};
-        for (uint32_t i = 0; i < std::min(count, MATERIAL_TEXTURES); ++i)
+        Texture *named[MATERIAL_GROUP_TEXTURES] = {};
+        for (uint32_t i = 0; i < std::min(count, MATERIAL_GROUP_TEXTURES); ++i)
             named[i] = std::find(std::begin(attachments), std::end(attachments), textures[i]) == std::end(attachments) ? textures[i] : nullptr;
         if (materialGroup != nullptr && std::equal(std::begin(named), std::end(named), std::begin(materialTextures)))
             return;
         std::copy(std::begin(named), std::end(named), std::begin(materialTextures));
-        materialGroup = device.getBindings().getMaterialGroup(named, MATERIAL_TEXTURES);
+        materialGroup = device.getBindings().getMaterialGroup(named, MATERIAL_GROUP_TEXTURES);
     }
 
     // Group 0 of the slot that holds the push constants: a new slot when they changed. A block's groups are made again
@@ -604,14 +604,15 @@ namespace rasm::rhi
 
     // Core WebGPU writes timestamps at pass boundaries only: one between passes is the end of an empty compute pass,
     // which Dawn writes once the work before it is done (Vulkan: BOTTOM_OF_PIPE), as RASM's Vulkan timestamps wait for
-    // every earlier command.
+    // every earlier command. One inside a render pass (the glyphs' and particles' timers, in the scene's passes) is left
+    // out: that timer reads 0, and its time counts in its pass's.
     void WebGPUCommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
         if (pass != nullptr)
         {
             if (!warnedTimestampInPass)
-                spdlog::error("WebGPU: a timestamp inside a render pass ('{}'): core WebGPU writes them at pass boundaries only.", name);
+                spdlog::info("WebGPU: timers inside a render pass read 0 ('{}'): core WebGPU writes timestamps at pass boundaries only.", name);
             warnedTimestampInPass = true;
             return;
         }

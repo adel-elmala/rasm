@@ -155,8 +155,6 @@ namespace rasm
         uint64_t                            getMaxStorageBufferSize() const;
         // drawIndexedIndirectCount: Vulkan and D3D12; not WebGPU (tier B).
         bool                                hasIndirectDrawCount() const;
-        // A pixel shader's conservative depth (SV_DepthLessEqual), which the points' shaders write: not on WebGPU.
-        bool                                hasConservativeDepth() const;
         // Tier B (WebGPU) has no bindless textures: a pass's shaders sample only the textures the pass names, which it
         // binds as a group of slots (docs/guides/webgpu.html). The render graph names the textures each pass reads; a
         // pass that samples others (a loaded texture, the scene's materials) adds them, and one whose dispatches write

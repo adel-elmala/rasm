@@ -14,6 +14,11 @@
 
 namespace rasm
 {
+    namespace
+    {
+        constexpr uint32_t GLYPH_RESET_GROUP_SIZE = 64; // numthreads of resetMain on WGSL (passes/glyphCull.slang)
+    }
+
     // The header, a GlyphChunkSlot per chunk, a word per batch, a draw command per chunk and LOD twice (the chunks with
     // an opaque material, then the weighted ones: lib/glyphs.slang), then a word per glyph of the batches twice: the
     // cull's slots, then the list the draw reads. A command is drawStride bytes (RenderContext::getIndirectDrawStride).
@@ -30,6 +35,13 @@ namespace rasm
         layout.list = layout.slots + glyphs * sizeof(uint32_t);
         layout.size = layout.list + glyphs * sizeof(uint32_t);
         return layout;
+    }
+
+    // Tier B (WebGPU) keeps the words the glyph cull's atomics write in a buffer of their own (BufferDesc::gpuAtomics): the
+    // header, then each chunk slot's visible glyphs per LOD (GlyphChunkSlot::counts on the other backends).
+    uint64_t getGlyphAtomicsBytes(uint32_t chunkCapacity)
+    {
+        return sizeof(gfx::GlyphCullHeader) + static_cast<uint64_t>(chunkCapacity) * MAX_MESH_LODS * sizeof(uint32_t);
     }
 
     // A view's or a pick's SceneData names its glyph buffer's parts; address is the buffer's header.
@@ -104,20 +116,37 @@ namespace rasm
             }
             view.glyphCullBytes[frame] = layout.size;
         }
+        // Tier B: the header and the counts in the atomic pool, which only atomics reach.
+        const uint64_t atomicBytes = getGlyphAtomicsBytes(chunks);
+        if (!ctx.hasIndirectDrawCount() && view.glyphAtomicBytes[frame] < atomicBytes)
+        {
+            if (view.glyphAtomics[frame].isValid())
+                ctx.destroyBuffer(view.glyphAtomics[frame]);
+            view.glyphAtomics[frame] = ctx.createBuffer({.name = "Glyph Cull Atomics", .usage = BufferUsage::INDIRECT, .size = atomicBytes, .gpuAtomics = true});
+            view.glyphAtomicBytes[frame] = view.glyphAtomics[frame].isValid() ? atomicBytes : 0;
+            if (!view.glyphAtomics[frame].isValid())
+            {
+                spdlog::error("Failed to create a glyph cull atomics buffer of {} bytes; the scene is drawn without its glyphs.", atomicBytes);
+                return;
+            }
+        }
         view.glyphChunkCapacity[frame] = chunks;
         view.glyphBatchCapacity[frame] = batches;
         writeGlyphCullPointers(sceneData, ctx.getBufferDeviceAddress(view.glyphCull[frame]), layout, chunks, batches);
+        if (!ctx.hasIndirectDrawCount())
+            sceneData.glyphCullPtr = ctx.getBufferDeviceAddress(view.glyphAtomics[frame]);
         view.drawGlyphs = true;
     }
 
-    // Before the view's first cull: no chunk, no batch, no command. The culls append the chunks they keep.
-    void Renderer::recordGlyphReset(uint64_t sceneAddress)
+    // Before the view's first cull: no chunk, no batch, no command. The culls append the chunks they keep. Tier B, which
+    // draws every record the CPU knows of, also empties the commandCapacity records of each list.
+    void Renderer::recordGlyphReset(uint64_t sceneAddress, uint32_t commandCapacity)
     {
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const gfx::PushConstants pushConstants{.scene = sceneAddress};
+        const gfx::PushConstants pushConstants{.scene = sceneAddress, .argument = commandCapacity};
         ctx.bindPipeline(commandBuffer, gpuScene->glyphResetPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->glyphResetPipeline, &pushConstants, sizeof(pushConstants), 0);
-        ctx.dispatch(commandBuffer, 1);
+        ctx.dispatch(commandBuffer, ctx.hasIndirectDrawCount() ? 1 : std::max(1u, (2 * commandCapacity + GLYPH_RESET_GROUP_SIZE - 1) / GLYPH_RESET_GROUP_SIZE));
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
     }
 
@@ -155,17 +184,19 @@ namespace rasm
             cullMode = CullMode::FRONT;
         const uint64_t sceneAddress = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex);
         const PipelineHandle pipeline = getShadedPipelines(*gpuScene, ctx, view).glyphPipeline;
-        drawGlyphs(sceneAddress, view.glyphCull[frame], 0, layout.commands, layout.commandCapacity, false, pipeline, cullMode, 0);
+        const SceneDrawList &drawList = gpuScene->drawLists[view.scene.index];
+        drawGlyphs(sceneAddress, view.glyphCull[frame], 0, layout.commands, layout.commandCapacity, drawList.glyphChunks - drawList.weightedGlyphChunks, false, pipeline, cullMode, 0);
         // A debug view draws the see-through (weighted) glyphs shaded here too, as it draws the others (D52).
-        if (view.debugView != DebugView::NONE && gpuScene->drawLists[view.scene.index].weightedGlyphChunks > 0)
-            drawGlyphs(sceneAddress, view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity, true, pipeline, cullMode, 0);
+        if (view.debugView != DebugView::NONE && drawList.weightedGlyphChunks > 0)
+            drawGlyphs(sceneAddress, view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity, drawList.weightedGlyphChunks, true, pipeline, cullMode, 0);
     }
 
     // The opaque chunks' commands, or the weighted chunks' (weighted), with the count the cull left in the header. The
     // weighted ones follow commandCapacity opaque ones, which firstDraw counts for DXIL's vertex shader: it reads its
-    // draw's first instance from the record (core.slang's getIndirectInstanceIndex, D71).
-    void Renderer::drawGlyphs(uint64_t sceneAddress, BufferHandle buffer, uint64_t headerOffset, uint64_t commandsOffset, uint32_t commandCapacity, bool weighted, PipelineHandle pipeline, CullMode cullMode,
-                              uint32_t argument)
+    // draw's first instance from the record (core.slang's getIndirectInstanceIndex, D71). Tier B has no count: it draws
+    // the records chunks of the list can fill, a LOD each, which the reset emptied and the cull filled.
+    void Renderer::drawGlyphs(uint64_t sceneAddress, BufferHandle buffer, uint64_t headerOffset, uint64_t commandsOffset, uint32_t commandCapacity, uint32_t chunks, bool weighted, PipelineHandle pipeline,
+                              CullMode cullMode, uint32_t argument)
     {
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Glyphs");
@@ -176,7 +207,10 @@ namespace rasm
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, cullMode);
         const uint64_t countOffset = weighted ? offsetof(gfx::GlyphCullHeader, weightedCommandCount) : offsetof(gfx::GlyphCullHeader, commandCount);
-        ctx.drawIndexedIndirectCount(commandBuffer, buffer, headerOffset + commandsOffset, buffer, headerOffset + countOffset, commandCapacity, ctx.getIndirectDrawStride());
+        if (ctx.hasIndirectDrawCount())
+            ctx.drawIndexedIndirectCount(commandBuffer, buffer, headerOffset + commandsOffset, buffer, headerOffset + countOffset, commandCapacity, ctx.getIndirectDrawStride());
+        else
+            ctx.drawIndexedIndirect(commandBuffer, buffer, static_cast<uint32_t>(headerOffset + commandsOffset), std::min(commandCapacity, chunks * MAX_MESH_LODS), ctx.getIndirectDrawStride());
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         endGpuTimer(commandBuffer, timer);
     }

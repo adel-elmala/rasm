@@ -64,6 +64,7 @@ namespace rasm
         UiSlot                                          slots[MAX_FRAMES_IN_FLIGHT];
         std::vector<UiDraw>                             draws;                                      // this frame's, recorded by the UI pass
         std::unordered_map<uint32_t, TextureHandle>     textures;                                   // ImGui's textures by bindless slot
+        std::unordered_map<uint32_t, TextureHandle>     shownTextures;                              // tier B: the application's textures UI images show (getUiTexture), by bindless slot
         std::vector<uint8_t>                            expanded;                                   // an Alpha8 texture's pixels as RGBA8
         std::function<void()>                           callback;
         FrameStats                                      stats;                                      // what the RASM window shows, renewed every 250 ms of frame time

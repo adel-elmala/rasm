@@ -22,7 +22,7 @@
 // Its build cooks the shader packs too (rasm_cook_shaders), one per backend: shaders.spirv.rpak, and with RASM_D3D12
 // shaders.dxil.rpak. EngineConfig::shaderPack names shaders.{target}.rpak, so the renderer reads every shader's code from
 // the pack of the backend that runs and compiles none, even on a first start with an empty shader cache. A RASM built
-// without Slang (-DRASM_SLANG=OFF) draws only from such a pack.
+// without Slang (-DRASM_SLANG=OFF) draws only from such a pack. WebGPU has no pack yet: its shaders compile from source.
 //
 // --source loads the sources instead (no cookedRoot), to compare the frames and the times; --no-pack compiles the shaders
 // (or reads them from the disk cache). --measure prints the time the engine took to start and to its first frame, the
@@ -65,7 +65,7 @@ int main(int argc, char **argv)
         .showStats = true,
         .ui = true};
 #if defined(RASM_EXAMPLE_SHADER_PACK)
-    if (!noPack)
+    if (!noPack && args.backend != static_cast<int>(rasm::Backend::WEBGPU))
         config.shaderPack = RASM_EXAMPLE_SHADER_PACK;
 #endif
 

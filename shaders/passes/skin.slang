@@ -18,6 +18,15 @@ groupshared float groupWeights[MAX_MORPH_TARGETS];
 groupshared uint activeTargets[MAX_MORPH_TARGETS];
 groupshared float activeWeights[MAX_MORPH_TARGETS];
 groupshared uint activeCount;
+#if defined(RASM_WGSL)
+// GROUP_UNIFORM's words: WGSL allows the barriers only after returns that every thread takes alike, which it sees only
+// in values read through workgroupUniformLoad.
+groupshared uint uniformEntities;
+groupshared int uniformClip;
+groupshared uint uniformVertices;
+groupshared int uniformFound;
+groupshared uint uniformTargets;
+#endif
 
 float3x4 loadJoint(GpuPtr<AnimationFrame> frame, uint joint)
 {
@@ -70,14 +79,17 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     // Every return before the barriers is uniform over the group.
     GpuPtr<AnimationFrame> frame = pc.frame;
-    if (groupId.x >= (*frame).entityCount)
+    GROUP_UNIFORM(uint, entityCount, uniformEntities, (*frame).entityCount);
+    if (groupId.x >= entityCount)
         return;
     AnimatedEntity entity = (*frame).entities[groupId.x];
-    if (entity.clip == STOPPED_CLIP)
+    GROUP_UNIFORM(int, clip, uniformClip, entity.clip);
+    if (clip == STOPPED_CLIP)
         return;
     GpuPtr<AnimationMeshData> mesh = entity.mesh;
     uint groupFirst = groupId.y * SKIN_GROUP_SIZE;
-    if (groupFirst >= (*mesh).skinnedVertexCount)
+    GROUP_UNIFORM(uint, skinnedVertexCount, uniformVertices, (*mesh).skinnedVertexCount);
+    if (groupFirst >= skinnedVertexCount)
         return;
 
     // The entity's skinned vertices are its posed sub-meshes' one after another.
@@ -91,11 +103,12 @@ void skinMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             break;
         }
     }
-    if (found < 0)
+    GROUP_UNIFORM(int, subMeshIndex, uniformFound, found);
+    if (subMeshIndex < 0)
         return;
-    AnimationSubMeshData subMesh = (*mesh).subMeshes[found];
+    AnimationSubMeshData subMesh = (*mesh).subMeshes[subMeshIndex];
     GpuPtr<GeometryData> geometry = (*frame).geometry + subMesh.geometryIndex;
-    uint targetCount = (*geometry).morphOffset >= 0 ? (*geometry).morphTargetCount : 0;
+    GROUP_UNIFORM(uint, targetCount, uniformTargets, (*geometry).morphOffset >= 0 ? (*geometry).morphTargetCount : 0);
 
     // Targets whose weight is 0 are left out, so they cost no read of their deltas.
     if (targetCount > 0)

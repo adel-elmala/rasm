@@ -59,7 +59,7 @@ namespace rasm
             uint64_t chunkMasks = 0;
             uint64_t chunkSums = 0;
             uint64_t size = 0;
-            uint64_t slotRecords = 0; // tier B: the draw slots' records, capacity of them, past size (getSlotRecordBytes)
+            uint64_t slotRecords = 0; // tier B: the draw slots' records, capacity of them, past size (getVisibleDrawBytes)
         };
     }
 
@@ -624,7 +624,9 @@ namespace rasm
             spdlog::error("Failed to create the GPU scene tables (RendererConfig::maxInstances = {}, maxMaterials = {}).", config.maxInstances, config.maxMaterials);
             return false;
         }
-        if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
+        if (!ctx.hasIndirectDrawCount() && (config.meshletPath == MeshletPath::MESH_SHADERS || config.meshletPath == MeshletPath::VERTEX_PULLING))
+            spdlog::warn("RendererConfig::meshletPath asks for meshlets, and WebGPU draws them whole: it has no mesh shaders, and vertex pulling's meshlet draws need a draw count (D80).");
+        else if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
             spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1): meshlets are drawn by vertex pulling.");
         gpuScene->instanceRows.reset(config.maxInstances);
         gpuScene->instanceCullModes.assign(config.maxInstances, CullMode::NONE);
@@ -1109,16 +1111,19 @@ namespace rasm
             for (uint32_t i = 0; i < state.instanceCount; ++i)
             {
                 const MeshGeometry &geometry = mesh.subMeshes[i].geometry;
-                // Tier B binds a draw slot's material textures per draw (group 2). A terrain's heights, which do not filter,
-                // go with the pass's textures, and so do the textures of the sorted see-through draws, whose order only the
-                // GPU knows (drawRunSlots).
+                // Tier B binds a draw slot's material textures per draw (group 2, with a terrain's heights in its raw slot).
+                // The sorted see-through draws and the point run (points, glyph chunks), whose places only the GPU knows
+                // (drawRunSlots), and the glyphs, drawn from the cull's list, draw with the pass's textures: theirs go
+                // there.
                 if (ctx.bindsPassTextures())
                 {
                     const Material &material = getSubMeshMaterial(*this, registry.entities[entity.index], mesh.subMeshes[i]);
-                    addOnce(drawList.passTextures, material.terrain.heights);
-                    if (material.alphaMode == AlphaMode::BLEND && gpuScene->instanceBlendMethods[state.firstInstance + i] == BlendMethod::SORTED)
+                    if ((material.alphaMode == AlphaMode::BLEND && gpuScene->instanceBlendMethods[state.firstInstance + i] == BlendMethod::SORTED) ||
+                        gpuScene->instancePoints[state.firstInstance + i] != POINT_RUN_NONE)
                     {
-                        for (TextureHandle texture : material.textures)
+                        TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
+                        getMaterialGroupTextures(material, textures);
+                        for (TextureHandle texture : textures)
                             addOnce(drawList.passTextures, texture);
                     }
                 }
@@ -1884,6 +1889,8 @@ namespace rasm
             destroyViewBuffer(ctx, view.labelProbes[i]);
             destroyViewBuffer(ctx, view.pointRaster[i]);
             destroyViewBuffer(ctx, view.glyphCull[i]);
+            destroyViewBuffer(ctx, view.glyphAtomics[i]);
+            view.glyphAtomicBytes[i] = 0;
             view.weightedRangeStarted[i] = false;
             destroyViewBuffer(ctx, view.particleDraws[i]);
             destroyViewBuffer(ctx, view.particleDepth[i]);
@@ -2151,7 +2158,8 @@ namespace rasm
         }
         // The mesh shaders read the meshlet data stream, which RendererConfig::geometryPoolMeshletData = 0 leaves out.
         const MeshletPath meshletPath = resolveMeshletPath(config.meshletPath, ctx.hasMeshShaders() && geometryPool->meshletDataBuffer().isValid());
-        // Tier B draws no meshlets: their draws need a count.
+        // Tier B draws meshlet runs whole: their meshlet draws need a count, and a run's draws more than one material
+        // (createGpuScene says so once, D80).
         meshletDraws = meshletDraws && culled && !slots && meshletPath != MeshletPath::OFF;
         view.meshShaders = meshletDraws && meshletPath == MeshletPath::MESH_SHADERS && createMeshletPipelines(viewIndex, opaqueMeshlets, maskMeshlets);
         // AUTO picked the mesh shaders for their cost; without their pipelines it draws whole, as where the GPU has none.
@@ -2733,7 +2741,7 @@ namespace rasm
         {
             recordPointReset(viewIndex);
             if (view.drawGlyphs)
-                recordGlyphReset(pushConstants.scene);
+                recordGlyphReset(pushConstants.scene, view.glyphChunkCapacity[frameCount] * MAX_MESH_LODS);
         }
         ctx.bindPipeline(commandBuffer, gpuScene->cullCountPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->cullCountPipeline, &pushConstants, sizeof(pushConstants), 0);
@@ -2749,7 +2757,7 @@ namespace rasm
         {
             recordPointRaster(viewIndex);
             if (view.drawGlyphs)
-                recordGlyphCull(pushConstants.scene, view.glyphCull[frameCount], 0);
+                recordGlyphCull(pushConstants.scene, view.glyphAtomics[frameCount].isValid() ? view.glyphAtomics[frameCount] : view.glyphCull[frameCount], 0);
         }
 
         // The phase that keeps the blend run's draws: the late one, or the only one in a frame without a Hi-Z.
@@ -2896,6 +2904,22 @@ namespace rasm
             const Environment &source = environments->environments[environment.index];
             const TextureHandle environmentTextures[4] = {environments->brdfLut, source.specular, source.irradiance, source.cube};
             ctx.addPassTextures(commandBuffer, environmentTextures, 4);
+        }
+        // A view with decals samples each decal's maps by the decal's index, as the GPU's clusters find them.
+        if (view.decals)
+        {
+            std::vector<TextureHandle> &decalTextures = gpuDecals->passTextures;
+            decalTextures.clear();
+            for (uint32_t row : gpuDecals->lists[view.scene.index].rows)
+            {
+                const DecalDesc &desc = gpuDecals->decals[row].desc;
+                for (TextureHandle texture : {desc.albedo, desc.normal, desc.orm})
+                {
+                    if (texture.isValid() && std::find(decalTextures.begin(), decalTextures.end(), texture) == decalTextures.end())
+                        decalTextures.push_back(texture);
+                }
+            }
+            ctx.addPassTextures(commandBuffer, decalTextures.data(), static_cast<uint32_t>(decalTextures.size()));
         }
     }
 
@@ -3084,14 +3108,42 @@ namespace rasm
     {
         const SceneView &view = gpuScene->views[viewIndex];
         const auto frame = static_cast<uint32_t>(frameCount);
-        const SceneDrawList &drawList = gpuScene->drawLists[view.scene.index];
-        const DrawRun &run = drawList.runs[runIndex];
-        const auto commandBuffer = frameResources[frame].commandBuffer;
-        const uint32_t drawStride = ctx.getIndirectDrawStride();
-        const uint64_t records = getVisibleDrawLayout(view, frame, drawStride).slotRecords;
-        // A run that keeps its places (cull.slang's isSlotRun) draws a place per record, whose draw only the GPU knows after
-        // sorting: its textures are the pass's (rebuildDrawList), with no material group.
+        const uint64_t records = getVisibleDrawLayout(view, frame, ctx.getIndirectDrawStride()).slotRecords;
+        // A run that keeps its places (cull.slang's isSlotRun) draws a place per record.
         const bool places = runIndex == view.sceneData.blendRun || runIndex == view.sceneData.pointRun;
+        drawSlotRecords(gpuScene->drawLists[view.scene.index], runIndex, places, view.visibleDraws[frame], records);
+    }
+
+    // Tier B's group 2 for a material (RenderContext::setMaterialTextures): its texture slots, a VECTOR material's font
+    // atlas and a POINTS, GLYPHS or VECTOR material's colormap in its empty slots (shaders find a texture by its index, in
+    // any slot), then its terrain's heights, which take the group's raw slot.
+    void Renderer::getMaterialGroupTextures(const Material &material, TextureHandle *textures) const
+    {
+        std::copy(std::begin(material.textures), std::end(material.textures), textures);
+        TextureHandle extra[2] = {};
+        if (material.type == MaterialType::VECTOR && isLive(material.vector.font))
+            extra[0] = registry.fonts[material.vector.font.index].atlas;
+        extra[1] = material.type == MaterialType::VECTOR ? material.vector.colormap : material.type == MaterialType::POINTS ? material.points.colormap
+                                                                                  : material.type == MaterialType::GLYPHS   ? material.glyphs.colormap
+                                                                                                                            : TextureHandle{};
+        for (TextureHandle texture : extra)
+        {
+            TextureHandle *empty = std::find_if(textures, textures + MAX_TEXTURE_SLOTS, [](TextureHandle slot)
+                                                { return !slot.isValid(); });
+            if (texture.isValid() && empty != textures + MAX_TEXTURE_SLOTS)
+                *empty = texture;
+        }
+        textures[MAX_TEXTURE_SLOTS] = material.terrain.heights;
+    }
+
+    // A run's draw slots whose records slotMain wrote at recordsOffset of buffer (a view's, or a pick's: picking.cpp). A run
+    // that keeps its places draws a place per record, whose draw only the GPU knows after sorting: its textures are the
+    // pass's (rebuildDrawList), with no material group.
+    void Renderer::drawSlotRecords(const SceneDrawList &drawList, uint32_t runIndex, bool places, BufferHandle buffer, uint64_t recordsOffset)
+    {
+        const DrawRun &run = drawList.runs[runIndex];
+        const auto commandBuffer = frameResources[frameCount].commandBuffer;
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
         if (places)
             ctx.setMaterialTextures(commandBuffer, nullptr, 0);
         uint32_t boundMaterial = UINT32_MAX;
@@ -3100,14 +3152,16 @@ namespace rasm
             const uint32_t material = drawList.slotMaterials[i];
             if (!places && material != boundMaterial && material < registry.materials.size())
             {
-                ctx.setMaterialTextures(commandBuffer, registry.materials[material].textures, MAX_TEXTURE_SLOTS);
+                TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
+                getMaterialGroupTextures(registry.materials[material], textures);
+                ctx.setMaterialTextures(commandBuffer, textures, MAX_TEXTURE_SLOTS + 1);
                 boundMaterial = material;
             }
             // A record at a time: the instances find their draws by their instance index, not by their index in the call
             // (which WebGPU's command buffer would bind per record).
             const DrawSlot &slot = drawList.slots[i];
             for (uint32_t r = slot.firstRecord; r < slot.firstRecord + slot.recordCount; ++r)
-                ctx.drawIndexedIndirect(commandBuffer, view.visibleDraws[frame], static_cast<uint32_t>(records + static_cast<uint64_t>(r) * drawStride), 1, drawStride);
+                ctx.drawIndexedIndirect(commandBuffer, buffer, static_cast<uint32_t>(recordsOffset + static_cast<uint64_t>(r) * drawStride), 1, drawStride);
         }
     }
 
@@ -3192,8 +3246,10 @@ namespace rasm
             spdlog::error("setMeshletPath: {} is not a MeshletPath.", static_cast<uint32_t>(path));
             return;
         }
-        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders.
-        if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
+        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders, and whole on WebGPU.
+        if ((path == MeshletPath::MESH_SHADERS || path == MeshletPath::VERTEX_PULLING) && !ctx.hasIndirectDrawCount() && config.meshletPath != path)
+            spdlog::warn("setMeshletPath: WebGPU draws meshlets whole: it has no mesh shaders, and vertex pulling's meshlet draws need a draw count (D80).");
+        else if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
             spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1); meshlets are drawn by vertex pulling.");
         config.meshletPath = path;
     }

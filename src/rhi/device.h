@@ -64,7 +64,6 @@ namespace rasm::rhi
         uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize, D3D12: 512 MiB (a raw view's 2^27 words, D72), WebGPU: the largest storage binding
         bool                                passTextures          = false;         // tier B: shaders sample only the textures the pass names (CommandBuffer::setPassTextures); WebGPU
         bool                                indirectDrawCount     = true;          // drawIndexedIndirectCount; WebGPU: none, so the scene culls into draw slots, a record each
-        bool                                conservativeDepth     = true;          // a pixel shader's SV_DepthLessEqual (the points' depth); WebGPU: none
         bool                                placedTextures        = true;          // textures in a heap (createPlacedTexture), so transient render targets share memory; WebGPU: none
     };
 
@@ -168,6 +167,7 @@ namespace rasm::rhi
     };
 
     constexpr uint32_t                      MATERIAL_TEXTURES   = 6;    // a material's texture slots (MAX_TEXTURE_SLOTS), tier B's group 2
+    constexpr uint32_t                      MATERIAL_GROUP_TEXTURES = MATERIAL_TEXTURES + 1;   // and one that does not filter: a terrain's heights
 
     // What a pass samples on a device with DeviceFacts::passTextures: its textures, and the storage images (slots of a
     // bindless set's binding 1) its dispatches read and write.
@@ -223,8 +223,8 @@ namespace rasm::rhi
         // The textures the draws and dispatches up to the next call sample (DeviceFacts::passTextures): tier B binds them
         // as a group. Called only where the device has passTextures.
         virtual void                setPassTextures(const PassTextures& /*passTextures*/) {}
-        // A material's textures for the draws up to the next call, at most MATERIAL_TEXTURES (tier B's group 2). Called
-        // only where the device has passTextures.
+        // A material's textures for the draws up to the next call, at most MATERIAL_GROUP_TEXTURES: its slots, then its
+        // terrain's heights (tier B's group 2). Called only where the device has passTextures.
         virtual void                setMaterialTextures(Texture* const* /*textures*/, uint32_t /*count*/) {}
         // Copies one layer and mip of a single-sample texture to dst at dstOffset, rows tightly packed, for the host to
         // read after the submit's fence. The texture is in state before and after; a depth texture gives its depth.

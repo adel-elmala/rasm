@@ -104,7 +104,7 @@ namespace rasm
         uint8_t                         staleSlots                                                          = 0;
         bool                            rebuild                                                             = false;
         std::vector<EntityHandle>       labelEntities;                                                              // drawn entities with labels, for each view's placement
-        std::vector<TextureHandle>      passTextures;                                                               // tier B (RenderContext::bindsPassTextures): the terrain heights the drawn materials sample
+        std::vector<TextureHandle>      passTextures;                                                               // tier B (RenderContext::bindsPassTextures): the textures of the sorted see-through draws
         std::vector<uint32_t>           drawSlots;                                                                  // tier B: per draw, its draw slot
         std::vector<DrawSlot>           slots;                                                                      // tier B
         std::vector<uint32_t>           slotMaterials;                                                              // tier B: per draw slot, the index of the material whose textures its draws bind (group 2)
@@ -150,6 +150,8 @@ namespace rasm
         uint64_t                        glyphCullBytes[MAX_FRAMES_IN_FLIGHT]                                = {};
         uint32_t                        glyphChunkCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
         uint32_t                        glyphBatchCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
+        BufferHandle                    glyphAtomics[MAX_FRAMES_IN_FLIGHT]                                  = {};   // tier B: the glyph cull's header and counts per chunk and LOD (gpuAtomics)
+        uint64_t                        glyphAtomicBytes[MAX_FRAMES_IN_FLIGHT]                              = {};
         bool                            drawGlyphs                                                          = false;
         BufferHandle                    particleDraws[MAX_FRAMES_IN_FLIGHT]                                 = {};   // a shaded view's particle draws, counts, lists and sort keys (getParticleViewLayout)
         uint64_t                        particleDrawBytes[MAX_FRAMES_IN_FLIGHT]                             = {};

@@ -592,7 +592,8 @@ void meshletCountMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
 {
     GpuPtr<SceneData> scene = pc.scene;
     MeshletChunk chunk      = getMeshletChunk(scene, groupId);
-    if (!chunk.valid)
+    GROUP_UNIFORM(uint, valid, uniformValid, chunk.valid ? 1 : 0);
+    if (valid == 0)
         return;
 
     uint2 mask          = cullMeshletChunk(scene, chunk, threadId.x);
@@ -606,6 +607,9 @@ void meshletCountMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
 }
 
 groupshared uint    writeSums[CULL_GROUP_SIZE];
+#if defined(RASM_WGSL)
+groupshared uint    uniformValid;           // GROUP_UNIFORM's: whether the group's chunk exists, before the barriers
+#endif
 
 // Writes each visible meshlet of a chunk as a draw of its index range, after the visible meshlets of the run's
 // earlier chunks: the sums of the run's earlier groups of MESHLET_CHUNK_GROUP chunks (meshletCountMain added them up),
@@ -617,7 +621,8 @@ void meshletWriteMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThrea
 {
     GpuPtr<SceneData> scene = pc.scene;
     MeshletChunk chunk      = getMeshletChunk(scene, groupId);
-    if (!chunk.valid)
+    GROUP_UNIFORM(uint, valid, uniformValid, chunk.valid ? 1 : 0);
+    if (valid == 0)
         return;
 
     uint lane           = threadId.x;

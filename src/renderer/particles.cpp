@@ -812,13 +812,29 @@ namespace rasm
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.bindIndexBuffer(commandBuffer, gpuParticles->quadIndices, 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
+        // Tier B binds the textures a pass samples: the emitters'.
+        if (ctx.bindsPassTextures())
+        {
+            std::vector<TextureHandle> &textures = gpuParticles->passTextures;
+            textures.clear();
+            for (uint32_t row : gpuParticles->order)
+            {
+                const ParticleEmitterState &state = gpuParticles->emitters[row];
+                if (state.textureSlot != INVALID_TEXTURE_INDEX && std::find(textures.begin(), textures.end(), state.desc.texture) == textures.end())
+                    textures.push_back(state.desc.texture);
+            }
+            ctx.addPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+        }
         // The count is the command's own instance count, capped at 1: an empty list draws nothing. (lavapipe also loses a
-        // plain indirect draw of arguments a compute pass wrote.)
+        // plain indirect draw of arguments a compute pass wrote.) Tier B has no count: the command draws its instances.
         // A record ends with its DrawInfo (RenderContext::getIndirectDrawStride).
         const uint32_t drawStride = ctx.getIndirectDrawStride();
         const uint64_t command = offsetof(gfx::ParticleDraws, draws) + list * drawStride;
         const uint64_t count = command + drawStride - sizeof(gfx::DrawInfo) + offsetof(gfx::DrawInfo, instanceCount);
-        ctx.drawIndexedIndirectCount(commandBuffer, view.particleDraws[frame], command, view.particleDraws[frame], count, 1, drawStride);
+        if (ctx.hasIndirectDrawCount())
+            ctx.drawIndexedIndirectCount(commandBuffer, view.particleDraws[frame], command, view.particleDraws[frame], count, 1, drawStride);
+        else
+            ctx.drawIndexedIndirect(commandBuffer, view.particleDraws[frame], static_cast<uint32_t>(command), 1, drawStride);
         endGpuTimer(commandBuffer, timer);
     }
 

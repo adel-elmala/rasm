@@ -21,8 +21,8 @@ namespace rasm
     namespace
     {
         // Byte offsets in a slot's culling buffer: cull.slang's visible draws, its slot per draw and count per group,
-        // the draw counts per run, the cull stats it adds to, which nothing reads, then the blend sort's keys and the
-        // draws it copies aside (sort.slang).
+        // the draw counts per run, the cull stats it adds to, which nothing reads, the blend sort's keys and the draws
+        // it copies aside (sort.slang), then on tier B the draw slots' records (slotMain).
         struct PickCullLayout
         {
             uint64_t cullSlots = 0;
@@ -32,6 +32,7 @@ namespace rasm
             uint64_t sortKeys = 0;
             uint64_t sortDraws = 0;
             uint32_t sortCapacity = 0;
+            uint64_t slotRecords = 0;
             uint64_t size = 0;
         };
     }
@@ -42,8 +43,9 @@ namespace rasm
         constexpr uint32_t PICK_TEXEL_WORDS = 4; // an R32G32B32A32_UINT texel
         constexpr Format PICK_FORMAT = Format::R32G32B32A32_UINT;
 
-        // The draws are drawStride bytes each (RenderContext::getIndirectDrawStride).
-        PickCullLayout getPickCullLayout(uint32_t capacity, uint32_t drawStride)
+        // The draws are drawStride bytes each (RenderContext::getIndirectDrawStride). Tier B (no draw count) has a record per
+        // draw at most after them.
+        PickCullLayout getPickCullLayout(uint32_t capacity, uint32_t drawStride, bool records)
         {
             const uint64_t groups = capacity / CULL_GROUP_SIZE + gfx::MAX_DRAW_RUNS;
             PickCullLayout layout;
@@ -54,7 +56,8 @@ namespace rasm
             layout.sortKeys = layout.stats + CULL_STATS_WORDS * sizeof(uint32_t);
             layout.sortCapacity = getBlendSortCapacity(capacity);
             layout.sortDraws = layout.sortKeys + static_cast<uint64_t>(layout.sortCapacity) * 2 * sizeof(uint32_t);
-            layout.size = layout.sortDraws + static_cast<uint64_t>(layout.sortCapacity) * drawStride;
+            layout.slotRecords = layout.sortDraws + static_cast<uint64_t>(layout.sortCapacity) * drawStride;
+            layout.size = layout.slotRecords + (records ? static_cast<uint64_t>(capacity) * drawStride : 0);
             return layout;
         }
 
@@ -205,12 +208,6 @@ namespace rasm
             spdlog::error("pick: skip {:#x} has bits that are no PICK_SKIP_* value.", desc.skip);
             return {};
         }
-        // A pick culls and draws with a draw count, which tier B (WebGPU) lacks; its draw slots are the views' own.
-        if (!ctx.hasIndirectDrawCount())
-        {
-            spdlog::error("pick: WebGPU has no picking yet (phase 6 PR 12); the pick finds nothing.");
-            return {};
-        }
         const HandleSlot slot = picks->handles.allocate();
         if (slot.index == 0)
         {
@@ -304,6 +301,8 @@ namespace rasm
 
         const auto frame = static_cast<uint32_t>(frameCount);
         const uint32_t drawStride = ctx.getIndirectDrawStride();
+        // Tier B (no draw count) culls into the view's draw slots, with records and counts of the pick's own.
+        const bool slotRecords = !ctx.hasIndirectDrawCount();
         PickSlot &slot = picks->slots[frame];
         // The frame's picks, side by side: their views, their rects inside them, and the room they need.
         uint32_t chosen[MAX_FRAME_PICKS] = {};
@@ -312,6 +311,7 @@ namespace rasm
         uint32_t rowWidth = 0;
         uint32_t rowHeight = 0;
         uint32_t drawCapacity = 0;
+        uint32_t slotCapacity = 0;
         uint32_t glyphChunks = 0;
         uint32_t glyphBatches = 0;
         for (uint32_t i = 0; i < picks->requests.size() && chosenCount < MAX_FRAME_PICKS; ++i)
@@ -360,6 +360,7 @@ namespace rasm
             rowWidth += rect.width;
             rowHeight = std::max(rowHeight, rect.height);
             drawCapacity = std::max(drawCapacity, static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].draws.size()));
+            slotCapacity = std::max(slotCapacity, static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].slots.size()));
             if (view.drawGlyphs)
             {
                 glyphChunks = std::max(glyphChunks, view.glyphChunkCapacity[frame]);
@@ -446,7 +447,7 @@ namespace rasm
         if (resources && slot.cullCapacity < drawCapacity)
         {
             const uint32_t capacity = std::max(drawCapacity, slot.cullCapacity * 2);
-            const uint64_t size = getPickCullLayout(capacity, drawStride).size;
+            const uint64_t size = getPickCullLayout(capacity, drawStride, slotRecords).size;
             if (slot.cull.isValid())
                 resources = ctx.resizeBuffer(slot.cull, size);
             else
@@ -454,6 +455,22 @@ namespace rasm
             resources = resources && slot.cull.isValid();
             slot.cullCapacity = resources ? capacity : 0;
         }
+        // Tier B's atomics go to a buffer of their own (BufferDesc::gpuAtomics): the cull stats, which nothing reads, the
+        // counts per draw slot and LOD, zero from the host once and set back to zero by each slotMain, then the glyph
+        // cull's header and counts.
+        if (resources && slotRecords && (!slot.atomics.isValid() || slot.atomicSlots < slotCapacity || slot.atomicGlyphChunks < slot.glyphChunkCapacity))
+        {
+            const uint32_t capacity = std::max(slotCapacity, slot.atomicSlots * 2);
+            const size_t words = CULL_STATS_WORDS + static_cast<size_t>(capacity) * MAX_MESH_LODS + getGlyphAtomicsBytes(slot.glyphChunkCapacity) / sizeof(uint32_t);
+            const std::vector<uint32_t> zeros(words, 0);
+            if (slot.atomics.isValid())
+                ctx.destroyBuffer(slot.atomics);
+            slot.atomics = ctx.createBuffer({.name = "Pick Atomics", .usage = BufferUsage::INDIRECT, .size = words * sizeof(uint32_t), .hostVisible = true, .gpuAtomics = true});
+            resources = slot.atomics.isValid() && ctx.fillBuffer(slot.atomics, zeros.data(), words * sizeof(uint32_t), 0);
+            slot.atomicSlots = resources ? capacity : 0;
+            slot.atomicGlyphChunks = resources ? slot.glyphChunkCapacity : 0;
+        }
+        const uint64_t glyphAtomics = (CULL_STATS_WORDS + static_cast<uint64_t>(slot.atomicSlots) * MAX_MESH_LODS) * sizeof(uint32_t);
         const uint64_t copySize = static_cast<uint64_t>(rowWidth) * rowHeight * PICK_TEXEL_WORDS * sizeof(uint32_t) * 2;
         if (resources && slot.readbackSize < copySize)
         {
@@ -481,7 +498,7 @@ namespace rasm
         const uint32_t timer = beginGpuTimer(commandBuffer, "Pick");
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE | PipelineStage::GRAPHICS);
         const uint64_t cullAddress = ctx.getBufferDeviceAddress(slot.cull);
-        const PickCullLayout layout = getPickCullLayout(slot.cullCapacity, drawStride);
+        const PickCullLayout layout = getPickCullLayout(slot.cullCapacity, drawStride, slotRecords);
         for (uint32_t i = 0; i < chosenCount; ++i)
         {
             PickRequest &request = picks->requests[chosen[i]];
@@ -504,6 +521,13 @@ namespace rasm
                 sceneData.groupCountsPtr = cullAddress + layout.groupCounts;
                 sceneData.drawCountsPtr = cullAddress + layout.drawCounts;
                 sceneData.cullStatsPtr = cullAddress + layout.stats;
+            }
+            const bool slotted = view.culled && slotRecords && sceneData.slotRangesPtr != 0;
+            if (slotted)
+            {
+                sceneData.cullStatsPtr = ctx.getBufferDeviceAddress(slot.atomics);
+                sceneData.slotCountsPtr = sceneData.cullStatsPtr + CULL_STATS_WORDS * sizeof(uint32_t);
+                sceneData.slotRecordsPtr = cullAddress + layout.slotRecords;
             }
             sceneData.hizLevelCount = 0;
             sceneData.visibilityPtr = 0;
@@ -534,7 +558,11 @@ namespace rasm
             // Its glyphs are culled into the slot's glyph buffer, never into the view's.
             const bool glyphs = pickGlyphs && view.culled && view.drawGlyphs;
             if (glyphs)
+            {
                 writeGlyphCullPointers(sceneData, ctx.getBufferDeviceAddress(slot.glyphCull), glyphLayout, slot.glyphChunkCapacity, slot.glyphBatchCapacity);
+                if (slotRecords)
+                    sceneData.glyphCullPtr = ctx.getBufferDeviceAddress(slot.atomics) + glyphAtomics;
+            }
             else
                 writeGlyphCullPointers(sceneData, 0, {}, 0, 0);
             const uint32_t sceneDataIndex = MAX_SCENE_VIEWS + i;
@@ -548,7 +576,7 @@ namespace rasm
                     ctx.memoryBarrier(commandBuffer, PipelineStage::GRAPHICS, PipelineStage::COMPUTE);
                 const gfx::PushConstants cullConstants{.scene = sceneAddress};
                 if (glyphs)
-                    recordGlyphReset(sceneAddress);
+                    recordGlyphReset(sceneAddress, glyphLayout.commandCapacity);
                 ctx.bindPipeline(commandBuffer, gpuScene->cullCountPipeline);
                 ctx.pushConstants(commandBuffer, gpuScene->cullCountPipeline, &cullConstants, sizeof(cullConstants), 0);
                 ctx.dispatch(commandBuffer, view.groupCount);
@@ -557,11 +585,18 @@ namespace rasm
                 ctx.pushConstants(commandBuffer, gpuScene->cullWritePipeline, &cullConstants, sizeof(cullConstants), 0);
                 ctx.dispatch(commandBuffer, view.groupCount);
                 if (glyphs)
-                    recordGlyphCull(sceneAddress, slot.glyphCull, 0);
+                    recordGlyphCull(sceneAddress, slotRecords ? slot.atomics : slot.glyphCull, slotRecords ? glyphAtomics : 0);
                 if (sorted)
                 {
                     ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
                     recordBlendSort(sceneAddress, sortCapacity);
+                }
+                if (slotted)
+                {
+                    ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+                    ctx.bindPipeline(commandBuffer, gpuScene->cullSlotPipeline);
+                    ctx.pushConstants(commandBuffer, gpuScene->cullSlotPipeline, &cullConstants, sizeof(cullConstants), 0);
+                    ctx.dispatch(commandBuffer, (sceneData.slotCount + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE);
                 }
                 ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::GRAPHICS);
             }
@@ -601,7 +636,9 @@ namespace rasm
                 ctx.setCullMode(commandBuffer, cullMode);
                 const gfx::PushConstants pushConstants{.scene = sceneAddress, .firstDraw = run.first, .argument = argument};
                 ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
-                if (view.culled)
+                if (slotted && run.slotCount > 0)
+                    drawSlotRecords(drawList, r, r == sceneData.blendRun || r == sceneData.pointRun, slot.cull, layout.slotRecords);
+                else if (view.culled)
                     ctx.drawIndexedIndirectCount(commandBuffer, slot.cull, run.first * drawStride, slot.cull, layout.drawCounts + r * sizeof(uint32_t), run.count, drawStride);
                 else
                     ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * drawStride, run.count, drawStride);
@@ -612,8 +649,9 @@ namespace rasm
                 if (view.mirrored && cullMode != CullMode::NONE)
                     cullMode = CullMode::FRONT;
                 // The weighted chunks' commands too: a pick sees every glyph, with the BLEND ones' minAlpha.
-                drawGlyphs(sceneAddress, slot.glyphCull, 0, glyphLayout.commands, glyphLayout.commandCapacity, false, picks->glyphPipeline, cullMode, argument);
-                drawGlyphs(sceneAddress, slot.glyphCull, 0, glyphLayout.weightedCommands, glyphLayout.commandCapacity, true, picks->glyphPipeline, cullMode, argument);
+                drawGlyphs(sceneAddress, slot.glyphCull, 0, glyphLayout.commands, glyphLayout.commandCapacity, drawList.glyphChunks - drawList.weightedGlyphChunks, false, picks->glyphPipeline, cullMode,
+                           argument);
+                drawGlyphs(sceneAddress, slot.glyphCull, 0, glyphLayout.weightedCommands, glyphLayout.commandCapacity, drawList.weightedGlyphChunks, true, picks->glyphPipeline, cullMode, argument);
             }
             ctx.setCullMode(commandBuffer, CullMode::NONE);
             ctx.endRendering(commandBuffer);

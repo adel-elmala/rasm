@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    29
+#define RASM_C_API_VERSION_MINOR    30
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -1517,6 +1517,7 @@ typedef struct rasm_buffer_desc
     rasm_bool                       host_visible;                              /* mapped: rasm_write_buffer writes it at once */
     rasm_bool                       host_readable;                             /* host-visible, in cached memory, for rasm_read_buffer */
     rasm_bool                       staged;                                    /* filled once and big: never mapped on a discrete GPU */
+    rasm_bool                       gpu_atomics;                               /* 1.30: shaders' atomics write it: on WebGPU only atomics reach its words */
 } rasm_buffer_desc;
 
 typedef uint32_t                    rasm_pipeline_type;

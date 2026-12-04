@@ -31,6 +31,9 @@ static const uint2  SORT_PADDING        = uint2(0xFFFFFFFF, 0xFFFFFFFF);
 groupshared uint    scanValues[PARTICLE_GROUP_SIZE];
 groupshared GroupAtomic boundsBits[6];
 groupshared uint2   blockKeys[SORT_BLOCK];
+#if defined(RASM_WGSL)
+groupshared uint    uniformWord;        // GROUP_UNIFORM's: a count every thread reads alike, before a barrier
+#endif
 
 // ---- Shared rules ---------------------------------------------------------------------------------------------------
 
@@ -511,12 +514,13 @@ void scanMain(uint3 threadId : SV_GroupThreadID)
     GpuPtr<ParticleFrame> frame = (*view).frame;
     uint thread         = threadId.x;
     uint totals[PARTICLE_LISTS] = { 0, 0, 0 };
-    for (uint first = 0; first < (*view).groupCount; first += PARTICLE_GROUP_SIZE)
+    GROUP_UNIFORM(uint, groupCount, uniformWord, (*view).groupCount);
+    for (uint first = 0; first < groupCount; first += PARTICLE_GROUP_SIZE)
     {
         uint index      = first + thread;
         uint count      = 0;
         uint list       = 0;
-        if (index < (*view).groupCount)
+        if (index < groupCount)
         {
             count       = (*view).groupCounts[index];
             list        = getBlend((*frame).emitters + (*frame).groups[index].emitter);
@@ -525,7 +529,7 @@ void scanMain(uint3 threadId : SV_GroupThreadID)
         {
             uint total;
             uint place  = groupExclusiveSum(list == l ? count : 0, thread, total);
-            if (index < (*view).groupCount && list == l)
+            if (index < groupCount && list == l)
                 (*view).groupPlaces[index] = totals[l] + place;
             totals[l]  += total;
         }
@@ -547,7 +551,8 @@ void scanMain(uint3 threadId : SV_GroupThreadID)
 void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     GpuPtr<ParticleView> view  = pc.view;
-    if ((*view).groupCounts[groupId.x] == 0)
+    GROUP_UNIFORM(uint, groupAlive, uniformWord, (*view).groupCounts[groupId.x]);
+    if (groupAlive == 0)
         return;
     ViewGroup group     = getViewGroup(view, groupId.x, threadId.x);
     uint total;

@@ -156,7 +156,8 @@ try
                                                  .size = values.byte_size,
                                                  .hostVisible = values.host_visible != 0 || values.host_readable != 0,
                                                  .hostReadable = values.host_readable != 0,
-                                                 .staged = values.staged != 0});
+                                                 .staged = values.staged != 0,
+                                                 .gpuAtomics = values.gpu_atomics != 0});
     if (buffer.isValid())
     {
         auto &buffers = renderer->buffers;

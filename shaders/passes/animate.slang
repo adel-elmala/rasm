@@ -25,6 +25,13 @@ groupshared uint trackLayers[MAX_ANIMATION_TRACKS];
 groupshared float layerWeights[MAX_ANIMATION_LAYERS];
 groupshared uint layerBlends[MAX_ANIMATION_LAYERS];
 groupshared int layerMasks[MAX_ANIMATION_LAYERS];
+#if defined(RASM_WGSL)
+// GROUP_UNIFORM's words: WGSL allows the barriers only after returns that every thread takes alike, which it sees only
+// in values read through workgroupUniformLoad.
+groupshared uint uniformCount;
+groupshared uint uniformRow;
+groupshared int uniformClip;
+#endif
 
 // A node's local pose, or an additive layer's change of it.
 struct NodePose
@@ -481,13 +488,16 @@ void blendMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     GpuPtr<AnimationFrame> frame = pc.frame;
     // Uniform over the group, so no thread is left waiting at a barrier.
-    if (groupId.x >= (*frame).blendCount)
+    GROUP_UNIFORM(uint, blendCount, uniformCount, (*frame).blendCount);
+    if (groupId.x >= blendCount)
         return;
     GpuPtr<AnimationBlendData> blend = (*frame).blends + groupId.x;
-    if ((*blend).entityRow == NO_BLEND_ROW)
+    GROUP_UNIFORM(uint, entityRow, uniformRow, (*blend).entityRow);
+    if (entityRow == NO_BLEND_ROW)
         return;
-    AnimatedEntity entity = (*frame).entities[(*blend).entityRow];
-    if (entity.clip != BLENDED_CLIP)
+    AnimatedEntity entity = (*frame).entities[entityRow];
+    GROUP_UNIFORM(int, clip, uniformClip, entity.clip);
+    if (clip != BLENDED_CLIP)
         return;
 
     GpuPtr<AnimationMeshData> mesh = entity.mesh;
@@ -667,10 +677,12 @@ void animateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 {
     GpuPtr<AnimationFrame> frame = pc.frame;
     // Uniform over the group, so no thread is left waiting at a barrier.
-    if (groupId.x >= (*frame).entityCount)
+    GROUP_UNIFORM(uint, entityCount, uniformCount, (*frame).entityCount);
+    if (groupId.x >= entityCount)
         return;
     AnimatedEntity entity = (*frame).entities[groupId.x];
-    if (entity.clip < 0)
+    GROUP_UNIFORM(int, clip, uniformClip, entity.clip);
+    if (clip < 0)
         return;
 
     GpuPtr<AnimationMeshData> mesh = entity.mesh;

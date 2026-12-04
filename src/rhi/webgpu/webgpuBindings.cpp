@@ -11,21 +11,23 @@ namespace rasm::rhi
     namespace
     {
         // Group 1's bindings (gpuPtr.slang): the 2D textures, the filtering ones' samplers and the raw ones' one nearest
-        // sampler, the cubes and their samplers, the multisampled color and depth textures, the storage images and the slots'
-        // indices. A stage has 16 samplers: 6 + 1 + 3 here and a material's 6 in group 2.
+        // sampler, the cubes and their samplers, the raw cubes, the multisampled color and depth textures, the storage images
+        // and the slots' indices. A stage has 16 samplers: 6 + 1 + 3 here and a material's 6 in group 2.
         constexpr uint32_t PASS_SAMPLER_BINDING = PASS_TEXTURES + PASS_RAW_TEXTURES;
-        constexpr uint32_t PASS_RAW_SAMPLER_BINDING = PASS_SAMPLER_BINDING + PASS_TEXTURES;
+        constexpr uint32_t PASS_RAW_SAMPLER_BINDING = PASS_SAMPLER_BINDING + PASS_SAMPLERS;
         constexpr uint32_t PASS_CUBE_BINDING = PASS_RAW_SAMPLER_BINDING + 1;
         constexpr uint32_t PASS_CUBE_SAMPLER_BINDING = PASS_CUBE_BINDING + PASS_CUBE_TEXTURES;
-        constexpr uint32_t PASS_MS_BINDING = PASS_CUBE_SAMPLER_BINDING + PASS_CUBE_TEXTURES;
-        constexpr uint32_t PASS_MS_DEPTH_BINDING = PASS_MS_BINDING + 1;
+        constexpr uint32_t PASS_RAW_CUBE_BINDING = PASS_CUBE_SAMPLER_BINDING + PASS_CUBE_TEXTURES;
+        constexpr uint32_t PASS_MS_BINDING = PASS_RAW_CUBE_BINDING + PASS_RAW_CUBE_TEXTURES;
+        constexpr uint32_t PASS_MS_DEPTH_BINDING = PASS_MS_BINDING + PASS_MS_TEXTURES;
         constexpr uint32_t PASS_STORAGE_BINDING = PASS_MS_DEPTH_BINDING + 1;
         constexpr uint32_t PASS_SLOTS_BINDING = PASS_STORAGE_BINDING + PASS_STORAGE_IMAGES;
         constexpr uint32_t PASS_BINDINGS = PASS_SLOTS_BINDING + 1;
-        // Group 2's: a material's textures, their samplers and the slots' indices.
+        // Group 2's: a material's textures, their samplers, the slots' indices and the raw texture, which takes no sampler.
         constexpr uint32_t MATERIAL_SAMPLER_BINDING = MATERIAL_TEXTURES;
         constexpr uint32_t MATERIAL_SLOTS_BINDING = 2 * MATERIAL_TEXTURES;
-        constexpr uint32_t MATERIAL_BINDINGS = MATERIAL_SLOTS_BINDING + 1;
+        constexpr uint32_t MATERIAL_RAW_BINDING = MATERIAL_SLOTS_BINDING + 1;
+        constexpr uint32_t MATERIAL_BINDINGS = MATERIAL_RAW_BINDING + 1;
         constexpr uint32_t UNIFORM_POOL_BINDING = POOL_COUNT + 2;
         constexpr uint32_t POOL_BINDINGS = POOL_COUNT + 3;
         constexpr uint32_t DRAW_INDICES_FIRST = 1024; // the draw index buffer's first size, doubled as draws need it
@@ -106,8 +108,8 @@ namespace rasm::rhi
         float32Filterable = newFloat32Filterable;
         storageTier2 = newStorageTier2;
         // Every stage sees groups 1 and 2: more sampled textures than WebGPU's default 16 (D79).
-        const uint32_t sampledTextures = PASS_TEXTURES + PASS_RAW_TEXTURES + PASS_CUBE_TEXTURES + 2 + MATERIAL_TEXTURES;
-        const uint32_t samplers = PASS_TEXTURES + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
+        const uint32_t sampledTextures = PASS_TEXTURES + PASS_RAW_TEXTURES + PASS_CUBE_TEXTURES + PASS_RAW_CUBE_TEXTURES + PASS_MS_TEXTURES + 1 + MATERIAL_GROUP_TEXTURES;
+        const uint32_t samplers = PASS_SAMPLERS + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
         if (layouts && (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers))
         {
             spdlog::error("WebGPU: tier B binds {} sampled textures and {} samplers per stage; this adapter has {} and {}.", sampledTextures, samplers,
@@ -154,7 +156,7 @@ namespace rasm::rhi
         WGPUBindGroupLayoutEntry entries[PASS_BINDINGS] = {};
         for (uint32_t i = 0; i < PASS_TEXTURES + PASS_RAW_TEXTURES; ++i)
             entries[i] = textureEntry(i, i >= PASS_TEXTURES ? WGPUTextureSampleType_UnfilterableFloat : WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D, false);
-        for (uint32_t i = 0; i < PASS_TEXTURES; ++i)
+        for (uint32_t i = 0; i < PASS_SAMPLERS; ++i)
             entries[PASS_SAMPLER_BINDING + i] = samplerEntry(PASS_SAMPLER_BINDING + i, WGPUSamplerBindingType_Filtering);
         entries[PASS_RAW_SAMPLER_BINDING] = samplerEntry(PASS_RAW_SAMPLER_BINDING, WGPUSamplerBindingType_NonFiltering);
         for (uint32_t i = 0; i < PASS_CUBE_TEXTURES; ++i)
@@ -162,7 +164,10 @@ namespace rasm::rhi
             entries[PASS_CUBE_BINDING + i] = textureEntry(PASS_CUBE_BINDING + i, WGPUTextureSampleType_Float, WGPUTextureViewDimension_Cube, false);
             entries[PASS_CUBE_SAMPLER_BINDING + i] = samplerEntry(PASS_CUBE_SAMPLER_BINDING + i, WGPUSamplerBindingType_Filtering);
         }
-        entries[PASS_MS_BINDING] = textureEntry(PASS_MS_BINDING, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_2D, true);
+        for (uint32_t i = 0; i < PASS_RAW_CUBE_TEXTURES; ++i)
+            entries[PASS_RAW_CUBE_BINDING + i] = textureEntry(PASS_RAW_CUBE_BINDING + i, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_Cube, false);
+        for (uint32_t i = 0; i < PASS_MS_TEXTURES; ++i)
+            entries[PASS_MS_BINDING + i] = textureEntry(PASS_MS_BINDING + i, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_2D, true);
         entries[PASS_MS_DEPTH_BINDING] = textureEntry(PASS_MS_DEPTH_BINDING, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_2D, true);
         // Read-write rgba16float needs texture-formats-tier2; without it a shader can only write the storage images.
         for (uint32_t i = 0; i < PASS_STORAGE_IMAGES; ++i)
@@ -184,6 +189,7 @@ namespace rasm::rhi
         materialEntries[MATERIAL_SLOTS_BINDING] = {.binding = MATERIAL_SLOTS_BINDING,
                                                    .visibility = ALL_STAGES,
                                                    .buffer = {.type = WGPUBufferBindingType_Uniform, .minBindingSize = MATERIAL_SLOT_WORDS * 4}};
+        materialEntries[MATERIAL_RAW_BINDING] = textureEntry(MATERIAL_RAW_BINDING, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_2D, false);
         const WGPUBindGroupLayoutDescriptor materialDesc = {.label = toStringView("Material Textures"), .entryCount = MATERIAL_BINDINGS, .entries = materialEntries};
         materialLayout = wgpuDeviceCreateBindGroupLayout(device, &materialDesc);
 
@@ -395,10 +401,11 @@ namespace rasm::rhi
         return poolGeneration;
     }
 
-    // A depth texture, or one of 32-bit floats without float32-filterable, takes a raw slot, which a nearest sampler reads.
+    // A depth texture, one of 32-bit floats without float32-filterable, or of 16-bit UNORM (Dawn's r16unorm filters only
+    // with an extension), takes a raw slot, which a nearest sampler reads.
     bool WebGPUBindings::isFilterable(Format format) const
     {
-        if (isDepthFormat(format))
+        if (isDepthFormat(format) || format == Format::R16_UNORM)
             return false;
         if (format == Format::R32_SFLOAT || format == Format::R32G32_SFLOAT || format == Format::R32G32B32A32_SFLOAT)
             return float32Filterable;
@@ -417,33 +424,60 @@ namespace rasm::rhi
         uint32_t indices[PASS_SLOT_WORDS];
         std::fill(std::begin(indices), std::end(indices), NO_TEXTURE_SLOT);
         const WebGPUTexture *leftOut = nullptr;
-        uint32_t next2D = 0;
         uint32_t nextRaw = 0;
         uint32_t nextCube = 0;
+        uint32_t nextRawCube = 0;
+        uint32_t nextMs = 0;
         for (uint32_t i = 0; i < count; ++i)
         {
             const auto *texture = static_cast<const WebGPUTexture *>(textures[i]);
             if (texture == nullptr || texture->bindlessIndex == UINT32_MAX || texture->sampledView == nullptr)
                 continue;
             const TextureDesc &desc = texture->desc;
+            const bool filterable = isFilterable(desc.format);
+            WGPUSampler sampler = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
             uint32_t binding = PASS_BINDINGS;
             uint32_t slot = PASS_SLOT_WORDS;
             if (desc.samples > 1)
-                binding = isDepthFormat(desc.format) ? PASS_MS_DEPTH_BINDING : PASS_MS_BINDING;
-            else if (desc.cube && isFilterable(desc.format) && nextCube < PASS_CUBE_TEXTURES)
             {
-                slot = PASS_TEXTURES + PASS_RAW_TEXTURES + nextCube;
-                binding = PASS_CUBE_BINDING + nextCube++;
+                // One multisampled depth, which a pass reads without a slot, and PASS_MS_TEXTURES colors.
+                if (isDepthFormat(desc.format))
+                    binding = PASS_MS_DEPTH_BINDING;
+                else if (nextMs < PASS_MS_TEXTURES)
+                {
+                    slot = PASS_MS_SLOT + nextMs;
+                    binding = PASS_MS_BINDING + nextMs++;
+                }
             }
-            else if (!desc.cube && !isFilterable(desc.format) && nextRaw < PASS_RAW_TEXTURES)
+            else if (desc.cube && filterable && nextCube < PASS_CUBE_TEXTURES)
+            {
+                slot = PASS_CUBE_SLOT + nextCube;
+                binding = PASS_CUBE_BINDING + nextCube++;
+                samplers[PASS_CUBE_SAMPLER_BINDING + (binding - PASS_CUBE_BINDING)] = sampler;
+            }
+            else if (desc.cube && !filterable && nextRawCube < PASS_RAW_CUBE_TEXTURES)
+            {
+                slot = PASS_RAW_CUBE_SLOT + nextRawCube;
+                binding = PASS_RAW_CUBE_BINDING + nextRawCube++;
+            }
+            else if (!desc.cube && !filterable && nextRaw < PASS_RAW_TEXTURES)
             {
                 slot = PASS_TEXTURES + nextRaw++;
                 binding = slot;
             }
-            else if (!desc.cube && isFilterable(desc.format) && next2D < PASS_TEXTURES)
+            else if (!desc.cube && filterable)
             {
-                slot = next2D++;
-                binding = slot;
+                // A 2D slot k reads with sampler k % PASS_SAMPLERS: the first free slot whose sampler is unset or this one's.
+                for (uint32_t k = 0; k < PASS_TEXTURES && binding == PASS_BINDINGS; ++k)
+                {
+                    WGPUSampler &shared = samplers[PASS_SAMPLER_BINDING + k % PASS_SAMPLERS];
+                    if (views[k] == nullptr && (shared == nullptr || shared == sampler))
+                    {
+                        shared = sampler;
+                        slot = k;
+                        binding = k;
+                    }
+                }
             }
             if (binding == PASS_BINDINGS)
             {
@@ -453,12 +487,6 @@ namespace rasm::rhi
             views[binding] = texture->sampledView;
             if (slot < PASS_SLOT_WORDS)
                 indices[slot] = texture->bindlessIndex;
-            // The raw slots share the nearest sampler.
-            if (slot < PASS_TEXTURES || (slot >= PASS_TEXTURES + PASS_RAW_TEXTURES && slot < PASS_SLOT_WORDS))
-            {
-                const uint32_t samplerBinding = binding < PASS_CUBE_BINDING ? PASS_SAMPLER_BINDING + binding : PASS_CUBE_SAMPLER_BINDING + (binding - PASS_CUBE_BINDING);
-                samplers[samplerBinding] = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
-            }
         }
 
         const auto *storageSet = static_cast<const WebGPUDescriptorSet *>(passTextures.storageSet);
@@ -489,14 +517,9 @@ namespace rasm::rhi
 
         // Once per set of textures: the group is found in the map after.
         if (leftOut != nullptr)
-        {
-            if (leftOut->desc.cube && !isFilterable(leftOut->desc.format))
-                spdlog::error("WebGPU: a pass samples the cube '{}', whose texels do not filter (a point light's shadow): tier B has no slot for it yet (phase 6 PR 12), so it samples as 0.",
-                              leftOut->desc.name);
-            else
-                spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D, {} raw, {} cube): it samples as 0.", leftOut->desc.name, PASS_TEXTURES,
-                              PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES);
-        }
+            spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D with at most {} samplers, {} raw, {} cubes, {} raw cubes, {} multisampled): it samples "
+                          "as 0.",
+                          leftOut->desc.name, PASS_TEXTURES, PASS_SAMPLERS, PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES, PASS_RAW_CUBE_TEXTURES, PASS_MS_TEXTURES);
         PassGroup group;
         const WGPUBufferDescriptor slotsDesc = {.label = toStringView("Pass Texture Slots"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(indices)};
         group.slots = wgpuDeviceCreateBuffer(device, &slotsDesc);
@@ -504,7 +527,7 @@ namespace rasm::rhi
         WGPUBindGroupEntry entries[PASS_BINDINGS] = {};
         for (uint32_t i = 0; i < PASS_TEXTURES + PASS_RAW_TEXTURES; ++i)
             entries[i] = {.binding = i, .textureView = views[i] != nullptr ? views[i] : default2D};
-        for (uint32_t i = 0; i < PASS_TEXTURES; ++i)
+        for (uint32_t i = 0; i < PASS_SAMPLERS; ++i)
             entries[PASS_SAMPLER_BINDING + i] = {.binding = PASS_SAMPLER_BINDING + i, .sampler = samplers[PASS_SAMPLER_BINDING + i] != nullptr ? samplers[PASS_SAMPLER_BINDING + i] : linearSampler};
         entries[PASS_RAW_SAMPLER_BINDING] = {.binding = PASS_RAW_SAMPLER_BINDING, .sampler = nearestSampler};
         for (uint32_t i = 0; i < PASS_CUBE_TEXTURES; ++i)
@@ -513,7 +536,10 @@ namespace rasm::rhi
             entries[PASS_CUBE_SAMPLER_BINDING + i] = {.binding = PASS_CUBE_SAMPLER_BINDING + i,
                                                       .sampler = samplers[PASS_CUBE_SAMPLER_BINDING + i] != nullptr ? samplers[PASS_CUBE_SAMPLER_BINDING + i] : linearSampler};
         }
-        entries[PASS_MS_BINDING] = {.binding = PASS_MS_BINDING, .textureView = views[PASS_MS_BINDING] != nullptr ? views[PASS_MS_BINDING] : defaultMs};
+        for (uint32_t i = 0; i < PASS_RAW_CUBE_TEXTURES; ++i)
+            entries[PASS_RAW_CUBE_BINDING + i] = {.binding = PASS_RAW_CUBE_BINDING + i, .textureView = views[PASS_RAW_CUBE_BINDING + i] != nullptr ? views[PASS_RAW_CUBE_BINDING + i] : defaultCube};
+        for (uint32_t i = 0; i < PASS_MS_TEXTURES; ++i)
+            entries[PASS_MS_BINDING + i] = {.binding = PASS_MS_BINDING + i, .textureView = views[PASS_MS_BINDING + i] != nullptr ? views[PASS_MS_BINDING + i] : defaultMs};
         entries[PASS_MS_DEPTH_BINDING] = {.binding = PASS_MS_DEPTH_BINDING, .textureView = views[PASS_MS_DEPTH_BINDING] != nullptr ? views[PASS_MS_DEPTH_BINDING] : defaultMs};
         for (uint32_t i = 0; i < PASS_STORAGE_IMAGES; ++i)
             entries[PASS_STORAGE_BINDING + i] = {.binding = PASS_STORAGE_BINDING + i, .textureView = views[PASS_STORAGE_BINDING + i] != nullptr ? views[PASS_STORAGE_BINDING + i] : defaultStorage[i]};
@@ -524,37 +550,43 @@ namespace rasm::rhi
         return group.bindGroup;
     }
 
-    // A material's group: its textures in their slots (a material's PbrSlot order), each with its sampler, made once for
-    // each set of views, samplers and indices. A slot without a texture binds the empty 2D texture and samples as 0; a
-    // texture that does not filter (a material's are color data) is left out with an error.
+    // A material's group: its textures in their slots (a material's PbrSlot order), each with its sampler, and its raw slot,
+    // made once for each set of views, samplers and indices. A slot without a texture binds the empty 2D texture and samples
+    // as 0. A 2D texture that does not filter (a terrain's heights, textures[MATERIAL_TEXTURES]; a 32-bit float one without
+    // float32-filterable) takes the raw slot, which the pass's nearest sampler reads (D79); a second one, a cube or a
+    // multisampled texture is left out with an error.
     WGPUBindGroup WebGPUBindings::getMaterialGroup(Texture *const *textures, uint32_t count)
     {
-        WGPUTextureView views[MATERIAL_TEXTURES] = {};
+        WGPUTextureView views[MATERIAL_GROUP_TEXTURES] = {};
         WGPUSampler samplers[MATERIAL_TEXTURES] = {};
         uint32_t indices[MATERIAL_SLOT_WORDS];
         std::fill(std::begin(indices), std::end(indices), NO_TEXTURE_SLOT);
         const WebGPUTexture *leftOut = nullptr;
-        for (uint32_t i = 0; i < std::min(count, MATERIAL_TEXTURES); ++i)
+        for (uint32_t i = 0; i < std::min(count, MATERIAL_GROUP_TEXTURES); ++i)
         {
             const auto *texture = static_cast<const WebGPUTexture *>(textures[i]);
             if (texture == nullptr || texture->bindlessIndex == UINT32_MAX || texture->sampledView == nullptr)
                 continue;
-            if (texture->desc.cube || texture->desc.samples > 1 || !isFilterable(texture->desc.format))
+            const bool flat = !texture->desc.cube && texture->desc.samples <= 1;
+            const bool raw = !isFilterable(texture->desc.format) || i == MATERIAL_TEXTURES;
+            if (!flat || (raw && views[MATERIAL_TEXTURES] != nullptr))
             {
                 leftOut = texture;
                 continue;
             }
-            views[i] = texture->sampledView;
-            samplers[i] = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
-            indices[i] = texture->bindlessIndex;
+            const uint32_t slot = raw ? MATERIAL_TEXTURES : i;
+            views[slot] = texture->sampledView;
+            indices[slot] = texture->bindlessIndex;
+            if (!raw)
+                samplers[slot] = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
         }
 
         std::vector<uintptr_t> &key = passKey;
         key.clear();
-        for (uint32_t i = 0; i < MATERIAL_TEXTURES; ++i)
+        for (uint32_t i = 0; i < MATERIAL_GROUP_TEXTURES; ++i)
         {
             key.push_back(reinterpret_cast<uintptr_t>(views[i]));
-            key.push_back(reinterpret_cast<uintptr_t>(samplers[i]));
+            key.push_back(i < MATERIAL_TEXTURES ? reinterpret_cast<uintptr_t>(samplers[i]) : 0);
             key.push_back(indices[i]);
         }
         auto found = materialGroups.find(key);
@@ -562,7 +594,8 @@ namespace rasm::rhi
             return found->second.bindGroup;
 
         if (leftOut != nullptr)
-            spdlog::error("WebGPU: a material's texture '{}' is not a 2D texture that filters, which tier B's material group binds: it samples as 0.", leftOut->desc.name);
+            spdlog::error("WebGPU: a material's texture '{}' is not a 2D texture, or a second one that does not filter, which tier B's material group binds: it samples as 0.",
+                          leftOut->desc.name);
         PassGroup group;
         const WGPUBufferDescriptor slotsDesc = {.label = toStringView("Material Texture Slots"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(indices)};
         group.slots = wgpuDeviceCreateBuffer(device, &slotsDesc);
@@ -574,6 +607,7 @@ namespace rasm::rhi
             entries[MATERIAL_SAMPLER_BINDING + i] = {.binding = MATERIAL_SAMPLER_BINDING + i, .sampler = samplers[i] != nullptr ? samplers[i] : linearSampler};
         }
         entries[MATERIAL_SLOTS_BINDING] = {.binding = MATERIAL_SLOTS_BINDING, .buffer = group.slots, .offset = 0, .size = sizeof(indices)};
+        entries[MATERIAL_RAW_BINDING] = {.binding = MATERIAL_RAW_BINDING, .textureView = views[MATERIAL_TEXTURES] != nullptr ? views[MATERIAL_TEXTURES] : default2D};
         const WGPUBindGroupDescriptor desc = {.label = toStringView("Material Textures"), .layout = materialLayout, .entryCount = MATERIAL_BINDINGS, .entries = entries};
         group.bindGroup = wgpuDeviceCreateBindGroup(device, &desc);
         materialGroups.emplace(key, group);
