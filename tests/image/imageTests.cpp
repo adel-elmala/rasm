@@ -32,8 +32,9 @@
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
 //   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs every
-//                        test, with its own tolerances where it needs them; Metal and WebGPU the backend_* tests, and
-//                        the others are counted as skipped.
+//                        test, with its own tolerances where it needs them; WebGPU the backend_* tests and the ones
+//                        marked webgpu (render_graph, compute), Metal the backend_* tests; the others are counted as
+//                        skipped.
 //   --shader-pack <file> rasm-cook's shader pack of the backend's code (EngineConfig::shaderPack): its shaders are read,
 //                        not compiled, and the others compiled as without it. tools/image_tests.py --backend d3d12 passes
 //                        the DXIL pack of tools/dxil_check.py, as DXC is slow on the CI's few threads
@@ -179,6 +180,9 @@ namespace
         BuildPasses passes = nullptr;            // the graph of an example, in place of buildGraph's
         uint32_t d3d12Threshold = 0;             // on D3D12, against the same golden: 0 keeps threshold and fraction
         double d3d12Fraction = 0.0;
+        bool webgpu = false;          // WebGPU runs it: tier B has the parts of the renderer it needs (phase 6 PR 10 on)
+        uint32_t webgpuThreshold = 0; // on WebGPU, against the same golden: 0 keeps threshold and fraction
+        double webgpuFraction = 0.0;
         bool window = false; // a backend test that presents through a hidden window's swapchain (Windows)
     };
 
@@ -2072,8 +2076,8 @@ namespace
         // match pixel for pixel with anisotropy off. The particles are triangles of 1 to 2 pixels whose corners come from
         // sin and cos, which each compiler rounds its own way, so whole pixels flip: 0.22 % on WARP, 0.40 % and 0.33 %
         // with D3D12 and Vulkan on the RTX 3060.
-        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses},
-        {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses},
+        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .webgpu = true},
+        {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses, .webgpu = true},
         // D3D12 (phase 6 PR 7) runs the scenes of examples 02 (a glTF model, image-based light, the sun's cascades), 09 (its
         // materials), 11 (clustered lights) and the shadows of local lights. Each rasterizer filters a texture seen at a
         // slant anisotropically its own way, so against lavapipe some textured pixels land more than 16 off; the
@@ -2656,11 +2660,22 @@ namespace
         }
 
         rasm::ReadbackImage diff;
-        const bool d3d12Tolerance = options.backend == rasm::Backend::DX12 && test.d3d12Threshold > 0;
-        const Comparison comparison = compareImages(actual, expected, d3d12Tolerance ? test.d3d12Threshold : test.threshold, diff);
+        uint32_t threshold = test.threshold;
+        double fraction = test.fraction;
+        if (options.backend == rasm::Backend::DX12 && test.d3d12Threshold > 0)
+        {
+            threshold = test.d3d12Threshold;
+            fraction = test.d3d12Fraction;
+        }
+        if (options.backend == rasm::Backend::WEBGPU && test.webgpuThreshold > 0)
+        {
+            threshold = test.webgpuThreshold;
+            fraction = test.webgpuFraction;
+        }
+        const Comparison comparison = compareImages(actual, expected, threshold, diff);
         const double total = static_cast<double>(actual.width) * actual.height;
         const double share = comparison.sizeMatches ? static_cast<double>(comparison.differing) / total : 1.0;
-        const bool pass = comparison.sizeMatches && share <= (d3d12Tolerance ? test.d3d12Fraction : test.fraction);
+        const bool pass = comparison.sizeMatches && share <= fraction;
         char differing[32];
         std::snprintf(differing, sizeof(differing), "%.4f%%", share * 100.0);
         std::printf("%-14s %-6s %10s %8u %8.1f%s\n", test.name, pass ? "pass" : "FAIL", differing, comparison.maxDiff, seconds, comparison.sizeMatches ? "" : "  (the sizes differ)");
@@ -2787,10 +2802,11 @@ namespace
         return test.scene == BackendScene::NONE;
     }
 
-    // Vulkan and D3D12 run every test, Metal and WebGPU only the backend_* ones so far (development plan, phase 6).
+    // Vulkan and D3D12 run every test, WebGPU the backend_* ones and those marked webgpu, Metal only the backend_* ones so
+    // far (development plan, phase 6).
     bool runsOnBackend(const ImageTest &test, rasm::Backend backend)
     {
-        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || backend == rasm::Backend::DX12;
+        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || backend == rasm::Backend::DX12 || (backend == rasm::Backend::WEBGPU && test.webgpu);
     }
 
     // One engine for every test, so the pipelines are compiled once, from source: no disk caches, so every run takes the

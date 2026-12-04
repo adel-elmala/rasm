@@ -28,10 +28,10 @@ static const uint   STATS_DECALS_VISIBLE    = 22;
 static const uint   STATS_DECALS_DROPPED    = 23;
 static const float  FLOAT_MAX               = 3.402823466e38;
 
-groupshared uint    nearestBits;
-groupshared uint    farthestBits;
-groupshared uint    visibleCount;
-groupshared uint    visibleDecalCount;
+groupshared GroupAtomic nearestBits;
+groupshared GroupAtomic farthestBits;
+groupshared GroupAtomic visibleCount;
+groupshared GroupAtomic visibleDecalCount;
 groupshared uint    tileHits[TILE_GROUP_SIZE];
 groupshared uint    tileCount;
 groupshared uint    tileDecals[TILE_GROUP_SIZE];
@@ -62,10 +62,10 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
     GpuPtr<uint32_t> clusters = (*scene).clustersPtr;
     if (threadId.x == 0)
     {
-        nearestBits         = toOrderedBits(FLOAT_MAX);
-        farthestBits        = toOrderedBits(-FLOAT_MAX);
-        visibleCount        = 0;
-        visibleDecalCount   = 0;
+        groupAtomicStore(nearestBits, toOrderedBits(FLOAT_MAX));
+        groupAtomicStore(farthestBits, toOrderedBits(-FLOAT_MAX));
+        groupAtomicStore(visibleCount, 0);
+        groupAtomicStore(visibleDecalCount, 0);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -96,12 +96,12 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             clusters[sphereWord + 3] = asuint(bounds.w);
             mask           |= 1u << bit;
             ++visible;
-            InterlockedMin(nearestBits, toOrderedBits(-center.z - bounds.w));
-            InterlockedMax(farthestBits, toOrderedBits(-center.z + bounds.w));
+            groupAtomicMin(nearestBits, toOrderedBits(-center.z - bounds.w));
+            groupAtomicMax(farthestBits, toOrderedBits(-center.z + bounds.w));
         }
         clusters[maskOffset + word] = mask;
     }
-    InterlockedAdd(visibleCount, visible);
+    groupAtomicAdd(visibleCount, visible);
 
     // The decals' boxes: render space to view space, with their half axes (the rows over their squared lengths).
     GpuPtr<uint32_t> decalClusters = (*scene).decalClustersPtr;
@@ -153,32 +153,32 @@ void lightsMain(uint3 threadId : SV_GroupThreadID)
             }
             mask           |= 1u << bit;
             ++visibleDecals;
-            InterlockedMin(nearestBits, toOrderedBits(-viewCenter.z - depthExtent));
-            InterlockedMax(farthestBits, toOrderedBits(-viewCenter.z + depthExtent));
+            groupAtomicMin(nearestBits, toOrderedBits(-viewCenter.z - depthExtent));
+            groupAtomicMax(farthestBits, toOrderedBits(-viewCenter.z + depthExtent));
         }
         decalClusters[decalMaskOffset + word] = mask;
     }
-    InterlockedAdd(visibleDecalCount, visibleDecals);
+    groupAtomicAdd(visibleDecalCount, visibleDecals);
     GroupMemoryBarrierWithGroupSync();
 
     if (threadId.x != 0)
         return;
     // No visible light or decal: a far depth before the near one, so no pixel is in a slice.
-    float sliceNear         = max(fromOrderedBits(nearestBits), (*scene).nearZ);
-    float sliceFar          = fromOrderedBits(farthestBits);
-    if (visibleCount + visibleDecalCount == 0)
+    float sliceNear         = max(fromOrderedBits(groupAtomicLoad(nearestBits)), (*scene).nearZ);
+    float sliceFar          = fromOrderedBits(groupAtomicLoad(farthestBits));
+    if (groupAtomicLoad(visibleCount) + groupAtomicLoad(visibleDecalCount) == 0)
     {
         sliceNear           = 1.0;
         sliceFar            = 0.0;
     }
     clusters[CLUSTER_SLICE_NEAR]        = asuint(sliceNear);
     clusters[CLUSTER_SLICE_FAR]         = asuint(sliceFar);
-    clusters[CLUSTER_VISIBLE_LIGHTS]    = visibleCount;
-    atomicAdd((*scene).cullStatsPtr, STATS_LIGHTS_VISIBLE, visibleCount);
+    clusters[CLUSTER_VISIBLE_LIGHTS]    = groupAtomicLoad(visibleCount);
+    atomicAdd((*scene).cullStatsPtr, STATS_LIGHTS_VISIBLE, groupAtomicLoad(visibleCount));
     if (notNull(decalClusters))
     {
-        decalClusters[DECAL_VISIBLE]    = visibleDecalCount;
-        atomicAdd((*scene).cullStatsPtr, STATS_DECALS_VISIBLE, visibleDecalCount);
+        decalClusters[DECAL_VISIBLE]    = groupAtomicLoad(visibleDecalCount);
+        atomicAdd((*scene).cullStatsPtr, STATS_DECALS_VISIBLE, groupAtomicLoad(visibleDecalCount));
     }
 }
 

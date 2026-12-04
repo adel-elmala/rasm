@@ -29,7 +29,7 @@ static const uint   SORT_GROUP_SIZE     = 256;
 static const uint2  SORT_PADDING        = uint2(0xFFFFFFFF, 0xFFFFFFFF);
 
 groupshared uint    scanValues[PARTICLE_GROUP_SIZE];
-groupshared uint    boundsBits[6];
+groupshared GroupAtomic boundsBits[6];
 groupshared uint2   blockKeys[SORT_BLOCK];
 
 // ---- Shared rules ---------------------------------------------------------------------------------------------------
@@ -317,9 +317,9 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     GpuPtr<ParticleFrame> frame    = (*pc.view).frame;
     uint thread             = threadId.x;
     if (thread < 3)
-        boundsBits[thread] = 0xFFFFFFFF;
+        groupAtomicStore(boundsBits[thread], 0xFFFFFFFF);
     else if (thread < 6)
-        boundsBits[thread] = 0;
+        groupAtomicStore(boundsBits[thread], 0);
     GroupMemoryBarrierWithGroupSync();
 
     ParticleGroup group     = (*frame).groups[groupId.x];
@@ -358,17 +358,17 @@ void simulateMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         DXIL_UNROLL
         for (uint axis = 0; axis < 3; ++axis)
         {
-            InterlockedMin(boundsBits[axis], toOrderedBits(particle.position[axis] - reach));
-            InterlockedMax(boundsBits[3 + axis], toOrderedBits(particle.position[axis] + reach));
+            groupAtomicMin(boundsBits[axis], toOrderedBits(particle.position[axis] - reach));
+            groupAtomicMax(boundsBits[3 + axis], toOrderedBits(particle.position[axis] + reach));
         }
     }
     GroupMemoryBarrierWithGroupSync();
     if (thread == 0)
     {
         ParticleBounds bounds;
-        bounds.min = float3(fromOrderedBits(boundsBits[0]), fromOrderedBits(boundsBits[1]), fromOrderedBits(boundsBits[2]));
-        bounds.max = float3(fromOrderedBits(boundsBits[3]), fromOrderedBits(boundsBits[4]), fromOrderedBits(boundsBits[5]));
-        if (boundsBits[0] == 0xFFFFFFFF)
+        bounds.min = float3(fromOrderedBits(groupAtomicLoad(boundsBits[0])), fromOrderedBits(groupAtomicLoad(boundsBits[1])), fromOrderedBits(groupAtomicLoad(boundsBits[2])));
+        bounds.max = float3(fromOrderedBits(groupAtomicLoad(boundsBits[3])), fromOrderedBits(groupAtomicLoad(boundsBits[4])), fromOrderedBits(groupAtomicLoad(boundsBits[5])));
+        if (groupAtomicLoad(boundsBits[0]) == 0xFFFFFFFF)
         {
             bounds.min = float3(1.0);
             bounds.max = float3(-1.0);

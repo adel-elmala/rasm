@@ -16,26 +16,38 @@ namespace rasm::rhi
     constexpr uint32_t                  PUSH_CONSTANTS_GROUP    = 0;
     constexpr uint32_t                  PUSH_CONSTANTS_BYTES    = 16;
 
-    // A buffer the host fills (a staging ring) keeps a copy of its bytes: WebGPU maps no buffer while the GPU may use
-    // it, so fillBuffer writes the copy and hands the 4-byte-aligned range around it to wgpuQueueWriteBuffer, which the
-    // queue runs before the next submit. A buffer the host reads is mapped for each read (readBuffer).
+    constexpr uint32_t                  NO_POOL                 = UINT32_MAX;
+
+    // A buffer shaders reach is a range of a storage pool (WebGPUBindings): buffer is the pool's, at offset. A TRANSFER
+    // buffer is a buffer of its own (pool NO_POOL, offset 0). A buffer the host fills keeps a copy of its bytes: WebGPU
+    // maps no buffer while the GPU may use it, so fillBuffer writes the copy and hands the 4-byte-aligned range around it
+    // to wgpuQueueWriteBuffer, which the queue runs before the next submit. A TRANSFER buffer the host reads is mapped for
+    // each read; a pool's range is copied out first (readBuffer).
     struct WebGPUBuffer : Buffer
     {
         WGPUBuffer                      buffer                  = nullptr;
+        uint64_t                        offset                  = 0;
+        uint64_t                        rangeSize               = 0;        // the pool range's, a multiple of POOL_ALIGNMENT
+        uint32_t                        pool                    = NO_POOL;  // the pool's slot, ATOMIC_POOL_SLOT for the atomic pool
         std::vector<uint8_t>            hostCopy;
     };
 
-    // view: what render passes and copies see (the sRGB view of a swapchain image); encodedView: the UNORM view of an
-    // sRGB texture (TextureDesc::encodedView); faceViews: a cube's 2D view per face, made at its first pass.
+    // view: what render passes and copies see (the sRGB view of a swapchain image); sampledView: every mip, as a pass's
+    // texture group binds it (the depth aspect of a depth texture); encodedView: the UNORM view of an sRGB texture
+    // (TextureDesc::encodedView); faceViews: a cube's 2D view per face. bindlessIndex and bindlessSampler: its slot in the
+    // bindless set and the sampler it was put there with (updateBindlessTexture), which its pass slot takes.
     struct WebGPUTexture : Texture
     {
         WGPUTexture                     texture                 = nullptr;
         WGPUTextureView                 view                    = nullptr;
+        WGPUTextureView                 sampledView             = nullptr;
         WGPUTextureView                 encodedView             = nullptr;
         WGPUTextureView                 faceViews[CUBE_FACES]   = {};
         WGPUTextureFormat               format                  = WGPUTextureFormat_Undefined;    // the texture's own (UNORM for a surface's)
         WGPUTextureFormat               viewFormat              = WGPUTextureFormat_Undefined;
         bool                            surface                 = false;    // a surface's texture of this frame, released at present
+        uint32_t                        bindlessIndex           = UINT32_MAX;
+        WGPUSampler                     bindlessSampler         = nullptr;
     };
 
     struct WebGPUSampler : Sampler
@@ -54,10 +66,12 @@ namespace rasm::rhi
     struct WebGPUPipeline : Pipeline
     {
         WGPURenderPipeline              render[3]               = {};       // by CullMode
+        WGPUComputePipeline             compute                 = nullptr;
     };
 
-    // The bind groups of phase 6 PR 10 (storage pools, a pass's textures, a material's) are not made yet, so these hold
-    // nothing of their own.
+    // Tier B has no bindless set: a pass's textures are a bind group the command buffer makes (setPassTextures), and a
+    // texture keeps the slot and sampler it was put in the set with. A set keeps only its storage images, a view of one
+    // mip each, which a pass names by slot.
     struct WebGPUDescriptorSetLayout : DescriptorSetLayout
     {
     };
@@ -66,8 +80,15 @@ namespace rasm::rhi
     {
     };
 
+    struct StorageImageView
+    {
+        const WebGPUTexture*            texture                 = nullptr;
+        WGPUTextureView                 view                    = nullptr;
+    };
+
     struct WebGPUDescriptorSet : DescriptorSet
     {
+        std::vector<StorageImageView>   storageImages;                      // by slot of binding 1
     };
 
     struct FenceSignal

@@ -50,7 +50,8 @@ namespace rasm
                     .bufferInt64Atomics = ctx.hasBufferInt64Atomics(),
                     .independentBlend = ctx.hasIndependentBlend(),
                     .sampleRateShading = ctx.hasSampleRateShading(),
-                    .encodedSwapchain = ctx.getSwapchainEncodedFormat() != Format::UNKNOWN};
+                    .encodedSwapchain = ctx.getSwapchainEncodedFormat() != Format::UNKNOWN,
+                    .conservativeDepth = ctx.hasConservativeDepth()};
         }
     }
 
@@ -155,7 +156,8 @@ namespace rasm
         addGraphics(requests, "rasmPick", getShaderVariant("#define RASM_PICK 1\n", rasm), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickMask", getShaderVariant(std::string("#define RASM_PICK 1\n") + MASK_DEFINE, rasm), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickBlend", getShaderVariant("#define RASM_PICK 1\n#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "pickMain");
-        addGraphics(requests, "pointsPick", getShaderVariant("#define RASM_PICK 1\n", readShaderFile(config, "passes/points.slang")), "vertMain", "pickMain");
+        if (caps.conservativeDepth)
+            addGraphics(requests, "pointsPick", getShaderVariant("#define RASM_PICK 1\n", readShaderFile(config, "passes/points.slang")), "vertMain", "pickMain");
         addGraphics(requests, "rasmPickGlyphs", getShaderVariant("#define RASM_PICK 1\n#define RASM_GLYPHS 1\n", rasm), "vertMain", "pickMain");
         addCompute(requests, "export", readShaderFile(config, "passes/export.slang"), "exportMain");
         // The stats overlay and the UI, whose pipelines the renderer's constructor makes right after the warm-up, on the
@@ -218,7 +220,8 @@ namespace rasm
         addGraphics(requests, "rasmBlend", getShaderVariant(motionDefine + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
         addGraphics(requests, "grid", getShaderVariant(motionDefine, readShaderFile(config, "passes/grid.slang")), "vertMain", "fragMain");
         const std::string points = readShaderFile(config, "passes/points.slang");
-        addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
+        if (caps.conservativeDepth)
+            addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
         if (caps.bufferInt64Atomics)
             addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
         addGraphics(requests, "glyphs", getShaderVariant(motionDefine + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");

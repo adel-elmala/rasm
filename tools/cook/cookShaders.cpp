@@ -361,8 +361,14 @@ namespace rasm
                 continue;
             if (options.shardCount > 1 && shardSlot++ % options.shardCount != options.shardIndex)
                 continue;
-            ++stats.shaders;
             const std::string defines = getDefines(request.source);
+            // WebGPU has no task or mesh shaders: their entry points are left out of WGSL modules (RASM_WGSL).
+            if (request.outputPath.find(".task.") != std::string::npos || request.outputPath.find(".mesh.") != std::string::npos)
+            {
+                report << request.outputPath << '\t' << request.entryPoint << '\t' << defines << "\tskipped\tskipped\tskipped\tno task or mesh shaders on WebGPU\n";
+                continue;
+            }
+            ++stats.shaders;
 
             // Each step's log goes to a sink of its own as well, which gives the report its first error.
             auto slangLog = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(64);

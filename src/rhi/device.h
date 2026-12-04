@@ -61,7 +61,11 @@ namespace rasm::rhi
         uint32_t                            copyOffsetAlignment   = 16;            // a buffer-to-texture copy's rows start at a multiple of it (and of the format's block); D3D12: 512
         uint32_t                            copyRowAlignment      = 1;             // the bytes from one row of the copy to the next are a multiple of it; 1: rows packed. D3D12: 256
         uint32_t                            indirectDrawStride    = 20;            // an indexed indirect draw's record, its 5 words last; D3D12: the same 20 (ExecuteIndirect counts the draw index itself)
-        uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize, D3D12: 512 MiB (a raw view's 2^27 words, D72)
+        uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize, D3D12: 512 MiB (a raw view's 2^27 words, D72), WebGPU: the largest storage binding
+        bool                                passTextures          = false;         // tier B: shaders sample only the textures the pass names (CommandBuffer::setPassTextures); WebGPU
+        bool                                indirectDrawCount     = true;          // drawIndexedIndirectCount; WebGPU: none, so the scene draws unculled (phase 6 PR 11 culls on it)
+        bool                                conservativeDepth     = true;          // a pixel shader's SV_DepthLessEqual (the points' depth); WebGPU: none
+        bool                                placedTextures        = true;          // textures in a heap (createPlacedTexture), so transient render targets share memory; WebGPU: none
     };
 
     struct Buffer
@@ -163,6 +167,17 @@ namespace rasm::rhi
         uint32_t                            storageImageCount   = 0;    // binding 1's size, from its layout
     };
 
+    // What a pass samples on a device with DeviceFacts::passTextures: its textures, and the storage images (slots of a
+    // bindless set's binding 1) its dispatches read and write.
+    struct PassTextures
+    {
+        Texture* const*                     textures            = nullptr;
+        uint32_t                            textureCount        = 0;
+        DescriptorSet*                      storageSet          = nullptr;
+        const uint32_t*                     storageSlots        = nullptr;
+        uint32_t                            storageCount        = 0;
+    };
+
     struct Fence
     {
     };
@@ -203,6 +218,9 @@ namespace rasm::rhi
         // A backend whose queues share textures with no transfer sets no ownershipTransfer and never gets the call; one
         // that sets it must override this.
         virtual void                acquireTextures(Texture* const* /*textures*/, uint32_t /*count*/) {}
+        // The textures the draws and dispatches up to the next call sample (DeviceFacts::passTextures): tier B binds them
+        // as a group. Called only where the device has passTextures.
+        virtual void                setPassTextures(const PassTextures& /*passTextures*/) {}
         // Copies one layer and mip of a single-sample texture to dst at dstOffset, rows tightly packed, for the host to
         // read after the submit's fence. The texture is in state before and after; a depth texture gives its depth.
         virtual void                copyFromTexture(Texture* src, TextureUsage state, uint32_t layer, uint32_t mip, Buffer* dst, uint64_t dstOffset, uint32_t width, uint32_t height) = 0; // the texels from (0, 0), rows packed

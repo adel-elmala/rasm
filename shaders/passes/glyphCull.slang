@@ -22,7 +22,7 @@
 static const uint   STATS_GLYPHS            = STATS_MESHLETS + 5;   // glyphs in the chunks the cull kept
 static const uint   STATS_GLYPHS_VISIBLE    = STATS_GLYPHS + 1;
 
-groupshared uint    lodCounts[MAX_MESH_LODS];
+groupshared GroupAtomic lodCounts[MAX_MESH_LODS];
 groupshared uint    lodPlaces[MAX_MESH_LODS];
 
 struct GlyphBatch
@@ -79,7 +79,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     GpuPtr<SceneData> scene    = pc.scene;
     GlyphBatch batch    = getGlyphBatch(scene, groupId.x, threadId.x);
     if (threadId.x < MAX_MESH_LODS)
-        lodCounts[threadId.x] = 0;
+        groupAtomicStore(lodCounts[threadId.x], 0);
     GroupMemoryBarrierWithGroupSync();
 
     bool inChunk        = batch.glyph < batch.chunk.glyphCount;
@@ -94,15 +94,15 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         if (visible)
         {
             lod         = min(selectLod(scene, batch.shape, sphere), batch.slot.lodCount - 1);
-            InterlockedAdd(lodCounts[lod], 1u, place);
+            groupAtomicAddOut(lodCounts[lod], 1u, place);
         }
     }
     GroupMemoryBarrierWithGroupSync();
 
-    if (threadId.x < batch.slot.lodCount && lodCounts[threadId.x] > 0)
+    if (threadId.x < batch.slot.lodCount && groupAtomicLoad(lodCounts[threadId.x]) > 0)
     {
         uint first      = 0;
-        atomicAddElementField((*scene).glyphChunksPtr, batch.slotIndex, counts[threadId.x], GLYPH_CHUNK_COUNTS_OFFSET + threadId.x * 4, lodCounts[threadId.x], first);
+        atomicAddElementField((*scene).glyphChunksPtr, batch.slotIndex, counts[threadId.x], GLYPH_CHUNK_COUNTS_OFFSET + threadId.x * 4, groupAtomicLoad(lodCounts[threadId.x]), first);
         lodPlaces[threadId.x] = first;
     }
     if (threadId.x == 0)

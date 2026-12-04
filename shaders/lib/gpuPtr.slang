@@ -7,7 +7,7 @@
 //
 //   SPIR-V   a buffer device address. GpuPtr<T> is T*, so the code is the same as with pointers.
 //   DXIL     bits 63..32: the buffer's raw SRV in the descriptor heap, its raw UAV right after it; bits 31..0: a byte offset.
-//   WGSL     a storage pool and a byte offset (phase 6, PR 10).
+//   WGSL     bits 63..32: a storage pool's slot; bits 31..0: a byte offset in it (phase 6, PR 10).
 //
 // Shaders read a reference only in the forms every target has: (*p).field, p[i], p + n, isNull(p), notNull(p) and the
 // atomic functions below. 0 is null, and adding to a reference adds to its offset.
@@ -166,15 +166,19 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<
 
 #elif defined(RASM_WGSL)
 
-// A first cut of PR 10's tier B (development plan, phase 6, "WebGPU (tier B)"), which PR 9's spike compiles every shader
-// with (tools/wgsl_check.py); the WebGPU device binds none of it yet. WGSL has no 64-bit integers: the reference is two
-// words, the C++ uint64_t's low one a byte offset (x), its high one a storage pool's slot (y). The pools are POOL_COUNT buffers in group 0 after the push constants, read as
-// words (array<u32>) with Slang's Load<T>, which keeps C++'s scalar layout where WGSL's own structs align a vec3 to 16
-// bytes. WGSL has no Interlocked* functions on such words, and WebGPU refuses a second, atomic view of a written
-// binding, so atomics reach their words through a pool of their own, bound only as atomic<u32>. 0 is null here too: pool
-// 0 never hands out its first bytes.
+// Tier B (development plan, phase 6, "WebGPU (tier B)"; docs/guides/webgpu.html). WGSL has no 64-bit integers: the
+// reference is two words, the C++ uint64_t's low one a byte offset (x), its high one a storage pool's slot (y). The pools
+// are POOL_COUNT buffers in group 0 after the push constants, read as words (array<u32>) with Slang's Load<T>, which keeps
+// C++'s scalar layout where WGSL's own structs align a vec3 to 16 bytes. 0 is null: pool 0 never hands out its first
+// bytes. A render pipeline sees the pools read-only (a vertex shader may not have a read-write buffer): the shader
+// compiler declares them so for the vertex and fragment stages, and a store from those stages stops Tint.
+//
+// WGSL has no Interlocked* functions on such words, and WebGPU refuses a second, atomic view of a written binding, so a
+// buffer atomics write (BufferDesc::gpuAtomics) lives in the atomic pool, bound only as atomic<u32>: its references have
+// ATOMIC_POOL_SLOT in y, and the atomic functions reach its words by x. Its words are reached only through them.
 
 static const uint POOL_COUNT = 6;
+static const uint ATOMIC_POOL_SLOT = 6;
 
 [[vk::binding(1, 0)]] RWByteAddressBuffer gPool0;
 [[vk::binding(2, 0)]] RWByteAddressBuffer gPool1;
@@ -264,6 +268,17 @@ void atomicCompareExchangeWord(uint word, uint compare, uint value, out uint ori
 // WGSL's uniforms, like DXIL's constant buffers, put each array element in a 16-byte row.
 typealias PushConstantPadding2 = uint2;
 
+// Group counters: WGSL's workgroup atomics are atomic<u32>, read and written through their own functions.
+typealias GroupAtomic = Atomic<uint>;
+
+#define groupAtomicLoad(x)                                      (x).load()
+#define groupAtomicStore(x, value)                              (x).store(value)
+#define groupAtomicAdd(x, value)                                (x).add(value)
+#define groupAtomicAddOut(x, value, original)                   ((original) = (x).add(value))
+#define groupAtomicMin(x, value)                                (x).min(value)
+#define groupAtomicMax(x, value)                                (x).max(value)
+#define groupAtomicOr(x, value)                                 (x).or(value)
+
 // A draw's index in its call, from a per-draw uniform (PR 11's per-draw indirect). WGSL's instance_index counts from the
 // draw's first instance already.
 struct DrawConstants
@@ -277,73 +292,223 @@ struct DrawConstants
 uint getCallDrawIndex()                 { return gDrawConstants.drawIndex; }
 uint getInstanceIndex(uint instanceId)  { return instanceId; }
 
-// Core WGSL has no arrays of textures: a pass's textures and a material's are bind groups of a few slots (group 1: the
-// pass's, group 2: the material's 5), and an index names a slot.
+// Core WGSL has no arrays of textures and keeps no texture or sampler in a variable. A pass's textures are a bind group of
+// slots (group 1, WebGPUBindings's pass groups): PASS_TEXTURES 2D textures that filter, PASS_RAW_TEXTURES 2D textures that
+// do not (depth, 32-bit float without float32-filterable: read with a nearest sampler), PASS_CUBE_TEXTURES cubes, a
+// multisampled color and depth texture and PASS_STORAGE_IMAGES storage images, each sampled texture with a sampler of its
+// own. gPassSlots holds the bindless index of each slot's texture (a storage image's slot in the set's storage images):
+// getTexture finds the slot whose index the shader asks for, and each sample picks its slot in a switch around the sample
+// call. A texture the pass did not bind samples as 0.
+static const uint PASS_TEXTURES         = 6;
+static const uint PASS_RAW_TEXTURES     = 2;
+static const uint PASS_CUBE_TEXTURES    = 2;
+static const uint PASS_STORAGE_IMAGES   = 2;
+static const uint PASS_STORAGE_SLOT     = 12;           // the storage images' first index in gPassSlots
+static const uint NO_TEXTURE_SLOT       = 0xFFFFFFFF;
+
+struct PassTextureSlots
+{
+    uint4       indices[4];     // 0-5 the 2D textures, 6-7 the raw ones, 8-9 the cubes, 12-13 the storage images
+};
+
+[[vk::binding(0, 1)]]  Texture2D<float4>    gPassTexture0;
+[[vk::binding(1, 1)]]  Texture2D<float4>    gPassTexture1;
+[[vk::binding(2, 1)]]  Texture2D<float4>    gPassTexture2;
+[[vk::binding(3, 1)]]  Texture2D<float4>    gPassTexture3;
+[[vk::binding(4, 1)]]  Texture2D<float4>    gPassTexture4;
+[[vk::binding(5, 1)]]  Texture2D<float4>    gPassTexture5;
+[[vk::binding(6, 1)]]  Texture2D<float4>    gPassTexture6;
+[[vk::binding(7, 1)]]  Texture2D<float4>    gPassTexture7;
+[[vk::binding(8, 1)]]  SamplerState         gPassSampler0;
+[[vk::binding(9, 1)]]  SamplerState         gPassSampler1;
+[[vk::binding(10, 1)]] SamplerState         gPassSampler2;
+[[vk::binding(11, 1)]] SamplerState         gPassSampler3;
+[[vk::binding(12, 1)]] SamplerState         gPassSampler4;
+[[vk::binding(13, 1)]] SamplerState         gPassSampler5;
+[[vk::binding(14, 1)]] SamplerState         gPassSampler6;
+[[vk::binding(15, 1)]] SamplerState         gPassSampler7;
+[[vk::binding(16, 1)]] TextureCube<float4>  gPassCubeTexture0;
+[[vk::binding(17, 1)]] TextureCube<float4>  gPassCubeTexture1;
+[[vk::binding(18, 1)]] SamplerState         gPassCubeSampler0;
+[[vk::binding(19, 1)]] SamplerState         gPassCubeSampler1;
+[[vk::binding(20, 1)]] Texture2DMS<float4>  gPassMsTexture;
+[[vk::binding(21, 1)]] Texture2DMS<float>   gPassMsDepthTexture;
+[[vk::binding(22, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage0;
+[[vk::binding(23, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage1;
+[[vk::binding(24, 1)]] ConstantBuffer<PassTextureSlots> gPassSlots;
+
+uint findTextureSlot(uint index, uint first, uint count)
+{
+    uint slot = NO_TEXTURE_SLOT;
+    [unroll]
+    for (uint i = first; i < first + count; ++i)
+    {
+        if (gPassSlots.indices[i / 4][i % 4] == index)
+            slot = i;
+    }
+    return slot;
+}
+
+// The sample call c(texture, sampler) on the slot's texture; 0 for no slot.
+#define PASS_TEXTURE_SWITCH(slot, c)                                                                                        \
+    switch (slot)                                                                                                           \
+    {                                                                                                                       \
+    case 0:     return c(gPassTexture0, gPassSampler0);                                                                     \
+    case 1:     return c(gPassTexture1, gPassSampler1);                                                                     \
+    case 2:     return c(gPassTexture2, gPassSampler2);                                                                     \
+    case 3:     return c(gPassTexture3, gPassSampler3);                                                                     \
+    case 4:     return c(gPassTexture4, gPassSampler4);                                                                     \
+    case 5:     return c(gPassTexture5, gPassSampler5);                                                                     \
+    case 6:     return c(gPassTexture6, gPassSampler6);                                                                     \
+    case 7:     return c(gPassTexture7, gPassSampler7);                                                                     \
+    default:    return float4(0.0);                                                                                         \
+    }
+
+#define PASS_CUBE_SWITCH(slot, c)                                                                                           \
+    switch (slot)                                                                                                           \
+    {                                                                                                                       \
+    case 8:     return c(gPassCubeTexture0, gPassCubeSampler0);                                                             \
+    case 9:     return c(gPassCubeTexture1, gPassCubeSampler1);                                                             \
+    default:    return float4(0.0);                                                                                         \
+    }
+
 struct BindlessTexture
 {
-    Texture2D<float4>   texture;
-    SamplerState        sampler;
+    uint        slot;
 
-    float4 Sample(float2 uv)                                                        { return texture.Sample(sampler, uv); }
-    float4 SampleBias(float2 uv, float bias)                                        { return texture.SampleBias(sampler, uv, bias); }
-    float4 SampleGrad(float2 uv, float2 dx, float2 dy)                              { return texture.SampleGrad(sampler, uv, dx, dy); }
-    float4 SampleLevel(float2 uv, float lod)                                        { return texture.SampleLevel(sampler, uv, lod); }
-    float4 Gather(float2 uv)                                                        { return texture.Gather(sampler, uv); }
-    float4 Load(int3 location)                                                      { return texture.Load(location); }
-    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+    float4 Sample(float2 uv)
+    {
+#define SAMPLE_CALL(t, s) t.Sample(s, uv)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 SampleBias(float2 uv, float bias)
+    {
+#define SAMPLE_CALL(t, s) t.SampleBias(s, uv, bias)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 SampleGrad(float2 uv, float2 dx, float2 dy)
+    {
+#define SAMPLE_CALL(t, s) t.SampleGrad(s, uv, dx, dy)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 SampleLevel(float2 uv, float lod)
+    {
+#define SAMPLE_CALL(t, s) t.SampleLevel(s, uv, lod)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 Gather(float2 uv)
+    {
+#define SAMPLE_CALL(t, s) t.Gather(s, uv)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 Load(int3 location)
+    {
+#define SAMPLE_CALL(t, s) t.Load(location)
+        PASS_TEXTURE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    void GetDimensions(out uint width, out uint height)
+    {
+        width = 0;
+        height = 0;
+        switch (slot)
+        {
+        case 0:     gPassTexture0.GetDimensions(width, height); break;
+        case 1:     gPassTexture1.GetDimensions(width, height); break;
+        case 2:     gPassTexture2.GetDimensions(width, height); break;
+        case 3:     gPassTexture3.GetDimensions(width, height); break;
+        case 4:     gPassTexture4.GetDimensions(width, height); break;
+        case 5:     gPassTexture5.GetDimensions(width, height); break;
+        case 6:     gPassTexture6.GetDimensions(width, height); break;
+        case 7:     gPassTexture7.GetDimensions(width, height); break;
+        }
+    }
 };
 
 struct BindlessCubeTexture
 {
-    TextureCube<float4> texture;
-    SamplerState        sampler;
+    uint        slot;
 
-    float4 SampleLevel(float3 direction, float lod)                                 { return texture.SampleLevel(sampler, direction, lod); }
-    float4 Gather(float3 direction)                                                 { return texture.Gather(sampler, direction); }
-    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
-    void GetDimensions(uint mip, out uint width, out uint height, out uint levels)  { texture.GetDimensions(mip, width, height, levels); }
+    float4 SampleLevel(float3 direction, float lod)
+    {
+#define SAMPLE_CALL(t, s) t.SampleLevel(s, direction, lod)
+        PASS_CUBE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    float4 Gather(float3 direction)
+    {
+#define SAMPLE_CALL(t, s) t.Gather(s, direction)
+        PASS_CUBE_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    void GetDimensions(out uint width, out uint height)
+    {
+        width = 0;
+        height = 0;
+        if (slot == 8)
+            gPassCubeTexture0.GetDimensions(width, height);
+        else if (slot == 9)
+            gPassCubeTexture1.GetDimensions(width, height);
+    }
+    void GetDimensions(uint mip, out uint width, out uint height, out uint levels)
+    {
+        width = 0;
+        height = 0;
+        levels = 0;
+        if (slot == 8)
+            gPassCubeTexture0.GetDimensions(mip, width, height, levels);
+        else if (slot == 9)
+            gPassCubeTexture1.GetDimensions(mip, width, height, levels);
+    }
 };
 
-[[vk::binding(0, 1)]] Texture2D<float4>         gPassTexture0;
-[[vk::binding(1, 1)]] Texture2D<float4>         gPassTexture1;
-[[vk::binding(2, 1)]] TextureCube<float4>       gPassCubeTexture;
-[[vk::binding(3, 1)]] Texture2DMS<float4>       gPassMsTexture;
-[[vk::binding(4, 1)]] Texture2DMS<float>        gPassMsDepthTexture;
-[[vk::binding(5, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage;
-[[vk::binding(6, 1)]] SamplerState              gPassSampler;
-[[vk::binding(0, 2)]] Texture2D<float4>         gMaterialTexture0;
-[[vk::binding(1, 2)]] Texture2D<float4>         gMaterialTexture1;
-[[vk::binding(2, 2)]] Texture2D<float4>         gMaterialTexture2;
-[[vk::binding(3, 2)]] Texture2D<float4>         gMaterialTexture3;
-[[vk::binding(4, 2)]] Texture2D<float4>         gMaterialTexture4;
-[[vk::binding(5, 2)]] SamplerState              gMaterialSampler;
-
-Texture2D<float4> getSlotTexture(uint slot)
+// A storage image of the pass, read and written through its slot.
+struct BindlessStorageImage
 {
-    switch (slot)
+    uint        slot;
+
+    __subscript(uint3 location) -> float4
     {
-    case 0:     return gMaterialTexture0;
-    case 1:     return gMaterialTexture1;
-    case 2:     return gMaterialTexture2;
-    case 3:     return gMaterialTexture3;
-    case 4:     return gMaterialTexture4;
-    case 5:     return gPassTexture0;
-    default:    return gPassTexture1;
+        get
+        {
+            if (slot == PASS_STORAGE_SLOT)
+                return gPassStorageImage0[location];
+            if (slot == PASS_STORAGE_SLOT + 1)
+                return gPassStorageImage1[location];
+            return float4(0.0);
+        }
+        [nonmutating] set
+        {
+            if (slot == PASS_STORAGE_SLOT)
+                gPassStorageImage0[location] = newValue;
+            else if (slot == PASS_STORAGE_SLOT + 1)
+                gPassStorageImage1[location] = newValue;
+        }
     }
-}
 
-BindlessTexture getTexture(uint index)
-{
-    const uint slot = index & 7;
-    BindlessTexture result = { getSlotTexture(slot), slot >= 5 ? gPassSampler : gMaterialSampler };
-    return result;
-}
+    void GetDimensions(out uint width, out uint height, out uint layers)
+    {
+        width = 0;
+        height = 0;
+        layers = 0;
+        if (slot == PASS_STORAGE_SLOT)
+            gPassStorageImage0.GetDimensions(width, height, layers);
+        else if (slot == PASS_STORAGE_SLOT + 1)
+            gPassStorageImage1.GetDimensions(width, height, layers);
+    }
+};
 
+BindlessTexture getTexture(uint index)              { BindlessTexture result = { findTextureSlot(index, 0, PASS_TEXTURES + PASS_RAW_TEXTURES) }; return result; }
 BindlessTexture getTextureNonUniform(uint index)    { return getTexture(index); }
-BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { gPassCubeTexture, gPassSampler }; return result; }
+BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { findTextureSlot(index, PASS_TEXTURES + PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES) }; return result; }
 Texture2DMS<float4> getMsTexture(uint index)        { return gPassMsTexture; }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return gPassMsDepthTexture; }
-RWTexture2DArray<float4> getStorageImage(uint index) { return gPassStorageImage; }
+BindlessStorageImage getStorageImage(uint index)    { BindlessStorageImage result = { findTextureSlot(index, PASS_STORAGE_SLOT, PASS_STORAGE_IMAGES) }; return result; }
 
 #else
 
@@ -424,5 +589,19 @@ Sampler2DMS<float4> getMsTexture(uint index)        { return gMsTextures[index];
 Sampler2DMS<float> getMsDepthTexture(uint index)    { return gMsDepthTextures[index]; }
 RWTexture2DArray<float4> getStorageImage(uint index) { return gStorageImages[index]; }
 
+#endif
+
+#if !defined(RASM_WGSL)
+// Group counters (groupshared) and their atomics: plain uints and HLSL's Interlocked functions here; WGSL's are atomic<u32>
+// with functions of their own, so a counter is read and written through these forms on every target.
+typealias GroupAtomic = uint;
+
+#define groupAtomicLoad(x)                                      (x)
+#define groupAtomicStore(x, value)                              ((x) = (value))
+#define groupAtomicAdd(x, value)                                InterlockedAdd(x, value)
+#define groupAtomicAddOut(x, value, original)                   InterlockedAdd(x, value, original)
+#define groupAtomicMin(x, value)                                InterlockedMin(x, value)
+#define groupAtomicMax(x, value)                                InterlockedMax(x, value)
+#define groupAtomicOr(x, value)                                 InterlockedOr(x, value)
 #endif
 // clang-format on

@@ -256,6 +256,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
 }
 
 // A visible meshlet (lib/meshletTask.slang): its vertices through getVertexOutput, as vertMain's, and its triangles.
+#if !defined(RASM_WGSL)
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
@@ -275,6 +276,7 @@ void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }
+#endif
 
 // Only double-sided draws show back faces (D8). A mirroring transform turns the authored front faces clockwise, so it
 // swaps which side the rasterizer calls front.

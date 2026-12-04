@@ -2,18 +2,20 @@
 #pragma once
 
 #include "rhi/device.h"
+#include "rhi/webgpu/webgpuBindings.h"
 #include "rhi/webgpu/webgpuTypes.h"
 #include "rhi/webgpu/webgpuQueue.h"
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace rasm::rhi
 {
     // The WebGPU device through Dawn (development plan, phase 6, "WebGPU (tier B)"): Dawn's D3D12 or Vulkan backend
-    // underneath (RASM_WEBGPU_BACKEND), one queue, futures for the fences, a uniform ring for the push constants. So far
-    // it brings up render targets, full-screen passes, readbacks, timestamps and the surface; the rest of the RHI (storage
-    // buffers, sampled textures, compute, indirect draws) fails with an error that names the PR that brings it.
+    // underneath (RASM_WEBGPU_BACKEND), one queue, futures for the fences, a uniform ring for the push constants, and tier
+    // B's bindings (WebGPUBindings): storage pools for the buffers shaders reach, a bind group of each pass's textures.
+    // Placed textures and indirect draws with a count fail with an error that names the PR that brings them.
     class WebGPUDevice final : public Device
     {
     public:
@@ -77,7 +79,7 @@ namespace rasm::rhi
         WGPUAdapter                 getAdapter() const;
         WGPUDevice                  getWGPUDevice() const;
         WGPUQueue                   getWGPUQueue() const;
-        WGPUBindGroupLayout         getPushConstantsLayout() const;
+        WebGPUBindings&             getBindings();
         uint32_t                    getUniformAlignment() const;
         bool                        wait(WGPUFuture future, uint64_t timeout);
         void                        pushErrorScope();
@@ -97,12 +99,13 @@ namespace rasm::rhi
         WGPUAdapter                     adapter                 = nullptr;
         WGPUDevice                      device                  = nullptr;
         WGPUQueue                       queue                   = nullptr;
-        WGPUBindGroupLayout             pushConstantsLayout     = nullptr;
-        WGPUPipelineLayout              pipelineLayout          = nullptr;
+        std::unique_ptr<WebGPUBindings> bindings;
+        std::vector<WebGPUDescriptorSet*> descriptorSets;                   // their storage images go with their textures
         std::unique_ptr<WebGPUQueue>    graphicsQueue;
         WGPULimits                      limits                  = {};
         NativeWindow                    window                  = {};       // the main window's (DeviceDesc::window); type NONE headless
         bool                            timestamps              = false;    // timestamp-query
+        bool                            float32Filterable       = false;
         bool                            lost                    = false;
     };
 

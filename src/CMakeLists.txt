@@ -107,6 +107,7 @@ target_sources(rasm_renderer PRIVATE
     "renderer/pipelineWarmup.cpp"
     "renderer/shaderCache.cpp"
     "renderer/shaderCompiler.cpp"
+    "renderer/wgslPrune.cpp"
     "renderer/shaderPack.cpp"
     "renderer/localShadows.cpp"
     "renderer/msaaResolve.cpp"
@@ -163,6 +164,7 @@ endif()
 # (RASM_WEBGPU_BACKEND), and loads the Vulkan loader itself when it runs on Vulkan.
 if (RASM_WEBGPU)
     target_sources(rasm_renderer PRIVATE
+        "rhi/webgpu/webgpuBindings.cpp"
         "rhi/webgpu/webgpuCommandBuffer.cpp"
         "rhi/webgpu/webgpuDevice.cpp"
         "rhi/webgpu/webgpuQueue.cpp"

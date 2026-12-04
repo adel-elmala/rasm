@@ -39,6 +39,7 @@ struct DepthVertex
     nointerpolation uint unused : UNUSED;
 };
 
+#if !defined(RASM_WGSL)
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
@@ -52,6 +53,7 @@ void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }
+#endif
 
 [shader("fragment")]
 void fragMain()
@@ -96,6 +98,7 @@ MaskOutput vertMask(VSInput input)
     return getMaskOutput(instance, (*draw).vertexOffset, input.vertexID);
 }
 
+#if !defined(RASM_WGSL)
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
@@ -109,6 +112,7 @@ void meshMask(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }
+#endif
 
 // A hash of an integer cell: three rounds of PCG (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
 uint3 hashCell(int3 cell)

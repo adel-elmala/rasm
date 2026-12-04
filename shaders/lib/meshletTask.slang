@@ -19,6 +19,8 @@ struct MeshletPayload
     uint            lanes[MESHLET_CHUNK_SIZE];          // the visible meshlets' places in the chunk, in order
 };
 
+// WGSL has no task or mesh shaders: their entry points are left out of a WGSL module, which Slang would check whole.
+#if !defined(RASM_WGSL)
 groupshared MeshletPayload taskPayload;
 
 [shader("amplification")]
@@ -40,6 +42,7 @@ void taskMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
     DispatchMesh(count, 1, 1, taskPayload);
 }
+#endif
 
 // What a mesh workgroup draws: one visible meshlet of the payload's chunk.
 struct MeshletDraw

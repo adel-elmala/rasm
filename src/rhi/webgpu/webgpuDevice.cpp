@@ -152,6 +152,7 @@ namespace rasm::rhi
                 usage |= WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
                 break;
             case TextureUsage::STORAGE:
+            case TextureUsage::SAMPLED_STORAGE:
                 usage |= WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
                 break;
             default:
@@ -215,9 +216,10 @@ namespace rasm::rhi
                          fromStringView(info.device), getBackendName(info.backendType), fromStringView(info.description), timestamps ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_IndirectFirstInstance) ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_MultiDrawIndirect) ? "yes" : "no");
-            spdlog::info("WebGPU limits: {} storage buffers per stage, {} bytes per storage binding, {} bytes per buffer, {} bind groups, {} dynamic uniform "
-                         "buffers, uniform offsets at {} bytes, {} immediate bytes",
-                         limits.maxStorageBuffersPerShaderStage, limits.maxStorageBufferBindingSize, limits.maxBufferSize, limits.maxBindGroups,
+            spdlog::info("WebGPU limits: {} storage buffers, {} sampled textures, {} samplers and {} storage textures per stage, {} bytes per storage binding, {} "
+                         "bytes per buffer, {} bind groups, {} dynamic uniform buffers, uniform offsets at {} bytes, {} immediate bytes",
+                         limits.maxStorageBuffersPerShaderStage, limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage,
+                         limits.maxStorageTexturesPerShaderStage, limits.maxStorageBufferBindingSize, limits.maxBufferSize, limits.maxBindGroups,
                          limits.maxDynamicUniformBuffersPerPipelineLayout, limits.minUniformBufferOffsetAlignment, limits.maxImmediateSize);
             wgpuAdapterInfoFreeMembers(info);
         }
@@ -227,10 +229,7 @@ namespace rasm::rhi
     {
         waitIdle();
         graphicsQueue.reset();
-        if (pipelineLayout != nullptr)
-            wgpuPipelineLayoutRelease(pipelineLayout);
-        if (pushConstantsLayout != nullptr)
-            wgpuBindGroupLayoutRelease(pushConstantsLayout);
+        bindings.reset();
         if (queue != nullptr)
             wgpuQueueRelease(queue);
         if (device != nullptr)
@@ -273,22 +272,24 @@ namespace rasm::rhi
             return false;
         queue = wgpuDeviceGetQueue(device);
         graphicsQueue = std::make_unique<WebGPUQueue>(*this);
+        bindings = std::make_unique<WebGPUBindings>();
+        if (!bindings->initialize(device, queue, limits, float32Filterable, wgpuDeviceHasFeature(device, WGPUFeatureName_TextureFormatsTier2)))
+        {
+            spdlog::error("WebGPU: failed to create tier B's bind group layouts.");
+            return false;
+        }
 
-        // Group 0, binding 0: the push constants' 16 bytes at a dynamic offset into a command buffer's uniform ring.
-        const WGPUBindGroupLayoutEntry pushEntry = {.binding = 0,
-                                                    .visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment | WGPUShaderStage_Compute,
-                                                    .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true, .minBindingSize = PUSH_CONSTANTS_BYTES}};
-        const WGPUBindGroupLayoutDescriptor pushDesc = {.label = toStringView("Push Constants"), .entryCount = 1, .entries = &pushEntry};
-        pushConstantsLayout = wgpuDeviceCreateBindGroupLayout(device, &pushDesc);
-        const WGPUPipelineLayoutDescriptor layoutDesc = {.label = toStringView("RASM Pipeline Layout"), .bindGroupLayoutCount = 1, .bindGroupLayouts = &pushConstantsLayout};
-        pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &layoutDesc);
-
-        // A copy's rows start at multiples of 256 bytes; storage bindings are as large as the adapter allows.
+        // A copy's rows start at multiples of 256 bytes; a buffer shaders reach is at most a pool, the largest storage
+        // binding. Tier B binds each pass's textures and has no indirect draw count.
         facts.copyOffsetAlignment = 16;
         facts.copyRowAlignment = 256;
         facts.indirectDrawStride = 20;
-        facts.maxStorageBufferBytes = limits.maxStorageBufferBindingSize;
-        return pushConstantsLayout != nullptr && pipelineLayout != nullptr;
+        facts.maxStorageBufferBytes = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+        facts.passTextures = true;
+        facts.indirectDrawCount = false;
+        facts.conservativeDepth = false;
+        facts.placedTextures = false;
+        return true;
     }
 
     // TimedWaitAny lets a wait take a timeout (fences, maps). enableValidation turns on the backend's own validation under
@@ -344,7 +345,7 @@ namespace rasm::rhi
         std::vector<WGPUFeatureName> features;
         const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
                                             WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
-                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1};
+                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2};
         for (WGPUFeatureName feature : optional)
         {
             if (wgpuAdapterHasFeature(adapter, feature))
@@ -370,6 +371,7 @@ namespace rasm::rhi
         device = request.device;
         limits = WGPU_LIMITS_INIT;
         wgpuDeviceGetLimits(device, &limits);
+        float32Filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
         return true;
     }
 
@@ -433,14 +435,25 @@ namespace rasm::rhi
         return wgpuTextureCreateView(texture, &viewDesc);
     }
 
-    // A buffer the host fills is a copy source the queue writes (WebGPUBuffer::hostCopy); one the host reads is mapped to
-    // read. Buffers that shaders reach come with the storage pools (phase 6 PR 10).
+    // A buffer shaders reach is a range of a storage pool, its GPU reference the pool's slot and the range's offset. A
+    // TRANSFER buffer is a buffer of its own: a copy source the queue writes (WebGPUBuffer::hostCopy), or one the host
+    // maps to read.
     Buffer *WebGPUDevice::createBuffer(const BufferDesc &desc)
     {
         if (desc.usage != BufferUsage::TRANSFER)
         {
-            logNotYet(("A buffer that shaders reach ('" + desc.name + "')").c_str(), 10);
-            return nullptr;
+            auto *buffer = new WebGPUBuffer();
+            buffer->desc = desc;
+            if (!bindings->allocate(*buffer))
+            {
+                delete buffer;
+                return nullptr;
+            }
+            buffer->gpuReference = (static_cast<uint64_t>(buffer->pool) << 32) | buffer->offset;
+            if (desc.hostVisible)
+                buffer->hostCopy.resize(buffer->rangeSize);
+            buffer->mapped = desc.hostVisible || desc.hostReadable;
+            return buffer;
         }
         WGPUBufferUsage usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
         if (desc.hostReadable)
@@ -502,6 +515,17 @@ namespace rasm::rhi
     {
         const TextureDesc &desc = texture.desc;
         texture.view = createView(texture.texture, texture.viewFormat, desc.cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D, 0, desc.name);
+        // What a pass's texture group binds: every mip, and only the depth of a depth texture.
+        if ((getTextureUsage(desc) & WGPUTextureUsage_TextureBinding) != 0)
+        {
+            const WGPUTextureViewDescriptor sampledDesc = {.label = toStringView(desc.name),
+                                                           .format = texture.viewFormat,
+                                                           .dimension = desc.cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D,
+                                                           .mipLevelCount = WGPU_MIP_LEVEL_COUNT_UNDEFINED,
+                                                           .arrayLayerCount = desc.cube ? CUBE_FACES : 1u,
+                                                           .aspect = isDepthFormat(desc.format) ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All};
+            texture.sampledView = wgpuTextureCreateView(texture.texture, &sampledDesc);
+        }
         if (desc.encodedView && !desc.cube && getEncodedFormat(texture.format) != WGPUTextureFormat_Undefined)
             texture.encodedView = createView(texture.texture, getEncodedFormat(texture.format), WGPUTextureViewDimension_2D, 0, desc.name + " (encoded)");
         if (desc.cube)
@@ -517,17 +541,17 @@ namespace rasm::rhi
         return {};
     }
 
-    // WebGPU has no placed resources: the render graph's transient targets alias nothing on it (phase 6 PR 11 gives each
-    // its own texture).
+    // WebGPU has no placed resources (DeviceFacts::placedTextures): the render graph's transient targets get textures of
+    // their own, and alias nothing.
     Heap *WebGPUDevice::createHeap(uint64_t /*size*/, uint64_t /*alignment*/, uint32_t /*heapKind*/, const std::string &name)
     {
-        logNotYet(("A heap of placed textures ('" + name + "')").c_str(), 11);
+        spdlog::error("WebGPU has no heaps of placed textures ('{}').", name);
         return nullptr;
     }
 
     Texture *WebGPUDevice::createPlacedTexture(const TextureDesc &desc, Heap * /*heap*/, uint64_t /*offset*/)
     {
-        logNotYet(("A placed texture ('" + desc.name + "')").c_str(), 11);
+        spdlog::error("WebGPU has no placed textures ('{}').", desc.name);
         return nullptr;
     }
 
@@ -599,7 +623,7 @@ namespace rasm::rhi
         const PrimitiveTopology topology = desc.topology;
         const bool strip = topology == PrimitiveTopology::TRIANGLE_STRIP || topology == PrimitiveTopology::LINE_STRIP;
         WGPURenderPipelineDescriptor pipelineDesc = {.label = toStringView(desc.name),
-                                                     .layout = pipelineLayout,
+                                                     .layout = bindings->getPipelineLayout(LayoutKind::RENDER),
                                                      .vertex = {.module = static_cast<WebGPUShader *>(vertexShader)->module, .entryPoint = toStringView(vertexEntry)},
                                                      .primitive = {.topology = toTopology(topology),
                                                                    .stripIndexFormat = strip ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Undefined,
@@ -624,10 +648,23 @@ namespace rasm::rhi
         return pipeline;
     }
 
-    Pipeline *WebGPUDevice::createComputePipeline(const PipelineDesc &desc, Shader * /*computeShader*/, DescriptorSetLayout * /*layout*/)
+    // The compute layout: the pools read-write.
+    Pipeline *WebGPUDevice::createComputePipeline(const PipelineDesc &desc, Shader *computeShader, DescriptorSetLayout * /*layout*/)
     {
-        logNotYet(("A compute pipeline ('" + desc.name + "')").c_str(), 10);
-        return nullptr;
+        const std::string entry = computeShader->desc.entryPoint;
+        const WGPUComputePipelineDescriptor pipelineDesc = {.label = toStringView(desc.name),
+                                                            .layout = bindings->getPipelineLayout(LayoutKind::COMPUTE),
+                                                            .compute = {.module = static_cast<WebGPUShader *>(computeShader)->module, .entryPoint = toStringView(entry)}};
+        auto *pipeline = new WebGPUPipeline();
+        pipeline->desc = desc;
+        pushErrorScope();
+        pipeline->compute = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
+        if (!popErrorScope("compute pipeline", desc.name) || pipeline->compute == nullptr)
+        {
+            destroyPipeline(pipeline);
+            return nullptr;
+        }
+        return pipeline;
     }
 
     Pipeline *WebGPUDevice::createMeshPipeline(const PipelineDesc &desc, Shader * /*taskShader*/, Shader * /*meshShader*/, Shader * /*fragmentShader*/, DescriptorSetLayout * /*layout*/)
@@ -655,6 +692,8 @@ namespace rasm::rhi
         auto *descriptorSet = new WebGPUDescriptorSet();
         descriptorSet->name = name;
         descriptorSet->storageImageCount = layout->desc.storageImageCount;
+        descriptorSet->storageImages.resize(layout->desc.storageImageCount);
+        descriptorSets.push_back(descriptorSet);
         return descriptorSet;
     }
 
@@ -718,7 +757,9 @@ namespace rasm::rhi
     void WebGPUDevice::destroyBuffer(Buffer *buffer)
     {
         auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
-        if (webgpuBuffer->buffer != nullptr)
+        if (webgpuBuffer->pool != NO_POOL)
+            bindings->free(*webgpuBuffer);
+        else if (webgpuBuffer->buffer != nullptr)
         {
             wgpuBufferDestroy(webgpuBuffer->buffer);
             wgpuBufferRelease(webgpuBuffer->buffer);
@@ -729,6 +770,25 @@ namespace rasm::rhi
     void WebGPUDevice::destroyTexture(Texture *texture)
     {
         auto *webgpuTexture = static_cast<WebGPUTexture *>(texture);
+        // The pass groups and storage images that hold its views go with it.
+        std::vector<WGPUTextureView> views = {webgpuTexture->sampledView};
+        for (WebGPUDescriptorSet *descriptorSet : descriptorSets)
+        {
+            for (StorageImageView &image : descriptorSet->storageImages)
+            {
+                if (image.texture == webgpuTexture)
+                {
+                    views.push_back(image.view);
+                    image = {};
+                }
+            }
+        }
+        bindings->forgetViews(views.data(), static_cast<uint32_t>(views.size()));
+        for (WGPUTextureView view : views)
+        {
+            if (view != nullptr)
+                wgpuTextureViewRelease(view);
+        }
         for (WGPUTextureView view : webgpuTexture->faceViews)
         {
             if (view != nullptr)
@@ -774,6 +834,8 @@ namespace rasm::rhi
             if (render != nullptr)
                 wgpuRenderPipelineRelease(render);
         }
+        if (webgpuPipeline->compute != nullptr)
+            wgpuComputePipelineRelease(webgpuPipeline->compute);
         delete webgpuPipeline;
     }
 
@@ -789,7 +851,18 @@ namespace rasm::rhi
 
     void WebGPUDevice::destroyDescriptorSet(DescriptorSet *descriptorSet)
     {
-        delete static_cast<WebGPUDescriptorSet *>(descriptorSet);
+        auto *webgpuSet = static_cast<WebGPUDescriptorSet *>(descriptorSet);
+        std::vector<WGPUTextureView> views;
+        for (const StorageImageView &image : webgpuSet->storageImages)
+            views.push_back(image.view);
+        bindings->forgetViews(views.data(), static_cast<uint32_t>(views.size()));
+        for (WGPUTextureView view : views)
+        {
+            if (view != nullptr)
+                wgpuTextureViewRelease(view);
+        }
+        std::erase(descriptorSets, webgpuSet);
+        delete webgpuSet;
     }
 
     void WebGPUDevice::destroyCommandBuffer(CommandBuffer *commandBuffer)
@@ -885,11 +958,12 @@ namespace rasm::rhi
         std::memcpy(webgpuBuffer->hostCopy.data() + offset, data, size);
         const size_t start = offset & ~size_t{3};
         const size_t end = std::min((offset + size + 3) & ~size_t{3}, webgpuBuffer->hostCopy.size());
-        wgpuQueueWriteBuffer(queue, webgpuBuffer->buffer, start, webgpuBuffer->hostCopy.data() + start, end - start);
+        wgpuQueueWriteBuffer(queue, webgpuBuffer->buffer, webgpuBuffer->offset + start, webgpuBuffer->hostCopy.data() + start, end - start);
         return true;
     }
 
-    // After the fence of the submit that wrote it: mapped, read and unmapped again, so the next copy can write it.
+    // After the fence of the submit that wrote it: mapped, read and unmapped again, so the next copy can write it. A
+    // pool's range is copied to a buffer of its own first, in a submit the read waits for.
     bool WebGPUDevice::readBuffer(Buffer *buffer, void *data, size_t size, size_t offset)
     {
         auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
@@ -899,17 +973,36 @@ namespace rasm::rhi
             spdlog::error("WebGPU: readBuffer on '{}', which the host does not read (BufferDesc::hostReadable).", webgpuBuffer->desc.name);
             return false;
         }
+        WGPUBuffer source = webgpuBuffer->buffer;
+        uint64_t sourceOffset = offset;
+        const uint64_t start = offset & ~uint64_t{3};
+        const uint64_t bytes = ((offset + size + 3) & ~uint64_t{3}) - start;
+        if (webgpuBuffer->pool != NO_POOL)
+        {
+            const std::string label = webgpuBuffer->desc.name + " Read";
+            const WGPUBufferDescriptor copyDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = bytes};
+            source = wgpuDeviceCreateBuffer(device, &copyDesc);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, webgpuBuffer->buffer, webgpuBuffer->offset + start, source, 0, bytes);
+            WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+            wgpuQueueSubmit(queue, 1, &commands);
+            wgpuCommandBufferRelease(commands);
+            wgpuCommandEncoderRelease(encoder);
+            sourceOffset = offset - start;
+        }
         MapRequest request;
         const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &request};
-        if (!wait(wgpuBufferMapAsync(webgpuBuffer->buffer, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT) || request.status != WGPUMapAsyncStatus_Success)
-        {
-            spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, request.message);
-            return false;
-        }
-        const auto *mapped = static_cast<const uint8_t *>(wgpuBufferGetConstMappedRange(webgpuBuffer->buffer, 0, WGPU_WHOLE_MAP_SIZE));
+        const bool waited = wait(wgpuBufferMapAsync(source, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT);
+        const auto *mapped = waited && request.status == WGPUMapAsyncStatus_Success ? static_cast<const uint8_t *>(wgpuBufferGetConstMappedRange(source, 0, WGPU_WHOLE_MAP_SIZE)) : nullptr;
         if (mapped != nullptr)
-            std::memcpy(data, mapped + offset, size);
-        wgpuBufferUnmap(webgpuBuffer->buffer);
+        {
+            std::memcpy(data, mapped + sourceOffset, size);
+            wgpuBufferUnmap(source);
+        }
+        else
+            spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, request.message);
+        if (source != webgpuBuffer->buffer)
+            wgpuBufferRelease(source);
         return mapped != nullptr;
     }
 
@@ -998,14 +1091,42 @@ namespace rasm::rhi
         return false;
     }
 
-    void WebGPUDevice::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, Sampler * /*sampler*/)
+    // The texture keeps its bindless index and sampler: a pass that samples it binds it in a slot of its texture group,
+    // with that index in gPassSlots (gpuPtr.slang).
+    void WebGPUDevice::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t slot, Texture *texture, Sampler *sampler)
     {
-        logNotYet(("A sampled texture ('" + texture->desc.name + "')").c_str(), 10);
+        auto *webgpuTexture = static_cast<WebGPUTexture *>(texture);
+        webgpuTexture->bindlessIndex = slot | (sampler != nullptr ? sampler->textureIndexBits : 0);
+        webgpuTexture->bindlessSampler = sampler != nullptr ? static_cast<WebGPUSampler *>(sampler)->sampler : nullptr;
     }
 
-    void WebGPUDevice::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, uint32_t /*mip*/)
+    // A view of the mip, every layer, as WGSL's texture_storage_2d_array<rgba16float> sees it (gpuPtr.slang), which a pass
+    // binds by its slot (RenderContext::addPassStorageImages).
+    void WebGPUDevice::updateBindlessStorageImage(DescriptorSet *descriptorSet, uint32_t slot, Texture *texture, uint32_t mip)
     {
-        logNotYet(("A storage image ('" + texture->desc.name + "')").c_str(), 10);
+        auto *webgpuSet = static_cast<WebGPUDescriptorSet *>(descriptorSet);
+        auto *webgpuTexture = static_cast<WebGPUTexture *>(texture);
+        if (slot >= webgpuSet->storageImages.size() || webgpuTexture->format != WGPUTextureFormat_RGBA16Float)
+        {
+            spdlog::error("WebGPU: the storage image '{}' needs a slot below {} and the R16G16B16A16_SFLOAT format, which tier B's storage images have.", texture->desc.name,
+                          webgpuSet->storageImages.size());
+            return;
+        }
+        StorageImageView &image = webgpuSet->storageImages[slot];
+        if (image.view != nullptr)
+        {
+            bindings->forgetViews(&image.view, 1);
+            wgpuTextureViewRelease(image.view);
+        }
+        const WGPUTextureViewDescriptor viewDesc = {.label = toStringView(texture->desc.name),
+                                                    .format = webgpuTexture->format,
+                                                    .dimension = WGPUTextureViewDimension_2DArray,
+                                                    .baseMipLevel = mip,
+                                                    .mipLevelCount = 1,
+                                                    .baseArrayLayer = 0,
+                                                    .arrayLayerCount = texture->desc.cube ? CUBE_FACES : 1u,
+                                                    .aspect = WGPUTextureAspect_All};
+        image = {.texture = webgpuTexture, .view = wgpuTextureCreateView(webgpuTexture->texture, &viewDesc)};
     }
 
     // The fence's futures in order: each one a wait sees complete moves the fence to its value and is dropped.
@@ -1078,9 +1199,9 @@ namespace rasm::rhi
         return queue;
     }
 
-    WGPUBindGroupLayout WebGPUDevice::getPushConstantsLayout() const
+    WebGPUBindings &WebGPUDevice::getBindings()
     {
-        return pushConstantsLayout;
+        return *bindings;
     }
 
     uint32_t WebGPUDevice::getUniformAlignment() const
