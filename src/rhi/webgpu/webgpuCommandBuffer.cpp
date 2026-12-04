@@ -385,6 +385,10 @@ namespace rasm::rhi
         {
             wgpuRenderPassEncoderSetPipeline(pass, renderPipeline);
             passPipeline = renderPipeline;
+            // Dawn's Vulkan backend gives a pipeline that writes frag_depth (the points) or shades per sample a
+            // VkPipelineLayout of its own (its internal immediate data), and on a switch to or from one binds again only the
+            // groups set since, as dynamic offsets: every group has one (the slots' 0), and all are set again.
+            bound = {};
         }
         WGPUBindGroup pushGroup = takePushSlot(LayoutKind::RENDER); // before pushOffset, which it moves
         const uint32_t poolOffsets[2] = {pushOffset, sceneOffset};
@@ -392,8 +396,9 @@ namespace rasm::rhi
         // Until a pass names textures, the empty slots' groups, looked up once.
         passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
         materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
-        bindGroup(1, passGroup, nullptr, 0);
-        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t slotsOffset = 0;
+        bindGroup(1, passGroup, &slotsOffset, 1);
+        bindGroup(2, materialGroup, &slotsOffset, 1);
         const uint32_t drawOffset = bindings.getDrawOffset(drawIndex);
         bindGroup(3, bindings.getDrawGroup(drawIndex), &drawOffset, 1);
         if (indexBuffer != nullptr && !indexBound)
@@ -430,8 +435,9 @@ namespace rasm::rhi
         // Until a pass names textures, the empty slots' groups, looked up once.
         passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
         materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
-        bindGroup(1, passGroup, nullptr, 0);
-        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t slotsOffset = 0;
+        bindGroup(1, passGroup, &slotsOffset, 1);
+        bindGroup(2, materialGroup, &slotsOffset, 1);
         const uint32_t drawOffset = 0;
         bindGroup(3, bindings.getDrawGroup(0), &drawOffset, 1);
         return true;

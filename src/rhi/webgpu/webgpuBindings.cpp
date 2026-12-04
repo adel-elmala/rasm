@@ -176,7 +176,7 @@ namespace rasm::rhi
                                                  .storageTexture = {.access = storageTier2 ? WGPUStorageTextureAccess_ReadWrite : WGPUStorageTextureAccess_WriteOnly,
                                                                     .format = WGPUTextureFormat_RGBA16Float,
                                                                     .viewDimension = WGPUTextureViewDimension_2DArray}};
-        entries[PASS_SLOTS_BINDING] = {.binding = PASS_SLOTS_BINDING, .visibility = ALL_STAGES, .buffer = {.type = WGPUBufferBindingType_Uniform, .minBindingSize = PASS_SLOT_WORDS * 4}};
+        entries[PASS_SLOTS_BINDING] = {.binding = PASS_SLOTS_BINDING, .visibility = ALL_STAGES, .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true, .minBindingSize = PASS_SLOT_WORDS * 4}};
         const WGPUBindGroupLayoutDescriptor passDesc = {.label = toStringView("Pass Textures"), .entryCount = PASS_BINDINGS, .entries = entries};
         passLayout = wgpuDeviceCreateBindGroupLayout(device, &passDesc);
 
@@ -188,7 +188,7 @@ namespace rasm::rhi
         }
         materialEntries[MATERIAL_SLOTS_BINDING] = {.binding = MATERIAL_SLOTS_BINDING,
                                                    .visibility = ALL_STAGES,
-                                                   .buffer = {.type = WGPUBufferBindingType_Uniform, .minBindingSize = MATERIAL_SLOT_WORDS * 4}};
+                                                   .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true, .minBindingSize = MATERIAL_SLOT_WORDS * 4}};
         materialEntries[MATERIAL_RAW_BINDING] = textureEntry(MATERIAL_RAW_BINDING, WGPUTextureSampleType_UnfilterableFloat, WGPUTextureViewDimension_2D, false);
         const WGPUBindGroupLayoutDescriptor materialDesc = {.label = toStringView("Material Textures"), .entryCount = MATERIAL_BINDINGS, .entries = materialEntries};
         materialLayout = wgpuDeviceCreateBindGroupLayout(device, &materialDesc);
