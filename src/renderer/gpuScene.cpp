@@ -1878,6 +1878,7 @@ namespace rasm
             view.weightedRangeStarted[i] = false;
             destroyViewBuffer(ctx, view.particleDraws[i]);
             destroyViewBuffer(ctx, view.particleDepth[i]);
+            destroyViewBuffer(ctx, view.slotCounts[i]);
         }
         if (view.weightedTarget.isValid())
             destroyRenderTarget(view.weightedTarget);
@@ -2295,7 +2296,8 @@ namespace rasm
             const std::vector<uint32_t> zeros(static_cast<size_t>(capacity) * MAX_MESH_LODS, 0);
             if (view.slotCounts[frame].isValid())
                 ctx.destroyBuffer(view.slotCounts[frame]);
-            view.slotCounts[frame] = ctx.createBuffer({.name = "Draw Slot Counts", .usage = BufferUsage::STORAGE, .size = zeros.size() * sizeof(uint32_t), .gpuAtomics = true});
+            // Host-visible, so the zeros reach it before this frame's culls run.
+            view.slotCounts[frame] = ctx.createBuffer({.name = "Draw Slot Counts", .usage = BufferUsage::STORAGE, .size = zeros.size() * sizeof(uint32_t), .hostVisible = true, .gpuAtomics = true});
             if (!view.slotCounts[frame].isValid() || !ctx.fillBuffer(view.slotCounts[frame], zeros.data(), zeros.size() * sizeof(uint32_t), 0))
             {
                 spdlog::error("Failed to create the draw slot counts of {} draw slots; the view draws nothing.", capacity);

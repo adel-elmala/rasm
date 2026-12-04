@@ -494,14 +494,17 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         // Tier B: after the slot's visible draws of finer LODs, at the draw's rank among those of its own.
         uint slotLod    = packed >> SLOT_LOD_SHIFT;
         uint slotIndex  = (*scene).drawSlotsPtr[drawIndex];
-        uint place      = (*scene).slotRangesPtr[slotIndex].x + (packed & SLOT_RANK_MASK);
+        uint4 range     = (*scene).slotRangesPtr[slotIndex];
+        uint place      = range.x + (packed & SLOT_RANK_MASK);
         for (uint finer = 0; finer < slotLod; ++finer)
         {
             uint count  = 0;
             atomicAdd((*scene).slotCountsPtr, slotIndex * MAX_MESH_LODS + finer, 0, count);
             place      += count;
         }
-        (*scene).drawInfoPtr[place] = getLodDraw(getDrawGeometry(scene, draw), draw, slotLod);
+        // Inside the slot's draws whatever the counts hold, so a bad count never writes another slot's places.
+        if (place < range.x + range.y)
+            (*scene).drawInfoPtr[place] = getLodDraw(getDrawGeometry(scene, draw), draw, slotLod);
     }
 #endif
     else if (packed != CULLED && packed != CULL_RASTER)
@@ -564,6 +567,7 @@ void slotMain(uint3 threadId : SV_DispatchThreadID)
     {
         uint count              = 0;
         atomicExchange((*scene).slotCountsPtr, slotIndex * MAX_MESH_LODS + lod, 0, count);
+        count                   = min(count, slot.x + slot.y - first);
         if (count > 0 && record < slot.w)
         {
             DrawInfo lodDraw    = getLodDraw(geometry, draw, lod);

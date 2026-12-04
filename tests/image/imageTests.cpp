@@ -33,7 +33,7 @@
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
 //   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs every
 //                        test, with its own tolerances where it needs them; WebGPU the backend_* tests and the ones
-//                        marked webgpu (render_graph, compute), Metal the backend_* tests; the others are counted as
+//                        marked webgpu (examples 01, 04 and the scenes of 02, 09 and 11), Metal the backend_* tests; the others are counted as
 //                        skipped.
 //   --shader-pack <file> rasm-cook's shader pack of the backend's code (EngineConfig::shaderPack): its shaders are read,
 //                        not compiled, and the others compiled as without it. tools/image_tests.py --backend d3d12 passes
@@ -2105,19 +2105,30 @@ namespace
         // on the glyphs' and lines' edges, the same before TAA's history kept the sampler; no row is offset). And
         // mesh_msaa4 on WARP, whose mesh shaders round a few leaf positions differently from its vertex shaders (0.36 %
         // past 3 levels; the RTX 3060: none).
-        {.name = "helmet_ibl",    .build = buildHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014},
+        // WebGPU (phase 6 PR 11) culls the scene into draw slots and binds each material's textures: it runs the scenes of
+        // examples 02, 09 and 11, as D3D12 does. Dawn on lavapipe draws each like Vulkan on lavapipe, inside the default
+        // tolerance. On the RTX 3060 the tolerance is the larger share of the pixels more than 16 off with Dawn's D3D12
+        // and Vulkan backends, plus a tenth of a percent: the same anisotropic filtering as D3D12 and Vulkan there
+        // (helmet_ibl 1.27 % and 1.29 %, alpha_modes 1.02 % and 0.76 %, taa 0.54 % and 0.46 %, bloom 0.28 % and 0.28 %,
+        // many_lights 0.50 % and 0.50 %, ktx2 0.57 % and 0.57 %, cooked_helmet 1.29 % and 1.31 %, debug_normals 0.81 %
+        // and 0.84 %, materials 0.71 % and 0.65 %). Sponza is left out on WebGPU: after it, Dawn's Vulkan backend draws
+        // the meshes loaded later wrong (B48). MSAA waits for phase 6 PR 12: its frames allocate on the heap (B49).
+        {.name = "helmet_ibl",    .build = buildHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.014},
         {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228},
-        {.name = "alpha_modes",   .build = buildAlphaModes, .d3d12Threshold = 16, .d3d12Fraction = 0.0113},
+        {.name = "alpha_modes",   .build = buildAlphaModes, .d3d12Threshold = 16, .d3d12Fraction = 0.0113, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0113},
         {.name = "msaa4",         .build = buildAlphaModes,    .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0095},
         {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0192},
-        {.name = "taa",           .build = buildHelmet,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0065},
-        {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038},
-        {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055},
+        {.name = "taa",           .build = buildHelmet,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0065, .webgpu = true, .webgpuThreshold = 16,
+         .webgpuFraction = 0.0065},
+        {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038, .webgpu = true, .webgpuThreshold = 16,
+         .webgpuFraction = 0.0038},
+        {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
-        {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067},
-        {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014},
-        {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.0091},
-        {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
+        {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0067},
+        {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0141},
+        {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.0091, .webgpu = true,
+         .webgpuThreshold = 16, .webgpuFraction = 0.0094},
+        {.name = "determinism",   .build = buildHelmet,        .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl", .webgpu = true},
         {.name = "skinning",      .build = buildSkinning,      .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0052},
         {.name = "animation_blend", .build = buildAnimationBlend, .time = 1.25, .d3d12Threshold = 16, .d3d12Fraction = 0.0066},
         // Attachments placed by the Animate pass, each checked by a pick probe against the CPU sampler.
@@ -2135,7 +2146,7 @@ namespace
         {.name = "decals_msaa4",  .build = buildDecals,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0019},
         {.name = "morph",         .build = buildMorph, .d3d12Threshold = 16, .d3d12Fraction = 0.0081},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.002},
-        {.name = "materials",     .build = buildMaterials, .d3d12Threshold = 16, .d3d12Fraction = 0.0078},
+        {.name = "materials",     .build = buildMaterials, .d3d12Threshold = 16, .d3d12Fraction = 0.0078, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0081},
         {.name = "views",         .build = buildViews,         .views = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0137},
         {.name = "views_window2", .build = buildViews,         .views = true, .secondWindow = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0147},
         {.name = "views_shadows", .build = buildViews,         .views = true, .viewShadows = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0135},

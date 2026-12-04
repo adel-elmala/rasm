@@ -190,6 +190,12 @@ namespace rasm::rhi
         passPipeline = nullptr;
         bound = {};
         indexBound = false;
+        // A material group is a pass's own: the last pass's may hold this pass's attachments.
+        std::fill(std::begin(attachments), std::end(attachments), nullptr);
+        std::copy(colorAttachments, colorAttachments + colorCount, attachments);
+        attachments[MAX_COLOR_ATTACHMENTS] = depthAttachment;
+        materialGroup = nullptr;
+        std::fill(std::begin(materialTextures), std::end(materialTextures), nullptr);
         if (viewportSet)
             wgpuRenderPassEncoderSetViewport(pass, viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
         if (scissorSet)
@@ -205,6 +211,7 @@ namespace rasm::rhi
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         pass = nullptr;
+        std::fill(std::begin(attachments), std::end(attachments), nullptr);
     }
 
     // RASM's clip space is Y-up, as WebGPU's is: no flip (Vulkan's viewport has a negative height, D8). Set outside a
@@ -293,10 +300,13 @@ namespace rasm::rhi
     }
 
     // The scene calls it per draw slot, mostly with the material it bound last: the group is looked up only for new textures.
+    // A texture the pass draws into is left out, and samples as 0: WebGPU refuses a texture bound and drawn into in one
+    // pass (a material that shows a view's target, drawn into that target), where Vulkan reads it as it is.
     void WebGPUCommandBuffer::setMaterialTextures(Texture *const *textures, uint32_t count)
     {
         Texture *named[MATERIAL_TEXTURES] = {};
-        std::copy(textures, textures + std::min(count, MATERIAL_TEXTURES), named);
+        for (uint32_t i = 0; i < std::min(count, MATERIAL_TEXTURES); ++i)
+            named[i] = std::find(std::begin(attachments), std::end(attachments), textures[i]) == std::end(attachments) ? textures[i] : nullptr;
         if (materialGroup != nullptr && std::equal(std::begin(named), std::end(named), std::begin(materialTextures)))
             return;
         std::copy(std::begin(named), std::end(named), std::begin(materialTextures));
