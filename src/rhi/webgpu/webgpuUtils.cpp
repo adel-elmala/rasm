@@ -1,7 +1,5 @@
 #include "rhi/webgpu/webgpuUtils.h"
 
-#include "spdlog/spdlog.h"
-
 namespace rasm::rhi
 {
     WGPUStringView toStringView(const char *text)
@@ -112,10 +110,5 @@ namespace rasm::rhi
         default:
             return "other";
         }
-    }
-
-    void logNotYet(const char *what, uint32_t pr)
-    {
-        spdlog::error("WebGPU: {} is not supported yet: it comes with phase 6 PR {} (docs/development_plan.md).", what, pr);
     }
 }
