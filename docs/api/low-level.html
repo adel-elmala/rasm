@@ -491,7 +491,7 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
       <dt>hostVisible</dt><dd>Put it in memory the CPU writes directly. For data you change often from the CPU, with one buffer per frame slot.</dd>
       <dt>hostReadable</dt><dd>Put it in cached memory the CPU reads, for <code>readBuffer</code>.</dd>
       <dt>staged</dt><dd>A big buffer the CPU fills once, like a geometry pool. On a discrete GPU it is never mapped: it is in device-local-only memory and <code>fillBuffer</code> goes through the staging ring. New video memory is cleared before the next submit runs, much more slowly when it is host-visible (<a href="../guides/gpu-memory.html#cleared">GPU memory</a>, P35). Ignored with <code>hostVisible</code> or <code>hostReadable</code>.</dd>
-      <dt>gpuAtomics</dt><dd>With <code>hostReadable</code>: a few counters the GPU's atomics add to all frame and the CPU reads once, like the culling's stats. They go where the GPU's atomics are fast, mapped video memory or write-combined system memory, which the CPU reads slowly; in cached memory each atomic crosses the bus (example 05's culling on D3D12: 5.3 ms instead of 0.31; <a href="../guides/d3d12.html#in-rasm">Direct3D 12</a>, P39). Keep such a buffer small.</dd>
+      <dt>gpuAtomics</dt><dd>The GPU's atomics write it. On WebGPU this puts it in the atomic pool, whose words only atomics read (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>): a buffer that shaders write with atomics needs it there. With <code>hostReadable</code>: a few counters the GPU's atomics add to all frame and the CPU reads once, like the culling's stats. They go where the GPU's atomics are fast, mapped video memory or write-combined system memory, which the CPU reads slowly; in cached memory each atomic crosses the bus (example 05's culling on D3D12: 5.3 ms instead of 0.31; <a href="../guides/d3d12.html#in-rasm">Direct3D 12</a>, P39). Keep such a buffer small.</dd>
     </dl>
   </div>
 </div>
@@ -778,7 +778,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="hasIndirectDrawCount">
   <pre class="sig">bool hasIndirectDrawCount() const;</pre>
   <div class="body">
-    <p>Whether <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a> exists: true on Vulkan and Direct3D 12, false on WebGPU (tier B), whose core API has no draw count. There the renderer draws its scenes unculled, one indirect draw per record, until the tier B culling of phase 6 PR 11; a call logs one error and draws nothing. Read once when the device is made (<code>rhi::DeviceFacts::indirectDrawCount</code>).</p>
+    <p>Whether <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a> exists: true on Vulkan and Direct3D 12, false on WebGPU (tier B), whose core API has no draw count. There the renderer culls its scenes into draw slots (a material and a geometry each) and draws each slot's records, one instanced indirect draw per LOD, one call each (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>); a call logs one error and draws nothing. Read once when the device is made (<code>rhi::DeviceFacts::indirectDrawCount</code>).</p>
   </div>
 </div>
 
@@ -801,10 +801,20 @@ float takeCpuWaitMs();</pre>
 void addPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
 void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const DescriptorSetHandle&amp; bindlessSet, const uint32_t* slots, uint32_t count);</pre>
   <div class="body">
-    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 6 2D textures that filter, 2 that do not (depth, 32-bit floats), 3 cubes, a multisampled color and depth texture and 2 storage images; one more of a kind is left out with an error. On Vulkan and Direct3D 12 they do nothing.</p>
+    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 6 2D textures that filter, 4 that do not (depth, such as a light's 4 shadow cascades, and 32-bit floats; they share one nearest sampler), 3 cubes that filter, a multisampled color and depth texture and 2 storage images; one more of a kind, or a cube that does not filter (a point light's shadow), is left out with an error. The render graph also names a compute pass's storage target as its storage images. A draw's material textures go through <a href="#setMaterialTextures">setMaterialTextures</a> instead. On Vulkan and Direct3D 12 they do nothing.</p>
     <dl>
       <dt>textures, count</dt><dd>Handles of textures in the bindless set; a dead one is skipped, a repeated one kept once.</dd>
       <dt>bindlessSet, slots</dt><dd>The set and the slots of its storage images; slots of another set replace the ones named before.</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="api" id="setMaterialTextures">
+  <pre class="sig">void setMaterialTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);</pre>
+  <div class="body">
+    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, a material's textures for the draws up to the next call: a group of their own beside the pass's (tier B's group 2), which a shader's <code>getTexture(index)</code> finds after the pass's slots. The scene binds them per draw slot, when the material changes. A slot keeps its place: texture <var>i</var> goes in slot <var>i</var>, the material's <code>PbrSlot</code> order. Each render pass starts with none, and a texture that is an attachment of the open render pass is left out and samples as 0 (WebGPU refuses a texture bound and drawn into in one pass). On Vulkan and Direct3D 12 it does nothing.</p>
+    <dl>
+      <dt>textures, count</dt><dd>At most 6 (<code>MAX_TEXTURE_SLOTS</code>), more are ignored. An invalid or dead handle leaves its slot empty; a texture that is not a 2D texture that filters is left out with an error. <code>nullptr</code> and 0 bind the empty group.</dd>
     </dl>
   </div>
 </div>

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WebGPU · RASM</title>
-<meta name="description" content="How WebGPU works for a contributor who knows Vulkan: Dawn and its backends, adapters, futures in place of fences, bind groups and dynamic offsets, buffer mapping, usage scopes, render passes, surfaces, timestamps at pass boundaries, WGSL's limits, and RASM's WebGPU backend with tier B's bindings: storage pools, the atomic pool, a bind group of each pass's textures.">
-<meta name="rasm-sources" content="src/rhi/webgpu/webgpuTypes.h src/rhi/webgpu/webgpuBindings.h src/rhi/webgpu/webgpuBindings.cpp src/rhi/webgpu/webgpuDevice.h src/rhi/webgpu/webgpuDevice.cpp src/rhi/webgpu/webgpuCommandBuffer.h src/rhi/webgpu/webgpuCommandBuffer.cpp src/rhi/webgpu/webgpuQueue.h src/rhi/webgpu/webgpuQueue.cpp src/rhi/webgpu/webgpuSwapchain.h src/rhi/webgpu/webgpuSwapchain.cpp src/rhi/webgpu/webgpuUtils.h src/rhi/webgpu/webgpuUtils.cpp src/rhi/device.h src/rhi/device.cpp src/renderer/slangCompiler.cpp src/renderer/wgslPrune.h src/renderer/wgslPrune.cpp src/renderer/renderGraph.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h shaders/lib/gpuPtr.slang tools/cook/cookShaders.cpp tools/wgsl_check.py tools/image_tests.py tools/perf_compare.py CMakeLists.txt src/CMakeLists.txt cmake/RasmRuntimeDlls.cmake cmake/rasmConfig.cmake.in vcpkg.json ports/dawn/portfile.cmake tests/image/backendTests.cpp tests/image/imageTests.cpp">
+<meta name="description" content="How WebGPU works for a contributor who knows Vulkan: Dawn and its backends, adapters, futures in place of fences, bind groups and dynamic offsets, buffer mapping, usage scopes, render passes, surfaces, timestamps at pass boundaries, WGSL's limits, and RASM's WebGPU backend with tier B's bindings: storage pools, the atomic pool, a bind group of each pass's textures and of each material's, the scene culled into draw slots, the scene data as a uniform.">
+<meta name="rasm-sources" content="src/renderer/gpuScene.h src/renderer/gpuScene.cpp shaders/passes/cull.slang shaders/lib/core.slang src/rhi/webgpu/webgpuTypes.h src/rhi/webgpu/webgpuBindings.h src/rhi/webgpu/webgpuBindings.cpp src/rhi/webgpu/webgpuDevice.h src/rhi/webgpu/webgpuDevice.cpp src/rhi/webgpu/webgpuCommandBuffer.h src/rhi/webgpu/webgpuCommandBuffer.cpp src/rhi/webgpu/webgpuQueue.h src/rhi/webgpu/webgpuQueue.cpp src/rhi/webgpu/webgpuSwapchain.h src/rhi/webgpu/webgpuSwapchain.cpp src/rhi/webgpu/webgpuUtils.h src/rhi/webgpu/webgpuUtils.cpp src/rhi/device.h src/rhi/device.cpp src/renderer/slangCompiler.cpp src/renderer/wgslPrune.h src/renderer/wgslPrune.cpp src/renderer/renderGraph.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h shaders/lib/gpuPtr.slang tools/cook/cookShaders.cpp tools/wgsl_check.py tools/image_tests.py tools/perf_compare.py CMakeLists.txt src/CMakeLists.txt cmake/RasmRuntimeDlls.cmake cmake/rasmConfig.cmake.in vcpkg.json ports/dawn/portfile.cmake tests/image/backendTests.cpp tests/image/imageTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -46,6 +46,7 @@
     <li><b>WGSL</b> has no pointers into buffers, no 64-bit integers, aligns a <var>vec3</var> to 16 bytes, and has typed atomics only.</li>
     <li>Timestamps are written at <b>pass boundaries</b> only.</li>
     <li>RASM's <b>tier B</b>: buffers are ranges of a few <b>storage pools</b>, a GPU reference is (pool, offset); atomics have a pool of their own; a pass binds the textures it names as a group of slots, and a sample picks its slot in a switch.</li>
+    <li>With no draw count, RASM culls the scene into <b>draw slots</b> (one material, one geometry): the GPU writes one instanced indirect draw per LOD of a slot, and the CPU binds each slot's material group and draws its records.</li>
   </ul>
 </div>
 
@@ -427,7 +428,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows for now) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It is phase 6 of the development plan. PR 9 brought the device up and measured the rules above; PR 10 binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>. Examples 01 and 04 draw on Dawn's D3D12 and Vulkan backends and on lavapipe as they draw on Vulkan. The scene draws unculled for now: core WebGPU has no indirect draw count, and PR 11 culls the tier B way.</p>
+<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows for now) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It is phase 6 of the development plan. PR 9 brought the device up and measured the rules above; PR 10 binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>. PR 11 runs the GPU-driven scene: culling into <b>draw slots</b> (core WebGPU has no indirect draw count), a <b>bind group per material</b>, the view's scene data as a <b>uniform</b>, and the sun's shadow cascades. Examples 01, 02, 04, 05, 06, 09 and 11 draw on Dawn's D3D12 and Vulkan backends and on lavapipe what they draw on Vulkan and D3D12, within one level (05: but its stats text).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
@@ -437,8 +438,8 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 400" role="img" aria-label="WebGPUDevice. createInstance makes Dawn's instance with TimedWaitAny, the system folder as a search path and, with validation, the backend's own validation. requestAdapter takes the backend RASM_WEBGPU_BACKEND names, high performance, and a fallback adapter when no other exists, with DXC on D3D12. requestDevice asks for the adapter's limits and its optional features. One queue, fences as lists of futures, and WebGPUBindings: the storage pools, the atomic pool, the four bind group layouts and the render and compute pipeline layouts. On the right, what works: buffers in pools, compute and render pipelines, render passes, direct, indexed and indirect draws, dispatches, pass texture groups, storage images, copies, readbacks, timestamps and the surface. What waits: indirect draws with a count, materials' own groups, placed textures, mesh shaders and 64-bit atomics.">
-    <rect x="20" y="16" width="440" height="370" rx="8" class="zone"/>
+  <svg viewBox="0 0 760 420" role="img" aria-label="WebGPUDevice. createInstance makes Dawn's instance with TimedWaitAny, the system folder as a search path and, with validation, the backend's own validation. requestAdapter takes the backend RASM_WEBGPU_BACKEND names, high performance, and a fallback adapter when no other exists, with DXC on D3D12. requestDevice asks for the adapter's limits and its optional features. One queue, fences as lists of futures, and WebGPUBindings: the storage pools, the atomic pool, the uniform pool, the pass and material groups, the four bind group layouts and the render and compute pipeline layouts. On the right, what works: buffers in pools, compute and render pipelines, indexed and indirect draws, dispatches, pass and material texture groups, storage images, the scene culled into draw slots, the scene data as a uniform, four shadow cascades, copies, readbacks, timestamps and the surface, examples 01, 02, 04, 05, 06, 09 and 11. What waits for PR 12: picking, points, glyphs, particles, decals, meshlets, MSAA, point light shadows, several views. What tier B never has: placed textures, mesh shaders, 64-bit atomics, conservative depth, MultiDrawIndirect.">
+    <rect x="20" y="16" width="440" height="390" rx="8" class="zone"/>
     <text x="240" y="38" class="mid mono title">WebGPUDevice</text>
 
     <rect x="36" y="50" width="408" height="44" rx="6" class="cpu"/>
@@ -456,39 +457,42 @@
     <text x="346" y="176" class="mid small">fences: lists of</text>
     <text x="346" y="192" class="mid small">(value, future)</text>
 
-    <rect x="36" y="212" width="408" height="160" rx="6" class="cpu"/>
+    <rect x="36" y="212" width="408" height="180" rx="6" class="cpu"/>
     <text x="240" y="232" class="mid small mono title">WebGPUBindings</text>
-    <rect x="44" y="244" width="190" height="56" rx="4" class="mem"/>
+    <rect x="44" y="244" width="190" height="74" rx="4" class="mem"/>
     <text x="139" y="264" class="mid small">storage pools 0-5</text>
     <text x="139" y="282" class="mid small">+ the atomic pool</text>
-    <rect x="246" y="244" width="190" height="56" rx="4" class="box"/>
-    <text x="341" y="264" class="mid small">pass groups, cached</text>
-    <text x="341" y="282" class="mid small">by their views</text>
-    <text x="240" y="326" class="mid small">4 bind group layouts; a render and a compute</text>
-    <text x="240" y="344" class="mid small">pipeline layout (pools read-only, or read-write)</text>
-    <text x="240" y="362" class="mid small">the draw indices of group 3</text>
+    <text x="139" y="300" class="mid small">+ the uniform pool</text>
+    <rect x="246" y="244" width="190" height="74" rx="4" class="box"/>
+    <text x="341" y="264" class="mid small">pass groups and</text>
+    <text x="341" y="282" class="mid small">material groups, cached</text>
+    <text x="341" y="300" class="mid small">by their views</text>
+    <text x="240" y="342" class="mid small">4 bind group layouts; a render and a compute</text>
+    <text x="240" y="360" class="mid small">pipeline layout (pools read-only, or read-write)</text>
+    <text x="240" y="378" class="mid small">the draw indices of group 3</text>
 
     <text x="480" y="38" class="title t-ok">works today</text>
     <rect x="480" y="48" width="260" height="214" rx="6" class="ok"/>
     <text x="496" y="70" class="small">· buffers in pools, GPU references</text>
-    <text x="496" y="90" class="small">· compute and render pipelines</text>
-    <text x="496" y="110" class="small">· dispatches, direct and indirect</text>
-    <text x="496" y="130" class="small">· indexed and indirect draws</text>
-    <text x="496" y="150" class="small">· a pass's texture group, samplers</text>
-    <text x="496" y="170" class="small">· storage images (rgba16float)</text>
-    <text x="496" y="190" class="small">· copies, readbacks, timestamps</text>
-    <text x="496" y="210" class="small">· the surface; the offscreen swapchain</text>
-    <text x="496" y="230" class="small">· examples 01 and 04</text>
-    <text x="496" y="250" class="small">· D3D12, Vulkan, lavapipe, Null</text>
+    <text x="496" y="88" class="small">· compute and render pipelines</text>
+    <text x="496" y="106" class="small">· dispatches; indexed, indirect draws</text>
+    <text x="496" y="124" class="small">· pass and material texture groups</text>
+    <text x="496" y="142" class="small">· storage images (rgba16float)</text>
+    <text x="496" y="160" class="small">· culling into draw slots, LODs, Hi-Z</text>
+    <text x="496" y="178" class="small">· scene data as a uniform; 4 cascades</text>
+    <text x="496" y="196" class="small">· copies, readbacks, timestamps, surface</text>
+    <text x="496" y="214" class="small">· examples 01, 02, 04, 05, 06, 09, 11</text>
+    <text x="496" y="232" class="small">· D3D12, Vulkan, lavapipe, Null</text>
 
     <text x="480" y="290" class="title t-faint">later</text>
-    <rect x="480" y="300" width="260" height="86" rx="6" class="box"/>
-    <text x="496" y="322" class="small">PR 11: culling, a group per material,</text>
-    <text x="496" y="340" class="small">MultiDrawIndirect, shadows</text>
-    <text x="496" y="364" class="small">none: placed textures, mesh shaders,</text>
-    <text x="496" y="382" class="small">64-bit atomics, conservative depth</text>
+    <rect x="480" y="300" width="260" height="106" rx="6" class="box"/>
+    <text x="496" y="320" class="small">PR 12: picking, points, glyphs, particles,</text>
+    <text x="496" y="338" class="small">decals, meshlets, MSAA, point light</text>
+    <text x="496" y="356" class="small">shadows, several views</text>
+    <text x="496" y="378" class="small">none: placed textures, mesh shaders,</text>
+    <text x="496" y="396" class="small">64-bit atomics, MultiDrawIndirect</text>
   </svg>
-  <figcaption><code>WebGPUDevice</code> after PR 10. What tier B lacks is a <code>DeviceFacts</code> field, read once, so the renderer takes its other path: no indirect draw count (it draws unculled), no conservative depth, no placed textures (each transient target gets textures of its own).</figcaption>
+  <figcaption><code>WebGPUDevice</code> after PR 11. What tier B lacks is a <code>DeviceFacts</code> field, read once, so the renderer takes its other path: no indirect draw count (it culls into draw slots and draws their records one by one), no conservative depth, no placed textures (each transient target gets textures of its own).</figcaption>
 </figure>
 
 <h3>Tier B's four bind groups</h3>
@@ -496,37 +500,42 @@
 <p>Every pipeline has one of two <b>pipeline layouts</b>, render or compute, each of the same four groups. They differ in one thing: a render pipeline sees the pools <b>read-only</b>, because a vertex shader may not have a read-write buffer. The shader compiler declares them so in a vertex or fragment shader's WGSL, and a store from those stages fails in Tint. A read-only view also lets a render pass use a pool as its index buffer and its indirect arguments: a usage scope may read a buffer many ways, as long as nothing writes it.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="The four bind groups. Group 0: binding 0 the push constants, a uniform at a dynamic offset into the command buffer's ring; bindings 1 to 6 the storage pools, read-only in a render pipeline and read-write in a compute one; binding 7 the atomic pool, atomic u32 words, in fragment and compute shaders. Group 1: the pass's textures: bindings 0 to 5 2D textures with a filtering sampler each at 8 to 13, bindings 6 and 7 raw 2D textures with nearest samplers at 14 and 15, three cubes at 16 to 18 with samplers at 19 to 21, a multisampled color and depth texture at 22 and 23, two storage images at 24 and 25, and the slots' bindless indices at 26. Group 2 is empty: the materials' textures come with phase 6 PR 11. Group 3: the draw's index in its indirect call, a uniform at a dynamic offset.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="The four bind groups. Group 0: binding 0 the push constants, a uniform at a dynamic offset into the command buffer's ring; bindings 1 to 6 the storage pools, read-only in a render pipeline and read-write in a compute one; binding 7 the atomic pool, atomic u32 words, in fragment and compute shaders; binding 8 the uniform pool at a second dynamic offset: the view's scene data. Group 1: the pass's textures: bindings 0 to 5 2D textures with a filtering sampler each at 10 to 15, bindings 6 to 9 raw 2D textures that share one nearest sampler at 16, three cubes at 17 to 19 with samplers at 20 to 22, a multisampled color and depth texture at 23 and 24, two storage images at 25 and 26, and the slots' bindless indices at 27. Group 2: a material's textures: bindings 0 to 5 its 2D textures, 6 to 11 their samplers, 12 gMaterialSlots, bound per draw slot. Group 3: the draw's index in its indirect call, a uniform at a dynamic offset.">
     <rect x="20" y="16" width="355" height="128" rx="6" class="mem o-25"/>
     <text x="36" y="38" class="small mono title">group 0 · per command buffer</text>
-    <rect x="36" y="48" width="100" height="40" rx="4" class="hot"/><text x="86" y="66" class="mid small">0 push</text><text x="86" y="82" class="mid small t-faint">dynamic</text>
-    <rect x="142" y="48" width="140" height="40" rx="4" class="mem"/><text x="212" y="66" class="mid small">1-6 pools</text><text x="212" y="82" class="mid small t-faint">read-only in render</text>
-    <rect x="288" y="48" width="78" height="40" rx="4" class="bad o-50"/><text x="327" y="66" class="mid small">7 atomic</text><text x="327" y="82" class="mid small t-faint">pool</text>
-    <text x="36" y="112" class="small">made again for each ring block</text>
-    <text x="36" y="130" class="small">and whenever a new pool is made</text>
+    <rect x="30" y="48" width="74" height="40" rx="4" class="hot"/><text x="67" y="66" class="mid small">0 push</text><text x="67" y="82" class="mid small t-faint">dynamic</text>
+    <rect x="108" y="48" width="96" height="40" rx="4" class="mem"/><text x="156" y="66" class="mid small">1-6 pools</text><text x="156" y="82" class="mid small t-faint">read in render</text>
+    <rect x="208" y="48" width="74" height="40" rx="4" class="bad o-50"/><text x="245" y="66" class="mid small">7 atomic</text><text x="245" y="82" class="mid small t-faint">pool</text>
+    <rect x="286" y="48" width="82" height="40" rx="4" class="cpu"/><text x="327" y="66" class="mid small">8 uniform</text><text x="327" y="82" class="mid small t-faint">dynamic</text>
+    <text x="36" y="112" class="small">made again for each ring block and new pool;</text>
+    <text x="36" y="130" class="small">8: the copy of the view's scene data</text>
 
-    <rect x="385" y="16" width="355" height="268" rx="6" class="shader o-25"/>
+    <rect x="385" y="16" width="355" height="298" rx="6" class="shader o-25"/>
     <text x="401" y="38" class="small mono title">group 1 · per pass</text>
-    <rect x="401" y="48" width="200" height="34" rx="4" class="shader"/><text x="501" y="70" class="mid small">0-5 2D + filtering samplers</text>
-    <rect x="607" y="48" width="122" height="34" rx="4" class="mem"/><text x="668" y="70" class="mid small">6-7 raw + nearest</text>
-    <rect x="401" y="88" width="160" height="34" rx="4" class="accent"/><text x="481" y="110" class="mid small">16-18 cubes</text>
-    <rect x="567" y="88" width="162" height="34" rx="4" class="box"/><text x="648" y="110" class="mid small">22-23 multisampled</text>
-    <rect x="401" y="128" width="160" height="34" rx="4" class="hot o-50"/><text x="481" y="150" class="mid small">24-25 storage images</text>
-    <rect x="567" y="128" width="162" height="34" rx="4" class="cpu"/><text x="648" y="150" class="mid small">26 gPassSlots</text>
-    <text x="401" y="190" class="small">samplers at 8-15 and 19-21, one per slot</text>
-    <text x="401" y="210" class="small">an empty slot binds a 1 x 1 texture</text>
-    <text x="401" y="230" class="small">made once per set of views, samplers</text>
-    <text x="401" y="250" class="small">and indices, then found in a map</text>
+    <rect x="401" y="48" width="200" height="34" rx="4" class="shader"/><text x="501" y="70" class="mid small">0-5 2D + samplers 10-15</text>
+    <rect x="607" y="48" width="122" height="34" rx="4" class="mem"/><text x="668" y="70" class="mid small">6-9 raw</text>
+    <rect x="401" y="88" width="160" height="34" rx="4" class="accent"/><text x="481" y="110" class="mid small">17-19 cubes</text>
+    <rect x="567" y="88" width="162" height="34" rx="4" class="box"/><text x="648" y="110" class="mid small">23-24 multisampled</text>
+    <rect x="401" y="128" width="160" height="34" rx="4" class="hot o-50"/><text x="481" y="150" class="mid small">25-26 storage images</text>
+    <rect x="567" y="128" width="162" height="34" rx="4" class="cpu"/><text x="648" y="150" class="mid small">27 gPassSlots</text>
+    <text x="401" y="190" class="small">16: one nearest sampler for the 4 raw slots;</text>
+    <text x="401" y="210" class="small">20-22: the cubes' samplers</text>
+    <text x="401" y="234" class="small">an empty slot binds a 1 x 1 texture</text>
+    <text x="401" y="254" class="small">made once per set of views, samplers</text>
+    <text x="401" y="274" class="small">and indices, then found in a map</text>
 
-    <rect x="20" y="156" width="355" height="58" rx="6" class="box o-50"/>
-    <text x="36" y="178" class="small mono title">group 2 · empty</text>
-    <text x="36" y="200" class="small">a material's textures: phase 6 PR 11</text>
+    <rect x="20" y="156" width="355" height="88" rx="6" class="accent o-25"/>
+    <text x="36" y="178" class="small mono title">group 2 · per draw slot</text>
+    <rect x="30" y="188" width="110" height="34" rx="4" class="shader"/><text x="85" y="210" class="mid small">0-5 2D</text>
+    <rect x="144" y="188" width="110" height="34" rx="4" class="shader o-50"/><text x="199" y="210" class="mid small">6-11 samplers</text>
+    <rect x="258" y="188" width="110" height="34" rx="4" class="cpu"/><text x="313" y="210" class="mid small">12 gMaterialSlots</text>
+    <text x="36" y="238" class="small">a material's textures, PbrSlot order</text>
 
-    <rect x="20" y="226" width="355" height="58" rx="6" class="gpu o-25"/>
-    <text x="36" y="248" class="small mono title">group 3 · per draw</text>
-    <text x="36" y="270" class="small">the draw's index in its call, dynamic offset</text>
+    <rect x="20" y="256" width="355" height="58" rx="6" class="gpu o-25"/>
+    <text x="36" y="278" class="small mono title">group 3 · per draw</text>
+    <text x="36" y="300" class="small">the draw's index in its call, dynamic offset</text>
   </svg>
-  <figcaption>The layout <code>WebGPUBindings::createLayouts</code> makes and <code>shaders/lib/gpuPtr.slang</code> declares under <code>RASM_WGSL</code>. 7 storage buffers per stage, 13 sampled textures, 11 samplers: within core WebGPU's defaults but the textures (16 by default, 48 on the three adapters here).</figcaption>
+  <figcaption>The layout <code>WebGPUBindings::createLayouts</code> makes and <code>shaders/lib/gpuPtr.slang</code> declares under <code>RASM_WGSL</code>. Per stage: 7 storage buffers, 21 sampled textures (6 + 4 + 3 + 2 in the pass group, 6 in the material's), 16 samplers (6 + 1 + 3, and 6): the samplers are exactly the limit (16 by default, and on Dawn's D3D12 backend), the textures need more than the default 16 (48 on the three adapters here).</figcaption>
 </figure>
 
 <h3>Storage pools</h3>
@@ -567,42 +576,207 @@
 
 <h3>The atomic pool</h3>
 
-<p>WGSL takes atomics only on <samp>atomic&lt;u32&gt;</samp> words, and WebGPU refuses a second, atomic view of a buffer a binding writes. So a buffer the GPU's atomics write is a range of the <b>atomic pool</b> (4 MiB, bound only as <samp>array&lt;atomic&lt;u32&gt;&gt;</samp>): one with <code>BufferDesc::gpuAtomics</code>, the frame's counters. Its references have the slot <code>ATOMIC_POOL_SLOT</code> (6), and the atomic functions of <code>gpuPtr.slang</code> reach its words by offset. Atomics on a workgroup's counters are <code>GroupAtomic</code> (<samp>Atomic&lt;uint&gt;</samp> on WGSL, a <samp>uint</samp> elsewhere) with <code>groupAtomicAdd</code> and its siblings, the same SPIR-V and DXIL as the <samp>Interlocked*</samp> calls they replace.</p>
+<p>WGSL takes atomics only on <samp>atomic&lt;u32&gt;</samp> words, and WebGPU refuses a second, atomic view of a buffer a binding writes. So a buffer the GPU's atomics write is a range of the <b>atomic pool</b> (4 MiB, bound only as <samp>array&lt;atomic&lt;u32&gt;&gt;</samp>): one with <code>BufferDesc::gpuAtomics</code>, the flag that names such a buffer. Today these are the frame's counters (<code>GpuScene::cullStats</code>, with each view's weighted range) and each view's draw slot counts (<code>SceneView::slotCounts</code>, below); the glyphs', points', meshlets' and particles' counters come with PR 12 (<code>D74</code>). Its references have the slot <code>ATOMIC_POOL_SLOT</code> (6), and the atomic functions of <code>gpuPtr.slang</code> reach its words by offset. Atomics on a workgroup's counters are <code>GroupAtomic</code> (<samp>Atomic&lt;uint&gt;</samp> on WGSL, a <samp>uint</samp> elsewhere) with <code>groupAtomicAdd</code> and its siblings, the same SPIR-V and DXIL as the <samp>Interlocked*</samp> calls they replace.</p>
 
 <h3>A pass's textures</h3>
 
-<p>Core WebGPU has no array of every texture, and WGSL keeps no texture in a variable. So a pass names the textures it samples, and the command buffer binds them as group 1 (<code>RenderContext::setPassTextures</code>, <code>CommandBuffer::setPassTextures</code>). The render graph names every texture a pass reads; the scene passes add the drawn materials' and the environment's (<code>Renderer::addSceneTextures</code>), the UI ImGui's, the environment bake its storage images (<code>addPassStorageImages</code>). On Vulkan and D3D12 the calls do nothing: <code>DeviceFacts::passTextures</code> is false.</p>
+<p>Core WebGPU has no array of every texture, and WGSL keeps no texture in a variable. So a pass names the textures it samples, and the command buffer binds them as group 1 (<code>RenderContext::setPassTextures</code>, <code>CommandBuffer::setPassTextures</code>). The render graph names every texture a pass reads, and a compute pass's storage target as its storage images (bloom, TAA, the MSAA resolve); the scene passes add the environment's, the terrain heights and the textures of the sorted see-through draws (<code>Renderer::addSceneTextures</code>), the UI ImGui's, the environment bake its storage images (<code>addPassStorageImages</code>). The other materials' textures are a group of their own (below). On Vulkan and D3D12 the calls do nothing: <code>DeviceFacts::passTextures</code> is false.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="The Present pass of example 01 reads composite_rt's two colors, bindless indices 12 and 13. Each takes the next 2D slot: slot 0 holds 12, slot 1 holds 13. gPassSlots, a uniform of 16 words, holds those indices. The shader calls getTexture(13): findTextureSlot compares 13 with words 0 to 7 and finds slot 1. Sample then runs a switch on the slot, whose case 1 samples gPassTexture1 with gPassSampler1.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The Present pass of example 01 reads composite_rt's two colors, bindless indices 12 and 13. Each takes the next 2D slot: slot 0 holds 12, slot 1 holds 13. gPassSlots, a uniform of 16 words, holds those indices. The shader calls getTexture(13): find2DTextureSlot compares 13 with words 0 to 9, then with the material group's 6 words, and finds slot 1. Sample then runs a switch on the slot, whose case 1 samples gPassTexture1 with gPassSampler1.">
     <text x="20" y="22" class="small t-faint">the pass reads (render graph)</text>
     <rect x="20" y="32" width="170" height="34" rx="4" class="shader"/><text x="105" y="54" class="mid small mono">color · index 12</text>
     <rect x="20" y="74" width="170" height="34" rx="4" class="shader"/><text x="105" y="96" class="mid small mono">mask · index 13</text>
     <line x1="190" y1="49" x2="246" y2="49" class="arrow" marker-end="url(#ah)"/>
     <line x1="190" y1="91" x2="246" y2="91" class="arrow" marker-end="url(#ah)"/>
 
-    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 26)</text>
+    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 27)</text>
     <g class="small mono">
       <rect x="250" y="32" width="56" height="34" rx="3" class="shader"/><text x="278" y="54" class="mid">12</text>
       <rect x="250" y="74" width="56" height="34" rx="3" class="shader"/><text x="278" y="96" class="mid">13</text>
     </g>
     <text x="320" y="54" class="small">slot 0 → gPassTexture0</text>
     <text x="320" y="96" class="small">slot 1 → gPassTexture1</text>
-    <text x="250" y="130" class="small t-faint">slots 2-7: none (0xFFFFFFFF), 1 x 1 placeholders bound</text>
+    <text x="250" y="130" class="small t-faint">slots 2-9: none (0xFFFFFFFF), 1 x 1 placeholders bound</text>
 
     <rect x="20" y="152" width="720" height="84" rx="6" class="box"/>
-    <text x="36" y="176" class="small mono">getTexture(pc.indices[1])          // 13: compare with the 8 words → slot 1</text>
+    <text x="36" y="176" class="small mono">getTexture(pc.indices[1])          // 13: the 10 words, then the material's 6 → slot 1</text>
     <text x="36" y="198" class="small mono">  .Sample(uv)  →  switch (slot) { case 0: gPassTexture0.Sample(gPassSampler0, uv) ...</text>
     <text x="36" y="220" class="small mono">                                  case 1: gPassTexture1.Sample(gPassSampler1, uv) ... }</text>
   </svg>
   <figcaption>The index a shader gets stays the bindless one the CPU wrote (<code>getBindlessTextureIndex</code>), so the shaders and the CPU structs are the same on every backend. Each sample switches on the slot it found.</figcaption>
 </figure>
 
-<p>Each texture takes the next slot of its kind (<code>WebGPUBindings::getPassGroup</code>): 6 2D textures that filter, 2 raw ones (depth, and 32-bit floats where <samp>float32-filterable</samp> is missing, read with a nearest sampler), 3 cubes, a multisampled color and depth texture, 2 storage images. A slot's sampler is the one the texture was put in the bindless set with (<code>updateBindlessTexture</code>). A texture past its kind's slots is left out with an error and samples as 0. A sample in a switch is not in uniform control flow, which WGSL calls an error for derivatives: the shader compiler puts <samp>diagnostic(off, derivative_uniformity)</samp> first, the rule of SPIR-V and DXIL.</p>
+<p>Each texture takes the next slot of its kind (<code>WebGPUBindings::getPassGroup</code>): 6 2D textures that filter, 4 raw ones (depth, such as a light's 4 shadow cascades, and 32-bit floats where <samp>float32-filterable</samp> is missing), which share one nearest sampler, 3 cubes that filter, a multisampled color and depth texture, 2 storage images. The words of <code>gPassSlots</code>: 0-5 2D, 6-9 raw, 10-12 cubes, 13-14 storage images. A filtering slot's sampler is the one the texture was put in the bindless set with (<code>updateBindlessTexture</code>). A texture past its kind's slots is left out with an error and samples as 0. So is a depth cube, a point light's shadow: a cube that does not filter has no slot yet (<code>D78</code>), so point lights cast no shadow on WebGPU until PR 12. A sample in a switch is not in uniform control flow, which WGSL calls an error for derivatives: the shader compiler puts <samp>diagnostic(off, derivative_uniformity)</samp> first, the rule of SPIR-V and DXIL.</p>
 
 <figure class="lab" data-lab="webgpu-pass-slots" data-title="Bind a pass's textures">
-  <figcaption>Turn textures on for a pass and see the slots they take. Then ask for an index as a shader would: the slot found, or 0 for a texture the pass did not name. Turn on a fourth cube or a seventh 2D texture to see one left out.</figcaption>
+  <figcaption>Turn textures on for a pass and see the slots they take. Then ask for an index as a shader would: the slot found, or 0 for a texture the pass did not name. Turn on every raw texture to see the fifth left out, and the point light's depth cube, which has no slot.</figcaption>
 </figure>
+
+<h3>A material's textures</h3>
+
+<p>A scene pass draws many materials, and 6 2D slots are not enough for them (a glTF material alone has up to 6 textures). So a material's textures are a group of their own, <b>group 2</b>: its 6 texture slots in <code>PbrSlot</code> order, a sampler each, and <code>gMaterialSlots</code>, their bindless indices. The scene binds it per <b>draw slot</b> (next section), only when the material changes: <code>RenderContext::setMaterialTextures</code>, <code>CommandBuffer::setMaterialTextures</code> (a virtual call with an empty default, made only where <code>DeviceFacts::passTextures</code> is true, so Vulkan and D3D12 pay nothing). <code>WebGPUBindings::getMaterialGroup</code> makes each group once per set of views, samplers and indices and finds it in a map after.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 196" role="img" aria-label="getTexture(index) on WGSL looks in two groups. First the pass group's words 0 to 9, the 2D and raw slots; then gMaterialSlots' 6 words, whose texture slots are numbered 16 to 21 in the switch. Material A binds its base color, normal and metallic-roughness textures, indices 31, 32 and 33, in slots 0, 1 and 2 of group 2. getTexture(32) finds material slot 1, so the switch's case 17 samples gMaterialTexture1 with gMaterialSampler1.">
+    <text x="20" y="22" class="small t-faint">group 1: gPassSlots, words 0-9</text>
+    <g class="small mono">
+      <rect x="20" y="32" width="34" height="32" rx="3" class="shader"/><text x="37" y="52" class="mid">12</text>
+      <rect x="58" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="75" y="52" class="mid">-</text>
+      <rect x="96" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="113" y="52" class="mid">-</text>
+      <rect x="134" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="151" y="52" class="mid">-</text>
+      <rect x="172" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="189" y="52" class="mid">-</text>
+      <rect x="210" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="227" y="52" class="mid">-</text>
+      <rect x="248" y="32" width="34" height="32" rx="3" class="mem"/><text x="265" y="52" class="mid">40</text>
+      <rect x="286" y="32" width="34" height="32" rx="3" class="mem"/><text x="303" y="52" class="mid">41</text>
+      <rect x="324" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="341" y="52" class="mid">-</text>
+      <rect x="362" y="32" width="34" height="32" rx="3" class="box o-50"/><text x="379" y="52" class="mid">-</text>
+    </g>
+    <text x="20" y="82" class="small t-faint">the BRDF LUT; two cascades (raw)</text>
+
+    <text x="440" y="22" class="small t-faint">group 2: gMaterialSlots, material A</text>
+    <g class="small mono">
+      <rect x="440" y="32" width="44" height="32" rx="3" class="accent"/><text x="462" y="52" class="mid">31</text>
+      <rect x="488" y="32" width="44" height="32" rx="3" class="hot"/><text x="510" y="52" class="mid">32</text>
+      <rect x="536" y="32" width="44" height="32" rx="3" class="accent"/><text x="558" y="52" class="mid">33</text>
+      <rect x="584" y="32" width="44" height="32" rx="3" class="box o-50"/><text x="606" y="52" class="mid">-</text>
+      <rect x="632" y="32" width="44" height="32" rx="3" class="box o-50"/><text x="654" y="52" class="mid">-</text>
+      <rect x="680" y="32" width="44" height="32" rx="3" class="box o-50"/><text x="702" y="52" class="mid">-</text>
+    </g>
+    <g class="small t-faint">
+      <text x="462" y="82" class="mid">16</text><text x="510" y="82" class="mid">17</text><text x="558" y="82" class="mid">18</text>
+      <text x="606" y="82" class="mid">19</text><text x="654" y="82" class="mid">20</text><text x="702" y="82" class="mid">21</text>
+    </g>
+    <path d="M510,96 V118" class="arrow hot" marker-end="url(#ah-hot)"/>
+
+    <rect x="20" y="124" width="720" height="58" rx="6" class="box"/>
+    <text x="36" y="148" class="small mono">getTexture(32)   // not in words 0-9; material word 1 → slot 16 + 1 = 17</text>
+    <text x="36" y="168" class="small mono">  .Sample(uv)  →  switch (slot) { ... case 17: gMaterialTexture1.Sample(gMaterialSampler1, uv) ... }</text>
+  </svg>
+  <figcaption>The shader asks for the same bindless index on every backend; on WGSL <code>find2DTextureSlot</code> looks in the pass's slots, then in the material's (<code>MATERIAL_SLOT</code> = 16 in the switch).</figcaption>
+</figure>
+
+<div class="vgrid">
+  <div class="vcard">
+    <h4>Attachments left out</h4>
+    <p>WebGPU refuses a texture bound and drawn into in one render pass. A material texture that is an attachment of the open pass (a material that shows a view's own target) is left out and samples as 0; each render pass starts with no material group.</p>
+  </div>
+  <div class="vcard">
+    <h4>Sorted see-through draws</h4>
+    <p>The GPU sorts the see-through run back to front, so the CPU does not know which material each place draws. Those materials' textures go in the pass group instead, at most 6 2D textures for that run (<code>D77</code>).</p>
+  </div>
+  <div class="vcard">
+    <h4>Empty groups</h4>
+    <p>Until a pass or a draw names textures, the empty pass group and the empty material group are bound, each looked up once per command buffer.</p>
+  </div>
+</div>
+
+<h3>Culling into draw slots</h3>
+
+<p>On Vulkan and D3D12 the cull shader packs each run's visible draws and the GPU counts them: one <code>drawIndexedIndirectCount</code> per run. Core WebGPU has no draw count, so the CPU must issue every indirect draw itself, and it does not know how many draws are visible. RASM cuts each run into <b>draw slots</b>: a stretch of draws with one material and one geometry (<code>buildDrawSlots</code> sorts a run by material, then by first index). A slot has <b>min(draws, LODs)</b> records: each is one instanced indirect draw of the slot's visible draws at one LOD. The CPU knows the slots and the records; the GPU fills in how many instances each record draws.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>the draw list (CPU-built)</span>
+  <span><i class="gpu"></i>visible draws, by LOD</span>
+  <span><i class="shader"></i>records the GPU writes</span>
+  <span><i class="cpu"></i>what the CPU records</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 420" role="img" aria-label="A run with two draw slots. Slot 0, material A and mesh 1 with 3 LODs, has 6 draws d0 to d5, so 3 records; slot 1, material B and mesh 2 with 4 LODs, has 2 draws d6 and d7, so 2 records. countMain culls d2 and d7 and picks a LOD for the others: d0 and d3 LOD 0, d1 and d5 LOD 1, d4 LOD 2, d6 LOD 1; it adds each to its slot's count for that LOD with an atomic and keeps its rank. writeMain puts each visible draw at the slot's first draw plus the counts of its finer LODs plus its rank: slot 0's places hold d0, d3, d1, d5, d4 and one empty place; slot 1's hold d6 and one empty place. slotMain writes the records: slot 0 r0 LOD 0 with 2 instances from place 0, r1 LOD 1 with 2 from place 2, r2 LOD 2 with 1 from place 4; slot 1 r3 LOD 1 with 1 from place 6, r4 with no instances. The CPU binds material A's group, draws r0 to r2, binds material B's group and draws r3 and r4, one indirect draw each. The vertex shader reads its DrawInfo at drawInfoPtr plus its instance index.">
+    <rect x="156" y="26" width="424" height="272" rx="6" class="zone"/>
+    <rect x="586" y="26" width="138" height="272" rx="6" class="zone"/>
+    <text x="368" y="20" class="mid small">slot 0 · material A · mesh 1 (3 LODs)</text>
+    <text x="655" y="20" class="mid small">slot 1 · B · mesh 2</text>
+
+    <text x="20" y="52" class="small">draw list</text>
+    <text x="20" y="66" class="small t-faint">allDrawsPtr</text>
+    <g class="small mono">
+      <rect x="162" y="36" width="64" height="32" rx="3" class="mem"/><text x="194" y="56" class="mid">d0</text>
+      <rect x="232" y="36" width="64" height="32" rx="3" class="mem"/><text x="264" y="56" class="mid">d1</text>
+      <rect x="302" y="36" width="64" height="32" rx="3" class="mem"/><text x="334" y="56" class="mid">d2</text>
+      <rect x="372" y="36" width="64" height="32" rx="3" class="mem"/><text x="404" y="56" class="mid">d3</text>
+      <rect x="442" y="36" width="64" height="32" rx="3" class="mem"/><text x="474" y="56" class="mid">d4</text>
+      <rect x="512" y="36" width="64" height="32" rx="3" class="mem"/><text x="544" y="56" class="mid">d5</text>
+      <rect x="590" y="36" width="64" height="32" rx="3" class="mem"/><text x="622" y="56" class="mid">d6</text>
+      <rect x="656" y="36" width="64" height="32" rx="3" class="mem"/><text x="688" y="56" class="mid">d7</text>
+    </g>
+
+    <text x="20" y="100" class="small">countMain</text>
+    <text x="20" y="114" class="small t-faint">LOD or culled</text>
+    <g class="small">
+      <rect x="162" y="84" width="64" height="32" rx="3" class="gpu"/><text x="194" y="104" class="mid">LOD 0</text>
+      <rect x="232" y="84" width="64" height="32" rx="3" class="gpu o-50"/><text x="264" y="104" class="mid">LOD 1</text>
+      <rect x="302" y="84" width="64" height="32" rx="3" class="bad o-50"/><text x="334" y="104" class="mid">culled</text>
+      <rect x="372" y="84" width="64" height="32" rx="3" class="gpu"/><text x="404" y="104" class="mid">LOD 0</text>
+      <rect x="442" y="84" width="64" height="32" rx="3" class="gpu o-25"/><text x="474" y="104" class="mid">LOD 2</text>
+      <rect x="512" y="84" width="64" height="32" rx="3" class="gpu o-50"/><text x="544" y="104" class="mid">LOD 1</text>
+      <rect x="590" y="84" width="64" height="32" rx="3" class="gpu o-50"/><text x="622" y="104" class="mid">LOD 1</text>
+      <rect x="656" y="84" width="64" height="32" rx="3" class="bad o-50"/><text x="688" y="104" class="mid">culled</text>
+    </g>
+    <text x="368" y="138" class="mid small mono">counts: LOD 0: 2 · LOD 1: 2 · LOD 2: 1</text>
+    <text x="655" y="138" class="mid small mono">LOD 1: 1</text>
+
+    <text x="20" y="168" class="small">writeMain</text>
+    <text x="20" y="182" class="small t-faint">places, drawInfoPtr</text>
+    <g class="small mono">
+      <rect x="162" y="152" width="64" height="32" rx="3" class="gpu"/><text x="194" y="172" class="mid">d0</text>
+      <rect x="232" y="152" width="64" height="32" rx="3" class="gpu"/><text x="264" y="172" class="mid">d3</text>
+      <rect x="302" y="152" width="64" height="32" rx="3" class="gpu o-50"/><text x="334" y="172" class="mid">d1</text>
+      <rect x="372" y="152" width="64" height="32" rx="3" class="gpu o-50"/><text x="404" y="172" class="mid">d5</text>
+      <rect x="442" y="152" width="64" height="32" rx="3" class="gpu o-25"/><text x="474" y="172" class="mid">d4</text>
+      <rect x="512" y="152" width="64" height="32" rx="3" class="box o-50"/><text x="544" y="172" class="mid t-faint">-</text>
+      <rect x="590" y="152" width="64" height="32" rx="3" class="gpu o-50"/><text x="622" y="172" class="mid">d6</text>
+      <rect x="656" y="152" width="64" height="32" rx="3" class="box o-50"/><text x="688" y="172" class="mid t-faint">-</text>
+    </g>
+    <g class="small t-faint">
+      <text x="194" y="200" class="mid">0</text><text x="264" y="200" class="mid">1</text><text x="334" y="200" class="mid">2</text><text x="404" y="200" class="mid">3</text>
+      <text x="474" y="200" class="mid">4</text><text x="544" y="200" class="mid">5</text><text x="622" y="200" class="mid">6</text><text x="688" y="200" class="mid">7</text>
+    </g>
+
+    <text x="20" y="232" class="small">slotMain</text>
+    <text x="20" y="246" class="small t-faint">records</text>
+    <g class="small mono">
+      <rect x="162" y="214" width="134" height="40" rx="4" class="shader"/><text x="229" y="231" class="mid">r0: LOD 0</text><text x="229" y="247" class="mid">2 from place 0</text>
+      <rect x="302" y="214" width="134" height="40" rx="4" class="shader o-75"/><text x="369" y="231" class="mid">r1: LOD 1</text><text x="369" y="247" class="mid">2 from place 2</text>
+      <rect x="442" y="214" width="134" height="40" rx="4" class="shader o-50"/><text x="509" y="231" class="mid">r2: LOD 2</text><text x="509" y="247" class="mid">1 from place 4</text>
+      <rect x="590" y="214" width="64" height="40" rx="4" class="shader o-75"/><text x="622" y="231" class="mid">r3: L1</text><text x="622" y="247" class="mid">1 @ 6</text>
+      <rect x="656" y="214" width="64" height="40" rx="4" class="box"/><text x="688" y="231" class="mid">r4</text><text x="688" y="247" class="mid">0</text>
+    </g>
+    <text x="368" y="282" class="mid small">min(6 draws, 3 LODs) = 3 records</text>
+    <text x="655" y="282" class="mid small">min(2, 4) = 2</text>
+
+    <path d="M368,300 V318" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M655,300 V318" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="156" y="322" width="424" height="40" rx="6" class="cpu"/>
+    <text x="368" y="347" class="mid small">bind material A (group 2) · drawIndexedIndirect r0, r1, r2</text>
+    <rect x="586" y="322" width="138" height="40" rx="6" class="cpu"/>
+    <text x="655" y="340" class="mid small">bind material B</text>
+    <text x="655" y="355" class="mid small">draw r3, r4</text>
+    <text x="20" y="347" class="small">drawRunSlots</text>
+
+    <text x="20" y="396" class="small">vertex shader:</text>
+    <text x="156" y="396" class="small mono">draw = drawInfoPtr[instance_index]  // r1: places 2 and 3</text>
+  </svg>
+  <figcaption>One run, two draw slots. The records are fixed by the CPU (<code>DrawSlot::firstRecord</code>, <code>recordCount</code>); the GPU writes what each one draws. A record with no visible draws draws 0 instances. <code>slotMain</code> also sets the counts back to 0 for the next cull.</figcaption>
+</figure>
+
+<ol class="flow">
+  <li class="cpu"><b>buildDrawSlots</b> (CPU, when the draw list is rebuilt): sort each run by material, then first index; cut it into slots; give each slot its records. Per draw its slot, per slot <code>{firstDraw, drawCount, firstRecord, recordCount}</code>, after the draws in the draw list's buffer.</li>
+  <li class="shader"><b>countMain</b>: cull, pick the LOD, then <code>atomicAdd</code> on the slot's count for that LOD (<code>slotCountsPtr</code>, 8 words a slot, in the atomic pool); the value it returns is the draw's rank.</li>
+  <li class="shader"><b>writeMain</b>: place = the slot's first draw + the counts of the finer LODs + the rank, so each LOD's draws lie together.</li>
+  <li class="shader"><b>slotMain</b> (a thread per slot): a record per LOD with visible draws, finest first, <code>instanceCount</code> = the count, <code>firstInstance</code> = its first place; the other records draw nothing.</li>
+  <li class="cpu"><b>drawRunSlots</b>: per slot, the material group when the material changed, then one <code>drawIndexedIndirect</code> per record.</li>
+</ol>
+
+<p>A draw's <code>firstInstance</code> is its instance row on Vulkan and D3D12. Here it is the place of the record's first draw, and WGSL's <samp>instance_index</samp> counts from it, so a vertex shader finds its <code>DrawInfo</code> at <code>drawInfoPtr</code>[<samp>instance_index</samp>] (<code>getSceneDrawIndex</code> in <code>core.slang</code>, which is <code>getDrawIndex</code> on SPIR-V and DXIL), and its instance row in that <code>DrawInfo</code>. The records sit after the visible draws in the view's visible-draw buffer (<code>slotRecordsPtr</code>). Each record is drawn alone, with a count of 1, so group 3's draw index stays 0.</p>
+
+<p>Two runs keep their places: the sorted see-through run, which the GPU sorts after culling, and the point run. Each of their draws is a slot of one record. They are packed and sorted as on Vulkan, and record <var>i</var> draws place <var>i</var> when the run has that many visible draws. Depth-only views (the shadow cascades) cull and draw the same way. Meshlets are off on tier B: their draws need a count. Tier B never draws unculled: when a cull pipeline fails, the view draws nothing and logs an error.</p>
+
+<div class="callout">
+  <strong>Why not MultiDrawIndirect?</strong>
+  <p>Dawn's <samp>MultiDrawIndirect</samp> would draw a run's records in one call with a count. It is a Dawn feature behind the toggle <samp>allow_unsafe_apis</samp>, which a browser does not have. RASM keeps to core WebGPU, so the same path runs in a browser build: one indirect draw per record.</p>
+</div>
 
 <h3>What the shader compiler finishes</h3>
 
@@ -616,15 +790,17 @@
   <tr><td>a load of every field of T for each <samp>(*p).field</samp>, in each pool's case</td><td>a module Tint and the driver compile in seconds</td><td><code>pruneWgsl</code> removes what nothing reads: the cull shader's WGSL from 61 MB to about 1 MB</td></tr>
   <tr><td><samp>vertex_index</samp> with the draw's base vertex added</td><td>(as Vulkan's <samp>VertexIndex</samp>)</td><td><code>getIndexValue(vertexId, vertexOffset)</code>: the index buffer's value on every target</td></tr>
   <tr><td>task and mesh entry points</td><td>none in WGSL</td><td>left out under <code>RASM_WGSL</code>: the vertex-pulled path draws meshlets</td></tr>
+  <tr><td>a barrier after a branch on a value every thread read alike from a buffer</td><td>barriers only in uniform control flow; a read-write buffer's value is never uniform</td><td><code>GROUP_UNIFORM</code> (<samp>workgroupUniformLoad</samp>) for the light and decal tiles' tests and counts, their chunk skip off on WGSL; <code>countMain</code>'s weighted-range barrier taken by every view on WGSL</td></tr>
 </table>
 </div>
 
 <p><code>tools/wgsl_check.py</code> compiles every shader of the warm-up list to WGSL and gives each to Tint, with the structs checked against C++'s in the scalar layout <code>GpuPtr</code> reads (<code>collectScalarStructLayouts</code>), not WGSL's own:</p>
 
 <div class="stats">
-  <div><b>243</b><span>WGSL shaders</span><small>of 291: 48 task and mesh ones left out</small></div>
-  <div><b>216</b><span>pass all three</span><small>Slang, the structs, Tint (PR 9: 10)</small></div>
-  <div><b>27</b><span>still fail</span><small>16 need a tier A part (the points: 64-bit atomics, conservative depth); 11 wait for their PR (barriers in the animation, particle and meshlet kernels; a 64-bit count in the glyphs)</small></div>
+  <div><b>244</b><span>WGSL shaders</span><small>of 292 (with <code>slotMain</code>): 48 task and mesh ones left out</small></div>
+  <div><b>220</b><span>pass all three</span><small>Slang, the structs, Tint (PR 10: 216 of 243; PR 9: 10)</small></div>
+  <div><b>24</b><span>still fail</span><small>16 need a tier A part (the points: 64-bit atomics, conservative depth); 8 wait for PR 12 (barriers in the animation, particle and meshlet kernels; a 64-bit count in the glyphs)</small></div>
+  <div><b>30 s</b><span>the whole check</span><small>on 24 threads; 92 s before the scene data became a uniform (<code>P44</code>)</small></div>
 </div>
 
 <h3>Push constants on WGSL</h3>
@@ -638,13 +814,31 @@
   <div><b>256</b><span><code>copyRowAlignment</code></span><small>WebGPU's bytesPerRow rule</small></div>
 </div>
 
+<h3>The scene data as a uniform</h3>
+
+<p>Every thread of a draw reads the same <code>SceneData</code>, 2520 bytes. Read through a pool, Slang's WGSL loads the whole struct for each field (<code>P44</code>), and the uber shader's WGSL was huge. As on D3D12 (<code>gSceneData</code> at <samp>b2</samp>), the view's scene data is a uniform on WGSL: <code>core.slang</code>'s <code>(*p)</code> of a <code>GpuPtr&lt;SceneData&gt;</code> reads <code>gSceneData</code>, group 0's binding 8, one load per field. A uniform view of a pool would clash with the pools' read-write binding in a compute pass, so the uniform is a copy:</p>
+
+<ol class="flow">
+  <li class="mem">A <code>UNIFORM</code> buffer (on tier B the scene data buffers are) gets a range of the <b>uniform pool</b> (1 MiB, plus 4 KiB that binding 8 may read past its last range) besides its pool range; <code>fillBuffer</code> writes both.</li>
+  <li class="cpu"><code>pushConstants</code> reads the first 8 bytes it gets, the view's <code>SceneData</code> reference (<code>pc.scene</code>), and <code>WebGPUBindings::findUniformOffset</code> turns it into the offset of the copy.</li>
+  <li class="gpu">Group 0 is bound with two dynamic offsets: the push constants' slot and that copy's offset (4096 bytes from it are visible).</li>
+</ol>
+
+<div class="stats">
+  <div><b>30 s</b><span>an example's first start</span><small>93 shaders compiled on Dawn's D3D12 backend, no cache; 224 s before</small></div>
+  <div><b>92 → 30 s</b><span>the WGSL check</span><small><code>tools/wgsl_check.py</code>, 24 threads</small></div>
+  <div><b>2560</b><span><code>SCENE_DATA_STRIDE</code></span><small>each view's copy starts at a multiple of 256 bytes</small></div>
+</div>
+
+<p>A shader that reads another view's scene data uses <code>p[0]</code>, which goes through the pools, or push constants of its own (<code>RASM_OWN_PUSH_CONSTANTS</code>), as on DXIL.</p>
+
 <h3>Fences, buffers, the surface</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>What the device does</th></tr>
   <tr><td>Fences</td><td>A <code>WebGPUFence</code> keeps its completed value and a list of <code>FenceSignal</code>s. <code>WebGPUQueue::submit</code> submits, then asks <code>wgpuQueueOnSubmittedWorkDone</code> for a future when the submit signals a fence. <code>waitForFence</code> waits for the futures in order (<code>wait</code>, <code>wgpuInstanceWaitAny</code>), <code>getFenceValue</code> polls them with no timeout. A fence wait in a submit is already met: one queue runs every submit in order.</td></tr>
-  <tr><td>Host-written buffers</td><td>A host-visible buffer, a <code>TRANSFER</code> one or a pool's range, keeps a copy of its bytes (<code>WebGPUBuffer::hostCopy</code>). <code>fillBuffer</code> writes the copy and hands the 4-byte-aligned range around the write to <code>wgpuQueueWriteBuffer</code>, at the range's offset in its pool, so a write at any byte offset works and its neighbours stay.</td></tr>
+  <tr><td>Host-written buffers</td><td>A host-visible buffer, a <code>TRANSFER</code> one or a pool's range, keeps a copy of its bytes (<code>WebGPUBuffer::hostCopy</code>). <code>fillBuffer</code> writes the copy and hands the 4-byte-aligned range around the write to <code>wgpuQueueWriteBuffer</code>, at the range's offset in its pool, so a write at any byte offset works and its neighbours stay. A <code>UNIFORM</code> buffer's copy in the uniform pool gets the same write.</td></tr>
   <tr><td>Readbacks</td><td>A host-readable <code>TRANSFER</code> buffer is <samp>MapRead | CopyDst</samp>. <code>readBuffer</code> maps it, copies and unmaps it, after the fence; a pool's range is copied to a mapped buffer first, in a submit the read waits for. <code>copyFromTexture</code> copies rows of a multiple of 256 bytes straight into it; other rows go through a buffer of padded rows and a copy per row.</td></tr>
   <tr><td>Draws and dispatches</td><td>Core WebGPU has no multi-draw: <code>drawIndexedIndirect</code> is one indirect draw per record, its index in the call in group 3. A dispatch opens a compute pass that stays open until the next command that is not a dispatch. A dispatch's arguments in a pool are copied to a buffer of the command buffer's first: a compute dispatch sees the pools read-write, and a buffer may not be read-write and indirect arguments in one dispatch.</td></tr>
   <tr><td>Surface</td><td><code>WebGPUSwapchain</code> configures an sRGB format where the surface offers one (Dawn on Vulkan), with no UNORM view: Dawn's Vulkan swapchain drops the configuration's view formats, so <code>getEncodedFormat</code> is <code>Format::UNKNOWN</code> there. Otherwise (Dawn on D3D12) UNORM images with their sRGB format as a view format, as D3D12's swapchain. Each frame's texture goes into the next of <code>IMAGE_COUNT</code> slots, which <code>RenderContext</code> knows as textures. FIFO presents. Headless, the shared <code>OffscreenSwapchain</code>.</td></tr>
@@ -655,7 +849,9 @@
 
 <h3>Image tests and speed</h3>
 
-<p><code>backend_clear</code>, <code>backend_fullscreen</code> and <code>backend_present</code> pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe with no pixel off. Since PR 10 so do <code>render_graph</code> and <code>compute</code>, the graphs of examples 01 and 04 (<code>ImageTest::webgpu</code>): <code>compute</code> with its threshold (Dawn on lavapipe draws lavapipe's golden exactly), <code>render_graph</code> with a WebGPU tolerance of 0.5 % of the pixels more than 16 off, for the bunny's anisotropic filtering (0.40 % on Dawn's D3D12 backend, 0.30 % on its Vulkan one, 0.09 % on lavapipe). <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does; the renderer's other tests are counted as skipped. <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times them and examples 01 and 04 against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, example 01's GPU frame is 0.221 ms on Dawn's D3D12 backend against Vulkan's 0.305 (no culling, Hi-Z or late pass to run), and 0.539 on Dawn's Vulkan backend, whose full-screen passes take 4 to 5 times as long (<code>P45</code>); its CPU work is 0.12 to 0.14 ms against 0.06.</p>
+<p><code>backend_clear</code>, <code>backend_fullscreen</code> and <code>backend_present</code> pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe with no pixel off. Since PR 10 so do <code>render_graph</code> and <code>compute</code>, the graphs of examples 01 and 04 (<code>ImageTest::webgpu</code>): <code>compute</code> with its threshold (Dawn on lavapipe draws lavapipe's golden exactly), <code>render_graph</code> with a WebGPU tolerance of 0.5 % of the pixels more than 16 off, for the bunny's anisotropic filtering (0.40 % on Dawn's D3D12 backend, 0.30 % on its Vulkan one, 0.09 % on lavapipe). <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does; the renderer's other tests are counted as skipped. Since PR 11 the scenes of examples 02, 09 and 11 run too: <code>helmet_ibl</code>, <code>alpha_modes</code>, <code>materials</code>, <code>many_lights</code>, <code>ktx2</code>, <code>cooked_helmet</code>, <code>debug_normals</code>, <code>taa</code>, <code>bloom</code> and <code>determinism</code>. Dawn on lavapipe draws each as Vulkan on lavapipe, within the default tolerance. On the RTX 3060 each has a WebGPU tolerance: the larger share of pixels more than 16 off on Dawn's D3D12 and Vulkan backends, plus 0.1 % (the anisotropic filtering, as on D3D12; <code>helmet_ibl</code> 1.27 % and 1.29 %). <code>sponza</code> is left out: after it, Dawn's Vulkan backend draws the meshes loaded later wrong (<code>B48</code>). The MSAA tests wait for PR 12: their frames allocate on the heap (<code>B49</code>). <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times them and examples 01 and 04 against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, Dawn's Vulkan backend runs full-screen passes 4 to 5 times as long as Vulkan (<code>P45</code>).</p>
+
+<!-- PERF-TODO: PR 11 perf table -->
 
 <h3>This page and RASM</h3>
 
@@ -679,19 +875,22 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Native structs, the push constants' size</td><td><code>src/rhi/webgpu/webgpuTypes.h</code></td></tr>
-  <tr><td>Pools, the atomic pool, the layouts, pass groups, draw indices</td><td><code>WebGPUBindings</code> in <code>src/rhi/webgpu/webgpuBindings.cpp</code>: <code>allocate</code>, <code>createPool</code>, <code>createLayouts</code>, <code>createPoolGroup</code>, <code>getPassGroup</code>, <code>getDrawGroup</code></td></tr>
+  <tr><td>Pools, the atomic pool, the uniform pool, the layouts, pass and material groups, draw indices</td><td><code>WebGPUBindings</code> in <code>src/rhi/webgpu/webgpuBindings.cpp</code>: <code>allocate</code>, <code>createPool</code>, <code>createLayouts</code>, <code>createPoolGroup</code>, <code>findUniformOffset</code>, <code>getPassGroup</code>, <code>getMaterialGroup</code>, <code>getDrawGroup</code></td></tr>
   <tr><td>Instance, adapter, device, resources, pipelines, fences</td><td><code>WebGPUDevice</code> in <code>src/rhi/webgpu/webgpuDevice.cpp</code>: <code>createInstance</code>, <code>requestAdapter</code>, <code>requestDevice</code>, <code>createBuffer</code>, <code>createGraphicsPipeline</code>, <code>waitForFence</code></td></tr>
   <tr><td>Recording, render and compute passes, the uniform ring, bind groups, draws, copies, timestamps</td><td><code>WebGPUCommandBuffer</code> in <code>src/rhi/webgpu/webgpuCommandBuffer.cpp</code>: <code>setDrawState</code>, <code>setDispatchState</code>, <code>takePushSlot</code>, <code>dispatchIndirect</code></td></tr>
   <tr><td>A pass's textures</td><td><code>RenderContext::setPassTextures</code>, <code>addPassTextures</code>, <code>addPassStorageImages</code>; the render graph's <code>setPassTextures</code> in <code>src/renderer/renderGraph.cpp</code>; <code>Renderer::addSceneTextures</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>A material's textures</td><td><code>RenderContext::setMaterialTextures</code>; <code>WebGPUCommandBuffer::setMaterialTextures</code> (the open pass's attachments left out); <code>rhi::MATERIAL_TEXTURES</code> in <code>src/rhi/device.h</code></td></tr>
+  <tr><td>Draw slots</td><td><code>buildDrawSlots</code>, <code>uploadDrawList</code> (the slots after the draws), <code>prepareSceneView</code> (<code>SceneView::slotCounts</code>, the records' room), <code>Renderer::drawRunSlots</code> in <code>src/renderer/gpuScene.cpp</code>; <code>countMain</code>, <code>writeMain</code>, <code>slotMain</code> in <code>shaders/passes/cull.slang</code>; <code>getSceneDrawIndex</code> in <code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>The scene data as a uniform</td><td><code>gSceneData</code> in <code>shaders/lib/core.slang</code>; <code>WebGPUCommandBuffer::pushConstants</code>; <code>WebGPUBindings::allocate</code> (a <code>UNIFORM</code> buffer's copy), <code>getUniformPool</code>; <code>WebGPUDevice::fillBuffer</code></td></tr>
   <tr><td>Submit and the fences' futures</td><td><code>WebGPUQueue::submit</code> in <code>src/rhi/webgpu/webgpuQueue.cpp</code></td></tr>
   <tr><td>Surface</td><td><code>WebGPUSwapchain</code> in <code>src/rhi/webgpu/webgpuSwapchain.cpp</code></td></tr>
   <tr><td>Formats, names</td><td><code>src/rhi/webgpu/webgpuUtils.cpp</code></td></tr>
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createWebGPUDevice</code> in a <code>RASM_WEBGPU</code> build</td></tr>
   <tr><td>The WGSL target: push constants, the finishing steps, the scalar struct check</td><td><code>bindPushConstants</code>, <code>finishWgsl</code>, <code>collectScalarStructLayouts</code> in <code>src/renderer/slangCompiler.cpp</code>; <code>pruneWgsl</code> in <code>src/renderer/wgslPrune.cpp</code></td></tr>
-  <tr><td>Tier B in the shaders</td><td>the <code>RASM_WGSL</code> branch of <code>shaders/lib/gpuPtr.slang</code>: <code>GpuPtr</code>, the atomics, <code>GroupAtomic</code>, the pass's textures, <code>getIndexValue</code></td></tr>
+  <tr><td>Tier B in the shaders</td><td>the <code>RASM_WGSL</code> branch of <code>shaders/lib/gpuPtr.slang</code>: <code>GpuPtr</code>, the atomics, <code>GroupAtomic</code>, <code>GROUP_UNIFORM</code>, the pass's and the material's textures, <code>getIndexValue</code></td></tr>
   <tr><td>The WGSL check</td><td><code>checkWgslShaders</code> in <code>tools/cook/cookShaders.cpp</code> (<samp>rasm-cook shaders --target wgsl</samp>), <code>tools/wgsl_check.py</code></td></tr>
   <tr><td>Build</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>cmake/RasmRuntimeDlls.cmake</code>, <code>cmake/rasmConfig.cmake.in</code>, <code>vcpkg.json</code> (feature <samp>webgpu</samp>), <code>ports/dawn/portfile.cmake</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code>, <code>render_graph</code> and <code>compute</code> in <code>tests/image/imageTests.cpp</code>; <code>tools/image_tests.py</code> <samp>--backend webgpu</samp>; <code>tests/wgslPruneTests.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code>, the tests marked <code>webgpu</code> in <code>tests/image/imageTests.cpp</code>; <code>tools/image_tests.py</code> <samp>--backend webgpu</samp>; <code>tests/wgslPruneTests.cpp</code></td></tr>
 </table>
 </div>
 
@@ -704,15 +903,17 @@
     <li>Offsets and sizes of buffer writes and copies are multiples of 4; copies between textures and buffers have rows at multiples of 256 bytes.</li>
     <li>Read every alignment and size from the adapter's limits; they differ per backend.</li>
     <li>What tier B lacks is a <code>DeviceFacts</code> field read where the renderer picks its path, never a check of the backend.</li>
-    <li>A shader samples only the textures its pass names (<code>setPassTextures</code>); a pass that samples another adds it.</li>
+    <li>A shader samples only the textures its pass names (<code>setPassTextures</code>) and its draw slot's material (<code>setMaterialTextures</code>); a pass that samples another adds it. The textures of a run that keeps its places go in the pass group.</li>
     <li>A buffer the GPU's atomics write is <code>gpuAtomics</code>, so it is in the atomic pool; its words are reached only through the atomic functions.</li>
+    <li>A scene vertex shader finds its <code>DrawInfo</code> with <code>getSceneDrawIndex(instanceId)</code>, never <code>getDrawIndex()</code> alone: on WGSL a record's instances are its slot's visible draws.</li>
+    <li>A barrier after a branch on a buffer's value needs that value through <code>GROUP_UNIFORM</code> on WGSL, or no branch.</li>
     <li>Test on Dawn's D3D12 and Vulkan backends and on lavapipe. A change that adds <samp>[WebGPU validation]</samp> messages is not done.</li>
   </ul>
 </div>
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>A readback and the timestamps map and unmap a buffer per read, a wait each (<code>P43</code>). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Phase 6 PR 11: culling on tier B (no indirect draw count), a bind group per material, shadows. Buffers other than the counters that atomics write (the glyphs' and points' headers, the weighted range) must become <code>gpuAtomics</code> before their passes run on WebGPU (<code>D74</code>), and a pass binds at most 6 2D textures (<code>D75</code>). WGSL loads whole structs, which <code>pruneWgsl</code> cuts down, and the scene data is read through the pools, not a uniform (<code>P44</code>).</p>
+  <p>A readback and the timestamps map and unmap a buffer per read, a wait each (<code>P43</code>). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Phase 6 PR 12: picking, points, glyphs, particles, decals, meshlets, MSAA, several views, and point light shadows, whose depth cube has no slot (<code>D78</code>). The glyphs', points', meshlets' and particles' counters must become <code>gpuAtomics</code> before their passes run on WebGPU (<code>D74</code>). The sorted see-through run's textures share the pass group's 6 2D slots (<code>D77</code>). Dawn's full-screen passes on its Vulkan backend are slow (<code>P45</code>). On Dawn's Vulkan backend, meshes loaded after Sponza in one engine draw wrong (<code>B48</code>), and frames with MSAA allocate on the heap (<code>B49</code>).</p>
 </div>
 
 <h3>Further reading</h3>
@@ -720,7 +921,7 @@
   <li>W3C, <i>WebGPU</i> and <i>WebGPU Shading Language</i> specifications: "Usage scopes", "Buffer mapping", "Timestamp queries", "Binding aliasing".</li>
   <li>webgpu-native, <i>webgpu.h</i> and its "Asynchronous operations" notes (futures, WaitAny).</li>
   <li>Dawn, <i>docs/dawn</i>: toggles, features, and "Debugging Dawn".</li>
-  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="d3d12.html">Direct3D 12</a>, <a href="portable-gpu-references.html">Portable GPU references</a>, <a href="struct-layout.html">Struct layout</a>, <a href="gpu-sync.html">GPU synchronization</a>, <a href="swapchain.html">The swapchain</a>.</li>
+  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="d3d12.html">Direct3D 12</a>, <a href="portable-gpu-references.html">Portable GPU references</a>, <a href="stream-compaction.html">Stream compaction</a>, <a href="lod-selection.html">LOD selection</a>, <a href="struct-layout.html">Struct layout</a>, <a href="gpu-sync.html">GPU synchronization</a>, <a href="swapchain.html">The swapchain</a>.</li>
 </ul>
 
 </main>

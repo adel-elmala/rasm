@@ -174,38 +174,43 @@ RasmLab.register("webgpu-pools", function (lab) {
 });
 
 // Section 10: a pass's texture group (WebGPUBindings::getPassGroup, gpuPtr.slang). Each texture the pass names takes the
-// next slot of its kind; gPassSlots holds the slots' bindless indices; getTexture(index) finds the slot whose index
-// matches, and a texture the pass did not name samples as 0.
+// next slot of its kind: words 0-5 the 2D textures, 6-9 the raw ones (one nearest sampler), 10-12 the cubes, 13-14 the
+// storage images. gPassSlots holds the slots' bindless indices; getTexture(index) finds the slot whose index matches,
+// and a texture the pass did not name samples as 0. A depth cube (a point light's shadow) does not filter and has no
+// slot yet (D78).
 RasmLab.register("webgpu-pass-slots", function (lab) {
-    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 2, label: "raw 2D" }, cube: { first: 8, count: 3, label: "cube" } };
+    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 4, label: "raw 2D" }, cube: { first: 10, count: 3, label: "cube" }, depthCube: { first: 0, count: 0, label: "depth cube" } };
+    const CUBE_SLOT = 10;
     const TEXTURES = [
-        { name: "material albedo", index: 12, kind: "color" }, { name: "scene color (rgba16f)", index: 3, kind: "color" },
-        { name: "trail, frame before", index: 7, kind: "color" }, { name: "BRDF LUT", index: 1, kind: "color" },
-        { name: "scene depth (D32)", index: 4, kind: "raw" }, { name: "shadow map (D32)", index: 9, kind: "raw" },
-        { name: "Hi-Z (R32 float)", index: 15, kind: "raw" }, { name: "environment cube", index: 20, kind: "cube" },
-        { name: "irradiance cube", index: 21, kind: "cube" }, { name: "sky cube", index: 22, kind: "cube" },
-        { name: "point light shadow cube", index: 23, kind: "cube" }, { name: "UI font atlas", index: 2, kind: "color" }
+        { name: "BRDF LUT", index: 1, kind: "color" }, { name: "terrain heights (R32 float)", index: 15, kind: "raw" },
+        { name: "shadow cascade 0 (D32)", index: 4, kind: "raw" }, { name: "shadow cascade 1 (D32)", index: 5, kind: "raw" },
+        { name: "shadow cascade 2 (D32)", index: 6, kind: "raw" }, { name: "shadow cascade 3 (D32)", index: 9, kind: "raw" },
+        { name: "environment cube", index: 20, kind: "cube" }, { name: "irradiance cube", index: 21, kind: "cube" },
+        { name: "sky cube", index: 22, kind: "cube" }, { name: "point light shadow cube (D32)", index: 23, kind: "depthCube" },
+        { name: "see-through albedo", index: 12, kind: "color" }, { name: "UI font atlas", index: 2, kind: "color" }
     ];
-    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, two raw ones, three cubes, then unused words; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
+    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, four raw ones, three cubes, two storage images, one unused word; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
     const cells = lab.el(svg, "g", {});
     const lookup = lab.el(svg, "text", { x: 380, y: 200, class: "mid small mono" });
 
     const toggles = TEXTURES.map(function (t, i) { return lab.toggle({ label: `${t.name} (index ${t.index})`, value: i < 3 }); });
-    const asked = lab.slider({ label: "getTexture(index) asks for", min: 0, max: 24, step: 1, value: 12 });
+    const asked = lab.slider({ label: "getTexture(index) asks for", min: 0, max: 24, step: 1, value: 4 });
     const slotOut = lab.readout("slot found");
     const leftOut = lab.readout("left out");
     const note = lab.note();
 
     lab.draw(function () {
         const words = new Array(16).fill(null);
-        const next = { color: 0, raw: 0, cube: 0 };
+        const next = { color: 0, raw: 0, cube: 0, depthCube: 0 };
         const left = [];
+        let depthCube = false;
         TEXTURES.forEach(function (t, i) {
             if (!toggles[i].value)
                 return;
             const kind = KINDS[t.kind];
             if (next[t.kind] >= kind.count) {
                 left.push(t.name);
+                depthCube = depthCube || t.kind === "depthCube";
                 return;
             }
             words[kind.first + next[t.kind]++] = t;
@@ -214,30 +219,32 @@ RasmLab.register("webgpu-pass-slots", function (lab) {
         lab.el(cells, "text", { x: 20, y: 20, class: "small t-faint", text: "gPassSlots: a bindless index per slot (- for none)" });
         for (let w = 0; w < 16; ++w) {
             const x = 20 + w * 45;
-            const kind = w < 6 ? "color" : w < 8 ? "raw" : w < 11 ? "cube" : null;
+            const kind = w < 6 ? "color" : w < 10 ? "raw" : w < 13 ? "cube" : w < 15 ? "storage" : null;
             const t = words[w];
             lab.el(cells, "rect", { x: x, y: 34, width: 41, height: 46, rx: 4, class: !kind ? "paper" : t ? (kind === "raw" ? "mem" : kind === "cube" ? "accent" : "shader") : "box o-50" });
             lab.el(cells, "text", { x: x + 20, y: 62, class: "mid small mono", text: t ? String(t.index) : "-" });
             lab.el(cells, "text", { x: x + 20, y: 98, class: "mid small t-faint", text: String(w) });
         }
-        lab.el(cells, "text", { x: 155, y: 124, class: "mid small", text: "2D, filtering sampler" });
-        lab.el(cells, "text", { x: 312, y: 124, class: "mid small", text: "raw: nearest" });
-        lab.el(cells, "text", { x: 425, y: 124, class: "mid small", text: "cubes" });
-        lab.el(cells, "text", { x: 560, y: 124, class: "mid small t-faint", text: "12-13 storage images, rest unused" });
+        lab.el(cells, "text", { x: 155, y: 124, class: "mid small", text: "2D, filtering samplers" });
+        lab.el(cells, "text", { x: 378, y: 124, class: "mid small", text: "raw: one nearest sampler" });
+        lab.el(cells, "text", { x: 537, y: 124, class: "mid small", text: "cubes" });
+        lab.el(cells, "text", { x: 650, y: 124, class: "mid small t-faint", text: "13-14 storage" });
 
         let found = -1;
-        for (let w = 0; w < 11; ++w) {
+        for (let w = 0; w < CUBE_SLOT + 3; ++w) {
             if (words[w] && words[w].index === asked.value)
                 found = w;
         }
-        const cube = found >= 8;
-        lab.set(lookup, { text: found < 0 ? `getTexture(${asked.value}): no slot holds ${asked.value}, the sample is float4(0)` : `get${cube ? "Cube" : ""}Texture(${asked.value}) -> slot ${found}: switch (slot) { case ${found}: sample gPass${cube ? "Cube" : ""}Texture${cube ? found - 8 : found} }` });
+        const cube = found >= CUBE_SLOT;
+        lab.set(lookup, { text: found < 0 ? `getTexture(${asked.value}): no slot holds ${asked.value}, the sample is float4(0)` : `get${cube ? "Cube" : ""}Texture(${asked.value}) -> slot ${found}: switch (slot) { case ${found}: sample gPass${cube ? "Cube" : ""}Texture${cube ? found - CUBE_SLOT : found} }` });
         slotOut.set(found < 0 ? "none" : String(found), found < 0 ? "bad" : "ok");
         leftOut.set(String(left.length), left.length ? "bad" : "ok");
-        if (left.length)
-            note.set(`Too many of a kind: ${left.join(", ")} found no slot. The device logs an error and those samples read 0; phase 6 PR 11 moves materials' textures to a group of their own.`, "bad");
+        if (depthCube)
+            note.set("A point light's depth cube does not filter, and tier B has no slot for such a cube yet (D78): the device logs an error and the shadow reads 0, so the light casts none (phase 6 PR 12).", "bad");
+        else if (left.length)
+            note.set(`Too many of a kind: ${left.join(", ")} found no slot. The device logs an error and those samples read 0. Materials' textures do not count here: a draw slot binds them as group 2.`, "bad");
         else if (found < 0)
-            note.set("The pass did not name that texture: tier B samples only what the pass binds (RenderContext::setPassTextures).", "bad");
+            note.set("The pass did not name that texture: tier B samples only what the pass binds (RenderContext::setPassTextures) and the draw slot's material (setMaterialTextures).", "bad");
         else
             note.set("The index stays the bindless one the CPU wrote: the shader compares it with the slots' words, then a switch picks the bound texture.", "ok");
     });
