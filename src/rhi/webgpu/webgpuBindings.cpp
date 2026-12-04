@@ -96,7 +96,9 @@ namespace rasm::rhi
         }
     }
 
-    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool newStorageTier2)
+    // Without layouts (Dawn's Null backend, which rasm-cook's WGSL check uses for Tint alone) the pools are made and no
+    // pipeline can be.
+    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool newStorageTier2, bool layouts)
     {
         device = newDevice;
         queue = newQueue;
@@ -106,13 +108,13 @@ namespace rasm::rhi
         // Every stage sees groups 1 and 2: more sampled textures than WebGPU's default 16 (D79).
         const uint32_t sampledTextures = PASS_TEXTURES + PASS_RAW_TEXTURES + PASS_CUBE_TEXTURES + 2 + MATERIAL_TEXTURES;
         const uint32_t samplers = PASS_TEXTURES + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
-        if (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers)
+        if (layouts && (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers))
         {
             spdlog::error("WebGPU: tier B binds {} sampled textures and {} samplers per stage; this adapter has {} and {}.", sampledTextures, samplers,
                           limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage);
             return false;
         }
-        if (!createLayouts() || !createDefaults())
+        if ((layouts && !createLayouts()) || !createDefaults())
             return false;
         const WGPUBufferDescriptor atomicDesc = {.label = toStringView("Atomic Pool"),
                                                  .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst,
@@ -125,7 +127,7 @@ namespace rasm::rhi
         uniformPool.buffer = wgpuDeviceCreateBuffer(device, &uniformDesc);
         uniformPool.size = UNIFORM_POOL_BYTES + UNIFORM_BINDING_BYTES;
         uniformPool.ranges.reset(UNIFORM_POOL_BYTES);
-        return atomicPool.buffer != nullptr && uniformPool.buffer != nullptr && getDrawGroup(DRAW_INDICES_FIRST - 1) != nullptr;
+        return atomicPool.buffer != nullptr && uniformPool.buffer != nullptr && (!layouts || getDrawGroup(DRAW_INDICES_FIRST - 1) != nullptr);
     }
 
     // Group 0 of each kind, groups 1, 2 and 3, and the pipeline layouts of the four.

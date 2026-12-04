@@ -67,7 +67,7 @@ namespace rasm::rhi
                                         ~WebGPUBindings();
                                         WebGPUBindings(const WebGPUBindings&) = delete;
         WebGPUBindings&                 operator=(const WebGPUBindings&) = delete;
-        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool storageTier2);
+        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool storageTier2, bool layouts);
         bool                            allocate(WebGPUBuffer& buffer);
         void                            free(const WebGPUBuffer& buffer);
         WGPUBuffer                      getUniformPool() const;
