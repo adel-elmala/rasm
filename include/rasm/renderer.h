@@ -683,6 +683,7 @@ namespace rasm
         void                        recordBlendSort(uint32_t view);
         void                        recordBlendSort(uint64_t sceneDataAddress, uint32_t capacity);
         void                        drawSceneView(uint32_t view, uint32_t phase);
+        void                        addSceneTextures(uint32_t view);
         void                        preparePointRaster(uint32_t view, gfx::SceneData& sceneData);
         void                        recordPointReset(uint32_t view);
         void                        recordPointRaster(uint32_t view);

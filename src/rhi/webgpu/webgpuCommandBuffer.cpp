@@ -16,6 +16,10 @@ namespace rasm::rhi
         constexpr uint32_t UNIFORM_BLOCK_SLOTS = 256;
         // A copy's rows between a texture and a buffer start at multiples of 256 bytes (WebGPU's bytesPerRow rule).
         constexpr uint32_t COPY_ROW_ALIGNMENT = 256;
+        // A dispatch's three group counts, copied out of a pool (dispatchIndirect), at 16-byte steps.
+        constexpr uint32_t DISPATCH_ARGUMENT_BYTES = 12;
+        constexpr uint32_t DISPATCH_ARGUMENT_STRIDE = 16;
+        constexpr uint32_t DISPATCH_ARGUMENTS_FIRST = 64;
 
         float encodeSrgb(float linear)
         {
@@ -44,23 +48,32 @@ namespace rasm::rhi
             wgpuCommandBufferRelease(finished);
         for (UniformBlock &block : uniforms)
         {
-            wgpuBindGroupRelease(block.bindGroup);
+            for (WGPUBindGroup group : block.groups)
+            {
+                if (group != nullptr)
+                    wgpuBindGroupRelease(group);
+            }
             wgpuBufferRelease(block.buffer);
         }
+        if (indirectArguments != nullptr)
+            wgpuBufferRelease(indirectArguments);
     }
 
     void WebGPUCommandBuffer::releaseEncoder()
     {
         if (pass != nullptr)
             wgpuRenderPassEncoderRelease(pass);
+        if (computePass != nullptr)
+            wgpuComputePassEncoderRelease(computePass);
         if (encoder != nullptr)
             wgpuCommandEncoderRelease(encoder);
         pass = nullptr;
+        computePass = nullptr;
         encoder = nullptr;
     }
 
     // Recorded again each time it is used, like a Vulkan command buffer of RASM's: a command buffer ended and never
-    // submitted is dropped.
+    // submitted is dropped. Its frame's fence was waited for, so the ring and the dispatch arguments are free again.
     bool WebGPUCommandBuffer::begin()
     {
         releaseEncoder();
@@ -74,7 +87,11 @@ namespace rasm::rhi
         uniformBlock = 0;
         pushChanged = true;
         pipeline = nullptr;
+        computePipeline = nullptr;
         cullMode = CullMode::NONE;
+        passGroup = nullptr;
+        indexBuffer = nullptr;
+        indirectUsed = 0;
         viewportSet = false;
         scissorSet = false;
         timestampPools.clear();
@@ -92,6 +109,7 @@ namespace rasm::rhi
             spdlog::error("WebGPU: '{}' ended inside a render pass.", name);
             endRendering();
         }
+        endComputePass();
         for (UniformBlock &block : uniforms)
         {
             if (block.used > 0)
@@ -116,6 +134,15 @@ namespace rasm::rhi
         return taken;
     }
 
+    void WebGPUCommandBuffer::endComputePass()
+    {
+        if (computePass == nullptr)
+            return;
+        wgpuComputePassEncoderEnd(computePass);
+        wgpuComputePassEncoderRelease(computePass);
+        computePass = nullptr;
+    }
+
     // WebGPU tracks every texture's use itself and moves it between layouts.
     bool WebGPUCommandBuffer::transitionTexture(Texture * /*texture*/, TextureUsage /*oldUsage*/, TextureUsage /*newUsage*/)
     {
@@ -125,6 +152,7 @@ namespace rasm::rhi
     // Depth clears to 0: RASM's depth is reversed. A cube is drawn one face at a time, through its face's view.
     void WebGPUCommandBuffer::beginRendering(Texture *const *colorAttachments, uint32_t colorCount, Texture *depthAttachment, const glm::vec4 &clearColor, const AttachmentOps &ops, uint32_t face)
     {
+        endComputePass();
         WGPURenderPassColorAttachment colors[MAX_COLOR_ATTACHMENTS] = {};
         for (uint32_t i = 0; i < colorCount; ++i)
         {
@@ -157,7 +185,8 @@ namespace rasm::rhi
                                                    .depthStencilAttachment = depthTexture != nullptr ? &depth : nullptr};
         pass = wgpuCommandEncoderBeginRenderPass(encoder, &passDesc);
         passPipeline = nullptr;
-        pushBound = false;
+        bound = {};
+        indexBound = false;
         if (viewportSet)
             wgpuRenderPassEncoderSetViewport(pass, viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
         if (scissorSet)
@@ -214,17 +243,26 @@ namespace rasm::rhi
         cullMode = mode;
     }
 
+    // Compute has its own bind point, as on Vulkan: binding one leaves the graphics pipeline for the pass's next draws.
     void WebGPUCommandBuffer::bindPipeline(Pipeline *newPipeline)
     {
-        pipeline = static_cast<WebGPUPipeline *>(newPipeline);
+        auto *webgpuPipeline = static_cast<WebGPUPipeline *>(newPipeline);
+        if (webgpuPipeline->compute != nullptr)
+            computePipeline = webgpuPipeline;
+        else
+            pipeline = webgpuPipeline;
     }
 
-    void WebGPUCommandBuffer::bindIndexBuffer(Buffer * /*buffer*/, uint64_t /*offset*/, Format /*indexType*/)
+    // The index buffer is state of a render pass: set again in the next pass that draws indexed.
+    void WebGPUCommandBuffer::bindIndexBuffer(Buffer *buffer, uint64_t offset, Format indexType)
     {
-        logNotYet("An index buffer", 11);
+        indexBuffer = static_cast<WebGPUBuffer *>(buffer);
+        indexOffset = offset;
+        indexFormat = indexType == Format::U16_UINT ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32;
+        indexBound = false;
     }
 
-    // The bindless set becomes bind groups per pass and material (phase 6 PR 10); the full-screen passes bind none.
+    // Tier B has no bindless set: a pass's textures are group 1 (setPassTextures).
     void WebGPUCommandBuffer::bindDescriptorSet(Pipeline * /*pipeline*/, DescriptorSet * /*descriptorSet*/, uint32_t /*setIndex*/) {}
 
     void WebGPUCommandBuffer::pushConstants(Pipeline * /*pipeline*/, const void *data, uint32_t size, uint32_t offset)
@@ -238,17 +276,16 @@ namespace rasm::rhi
         pushChanged = true;
     }
 
-    // The pipeline of the bound cull mode, and the push constants: a new slot when they changed, bound again in a new pass.
-    void WebGPUCommandBuffer::setDrawState()
+    void WebGPUCommandBuffer::setPassTextures(const PassTextures &passTextures)
     {
-        WGPURenderPipeline renderPipeline = pipeline->render[static_cast<uint32_t>(cullMode)];
-        if (renderPipeline != passPipeline)
-        {
-            wgpuRenderPassEncoderSetPipeline(pass, renderPipeline);
-            passPipeline = renderPipeline;
-        }
-        if (!pushChanged && pushBound)
-            return;
+        passGroup = device.getBindings().getPassGroup(passTextures);
+    }
+
+    // Group 0 of the slot that holds the push constants: a new slot when they changed. A block's groups are made again
+    // when a storage pool was added since, so the pools they bind are all there are.
+    WGPUBindGroup WebGPUCommandBuffer::takePushSlot(LayoutKind kind)
+    {
+        WebGPUBindings &bindings = device.getBindings();
         if (pushChanged)
         {
             const uint32_t slot = device.getUniformAlignment();
@@ -261,9 +298,6 @@ namespace rasm::rhi
                 const std::string label = name + " Push Constants " + std::to_string(uniformBlock);
                 const WGPUBufferDescriptor bufferDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = block.bytes.size()};
                 block.buffer = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &bufferDesc);
-                const WGPUBindGroupEntry entry = {.binding = 0, .buffer = block.buffer, .offset = 0, .size = PUSH_CONSTANTS_BYTES};
-                const WGPUBindGroupDescriptor groupDesc = {.label = toStringView(label), .layout = device.getPushConstantsLayout(), .entryCount = 1, .entries = &entry};
-                block.bindGroup = wgpuDeviceCreateBindGroup(device.getWGPUDevice(), &groupDesc);
             }
             UniformBlock &block = uniforms[uniformBlock];
             pushOffset = block.used;
@@ -271,34 +305,124 @@ namespace rasm::rhi
             block.used += slot;
             pushChanged = false;
         }
-        wgpuRenderPassEncoderSetBindGroup(pass, PUSH_CONSTANTS_GROUP, uniforms[uniformBlock].bindGroup, 1, &pushOffset);
-        pushBound = true;
+        UniformBlock &block = uniforms[uniformBlock];
+        if (block.generation != bindings.getPoolGeneration())
+        {
+            for (WGPUBindGroup &group : block.groups)
+            {
+                if (group != nullptr)
+                    wgpuBindGroupRelease(group);
+                group = nullptr;
+            }
+            block.generation = bindings.getPoolGeneration();
+        }
+        WGPUBindGroup &group = block.groups[static_cast<uint32_t>(kind)];
+        if (group == nullptr)
+            group = bindings.createPoolGroup(block.buffer, kind);
+        return group;
+    }
+
+    // Sets a group on the open pass where it, or its dynamic offset, changed.
+    void WebGPUCommandBuffer::bindGroup(uint32_t index, WGPUBindGroup group, uint32_t offset, bool dynamic)
+    {
+        if (bound.groups[index] == group && bound.offsets[index] == offset)
+            return;
+        bound.groups[index] = group;
+        bound.offsets[index] = offset;
+        if (pass != nullptr)
+            wgpuRenderPassEncoderSetBindGroup(pass, index, group, dynamic ? 1 : 0, dynamic ? &offset : nullptr);
+        else
+            wgpuComputePassEncoderSetBindGroup(computePass, index, group, dynamic ? 1 : 0, dynamic ? &offset : nullptr);
+    }
+
+    // The render pipeline of the bound cull mode, the four groups (the draw's index in group 3) and the index buffer.
+    bool WebGPUCommandBuffer::setDrawState(uint32_t drawIndex)
+    {
+        if (pass == nullptr || pipeline == nullptr || pipeline->render[0] == nullptr)
+        {
+            spdlog::error("WebGPU: a draw needs a render pass and a graphics pipeline.");
+            return false;
+        }
+        WebGPUBindings &bindings = device.getBindings();
+        WGPURenderPipeline renderPipeline = pipeline->render[static_cast<uint32_t>(cullMode)];
+        if (renderPipeline != passPipeline)
+        {
+            wgpuRenderPassEncoderSetPipeline(pass, renderPipeline);
+            passPipeline = renderPipeline;
+        }
+        WGPUBindGroup pushGroup = takePushSlot(LayoutKind::RENDER); // before pushOffset, which it moves
+        bindGroup(0, pushGroup, pushOffset, true);
+        bindGroup(1, passGroup != nullptr ? passGroup : bindings.getPassGroup({}), 0, false);
+        bindGroup(2, bindings.getEmptyGroup(), 0, false);
+        bindGroup(3, bindings.getDrawGroup(drawIndex), bindings.getDrawOffset(drawIndex), true);
+        if (indexBuffer != nullptr && !indexBound)
+        {
+            wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer->buffer, indexFormat, indexBuffer->offset + indexOffset, indexBuffer->desc.size - indexOffset);
+            indexBound = true;
+        }
+        return true;
+    }
+
+    // A compute pass opens at the first dispatch after anything else; WebGPU orders the dispatches' writes and reads.
+    bool WebGPUCommandBuffer::setDispatchState()
+    {
+        if (pass != nullptr || computePipeline == nullptr)
+        {
+            spdlog::error("WebGPU: a dispatch needs a compute pipeline, outside a render pass.");
+            return false;
+        }
+        if (computePass == nullptr)
+        {
+            computePass = wgpuCommandEncoderBeginComputePass(encoder, nullptr);
+            passCompute = nullptr;
+            bound = {};
+        }
+        WebGPUBindings &bindings = device.getBindings();
+        if (computePipeline->compute != passCompute)
+        {
+            wgpuComputePassEncoderSetPipeline(computePass, computePipeline->compute);
+            passCompute = computePipeline->compute;
+        }
+        WGPUBindGroup pushGroup = takePushSlot(LayoutKind::COMPUTE); // before pushOffset, which it moves
+        bindGroup(0, pushGroup, pushOffset, true);
+        bindGroup(1, passGroup != nullptr ? passGroup : bindings.getPassGroup({}), 0, false);
+        bindGroup(2, bindings.getEmptyGroup(), 0, false);
+        bindGroup(3, bindings.getDrawGroup(0), 0, true);
+        return true;
     }
 
     void WebGPUCommandBuffer::draw(uint32_t vertexCount, uint32_t instanceCount)
     {
-        if (pass == nullptr || pipeline == nullptr)
+        if (setDrawState(0))
+            wgpuRenderPassEncoderDraw(pass, vertexCount, instanceCount, 0, 0);
+    }
+
+    void WebGPUCommandBuffer::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t vertexOffset, uint32_t firstIndex, uint32_t firstInstance)
+    {
+        if (setDrawState(0))
+            wgpuRenderPassEncoderDrawIndexed(pass, indexCount, instanceCount, firstIndex, static_cast<int32_t>(vertexOffset), firstInstance);
+    }
+
+    // Core WebGPU has no multi-draw: one indirect draw per record, each with its index in the call in group 3
+    // (getCallDrawIndex on WGSL). A render pass may read a pool as indirect arguments, as it reads the pools read-only.
+    void WebGPUCommandBuffer::drawIndexedIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
+    {
+        const auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
+        for (uint32_t i = 0; i < drawCount; ++i)
         {
-            spdlog::error("WebGPU: a draw needs a render pass and a pipeline.");
-            return;
+            if (!setDrawState(i))
+                return;
+            wgpuRenderPassEncoderDrawIndexedIndirect(pass, webgpuBuffer->buffer, webgpuBuffer->offset + offset + uint64_t{i} * stride);
         }
-        setDrawState();
-        wgpuRenderPassEncoderDraw(pass, vertexCount, instanceCount, 0, 0);
     }
 
-    void WebGPUCommandBuffer::drawIndexed(uint32_t /*indexCount*/, uint32_t /*instanceCount*/, uint32_t /*vertexOffset*/, uint32_t /*firstIndex*/, uint32_t /*firstInstance*/)
-    {
-        logNotYet("An indexed draw", 11);
-    }
-
-    void WebGPUCommandBuffer::drawIndexedIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
-    {
-        logNotYet("An indirect draw", 11);
-    }
-
+    // Core WebGPU has no draw count (DeviceFacts::indirectDrawCount): the renderer draws its lists unculled on WebGPU
+    // until phase 6 PR 11 culls on it.
     void WebGPUCommandBuffer::drawIndexedIndirectCount(Buffer * /*buffer*/, uint64_t /*offset*/, Buffer * /*countBuffer*/, uint64_t /*countOffset*/, uint32_t /*maxDrawCount*/, uint32_t /*stride*/)
     {
-        logNotYet("An indirect draw with a count", 11);
+        if (!warnedIndirectCount)
+            spdlog::error("WebGPU: '{}' records an indirect draw with a count, which WebGPU lacks (DeviceFacts::indirectDrawCount): it draws nothing.", name);
+        warnedIndirectCount = true;
     }
 
     void WebGPUCommandBuffer::drawMeshTasksIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
@@ -306,33 +430,77 @@ namespace rasm::rhi
         spdlog::error("WebGPU has no mesh shaders (Device::hasMeshShaders): the meshlets draw through vertex pulling.");
     }
 
-    void WebGPUCommandBuffer::dispatch(uint32_t /*groupCountX*/, uint32_t /*groupCountY*/, uint32_t /*groupCountZ*/)
+    void WebGPUCommandBuffer::dispatch(uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ)
     {
-        logNotYet("A dispatch", 10);
+        if (setDispatchState())
+            wgpuComputePassEncoderDispatchWorkgroups(computePass, groupCountX, groupCountY, groupCountZ);
     }
 
-    void WebGPUCommandBuffer::dispatchIndirect(Buffer * /*buffer*/, uint64_t /*offset*/)
+    // A dispatch's pools are read-write, and a buffer may not be read-write and indirect arguments in one dispatch, so
+    // arguments in a pool are copied to a buffer of the command buffer's own first, between two compute passes.
+    void WebGPUCommandBuffer::dispatchIndirect(Buffer *buffer, uint64_t offset)
     {
-        logNotYet("An indirect dispatch", 11);
+        const auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
+        WGPUBuffer arguments = webgpuBuffer->buffer;
+        uint64_t argumentsOffset = webgpuBuffer->offset + offset;
+        if (webgpuBuffer->pool != NO_POOL)
+        {
+            endComputePass();
+            if (indirectUsed == indirectCapacity)
+            {
+                // The arguments copied so far stay in the old buffer, which the encoder keeps alive.
+                indirectCapacity = std::max(indirectCapacity * 2, DISPATCH_ARGUMENTS_FIRST);
+                indirectUsed = 0;
+                if (indirectArguments != nullptr)
+                    wgpuBufferRelease(indirectArguments);
+                const std::string label = name + " Dispatch Arguments";
+                const WGPUBufferDescriptor desc = {.label = toStringView(label), .usage = WGPUBufferUsage_Indirect | WGPUBufferUsage_CopyDst, .size = uint64_t{indirectCapacity} * DISPATCH_ARGUMENT_STRIDE};
+                indirectArguments = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &desc);
+            }
+            const uint64_t slot = uint64_t{indirectUsed++} * DISPATCH_ARGUMENT_STRIDE;
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, webgpuBuffer->buffer, argumentsOffset, indirectArguments, slot, DISPATCH_ARGUMENT_BYTES);
+            arguments = indirectArguments;
+            argumentsOffset = slot;
+        }
+        if (setDispatchState())
+            wgpuComputePassEncoderDispatchWorkgroupsIndirect(computePass, arguments, argumentsOffset);
     }
 
     void WebGPUCommandBuffer::memoryBarrier(PipelineStage /*before*/, PipelineStage /*after*/) {}
 
     void WebGPUCommandBuffer::aliasingBarrier() {}
 
-    // Offsets and sizes are multiples of 4 bytes (WebGPU's rule, which RASM's buffers keep).
+    // Offsets and sizes are multiples of 4 bytes (WebGPU's rule, which RASM's buffers keep); a pool's range starts at its
+    // offset. WebGPU copies nothing within one buffer, so a copy between two ranges of a pool goes through a buffer of its
+    // own, which the command buffer keeps alive.
     void WebGPUCommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
-        WGPUBuffer source = static_cast<WebGPUBuffer *>(src)->buffer;
+        endComputePass();
+        const auto *source = static_cast<WebGPUBuffer *>(src);
         for (uint32_t i = 0; i < copyCount; ++i)
-            wgpuCommandEncoderCopyBufferToBuffer(encoder, source, copies[i].srcOffset, static_cast<WebGPUBuffer *>(copies[i].dst)->buffer, copies[i].dstOffset, copies[i].size);
+        {
+            const BufferCopy &copy = copies[i];
+            const auto *destination = static_cast<WebGPUBuffer *>(copy.dst);
+            if (source->buffer != destination->buffer)
+            {
+                wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, destination->buffer, destination->offset + copy.dstOffset, copy.size);
+                continue;
+            }
+            const std::string label = name + " Copy Within A Pool";
+            const WGPUBufferDescriptor betweenDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
+            WGPUBuffer between = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &betweenDesc);
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, between, 0, copy.size);
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, between, 0, destination->buffer, destination->offset + copy.dstOffset, copy.size);
+            wgpuBufferRelease(between);
+        }
     }
 
     // Rows of blocks at TextureCopy::rowPitch, a multiple of 256 (DeviceFacts::copyRowAlignment); a mip's last row of
     // blocks may be partial in texels.
     void WebGPUCommandBuffer::copyToTextures(Buffer *src, const TextureCopy *copies, uint32_t copyCount)
     {
-        WGPUBuffer source = static_cast<WebGPUBuffer *>(src)->buffer;
+        endComputePass();
+        const auto *source = static_cast<WebGPUBuffer *>(src);
         for (uint32_t i = 0; i < copyCount; ++i)
         {
             const TextureCopy &copy = copies[i];
@@ -341,7 +509,8 @@ namespace rasm::rhi
             const uint32_t width = static_cast<uint32_t>(alignUp(std::max(1u, texture->desc.width >> copy.mip), block.width));
             const uint32_t mipHeight = static_cast<uint32_t>(alignUp(std::max(1u, texture->desc.height >> copy.mip), block.height));
             const uint32_t height = std::min(static_cast<uint32_t>(alignUp(copy.height, block.height)), mipHeight - copy.y);
-            const WGPUTexelCopyBufferInfo from = {.layout = {.offset = copy.srcOffset, .bytesPerRow = copy.rowPitch, .rowsPerImage = height / block.height}, .buffer = source};
+            const WGPUTexelCopyBufferInfo from = {.layout = {.offset = source->offset + copy.srcOffset, .bytesPerRow = copy.rowPitch, .rowsPerImage = height / block.height},
+                                                  .buffer = source->buffer};
             const WGPUTexelCopyTextureInfo to = {.texture = texture->texture, .mipLevel = copy.mip, .origin = {.x = 0, .y = copy.y, .z = 0}, .aspect = WGPUTextureAspect_All};
             const WGPUExtent3D size = {.width = width, .height = height, .depthOrArrayLayers = 1};
             wgpuCommandEncoderCopyBufferToTexture(encoder, &from, &to, &size);
@@ -352,14 +521,17 @@ namespace rasm::rhi
     // then a copy per row into dst, rows packed. The padded buffer is released at once: the command buffer keeps it.
     void WebGPUCommandBuffer::copyFromTexture(Texture *src, TextureUsage /*state*/, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
+        endComputePass();
         auto *texture = static_cast<WebGPUTexture *>(src);
-        WGPUBuffer destination = static_cast<WebGPUBuffer *>(dst)->buffer;
+        const auto *destinationBuffer = static_cast<WebGPUBuffer *>(dst);
+        WGPUBuffer destination = destinationBuffer->buffer;
+        dstOffset += destinationBuffer->offset;
         const uint32_t rowBytes = width * getFormatBlock(texture->desc.format).bytes;
         const bool packed = rowBytes % COPY_ROW_ALIGNMENT == 0;
         // The padded rows go on with a buffer copy per row, whose size WebGPU wants a multiple of 4 bytes.
         if (!packed && rowBytes % 4 != 0)
         {
-            spdlog::error("WebGPU: a readback of '{}' with rows of {} bytes, not a multiple of 4, is not supported yet: it comes with phase 6 PR 10.", texture->desc.name, rowBytes);
+            spdlog::error("WebGPU: a readback of '{}' with rows of {} bytes, not a multiple of 4, is not supported.", texture->desc.name, rowBytes);
             return;
         }
         const uint32_t rowPitch = static_cast<uint32_t>(alignUp(rowBytes, COPY_ROW_ALIGNMENT));
@@ -397,11 +569,12 @@ namespace rasm::rhi
             warnedTimestampInPass = true;
             return;
         }
+        endComputePass();
         const WGPUPassTimestampWrites writes = {.querySet = webgpuPool->querySet, .beginningOfPassWriteIndex = WGPU_QUERY_SET_INDEX_UNDEFINED, .endOfPassWriteIndex = index};
         const WGPUComputePassDescriptor passDesc = {.timestampWrites = &writes};
-        WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
-        wgpuComputePassEncoderEnd(computePass);
-        wgpuComputePassEncoderRelease(computePass);
+        WGPUComputePassEncoder timestampPass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
+        wgpuComputePassEncoderEnd(timestampPass);
+        wgpuComputePassEncoderRelease(timestampPass);
         if (std::find(timestampPools.begin(), timestampPools.end(), webgpuPool) == timestampPools.end())
             timestampPools.push_back(webgpuPool);
     }

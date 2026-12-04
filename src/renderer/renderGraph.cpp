@@ -74,6 +74,27 @@ namespace rasm
             passes[to].inDegree++;
         }
 
+        // Tier B (RenderContext::bindsPassTextures): the textures the pass reads, which it binds as a group. The pass keeps
+        // the list's memory from frame to frame.
+        void setPassTextures(Renderer &renderer, RenderContext &ctx, Pass &pass, const CommandBufferHandle &commandBuffer)
+        {
+            std::vector<TextureHandle> &textures = pass.readTextures;
+            textures.assign(pass.inputTextures.begin(), pass.inputTextures.end());
+            for (RenderTargetHandle renderTarget : pass.depthRenderTargets)
+                textures.push_back(renderer.getRenderTargetDepthTexture(renderTarget));
+            for (RenderTargetHandle renderTarget : pass.inputRenderTargets)
+            {
+                for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
+                    textures.push_back(renderer.getRenderTargetTexture(renderTarget, i));
+            }
+            for (RenderTargetHandle renderTarget : pass.previousRenderTargets)
+            {
+                for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
+                    textures.push_back(renderer.getPreviousRenderTargetTexture(renderTarget, i));
+            }
+            ctx.setPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+        }
+
         ResourceKey keyOf(TextureHandle handle) { return {.kind = ResourceKind::TEXTURE, .index = handle.index, .generation = handle.generation}; }
 
         ResourceKey keyOf(BufferHandle handle) { return {.kind = ResourceKind::BUFFER, .index = handle.index, .generation = handle.generation}; }
@@ -629,6 +650,9 @@ namespace rasm
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
                     ctx.transitionImageLayout(commandBuffer, renderer->getPreviousRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
             }
+            // Tier B binds the pass's textures as a group: the ones it reads.
+            if (ctx.bindsPassTextures())
+                setPassTextures(*renderer, ctx, pass, commandBuffer);
 
             if (pass.compute)
             {

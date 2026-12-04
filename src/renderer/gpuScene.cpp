@@ -242,6 +242,13 @@ namespace rasm
             return determinant < 0.0f ? CullMode::FRONT : CullMode::BACK;
         }
 
+        // A texture for tier B's pass group, once (Renderer::addSceneTextures).
+        void addOnce(std::vector<TextureHandle> &textures, TextureHandle texture)
+        {
+            if (texture.isValid() && std::find(textures.begin(), textures.end(), texture) == textures.end())
+                textures.push_back(texture);
+        }
+
         // Primitives without a material use the entity's; getMaterial resolves an invalid one to the default material.
         const Material &getSubMeshMaterial(Renderer &engine, const Entity &entity, const SubMesh &subMesh)
         {
@@ -1002,6 +1009,7 @@ namespace rasm
         drawList.glyphBatches = 0;
         drawList.glyphCullMode = CullMode::BACK;
         drawList.weightedGlyphChunks = 0;
+        drawList.passTextures.clear();
 
         compactSceneEntities(scene);
         for (auto entity : registry.scenes[scene.index].entities)
@@ -1016,6 +1024,13 @@ namespace rasm
             for (uint32_t i = 0; i < state.instanceCount; ++i)
             {
                 const MeshGeometry &geometry = mesh.subMeshes[i].geometry;
+                if (ctx.bindsPassTextures())
+                {
+                    const Material &material = getSubMeshMaterial(*this, registry.entities[entity.index], mesh.subMeshes[i]);
+                    for (TextureHandle texture : material.textures)
+                        addOnce(drawList.passTextures, texture);
+                    addOnce(drawList.passTextures, material.terrain.heights);
+                }
                 const uint8_t kind = gpuScene->instancePoints[state.firstInstance + i];
                 const bool points = kind != POINT_RUN_NONE;
                 if ((geometry.vertexCount == 0 && !points) || geometry.indexCount == 0)
@@ -1997,7 +2012,10 @@ namespace rasm
                 spdlog::error("Failed to create the debug view pipeline; the scene is drawn shaded.");
         }
         // Without the culling pipelines the scene is still drawn, only unculled, so a culling shader error does not blank it.
-        if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid())
+        // Culling packs each run's visible draws and draws them with a count, which tier B (WebGPU) lacks: it draws the
+        // lists unculled until phase 6 PR 11 culls on it.
+        const bool indirectDrawCount = ctx.hasIndirectDrawCount();
+        if (indirectDrawCount && (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid()))
         {
             const std::string cullSource = readShaderFile(config, "passes/cull.slang");
             gpuScene->cullCountPipeline = createComputePipeline("cullCount", cullSource, "countMain");
@@ -2005,7 +2023,7 @@ namespace rasm
             if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid())
                 spdlog::error("Failed to create the culling pipelines; the scene is drawn without culling.");
         }
-        const bool culled = gpuScene->cullCountPipeline.isValid() && gpuScene->cullWritePipeline.isValid();
+        const bool culled = indirectDrawCount && gpuScene->cullCountPipeline.isValid() && gpuScene->cullWritePipeline.isValid();
 
         // The meshlet pipelines, made once a scene has meshlets to draw. With mesh shaders: the task and mesh pipelines of
         // the runs that have meshlets; where the device has none, or they fail, the vertex-pulling passes. Without either,
@@ -2710,6 +2728,25 @@ namespace rasm
         ctx.dispatch(commandBuffer, (view.labelDepthSlots - view.labelDepthFirst + LABEL_DEPTH_GROUP_SIZE - 1) / LABEL_DEPTH_GROUP_SIZE);
     }
 
+    // Tier B binds the textures a scene pass samples: the drawn materials' (the draw list's), and its environment's.
+    // Phase 6 PR 11 moves the materials' to a group per material, bound per draw.
+    void Renderer::addSceneTextures(uint32_t viewIndex)
+    {
+        if (!ctx.bindsPassTextures())
+            return;
+        const SceneView &view = gpuScene->views[viewIndex];
+        const auto commandBuffer = frameResources[frameCount].commandBuffer;
+        const std::vector<TextureHandle> &textures = gpuScene->drawLists[view.scene.index].passTextures;
+        ctx.addPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+        const EnvironmentHandle environment = registry.scenes[view.scene.index].environment.environment;
+        if (environment.isValid() && environment.index < environments->environments.size())
+        {
+            const Environment &source = environments->environments[environment.index];
+            const TextureHandle environmentTextures[4] = {environments->brdfLut, source.specular, source.irradiance, source.cube};
+            ctx.addPassTextures(commandBuffer, environmentTextures, 4);
+        }
+    }
+
     // Culling packs a run's visible draws at the start of its range and counts them, so each run is one indirect
     // draw with a count; an unculled view draws its whole list. The phase is the culling view's early or late color.
     void Renderer::drawSceneView(uint32_t viewIndex, uint32_t phase)
@@ -2717,6 +2754,7 @@ namespace rasm
         const SceneView &view = gpuScene->views[viewIndex];
         if (!view.ready)
             return;
+        addSceneTextures(viewIndex);
 
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto &drawList = gpuScene->drawLists[view.scene.index];
@@ -2851,6 +2889,7 @@ namespace rasm
         const SceneView &view = gpuScene->views[viewIndex];
         if (!view.ready)
             return;
+        addSceneTextures(viewIndex);
         const ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         const bool debug = view.debugView != DebugView::NONE;
         const PipelineHandle blendPipeline = debug ? getDebugPipelines(shaded, view.debugView).blendPipeline : shaded.blendPipeline;
@@ -2891,6 +2930,7 @@ namespace rasm
         const SceneView &view = gpuScene->views[viewIndex];
         if (!view.sky || view.debugView != DebugView::NONE)
             return;
+        addSceneTextures(viewIndex);
         PipelineHandle &skyPipeline = getShadedPipelines(*gpuScene, ctx, view).skyPipeline;
         if (!skyPipeline.isValid())
         {

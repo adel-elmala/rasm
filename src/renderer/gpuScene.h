@@ -92,6 +92,7 @@ namespace rasm
         uint8_t                         staleSlots                                                          = 0;
         bool                            rebuild                                                             = false;
         std::vector<EntityHandle>       labelEntities;                                                              // drawn entities with labels, for each view's placement
+        std::vector<TextureHandle>      passTextures;                                                               // tier B (RenderContext::bindsPassTextures): what the drawn materials sample
         uint32_t                        glyphChunks                                                         = 0;
         uint32_t                        glyphBatches                                                        = 0;
         CullMode                        glyphCullMode                                                       = CullMode::BACK;

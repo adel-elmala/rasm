@@ -64,6 +64,7 @@ add_executable(rasm_tests
             "uploadManagerTests.cpp"
             "viewTests.cpp"
             "weightedBlendTests.cpp"
+            "wgslPruneTests.cpp"
             "workerPoolTests.cpp"
             "cookedMeshTests.cpp"
             "cookTests.cpp"

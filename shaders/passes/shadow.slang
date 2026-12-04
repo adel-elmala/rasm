@@ -28,7 +28,7 @@ float4 vertMain(VSInput input) : SV_POSITION
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     // SV_VertexID is the raw index-buffer value, as in rasm.slang.
-    return getDepthPosition(instance, (*draw).vertexOffset, input.vertexID);
+    return getDepthPosition(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
 }
 
 // unused is never written, so SPIR-V has no such output: it is there for DXIL, since Slang 2026.2 leaves "out vertices"
@@ -39,6 +39,7 @@ struct DepthVertex
     nointerpolation uint unused : UNUSED;
 };
 
+#if !defined(RASM_WGSL)
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
@@ -52,6 +53,7 @@ void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }
+#endif
 
 [shader("fragment")]
 void fragMain()
@@ -93,9 +95,10 @@ MaskOutput vertMask(VSInput input)
 {
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
-    return getMaskOutput(instance, (*draw).vertexOffset, input.vertexID);
+    return getMaskOutput(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
 }
 
+#if !defined(RASM_WGSL)
 [shader("mesh")]
 [outputtopology("triangle")]
 [numthreads(MESHLET_CHUNK_SIZE, 1, 1)]
@@ -109,6 +112,7 @@ void meshMask(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }
+#endif
 
 // A hash of an integer cell: three rounds of PCG (Jarzynski and Olano, "Hash Functions for GPU Rendering", 2020).
 uint3 hashCell(int3 cell)

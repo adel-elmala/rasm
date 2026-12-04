@@ -391,6 +391,9 @@ namespace rasm
         bool                                                                                                                    computeBound    = false; // a compute pipeline is bound, so dispatches are defined
         bool                                                                                                                    meshBound       = false; // the pass's pipeline is a mesh pipeline, for drawMeshTasksIndirect
         bool                                                                                                                    insidePass      = false; // between beginRendering and endRendering, where draws are allowed and dispatches and barriers are not
+        std::vector<rhi::Texture*>                                                                                              passTextures;            // the pass's, on a device with DeviceFacts::passTextures
+        rhi::DescriptorSet*                                                                                                     passStorageSet  = nullptr;
+        std::vector<uint32_t>                                                                                                   passStorageSlots;
         bool                                                                                                                    emptyPass       = false; // beginEmptyPass: the pass draws nothing
         Viewport                                                                                                                viewport;                // the last setViewport
 
@@ -508,6 +511,7 @@ namespace rasm
             releases.release([this, rhiTexture]()
                              {
                                  textureStates.forget(rhiTexture);
+                                 std::erase(passTextures, rhiTexture);
                                  uploads.cancelUploads(rhiTexture);
                                  loadUploads().cancelUploads(rhiTexture);
                                  device->destroyTexture(rhiTexture); });
@@ -525,6 +529,7 @@ namespace rasm
             releases.release([this, rhiTexture]()
                              {
                                  textureStates.forget(rhiTexture);
+                                 std::erase(passTextures, rhiTexture);
                                  uploads.cancelUploads(rhiTexture);
                                  loadUploads().cancelUploads(rhiTexture);
                                  device->destroyTexture(rhiTexture); });
@@ -1211,6 +1216,15 @@ namespace rasm
         const glm::uvec2 extent = getSwapchainExtent();
         const auto count = static_cast<uint32_t>(group.targets.size());
 
+        // A device without placed textures (WebGPU) gives each target textures of its own: nothing shares memory.
+        if (!impl->device->getFacts().placedTextures)
+        {
+            bool made = true;
+            for (uint32_t i = 0; i < count; ++i)
+                made = createAttachments(impl->renderTargets[group.targets[i].index], impl->renderTargetInfos[group.targets[i].index].desc, nullptr, nullptr) && made;
+            return made;
+        }
+
         std::vector<rhi::AliasRequest> requests;
         std::vector<uint32_t> firstRequests(count);
         for (uint32_t i = 0; i < count; ++i)
@@ -1857,6 +1871,72 @@ namespace rasm
     uint32_t RenderContext::getIndirectDrawStride() const
     {
         return impl->device ? impl->device->getFacts().indirectDrawStride : rhi::DeviceFacts{}.indirectDrawStride;
+    }
+
+    bool RenderContext::hasIndirectDrawCount() const
+    {
+        return impl->device ? impl->device->getFacts().indirectDrawCount : true;
+    }
+
+    bool RenderContext::hasConservativeDepth() const
+    {
+        return impl->device ? impl->device->getFacts().conservativeDepth : true;
+    }
+
+    bool RenderContext::bindsPassTextures() const
+    {
+        return impl->device && impl->device->getFacts().passTextures;
+    }
+
+    void RenderContext::setPassTextures(const CommandBufferHandle &commandBuffer, const TextureHandle *textures, uint32_t count)
+    {
+        impl->passTextures.clear();
+        impl->passStorageSet = nullptr;
+        impl->passStorageSlots.clear();
+        addPassTextures(commandBuffer, textures, count);
+    }
+
+    // The command buffer binds the pass's textures as a group at its next draw or dispatch; a texture already named, or
+    // gone, is left out.
+    void RenderContext::addPassTextures(const CommandBufferHandle &commandBuffer, const TextureHandle *textures, uint32_t count)
+    {
+        if (!bindsPassTextures())
+            return;
+        auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
+        if (!rhiCommandBuffer)
+            return;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (!impl->textures.handles.isAlive(textures[i].index, textures[i].generation))
+                continue;
+            rhi::Texture *texture = impl->textures.objects[textures[i].index];
+            if (std::find(impl->passTextures.begin(), impl->passTextures.end(), texture) == impl->passTextures.end())
+                impl->passTextures.push_back(texture);
+        }
+        rhiCommandBuffer->setPassTextures({.textures = impl->passTextures.data(),
+                                           .textureCount = static_cast<uint32_t>(impl->passTextures.size()),
+                                           .storageSet = impl->passStorageSet,
+                                           .storageSlots = impl->passStorageSlots.data(),
+                                           .storageCount = static_cast<uint32_t>(impl->passStorageSlots.size())});
+    }
+
+    // The storage images of one set: slots of another set take the place of the ones named before.
+    void RenderContext::addPassStorageImages(const CommandBufferHandle &commandBuffer, const DescriptorSetHandle &bindlessSet, const uint32_t *slots, uint32_t count)
+    {
+        if (!bindsPassTextures())
+            return;
+        auto *rhiSet = lookup(impl->descriptorSets, bindlessSet, __func__);
+        if (!rhiSet)
+            return;
+        if (rhiSet != impl->passStorageSet)
+            impl->passStorageSlots.clear();
+        impl->passStorageSet = rhiSet;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (std::find(impl->passStorageSlots.begin(), impl->passStorageSlots.end(), slots[i]) == impl->passStorageSlots.end())
+                impl->passStorageSlots.push_back(slots[i]);
+        }
+        addPassTextures(commandBuffer, nullptr, 0);
     }
 
     uint64_t RenderContext::getMaxStorageBufferSize() const

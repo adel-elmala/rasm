@@ -86,10 +86,10 @@ MeshletChunk getMeshletChunk(GpuPtr<SceneData> scene, uint3 groupId)
     return chunk;
 }
 
-groupshared uint    chunkMask[2];
-groupshared uint    chunkBits[2];
-groupshared uint    chunkTriangles;
-groupshared uint    chunkCulled;
+groupshared GroupAtomic chunkMask[2];
+groupshared GroupAtomic chunkBits[2];
+groupshared GroupAtomic chunkTriangles;
+groupshared GroupAtomic chunkCulled;
 
 // Tests a chunk's meshlets, a thread each, and returns the ones to draw in this phase as a 64-bit mask. Every thread of
 // the group calls it. The late phase also writes the chunk's visibility bits: each chunk holds 64 meshlets from a
@@ -105,13 +105,13 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
     bool hasBits        = (*scene).hizLevelCount > 0 && notNull((*scene).meshletVisibilityPtr) && (*instance).meshletVisibility >= 0;
     if (lane < 2)
     {
-        chunkMask[lane] = 0;
-        chunkBits[lane] = 0;
+        groupAtomicStore(chunkMask[lane], 0);
+        groupAtomicStore(chunkBits[lane], 0);
     }
     if (lane == 0)
     {
-        chunkTriangles  = 0;
-        chunkCulled     = 0;
+        groupAtomicStore(chunkTriangles, 0);
+        groupAtomicStore(chunkCulled, 0);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -149,38 +149,38 @@ uint2 cullMeshletChunk(GpuPtr<SceneData> scene, MeshletChunk chunk, uint lane)
             {
                 bool seen   = tested && !isOccluded(scene, sphere);
                 if (seen)
-                    InterlockedOr(chunkBits[lane / 32], 1u << (lane % 32));
+                    groupAtomicOr(chunkBits[lane / 32], 1u << (lane % 32));
                 bool drawnEarly = (entry.y & CHUNK_DRAWN_EARLY) != 0 || ((entry.y & CHUNK_EARLY_MESHLETS) != 0 && tested && lastSeen);
                 visible     = seen && !drawnEarly;
                 // A draw the early phase drew whole has none culled.
                 culled      = !seen && (entry.y & CHUNK_DRAWN_EARLY) == 0;
             }
             if (culled)
-                InterlockedAdd(chunkCulled, 1);
+                groupAtomicAdd(chunkCulled, 1);
             triangles       = visible ? meshlet.indexCount / 3 : 0;
         }
         if (visible)
         {
-            InterlockedOr(chunkMask[lane / 32], 1u << (lane % 32));
-            InterlockedAdd(chunkTriangles, triangles);
+            groupAtomicOr(chunkMask[lane / 32], 1u << (lane % 32));
+            groupAtomicAdd(chunkTriangles, triangles);
         }
     }
     GroupMemoryBarrierWithGroupSync();
 
     // The words past the LOD's meshlets belong to no meshlet: the instance's words cover only its LOD's.
     if (late && hasBits && (entry.y & CHUNK_WHOLE) == 0 && lane < 2 && entry.z + lane * 32 < lod.meshletCount)
-        (*scene).meshletVisibilityPtr[uint((*instance).meshletVisibility) + entry.z / 32 + lane] = chunkBits[lane];
-    uint2 mask          = uint2(chunkMask[0], chunkMask[1]);
+        (*scene).meshletVisibilityPtr[uint((*instance).meshletVisibility) + entry.z / 32 + lane] = groupAtomicLoad(chunkBits[lane]);
+    uint2 mask          = uint2(groupAtomicLoad(chunkMask[0]), groupAtomicLoad(chunkMask[1]));
     if (lane == 0)
     {
         uint visibleCount = countbits(mask.x) + countbits(mask.y);
         if (visibleCount > 0)
         {
             atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS, visibleCount);
-            addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, chunkTriangles, 0);
+            addCount64((*scene).cullStatsPtr + STATS_TRIANGLES, groupAtomicLoad(chunkTriangles), 0);
         }
-        if (chunkCulled > 0)
-            atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_CULLED, chunkCulled);
+        if (groupAtomicLoad(chunkCulled) > 0)
+            atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_CULLED, groupAtomicLoad(chunkCulled));
     }
     return mask;
 }

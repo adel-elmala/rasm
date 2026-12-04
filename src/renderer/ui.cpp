@@ -377,6 +377,17 @@ namespace rasm
         if (ui->draws.empty())
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
+        // Tier B binds the textures the draws sample: ImGui's own (a texture of the application, in a UI image, is the
+        // graph's when the pass reads its render target).
+        if (ctx.bindsPassTextures())
+        {
+            for (const UiDraw &draw : ui->draws)
+            {
+                const auto found = ui->textures.find(draw.texture & ~SRGB_TEXTURE_BIT);
+                if (found != ui->textures.end())
+                    ctx.addPassTextures(commandBuffer, &found->second, 1);
+            }
+        }
         ctx.bindPipeline(commandBuffer, ui->pipeline);
         ctx.bindDescriptorSet(commandBuffer, ui->pipeline, bindlessDescriptorSet, 0);
         ctx.bindIndexBuffer(commandBuffer, ui->slots[frameCount].indices, 0, Format::U16_UINT);

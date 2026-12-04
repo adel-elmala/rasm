@@ -46,6 +46,7 @@ namespace rasm
         bool                                encodedSwapchain    = false;    // draws the swapchain through its UNORM view (AttachmentOps::encodedColor): the UI pass
         bool                                clearsOutput        = false;    // clears its output face whatever drew it before in the frame: a shadow view's first pass, on maps other views draw too
         bool                                restartsRendering   = false;    // the renderer ends and begins its rendering inside it (the weighted particles of Transparent), so its depth is stored
+        std::vector<TextureHandle>          readTextures;                   // tier B: the textures it reads this frame, which it binds as a group (RenderContext::setPassTextures)
 
         // For Sorting
         uint32_t                inDegree = 0;

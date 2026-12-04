@@ -24,6 +24,7 @@ namespace rasm
         bool                    independentBlend        = false;
         bool                    sampleRateShading       = false;
         bool                    encodedSwapchain        = false;    // the UI draws through the swapchain's UNORM view
+        bool                    conservativeDepth       = true;     // the points' shaders: not on WebGPU (RenderContext::hasConservativeDepth)
     };
 
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);

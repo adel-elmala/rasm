@@ -91,8 +91,8 @@ groupshared uint    visibleLodTriangles[CULL_GROUP_SIZE];    // at the picked LO
 groupshared uint    visibleLods[CULL_GROUP_SIZE];          // MAX_MESH_LODS for a culled draw
 groupshared uint    groupChunks[CULL_GROUP_SIZE];          // a draw's chunks, 0 when it is not drawn by meshlets
 groupshared uint    groupMeshlets[CULL_GROUP_SIZE];        // a draw's meshlets, at its LOD
-groupshared uint    groupNearest;                          // the group's kept weighted draws' view depths (getDepthBits)
-groupshared uint    groupFarthest;
+groupshared GroupAtomic groupNearest;                        // the group's kept weighted draws' view depths (getDepthBits)
+groupshared GroupAtomic groupFarthest;
 groupshared uint    partialSums[CULL_GROUP_SIZE];
 groupshared uint    partialChunks[CULL_GROUP_SIZE];
 groupshared uint    partialMeshlets[CULL_GROUP_SIZE];
@@ -254,8 +254,8 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
     if (threadId.x == 0)
     {
-        groupNearest    = 0xFFFFFFFF;
-        groupFarthest   = 0;
+        groupAtomicStore(groupNearest, 0xFFFFFFFF);
+        groupAtomicStore(groupFarthest, 0);
     }
 
     visibleFlags[threadId.x]            = visible ? 1 : 0;
@@ -329,14 +329,14 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     {
         if (nearestBits <= farthestBits)
         {
-            InterlockedMin(groupNearest, nearestBits);
-            InterlockedMax(groupFarthest, farthestBits);
+            groupAtomicMin(groupNearest, nearestBits);
+            groupAtomicMax(groupFarthest, farthestBits);
         }
         GroupMemoryBarrierWithGroupSync();
-        if (threadId.x == 0 && groupNearest <= groupFarthest)
+        if (threadId.x == 0 && groupAtomicLoad(groupNearest) <= groupAtomicLoad(groupFarthest))
         {
-            atomicMin((*scene).weightedRangePtr, 0, groupNearest);
-            atomicMax((*scene).weightedRangePtr, 1, groupFarthest);
+            atomicMin((*scene).weightedRangePtr, 0, groupAtomicLoad(groupNearest));
+            atomicMax((*scene).weightedRangePtr, 1, groupAtomicLoad(groupFarthest));
         }
     }
 }

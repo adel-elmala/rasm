@@ -1,4 +1,5 @@
 #include "renderer/slangCompiler.h"
+#include "renderer/wgslPrune.h"
 
 #include "platform/paths.h"
 
@@ -32,6 +33,14 @@ namespace rasm
         // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
         constexpr const char *WGSL_UNIFORM = "var<uniform>";
         constexpr const char *WGSL_PUSH_CONSTANTS = "@binding(0) @group(0) ";
+        // A texture sample's derivatives in control flow that WGSL cannot prove uniform (a material's texture, picked in a
+        // switch around the sample) are as defined as on SPIR-V and DXIL: the same rule, no error (gpuPtr.slang).
+        constexpr const char *WGSL_DIAGNOSTICS = "diagnostic(off, derivative_uniformity); ";
+        // A render pipeline's stages see the storage pools read-only (a vertex shader may have no read-write buffer).
+        constexpr const char *WGSL_READ_WRITE_POOL = "var<storage, read_write> gPool";
+        constexpr const char *WGSL_READ_ONLY_POOL = "var<storage, read> gPool";
+        constexpr const char *WGSL_INTERPOLATE = "@interpolate(";
+        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 2"; // a change to pruneWgsl's rules changes it, so cached WGSL is made again
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
@@ -57,6 +66,32 @@ namespace rasm
                 }
                 line = end + 1;
             }
+            code.assign(text.begin(), text.end());
+        }
+
+        // The derivatives' diagnostic first, then the pools read-only in a vertex or fragment shader. Slang 2026.2 also
+        // copies a varying's @interpolate onto the field of a struct that is no stage's input, where Tint refuses it
+        // ("@interpolate can only be used with @location"): a line with no @location loses it. Last, the loads nothing
+        // reads go (pruneWgsl).
+        void finishWgsl(std::vector<uint8_t> &code, SlangStage stage)
+        {
+            std::string text = WGSL_DIAGNOSTICS + std::string(code.begin(), code.end());
+            if (stage == SLANG_STAGE_VERTEX || stage == SLANG_STAGE_FRAGMENT)
+            {
+                for (size_t at = text.find(WGSL_READ_WRITE_POOL); at != std::string::npos; at = text.find(WGSL_READ_WRITE_POOL, at))
+                    text.replace(at, std::strlen(WGSL_READ_WRITE_POOL), WGSL_READ_ONLY_POOL);
+            }
+            for (size_t at = text.find(WGSL_INTERPOLATE); at != std::string::npos; at = text.find(WGSL_INTERPOLATE, at))
+            {
+                const size_t lineStart = text.rfind('\n', at) + 1;
+                const size_t lineEnd = std::min(text.find('\n', at), text.size());
+                const size_t close = text.find(')', at);
+                if (text.substr(lineStart, lineEnd - lineStart).find("@location(") == std::string::npos && close < lineEnd)
+                    text.erase(at, close + 1 - at);
+                else
+                    ++at;
+            }
+            pruneWgsl(text);
             code.assign(text.begin(), text.end());
         }
 
@@ -181,11 +216,19 @@ namespace rasm
 
         // A struct's name with its namespaces and generic arguments, so two structs a program reaches never share one.
         // A struct at global scope, like every RASM struct, keeps its plain name.
-        std::string getStructName(slang::TypeLayoutReflection *layout)
+        std::string getTypeName(slang::TypeReflection *type)
         {
             Slang::ComPtr<slang::IBlob> fullName;
-            if (layout->getType() && SLANG_SUCCEEDED(layout->getType()->getFullName(fullName.writeRef())) && fullName && fullName->getBufferSize() > 0)
+            if (SLANG_SUCCEEDED(type->getFullName(fullName.writeRef())) && fullName && fullName->getBufferSize() > 0)
                 return std::string(static_cast<const char *>(fullName->getBufferPointer()), strnlen(static_cast<const char *>(fullName->getBufferPointer()), fullName->getBufferSize()));
+            const char *name = type->getName();
+            return name ? name : "";
+        }
+
+        std::string getStructName(slang::TypeLayoutReflection *layout)
+        {
+            if (layout->getType())
+                return getTypeName(layout->getType());
             const char *name = layout->getName();
             return name ? name : "";
         }
@@ -202,21 +245,206 @@ namespace rasm
             return held && held->getKind() == Kind::Struct ? getStructName(held) : "";
         }
 
-        // Every struct the layout reaches, through fields, arrays and pointers (GpuPtr on DXIL), by name. A struct seen
-        // before is skipped, which also ends pointer cycles.
-        void collectStructLayouts(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout, StructLayouts &layouts)
+        struct ScalarLayout
+        {
+            uint32_t size = 0;
+            uint32_t alignment = 1;
+        };
+
+        uint32_t getScalarBytes(slang::TypeReflection::ScalarType type)
+        {
+            using Scalar = slang::TypeReflection::ScalarType;
+            switch (type)
+            {
+            case Scalar::Float16:
+            case Scalar::Int16:
+            case Scalar::UInt16:
+                return 2;
+            case Scalar::Float64:
+            case Scalar::Int64:
+            case Scalar::UInt64:
+                return 8;
+            default:
+                return 4;
+            }
+        }
+
+        bool isGpuPtrType(slang::TypeReflection *type)
+        {
+            const char *name = type->getName();
+            return type->getKind() == slang::TypeReflection::Kind::Struct && name && std::strcmp(name, "GpuPtr") == 0;
+        }
+
+        slang::TypeReflection *getPointeeType(slang::TypeReflection *type)
+        {
+            slang::GenericReflection *generic = type->getGenericContainer();
+            return generic && generic->getTypeParameterCount() == 1 ? generic->getConcreteType(generic->getTypeParameter(0)) : nullptr;
+        }
+
+        // What WGSL's GpuPtr<T> reads (gpuPtr.slang): Slang's Load<T> from a pool's words, which lays T out like C++'s
+        // scalar layout, each value at a multiple of its scalar's size, not with WGSL's own struct rules.
+        ScalarLayout getScalarLayout(slang::TypeReflection *type)
+        {
+            using Kind = slang::TypeReflection::Kind;
+            switch (type->getKind())
+            {
+            case Kind::Scalar:
+            case Kind::Vector:
+            case Kind::Matrix:
+            {
+                const uint32_t bytes = getScalarBytes(type->getScalarType());
+                const uint32_t count = type->getKind() == Kind::Scalar ? 1 : type->getKind() == Kind::Vector ? static_cast<uint32_t>(type->getElementCount())
+                                                                                                             : type->getRowCount() * type->getColumnCount();
+                return {.size = bytes * count, .alignment = bytes};
+            }
+            case Kind::Enum:
+                return {.size = 4, .alignment = 4};
+            case Kind::Array:
+            {
+                const ScalarLayout element = getScalarLayout(type->getElementType());
+                return {.size = element.size * static_cast<uint32_t>(type->getElementCount()), .alignment = element.alignment};
+            }
+            case Kind::Struct:
+            {
+                ScalarLayout layout;
+                for (unsigned int i = 0; i < type->getFieldCount(); ++i)
+                {
+                    const ScalarLayout field = getScalarLayout(type->getFieldByIndex(i)->getType());
+                    layout.size = (layout.size + field.alignment - 1) / field.alignment * field.alignment + field.size;
+                    layout.alignment = std::max(layout.alignment, field.alignment);
+                }
+                layout.size = (layout.size + layout.alignment - 1) / layout.alignment * layout.alignment;
+                return layout;
+            }
+            default:
+                return {};
+            }
+        }
+
+        uint32_t getScalarFieldOffset(slang::TypeReflection *type, unsigned int index)
+        {
+            uint32_t offset = 0;
+            for (unsigned int i = 0; i <= index; ++i)
+            {
+                const ScalarLayout field = getScalarLayout(type->getFieldByIndex(i)->getType());
+                offset = (offset + field.alignment - 1) / field.alignment * field.alignment;
+                if (i < index)
+                    offset += field.size;
+            }
+            return offset;
+        }
+
+        // flattenFields for a scalar layout.
+        void flattenScalarFields(slang::TypeReflection *type, const std::string &name, uint32_t offset, std::vector<StructField> &fields)
+        {
+            using Kind = slang::TypeReflection::Kind;
+            const char *typeName = type->getName();
+            StructField field = {.name = name, .typeName = typeName ? typeName : "", .offset = offset, .size = getScalarLayout(type).size};
+            if (isGpuPtrType(type))
+            {
+                field.type = FieldType::POINTER;
+                field.typeName = "pointer";
+                fields.push_back(field);
+                return;
+            }
+            switch (type->getKind())
+            {
+            case Kind::Struct:
+                for (unsigned int i = 0; i < type->getFieldCount(); ++i)
+                {
+                    auto member = type->getFieldByIndex(i);
+                    flattenScalarFields(member->getType(), name.empty() ? member->getName() : name + "." + member->getName(), offset + getScalarFieldOffset(type, i), fields);
+                }
+                return;
+            case Kind::Array:
+                for (size_t i = 0; i < type->getElementCount(); ++i)
+                    flattenScalarFields(type->getElementType(), name + "[" + std::to_string(i) + "]", offset + static_cast<uint32_t>(i) * getScalarLayout(type->getElementType()).size, fields);
+                return;
+            case Kind::Enum:
+                field.type = FieldType::UINT;
+                break;
+            case Kind::Scalar:
+                field.type = getFieldType(type);
+                break;
+            case Kind::Vector:
+                field.type = getFieldType(type);
+                field.count = static_cast<uint32_t>(type->getElementCount());
+                field.columns = field.count;
+                field.typeName = getScalarName(field.type) + std::to_string(field.count);
+                break;
+            case Kind::Matrix:
+                field.type = getFieldType(type);
+                field.count = type->getRowCount() * type->getColumnCount();
+                field.columns = type->getColumnCount();
+                field.typeName = getScalarName(field.type) + std::to_string(type->getRowCount()) + "x" + std::to_string(type->getColumnCount());
+                break;
+            default:
+                break;
+            }
+            fields.push_back(field);
+        }
+
+        std::string scalarMemberStructName(slang::TypeReflection *type)
+        {
+            using Kind = slang::TypeReflection::Kind;
+            slang::TypeReflection *held = isGpuPtrType(type) ? getPointeeType(type) : type->getKind() == Kind::Struct ? type
+                                                                                                                      : type->getElementType();
+            return held && held->getKind() == Kind::Struct ? getTypeName(held) : "";
+        }
+
+        // collectStructLayouts for what WGSL's GpuPtr reaches, in the scalar layout.
+        void collectScalarStructLayouts(slang::TypeReflection *type, StructLayouts &layouts)
+        {
+            using Kind = slang::TypeReflection::Kind;
+            if (!type)
+                return;
+            if (isGpuPtrType(type))
+            {
+                collectScalarStructLayouts(getPointeeType(type), layouts);
+                return;
+            }
+            if (type->getKind() == Kind::Array)
+            {
+                collectScalarStructLayouts(type->getElementType(), layouts);
+                return;
+            }
+            if (type->getKind() != Kind::Struct)
+                return;
+            const std::string name = getTypeName(type);
+            if (name.empty() || layouts.count(name) > 0)
+                return;
+            StructLayout &structLayout = layouts[name];
+            structLayout.size = getScalarLayout(type).size;
+            for (unsigned int i = 0; i < type->getFieldCount(); ++i)
+            {
+                auto member = type->getFieldByIndex(i);
+                structLayout.members.push_back({.name = member->getName(), .offset = getScalarFieldOffset(type, i), .structName = scalarMemberStructName(member->getType())});
+            }
+            flattenScalarFields(type, "", 0, structLayout.fields);
+            for (unsigned int i = 0; i < type->getFieldCount(); ++i)
+                collectScalarStructLayouts(type->getFieldByIndex(i)->getType(), layouts);
+        }
+
+        // Every struct the layout reaches, through fields, arrays and pointers (GpuPtr on DXIL and WGSL), by name. A struct
+        // seen before is skipped, which also ends pointer cycles. On WGSL what a GpuPtr reaches has the scalar layout.
+        void collectStructLayouts(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout, StructLayouts &layouts, bool wgsl)
         {
             using Kind = slang::TypeReflection::Kind;
             if (!layout)
                 return;
+            if (wgsl && isGpuPtr(layout))
+            {
+                collectScalarStructLayouts(getPointeeType(layout->getType()), layouts);
+                return;
+            }
             if (isGpuPtr(layout) || layout->getKind() == Kind::Pointer)
             {
-                collectStructLayouts(program, getPointee(program, layout), layouts);
+                collectStructLayouts(program, getPointee(program, layout), layouts, wgsl);
                 return;
             }
             if (layout->getKind() == Kind::Array)
             {
-                collectStructLayouts(program, layout->getElementTypeLayout(), layouts);
+                collectStructLayouts(program, layout->getElementTypeLayout(), layouts, wgsl);
                 return;
             }
             if (layout->getKind() != Kind::Struct)
@@ -235,7 +463,7 @@ namespace rasm
             }
             flattenFields(layout, "", 0, structLayout.fields);
             for (unsigned int i = 0; i < layout->getFieldCount(); ++i)
-                collectStructLayouts(program, layout->getFieldByIndex(i)->getTypeLayout(), layouts);
+                collectStructLayouts(program, layout->getFieldByIndex(i)->getTypeLayout(), layouts, wgsl);
         }
 
         void hashOptions(CacheKey &key, const slang::CompilerOptionEntry *options, uint32_t count)
@@ -481,7 +709,7 @@ namespace rasm
                 continue;
             slang::TypeLayoutReflection *pcLayout = parameter->getTypeLayout()->getElementTypeLayout();
             shader.pushConstants = pcLayout ? getStructName(pcLayout) : "";
-            collectStructLayouts(programLayout, pcLayout, shader.layouts);
+            collectStructLayouts(programLayout, pcLayout, shader.layouts, context.target == ShaderCompiler::Target::WGSL);
         }
 
         constexpr SlangInt TARGET_INDEX = 0;
@@ -506,7 +734,10 @@ namespace rasm
         const auto *code = static_cast<const uint8_t *>(compiledBlob->getBufferPointer());
         shader.code.assign(code, code + compiledBlob->getBufferSize());
         if (context.target == ShaderCompiler::Target::WGSL)
+        {
             bindPushConstants(shader.code, shader.pushConstants);
+            finishWgsl(shader.code, programLayout->getEntryPointByIndex(0)->getStage());
+        }
         return true;
     }
 
@@ -530,6 +761,10 @@ namespace rasm
         {
             hashString(key, WGSL_DEFINE);
             hashString(key, WGSL_PUSH_CONSTANTS);
+            hashString(key, WGSL_DIAGNOSTICS);
+            hashString(key, WGSL_READ_ONLY_POOL);
+            hashString(key, WGSL_INTERPOLATE);
+            hashString(key, WGSL_PRUNE_VERSION);
         }
         else
         {

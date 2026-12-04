@@ -1,10 +1,11 @@
 """Every shader of the warm-up list compiled to WGSL and checked by Dawn's Tint: the WebGPU spike's measure of how far
-the shaders are from WebGPU (development plan, phase 6, PR 9), and the list PR 10 works through. Not a must-pass yet.
+the shaders are from WebGPU (development plan, phase 6, PR 9 and 10). Not a must-pass: the shaders that still fail use a
+part tier B lacks (64-bit atomics, conservative depth) or wait for the PR of their feature (the plan's PR 10 entry).
 
     python tools/wgsl_check.py [--cook <rasm-cook>] [--shaders shaders] [--jobs N]
 
 It runs rasm-cook shaders --target wgsl in N processes, each with --shard i/N: each shader is compiled by Slang, its
-structs are compared with the C++ ones (Slang's WGSL layout), and its WGSL is given to Tint through a headless WebGPU
+structs are compared with the C++ ones (the scalar layout GpuPtr reads on WGSL), and its WGSL is given to Tint through a headless WebGPU
 device on Dawn's Null backend, which needs no GPU (rasm-cook built with -DRASM_WEBGPU=ON). Each shard writes a line per shader to build/wgsl/report-<i>.txt; this
 script merges them into build/wgsl/report.txt and prints how many pass each step and the causes of the failures,
 grouped by their first error with the numbers and names taken out. The exit code is 0 unless a process fails.
@@ -79,12 +80,15 @@ def main():
     rows.sort(key=lambda row: (row[0], row[1], row[2]))
     (OUT / "report.txt").write_text("".join("\t".join(row) + "\n" for row in rows), encoding="utf-8")
 
+    skipped = [row for row in rows if row[3] == "skipped"]
+    rows = [row for row in rows if row[3] != "skipped"]
     total = len(rows)
     slang = sum(row[3] == "ok" for row in rows)
     structs = sum(row[4] == "ok" for row in rows)
     tint = sum(row[5] == "ok" for row in rows)
     passed = sum(row[3] == "ok" and row[4] == "ok" and row[5] == "ok" for row in rows)
-    print(f"{total} shaders of the warm-up list, WGSL (Slang, then Dawn's Tint), {time.monotonic() - start:.0f} s:")
+    print(f"{total} shaders of the warm-up list, WGSL (Slang, then Dawn's Tint), {time.monotonic() - start:.0f} s "
+          f"({len(skipped)} task and mesh shaders left out: WebGPU has none):")
     print(f"  Slang compiles {slang}, structs match C++ {structs}, Tint takes {tint}, all three {passed}")
     causes = Counter()
     examples = defaultdict(list)

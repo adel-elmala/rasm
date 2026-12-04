@@ -46,11 +46,18 @@ namespace rasm
             return false;
         }
 
-        // One texel per thread, on every layer: 6 for a cube, 1 for the LUT.
+        // One texel per thread, on every layer: 6 for a cube, 1 for the LUT. Tier B binds what the dispatch reads and writes:
+        // the sampled source, or the storage image of the mip before for a downsample, and the target.
         void dispatchBake(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline, const DescriptorSetHandle &bindlessSet,
-                          const gfx::EnvironmentPushConstants &pushConstants, uint32_t layers)
+                          const gfx::EnvironmentPushConstants &pushConstants, uint32_t layers, const TextureHandle &source = {}, bool storageSource = false)
         {
             const uint32_t groups = (pushConstants.size + BAKE_GROUP_SIZE - 1) / BAKE_GROUP_SIZE;
+            if (ctx.bindsPassTextures())
+            {
+                const uint32_t slots[2] = {pushConstants.target, pushConstants.source};
+                ctx.setPassTextures(commandBuffer, &source, source.isValid() ? 1 : 0);
+                ctx.addPassStorageImages(commandBuffer, bindlessSet, slots, storageSource ? 2 : 1);
+            }
             ctx.bindPipeline(commandBuffer, pipeline);
             ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessSet, 0);
             ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
@@ -76,13 +83,13 @@ namespace rasm
                 return false;
 
             dispatchBake(ctx, commandBuffer, environments.cubePipeline, bindlessSet,
-                         {.source = environment.sourceSlot, .target = ENVIRONMENT_STORAGE_SLOT, .size = environment.cubeSize}, CUBE_FACES);
+                         {.source = environment.sourceSlot, .target = ENVIRONMENT_STORAGE_SLOT, .size = environment.cubeSize}, CUBE_FACES, environment.source);
             for (uint32_t mip = 1; mip < cubeMips; ++mip)
             {
                 // Each mip reads the one the dispatch before wrote; the cube stays in STORAGE meanwhile.
                 ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
                 dispatchBake(ctx, commandBuffer, environments.downsamplePipeline, bindlessSet,
-                             {.source = ENVIRONMENT_STORAGE_SLOT + mip - 1, .target = ENVIRONMENT_STORAGE_SLOT + mip, .size = environment.cubeSize >> mip}, CUBE_FACES);
+                             {.source = ENVIRONMENT_STORAGE_SLOT + mip - 1, .target = ENVIRONMENT_STORAGE_SLOT + mip, .size = environment.cubeSize >> mip}, CUBE_FACES, {}, true);
             }
 
             ok = ctx.transitionImageLayout(commandBuffer, environment.cube, TextureUsage::SAMPLED) &&
@@ -94,10 +101,11 @@ namespace rasm
             {
                 const float roughness = static_cast<float>(mip) / static_cast<float>(SPECULAR_MIPS - 1);
                 dispatchBake(ctx, commandBuffer, environments.specularPipeline, bindlessSet,
-                             {.source = environment.cubeSlot, .target = specularSlot + mip, .roughness = roughness, .size = environment.specularSize >> mip}, CUBE_FACES);
+                             {.source = environment.cubeSlot, .target = specularSlot + mip, .roughness = roughness, .size = environment.specularSize >> mip}, CUBE_FACES,
+                             environment.cube);
             }
             dispatchBake(ctx, commandBuffer, environments.irradiancePipeline, bindlessSet,
-                         {.source = environment.cubeSlot, .target = irradianceSlot, .size = IRRADIANCE_CUBE_SIZE}, CUBE_FACES);
+                         {.source = environment.cubeSlot, .target = irradianceSlot, .size = IRRADIANCE_CUBE_SIZE}, CUBE_FACES, environment.cube);
             return ctx.transitionImageLayout(commandBuffer, environment.specular, TextureUsage::SAMPLED) &&
                    ctx.transitionImageLayout(commandBuffer, environment.irradiance, TextureUsage::SAMPLED);
         }

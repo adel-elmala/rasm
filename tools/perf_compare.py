@@ -33,7 +33,7 @@ Delete build/perf and run `git worktree prune` to free the space.
 
 --backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
 backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, and the tests) into build/perf/<sha>-<backends>. WebGPU is measured once
-per Dawn backend that --dawn names (RASM_WEBGPU_BACKEND), and runs the backend_* tests only so far (its default). Its workloads are the examples it names, run
+per Dawn backend that --dawn names (RASM_WEBGPU_BACKEND), and runs the backend_* tests and examples 01 and 04 so far (its default). Its workloads are the examples it names, run
 with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
 full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
 GPU-driven scenes of examples 01, 02, 04, 05, 09 and 11 are the default (development plan, phase 6, PR 7). Nothing is
@@ -56,8 +56,8 @@ PERF = ROOT / "build" / "perf"
 SCRIPT = "tools/perf_compare.py"
 EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_point_cloud", "31_oit", "36_animation_player", "39_decals"]
 BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "02_gltf", "04_compute", "05_city", "09_gltf_materials", "11_many_lights"]
-# WebGPU runs the backend_* tests only so far (phase 6, PR 9).
-WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen"]
+# WebGPU runs the backend_* tests and examples 01 and 04 so far (phase 6, PR 10).
+WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "04_compute"]
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0

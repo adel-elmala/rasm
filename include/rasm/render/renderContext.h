@@ -150,8 +150,22 @@ namespace rasm
         // Bytes from one indexed indirect draw record to the next, the draw's 5 words last: 20 (the DrawInfo) on Vulkan
         // and D3D12, whose ExecuteIndirect counts the draw's index itself.
         uint32_t                            getIndirectDrawStride() const;
-        // The largest buffer shaders may reach, in bytes: Vulkan's maxBufferSize, D3D12's 512 MiB raw views; 0 without a device.
+        // The largest buffer shaders may reach, in bytes: Vulkan's maxBufferSize, D3D12's 512 MiB raw views, WebGPU's largest
+        // storage binding; 0 without a device.
         uint64_t                            getMaxStorageBufferSize() const;
+        // drawIndexedIndirectCount: Vulkan and D3D12; not WebGPU (tier B).
+        bool                                hasIndirectDrawCount() const;
+        // A pixel shader's conservative depth (SV_DepthLessEqual), which the points' shaders write: not on WebGPU.
+        bool                                hasConservativeDepth() const;
+        // Tier B (WebGPU) has no bindless textures: a pass's shaders sample only the textures the pass names, which it
+        // binds as a group of slots (docs/guides/webgpu.html). The render graph names the textures each pass reads; a
+        // pass that samples others (a loaded texture, the scene's materials) adds them, and one whose dispatches write
+        // storage images names their slots in the bindless set. True on WebGPU; on Vulkan and D3D12 the calls do nothing,
+        // as every bindless texture and storage image is there.
+        bool                                bindsPassTextures() const;
+        void                                setPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
+        void                                addPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
+        void                                addPassStorageImages(const CommandBufferHandle& commandBuffer, const DescriptorSetHandle& bindlessSet, const uint32_t* slots, uint32_t count);
         // At the window's pixel size now.
         [[nodiscard]] SwapchainStatus       recreateSwapchain(const Window& window);
         bool                                beginRendering(const CommandBufferHandle& commandBuffer, const TextureHandle* colorAttachments, uint32_t colorCount, TextureHandle depthAttachment, const glm::vec4& clearColor, const AttachmentOps& ops = {}, uint32_t face = 0);
