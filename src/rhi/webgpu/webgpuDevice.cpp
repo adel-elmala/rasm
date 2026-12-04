@@ -693,14 +693,17 @@ namespace rasm::rhi
         return swapchain;
     }
 
-    // Without timestamp-query the pool is made and reads nothing (hasTimestamps is false).
+    // Without timestamp-query there is no pool, as on Vulkan (hasTimestamps is false).
     QueryPool *WebGPUDevice::createTimestampQueryPool(uint32_t count, const std::string &name)
     {
+        if (!timestamps)
+        {
+            spdlog::error("WebGPU: the timer '{}' needs timestamp-query, which the adapter lacks.", name);
+            return nullptr;
+        }
         auto *pool = new WebGPUQueryPool();
         pool->count = count;
         pool->nanoseconds.assign(count, 0);
-        if (!timestamps)
-            return pool;
         const WGPUQuerySetDescriptor querySetDesc = {.label = toStringView(name), .type = WGPUQueryType_Timestamp, .count = count};
         const std::string resolveName = name + " Resolve";
         const std::string readbackName = name + " Readback";

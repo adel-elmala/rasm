@@ -6,6 +6,14 @@
 
 #include <string>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
 namespace rasm::rhi
 {
     WebGPUSwapchain::WebGPUSwapchain(WebGPUDevice &device, const NativeWindow &window) : device(device), window(window) {}
@@ -29,7 +37,9 @@ namespace rasm::rhi
             spdlog::error("WebGPU: a surface needs a Windows window (NativeWindowType::WINDOWS) so far.");
             return false;
         }
-        WGPUSurfaceSourceWindowsHWND source = {.chain = {.sType = WGPUSType_SurfaceSourceWindowsHWND}, .hinstance = window.display, .hwnd = window.window};
+        // A null display is the executable's own instance (NativeWindow), as the Vulkan surface takes it.
+        void *instance = window.display != nullptr ? window.display : static_cast<void *>(GetModuleHandleW(nullptr));
+        WGPUSurfaceSourceWindowsHWND source = {.chain = {.sType = WGPUSType_SurfaceSourceWindowsHWND}, .hinstance = instance, .hwnd = window.window};
         const WGPUSurfaceDescriptor surfaceDesc = {.nextInChain = &source.chain, .label = toStringView("RASM Surface")};
         surface = wgpuInstanceCreateSurface(device.getInstance(), &surfaceDesc);
         if (surface == nullptr)

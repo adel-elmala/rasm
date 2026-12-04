@@ -189,10 +189,13 @@ namespace rasm::rhi
         viewportSet = true;
     }
 
+    // WebGPU's rectangle starts at 0: a part left of or above the target is cut off, as Vulkan and D3D12 cut it.
     void WebGPUCommandBuffer::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)
     {
         const uint32_t left = static_cast<uint32_t>(std::max(x, 0));
         const uint32_t top = static_cast<uint32_t>(std::max(y, 0));
+        width -= std::min(width, left - static_cast<uint32_t>(x));
+        height -= std::min(height, top - static_cast<uint32_t>(y));
         if (pass != nullptr)
         {
             wgpuRenderPassEncoderSetScissorRect(pass, left, top, width, height);
@@ -353,6 +356,12 @@ namespace rasm::rhi
         WGPUBuffer destination = static_cast<WebGPUBuffer *>(dst)->buffer;
         const uint32_t rowBytes = width * getFormatBlock(texture->desc.format).bytes;
         const bool packed = rowBytes % COPY_ROW_ALIGNMENT == 0;
+        // The padded rows go on with a buffer copy per row, whose size WebGPU wants a multiple of 4 bytes.
+        if (!packed && rowBytes % 4 != 0)
+        {
+            spdlog::error("WebGPU: a readback of '{}' with rows of {} bytes, not a multiple of 4, is not supported yet: it comes with phase 6 PR 10.", texture->desc.name, rowBytes);
+            return;
+        }
         const uint32_t rowPitch = static_cast<uint32_t>(alignUp(rowBytes, COPY_ROW_ALIGNMENT));
         WGPUBuffer rows = destination;
         if (!packed)

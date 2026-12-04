@@ -7,6 +7,7 @@
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -37,13 +38,25 @@ namespace rasm
 
     namespace
     {
-        // A line that starts with var<uniform> declares a uniform with no binding: Slang writes the bindings first.
-        void bindPushConstants(std::vector<uint8_t> &code)
+        // The push constants' declaration: a line "var<uniform> <name> : <struct>_<layout>;" of the push constants'
+        // struct (Slang names the WGSL struct after it) with no binding, which Slang puts at a line's start. Any other
+        // uniform keeps its own binding, or Tint names it.
+        void bindPushConstants(std::vector<uint8_t> &code, const std::string &pushConstants)
         {
+            if (pushConstants.empty())
+                return;
             std::string text(code.begin(), code.end());
-            const std::string declaration = std::string("\n") + WGSL_UNIFORM;
-            for (size_t at = text.find(declaration); at != std::string::npos; at = text.find(declaration, at + declaration.size()))
-                text.insert(at + 1, WGSL_PUSH_CONSTANTS);
+            size_t line = 0;
+            while (line < text.size())
+            {
+                const size_t end = std::min(text.find('\n', line), text.size());
+                if (text.compare(line, std::strlen(WGSL_UNIFORM), WGSL_UNIFORM) == 0 && text.find(": " + pushConstants + "_", line) < end)
+                {
+                    text.insert(line, WGSL_PUSH_CONSTANTS);
+                    break;
+                }
+                line = end + 1;
+            }
             code.assign(text.begin(), text.end());
         }
 
@@ -493,7 +506,7 @@ namespace rasm
         const auto *code = static_cast<const uint8_t *>(compiledBlob->getBufferPointer());
         shader.code.assign(code, code + compiledBlob->getBufferSize());
         if (context.target == ShaderCompiler::Target::WGSL)
-            bindPushConstants(shader.code);
+            bindPushConstants(shader.code, shader.pushConstants);
         return true;
     }
 

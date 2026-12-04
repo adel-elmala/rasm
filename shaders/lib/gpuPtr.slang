@@ -171,7 +171,8 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<
 // words, the C++ uint64_t's low one a byte offset (x), its high one a storage pool's slot (y). The pools are POOL_COUNT buffers in group 0 after the push constants, read as
 // words (array<u32>) with Slang's Load<T>, which keeps C++'s scalar layout where WGSL's own structs align a vec3 to 16
 // bytes. WGSL has no Interlocked* functions on such words, and WebGPU refuses a second, atomic view of a written
-// binding, so atomics reach their words through a pool of their own, bound only as atomic<u32>.
+// binding, so atomics reach their words through a pool of their own, bound only as atomic<u32>. 0 is null here too: pool
+// 0 never hands out its first bytes.
 
 static const uint POOL_COUNT = 6;
 
@@ -216,6 +217,10 @@ struct GpuPtr<T>
             }
         }
     }
+
+    // A value of type V at a byte offset from the reference, for storeField and loadArrayField.
+    __generic<V> void storeAt(uint offset, V value)             { GpuPtr<V> at = { uint2(bits.x + offset, bits.y) }; at[0] = value; }
+    __generic<V> V loadAt(uint offset, uint index)              { GpuPtr<V> at = { uint2(bits.x + offset, bits.y) }; return at[index]; }
 }
 
 [ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
@@ -223,8 +228,6 @@ __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> resu
 __generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { uint2(p.bits.x + uint(count * int(sizeof(T))), p.bits.y) }; return result; }
 __generic<T> bool isNull(GpuPtr<T> p)                           { return all(p.bits == 0); }
 __generic<T> bool notNull(GpuPtr<T> p)                          { return any(p.bits != 0); }
-__generic<T, V> void storeAt(GpuPtr<T> p, uint offset, V value) { GpuPtr<V> at = { uint2(p.bits.x + offset, p.bits.y) }; at[0] = value; }
-__generic<V, T> V loadAt(GpuPtr<T> p, uint offset, uint index)  { GpuPtr<V> at = { uint2(p.bits.x + offset, p.bits.y) }; return at[index]; }
 
 uint getAtomicWord(GpuPtr<uint> p, uint index)                  { return (p.bits.x + index * 4) / 4; }
 
@@ -247,13 +250,13 @@ void atomicMaxWord(uint word, uint value)                                       
 void atomicMaxWord(uint word, uint value, out uint original)                    { original = gAtomicPool[word].max(value); }
 void atomicCompareExchangeWord(uint word, uint compare, uint value, out uint original) { original = gAtomicPool[word].compareExchange(compare, value); }
 
-#define storeField(p, field, offset, value)                     storeAt(p, offset, value)
+#define storeField(p, field, offset, value)                     (p).storeAt(offset, value)
 #define atomicAddField(p, field, offset, ...)                   atomicAddWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
 #define atomicMinField(p, field, offset, ...)                   atomicMinWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
 #define atomicMaxField(p, field, offset, ...)                   atomicMaxWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
 #define atomicCompareExchangeField(p, field, offset, ...)       atomicCompareExchangeWord(((p).bits.x + (offset)) / 4, __VA_ARGS__)
 #define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
-#define loadArrayField(p, field, offset, index, Type)           loadAt<Type>(p, offset, index)
+#define loadArrayField(p, field, offset, index, Type)           (p).loadAt<Type>(offset, index)
 #define loadElementArrayField(p, element, field, offset, index, Type)   loadArrayField((p) + (element), field, offset, index, Type)
 
 #define DXIL_UNROLL
@@ -331,7 +334,8 @@ Texture2D<float4> getSlotTexture(uint slot)
 
 BindlessTexture getTexture(uint index)
 {
-    BindlessTexture result = { getSlotTexture(index & 7), index >= 5 ? gPassSampler : gMaterialSampler };
+    const uint slot = index & 7;
+    BindlessTexture result = { getSlotTexture(slot), slot >= 5 ? gPassSampler : gMaterialSampler };
     return result;
 }
 
