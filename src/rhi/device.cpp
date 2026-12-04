@@ -62,6 +62,9 @@ namespace rasm::rhi
         }
     }
 
+    // Only the D3D12 and WebGPU backends use them: a Vulkan-only build leaves them out (their dead code moved the frame's
+    // code, phase 6 PR 9's perf gate).
+#if defined(RASM_D3D12) || defined(RASM_WEBGPU)
     bool isDepthFormat(Format format)
     {
         return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT || format == Format::D32_SFLOAT_S8_UINT;
@@ -71,6 +74,7 @@ namespace rasm::rhi
     {
         return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT_S8_UINT;
     }
+#endif
 
     // A partial block at the right or bottom edge is stored whole.
     uint64_t getTextureLevelSize(Format format, uint32_t width, uint32_t height)
