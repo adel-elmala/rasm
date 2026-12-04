@@ -712,7 +712,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>A readback and the timestamps map and unmap a buffer per read, a wait each (<code>P43</code>). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Phase 6 PR 11: culling on tier B (no indirect draw count), a bind group per material, shadows. Buffers other than the counters that atomics write (the glyphs' and points' headers, the weighted range) must become <code>gpuAtomics</code> before their passes run on WebGPU (<code>D74</code>); the scene data is read through the pools, not a uniform (<code>P44</code>).</p>
+  <p>A readback and the timestamps map and unmap a buffer per read, a wait each (<code>P43</code>). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Phase 6 PR 11: culling on tier B (no indirect draw count), a bind group per material, shadows. Buffers other than the counters that atomics write (the glyphs' and points' headers, the weighted range) must become <code>gpuAtomics</code> before their passes run on WebGPU (<code>D74</code>), and a pass binds at most 6 2D textures (<code>D75</code>). WGSL loads whole structs, which <code>pruneWgsl</code> cuts down, and the scene data is read through the pools, not a uniform (<code>P44</code>).</p>
 </div>
 
 <h3>Further reading</h3>
