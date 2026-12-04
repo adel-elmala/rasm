@@ -301,14 +301,14 @@ uint getInstanceIndex(uint instanceId)  { return instanceId; }
 // call. A texture the pass did not bind samples as 0.
 static const uint PASS_TEXTURES         = 6;
 static const uint PASS_RAW_TEXTURES     = 2;
-static const uint PASS_CUBE_TEXTURES    = 2;
+static const uint PASS_CUBE_TEXTURES    = 3;
 static const uint PASS_STORAGE_IMAGES   = 2;
 static const uint PASS_STORAGE_SLOT     = 12;           // the storage images' first index in gPassSlots
 static const uint NO_TEXTURE_SLOT       = 0xFFFFFFFF;
 
 struct PassTextureSlots
 {
-    uint4       indices[4];     // 0-5 the 2D textures, 6-7 the raw ones, 8-9 the cubes, 12-13 the storage images
+    uint4       indices[4];     // 0-5 the 2D textures, 6-7 the raw ones, 8-10 the cubes, 12-13 the storage images
 };
 
 [[vk::binding(0, 1)]]  Texture2D<float4>    gPassTexture0;
@@ -329,13 +329,15 @@ struct PassTextureSlots
 [[vk::binding(15, 1)]] SamplerState         gPassSampler7;
 [[vk::binding(16, 1)]] TextureCube<float4>  gPassCubeTexture0;
 [[vk::binding(17, 1)]] TextureCube<float4>  gPassCubeTexture1;
-[[vk::binding(18, 1)]] SamplerState         gPassCubeSampler0;
-[[vk::binding(19, 1)]] SamplerState         gPassCubeSampler1;
-[[vk::binding(20, 1)]] Texture2DMS<float4>  gPassMsTexture;
-[[vk::binding(21, 1)]] Texture2DMS<float>   gPassMsDepthTexture;
-[[vk::binding(22, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage0;
-[[vk::binding(23, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage1;
-[[vk::binding(24, 1)]] ConstantBuffer<PassTextureSlots> gPassSlots;
+[[vk::binding(18, 1)]] TextureCube<float4>  gPassCubeTexture2;
+[[vk::binding(19, 1)]] SamplerState         gPassCubeSampler0;
+[[vk::binding(20, 1)]] SamplerState         gPassCubeSampler1;
+[[vk::binding(21, 1)]] SamplerState         gPassCubeSampler2;
+[[vk::binding(22, 1)]] Texture2DMS<float4>  gPassMsTexture;
+[[vk::binding(23, 1)]] Texture2DMS<float>   gPassMsDepthTexture;
+[[vk::binding(24, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage0;
+[[vk::binding(25, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage1;
+[[vk::binding(26, 1)]] ConstantBuffer<PassTextureSlots> gPassSlots;
 
 uint findTextureSlot(uint index, uint first, uint count)
 {
@@ -369,6 +371,7 @@ uint findTextureSlot(uint index, uint first, uint count)
     {                                                                                                                       \
     case 8:     return c(gPassCubeTexture0, gPassCubeSampler0);                                                             \
     case 9:     return c(gPassCubeTexture1, gPassCubeSampler1);                                                             \
+    case 10:    return c(gPassCubeTexture2, gPassCubeSampler2);                                                             \
     default:    return float4(0.0);                                                                                         \
     }
 
@@ -454,6 +457,8 @@ struct BindlessCubeTexture
             gPassCubeTexture0.GetDimensions(width, height);
         else if (slot == 9)
             gPassCubeTexture1.GetDimensions(width, height);
+        else if (slot == 10)
+            gPassCubeTexture2.GetDimensions(width, height);
     }
     void GetDimensions(uint mip, out uint width, out uint height, out uint levels)
     {
@@ -464,6 +469,8 @@ struct BindlessCubeTexture
             gPassCubeTexture0.GetDimensions(mip, width, height, levels);
         else if (slot == 9)
             gPassCubeTexture1.GetDimensions(mip, width, height, levels);
+        else if (slot == 10)
+            gPassCubeTexture2.GetDimensions(mip, width, height, levels);
     }
 };
 

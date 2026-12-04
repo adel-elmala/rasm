@@ -272,8 +272,18 @@ namespace rasm::rhi
             return false;
         queue = wgpuDeviceGetQueue(device);
         graphicsQueue = std::make_unique<WebGPUQueue>(*this);
+        // Each indirect draw names its instance row in its first instance (D6), which WebGPU ignores, drawing nothing,
+        // without indirect-first-instance. Storage images are read and written as rgba16float, which needs tier 2 (D76).
+        if (!wgpuDeviceHasFeature(device, WGPUFeatureName_IndirectFirstInstance))
+        {
+            spdlog::error("WebGPU: the adapter lacks indirect-first-instance, which tier B's indirect draws need.");
+            return false;
+        }
+        const bool storageTier2 = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureFormatsTier2);
+        if (!storageTier2)
+            spdlog::warn("WebGPU: the adapter lacks texture-formats-tier2, so shaders cannot read and write rgba16float storage images: the BRDF and environment bakes fail.");
         bindings = std::make_unique<WebGPUBindings>();
-        if (!bindings->initialize(device, queue, limits, float32Filterable, wgpuDeviceHasFeature(device, WGPUFeatureName_TextureFormatsTier2)))
+        if (!bindings->initialize(device, queue, limits, float32Filterable, storageTier2))
         {
             spdlog::error("WebGPU: failed to create tier B's bind group layouts.");
             return false;

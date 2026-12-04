@@ -30,7 +30,7 @@ namespace rasm::rhi
     constexpr uint64_t                  ATOMIC_POOL_BYTES           = 4ull << 20;
     constexpr uint32_t                  PASS_TEXTURES               = 6;            // 2D textures a filtering sampler reads
     constexpr uint32_t                  PASS_RAW_TEXTURES           = 2;            // 2D textures read with a nearest sampler: depth, 32-bit floats that do not filter
-    constexpr uint32_t                  PASS_CUBE_TEXTURES          = 2;
+    constexpr uint32_t                  PASS_CUBE_TEXTURES          = 3;            // a scene pass's environment: specular, irradiance and sky
     constexpr uint32_t                  PASS_STORAGE_IMAGES         = 2;
     constexpr uint32_t                  PASS_STORAGE_SLOT           = 12;           // the storage images' first word in gPassSlots
     constexpr uint32_t                  PASS_SLOT_WORDS             = 16;           // gPassSlots: a bindless index per slot, 2D, raw, cubes, then storage images

@@ -471,15 +471,27 @@ namespace rasm::rhi
     void WebGPUCommandBuffer::aliasingBarrier() {}
 
     // Offsets and sizes are multiples of 4 bytes (WebGPU's rule, which RASM's buffers keep); a pool's range starts at its
-    // offset.
+    // offset. WebGPU copies nothing within one buffer, so a copy between two ranges of a pool goes through a buffer of its
+    // own, which the command buffer keeps alive.
     void WebGPUCommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {
         endComputePass();
         const auto *source = static_cast<WebGPUBuffer *>(src);
         for (uint32_t i = 0; i < copyCount; ++i)
         {
-            const auto *destination = static_cast<WebGPUBuffer *>(copies[i].dst);
-            wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copies[i].srcOffset, destination->buffer, destination->offset + copies[i].dstOffset, copies[i].size);
+            const BufferCopy &copy = copies[i];
+            const auto *destination = static_cast<WebGPUBuffer *>(copy.dst);
+            if (source->buffer != destination->buffer)
+            {
+                wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, destination->buffer, destination->offset + copy.dstOffset, copy.size);
+                continue;
+            }
+            const std::string label = name + " Copy Within A Pool";
+            const WGPUBufferDescriptor betweenDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
+            WGPUBuffer between = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &betweenDesc);
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, between, 0, copy.size);
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, between, 0, destination->buffer, destination->offset + copy.dstOffset, copy.size);
+            wgpuBufferRelease(between);
         }
     }
 

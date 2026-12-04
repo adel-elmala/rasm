@@ -181,7 +181,8 @@ namespace rasm
 
         // doubleSided and alphaMode pick the draw run of the material's instances, and an entity with a texture that
         // still loads is not drawn. All are rare, so every entity is checked instead of tracking who uses the material.
-        if (runChanged || texturesLoading)
+        // Tier B binds the textures the draw lists name (Renderer::addSceneTextures), which a new texture changes.
+        if (runChanged || texturesLoading || ctx.bindsPassTextures())
             refreshEntitiesAfterMaterialChange();
     }
 

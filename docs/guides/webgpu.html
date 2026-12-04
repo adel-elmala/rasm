@@ -496,7 +496,7 @@
 <p>Every pipeline has one of two <b>pipeline layouts</b>, render or compute, each of the same four groups. They differ in one thing: a render pipeline sees the pools <b>read-only</b>, because a vertex shader may not have a read-write buffer. The shader compiler declares them so in a vertex or fragment shader's WGSL, and a store from those stages fails in Tint. A read-only view also lets a render pass use a pool as its index buffer and its indirect arguments: a usage scope may read a buffer many ways, as long as nothing writes it.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="The four bind groups. Group 0: binding 0 the push constants, a uniform at a dynamic offset into the command buffer's ring; bindings 1 to 6 the storage pools, read-only in a render pipeline and read-write in a compute one; binding 7 the atomic pool, atomic u32 words, in fragment and compute shaders. Group 1: the pass's textures: bindings 0 to 5 2D textures with a filtering sampler each at 8 to 13, bindings 6 and 7 raw 2D textures with nearest samplers at 14 and 15, two cubes at 16 and 17 with samplers at 18 and 19, a multisampled color and depth texture at 20 and 21, two storage images at 22 and 23, and the slots' bindless indices at 24. Group 2 is empty: the materials' textures come with phase 6 PR 11. Group 3: the draw's index in its indirect call, a uniform at a dynamic offset.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="The four bind groups. Group 0: binding 0 the push constants, a uniform at a dynamic offset into the command buffer's ring; bindings 1 to 6 the storage pools, read-only in a render pipeline and read-write in a compute one; binding 7 the atomic pool, atomic u32 words, in fragment and compute shaders. Group 1: the pass's textures: bindings 0 to 5 2D textures with a filtering sampler each at 8 to 13, bindings 6 and 7 raw 2D textures with nearest samplers at 14 and 15, three cubes at 16 to 18 with samplers at 19 to 21, a multisampled color and depth texture at 22 and 23, two storage images at 24 and 25, and the slots' bindless indices at 26. Group 2 is empty: the materials' textures come with phase 6 PR 11. Group 3: the draw's index in its indirect call, a uniform at a dynamic offset.">
     <rect x="20" y="16" width="355" height="128" rx="6" class="mem o-25"/>
     <text x="36" y="38" class="small mono title">group 0 · per command buffer</text>
     <rect x="36" y="48" width="100" height="40" rx="4" class="hot"/><text x="86" y="66" class="mid small">0 push</text><text x="86" y="82" class="mid small t-faint">dynamic</text>
@@ -509,11 +509,11 @@
     <text x="401" y="38" class="small mono title">group 1 · per pass</text>
     <rect x="401" y="48" width="200" height="34" rx="4" class="shader"/><text x="501" y="70" class="mid small">0-5 2D + filtering samplers</text>
     <rect x="607" y="48" width="122" height="34" rx="4" class="mem"/><text x="668" y="70" class="mid small">6-7 raw + nearest</text>
-    <rect x="401" y="88" width="160" height="34" rx="4" class="accent"/><text x="481" y="110" class="mid small">16-17 cubes</text>
-    <rect x="567" y="88" width="162" height="34" rx="4" class="box"/><text x="648" y="110" class="mid small">20-21 multisampled</text>
-    <rect x="401" y="128" width="160" height="34" rx="4" class="hot o-50"/><text x="481" y="150" class="mid small">22-23 storage images</text>
-    <rect x="567" y="128" width="162" height="34" rx="4" class="cpu"/><text x="648" y="150" class="mid small">24 gPassSlots</text>
-    <text x="401" y="190" class="small">samplers at 8-15 and 18-19, one per slot</text>
+    <rect x="401" y="88" width="160" height="34" rx="4" class="accent"/><text x="481" y="110" class="mid small">16-18 cubes</text>
+    <rect x="567" y="88" width="162" height="34" rx="4" class="box"/><text x="648" y="110" class="mid small">22-23 multisampled</text>
+    <rect x="401" y="128" width="160" height="34" rx="4" class="hot o-50"/><text x="481" y="150" class="mid small">24-25 storage images</text>
+    <rect x="567" y="128" width="162" height="34" rx="4" class="cpu"/><text x="648" y="150" class="mid small">26 gPassSlots</text>
+    <text x="401" y="190" class="small">samplers at 8-15 and 19-21, one per slot</text>
     <text x="401" y="210" class="small">an empty slot binds a 1 x 1 texture</text>
     <text x="401" y="230" class="small">made once per set of views, samplers</text>
     <text x="401" y="250" class="small">and indices, then found in a map</text>
@@ -526,7 +526,7 @@
     <text x="36" y="248" class="small mono title">group 3 · per draw</text>
     <text x="36" y="270" class="small">the draw's index in its call, dynamic offset</text>
   </svg>
-  <figcaption>The layout <code>WebGPUBindings::createLayouts</code> makes and <code>shaders/lib/gpuPtr.slang</code> declares under <code>RASM_WGSL</code>. 7 storage buffers per stage, 12 sampled textures, 10 samplers: within core WebGPU's defaults but the textures (16 by default, 48 on the three adapters here).</figcaption>
+  <figcaption>The layout <code>WebGPUBindings::createLayouts</code> makes and <code>shaders/lib/gpuPtr.slang</code> declares under <code>RASM_WGSL</code>. 7 storage buffers per stage, 13 sampled textures, 11 samplers: within core WebGPU's defaults but the textures (16 by default, 48 on the three adapters here).</figcaption>
 </figure>
 
 <h3>Storage pools</h3>
@@ -581,7 +581,7 @@
     <line x1="190" y1="49" x2="246" y2="49" class="arrow" marker-end="url(#ah)"/>
     <line x1="190" y1="91" x2="246" y2="91" class="arrow" marker-end="url(#ah)"/>
 
-    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 24)</text>
+    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 26)</text>
     <g class="small mono">
       <rect x="250" y="32" width="56" height="34" rx="3" class="shader"/><text x="278" y="54" class="mid">12</text>
       <rect x="250" y="74" width="56" height="34" rx="3" class="shader"/><text x="278" y="96" class="mid">13</text>
@@ -598,10 +598,10 @@
   <figcaption>The index a shader gets stays the bindless one the CPU wrote (<code>getBindlessTextureIndex</code>), so the shaders and the CPU structs are the same on every backend. Each sample switches on the slot it found.</figcaption>
 </figure>
 
-<p>Each texture takes the next slot of its kind (<code>WebGPUBindings::getPassGroup</code>): 6 2D textures that filter, 2 raw ones (depth, and 32-bit floats where <samp>float32-filterable</samp> is missing, read with a nearest sampler), 2 cubes, a multisampled color and depth texture, 2 storage images. A slot's sampler is the one the texture was put in the bindless set with (<code>updateBindlessTexture</code>). A texture past its kind's slots is left out with an error and samples as 0. A sample in a switch is not in uniform control flow, which WGSL calls an error for derivatives: the shader compiler puts <samp>diagnostic(off, derivative_uniformity)</samp> first, the rule of SPIR-V and DXIL.</p>
+<p>Each texture takes the next slot of its kind (<code>WebGPUBindings::getPassGroup</code>): 6 2D textures that filter, 2 raw ones (depth, and 32-bit floats where <samp>float32-filterable</samp> is missing, read with a nearest sampler), 3 cubes, a multisampled color and depth texture, 2 storage images. A slot's sampler is the one the texture was put in the bindless set with (<code>updateBindlessTexture</code>). A texture past its kind's slots is left out with an error and samples as 0. A sample in a switch is not in uniform control flow, which WGSL calls an error for derivatives: the shader compiler puts <samp>diagnostic(off, derivative_uniformity)</samp> first, the rule of SPIR-V and DXIL.</p>
 
 <figure class="lab" data-lab="webgpu-pass-slots" data-title="Bind a pass's textures">
-  <figcaption>Turn textures on for a pass and see the slots they take. Then ask for an index as a shader would: the slot found, or 0 for a texture the pass did not name. Turn on a third cube or a seventh 2D texture to see one left out.</figcaption>
+  <figcaption>Turn textures on for a pass and see the slots they take. Then ask for an index as a shader would: the slot found, or 0 for a texture the pass did not name. Turn on a fourth cube or a seventh 2D texture to see one left out.</figcaption>
 </figure>
 
 <h3>What the shader compiler finishes</h3>

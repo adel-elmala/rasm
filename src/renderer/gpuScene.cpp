@@ -242,6 +242,13 @@ namespace rasm
             return determinant < 0.0f ? CullMode::FRONT : CullMode::BACK;
         }
 
+        // A texture for tier B's pass group, once (Renderer::addSceneTextures).
+        void addOnce(std::vector<TextureHandle> &textures, TextureHandle texture)
+        {
+            if (texture.isValid() && std::find(textures.begin(), textures.end(), texture) == textures.end())
+                textures.push_back(texture);
+        }
+
         // Primitives without a material use the entity's; getMaterial resolves an invalid one to the default material.
         const Material &getSubMeshMaterial(Renderer &engine, const Entity &entity, const SubMesh &subMesh)
         {
@@ -1021,10 +1028,8 @@ namespace rasm
                 {
                     const Material &material = getSubMeshMaterial(*this, registry.entities[entity.index], mesh.subMeshes[i]);
                     for (TextureHandle texture : material.textures)
-                    {
-                        if (texture.isValid() && std::find(drawList.passTextures.begin(), drawList.passTextures.end(), texture) == drawList.passTextures.end())
-                            drawList.passTextures.push_back(texture);
-                    }
+                        addOnce(drawList.passTextures, texture);
+                    addOnce(drawList.passTextures, material.terrain.heights);
                 }
                 const uint8_t kind = gpuScene->instancePoints[state.firstInstance + i];
                 const bool points = kind != POINT_RUN_NONE;

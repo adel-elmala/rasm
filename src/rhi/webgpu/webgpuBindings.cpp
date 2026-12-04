@@ -348,6 +348,7 @@ namespace rasm::rhi
         WGPUSampler samplers[PASS_BINDINGS] = {};
         uint32_t indices[PASS_SLOT_WORDS];
         std::fill(std::begin(indices), std::end(indices), NO_TEXTURE_SLOT);
+        const WebGPUTexture *leftOut = nullptr;
         uint32_t next2D = 0;
         uint32_t nextRaw = 0;
         uint32_t nextCube = 0;
@@ -378,8 +379,7 @@ namespace rasm::rhi
             }
             if (binding == PASS_BINDINGS)
             {
-                spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D, {} raw, {} cube): it samples as 0.", desc.name, PASS_TEXTURES,
-                              PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES);
+                leftOut = leftOut != nullptr ? leftOut : texture;
                 continue;
             }
             views[binding] = texture->sampledView;
@@ -418,6 +418,10 @@ namespace rasm::rhi
         if (found != passGroups.end())
             return found->second.bindGroup;
 
+        // Once per set of textures: the group is found in the map after.
+        if (leftOut != nullptr)
+            spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D, {} raw, {} cube): it samples as 0.", leftOut->desc.name, PASS_TEXTURES,
+                          PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES);
         PassGroup group;
         const WGPUBufferDescriptor slotsDesc = {.label = toStringView("Pass Texture Slots"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(indices)};
         group.slots = wgpuDeviceCreateBuffer(device, &slotsDesc);

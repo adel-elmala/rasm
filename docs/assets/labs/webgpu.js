@@ -177,15 +177,16 @@ RasmLab.register("webgpu-pools", function (lab) {
 // next slot of its kind; gPassSlots holds the slots' bindless indices; getTexture(index) finds the slot whose index
 // matches, and a texture the pass did not name samples as 0.
 RasmLab.register("webgpu-pass-slots", function (lab) {
-    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 2, label: "raw 2D" }, cube: { first: 8, count: 2, label: "cube" } };
+    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 2, label: "raw 2D" }, cube: { first: 8, count: 3, label: "cube" } };
     const TEXTURES = [
         { name: "material albedo", index: 12, kind: "color" }, { name: "scene color (rgba16f)", index: 3, kind: "color" },
         { name: "trail, frame before", index: 7, kind: "color" }, { name: "BRDF LUT", index: 1, kind: "color" },
         { name: "scene depth (D32)", index: 4, kind: "raw" }, { name: "shadow map (D32)", index: 9, kind: "raw" },
         { name: "Hi-Z (R32 float)", index: 15, kind: "raw" }, { name: "environment cube", index: 20, kind: "cube" },
-        { name: "irradiance cube", index: 21, kind: "cube" }, { name: "UI font atlas", index: 2, kind: "color" }
+        { name: "irradiance cube", index: 21, kind: "cube" }, { name: "sky cube", index: 22, kind: "cube" },
+        { name: "point light shadow cube", index: 23, kind: "cube" }, { name: "UI font atlas", index: 2, kind: "color" }
     ];
-    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, two raw ones, two cubes, then unused words; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
+    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, two raw ones, three cubes, then unused words; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
     const cells = lab.el(svg, "g", {});
     const lookup = lab.el(svg, "text", { x: 380, y: 200, class: "mid small mono" });
 
@@ -213,7 +214,7 @@ RasmLab.register("webgpu-pass-slots", function (lab) {
         lab.el(cells, "text", { x: 20, y: 20, class: "small t-faint", text: "gPassSlots: a bindless index per slot (- for none)" });
         for (let w = 0; w < 16; ++w) {
             const x = 20 + w * 45;
-            const kind = w < 6 ? "color" : w < 8 ? "raw" : w < 10 ? "cube" : null;
+            const kind = w < 6 ? "color" : w < 8 ? "raw" : w < 11 ? "cube" : null;
             const t = words[w];
             lab.el(cells, "rect", { x: x, y: 34, width: 41, height: 46, rx: 4, class: !kind ? "paper" : t ? (kind === "raw" ? "mem" : kind === "cube" ? "accent" : "shader") : "box o-50" });
             lab.el(cells, "text", { x: x + 20, y: 62, class: "mid small mono", text: t ? String(t.index) : "-" });
@@ -221,11 +222,11 @@ RasmLab.register("webgpu-pass-slots", function (lab) {
         }
         lab.el(cells, "text", { x: 155, y: 124, class: "mid small", text: "2D, filtering sampler" });
         lab.el(cells, "text", { x: 312, y: 124, class: "mid small", text: "raw: nearest" });
-        lab.el(cells, "text", { x: 402, y: 124, class: "mid small", text: "cubes" });
+        lab.el(cells, "text", { x: 425, y: 124, class: "mid small", text: "cubes" });
         lab.el(cells, "text", { x: 560, y: 124, class: "mid small t-faint", text: "12-13 storage images, rest unused" });
 
         let found = -1;
-        for (let w = 0; w < 10; ++w) {
+        for (let w = 0; w < 11; ++w) {
             if (words[w] && words[w].index === asked.value)
                 found = w;
         }
