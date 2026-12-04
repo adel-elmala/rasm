@@ -63,7 +63,7 @@ namespace rasm::rhi
         uint32_t                            indirectDrawStride    = 20;            // an indexed indirect draw's record, its 5 words last; D3D12: the same 20 (ExecuteIndirect counts the draw index itself)
         uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize, D3D12: 512 MiB (a raw view's 2^27 words, D72), WebGPU: the largest storage binding
         bool                                passTextures          = false;         // tier B: shaders sample only the textures the pass names (CommandBuffer::setPassTextures); WebGPU
-        bool                                indirectDrawCount     = true;          // drawIndexedIndirectCount; WebGPU: none, so the scene draws unculled (phase 6 PR 11 culls on it)
+        bool                                indirectDrawCount     = true;          // drawIndexedIndirectCount; WebGPU: none, so the scene culls into draw slots, a record each
         bool                                conservativeDepth     = true;          // a pixel shader's SV_DepthLessEqual (the points' depth); WebGPU: none
         bool                                placedTextures        = true;          // textures in a heap (createPlacedTexture), so transient render targets share memory; WebGPU: none
     };

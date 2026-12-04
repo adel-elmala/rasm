@@ -103,6 +103,15 @@ namespace rasm::rhi
         limits = newLimits;
         float32Filterable = newFloat32Filterable;
         storageTier2 = newStorageTier2;
+        // Every stage sees groups 1 and 2: more sampled textures than WebGPU's default 16 (D79).
+        const uint32_t sampledTextures = PASS_TEXTURES + PASS_RAW_TEXTURES + PASS_CUBE_TEXTURES + 2 + MATERIAL_TEXTURES;
+        const uint32_t samplers = PASS_TEXTURES + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
+        if (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers)
+        {
+            spdlog::error("WebGPU: tier B binds {} sampled textures and {} samplers per stage; this adapter has {} and {}.", sampledTextures, samplers,
+                          limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage);
+            return false;
+        }
         if (!createLayouts() || !createDefaults())
             return false;
         const WGPUBufferDescriptor atomicDesc = {.label = toStringView("Atomic Pool"),
@@ -309,15 +318,16 @@ namespace rasm::rhi
                 buffer.buffer = pools[slot].buffer;
                 if (desc.usage != BufferUsage::UNIFORM)
                     return true;
+                // A buffer with no room there keeps only its pool range: shaders read it as storage (binding 8 is the
+                // views' scene data, a few KiB each).
                 if (uniformPool.ranges.allocate(buffer.rangeSize, buffer.uniformOffset))
-                {
                     uniformBuffers.push_back(&buffer);
-                    return true;
+                else
+                {
+                    spdlog::warn("WebGPU: the uniform pool's {} KiB are full: '{}' ({} bytes) has no copy there.", UNIFORM_POOL_BYTES >> 10, desc.name, desc.size);
+                    buffer.uniformOffset = NO_UNIFORM;
                 }
-                spdlog::error("WebGPU: the uniform pool's {} KiB are full: '{}' ({} bytes) does not fit.", UNIFORM_POOL_BYTES >> 10, desc.name, desc.size);
-                pools[slot].ranges.free(buffer.offset, buffer.rangeSize);
-                buffer.uniformOffset = NO_UNIFORM;
-                return false;
+                return true;
             }
         }
         spdlog::error("WebGPU: the {} storage pools are full: '{}' ({} bytes) does not fit.", POOL_COUNT, desc.name, desc.size);

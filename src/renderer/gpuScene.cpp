@@ -36,8 +36,8 @@ namespace rasm
 {
     namespace
     {
-        // Tier B's draw slots in a draw list's buffer, after its capacity of draws: each draw's slot, then the slots
-        // (DrawSlot, cull.slang's slotRangesPtr).
+        // Tier B's draw slots in a draw list's buffer, after its capacity of draws (getDrawSlotOffsets): each draw's slot,
+        // then the slots (DrawSlot, cull.slang's slotRangesPtr).
         struct DrawSlotOffsets
         {
             uint64_t drawSlots = 0;
@@ -75,11 +75,6 @@ namespace rasm
         constexpr uint32_t MESHLET_ARGS_SIZE = 4 * sizeof(uint32_t); // a run's dispatch group counts and its chunk count
         constexpr uint32_t MESHLET_CHUNK_GROUP = 64;                 // chunks per sum of cull.slang's chunkSumsPtr; each run's chunks start at a multiple
 
-        // A view's visible draw buffer holds the packed draws, then the meshlet draws, so that both are DrawInfos at
-        // drawInfoPtr, then culling's scratch: a slot per draw and a count per group (at most one group per
-        // CULL_GROUP_SIZE draws plus one per run), the visible draws per run, which the draws read as indirect counts,
-        // the visible meshlet draws per run, the meshlet dispatches' group counts per run, a chunk and meshlet count per
-        // group, per chunk its entry and its visible meshlets, and the visible meshlets of each 64 chunks (cull.slang).
         DrawSlotOffsets getDrawSlotOffsets(uint32_t capacity, uint32_t drawStride)
         {
             DrawSlotOffsets offsets;
@@ -88,6 +83,12 @@ namespace rasm
             offsets.size = offsets.slotRanges + static_cast<uint64_t>(capacity) * sizeof(DrawSlot);
             return offsets;
         }
+
+        // A view's visible draw buffer holds the packed draws, then the meshlet draws, so that both are DrawInfos at
+        // drawInfoPtr, then culling's scratch: a slot per draw and a count per group (at most one group per
+        // CULL_GROUP_SIZE draws plus one per run), the visible draws per run, which the draws read as indirect counts,
+        // the visible meshlet draws per run, the meshlet dispatches' group counts per run, a chunk and meshlet count per
+        // group, per chunk its entry and its visible meshlets, and the visible meshlets of each 64 chunks (cull.slang).
 
         VisibleDrawLayout getVisibleDrawLayout(uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity, uint32_t drawStride)
         {
@@ -111,6 +112,14 @@ namespace rasm
         VisibleDrawLayout getVisibleDrawLayout(const SceneView &view, uint32_t frame, uint32_t drawStride)
         {
             return getVisibleDrawLayout(view.visibleCapacity[frame], view.meshletCapacity[frame], view.chunkCapacity[frame], drawStride);
+        }
+
+        // The buffer's size: the layout, and on tier B the draw slots' records after it, at most one per draw.
+        uint64_t getVisibleDrawBytes(const RenderContext &ctx, uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity)
+        {
+            const uint32_t drawStride = ctx.getIndirectDrawStride();
+            const uint64_t records = ctx.hasIndirectDrawCount() ? 0 : static_cast<uint64_t>(capacity) * drawStride;
+            return getVisibleDrawLayout(capacity, meshletCapacity, chunkCapacity, drawStride).size + records;
         }
 
         // The path a view draws its meshlets by. AUTO takes the mesh shaders where the device has them and leaves meshlets off
@@ -1726,7 +1735,7 @@ namespace rasm
         for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
         {
             view.visibleCapacity[i] = CULL_GROUP_SIZE;
-            view.visibleDraws[i] = ctx.createBuffer({.name = "Visible Draw Buffer", .usage = BufferUsage::INDIRECT, .size = getVisibleDrawLayout(CULL_GROUP_SIZE, 0, 0, drawStride).size});
+            view.visibleDraws[i] = ctx.createBuffer({.name = "Visible Draw Buffer", .usage = BufferUsage::INDIRECT, .size = getVisibleDrawBytes(ctx, CULL_GROUP_SIZE, 0, 0)});
             if (!view.visibleDraws[i].isValid())
             {
                 spdlog::error("Failed to create the culling buffers of a scene view.");
@@ -2263,9 +2272,7 @@ namespace rasm
             const uint32_t capacity = visibleCapacity < drawCount ? std::max(drawCount, visibleCapacity * 2) : visibleCapacity;
             const uint32_t meshlets = meshletCapacity < meshletNeed ? std::max(meshletNeed, meshletCapacity * 2) : meshletCapacity;
             const uint32_t chunks = chunkCapacity < chunkNeed ? std::max(chunkNeed, chunkCapacity * 2) : chunkCapacity;
-            // Tier B's records follow: a draw slot has at most one per draw.
-            const uint64_t records = ctx.hasIndirectDrawCount() ? 0 : static_cast<uint64_t>(capacity) * ctx.getIndirectDrawStride();
-            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawLayout(capacity, meshlets, chunks, ctx.getIndirectDrawStride()).size + records))
+            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawBytes(ctx, capacity, meshlets, chunks)))
             {
                 visibleCapacity = capacity;
                 meshletCapacity = meshlets;

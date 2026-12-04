@@ -29,7 +29,7 @@ namespace rasm::rhi
     constexpr uint32_t                  ATOMIC_POOL_SLOT            = POOL_COUNT;
     constexpr uint64_t                  POOL_ALIGNMENT              = 256;          // a range's start: WebGPU's storage offset alignment
     constexpr uint64_t                  FIRST_POOL_BYTES            = 128ull << 20; // pool k is at least FIRST_POOL_BYTES << k, at most the largest binding
-    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 4ull << 20;
+    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 16ull << 20;  // the frame's counters and the views' draw slot counts
     constexpr uint64_t                  UNIFORM_POOL_BYTES          = 1ull << 20;   // copies of the UNIFORM buffers: the views' scene data
     constexpr uint64_t                  UNIFORM_BINDING_BYTES       = 4096;         // binding 8's size, past the last range too: SceneData and its rows
     constexpr uint32_t                  PASS_TEXTURES               = 6;            // 2D textures a filtering sampler reads

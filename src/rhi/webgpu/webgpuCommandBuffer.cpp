@@ -212,6 +212,9 @@ namespace rasm::rhi
         wgpuRenderPassEncoderRelease(pass);
         pass = nullptr;
         std::fill(std::begin(attachments), std::end(attachments), nullptr);
+        // A dispatch after the pass binds the empty material group: the last material may sample its storage images.
+        materialGroup = nullptr;
+        std::fill(std::begin(materialTextures), std::end(materialTextures), nullptr);
     }
 
     // RASM's clip space is Y-up, as WebGPU's is: no flip (Vulkan's viewport has a negative height, D8). Set outside a
@@ -459,8 +462,8 @@ namespace rasm::rhi
         }
     }
 
-    // Core WebGPU has no draw count (DeviceFacts::indirectDrawCount): the renderer draws its lists unculled on WebGPU
-    // until phase 6 PR 11 culls on it.
+    // Core WebGPU has no draw count (DeviceFacts::indirectDrawCount): the scene culls into draw slots and draws their
+    // records one by one; a pass that still asks for a count (glyphs, particles, phase 6 PR 12) draws nothing.
     void WebGPUCommandBuffer::drawIndexedIndirectCount(Buffer * /*buffer*/, uint64_t /*offset*/, Buffer * /*countBuffer*/, uint64_t /*countOffset*/, uint32_t /*maxDrawCount*/, uint32_t /*stride*/)
     {
         if (!warnedIndirectCount)

@@ -2111,10 +2111,10 @@ namespace
         // and Vulkan backends, plus a tenth of a percent: the same anisotropic filtering as D3D12 and Vulkan there
         // (helmet_ibl 1.27 % and 1.29 %, alpha_modes 1.02 % and 0.76 %, taa 0.54 % and 0.46 %, bloom 0.28 % and 0.28 %,
         // many_lights 0.50 % and 0.50 %, ktx2 0.57 % and 0.57 %, cooked_helmet 1.29 % and 1.31 %, debug_normals 0.81 %
-        // and 0.84 %, materials 0.71 % and 0.65 %). Sponza is left out on WebGPU: after it, Dawn's Vulkan backend draws
-        // the meshes loaded later wrong (B48). MSAA waits for phase 6 PR 12: its frames allocate on the heap (B49).
+        // and 0.84 %, materials 0.71 % and 0.65 %, sponza 2.17 % and 2.39 %). MSAA waits for phase 6 PR 12: its frames
+        // allocate on the heap (B49).
         {.name = "helmet_ibl",    .build = buildHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.014},
-        {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228},
+        {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0249},
         {.name = "alpha_modes",   .build = buildAlphaModes, .d3d12Threshold = 16, .d3d12Fraction = 0.0113, .webgpu = true, .webgpuThreshold = 16, .webgpuFraction = 0.0113},
         {.name = "msaa4",         .build = buildAlphaModes,    .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0095},
         {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0192},
