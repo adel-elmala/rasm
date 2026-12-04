@@ -582,11 +582,24 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | (not planned) | bloom, TAA and the MSAA resolve drew black on WebGPU: a compute pass's storage target was not bound | the render graph names it with `addPassStorageImages` |
   | the image tests of the examples run | after Sponza in one engine, Dawn's Vulkan backend (RTX 3060 and lavapipe) drew the meshes loaded later wrong (`alpha_modes` 12 % of pixels off, `materials` 53 %): a new view's visible-draw buffer had no room for the records, so `slotMain` wrote them over the next range of the pool (found by the review, `B48`). MSAA frames make 4 heap allocations of 32 bytes in 4 steady frames (`B49`) | every buffer of a view has the records' room (`getVisibleDrawBytes`), Sponza runs on WebGPU; the MSAA tests stay off until PR 12 |
 
-  <!-- PERF-TODO: PR 11 perf tables: WebGPU (Dawn on D3D12, Dawn on Vulkan) against Vulkan and D3D12, per pass (--timers) -->
+  `perf_compare.py --backend d3d12,webgpu --timers` (RTX 3060, Release, 1920 x 1080, 8 rounds; milliseconds, median, IQR in brackets):
+
+  | Workload | Time | Vulkan | D3D12 | WebGPU (Dawn on D3D12) | WebGPU (Dawn on Vulkan) |
+  |---|---|---|---|---|---|
+  | `02_gltf` | GPU frame | 0.485 (0.002) | 0.494 (0.004) | 0.649 (0.001) | 0.949 (0.005) |
+  | `02_gltf` | CPU work | 0.086 (0.015) | 0.107 (0.032) | 0.264 (0.019) | 0.215 (0.020) |
+  | `05_city` | GPU frame | 2.339 (0.012) | 2.176 (0.013) | 3.469 (0.015) | 4.340 (0.019) |
+  | `05_city` | CPU work | 0.726 (0.018) | 0.736 (0.005) | 1.060 (0.012) | 1.198 (0.074) |
+  | `09_gltf_materials` | GPU frame | 1.166 (0.002) | 1.097 (0.004) | 2.252 (0.005) | 4.295 (0.014) |
+  | `09_gltf_materials` | CPU work | 0.232 (0.019) | 0.239 (0.072) | 1.427 (0.017) | 1.206 (0.034) |
+  | `11_many_lights` | GPU frame | 2.865 (0.008) | 3.668 (0.008) | 4.701 (0.048) | 5.958 (0.017) |
+  | `11_many_lights` | CPU work | 0.692 (0.079) | 0.902 (0.097) | 1.301 (0.068) | 1.668 (0.053) |
+
+  With `--timers`, against Vulkan: culling 1.4 to 2 times (the third dispatch, the atomics, pool reads in a switch); the scene passes 1.4 to 1.8 times on both Dawn backends (05's Scene 1 2.74 and 3.32 ms against 1.84: a record per draw slot and LOD, empty ones too, each an indirect draw Dawn checks, and each texture read through a switch); 09's Transparent 0.64 and 0.81 ms against 0.22 (the sorted run draws a record per place). The CPU pays per record: 05 (145 k objects, a few hundred draw slots) 1.06 to 1.20 ms against 0.73, 09 (each glass cube a material, so a slot, of its own) 1.2 to 1.4 ms against 0.23. MultiDrawIndirect would make a material's records one call; it stays out (Dawn-only, `allow_unsafe_apis`, no browser has it).
 
   <!-- PERF-TODO: PR 11 Vulkan perf gate against main and the v0.1.0 reference -->
 
-  <!-- PERF-TODO: P45's result -->
+  `P45`, looked at for an hour: on Dawn's Vulkan backend every pass that reads a target the frame drew is slow, not only the full-screen ones: Tone Map 0.21 ms in 02 and 05 (0.38 in 09) against 0.05, Hi-Z 0.21 ms at 1920 x 1080 and 0.39 ms for a 2048 x 2048 cascade against 0.06 to 0.09, Bloom 1.29 ms against 0.20; Dawn's D3D12 backend runs them at 1.1 to 1.9 times Vulkan's. Hi-Z and Tone Map take the same 0.21 ms though their work differs, and the time follows the target's size: the cost is the switch of the target from drawn to read, not the pass. Taking `CopyDst` off the targets' usage changed nothing. Not RASM's load or store ops (colors store, a depth stores when it is read). Next step: a capture of Dawn's Vulkan barriers and image layouts around that switch.
 - [ ] **PR 12, WebGPU complete.** The other examples by tier, features gated and skips listed: picking, points (tier B lacks 64-bit atomics and conservative depth: the fallback), glyphs, particles, decals, meshlets by vertex pulling (their draws need a count), MSAA (`B49`), point light shadows (`D78`), several views and windows; the counters those passes' atomics write in the atomic pool (`D74`); Sponza's image tests (`B48`); the perf table, gaps explained (`P45`).
 - [ ] **Metal** (later, not asked for yet).
 

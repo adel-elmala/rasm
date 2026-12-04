@@ -851,7 +851,28 @@
 
 <p><code>backend_clear</code>, <code>backend_fullscreen</code> and <code>backend_present</code> pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe with no pixel off. Since PR 10 so do <code>render_graph</code> and <code>compute</code>, the graphs of examples 01 and 04 (<code>ImageTest::webgpu</code>): <code>compute</code> with its threshold (Dawn on lavapipe draws lavapipe's golden exactly), <code>render_graph</code> with a WebGPU tolerance of 0.5 % of the pixels more than 16 off, for the bunny's anisotropic filtering (0.40 % on Dawn's D3D12 backend, 0.30 % on its Vulkan one, 0.09 % on lavapipe). <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does; the renderer's other tests are counted as skipped. Since PR 11 the scenes of examples 02, 09 and 11 run too: <code>helmet_ibl</code>, <code>alpha_modes</code>, <code>materials</code>, <code>many_lights</code>, <code>ktx2</code>, <code>cooked_helmet</code>, <code>debug_normals</code>, <code>taa</code>, <code>bloom</code> and <code>determinism</code>. Dawn on lavapipe draws each as Vulkan on lavapipe, within the default tolerance. On the RTX 3060 each has a WebGPU tolerance: the larger share of pixels more than 16 off on Dawn's D3D12 and Vulkan backends, plus 0.1 % (the anisotropic filtering, as on D3D12; <code>helmet_ibl</code> 1.27 % and 1.29 %). The MSAA tests wait for PR 12: their frames allocate on the heap (<code>B49</code>). <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times them and examples 01 and 04 against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, Dawn's Vulkan backend runs full-screen passes 4 to 5 times as long as Vulkan (<code>P45</code>).</p>
 
-<!-- PERF-TODO: PR 11 perf table -->
+<p>The four examples at 1920 x 1080 on the RTX 3060 (<samp>perf_compare.py --backend d3d12,webgpu --timers</samp>, Release, milliseconds, median of 8 runs):</p>
+
+<table>
+  <tr><th>Example</th><th>Time</th><th>Vulkan</th><th>D3D12</th><th>Dawn on D3D12</th><th>Dawn on Vulkan</th></tr>
+  <tr><td>02 glTF</td><td>GPU frame</td><td>0.485</td><td>0.494</td><td>0.649</td><td>0.949</td></tr>
+  <tr><td>02 glTF</td><td>CPU work</td><td>0.086</td><td>0.107</td><td>0.264</td><td>0.215</td></tr>
+  <tr><td>05 city (145 k objects)</td><td>GPU frame</td><td>2.339</td><td>2.176</td><td>3.469</td><td>4.340</td></tr>
+  <tr><td>05 city</td><td>CPU work</td><td>0.726</td><td>0.736</td><td>1.060</td><td>1.198</td></tr>
+  <tr><td>09 materials</td><td>GPU frame</td><td>1.166</td><td>1.097</td><td>2.252</td><td>4.295</td></tr>
+  <tr><td>09 materials</td><td>CPU work</td><td>0.232</td><td>0.239</td><td>1.427</td><td>1.206</td></tr>
+  <tr><td>11 many lights</td><td>GPU frame</td><td>2.865</td><td>3.668</td><td>4.701</td><td>5.958</td></tr>
+  <tr><td>11 many lights</td><td>CPU work</td><td>0.692</td><td>0.902</td><td>1.301</td><td>1.668</td></tr>
+</table>
+
+<p>What the passes show (<samp>--timers</samp>):</p>
+<ul>
+  <li><b>Culling</b> takes 1.4 to 2 times Vulkan's: the third dispatch (<code>slotMain</code>), the atomics, and every pool read in a switch.</li>
+  <li><b>Drawing</b> the scene takes 1.4 to 1.8 times (05's Scene 1: 2.7 and 3.3 ms against 1.8): a record per draw slot and LOD, empty ones too, each an indirect draw that Dawn checks, and each texture read through its slot's switch.</li>
+  <li><b>See-through</b> draws cost most (09's Transparent: 0.64 and 0.81 ms against 0.22): the sorted run draws a record per place, one draw each.</li>
+  <li><b>The CPU</b> pays per record: 05, with 145 k objects in a few hundred draw slots, takes 1.1 to 1.2 ms against 0.73; 09, whose glass cubes each have a material of their own, so a slot each, takes 1.2 to 1.4 ms against 0.23. MultiDrawIndirect would make a material's records one call, but only Dawn has it, behind Dawn's unsafe-API toggle.</li>
+  <li><b>Dawn's Vulkan backend</b> is slow wherever a pass reads a target the frame drew (<code>P45</code>): Tone Map 0.21 to 0.38 ms against 0.05, Hi-Z 0.21 ms (0.39 ms for a 2048 x 2048 cascade) against 0.06 to 0.09, Bloom 1.29 ms against 0.20. The same time for different passes on targets of one size points at the switch of the target from drawn to read, not at the pass's own work.</li>
+</ul>
 
 <h3>This page and RASM</h3>
 
