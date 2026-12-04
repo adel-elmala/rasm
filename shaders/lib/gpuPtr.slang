@@ -591,6 +591,15 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return gStorageImages[ind
 
 #endif
 
+// The index buffer's value of an indexed draw's vertex, from SV_VertexID and the draw's base vertex (its record's
+// vertexOffset). Slang gives SPIR-V and DXIL the value itself (D3D's SV_VertexID: VertexIndex - BaseVertex on SPIR-V);
+// WGSL's vertex_index has the base vertex added, as Vulkan's VertexIndex has.
+#if defined(RASM_WGSL)
+#define getIndexValue(vertexId, vertexOffset)                   ((vertexId) - uint(vertexOffset))
+#else
+#define getIndexValue(vertexId, vertexOffset)                   (vertexId)
+#endif
+
 #if !defined(RASM_WGSL)
 // Group counters (groupshared) and their atomics: plain uints and HLSL's Interlocked functions here; WGSL's are atomic<u32>
 // with functions of their own, so a counter is read and written through these forms on every target.

@@ -28,7 +28,7 @@ float4 vertMain(VSInput input) : SV_POSITION
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     // SV_VertexID is the raw index-buffer value, as in rasm.slang.
-    return getDepthPosition(instance, (*draw).vertexOffset, input.vertexID);
+    return getDepthPosition(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
 }
 
 // unused is never written, so SPIR-V has no such output: it is there for DXIL, since Slang 2026.2 leaves "out vertices"
@@ -95,7 +95,7 @@ MaskOutput vertMask(VSInput input)
 {
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
-    return getMaskOutput(instance, (*draw).vertexOffset, input.vertexID);
+    return getMaskOutput(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
 }
 
 #if !defined(RASM_WGSL)

@@ -235,14 +235,14 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     gGlyph.normalMatrix           = getGlyphNormalMatrix(glyph);
     gGlyph.color                  = getGlyphColor((*material).points, chunk, glyph);
     gGlyph.index                  = entry & 0xFFFF;
-    VSOutput output               = getVertexOutput(instance, (*slot).row, (*shape).vertexOffset, input.vertexID, 0, 0);
+    VSOutput output               = getVertexOutput(instance, (*slot).row, (*shape).vertexOffset, getIndexValue(input.vertexID, (*shape).vertexOffset), 0, 0);
     if (gGlyph.color.a < 0.0)
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
     return output;
 #else
     // Each draw names its instance row in firstInstance (D6). Slang lowers SV_VertexID to (VertexIndex - BaseVertex)
-    // to match D3D semantics, so it is the raw index-buffer value and the draw's vertexOffset is added back to address
-    // the geometry pool.
+    // to match D3D semantics, so it is the raw index-buffer value (getIndexValue on WGSL) and the draw's vertexOffset is
+    // added back to address the geometry pool.
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     uint lod                      = 0;
@@ -251,7 +251,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     lod                           = getDrawLod(pc.scene, instance, (*draw).firstIndex);
     meshletKey                    = getMeshletKey((*draw).firstIndex, (*draw).firstInstance);
 #endif
-    return getVertexOutput(instance, (*draw).firstInstance, (*draw).vertexOffset, input.vertexID, lod, meshletKey);
+    return getVertexOutput(instance, (*draw).firstInstance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset), lod, meshletKey);
 #endif
 }
 
