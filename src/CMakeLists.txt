@@ -31,6 +31,10 @@ if (RASM_D3D12)
     find_package(directx-headers CONFIG REQUIRED)
     find_package(D3D12MemoryAllocator CONFIG REQUIRED)
 endif()
+# The WebGPU backend (src/rhi/webgpu/, Windows): Dawn's webgpu_dawn library.
+if (RASM_WEBGPU)
+    find_package(Dawn CONFIG REQUIRED)
+endif()
 
 # Two libraries. rasm::renderer is the renderer alone (rasm::Renderer, RenderContext, the UI, the native and headless
 # platforms, the camera and input helpers): it links no SDL3, tinygltf, tinyobjloader or libktx. rasm::rasm adds the
@@ -154,6 +158,19 @@ if (RASM_D3D12)
     )
     target_link_libraries(rasm_renderer PRIVATE Microsoft::DirectX-Headers Microsoft::DirectX-Guids GPUOpen::D3D12MemoryAllocator)
     target_compile_definitions(rasm_renderer PRIVATE RASM_D3D12=1)
+endif()
+# Chosen at run time like D3D12; built only with RASM_WEBGPU. Dawn picks its own D3D12 or Vulkan underneath
+# (RASM_WEBGPU_BACKEND), and loads the Vulkan loader itself when it runs on Vulkan.
+if (RASM_WEBGPU)
+    target_sources(rasm_renderer PRIVATE
+        "rhi/webgpu/webgpuCommandBuffer.cpp"
+        "rhi/webgpu/webgpuDevice.cpp"
+        "rhi/webgpu/webgpuQueue.cpp"
+        "rhi/webgpu/webgpuSwapchain.cpp"
+        "rhi/webgpu/webgpuUtils.cpp"
+    )
+    target_link_libraries(rasm_renderer PRIVATE dawn::webgpu_dawn)
+    target_compile_definitions(rasm_renderer PRIVATE RASM_WEBGPU=1)
 endif()
 
 target_sources(rasm PRIVATE

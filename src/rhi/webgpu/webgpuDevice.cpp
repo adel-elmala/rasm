@@ -1,0 +1,1090 @@
+#include "rhi/webgpu/webgpuDevice.h"
+#include "rhi/offscreenSwapchain.h"
+#include "rhi/webgpu/webgpuCommandBuffer.h"
+#include "rhi/webgpu/webgpuSwapchain.h"
+#include "rhi/webgpu/webgpuUtils.h"
+
+#include "dawn/native/DawnNative.h"
+#include "spdlog/spdlog.h"
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+#include <algorithm>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace rasm::rhi
+{
+    namespace
+    {
+        // The environment variable that picks Dawn's backend: d3d12 or vulkan (Dawn on lavapipe: vulkan, with the Vulkan
+        // loader's VK_DRIVER_FILES naming lavapipe), or null, which draws nothing and checks shaders with no GPU
+        // (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows.
+        constexpr const char *BACKEND_VARIABLE = "RASM_WEBGPU_BACKEND";
+        constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
+
+        struct AdapterRequest
+        {
+            WGPUAdapter adapter = nullptr;
+            std::string message;
+        };
+
+        struct DeviceRequest
+        {
+            WGPUDevice device = nullptr;
+            std::string message;
+        };
+
+        struct MapRequest
+        {
+            WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
+            std::string message;
+        };
+
+        struct ErrorScope
+        {
+            WGPUErrorType type = WGPUErrorType_NoError;
+            std::string message;
+        };
+    }
+
+    namespace
+    {
+        void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void *userdata1, void * /*userdata2*/)
+        {
+            auto *request = static_cast<AdapterRequest *>(userdata1);
+            request->adapter = status == WGPURequestAdapterStatus_Success ? adapter : nullptr;
+            request->message = fromStringView(message);
+        }
+
+        void onDevice(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void *userdata1, void * /*userdata2*/)
+        {
+            auto *request = static_cast<DeviceRequest *>(userdata1);
+            request->device = status == WGPURequestDeviceStatus_Success ? device : nullptr;
+            request->message = fromStringView(message);
+        }
+
+        void onMapped(WGPUMapAsyncStatus status, WGPUStringView message, void *userdata1, void * /*userdata2*/)
+        {
+            auto *request = static_cast<MapRequest *>(userdata1);
+            request->status = status;
+            request->message = fromStringView(message);
+        }
+
+        void onErrorScope(WGPUPopErrorScopeStatus /*status*/, WGPUErrorType type, WGPUStringView message, void *userdata1, void * /*userdata2*/)
+        {
+            auto *scope = static_cast<ErrorScope *>(userdata1);
+            scope->type = type;
+            scope->message = fromStringView(message);
+        }
+
+        void onIdle(WGPUQueueWorkDoneStatus /*status*/, WGPUStringView /*message*/, void * /*userdata1*/, void * /*userdata2*/) {}
+
+        // Where Dawn looks for the Vulkan loader (vulkan-1.dll), DXC and the D3D12 debug layer besides its own and the
+        // executable's folder: the system's. Its last fallback, a bare name, fails on Windows (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+        // takes full paths only), so without this Dawn finds no Vulkan.
+        std::string getSystemFolder()
+        {
+#if defined(_WIN32)
+            char folder[MAX_PATH] = {};
+            const UINT length = GetSystemDirectoryA(folder, MAX_PATH);
+            return length > 0 && length < MAX_PATH ? std::string(folder, length) + "\\" : std::string();
+#else
+            return {};
+#endif
+        }
+
+        std::string getEnvironment(const char *name)
+        {
+#if defined(_WIN32)
+            char *value = nullptr;
+            size_t length = 0;
+            if (_dupenv_s(&value, &length, name) != 0 || value == nullptr)
+                return {};
+            std::string result(value);
+            std::free(value); // NOLINT(cppcoreguidelines-no-malloc): _dupenv_s allocates with malloc
+            return result;
+#else
+            const char *value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): read once, when the device is made
+            return value != nullptr ? value : "";
+#endif
+        }
+
+        WGPUBackendType getRequestedBackend()
+        {
+            const std::string value = getEnvironment(BACKEND_VARIABLE);
+            if (value.empty())
+                return WGPUBackendType_Undefined;
+            if (value == "d3d12")
+                return WGPUBackendType_D3D12;
+            if (value == "vulkan")
+                return WGPUBackendType_Vulkan;
+            if (value == "null")
+                return WGPUBackendType_Null;
+            spdlog::warn("{}={}: expected d3d12, vulkan or null; Dawn picks its backend.", BACKEND_VARIABLE, value);
+            return WGPUBackendType_Undefined;
+        }
+
+        WGPUTextureUsage getTextureUsage(const TextureDesc &desc)
+        {
+            WGPUTextureUsage usage = WGPUTextureUsage_CopyDst;
+            switch (desc.usage)
+            {
+            case TextureUsage::COLOR_ATTACHMENT:
+            case TextureUsage::DEPTH_STENCIL_ATTACHMENT:
+            case TextureUsage::TRANSIENT_ATTACHMENT:
+            case TextureUsage::INPUT_ATTACHMENT:
+                usage |= WGPUTextureUsage_RenderAttachment;
+                break;
+            case TextureUsage::SAMPLED_COLOR_ATTACHMENT:
+            case TextureUsage::SAMPLED_DEPTH_ATTACHMENT:
+                usage |= WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+                break;
+            case TextureUsage::STORAGE:
+                usage |= WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
+                break;
+            default:
+                usage |= WGPUTextureUsage_TextureBinding;
+                break;
+            }
+            if (desc.readable)
+                usage |= WGPUTextureUsage_CopySrc;
+            return usage;
+        }
+
+        WGPUAddressMode toAddressMode(AddressMode mode)
+        {
+            switch (mode)
+            {
+            case AddressMode::MIRRORED_REPEAT:
+                return WGPUAddressMode_MirrorRepeat;
+            case AddressMode::CLAMP_TO_EDGE:
+                return WGPUAddressMode_ClampToEdge;
+            default:
+                return WGPUAddressMode_Repeat;
+            }
+        }
+
+        WGPUPrimitiveTopology toTopology(PrimitiveTopology topology)
+        {
+            switch (topology)
+            {
+            case PrimitiveTopology::LINE_LIST:
+                return WGPUPrimitiveTopology_LineList;
+            case PrimitiveTopology::POINT_LIST:
+                return WGPUPrimitiveTopology_PointList;
+            case PrimitiveTopology::TRIANGLE_STRIP:
+                return WGPUPrimitiveTopology_TriangleStrip;
+            case PrimitiveTopology::LINE_STRIP:
+                return WGPUPrimitiveTopology_LineStrip;
+            default:
+                return WGPUPrimitiveTopology_TriangleList;
+            }
+        }
+
+        // As D3D12's toBlendDesc: premultiplied colors, the modes that mix adding and blending per color.
+        WGPUBlendState getBlendState(BlendMode mode, uint32_t color)
+        {
+            bool additive = mode == BlendMode::ADDITIVE;
+            if (mode == BlendMode::WEIGHTED || mode == BlendMode::WEIGHTED_MOTION)
+                additive = color != 1;
+            if (mode == BlendMode::ADDITIVE_COLOR)
+                additive = color == 0;
+            const bool additiveColor = additive || (mode == BlendMode::WEIGHTED_MOTION && color == 1);
+            return {.color = {.operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = additiveColor ? WGPUBlendFactor_One : WGPUBlendFactor_OneMinusSrcAlpha},
+                    .alpha = {.operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One, .dstFactor = additive ? WGPUBlendFactor_One : WGPUBlendFactor_OneMinusSrcAlpha}};
+        }
+
+        // Every limit the adapter has, so the device gets the adapter's largest buffers and bindings, not WebGPU's defaults.
+        void logAdapter(WGPUAdapter adapter, const WGPULimits &limits, bool timestamps)
+        {
+            WGPUAdapterInfo info = {};
+            wgpuAdapterGetInfo(adapter, &info);
+            spdlog::info("WebGPU adapter: {} (Dawn on {}, {}), timestamp-query {}, indirect-first-instance {}, MultiDrawIndirect {} (Dawn, experimental)",
+                         fromStringView(info.device), getBackendName(info.backendType), fromStringView(info.description), timestamps ? "yes" : "no",
+                         wgpuAdapterHasFeature(adapter, WGPUFeatureName_IndirectFirstInstance) ? "yes" : "no",
+                         wgpuAdapterHasFeature(adapter, WGPUFeatureName_MultiDrawIndirect) ? "yes" : "no");
+            spdlog::info("WebGPU limits: {} storage buffers per stage, {} bytes per storage binding, {} bytes per buffer, {} bind groups, {} dynamic uniform "
+                         "buffers, uniform offsets at {} bytes, {} immediate bytes",
+                         limits.maxStorageBuffersPerShaderStage, limits.maxStorageBufferBindingSize, limits.maxBufferSize, limits.maxBindGroups,
+                         limits.maxDynamicUniformBuffersPerPipelineLayout, limits.minUniformBufferOffsetAlignment, limits.maxImmediateSize);
+            wgpuAdapterInfoFreeMembers(info);
+        }
+    }
+
+    WebGPUDevice::~WebGPUDevice()
+    {
+        waitIdle();
+        graphicsQueue.reset();
+        if (pipelineLayout != nullptr)
+            wgpuPipelineLayoutRelease(pipelineLayout);
+        if (pushConstantsLayout != nullptr)
+            wgpuBindGroupLayoutRelease(pushConstantsLayout);
+        if (queue != nullptr)
+            wgpuQueueRelease(queue);
+        if (device != nullptr)
+        {
+            wgpuDeviceDestroy(device);
+            wgpuDeviceRelease(device);
+        }
+        if (adapter != nullptr)
+            wgpuAdapterRelease(adapter);
+        // The device's last callbacks (its loss, on destroy) run here, while their userdata still exists.
+        if (instance != nullptr)
+        {
+            wgpuInstanceProcessEvents(instance);
+            wgpuInstanceRelease(instance);
+        }
+    }
+
+    std::unique_ptr<Device> createWebGPUDevice(const DeviceDesc &desc)
+    {
+        auto device = std::make_unique<WebGPUDevice>();
+        if (!device->initialize(desc))
+            return nullptr;
+        return device;
+    }
+
+    bool WebGPUDevice::initialize(const DeviceDesc &desc)
+    {
+        if (desc.window != nullptr)
+            window = *desc.window;
+        if (!createInstance(desc))
+            return false;
+        const WGPUBackendType backend = getRequestedBackend();
+        // A CPU driver (lavapipe) is a fallback adapter, which Dawn gives only when asked for one.
+        if (!requestAdapter(backend, false) && !requestAdapter(backend, true))
+        {
+            spdlog::error("WebGPU: no adapter{}{}.", backend == WGPUBackendType_Undefined ? "" : " on ", backend == WGPUBackendType_Undefined ? "" : getBackendName(backend));
+            return false;
+        }
+        if (!requestDevice())
+            return false;
+        queue = wgpuDeviceGetQueue(device);
+        graphicsQueue = std::make_unique<WebGPUQueue>(*this);
+
+        // Group 0, binding 0: the push constants' 16 bytes at a dynamic offset into a command buffer's uniform ring.
+        const WGPUBindGroupLayoutEntry pushEntry = {.binding = 0,
+                                                    .visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment | WGPUShaderStage_Compute,
+                                                    .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true, .minBindingSize = PUSH_CONSTANTS_BYTES}};
+        const WGPUBindGroupLayoutDescriptor pushDesc = {.label = toStringView("Push Constants"), .entryCount = 1, .entries = &pushEntry};
+        pushConstantsLayout = wgpuDeviceCreateBindGroupLayout(device, &pushDesc);
+        const WGPUPipelineLayoutDescriptor layoutDesc = {.label = toStringView("RASM Pipeline Layout"), .bindGroupLayoutCount = 1, .bindGroupLayouts = &pushConstantsLayout};
+        pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &layoutDesc);
+
+        // A copy's rows start at multiples of 256 bytes; storage bindings are as large as the adapter allows.
+        facts.copyOffsetAlignment = 16;
+        facts.copyRowAlignment = 256;
+        facts.indirectDrawStride = 20;
+        facts.maxStorageBufferBytes = limits.maxStorageBufferBindingSize;
+        return pushConstantsLayout != nullptr && pipelineLayout != nullptr;
+    }
+
+    // TimedWaitAny lets a wait take a timeout (fences, maps). enableValidation turns on the backend's own validation under
+    // Dawn (the Vulkan layers, the D3D12 debug layer); Dawn's log lines reach spdlog.
+    bool WebGPUDevice::createInstance(const DeviceDesc &desc)
+    {
+        dawn::native::DawnInstanceDescriptor dawnDesc;
+        const std::string systemFolder = getSystemFolder();
+        const char *searchPaths[] = {systemFolder.c_str()};
+        dawnDesc.additionalRuntimeSearchPathsCount = systemFolder.empty() ? 0 : 1;
+        dawnDesc.additionalRuntimeSearchPaths = searchPaths;
+        dawnDesc.backendValidationLevel = desc.enableValidation ? dawn::native::BackendValidationLevel::Full : dawn::native::BackendValidationLevel::Disabled;
+        dawnDesc.loggingCallbackInfo = {.callback = onLog, .userdata1 = this};
+        const WGPUInstanceFeatureName features[] = {WGPUInstanceFeatureName_TimedWaitAny};
+        const WGPUInstanceDescriptor instanceDesc = {.nextInChain = reinterpret_cast<WGPUChainedStruct *>(&dawnDesc), .requiredFeatureCount = 1, .requiredFeatures = features};
+        instance = wgpuCreateInstance(&instanceDesc);
+        if (instance == nullptr)
+        {
+            spdlog::error("WebGPU: failed to create Dawn's instance.");
+            return false;
+        }
+        return true;
+    }
+
+    // Dawn compiles HLSL with DXC on D3D12 when dxcompiler.dll is beside the executable (use_dxc), FXC otherwise.
+    bool WebGPUDevice::requestAdapter(WGPUBackendType backend, bool fallback)
+    {
+        const char *adapterToggles[] = {"use_dxc"};
+        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .enabledToggleCount = 1, .enabledToggles = adapterToggles};
+        const WGPURequestAdapterOptions options = {.nextInChain = &toggles.chain,
+                                                   .featureLevel = WGPUFeatureLevel_Core,
+                                                   .powerPreference = WGPUPowerPreference_HighPerformance,
+                                                   .forceFallbackAdapter = fallback,
+                                                   .backendType = backend};
+        AdapterRequest request;
+        const WGPURequestAdapterCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onAdapter, .userdata1 = &request};
+        if (!wait(wgpuInstanceRequestAdapter(instance, &options, callback), NO_TIMEOUT) || request.adapter == nullptr)
+            return false;
+        adapter = request.adapter;
+        return true;
+    }
+
+    // The optional features tier B uses when the adapter has them (development plan, phase 6), and the adapter's limits.
+    // Timestamps are not quantized: they measure frames. The device's errors are logged as validation errors, which the
+    // scripts count.
+    bool WebGPUDevice::requestDevice()
+    {
+        WGPULimits adapterLimits = WGPU_LIMITS_INIT;
+        wgpuAdapterGetLimits(adapter, &adapterLimits);
+        timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
+        logAdapter(adapter, adapterLimits, timestamps);
+
+        std::vector<WGPUFeatureName> features;
+        const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
+                                            WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
+                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1};
+        for (WGPUFeatureName feature : optional)
+        {
+            if (wgpuAdapterHasFeature(adapter, feature))
+                features.push_back(feature);
+        }
+        const char *deviceToggles[] = {"timestamp_quantization"};
+        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .disabledToggleCount = 1, .disabledToggles = deviceToggles};
+        WGPUDeviceDescriptor deviceDesc = {.nextInChain = &toggles.chain,
+                                           .label = toStringView("RASM Device"),
+                                           .requiredFeatureCount = features.size(),
+                                           .requiredFeatures = features.data(),
+                                           .requiredLimits = &adapterLimits};
+        deviceDesc.defaultQueue.label = toStringView("RASM Queue");
+        deviceDesc.deviceLostCallbackInfo = {.mode = WGPUCallbackMode_AllowSpontaneous, .callback = onLost, .userdata1 = this};
+        deviceDesc.uncapturedErrorCallbackInfo = {.callback = onError, .userdata1 = this};
+        DeviceRequest request;
+        const WGPURequestDeviceCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onDevice, .userdata1 = &request};
+        if (!wait(wgpuAdapterRequestDevice(adapter, &deviceDesc, callback), NO_TIMEOUT) || request.device == nullptr)
+        {
+            spdlog::error("WebGPU: failed to create the device: {}", request.message);
+            return false;
+        }
+        device = request.device;
+        limits = WGPU_LIMITS_INIT;
+        wgpuDeviceGetLimits(device, &limits);
+        return true;
+    }
+
+    void WebGPUDevice::onLog(WGPULoggingType type, WGPUStringView message, void * /*userdata1*/, void * /*userdata2*/)
+    {
+        if (type == WGPULoggingType_Error)
+            spdlog::error("[WebGPU] {}", fromStringView(message));
+        else if (type == WGPULoggingType_Warning)
+            spdlog::warn("[WebGPU] {}", fromStringView(message));
+        else
+            spdlog::debug("[WebGPU] {}", fromStringView(message));
+    }
+
+    void WebGPUDevice::onError(const WGPUDevice * /*device*/, WGPUErrorType type, WGPUStringView message, void * /*userdata1*/, void * /*userdata2*/)
+    {
+        spdlog::error("[WebGPU validation] {}: {}", type == WGPUErrorType_Validation ? "validation" : type == WGPUErrorType_OutOfMemory ? "out of memory"
+                                                                                                                                        : "internal",
+                      fromStringView(message));
+    }
+
+    void WebGPUDevice::onLost(const WGPUDevice * /*device*/, WGPUDeviceLostReason reason, WGPUStringView message, void *userdata1, void * /*userdata2*/)
+    {
+        auto *self = static_cast<WebGPUDevice *>(userdata1);
+        self->lost = true;
+        if (reason != WGPUDeviceLostReason_Destroyed && reason != WGPUDeviceLostReason_CallbackCancelled)
+            spdlog::error("WebGPU: the device was lost: {}", fromStringView(message));
+    }
+
+    bool WebGPUDevice::wait(WGPUFuture future, uint64_t timeout)
+    {
+        WGPUFutureWaitInfo info = {.future = future};
+        const WGPUWaitStatus status = wgpuInstanceWaitAny(instance, 1, &info, timeout);
+        if (status == WGPUWaitStatus_Error)
+            spdlog::error("WebGPU: a wait for a future failed.");
+        return status == WGPUWaitStatus_Success && info.completed;
+    }
+
+    // The validation errors of what was made since the scope was pushed: one error naming the object, and false.
+    bool WebGPUDevice::popErrorScope(const char *what, const std::string &name)
+    {
+        ErrorScope scope;
+        const WGPUPopErrorScopeCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onErrorScope, .userdata1 = &scope};
+        if (!wait(wgpuDevicePopErrorScope(device, callback), NO_TIMEOUT))
+            return false;
+        if (scope.type == WGPUErrorType_NoError)
+            return true;
+        spdlog::error("WebGPU: failed to create the {} '{}': {}", what, name, scope.message);
+        return false;
+    }
+
+    WGPUTextureView WebGPUDevice::createView(WGPUTexture texture, WGPUTextureFormat format, WGPUTextureViewDimension dimension, uint32_t layer, const std::string &name)
+    {
+        const WGPUTextureViewDescriptor viewDesc = {.label = toStringView(name),
+                                                    .format = format,
+                                                    .dimension = dimension,
+                                                    .baseMipLevel = 0,
+                                                    .mipLevelCount = dimension == WGPUTextureViewDimension_2D ? 1u : WGPU_MIP_LEVEL_COUNT_UNDEFINED,
+                                                    .baseArrayLayer = layer,
+                                                    .arrayLayerCount = dimension == WGPUTextureViewDimension_Cube ? CUBE_FACES : 1u,
+                                                    .aspect = WGPUTextureAspect_All};
+        return wgpuTextureCreateView(texture, &viewDesc);
+    }
+
+    // A buffer the host fills is a copy source the queue writes (WebGPUBuffer::hostCopy); one the host reads is mapped to
+    // read. Buffers that shaders reach come with the storage pools (phase 6 PR 10).
+    Buffer *WebGPUDevice::createBuffer(const BufferDesc &desc)
+    {
+        if (desc.usage != BufferUsage::TRANSFER)
+        {
+            logNotYet(("A buffer that shaders reach ('" + desc.name + "')").c_str(), 10);
+            return nullptr;
+        }
+        WGPUBufferUsage usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+        if (desc.hostReadable)
+            usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+        // Sizes are multiples of 4 bytes, as WebGPU's copies and writes are.
+        const uint64_t size = std::max<uint64_t>((desc.size + 3) & ~uint64_t{3}, 4);
+        const WGPUBufferDescriptor bufferDesc = {.label = toStringView(desc.name), .usage = usage, .size = size};
+        pushErrorScope();
+        auto *buffer = new WebGPUBuffer();
+        buffer->desc = desc;
+        buffer->buffer = wgpuDeviceCreateBuffer(device, &bufferDesc);
+        if (!popErrorScope("buffer", desc.name) || buffer->buffer == nullptr)
+        {
+            destroyBuffer(buffer);
+            return nullptr;
+        }
+        if (desc.hostVisible && !desc.hostReadable)
+            buffer->hostCopy.resize(size);
+        buffer->mapped = desc.hostVisible || desc.hostReadable;
+        return buffer;
+    }
+
+    // Attachments, and textures copied into; sampling and storage come with the bind groups (phase 6 PR 10). An sRGB
+    // texture with an encoded view also has a UNORM view of its bytes.
+    Texture *WebGPUDevice::createTexture(const TextureDesc &desc)
+    {
+        const WGPUTextureFormat format = toWGPUFormat(desc.format);
+        if (format == WGPUTextureFormat_Undefined)
+        {
+            spdlog::error("WebGPU: the texture '{}' has a format WebGPU has no texture of ({}).", desc.name, static_cast<uint32_t>(desc.format));
+            return nullptr;
+        }
+        auto *texture = new WebGPUTexture();
+        texture->desc = desc;
+        texture->mipLevels = getMipLevelCount(desc);
+        texture->format = format;
+        texture->viewFormat = format;
+        const WGPUTextureFormat encoded = desc.encodedView && !desc.cube ? getEncodedFormat(format) : WGPUTextureFormat_Undefined;
+        const WGPUTextureDescriptor textureDesc = {.label = toStringView(desc.name),
+                                                   .usage = getTextureUsage(desc),
+                                                   .dimension = WGPUTextureDimension_2D,
+                                                   .size = {.width = desc.width, .height = desc.height, .depthOrArrayLayers = desc.cube ? CUBE_FACES : 1u},
+                                                   .format = format,
+                                                   .mipLevelCount = texture->mipLevels,
+                                                   .sampleCount = std::max(desc.samples, 1u),
+                                                   .viewFormatCount = encoded != WGPUTextureFormat_Undefined ? 1u : 0u,
+                                                   .viewFormats = &encoded};
+        pushErrorScope();
+        texture->texture = wgpuDeviceCreateTexture(device, &textureDesc);
+        if (!popErrorScope("texture", desc.name) || texture->texture == nullptr || !createViews(*texture))
+        {
+            destroyTexture(texture);
+            return nullptr;
+        }
+        return texture;
+    }
+
+    bool WebGPUDevice::createViews(WebGPUTexture &texture)
+    {
+        const TextureDesc &desc = texture.desc;
+        texture.view = createView(texture.texture, texture.viewFormat, desc.cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D, 0, desc.name);
+        if (desc.encodedView && !desc.cube && getEncodedFormat(texture.format) != WGPUTextureFormat_Undefined)
+            texture.encodedView = createView(texture.texture, getEncodedFormat(texture.format), WGPUTextureViewDimension_2D, 0, desc.name + " (encoded)");
+        if (desc.cube)
+        {
+            for (uint32_t face = 0; face < CUBE_FACES; ++face)
+                texture.faceViews[face] = createView(texture.texture, texture.viewFormat, WGPUTextureViewDimension_2D, face, desc.name + " face " + std::to_string(face));
+        }
+        return texture.view != nullptr;
+    }
+
+    MemoryRequirements WebGPUDevice::getTextureMemoryRequirements(const TextureDesc & /*desc*/)
+    {
+        return {};
+    }
+
+    // WebGPU has no placed resources: the render graph's transient targets alias nothing on it (phase 6 PR 11 gives each
+    // its own texture).
+    Heap *WebGPUDevice::createHeap(uint64_t /*size*/, uint64_t /*alignment*/, uint32_t /*heapKind*/, const std::string &name)
+    {
+        logNotYet(("A heap of placed textures ('" + name + "')").c_str(), 11);
+        return nullptr;
+    }
+
+    Texture *WebGPUDevice::createPlacedTexture(const TextureDesc &desc, Heap * /*heap*/, uint64_t /*offset*/)
+    {
+        logNotYet(("A placed texture ('" + desc.name + "')").c_str(), 11);
+        return nullptr;
+    }
+
+    Sampler *WebGPUDevice::createSampler(const SamplerDesc &desc)
+    {
+        const WGPUAddressMode address = toAddressMode(desc.addressMode);
+        const WGPUSamplerDescriptor samplerDesc = {.label = toStringView(desc.name),
+                                                   .addressModeU = address,
+                                                   .addressModeV = address,
+                                                   .addressModeW = address,
+                                                   .magFilter = desc.magFilter == Filter::LINEAR ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
+                                                   .minFilter = desc.minFilter == Filter::LINEAR ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
+                                                   .mipmapFilter = desc.mipFilter == Filter::LINEAR ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest,
+                                                   .lodMinClamp = 0.0f,
+                                                   .lodMaxClamp = 1000.0f,
+                                                   .maxAnisotropy = static_cast<uint16_t>(std::clamp(desc.maxAnisotropy, 1.0f, 16.0f))};
+        auto *sampler = new WebGPUSampler();
+        sampler->desc = desc;
+        sampler->sampler = wgpuDeviceCreateSampler(device, &samplerDesc);
+        if (sampler->sampler == nullptr)
+        {
+            spdlog::error("WebGPU: failed to create the sampler '{}'.", desc.name);
+            delete sampler;
+            return nullptr;
+        }
+        return sampler;
+    }
+
+    // The code is WGSL text (ShaderCompiler::Target::WGSL); Dawn's Tint checks it here, and its messages name the line.
+    Shader *WebGPUDevice::createShader(const ShaderDesc &desc)
+    {
+        const std::string code(desc.code.begin(), desc.code.end());
+        WGPUShaderSourceWGSL source = {.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = toStringView(code)};
+        const WGPUShaderModuleDescriptor moduleDesc = {.nextInChain = &source.chain, .label = toStringView(desc.name)};
+        pushErrorScope();
+        auto *shader = new WebGPUShader();
+        shader->desc = desc;
+        shader->module = wgpuDeviceCreateShaderModule(device, &moduleDesc);
+        if (!popErrorScope("shader", desc.name) || shader->module == nullptr)
+        {
+            destroyShader(shader);
+            return nullptr;
+        }
+        return shader;
+    }
+
+    // One render pipeline per CullMode. Front faces turn counter-clockwise, as on Vulkan and D3D12; depth tests GREATER_EQUAL
+    // (reversed depth).
+    Pipeline *WebGPUDevice::createGraphicsPipeline(const PipelineDesc &desc, Shader *vertexShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
+    {
+        const uint32_t colorCount = colorAttachmentCount(desc.colorAttachmentFormats);
+        WGPUBlendState blends[MAX_COLOR_ATTACHMENTS] = {};
+        WGPUColorTargetState targets[MAX_COLOR_ATTACHMENTS] = {};
+        for (uint32_t i = 0; i < colorCount; ++i)
+        {
+            blends[i] = getBlendState(desc.blendMode, i);
+            targets[i] = {.format = toWGPUFormat(desc.colorAttachmentFormats[i]), .blend = desc.blendMode != BlendMode::NONE ? &blends[i] : nullptr, .writeMask = WGPUColorWriteMask_All};
+        }
+        const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
+        const WGPUDepthStencilState depthStencil = {.format = toWGPUFormat(desc.depthStencilAttachmentFormat),
+                                                    .depthWriteEnabled = desc.depthWrite ? WGPUOptionalBool_True : WGPUOptionalBool_False,
+                                                    .depthCompare = desc.depthTest ? WGPUCompareFunction_GreaterEqual : WGPUCompareFunction_Always};
+        const std::string vertexEntry = vertexShader->desc.entryPoint;
+        const std::string fragmentEntry = fragmentShader != nullptr ? fragmentShader->desc.entryPoint : std::string();
+        const WGPUFragmentState fragment = {.module = fragmentShader != nullptr ? static_cast<WebGPUShader *>(fragmentShader)->module : nullptr,
+                                            .entryPoint = toStringView(fragmentEntry),
+                                            .targetCount = colorCount,
+                                            .targets = targets};
+        const PrimitiveTopology topology = desc.topology;
+        const bool strip = topology == PrimitiveTopology::TRIANGLE_STRIP || topology == PrimitiveTopology::LINE_STRIP;
+        WGPURenderPipelineDescriptor pipelineDesc = {.label = toStringView(desc.name),
+                                                     .layout = pipelineLayout,
+                                                     .vertex = {.module = static_cast<WebGPUShader *>(vertexShader)->module, .entryPoint = toStringView(vertexEntry)},
+                                                     .primitive = {.topology = toTopology(topology),
+                                                                   .stripIndexFormat = strip ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Undefined,
+                                                                   .frontFace = WGPUFrontFace_CCW},
+                                                     .depthStencil = hasDepth ? &depthStencil : nullptr,
+                                                     .multisample = {.count = std::max(desc.samples, 1u), .mask = 0xFFFFFFFF, .alphaToCoverageEnabled = desc.alphaToCoverage},
+                                                     .fragment = fragmentShader != nullptr ? &fragment : nullptr};
+        auto *pipeline = new WebGPUPipeline();
+        pipeline->desc = desc;
+        const WGPUCullMode cullModes[3] = {WGPUCullMode_None, WGPUCullMode_Front, WGPUCullMode_Back}; // CullMode's order
+        pushErrorScope();
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            pipelineDesc.primitive.cullMode = cullModes[i];
+            pipeline->render[i] = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+        }
+        if (!popErrorScope("graphics pipeline", desc.name))
+        {
+            destroyPipeline(pipeline);
+            return nullptr;
+        }
+        return pipeline;
+    }
+
+    Pipeline *WebGPUDevice::createComputePipeline(const PipelineDesc &desc, Shader * /*computeShader*/, DescriptorSetLayout * /*layout*/)
+    {
+        logNotYet(("A compute pipeline ('" + desc.name + "')").c_str(), 10);
+        return nullptr;
+    }
+
+    Pipeline *WebGPUDevice::createMeshPipeline(const PipelineDesc &desc, Shader * /*taskShader*/, Shader * /*meshShader*/, Shader * /*fragmentShader*/, DescriptorSetLayout * /*layout*/)
+    {
+        spdlog::error("WebGPU has no mesh shaders (Device::hasMeshShaders): the mesh pipeline '{}' is not made.", desc.name);
+        return nullptr;
+    }
+
+    DescriptorSetLayout *WebGPUDevice::createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc &desc)
+    {
+        auto *layout = new WebGPUDescriptorSetLayout();
+        layout->desc = desc;
+        return layout;
+    }
+
+    DescriptorPool *WebGPUDevice::createDescriptorPool(const DescriptorPoolDesc &desc)
+    {
+        auto *pool = new WebGPUDescriptorPool();
+        pool->desc = desc;
+        return pool;
+    }
+
+    DescriptorSet *WebGPUDevice::allocateDescriptorSet(const std::string &name, DescriptorPool * /*pool*/, DescriptorSetLayout *layout)
+    {
+        auto *descriptorSet = new WebGPUDescriptorSet();
+        descriptorSet->name = name;
+        descriptorSet->storageImageCount = layout->desc.storageImageCount;
+        return descriptorSet;
+    }
+
+    // One queue: every command buffer records for it, as getQueue gives it for every queue type.
+    CommandBuffer *WebGPUDevice::createCommandBuffer(QueueType /*queueType*/, const std::string &name)
+    {
+        return new WebGPUCommandBuffer(*this, name);
+    }
+
+    Fence *WebGPUDevice::createFence(uint64_t initialValue, const std::string & /*name*/)
+    {
+        auto *fence = new WebGPUFence();
+        fence->completed = initialValue;
+        return fence;
+    }
+
+    Swapchain *WebGPUDevice::createSwapchain(const SwapchainDesc &desc)
+    {
+        const NativeWindow *target = desc.window != nullptr ? desc.window : &window;
+        if (target->type == NativeWindowType::NONE)
+        {
+            auto *swapchain = new OffscreenSwapchain(*this);
+            if (!swapchain->initialize(desc))
+            {
+                delete swapchain;
+                return nullptr;
+            }
+            return swapchain;
+        }
+        auto *swapchain = new WebGPUSwapchain(*this, *target);
+        if (!swapchain->initialize(desc))
+        {
+            delete swapchain;
+            return nullptr;
+        }
+        return swapchain;
+    }
+
+    // Without timestamp-query there is no pool, as on Vulkan (hasTimestamps is false).
+    QueryPool *WebGPUDevice::createTimestampQueryPool(uint32_t count, const std::string &name)
+    {
+        if (!timestamps)
+        {
+            spdlog::error("WebGPU: the timer '{}' needs timestamp-query, which the adapter lacks.", name);
+            return nullptr;
+        }
+        auto *pool = new WebGPUQueryPool();
+        pool->count = count;
+        pool->nanoseconds.assign(count, 0);
+        const WGPUQuerySetDescriptor querySetDesc = {.label = toStringView(name), .type = WGPUQueryType_Timestamp, .count = count};
+        const std::string resolveName = name + " Resolve";
+        const std::string readbackName = name + " Readback";
+        const WGPUBufferDescriptor resolveDesc = {.label = toStringView(resolveName), .usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc, .size = uint64_t{count} * sizeof(uint64_t)};
+        const WGPUBufferDescriptor readbackDesc = {.label = toStringView(readbackName), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = uint64_t{count} * sizeof(uint64_t)};
+        pool->querySet = wgpuDeviceCreateQuerySet(device, &querySetDesc);
+        pool->resolve = wgpuDeviceCreateBuffer(device, &resolveDesc);
+        pool->readback = wgpuDeviceCreateBuffer(device, &readbackDesc);
+        return pool;
+    }
+
+    void WebGPUDevice::destroyBuffer(Buffer *buffer)
+    {
+        auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
+        if (webgpuBuffer->buffer != nullptr)
+        {
+            wgpuBufferDestroy(webgpuBuffer->buffer);
+            wgpuBufferRelease(webgpuBuffer->buffer);
+        }
+        delete webgpuBuffer;
+    }
+
+    void WebGPUDevice::destroyTexture(Texture *texture)
+    {
+        auto *webgpuTexture = static_cast<WebGPUTexture *>(texture);
+        for (WGPUTextureView view : webgpuTexture->faceViews)
+        {
+            if (view != nullptr)
+                wgpuTextureViewRelease(view);
+        }
+        if (webgpuTexture->view != nullptr)
+            wgpuTextureViewRelease(webgpuTexture->view);
+        if (webgpuTexture->encodedView != nullptr)
+            wgpuTextureViewRelease(webgpuTexture->encodedView);
+        if (webgpuTexture->texture != nullptr)
+        {
+            wgpuTextureDestroy(webgpuTexture->texture);
+            wgpuTextureRelease(webgpuTexture->texture);
+        }
+        delete webgpuTexture;
+    }
+
+    void WebGPUDevice::destroyHeap(Heap *heap)
+    {
+        delete heap;
+    }
+
+    void WebGPUDevice::destroySampler(Sampler *sampler)
+    {
+        auto *webgpuSampler = static_cast<WebGPUSampler *>(sampler);
+        wgpuSamplerRelease(webgpuSampler->sampler);
+        delete webgpuSampler;
+    }
+
+    void WebGPUDevice::destroyShader(Shader *shader)
+    {
+        auto *webgpuShader = static_cast<WebGPUShader *>(shader);
+        if (webgpuShader->module != nullptr)
+            wgpuShaderModuleRelease(webgpuShader->module);
+        delete webgpuShader;
+    }
+
+    void WebGPUDevice::destroyPipeline(Pipeline *pipeline)
+    {
+        auto *webgpuPipeline = static_cast<WebGPUPipeline *>(pipeline);
+        for (WGPURenderPipeline render : webgpuPipeline->render)
+        {
+            if (render != nullptr)
+                wgpuRenderPipelineRelease(render);
+        }
+        delete webgpuPipeline;
+    }
+
+    void WebGPUDevice::destroyDescriptorSetLayout(DescriptorSetLayout *layout)
+    {
+        delete static_cast<WebGPUDescriptorSetLayout *>(layout);
+    }
+
+    void WebGPUDevice::destroyDescriptorPool(DescriptorPool *pool)
+    {
+        delete static_cast<WebGPUDescriptorPool *>(pool);
+    }
+
+    void WebGPUDevice::destroyDescriptorSet(DescriptorSet *descriptorSet)
+    {
+        delete static_cast<WebGPUDescriptorSet *>(descriptorSet);
+    }
+
+    void WebGPUDevice::destroyCommandBuffer(CommandBuffer *commandBuffer)
+    {
+        delete static_cast<WebGPUCommandBuffer *>(commandBuffer);
+    }
+
+    // The fence's last futures are waited for, so none is left in the instance.
+    void WebGPUDevice::destroyFence(Fence *fence)
+    {
+        auto *webgpuFence = static_cast<WebGPUFence *>(fence);
+        if (!webgpuFence->pending.empty())
+            waitForFence(fence, webgpuFence->pending.back().value, NO_TIMEOUT);
+        delete webgpuFence;
+    }
+
+    void WebGPUDevice::destroySwapchain(Swapchain *swapchain)
+    {
+        delete swapchain;
+    }
+
+    void WebGPUDevice::destroyQueryPool(QueryPool *pool)
+    {
+        auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
+        if (webgpuPool->querySet != nullptr)
+            wgpuQuerySetRelease(webgpuPool->querySet);
+        if (webgpuPool->resolve != nullptr)
+            wgpuBufferRelease(webgpuPool->resolve);
+        if (webgpuPool->readback != nullptr)
+            wgpuBufferRelease(webgpuPool->readback);
+        delete webgpuPool;
+    }
+
+    Queue *WebGPUDevice::getQueue(QueueType /*queueType*/)
+    {
+        return graphicsQueue.get();
+    }
+
+    bool WebGPUDevice::hasAsyncCompute() const
+    {
+        return false;
+    }
+
+    bool WebGPUDevice::hasTransferQueue() const
+    {
+        return false;
+    }
+
+    bool WebGPUDevice::hasMeshShaders() const
+    {
+        return false;
+    }
+
+    bool WebGPUDevice::hasBufferInt64Atomics() const
+    {
+        return false;
+    }
+
+    uint32_t WebGPUDevice::maxImageSize() const
+    {
+        return limits.maxTextureDimension2D;
+    }
+
+    // Every color target of a render pipeline has a blend state of its own in core WebGPU.
+    bool WebGPUDevice::hasIndependentBlend() const
+    {
+        return true;
+    }
+
+    // Per-sample shading is WGSL's @interpolate(..., sample), which Slang's WGSL does not make yet.
+    bool WebGPUDevice::hasSampleRateShading() const
+    {
+        return false;
+    }
+
+    bool WebGPUDevice::hasTimestamps(QueueType /*queueType*/) const
+    {
+        return timestamps;
+    }
+
+    // The host's copy keeps every byte, so the 4-byte-aligned range around the write carries its neighbours unchanged.
+    bool WebGPUDevice::fillBuffer(Buffer *buffer, const void *data, size_t size, size_t offset)
+    {
+        auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
+        assert(offset + size <= webgpuBuffer->desc.size);
+        if (webgpuBuffer->hostCopy.empty())
+        {
+            spdlog::error("WebGPU: fillBuffer on '{}', which the host does not fill (BufferDesc::hostVisible).", webgpuBuffer->desc.name);
+            return false;
+        }
+        if (size == 0)
+            return true;
+        std::memcpy(webgpuBuffer->hostCopy.data() + offset, data, size);
+        const size_t start = offset & ~size_t{3};
+        const size_t end = std::min((offset + size + 3) & ~size_t{3}, webgpuBuffer->hostCopy.size());
+        wgpuQueueWriteBuffer(queue, webgpuBuffer->buffer, start, webgpuBuffer->hostCopy.data() + start, end - start);
+        return true;
+    }
+
+    // After the fence of the submit that wrote it: mapped, read and unmapped again, so the next copy can write it.
+    bool WebGPUDevice::readBuffer(Buffer *buffer, void *data, size_t size, size_t offset)
+    {
+        auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
+        assert(offset + size <= webgpuBuffer->desc.size);
+        if (!webgpuBuffer->desc.hostReadable)
+        {
+            spdlog::error("WebGPU: readBuffer on '{}', which the host does not read (BufferDesc::hostReadable).", webgpuBuffer->desc.name);
+            return false;
+        }
+        MapRequest request;
+        const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &request};
+        if (!wait(wgpuBufferMapAsync(webgpuBuffer->buffer, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT) || request.status != WGPUMapAsyncStatus_Success)
+        {
+            spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, request.message);
+            return false;
+        }
+        const auto *mapped = static_cast<const uint8_t *>(wgpuBufferGetConstMappedRange(webgpuBuffer->buffer, 0, WGPU_WHOLE_MAP_SIZE));
+        if (mapped != nullptr)
+            std::memcpy(data, mapped + offset, size);
+        wgpuBufferUnmap(webgpuBuffer->buffer);
+        return mapped != nullptr;
+    }
+
+    void WebGPUDevice::resetQueries(QueryPool *pool)
+    {
+        auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
+        std::fill(webgpuPool->nanoseconds.begin(), webgpuPool->nanoseconds.end(), 0);
+    }
+
+    // Nanoseconds since the first of the queries, as on Vulkan; false while one is not written. The resolved queries are
+    // read back once after the command buffer that wrote them; an unwritten query resolves to 0.
+    bool WebGPUDevice::getTimestamps(QueryPool *pool, uint32_t firstQuery, uint32_t count, uint64_t *nanoseconds)
+    {
+        auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
+        assert(firstQuery + count <= pool->count);
+        if (count == 0)
+            return true;
+        if (webgpuPool->written && webgpuPool->readback != nullptr)
+        {
+            webgpuPool->written = false;
+            MapRequest request;
+            const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &request};
+            if (wait(wgpuBufferMapAsync(webgpuPool->readback, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT) && request.status == WGPUMapAsyncStatus_Success)
+            {
+                const void *mapped = wgpuBufferGetConstMappedRange(webgpuPool->readback, 0, WGPU_WHOLE_MAP_SIZE);
+                if (mapped != nullptr)
+                    std::memcpy(webgpuPool->nanoseconds.data(), mapped, webgpuPool->nanoseconds.size() * sizeof(uint64_t));
+                wgpuBufferUnmap(webgpuPool->readback);
+            }
+        }
+        const uint64_t *ticks = webgpuPool->nanoseconds.data() + firstQuery;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (ticks[i] == 0)
+                return false;
+        }
+        for (uint32_t i = 0; i < count; ++i)
+            nanoseconds[i] = ticks[i] < ticks[0] ? 0 : ticks[i] - ticks[0];
+        return true;
+    }
+
+    // Sampled as a 2D texture with a linear filter, which RenderContext asks of a loaded texture's format.
+    bool WebGPUDevice::supportsTextureFormat(Format format) const
+    {
+        switch (format)
+        {
+        case Format::BC4_UNORM:
+        case Format::BC5_UNORM:
+        case Format::BC7_UNORM:
+        case Format::BC7_SRGB:
+            return wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC);
+        case Format::ASTC_4x4_UNORM:
+        case Format::ASTC_4x4_SRGB:
+            return wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionASTC);
+        case Format::ETC2_R8G8B8A8_UNORM:
+        case Format::ETC2_R8G8B8A8_SRGB:
+        case Format::EAC_R11_UNORM:
+        case Format::EAC_R11G11_UNORM:
+            return wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionETC2);
+        case Format::R16_UNORM:
+            return wgpuDeviceHasFeature(device, WGPUFeatureName_TextureFormatsTier1);
+        case Format::R32_SFLOAT:
+        case Format::R32G32_SFLOAT:
+        case Format::R32G32B32A32_SFLOAT:
+            return wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
+        default:
+            return toWGPUFormat(format) != WGPUTextureFormat_Undefined;
+        }
+    }
+
+    // Core WebGPU has 1 and 4 samples.
+    uint32_t WebGPUDevice::supportedSampleCounts() const
+    {
+        return 1u | 4u;
+    }
+
+    uint32_t WebGPUDevice::maxBindlessTextures() const
+    {
+        return MAX_BINDLESS_TEXTURES;
+    }
+
+    // Textures are filled through the staging ring (Texture::hostCopy is never set).
+    bool WebGPUDevice::fillTexture(Texture * /*texture*/, const TextureLevel * /*levels*/, uint32_t /*levelCount*/)
+    {
+        spdlog::error("WebGPU: fillTexture: textures are filled through the staging ring on WebGPU.");
+        return false;
+    }
+
+    void WebGPUDevice::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, Sampler * /*sampler*/)
+    {
+        logNotYet(("A sampled texture ('" + texture->desc.name + "')").c_str(), 10);
+    }
+
+    void WebGPUDevice::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, uint32_t /*mip*/)
+    {
+        logNotYet(("A storage image ('" + texture->desc.name + "')").c_str(), 10);
+    }
+
+    // The fence's futures in order: each one a wait sees complete moves the fence to its value and is dropped.
+    bool WebGPUDevice::waitForFence(Fence *fence, uint64_t value, uint64_t timeout)
+    {
+        auto *webgpuFence = static_cast<WebGPUFence *>(fence);
+        while (webgpuFence->completed < value)
+        {
+            if (webgpuFence->pending.empty())
+            {
+                spdlog::error("WebGPU: a wait for fence value {}, which no submit signals.", value);
+                return false;
+            }
+            const FenceSignal signal = webgpuFence->pending.front();
+            if (!wait(signal.future, timeout))
+                return false;
+            webgpuFence->completed = signal.value;
+            webgpuFence->pending.erase(webgpuFence->pending.begin());
+        }
+        return !lost;
+    }
+
+    uint64_t WebGPUDevice::getFenceValue(Fence *fence)
+    {
+        auto *webgpuFence = static_cast<WebGPUFence *>(fence);
+        while (!webgpuFence->pending.empty() && wait(webgpuFence->pending.front().future, 0))
+        {
+            webgpuFence->completed = webgpuFence->pending.front().value;
+            webgpuFence->pending.erase(webgpuFence->pending.begin());
+        }
+        return webgpuFence->completed;
+    }
+
+    // WebGPU reports no memory budget (Dawn's adapter memory heaps are an experimental feature).
+    VRAMStats WebGPUDevice::queryVRAMStats()
+    {
+        return {};
+    }
+
+    void WebGPUDevice::waitIdle()
+    {
+        if (queue == nullptr)
+            return;
+        const WGPUQueueWorkDoneCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onIdle};
+        wait(wgpuQueueOnSubmittedWorkDone(queue, callback), NO_TIMEOUT);
+    }
+
+    void WebGPUDevice::pushErrorScope()
+    {
+        wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    }
+
+    WGPUInstance WebGPUDevice::getInstance() const
+    {
+        return instance;
+    }
+
+    WGPUAdapter WebGPUDevice::getAdapter() const
+    {
+        return adapter;
+    }
+
+    WGPUDevice WebGPUDevice::getWGPUDevice() const
+    {
+        return device;
+    }
+
+    WGPUQueue WebGPUDevice::getWGPUQueue() const
+    {
+        return queue;
+    }
+
+    WGPUBindGroupLayout WebGPUDevice::getPushConstantsLayout() const
+    {
+        return pushConstantsLayout;
+    }
+
+    uint32_t WebGPUDevice::getUniformAlignment() const
+    {
+        return limits.minUniformBufferOffsetAlignment;
+    }
+}

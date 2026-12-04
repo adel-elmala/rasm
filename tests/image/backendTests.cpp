@@ -180,7 +180,9 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
     if (run.scene == BackendScene::FULLSCREEN)
     {
         rasm::ShaderCompiler compiler;
-        const auto target = run.backend == rasm::Backend::DX12 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+        const auto target = run.backend == rasm::Backend::DX12     ? rasm::ShaderCompiler::Target::DXIL
+                            : run.backend == rasm::Backend::WEBGPU ? rasm::ShaderCompiler::Target::WGSL
+                                                                   : rasm::ShaderCompiler::Target::SPIRV;
         if (!compiler.initialize(target, run.shaderDir, "", 1))
             return endBackendTest(context, false);
         const rasm::ShaderHandle vertex = compileShader(compiler, context, rasm::ShaderType::VERTEX, "vertMain");

@@ -29,6 +29,7 @@ namespace rasm
         Slang::ComPtr<slang::ISession>                      session;
         std::unordered_map<std::string, LoadedModule>       modules;
 #endif
+        ShaderCompiler::Target                              target          = ShaderCompiler::Target::SPIRV;
     };
 
     bool                createSlangContext(SlangContext& context, ShaderCompiler::Target target, const std::string& searchPath);

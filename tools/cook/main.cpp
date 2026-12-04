@@ -115,12 +115,14 @@ namespace
             else if (std::strcmp(arg, "--target") == 0 && hasValue)
             {
                 const char *target = argv[++i];
-                if (std::strcmp(target, "spirv") != 0 && std::strcmp(target, "dxil") != 0)
+                if (std::strcmp(target, "spirv") != 0 && std::strcmp(target, "dxil") != 0 && std::strcmp(target, "wgsl") != 0)
                 {
-                    spdlog::error("rasm-cook shaders: --target {}: expected spirv or dxil.", target);
+                    spdlog::error("rasm-cook shaders: --target {}: expected spirv, dxil or wgsl.", target);
                     return 2;
                 }
-                options.target = std::strcmp(target, "dxil") == 0 ? rasm::ShaderCompiler::Target::DXIL : rasm::ShaderCompiler::Target::SPIRV;
+                options.target = std::strcmp(target, "dxil") == 0   ? rasm::ShaderCompiler::Target::DXIL
+                                 : std::strcmp(target, "wgsl") == 0 ? rasm::ShaderCompiler::Target::WGSL
+                                                                    : rasm::ShaderCompiler::Target::SPIRV;
             }
             else
             {
@@ -134,6 +136,8 @@ namespace
             return 2;
         }
         rasm::ShaderCookStats stats;
+        if (options.target == rasm::ShaderCompiler::Target::WGSL)
+            return rasm::checkWgslShaders(options, stats) ? 0 : 1;
         return rasm::cookShaders(options, stats) ? 0 : 1;
     }
 }

@@ -16,6 +16,13 @@ option(RASM_D3D12 "Build the D3D12 backend (Windows), with DXC for the DXIL shad
 if (RASM_D3D12)
     list(APPEND VCPKG_MANIFEST_FEATURES "d3d12")
 endif()
+# The WebGPU backend (src/rhi/webgpu/, development plan phase 6) through Dawn, chosen at run time like D3D12. Windows only
+# for now: Dawn's D3D12 and Vulkan backends are the ones tested; macOS (Dawn on Metal) needs a CAMetalLayer surface and a
+# Dawn build in its CI job first.
+option(RASM_WEBGPU "Build the WebGPU backend through Dawn (Windows), with the WGSL shader target" OFF)
+if (RASM_WEBGPU)
+    list(APPEND VCPKG_MANIFEST_FEATURES "webgpu")
+endif()
 
 project(rasm VERSION 0.1.0 LANGUAGES CXX)
 
@@ -66,15 +73,20 @@ if (RASM_D3D12)
     if (NOT WIN32)
         message(FATAL_ERROR "RASM_D3D12 is for Windows")
     endif()
-    # Slang loads dxcompiler.dll, which loads dxil.dll; nothing links them. The port names dxil.dll's Release path wrong,
-    # so both are found beside dxcompiler.dll.
-    find_package(directx-dxc CONFIG REQUIRED)
     # The directx12-agility port's D3D12Core.dll, which the device loads from a D3D12 folder beside the executable
     # (rasm_copy_runtime_dlls), and its debug layer, d3d12SDKLayers.dll, installed with the Debug files only; nothing
     # links them. Found by name: the port's CMake package asks for d3d12.lib by a search that misses the Windows SDK.
     set(rasm_agility_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
     find_file(RASM_D3D12_CORE_DLL D3D12Core.dll PATHS "${rasm_agility_dir}/bin" NO_DEFAULT_PATH REQUIRED)
     find_file(RASM_D3D12_LAYERS_DLL d3d12SDKLayers.dll PATHS "${rasm_agility_dir}/debug/bin" NO_DEFAULT_PATH REQUIRED)
+endif()
+if (RASM_WEBGPU AND NOT WIN32)
+    message(FATAL_ERROR "RASM_WEBGPU is for Windows so far (development plan, phase 6)")
+endif()
+# Slang loads dxcompiler.dll, which loads dxil.dll, to compile to DXIL, and Dawn's D3D12 backend to compile its HLSL;
+# nothing links them. The port names dxil.dll's Release path wrong, so both are found beside dxcompiler.dll.
+if (RASM_D3D12 OR RASM_WEBGPU)
+    find_package(directx-dxc CONFIG REQUIRED)
 endif()
 
 include(GNUInstallDirs)

@@ -247,7 +247,7 @@ Risks that PR 9's spike settles before PR 10 builds on them:
 | `directx12-agility` | 1.619.1 | `D3D12Core.dll` into `<exe>/D3D12/` |
 | `d3d12-memory-allocator` | 3.0.1 | allocation |
 | `directx-dxc` | 2026-02-20 (1.9.2602) | `dxcompiler.dll` and `dxil.dll` for Slang → DXIL |
-| `dawn` | 20260219 | `webgpu_dawn` (D3D12 and Vulkan on Windows, Metal on macOS, Null). A big build: CI needs the binary cache. |
+| `dawn` | 20260219.200501 | `webgpu_dawn` (D3D12 and Vulkan on Windows, Metal on macOS, Null), default features off, `d3d12` and `vulkan` on; the overlay `ports/dawn` builds Tint's SPIR-V writer, which Dawn's Vulkan backend needs (PR 9). A big build: 5.3 to 5.6 minutes on 24 hardware threads, about half an hour on CI's 4, once; CI keeps it in the vcpkg cache. |
 | `shader-slang` | 2026.2 | DXIL works; WGSL has the quirks above |
 
 The work also needs:
@@ -259,7 +259,7 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
 
 **CI.**
 - D3D12 runs on WARP, from the `Microsoft.Direct3D.WARP` NuGet package, version 1.0.11 or later (SM 6.6 to 6.8, enhanced barriers, mesh shaders). It is for tests only and not redistributable, so CI downloads it and checks its SHA-256.
-- WebGPU runs as Dawn's Vulkan backend on lavapipe.
+- WebGPU runs as Dawn's Vulkan backend on lavapipe: the Windows job builds with `RASM_WEBGPU` and runs `tools/image_tests.py --backend webgpu --lavapipe` after the Vulkan image tests (PR 9).
 
 ### PRs
 
@@ -499,8 +499,49 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | `38_particles` | 2.338 | 2.346 | +5.4 % | +5.5 % | 0.137 | 0.139 |
 
   Both backends' GPU frames moved by 0.2 to 0.5 % between the two runs alike; D3D12 against Vulkan is the same.
-- [ ] **PR 9, WebGPU bring-up and spike.** The `webgpu` vcpkg feature, `src/rhi/webgpu/`, a headless adapter, a surface, clear; the WGSL target. The spike's results (pools, atomics, aliasing) go into this plan.
-- [ ] **PR 10, WebGPU tier B bindings.** Storage pools, `GpuPtr` on WGSL, the uniform ring, bind groups per pass and material, pass timestamps. Examples 01 and 04; image tests with Dawn on lavapipe. New guide: WebGPU's tier B.
+- [x] **PR 9, WebGPU bring-up and spike** (done 2026-12-04). `src/rhi/webgpu/` behind `RASM_WEBGPU` (Windows for now: Dawn's D3D12 and Vulkan backends are the ones tested; macOS needs a Metal surface and a Dawn build in its CI job), through Dawn's C API: the `webgpu` vcpkg feature (`dawn` 20260219.200501, D3D12 and Vulkan, and `directx-dxc` for Dawn's D3D12 backend) with a `find_dependency` line, and the overlay `ports/dawn`. `WebGPUDevice` makes an instance with `TimedWaitAny`, an adapter on the backend `RASM_WEBGPU_BACKEND` names (`d3d12`, `vulkan`, `null`), falling back to a CPU adapter (lavapipe), a device with the adapter's limits and the optional features tier B uses, and one queue; fences are lists of the queue's work-done futures; staging buffers keep a host copy written with `wgpuQueueWriteBuffer`, readbacks are mapped per read; push constants are a 16-byte uniform ring at a dynamic offset; render targets, render passes, a render pipeline per cull mode, copies, readbacks, timestamps at pass boundaries (an empty compute pass's end-of-pass write) and a surface work, and the rest fails through `logNotYet` with one error naming PR 10 or 11, so the renderer stops at its first storage buffer. The WGSL target compiles (`ShaderCompiler::Target::WGSL`, `RASM_WGSL`), `shaders/lib/gpuPtr.slang` has a first cut of tier B under `RASM_WGSL` (SPIR-V and DXIL unchanged), and `rasm-cook shaders --target wgsl` with `tools/wgsl_check.py` checks every warm-up shader with Slang, the C++ structs and Dawn's Tint (on Dawn's Null backend, no GPU). `backend_clear`, `backend_fullscreen` and `backend_present` pass on WebGPU against the lavapipe goldens with their existing tolerances: on Dawn's D3D12 and Vulkan backends on the RTX 3060 (the full-screen pass at most 3 off, as Vulkan and D3D12 there) and on Dawn on lavapipe exactly, which CI runs (`tools/image_tests.py --backend webgpu [--dawn ...] [--lavapipe]`); `tools/perf_compare.py --backend webgpu [--dawn ...]`. New guide: [WebGPU](guides/webgpu.html). What the spike found (Dawn 20260219; the RTX 3060 on Dawn's D3D12 and Vulkan backends, lavapipe 26.3.0 on Dawn's Vulkan backend; small prototypes measured on all three):
+
+  | Plan said | Found | Now |
+  |---|---|---|
+  | `dawn` from vcpkg | vcpkg's port builds Tint without its SPIR-V writer: every pipeline fails on Dawn's Vulkan backend (`TINT_BUILD_SPV_WRITER is not defined`) | the overlay `ports/dawn` turns it on with the `vulkan` feature |
+  | Dawn's Vulkan backend on Windows | Dawn loads `vulkan-1.dll` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`, which takes full paths only, so its bare-name fallback fails (Windows error 87) | the system folder as an extra runtime search path |
+  | a surface of UNORM images drawn through an sRGB view, as D3D12's | Dawn's Vulkan swapchain drops the configuration's view formats (an assert in a debug Dawn, a validation error in release) | an sRGB surface format where the surface offers one (Vulkan; no UNORM view there, so `getEncodedFormat` is `UNKNOWN`, `D73`), UNORM with the sRGB view format on D3D12 |
+  | push constants: a 16-byte uniform ring with a dynamic offset; Slang lowers `[[vk::push_constant]]` to a uniform with no binding | confirmed: Tint refuses it (`resource variables require '@group' and '@binding'`). Dynamic offsets are multiples of `minUniformBufferOffsetAlignment`: 256 bytes on D3D12, 64 on NVIDIA's Vulkan, 16 on lavapipe. Dawn's immediates (`maxImmediateSize` 64) exist only with `allow_unsafe_apis` | the shader compiler puts `@binding(0) @group(0)` on it (`bindPushConstants`), no shader changes; a command buffer's ring of 256-slot blocks binds group 0 at each draw whose 16 bytes changed; immediates not used |
+  | at most 6 storage pools in group 0 | every adapter has 16 storage buffers per stage, 4 bind groups, 8 dynamic storage buffers; one storage binding is at most 2 GiB on D3D12, 4 GiB on NVIDIA's Vulkan, but 128 MiB on lavapipe (`maxStorageBufferBindingSize`) | a pool is at most the adapter's binding size: on lavapipe a big scene needs more of the 6 pools; 6 pools, the push constants and the atomic pool fit the default 8 |
+  | structs read as words, as WGSL aligns `vec3` to 16 | Slang's `RWByteAddressBuffer` `Load<T>` and `Store<T>` become word loads from `array<u32>` with bitcasts and keep the C++ scalar layout. WGSL has no 64-bit integers: a `uint64_t` field is `unresolved type 'uint64_t'` for Tint | `GpuPtr<T>` on WGSL holds a `uint2` (x the byte offset, y the pool slot; the CPU keeps its `uint64_t`), and reads a pool with `Load<T>` in a `switch` on the slot, as DXIL reads the heap |
+  | `Atomic<T>` on WGSL, no `Interlocked*` | confirmed, for buffers and for groupshared (`InterlockedMin`, `InterlockedOr` in the culling and clustering passes). A buffer bound twice writable (`array<u32>` and `array<atomic<u32>>`) is `Writable storage buffer binding aliasing`; read-only and read-write views of one buffer in one scope fail too; disjoint ranges of one buffer are fine | atomics go to a pool of their own, bound only as `atomic<u32>` (the `gpuAtomics` counters and every buffer an atomic writes); groupshared counters become `Atomic<uint>` |
+  | a buffer read-write and used as `Indirect` in one usage scope is refused | confirmed in a compute dispatch and in a render pass (direct and indexed); read-only storage and indirect in one render pass are fine. A vertex shader cannot use `read_write` storage at all (Tint) | indirect arguments live in buffers outside the pools; the pools a vertex stage reads are bound read-only, a second layout of group 0 for render passes |
+  | read-write storage textures only for r32 formats; the environment bake reads and writes rgba | core: `r32float`, `r32uint`, `r32sint`; `rgba8unorm`, `rgba16float`, `rgba32float` with `texture-formats-tier2`, which all three adapters have; `rg32float` never | the bake's `rgba16f` storage image needs tier 2, or a fallback through r32 images |
+  | `indirect-first-instance` needed, `timestamp-query` and `MultiDrawIndirect` when present | the first two on all three adapters; `MultiDrawIndirect` (with a count buffer) and timestamps inside passes are Dawn-only experimental features, exposed only with `allow_unsafe_apis` | tier B: one indirect draw per draw slot, timestamps at pass boundaries (a timestamp between passes is an empty compute pass's end-of-pass write) |
+  | WGSL compile check of the 291 warm-up variants | with `gpuPtr.slang`'s first cut, 160 s on 24 threads (19 s with the shader cache warm): Slang compiles 75, Tint takes 44, the structs match 24, all three 10 (the sky, the BRDF bake, ...). Failures: 162 the scene and uber modules' task and mesh entry points (no mesh shaders on WGSL, and Slang checks every entry point of a module); 38 `Interlocked*` the module calls (groupshared counts in the culling, the light and decal clusters, the particles); 34 struct layouts (Slang reflects `SceneData` with WGSL's alignment: `decalCount` at 2632 against C++'s 2464; and `AnimatedEntity`'s size); 24 a texture or sampler picked at run time (WGSL keeps none in a variable); 9 64-bit atomics (the compute points); 7 `SV_` semantics WGSL lacks (the points' conservative depth, pick outputs); 4 a read-write pool in a vertex shader; 3 barriers in non-uniform control flow (the animation kernels) | PR 10's list, below |
+  | the bring-up tests on WebGPU | `backend_clear`, `backend_fullscreen` and `backend_present` pass against the lavapipe goldens: Dawn on lavapipe with no pixel off; Dawn's D3D12 and Vulkan backends on the RTX 3060 at most 3 off on the full-screen pass, as Vulkan and D3D12 there | no WebGPU tolerance |
+
+  The bring-up tests at 1920 × 1080 (`perf_compare.py --backend d3d12,webgpu`, RTX 3060, Release, milliseconds, median of 12 runs). The GPU frame is the same within 0.003 ms on every path. The CPU work is a submit's cost: D3D12's (PR 5), Dawn's validation and its encoders; Dawn's D3D12 backend takes 0.02 ms more again for the full-screen pass:
+
+  | Workload | Time | Vulkan | D3D12 | WebGPU (Dawn on D3D12) | WebGPU (Dawn on Vulkan) |
+  |---|---|---|---|---|---|
+  | `backend_clear` | GPU frame | 0.003 | 0.002 | 0.002 | 0.004 |
+  | `backend_clear` | CPU work | 0.010 | 0.023 | 0.027 | 0.021 |
+  | `backend_fullscreen` | GPU frame | 0.056 | 0.055 | 0.057 | 0.058 |
+  | `backend_fullscreen` | CPU work | 0.010 | 0.022 | 0.042 | 0.022 |
+
+  Vulkan against `main` and the v0.1.0 reference (05, 09, 11, 20, 28, 31, 36, 39, 12 rounds, one core kept busy): the perf builds have no `RASM_WEBGPU`, but the first two runs flagged 09's CPU work (+2.0 %, 1.4 us) and 31's (+1.2 %) twice. The frame runs no new code: two builds that each left out half of the branch's shared changes (the WGSL code of the shader compiler; `isDepthFormat` and `hasStencilFormat`, moved from `d3d12Utils` to `rhi/device.cpp`) each measured within 0.7 % of `main`, and together +2 %, which is code placement, not added work. The two helpers are now built only with D3D12 or WebGPU, as on `main`. Then, twice: 31 within 0.1 %; 09 +1.7 % (flagged) and +1.0 % (not); nothing else flagged, every GPU frame within 0.1 % of `main`, no drift.
+
+  The design the spike leads to, for PR 10 and 11:
+
+  | Part | Tier B |
+  |---|---|
+  | Buffers shaders reach | up to 6 storage pools, each at most the adapter's `maxStorageBufferBindingSize`, bound in group 0 after the push constants; `Buffer::gpuReference` = (pool slot << 32) + offset |
+  | `GpuPtr<T>` on WGSL | a `uint2`; `[i]` is `Load<T>`/`Store<T>` on the pool a `switch` on the slot picks (`gpuPtr.slang`'s first cut) |
+  | Atomics | an atomic pool bound only as `atomic<u32>`, for the buffers atomics write; groupshared counters `Atomic<uint>` |
+  | Render passes | the pools read-only for the vertex stage: a second layout of group 0 |
+  | Indirect arguments | buffers of their own, outside the pools |
+  | Push constants | as PR 9: the compiler's binding, the uniform ring |
+  | Textures | a bind group per pass (group 1) and per material (group 2, 5 slots); a sample picks its slot in a `switch` around the sample call, as WGSL keeps no texture in a variable |
+  | Mesh shaders | none: the task and mesh entry points stay out of WGSL modules under `RASM_WGSL`, the vertex-pulled path runs |
+  | Struct checks | `validateRasmStructs` checks the structs read from pools as scalar layout on WGSL, not Slang's WGSL reflection |
+  | Draws | one `drawIndexedIndirect` per draw slot, the draw's index from a per-draw uniform (PR 11) |
+- [ ] **PR 10, WebGPU tier B bindings.** Storage pools and the atomic pool, `GpuPtr` on WGSL bound for real (from PR 9's first cut), bind groups per pass and material, read-only pools for render passes; the WGSL check's list (task and mesh entries out under `RASM_WGSL`, groupshared atomics, textures by a switch per sample, the struct check as scalar). The uniform ring and pass timestamps came with PR 9. Examples 01 and 04; image tests with Dawn on lavapipe. Extends the [WebGPU](guides/webgpu.html) guide with tier B.
 - [ ] **PR 11, the WebGPU GPU-driven scene.** Per-draw indirect (`MultiDrawIndirect` when present), culling, shadows. Examples 02, 05, ...; WebGPU against Vulkan.
 - [ ] **PR 12, WebGPU complete.** The other examples by tier, features gated and skips listed; the perf table, gaps explained.
 - [ ] **Metal** (later, not asked for yet).

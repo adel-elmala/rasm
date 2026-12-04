@@ -7,6 +7,7 @@
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -25,12 +26,40 @@ namespace rasm
         // forms for it.
         constexpr const char *DXIL_PROFILE = "sm_6_6";
         constexpr const char *DXIL_DEFINE = "RASM_DXIL";
+        // WGSL (WebGPU): RASM_WGSL picks gpuPtr.slang's forms for it.
+        constexpr const char *WGSL_DEFINE = "RASM_WGSL";
+        // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
+        // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
+        constexpr const char *WGSL_UNIFORM = "var<uniform>";
+        constexpr const char *WGSL_PUSH_CONSTANTS = "@binding(0) @group(0) ";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
 
     namespace
     {
+        // The push constants' declaration: a line "var<uniform> <name> : <struct>_<layout>;" of the push constants'
+        // struct (Slang names the WGSL struct after it) with no binding, which Slang puts at a line's start. Any other
+        // uniform keeps its own binding, or Tint names it.
+        void bindPushConstants(std::vector<uint8_t> &code, const std::string &pushConstants)
+        {
+            if (pushConstants.empty())
+                return;
+            std::string text(code.begin(), code.end());
+            size_t line = 0;
+            while (line < text.size())
+            {
+                const size_t end = std::min(text.find('\n', line), text.size());
+                if (text.compare(line, std::strlen(WGSL_UNIFORM), WGSL_UNIFORM) == 0 && text.find(": " + pushConstants + "_", line) < end)
+                {
+                    text.insert(line, WGSL_PUSH_CONSTANTS);
+                    break;
+                }
+                line = end + 1;
+            }
+            code.assign(text.begin(), text.end());
+        }
+
         void diagnoseIfNeeded(slang::IBlob *diagnosticsBlob)
         {
             if (diagnosticsBlob != nullptr)
@@ -306,6 +335,7 @@ namespace rasm
         // files it read, so a fix on disk, of a lib/ file too, would not be seen.
         context.modules.clear();
         context.session = nullptr;
+        context.target = target;
         if (!context.globalSession)
         {
             const SlangResult result = createGlobalSession(context.globalSession.writeRef());
@@ -332,6 +362,7 @@ namespace rasm
         slang::TargetDesc targetDesc = getTargetDesc(context.globalSession, target, targetOptions);
         const char *searchPaths[] = {searchPath.c_str()};
         const slang::PreprocessorMacroDesc dxilMacro = {DXIL_DEFINE, "1"};
+        const slang::PreprocessorMacroDesc wgslMacro = {WGSL_DEFINE, "1"};
         slang::CompilerOptionEntry options[SESSION_OPTION_COUNT] = {};
         getSessionOptions(options);
 
@@ -342,9 +373,9 @@ namespace rasm
         sessionDesc.searchPathCount = static_cast<uint32_t>(sizeof(searchPaths) / sizeof(searchPaths[0]));
         sessionDesc.compilerOptionEntries = options;
         sessionDesc.compilerOptionEntryCount = SESSION_OPTION_COUNT;
-        if (target == ShaderCompiler::Target::DXIL)
+        if (target == ShaderCompiler::Target::DXIL || target == ShaderCompiler::Target::WGSL)
         {
-            sessionDesc.preprocessorMacros = &dxilMacro;
+            sessionDesc.preprocessorMacros = target == ShaderCompiler::Target::DXIL ? &dxilMacro : &wgslMacro;
             sessionDesc.preprocessorMacroCount = 1;
         }
 
@@ -474,6 +505,8 @@ namespace rasm
 
         const auto *code = static_cast<const uint8_t *>(compiledBlob->getBufferPointer());
         shader.code.assign(code, code + compiledBlob->getBufferSize());
+        if (context.target == ShaderCompiler::Target::WGSL)
+            bindPushConstants(shader.code, shader.pushConstants);
         return true;
     }
 
@@ -492,6 +525,11 @@ namespace rasm
             hashString(key, DXIL_DEFINE);
             hashFile(key, slangLibrary.parent_path() / "dxcompiler.dll");
             hashFile(key, slangLibrary.parent_path() / "dxil.dll");
+        }
+        else if (target == ShaderCompiler::Target::WGSL)
+        {
+            hashString(key, WGSL_DEFINE);
+            hashString(key, WGSL_PUSH_CONSTANTS);
         }
         else
         {

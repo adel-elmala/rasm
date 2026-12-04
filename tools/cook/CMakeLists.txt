@@ -15,6 +15,10 @@ target_link_libraries(rasm_cook PUBLIC rasm::rasm PRIVATE KTX::ktx nlohmann_json
 target_include_directories(rasm_cook PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/src")
 target_include_directories(rasm_cook SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${TINYGLTF_INCLUDE_DIRS})
 target_compile_definitions(rasm_cook PRIVATE GLM_FORCE_EXPLICIT_CTOR)
+# rasm-cook shaders --target wgsl checks the WGSL with Dawn's Tint, through a headless WebGPU device.
+if (RASM_WEBGPU)
+    target_compile_definitions(rasm_cook PRIVATE RASM_WEBGPU=1)
+endif()
 
 add_executable(rasm-cook "main.cpp")
 add_executable(rasm::cook ALIAS rasm-cook)

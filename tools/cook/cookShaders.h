@@ -18,7 +18,7 @@ namespace rasm
         std::string                 depfile;                                // empty: none. Make syntax: the pack, then every file read
         std::vector<std::string>    from;                                   // packs whose shaders are kept like out's (tools/dxil_check.py merges its shards)
         uint32_t                    threads         = 0;                    // 0: the hardware's
-        ShaderCompiler::Target      target          = ShaderCompiler::Target::SPIRV;    // SPIRV or DXIL (needs DXC beside Slang: RASM_D3D12)
+        ShaderCompiler::Target      target          = ShaderCompiler::Target::SPIRV;    // SPIRV, DXIL (needs DXC beside Slang: RASM_D3D12) or WGSL (checkWgslShaders)
         uint32_t                    shardIndex      = 0;                    // with shardCount > 1, only every shardCount-th shader from this one
         uint32_t                    shardCount      = 1;
     };
@@ -41,5 +41,6 @@ namespace rasm
 
     bool                            parseShaderList(const std::string& text, std::vector<ShaderListEntry>& entries, std::string& error);
     bool                            cookShaders(const ShaderCookOptions& options, ShaderCookStats& stats);
+    bool                            checkWgslShaders(const ShaderCookOptions& options, ShaderCookStats& stats);
 }
 // clang-format on

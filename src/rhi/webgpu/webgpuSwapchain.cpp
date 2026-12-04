@@ -1,0 +1,233 @@
+#include "rhi/webgpu/webgpuSwapchain.h"
+#include "rhi/webgpu/webgpuDevice.h"
+#include "rhi/webgpu/webgpuUtils.h"
+
+#include "spdlog/spdlog.h"
+
+#include <string>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+namespace rasm::rhi
+{
+    WebGPUSwapchain::WebGPUSwapchain(WebGPUDevice &device, const NativeWindow &window) : device(device), window(window) {}
+
+    WebGPUSwapchain::~WebGPUSwapchain()
+    {
+        for (WebGPUTexture &image : images)
+            releaseImage(image);
+        if (surface != nullptr)
+        {
+            wgpuSurfaceUnconfigure(surface);
+            wgpuSurfaceRelease(surface);
+        }
+    }
+
+    // Windows only so far (development plan, phase 6): a window's HWND, as D3D12's swapchain takes it.
+    bool WebGPUSwapchain::initialize(const SwapchainDesc &desc)
+    {
+        if (window.type != NativeWindowType::WINDOWS || window.window == nullptr)
+        {
+            spdlog::error("WebGPU: a surface needs a Windows window (NativeWindowType::WINDOWS) so far.");
+            return false;
+        }
+        // A null display is the executable's own instance (NativeWindow), as the Vulkan surface takes it.
+        void *instance = window.display != nullptr ? window.display : static_cast<void *>(GetModuleHandleW(nullptr));
+        WGPUSurfaceSourceWindowsHWND source = {.chain = {.sType = WGPUSType_SurfaceSourceWindowsHWND}, .hinstance = instance, .hwnd = window.window};
+        const WGPUSurfaceDescriptor surfaceDesc = {.nextInChain = &source.chain, .label = toStringView("RASM Surface")};
+        surface = wgpuInstanceCreateSurface(device.getInstance(), &surfaceDesc);
+        if (surface == nullptr)
+        {
+            spdlog::error("WebGPU: failed to create the window's surface.");
+            return false;
+        }
+
+        // sRGB images where the surface has them (Dawn on Vulkan), with no UNORM view: Dawn 20260219's Vulkan swapchain
+        // drops the configuration's view formats. Otherwise (Dawn on D3D12, whose flip model has no sRGB buffers) UNORM
+        // images drawn through an sRGB view, as on D3D12. BGRA first, which every Dawn backend offers.
+        WGPUSurfaceCapabilities capabilities = {};
+        if (wgpuSurfaceGetCapabilities(surface, device.getAdapter(), &capabilities) != WGPUStatus_Success)
+        {
+            spdlog::error("WebGPU: the adapter can't present to the window's surface.");
+            return false;
+        }
+        const WGPUTextureFormat preferred[] = {WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm};
+        for (WGPUTextureFormat candidate : preferred)
+        {
+            for (size_t i = 0; i < capabilities.formatCount && format == WGPUTextureFormat_Undefined; ++i)
+            {
+                if (capabilities.formats[i] == candidate)
+                    format = candidate;
+            }
+        }
+        // Copies out of the images read the frame back (RenderContext::copyTextureToBuffer).
+        usage = WGPUTextureUsage_RenderAttachment | (capabilities.usages & WGPUTextureUsage_CopySrc);
+        wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+        if (format == WGPUTextureFormat_Undefined)
+        {
+            spdlog::error("WebGPU: the window's surface has no BGRA8 or RGBA8 images.");
+            return false;
+        }
+        const bool bgra = format == WGPUTextureFormat_BGRA8Unorm || format == WGPUTextureFormat_BGRA8UnormSrgb;
+        for (uint32_t i = 0; i < IMAGE_COUNT; ++i)
+        {
+            WebGPUTexture &image = images[i];
+            image.desc = {.name = "Swapchain Image " + std::to_string(i),
+                          .format = bgra ? Format::B8G8R8A8_SRGB : Format::R8G8B8A8_SRGB,
+                          .usage = TextureUsage::COLOR_ATTACHMENT,
+                          .readable = (usage & WGPUTextureUsage_CopySrc) != 0,
+                          .encodedView = rhi::getEncodedFormat(format) == WGPUTextureFormat_Undefined}; // UNORM images
+            image.format = format;
+            image.viewFormat = toWGPUFormat(image.desc.format);
+            image.surface = true;
+        }
+        return configure(desc.width, desc.height);
+    }
+
+    bool WebGPUSwapchain::configure(uint32_t width, uint32_t height)
+    {
+        // UNORM images take their sRGB view as a view format.
+        const WGPUTextureFormat viewFormats[] = {images[0].viewFormat};
+        const bool encoded = images[0].desc.encodedView;
+        const WGPUSurfaceConfiguration config = {.device = device.getWGPUDevice(),
+                                                 .format = format,
+                                                 .usage = usage,
+                                                 .width = width,
+                                                 .height = height,
+                                                 .viewFormatCount = encoded ? 1u : 0u,
+                                                 .viewFormats = viewFormats,
+                                                 .alphaMode = WGPUCompositeAlphaMode_Opaque,
+                                                 .presentMode = WGPUPresentMode_Fifo};
+        wgpuSurfaceConfigure(surface, &config);
+        extent = {width, height};
+        for (WebGPUTexture &image : images)
+        {
+            image.desc.width = width;
+            image.desc.height = height;
+        }
+        return true;
+    }
+
+    void WebGPUSwapchain::releaseImage(WebGPUTexture &image)
+    {
+        if (image.view != nullptr)
+            wgpuTextureViewRelease(image.view);
+        if (image.encodedView != nullptr)
+            wgpuTextureViewRelease(image.encodedView);
+        if (image.texture != nullptr)
+            wgpuTextureRelease(image.texture);
+        image.view = nullptr;
+        image.encodedView = nullptr;
+        image.texture = nullptr;
+    }
+
+    // The surface's texture of this frame goes into the next slot, with its views.
+    SwapchainStatus WebGPUSwapchain::acquireNextImage(uint32_t &outImageIndex)
+    {
+        if (surface == nullptr || extent.x == 0)
+            return SwapchainStatus::OUT_OF_DATE;
+        if (acquired)
+        {
+            outImageIndex = imageIndex;
+            return SwapchainStatus::OK;
+        }
+        WGPUSurfaceTexture surfaceTexture = {};
+        wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+        switch (surfaceTexture.status)
+        {
+        case WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal:
+        case WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal:
+            break;
+        case WGPUSurfaceGetCurrentTextureStatus_Outdated:
+        case WGPUSurfaceGetCurrentTextureStatus_Lost:
+            if (surfaceTexture.texture != nullptr)
+                wgpuTextureRelease(surfaceTexture.texture);
+            return SwapchainStatus::OUT_OF_DATE;
+        default:
+            if (surfaceTexture.texture != nullptr)
+                wgpuTextureRelease(surfaceTexture.texture);
+            spdlog::error("WebGPU: failed to get the surface's texture (status {}).", static_cast<uint32_t>(surfaceTexture.status));
+            return SwapchainStatus::FAILURE;
+        }
+        imageIndex = (imageIndex + 1) % IMAGE_COUNT;
+        WebGPUTexture &image = images[imageIndex];
+        releaseImage(image);
+        image.texture = surfaceTexture.texture;
+        image.view = device.createView(image.texture, image.viewFormat, WGPUTextureViewDimension_2D, 0, image.desc.name);
+        if (image.desc.encodedView)
+            image.encodedView = device.createView(image.texture, image.format, WGPUTextureViewDimension_2D, 0, image.desc.name + " (encoded)");
+        acquired = true;
+        outImageIndex = imageIndex;
+        return surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal ? SwapchainStatus::SUBOPTIMAL : SwapchainStatus::OK;
+    }
+
+    bool WebGPUSwapchain::isAcquired() const
+    {
+        return acquired;
+    }
+
+    // After the submit that drew the image: WebGPU orders the present after it on the one queue.
+    SwapchainStatus WebGPUSwapchain::present()
+    {
+        if (surface == nullptr)
+            return SwapchainStatus::OUT_OF_DATE;
+        if (!acquired)
+        {
+            spdlog::error("Present needs an acquired swapchain image.");
+            return SwapchainStatus::FAILURE;
+        }
+        acquired = false;
+        const WGPUStatus status = wgpuSurfacePresent(surface);
+        if (status != WGPUStatus_Success)
+        {
+            spdlog::error("WebGPU: failed to present.");
+            return SwapchainStatus::FAILURE;
+        }
+        return SwapchainStatus::OK;
+    }
+
+    // A minimized window has no pixels: the surface keeps its configuration until it has some again.
+    SwapchainStatus WebGPUSwapchain::resize(uint32_t width, uint32_t height)
+    {
+        if (width == 0 || height == 0)
+            return SwapchainStatus::OUT_OF_DATE;
+        device.waitIdle();
+        for (WebGPUTexture &image : images)
+            releaseImage(image);
+        acquired = false;
+        return configure(width, height) ? SwapchainStatus::OK : SwapchainStatus::FAILURE;
+    }
+
+    uint32_t WebGPUSwapchain::getImageCount() const
+    {
+        return extent.x > 0 ? IMAGE_COUNT : 0;
+    }
+
+    Texture *WebGPUSwapchain::getImage(uint32_t index)
+    {
+        return index < IMAGE_COUNT ? &images[index] : nullptr;
+    }
+
+    Format WebGPUSwapchain::getFormat() const
+    {
+        return images[0].desc.format;
+    }
+
+    Format WebGPUSwapchain::getEncodedFormat() const
+    {
+        if (!images[0].desc.encodedView)
+            return Format::UNKNOWN;
+        return images[0].desc.format == Format::B8G8R8A8_SRGB ? Format::B8G8R8A8_UNORM : Format::R8G8B8A8_UNORM;
+    }
+
+    glm::uvec2 WebGPUSwapchain::getExtent() const
+    {
+        return extent;
+    }
+}
