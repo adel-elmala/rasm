@@ -85,3 +85,159 @@ RasmLab.register("webgpu-uniform-ring", function (lab) {
             note.set(`Right: every offset is a multiple of ${alignment}. Only ${DATA_BYTES} of each ${slot} bytes hold data.`, "ok");
     });
 });
+
+// Section 10: the storage pools (WebGPUBindings::allocate, createPool). Buffers take 256-byte-aligned ranges of the first
+// pool with room; a new pool k holds at least 128 MiB << k and the request, at most the adapter's largest storage
+// binding. Pool 0 never hands out its first 256 bytes, so a reference of 0 is null. The buffers are the renderer's first
+// ones at its defaults: the geometry pool's streams, then a few tables.
+RasmLab.register("webgpu-pools", function (lab) {
+    const MIB = 1024 * 1024;
+    const ALIGN = 256;
+    const POOLS = 6;
+    const FIRST_POOL = 128 * MIB;
+    const BUFFERS = [
+        { name: "vertices", bytes: 128 * MIB }, { name: "indices", bytes: 64 * MIB }, { name: "colors", bytes: 4 * MIB },
+        { name: "skins", bytes: 16 * MIB }, { name: "morphs", bytes: 24 * MIB }, { name: "meshlets", bytes: 6 * MIB },
+        { name: "meshlet data", bytes: 32 * MIB }, { name: "points", bytes: 8 * MIB }, { name: "geometry table", bytes: 3.2 * MIB },
+        { name: "scene tables", bytes: 2 * MIB }, { name: "your buffer", bytes: 0 }
+    ];
+    const svg = lab.svg(760, 300, "The storage pools as bars, each as long as its size, with the buffers placed in them; under them each buffer's GPU reference, its pool's slot and its offset.");
+    const bars = lab.el(svg, "g", {});
+    const summary = lab.el(svg, "text", { x: 380, y: 290, class: "mid small" });
+
+    const adapter = lab.choice({
+        label: "Adapter (largest storage binding)",
+        options: [{ value: "128", label: "lavapipe: 128 MiB" }, { value: "2048", label: "D3D12: 2 GiB" }, { value: "4096", label: "NVIDIA Vulkan: 4 GiB" }],
+        value: "2048"
+    });
+    const extra = lab.slider({ label: "Your buffer (MiB)", min: 0, max: 2048, step: 8, value: 0, format: function (v) { return v + " MiB"; } });
+    const poolsOut = lab.readout("pools made");
+    const bytesOut = lab.readout("pool memory");
+    const refOut = lab.readout("your buffer's reference");
+    const note = lab.note();
+
+    lab.draw(function () {
+        const largest = Number(adapter.value) * MIB;
+        const pools = [];
+        const placed = [];
+        let failed = null;
+        BUFFERS.forEach(function (buffer) {
+            const bytes = buffer.name === "your buffer" ? extra.value * MIB : buffer.bytes;
+            if (bytes === 0)
+                return;
+            const size = Math.ceil(bytes / ALIGN) * ALIGN;
+            if (size > largest) {
+                failed = failed || `${buffer.name} (${Math.round(bytes / MIB)} MiB) is larger than the adapter's largest binding`;
+                return;
+            }
+            let slot = 0;
+            for (; slot < POOLS; ++slot) {
+                if (slot === pools.length)
+                    pools.push({ size: Math.min(Math.max(size, FIRST_POOL * Math.pow(2, slot)), largest), used: slot === 0 ? ALIGN : 0 });
+                if (pools[slot].size - pools[slot].used >= size)
+                    break;
+            }
+            if (slot === POOLS) {
+                failed = failed || `the ${POOLS} pools are full: ${buffer.name} does not fit`;
+                return;
+            }
+            placed.push({ name: buffer.name, slot: slot, offset: pools[slot].used, size: size });
+            pools[slot].used += size;
+        });
+
+        lab.clear(bars);
+        const biggest = Math.max.apply(null, pools.map(function (p) { return p.size; }).concat([FIRST_POOL]));
+        const scale = 600 / biggest;
+        pools.forEach(function (pool, k) {
+            const y = 14 + k * 42;
+            lab.el(bars, "text", { x: 20, y: y + 22, class: "small", text: `pool ${k}` });
+            lab.el(bars, "rect", { x: 80, y: y, width: Math.max(4, pool.size * scale), height: 30, rx: 3, class: "mem o-25" });
+            lab.el(bars, "text", { x: 84 + Math.max(4, pool.size * scale), y: y + 20, class: "small t-faint", text: `${Math.round(pool.size / MIB)} MiB` });
+            placed.filter(function (b) { return b.slot === k; }).forEach(function (b) {
+                const w = Math.max(2, b.size * scale - 1);
+                lab.el(bars, "rect", { x: 80 + b.offset * scale, y: y, width: w, height: 30, class: b.name === "your buffer" ? "accent" : "mem" });
+                if (w > 46)
+                    lab.el(bars, "text", { x: 80 + b.offset * scale + w / 2, y: y + 20, class: "mid small", text: b.name });
+            });
+        });
+        const total = pools.reduce(function (s, p) { return s + p.size; }, 0);
+        lab.set(summary, { text: `${placed.length} buffers in ${pools.length} pool${pools.length === 1 ? "" : "s"}; a reference is (slot << 32) + offset` });
+        poolsOut.set(`${pools.length} of ${POOLS}`);
+        bytesOut.set(`${Math.round(total / MIB)} MiB`);
+        const mine = placed.find(function (b) { return b.name === "your buffer"; });
+        refOut.set(mine ? `slot ${mine.slot}, offset ${mine.offset}` : "-", mine ? "ok" : "");
+        if (failed)
+            note.set(`Refused: ${failed}. On lavapipe a buffer shaders reach is at most 128 MiB (DeviceFacts::maxStorageBufferBytes).`, "bad");
+        else
+            note.set(`Each pool is at most the adapter's largest binding (${Math.round(largest / MIB)} MiB), so on lavapipe the same buffers take more pools.`, "ok");
+    });
+});
+
+// Section 10: a pass's texture group (WebGPUBindings::getPassGroup, gpuPtr.slang). Each texture the pass names takes the
+// next slot of its kind; gPassSlots holds the slots' bindless indices; getTexture(index) finds the slot whose index
+// matches, and a texture the pass did not name samples as 0.
+RasmLab.register("webgpu-pass-slots", function (lab) {
+    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 2, label: "raw 2D" }, cube: { first: 8, count: 2, label: "cube" } };
+    const TEXTURES = [
+        { name: "material albedo", index: 12, kind: "color" }, { name: "scene color (rgba16f)", index: 3, kind: "color" },
+        { name: "trail, frame before", index: 7, kind: "color" }, { name: "BRDF LUT", index: 1, kind: "color" },
+        { name: "scene depth (D32)", index: 4, kind: "raw" }, { name: "shadow map (D32)", index: 9, kind: "raw" },
+        { name: "Hi-Z (R32 float)", index: 15, kind: "raw" }, { name: "environment cube", index: 20, kind: "cube" },
+        { name: "irradiance cube", index: 21, kind: "cube" }, { name: "UI font atlas", index: 2, kind: "color" }
+    ];
+    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, two raw ones, two cubes, then unused words; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
+    const cells = lab.el(svg, "g", {});
+    const lookup = lab.el(svg, "text", { x: 380, y: 200, class: "mid small mono" });
+
+    const toggles = TEXTURES.map(function (t, i) { return lab.toggle({ label: `${t.name} (index ${t.index})`, value: i < 3 }); });
+    const asked = lab.slider({ label: "getTexture(index) asks for", min: 0, max: 24, step: 1, value: 12 });
+    const slotOut = lab.readout("slot found");
+    const leftOut = lab.readout("left out");
+    const note = lab.note();
+
+    lab.draw(function () {
+        const words = new Array(16).fill(null);
+        const next = { color: 0, raw: 0, cube: 0 };
+        const left = [];
+        TEXTURES.forEach(function (t, i) {
+            if (!toggles[i].value)
+                return;
+            const kind = KINDS[t.kind];
+            if (next[t.kind] >= kind.count) {
+                left.push(t.name);
+                return;
+            }
+            words[kind.first + next[t.kind]++] = t;
+        });
+        lab.clear(cells);
+        lab.el(cells, "text", { x: 20, y: 20, class: "small t-faint", text: "gPassSlots: a bindless index per slot (- for none)" });
+        for (let w = 0; w < 16; ++w) {
+            const x = 20 + w * 45;
+            const kind = w < 6 ? "color" : w < 8 ? "raw" : w < 10 ? "cube" : null;
+            const t = words[w];
+            lab.el(cells, "rect", { x: x, y: 34, width: 41, height: 46, rx: 4, class: !kind ? "paper" : t ? (kind === "raw" ? "mem" : kind === "cube" ? "accent" : "shader") : "box o-50" });
+            lab.el(cells, "text", { x: x + 20, y: 62, class: "mid small mono", text: t ? String(t.index) : "-" });
+            lab.el(cells, "text", { x: x + 20, y: 98, class: "mid small t-faint", text: String(w) });
+        }
+        lab.el(cells, "text", { x: 155, y: 124, class: "mid small", text: "2D, filtering sampler" });
+        lab.el(cells, "text", { x: 312, y: 124, class: "mid small", text: "raw: nearest" });
+        lab.el(cells, "text", { x: 402, y: 124, class: "mid small", text: "cubes" });
+        lab.el(cells, "text", { x: 560, y: 124, class: "mid small t-faint", text: "12-13 storage images, rest unused" });
+
+        let found = -1;
+        for (let w = 0; w < 10; ++w) {
+            if (words[w] && words[w].index === asked.value)
+                found = w;
+        }
+        const cube = found >= 8;
+        lab.set(lookup, { text: found < 0 ? `getTexture(${asked.value}): no slot holds ${asked.value}, the sample is float4(0)` : `get${cube ? "Cube" : ""}Texture(${asked.value}) -> slot ${found}: switch (slot) { case ${found}: sample gPass${cube ? "Cube" : ""}Texture${cube ? found - 8 : found} }` });
+        slotOut.set(found < 0 ? "none" : String(found), found < 0 ? "bad" : "ok");
+        leftOut.set(String(left.length), left.length ? "bad" : "ok");
+        if (left.length)
+            note.set(`Too many of a kind: ${left.join(", ")} found no slot. The device logs an error and those samples read 0; phase 6 PR 11 moves materials' textures to a group of their own.`, "bad");
+        else if (found < 0)
+            note.set("The pass did not name that texture: tier B samples only what the pass binds (RenderContext::setPassTextures).", "bad");
+        else
+            note.set("The index stays the bindless one the CPU wrote: the shader compares it with the slots' words, then a switch picks the bound texture.", "ok");
+    });
+});

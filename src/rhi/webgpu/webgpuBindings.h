@@ -105,6 +105,7 @@ namespace rasm::rhi
         WGPUSampler                     nearestSampler              = nullptr;
         WGPUBindGroup                   emptyGroup                  = nullptr;
         std::map<std::vector<uintptr_t>, PassGroup> passGroups;                 // by the slots' views, samplers and indices
+        std::vector<uintptr_t>          passKey;                                // getPassGroup's, kept for its memory
         WGPUBuffer                      drawIndices                 = nullptr;  // index i at getDrawOffset(i)
         WGPUBindGroup                   drawGroup                   = nullptr;
         uint32_t                        drawCapacity                = 0;

@@ -74,10 +74,12 @@ namespace rasm
             passes[to].inDegree++;
         }
 
-        // Tier B (RenderContext::bindsPassTextures): the textures the pass reads, which it binds as a group.
-        void setPassTextures(Renderer &renderer, RenderContext &ctx, const Pass &pass, const CommandBufferHandle &commandBuffer)
+        // Tier B (RenderContext::bindsPassTextures): the textures the pass reads, which it binds as a group. The pass keeps
+        // the list's memory from frame to frame.
+        void setPassTextures(Renderer &renderer, RenderContext &ctx, Pass &pass, const CommandBufferHandle &commandBuffer)
         {
-            std::vector<TextureHandle> textures = pass.inputTextures;
+            std::vector<TextureHandle> &textures = pass.readTextures;
+            textures.assign(pass.inputTextures.begin(), pass.inputTextures.end());
             for (RenderTargetHandle renderTarget : pass.depthRenderTargets)
                 textures.push_back(renderer.getRenderTargetDepthTexture(renderTarget));
             for (RenderTargetHandle renderTarget : pass.inputRenderTargets)

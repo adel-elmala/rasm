@@ -256,13 +256,9 @@ namespace rasm::rhi
     // The index buffer is state of a render pass: set again in the next pass that draws indexed.
     void WebGPUCommandBuffer::bindIndexBuffer(Buffer *buffer, uint64_t offset, Format indexType)
     {
-        if (indexType != Format::U32_UINT)
-        {
-            spdlog::error("WebGPU: index buffers of 32-bit indices only.");
-            return;
-        }
         indexBuffer = static_cast<WebGPUBuffer *>(buffer);
         indexOffset = offset;
+        indexFormat = indexType == Format::U16_UINT ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32;
         indexBound = false;
     }
 
@@ -361,7 +357,7 @@ namespace rasm::rhi
         bindGroup(3, bindings.getDrawGroup(drawIndex), bindings.getDrawOffset(drawIndex), true);
         if (indexBuffer != nullptr && !indexBound)
         {
-            wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer->buffer, WGPUIndexFormat_Uint32, indexBuffer->offset + indexOffset, indexBuffer->desc.size - indexOffset);
+            wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer->buffer, indexFormat, indexBuffer->offset + indexOffset, indexBuffer->desc.size - indexOffset);
             indexBound = true;
         }
         return true;

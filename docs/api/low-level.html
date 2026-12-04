@@ -764,7 +764,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="getMaxStorageBufferSize">
   <pre class="sig">uint64_t getMaxStorageBufferSize() const;</pre>
   <div class="body">
-    <p>The largest buffer shaders may reach, in bytes: Vulkan's <samp>maxBufferSize</samp> (<samp>VkPhysicalDeviceMaintenance4Properties</samp>, terabytes on a desktop GPU); on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words. 0 without a device. <code>createBuffer</code> refuses a larger one with an error. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
+    <p>The largest buffer shaders may reach, in bytes: Vulkan's <samp>maxBufferSize</samp> (<samp>VkPhysicalDeviceMaintenance4Properties</samp>, terabytes on a desktop GPU); on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words; on WebGPU the adapter's largest storage binding, the most a storage pool holds (2 GiB on Dawn's D3D12 backend, 128 MiB on lavapipe). 0 without a device. <code>createBuffer</code> refuses a larger one with an error. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
   </div>
 </div>
 
@@ -772,6 +772,40 @@ float takeCpuWaitMs();</pre>
   <pre class="sig">uint32_t getIndirectDrawStride() const;</pre>
   <div class="body">
     <p>The bytes from one indexed indirect draw record to the next, with the draw's five words (a <code>DrawInfo</code>) last in the record: 20 on Vulkan and on Direct3D 12, where the record is the <code>DrawInfo</code> (<samp>ExecuteIndirect</samp> counts each draw's index in its call itself). A backend with a longer record would put its words in front. The device gives it once, when it is made; the engine sizes, addresses and draws every buffer of draw records with it (<a href="#drawIndexedIndirect">drawIndexedIndirect</a>, <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a>).</p>
+  </div>
+</div>
+
+<div class="api" id="hasIndirectDrawCount">
+  <pre class="sig">bool hasIndirectDrawCount() const;</pre>
+  <div class="body">
+    <p>Whether <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a> exists: true on Vulkan and Direct3D 12, false on WebGPU (tier B), whose core API has no draw count. There the renderer draws its scenes unculled, one indirect draw per record, until the tier B culling of phase 6 PR 11; a call logs one error and draws nothing. Read once when the device is made (<code>rhi::DeviceFacts::indirectDrawCount</code>).</p>
+  </div>
+</div>
+
+<div class="api" id="hasConservativeDepth">
+  <pre class="sig">bool hasConservativeDepth() const;</pre>
+  <div class="body">
+    <p>Whether a fragment shader may write conservative depth (<samp>SV_DepthLessEqual</samp>), which the points' shaders do: true on Vulkan and Direct3D 12, false on WebGPU, where the warm-up leaves the points' shaders out.</p>
+  </div>
+</div>
+
+<div class="api" id="bindsPassTextures">
+  <pre class="sig">bool bindsPassTextures() const;</pre>
+  <div class="body">
+    <p>True on WebGPU (tier B), which has no bindless textures: a pass's shaders sample only the textures the pass names with <a href="#setPassTextures">setPassTextures</a> and its siblings, which the command buffer binds as a group of slots (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>). False on Vulkan and Direct3D 12, where those calls do nothing. A pass of your own that samples a texture its graph pass does not read checks it and adds the texture.</p>
+  </div>
+</div>
+
+<div class="api" id="setPassTextures">
+  <pre class="sig">void setPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
+void addPassTextures(const CommandBufferHandle&amp; commandBuffer, const TextureHandle* textures, uint32_t count);
+void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const DescriptorSetHandle&amp; bindlessSet, const uint32_t* slots, uint32_t count);</pre>
+  <div class="body">
+    <p>On a device that <a href="#bindsPassTextures">binds pass textures</a>, the textures the next draws and dispatches sample. <code>setPassTextures</code> starts a pass's list with these, <code>addPassTextures</code> adds to it, and <code>addPassStorageImages</code> adds storage images by their slots in the bindless set (<a href="#updateBindlessStorageImage">updateBindlessStorageImage</a>). The render graph calls <code>setPassTextures</code> before each pass with every texture the pass reads (<a href="render-graph.html">PassBuilder</a> <code>read</code>, <code>readPrevious</code>, <code>readDepth</code>), so a graph pass only adds what it samples beyond those. A shader's <code>getTexture(index)</code> still gets the texture's bindless index; a texture the pass did not name samples as 0. A pass binds at most 6 2D textures that filter, 2 that do not (depth, 32-bit floats), 2 cubes, a multisampled color and depth texture and 2 storage images; one more of a kind is left out with an error. On Vulkan and Direct3D 12 they do nothing.</p>
+    <dl>
+      <dt>textures, count</dt><dd>Handles of textures in the bindless set; a dead one is skipped, a repeated one kept once.</dd>
+      <dt>bindlessSet, slots</dt><dd>The set and the slots of its storage images; slots of another set replace the ones named before.</dd>
+    </dl>
   </div>
 </div>
 

@@ -406,8 +406,8 @@ namespace rasm::rhi
             indices[PASS_STORAGE_SLOT + i] = slot;
         }
 
-        std::vector<uintptr_t> key;
-        key.reserve(2 * PASS_BINDINGS + PASS_SLOT_WORDS);
+        std::vector<uintptr_t> &key = passKey;
+        key.clear();
         for (uint32_t binding = 0; binding < PASS_BINDINGS; ++binding)
         {
             key.push_back(reinterpret_cast<uintptr_t>(views[binding]));
@@ -442,7 +442,7 @@ namespace rasm::rhi
         entries[PASS_SLOTS_BINDING] = {.binding = PASS_SLOTS_BINDING, .buffer = group.slots, .offset = 0, .size = sizeof(indices)};
         const WGPUBindGroupDescriptor desc = {.label = toStringView("Pass Textures"), .layout = passLayout, .entryCount = PASS_BINDINGS, .entries = entries};
         group.bindGroup = wgpuDeviceCreateBindGroup(device, &desc);
-        passGroups.emplace(std::move(key), group);
+        passGroups.emplace(key, group);
         return group.bindGroup;
     }
 

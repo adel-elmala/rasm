@@ -2076,7 +2076,11 @@ namespace
         // match pixel for pixel with anisotropy off. The particles are triangles of 1 to 2 pixels whose corners come from
         // sin and cos, which each compiler rounds its own way, so whole pixels flip: 0.22 % on WARP, 0.40 % and 0.33 %
         // with D3D12 and Vulkan on the RTX 3060.
-        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .webgpu = true},
+        // WebGPU (phase 6 PR 10) draws the same bunny: 0.40 % of the pixels more than 16 off with Dawn on D3D12 on the RTX
+        // 3060, 0.30 % with Dawn on Vulkan there (the same anisotropic filtering as D3D12 and Vulkan), 0.09 % with Dawn on
+        // lavapipe, whose Tint-made code rounds the minified texture's mip a little apart from Slang's.
+        {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .webgpu = true, .webgpuThreshold = 16,
+         .webgpuFraction = 0.005},
         {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses, .webgpu = true},
         // D3D12 (phase 6 PR 7) runs the scenes of examples 02 (a glTF model, image-based light, the sun's cascades), 09 (its
         // materials), 11 (clustered lights) and the shadows of local lights. Each rasterizer filters a texture seen at a

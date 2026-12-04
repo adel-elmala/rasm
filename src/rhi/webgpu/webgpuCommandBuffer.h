@@ -97,6 +97,7 @@ namespace rasm::rhi
         uint32_t                    uniformBlock        = 0;        // the block the next slot is taken from
         WebGPUBuffer*               indexBuffer         = nullptr;
         uint64_t                    indexOffset         = 0;
+        WGPUIndexFormat             indexFormat         = WGPUIndexFormat_Uint32;
         bool                        indexBound          = false;    // in the open render pass
         WGPUBuffer                  indirectArguments   = nullptr;  // a dispatch's arguments copied out of a pool (dispatchIndirect)
         uint32_t                    indirectUsed        = 0;
