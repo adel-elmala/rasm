@@ -2514,7 +2514,8 @@ namespace
         engine.setCameraBloomStrength(camera, test.bloom ? 0.15f : 0.0f);
         engine.resetCameraHistory(camera);
         engine.setDebugView(test.view);
-        engine.setMeshletPath(test.meshlets);
+        // WebGPU draws meshlets whole, the same pixels, and asking for them there warns (D80): asked where they draw.
+        engine.setMeshletPath(engine.getRenderContext().hasIndirectDrawCount() ? test.meshlets : rasm::MeshletPath::OFF);
         // Asked only on a change and where the device has 64-bit atomics, as asking warns where it has none: a device
         // without them draws every point by triangles, which take the same pixels (points_triangles).
         const bool computePoints = test.computePoints && engine.getRenderContext().hasBufferInt64Atomics();
