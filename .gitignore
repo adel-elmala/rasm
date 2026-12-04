@@ -1,7 +1,9 @@
 .vscode/
 .vs/
 build/
-install/# The default --out of a headless example run from the repository root.
+install/
+__pycache__/
+# The default --out of a headless example run from the repository root.
 /frame.png
 # What examples write into the assets (35_scene_file's level and its ground mesh).
 /assets/generated/
