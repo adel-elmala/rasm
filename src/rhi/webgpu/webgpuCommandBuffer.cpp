@@ -532,8 +532,8 @@ namespace rasm::rhi
                 wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, destination->buffer, destination->offset + copy.dstOffset, copy.size);
                 continue;
             }
-            const std::string label = name + " Copy Within A Pool";
-            const WGPUBufferDescriptor betweenDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
+            // A fixed label: a frame's copies make no string (the image tests' steady frames allocate nothing).
+            const WGPUBufferDescriptor betweenDesc = {.label = toStringView("Copy Within A Pool"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
             WGPUBuffer between = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &betweenDesc);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, between, 0, copy.size);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, between, 0, destination->buffer, destination->offset + copy.dstOffset, copy.size);
@@ -584,8 +584,7 @@ namespace rasm::rhi
         WGPUBuffer rows = destination;
         if (!packed)
         {
-            const std::string label = name + " Readback Rows";
-            const WGPUBufferDescriptor rowsDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = uint64_t{rowPitch} * height};
+            const WGPUBufferDescriptor rowsDesc = {.label = toStringView("Readback Rows"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = uint64_t{rowPitch} * height};
             rows = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &rowsDesc);
         }
         const WGPUTexelCopyTextureInfo from = {.texture = texture->texture,

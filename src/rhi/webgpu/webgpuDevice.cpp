@@ -992,8 +992,8 @@ namespace rasm::rhi
         const uint64_t bytes = ((offset + size + 3) & ~uint64_t{3}) - start;
         if (webgpuBuffer->pool != NO_POOL)
         {
-            const std::string label = webgpuBuffer->desc.name + " Read";
-            const WGPUBufferDescriptor copyDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = bytes};
+            // The buffer's own name: a read each frame (a pick's) makes no string.
+            const WGPUBufferDescriptor copyDesc = {.label = toStringView(webgpuBuffer->desc.name), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = bytes};
             source = wgpuDeviceCreateBuffer(device, &copyDesc);
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, webgpuBuffer->buffer, webgpuBuffer->offset + start, source, 0, bytes);
