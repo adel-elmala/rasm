@@ -800,10 +800,14 @@ namespace rasm
 
         // Wait for the GPU to finish the previous frame in this slot before its command buffers are reused.
         auto &currentFrame = frameResources[frameCount];
-        if (!ctx.waitForFence(frameFence, currentFrame.fenceValue))
+        // A wait fails only when the device is lost: no frame can finish after it, so the engine stops (a loop that waits
+        // for an export or a pick would wait for ever).
+        if (!ctx.waitForFence(frameFence, currentFrame.fenceValue) || (asyncCompute && !ctx.waitForFence(computeFence, currentFrame.computeFenceValue)))
+        {
+            spdlog::error("The wait for a frame in flight failed (the GPU device was lost): the renderer stops.");
+            isRunning = false;
             return false;
-        if (asyncCompute && !ctx.waitForFence(computeFence, currentFrame.computeFenceValue))
-            return false;
+        }
         if (readbackComputeWait > 0 && ctx.getFenceValue(frameFence) >= readbackComputeWait)
             readbackComputeWait = 0;
         ctx.collectReleases();
