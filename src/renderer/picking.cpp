@@ -612,6 +612,10 @@ namespace rasm
                             static_cast<float>(target.height));
             ctx.setScissor(commandBuffer, static_cast<int32_t>(request.atlasX), 0, request.rect.width, request.rect.height);
             ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
+            // Tier B binds the textures the pick's draws sample beyond their materials' groups: the point run's colormaps,
+            // the sorted see-through run's (rebuildDrawList).
+            if (ctx.bindsPassTextures())
+                ctx.setPassTextures(commandBuffer, drawList.passTextures.data(), static_cast<uint32_t>(drawList.passTextures.size()));
             const uint32_t argument = getPickArgument(request.desc);
             PipelineHandle bound = {};
             for (uint32_t r = 0; r < drawList.runs.size(); ++r)
