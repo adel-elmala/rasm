@@ -166,8 +166,8 @@ namespace rasm::rhi
         uint32_t                            storageImageCount   = 0;    // binding 1's size, from its layout
     };
 
-    constexpr uint32_t                      MATERIAL_TEXTURES   = 6;    // a material's texture slots (MAX_TEXTURE_SLOTS), tier B's group 2
-    constexpr uint32_t                      MATERIAL_GROUP_TEXTURES = MATERIAL_TEXTURES + 1;   // and one that does not filter: a terrain's heights
+    constexpr uint32_t                      MATERIAL_TEXTURES       = 6;                         // a material's texture slots (MAX_TEXTURE_SLOTS), tier B's group 2
+    constexpr uint32_t                      MATERIAL_GROUP_TEXTURES = MATERIAL_TEXTURES + 1;     // and one that does not filter: a terrain's heights
 
     // What a pass samples on a device with DeviceFacts::passTextures: its textures, and the storage images (slots of a
     // bindless set's binding 1) its dispatches read and write.

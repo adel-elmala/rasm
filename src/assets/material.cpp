@@ -3,6 +3,8 @@
 
 #include "spdlog/spdlog.h"
 
+#include <algorithm>
+
 namespace rasm
 {
     MaterialHandle Renderer::createMaterial(MaterialType type, std::vector<TextureHandle> textures, bool doubleSided)
@@ -132,7 +134,7 @@ namespace rasm
             if (user || (ownerUsed && entity.mesh == owner))
                 writeInstanceRows(entity.handle, false);
         }
-        refreshEntitiesAfterMaterialChange();
+        refreshEntitiesAfterMaterialChange(false);
     }
 
     void Renderer::updateMaterial(MaterialHandle material, const Material &values)
@@ -174,16 +176,24 @@ namespace rasm
         // The type decides whether a point cloud or glyph chunk is drawn by the point run, the blend method which BLEND run.
         const bool runChanged = materialRef.doubleSided != updated.doubleSided || materialRef.alphaMode != updated.alphaMode || materialRef.type != updated.type ||
                                 materialRef.blendMethod != updated.blendMethod;
+        // Tier B binds the sorted see-through run's and the point run's textures in the pass group, from the draw lists
+        // (rebuildDrawList), so a material with other textures rebuilds them.
+        TextureHandle oldTextures[MAX_TEXTURE_SLOTS + 1] = {};
+        TextureHandle newTextures[MAX_TEXTURE_SLOTS + 1] = {};
+        if (ctx.bindsPassTextures())
+            getMaterialGroupTextures(materialRef, oldTextures);
         materialRef = updated;
         materialRef.handle = material;
         materialRef.terrain.heights = heights;
         writeMaterialRow(material);
+        if (ctx.bindsPassTextures())
+            getMaterialGroupTextures(materialRef, newTextures);
+        const bool texturesChanged = !std::equal(std::begin(oldTextures), std::end(oldTextures), std::begin(newTextures));
 
         // doubleSided and alphaMode pick the draw run of the material's instances, and an entity with a texture that
         // still loads is not drawn. All are rare, so every entity is checked instead of tracking who uses the material.
-        // Tier B binds the textures the draw lists name (Renderer::addSceneTextures), which a new texture changes.
-        if (runChanged || texturesLoading || ctx.bindsPassTextures())
-            refreshEntitiesAfterMaterialChange();
+        if (runChanged || texturesLoading || texturesChanged)
+            refreshEntitiesAfterMaterialChange(texturesChanged);
     }
 
     const Material &Renderer::getMaterial(const MaterialHandle &handle)

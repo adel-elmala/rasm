@@ -597,7 +597,7 @@ namespace rasm
         void                        queueInstanceRows(EntityHandle entity);
         void                        writeInstanceRows(EntityHandle entity, bool moved = true);
         void                        updateDrawModes(EntityHandle entity);
-        void                        refreshEntitiesAfterMaterialChange();
+        void                        refreshEntitiesAfterMaterialChange(bool rebuildDrawLists);
         void                        writeMaterialRow(MaterialHandle material);
         bool                        addEntityToDrawList(SceneHandle scene, EntityHandle entity);
         void                        markDrawListsDirty(EntityHandle entity);

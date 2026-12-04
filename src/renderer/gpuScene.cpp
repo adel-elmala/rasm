@@ -971,8 +971,11 @@ namespace rasm
 
     // updateMaterial keeps the material's row index, so no instance row changes. Its instances may change cull mode,
     // and an entity that got a texture that still loads leaves the draw lists until the texture finishes.
-    void Renderer::refreshEntitiesAfterMaterialChange()
+    // rebuildDrawLists: the material's textures changed, which tier B's draw lists name for the pass group.
+    void Renderer::refreshEntitiesAfterMaterialChange(bool rebuildDrawLists)
     {
+        for (uint32_t i = 0; rebuildDrawLists && i < MAX_SCENES; ++i)
+            gpuScene->drawLists[i].rebuild = true;
         for (size_t i = 0; i < gpuScene->entities.size(); ++i)
         {
             EntityDrawState &state = gpuScene->entities[i];
