@@ -29,7 +29,7 @@ namespace rasm::rhi
     struct BoundGroups
     {
         WGPUBindGroup               groups[4]           = {};
-        uint32_t                    offsets[4]          = {};
+        uint32_t                    offsets[4][2]       = {};       // a group's dynamic offsets: group 0 has two
     };
 
     // A command encoder of its own, made in begin() and finished in end(), as WebGPU's command buffers are used once.
@@ -67,13 +67,14 @@ namespace rasm::rhi
         void                        copyFromTexture(Texture* src, TextureUsage state, uint32_t layer, uint32_t mip, Buffer* dst, uint64_t dstOffset, uint32_t width, uint32_t height) override;
         void                        writeTimestamp(QueryPool* pool, uint32_t index) override;
         void                        setPassTextures(const PassTextures& passTextures) override;
+        void                        setMaterialTextures(Texture* const* textures, uint32_t count) override;
         WGPUCommandBuffer           takeFinished();
 
     private:
         bool                        setDrawState(uint32_t drawIndex);
         bool                        setDispatchState();
         WGPUBindGroup               takePushSlot(LayoutKind kind);
-        void                        bindGroup(uint32_t index, WGPUBindGroup group, uint32_t offset, bool dynamic);
+        void                        bindGroup(uint32_t index, WGPUBindGroup group, const uint32_t* offsets, uint32_t offsetCount);
         void                        endComputePass();
         void                        releaseEncoder();
 
@@ -90,9 +91,12 @@ namespace rasm::rhi
         WGPUComputePipeline         passCompute         = nullptr;  // the compute pass's
         BoundGroups                 bound;                          // in the open pass
         WGPUBindGroup               passGroup           = nullptr;  // group 1: setPassTextures's, or the empty slots'
+        WGPUBindGroup               materialGroup       = nullptr;  // group 2: setMaterialTextures's, or the empty slots'
+        Texture*                    materialTextures[MATERIAL_TEXTURES] = {};   // materialGroup's
         uint8_t                     pushData[PUSH_CONSTANTS_BYTES] = {};
         bool                        pushChanged         = true;     // since the last slot was taken
         uint32_t                    pushOffset          = 0;        // the last slot's, in uniforms[uniformBlock]
+        uint32_t                    sceneOffset         = 0;        // binding 8's: the uniform pool's copy of the buffer the push constants' first 8 bytes name
         std::vector<UniformBlock>   uniforms;
         uint32_t                    uniformBlock        = 0;        // the block the next slot is taken from
         WebGPUBuffer*               indexBuffer         = nullptr;

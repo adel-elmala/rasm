@@ -36,6 +36,15 @@ namespace rasm
 {
     namespace
     {
+        // Tier B's draw slots in a draw list's buffer, after its capacity of draws: each draw's slot, then the slots
+        // (DrawSlot, cull.slang's slotRangesPtr).
+        struct DrawSlotOffsets
+        {
+            uint64_t drawSlots = 0;
+            uint64_t slotRanges = 0;
+            uint64_t size = 0;
+        };
+
         // Byte offsets in a view's visible draw buffer (getVisibleDrawLayout).
         struct VisibleDrawLayout
         {
@@ -50,6 +59,7 @@ namespace rasm
             uint64_t chunkMasks = 0;
             uint64_t chunkSums = 0;
             uint64_t size = 0;
+            uint64_t slotRecords = 0; // tier B: the draw slots' records, capacity of them, past size (getSlotRecordBytes)
         };
     }
 
@@ -70,6 +80,15 @@ namespace rasm
         // CULL_GROUP_SIZE draws plus one per run), the visible draws per run, which the draws read as indirect counts,
         // the visible meshlet draws per run, the meshlet dispatches' group counts per run, a chunk and meshlet count per
         // group, per chunk its entry and its visible meshlets, and the visible meshlets of each 64 chunks (cull.slang).
+        DrawSlotOffsets getDrawSlotOffsets(uint32_t capacity, uint32_t drawStride)
+        {
+            DrawSlotOffsets offsets;
+            offsets.drawSlots = static_cast<uint64_t>(capacity) * drawStride;
+            offsets.slotRanges = offsets.drawSlots + static_cast<uint64_t>(capacity) * sizeof(uint32_t);
+            offsets.size = offsets.slotRanges + static_cast<uint64_t>(capacity) * sizeof(DrawSlot);
+            return offsets;
+        }
+
         VisibleDrawLayout getVisibleDrawLayout(uint32_t capacity, uint32_t meshletCapacity, uint32_t chunkCapacity, uint32_t drawStride)
         {
             const uint64_t groups = capacity / CULL_GROUP_SIZE + gfx::MAX_DRAW_RUNS;
@@ -85,6 +104,7 @@ namespace rasm
             layout.chunkMasks = layout.chunks + static_cast<uint64_t>(chunkCapacity) * 4 * sizeof(uint32_t);
             layout.chunkSums = layout.chunkMasks + static_cast<uint64_t>(chunkCapacity) * 2 * sizeof(uint32_t);
             layout.size = layout.chunkSums + static_cast<uint64_t>(chunkCapacity / MESHLET_CHUNK_GROUP) * sizeof(uint32_t);
+            layout.slotRecords = layout.size;
             return layout;
         }
 
@@ -247,6 +267,50 @@ namespace rasm
         {
             if (texture.isValid() && std::find(textures.begin(), textures.end(), texture) == textures.end())
                 textures.push_back(texture);
+        }
+
+        // Tier B has no draw count (DeviceFacts::indirectDrawCount), so the CPU issues every indirect draw: one per record of
+        // a draw slot, a stretch of a run's draws with one material and one geometry. Each run's draws are sorted by material,
+        // then geometry; a slot has min(draws, LODs) records, each an instanced draw of the slot's visible draws at one LOD
+        // (cull.slang's slotMain). A sorted blend run and the point run keep their order with a slot per draw: the GPU sorts
+        // the one and cuts the other.
+        void buildDrawSlots(SceneDrawList &drawList, const GpuScene &gpuScene)
+        {
+            drawList.drawSlots.assign(drawList.draws.size(), 0);
+            drawList.slots.clear();
+            drawList.slotMaterials.clear();
+            drawList.recordCount = 0;
+            const std::vector<uint32_t> &materials = gpuScene.instanceMaterials;
+            for (DrawRun &run : drawList.runs)
+            {
+                gfx::DrawInfo *draws = drawList.draws.data() + run.first;
+                const bool ordered = run.points || (run.alphaMode == AlphaMode::BLEND && run.blendMethod == BlendMethod::SORTED);
+                if (!ordered)
+                    std::stable_sort(draws, draws + run.count, [&](const gfx::DrawInfo &a, const gfx::DrawInfo &b)
+                                     { return materials[a.firstInstance] != materials[b.firstInstance] ? materials[a.firstInstance] < materials[b.firstInstance] : a.firstIndex < b.firstIndex; });
+                run.firstSlot = static_cast<uint32_t>(drawList.slots.size());
+                run.slotCount = 0;
+                for (uint32_t i = 0; i < run.count; ++i)
+                {
+                    const uint32_t material = materials[draws[i].firstInstance];
+                    const bool same = !ordered && i > 0 && drawList.slotMaterials.back() == material && draws[i - 1].firstIndex == draws[i].firstIndex;
+                    if (!same)
+                    {
+                        drawList.slots.push_back({.firstDraw = run.first + i});
+                        drawList.slotMaterials.push_back(material);
+                        ++run.slotCount;
+                    }
+                    ++drawList.slots.back().drawCount;
+                    drawList.drawSlots[run.first + i] = static_cast<uint32_t>(drawList.slots.size() - 1);
+                }
+                for (uint32_t i = run.firstSlot; i < run.firstSlot + run.slotCount; ++i)
+                {
+                    DrawSlot &slot = drawList.slots[i];
+                    slot.firstRecord = drawList.recordCount;
+                    slot.recordCount = std::min<uint32_t>(slot.drawCount, gpuScene.instanceLodCounts[drawList.draws[slot.firstDraw].firstInstance]);
+                    drawList.recordCount += slot.recordCount;
+                }
+            }
         }
 
         // Primitives without a material use the entity's; getMaterial resolves an invalid one to the default material.
@@ -564,6 +628,8 @@ namespace rasm
         gpuScene->labelSlots.reset(MAX_LABELS);
         gpuScene->labelStamps.assign(MAX_LABELS, 0);
         gpuScene->instanceMeshlets.assign(config.maxInstances, 0);
+        gpuScene->instanceLodCounts.assign(config.maxInstances, 1);
+        gpuScene->instanceMaterials.assign(config.maxInstances, UINT32_MAX);
         gpuScene->instanceMeshletWords.assign(config.maxInstances, -1);
         gpuScene->instanceMeshletWordCounts.assign(config.maxInstances, 0);
         picks->owners.reset(config.maxInstances);
@@ -571,7 +637,11 @@ namespace rasm
         // The CPU rewrites each view's SceneData every frame, so it stays host-visible. The picks' come after the views'.
         for (auto &buffer : gpuScene->sceneData)
         {
-            buffer = ctx.createBuffer({.name = "Scene Data Buffer", .usage = BufferUsage::STORAGE, .size = (MAX_SCENE_VIEWS + MAX_FRAME_PICKS) * SCENE_DATA_STRIDE, .hostVisible = true});
+            // Tier B reads the view's scene data as a uniform too (core.slang's gSceneData): a UNIFORM buffer has a copy there.
+            buffer = ctx.createBuffer({.name = "Scene Data Buffer",
+                                       .usage = ctx.bindsPassTextures() ? BufferUsage::UNIFORM : BufferUsage::STORAGE,
+                                       .size = (MAX_SCENE_VIEWS + MAX_FRAME_PICKS) * SCENE_DATA_STRIDE,
+                                       .hostVisible = true});
             if (!buffer.isValid())
             {
                 spdlog::error("Failed to create the scene data buffer.");
@@ -692,6 +762,8 @@ namespace rasm
                         gpuScene->instancePoints[firstRow + r] = 0;
                         // The bits of the LOD with the most meshlets, so every LOD's fit.
                         gpuScene->instanceMeshlets[firstRow + r] = mesh.subMeshes[r].geometry.maxLodMeshlets;
+                        gpuScene->instanceLodCounts[firstRow + r] = static_cast<uint8_t>(std::clamp(mesh.subMeshes[r].geometry.lodCount, 1u, MAX_MESH_LODS));
+                        gpuScene->instanceMaterials[firstRow + r] = UINT32_MAX;
                         const auto words = (mesh.subMeshes[r].geometry.maxLodMeshlets + 31) / 32;
                         uint64_t firstWord = 0;
                         const bool bits = words > 0 && gpuScene->meshletWords.allocate(words, firstWord);
@@ -871,6 +943,10 @@ namespace rasm
                 gpuScene->blendMethodLogged = true;
             }
             changed = changed || storedCullMode != wantedCullMode || storedAlphaMode != material.alphaMode || storedPoints != points || storedBlendMethod != blendMethod;
+            // Tier B draws a draw slot's instances with its material's textures, so a new material moves the draw to another slot.
+            uint32_t &storedMaterial = gpuScene->instanceMaterials[state.firstInstance + i];
+            changed = changed || (ctx.bindsPassTextures() && storedMaterial != static_cast<uint32_t>(material.handle.index));
+            storedMaterial = static_cast<uint32_t>(material.handle.index);
             storedCullMode = wantedCullMode;
             storedAlphaMode = material.alphaMode;
             storedPoints = points;
@@ -1024,12 +1100,18 @@ namespace rasm
             for (uint32_t i = 0; i < state.instanceCount; ++i)
             {
                 const MeshGeometry &geometry = mesh.subMeshes[i].geometry;
+                // Tier B binds a draw slot's material textures per draw (group 2). A terrain's heights, which do not filter,
+                // go with the pass's textures, and so do the textures of the sorted see-through draws, whose order only the
+                // GPU knows (drawRunSlots).
                 if (ctx.bindsPassTextures())
                 {
                     const Material &material = getSubMeshMaterial(*this, registry.entities[entity.index], mesh.subMeshes[i]);
-                    for (TextureHandle texture : material.textures)
-                        addOnce(drawList.passTextures, texture);
                     addOnce(drawList.passTextures, material.terrain.heights);
+                    if (material.alphaMode == AlphaMode::BLEND && gpuScene->instanceBlendMethods[state.firstInstance + i] == BlendMethod::SORTED)
+                    {
+                        for (TextureHandle texture : material.textures)
+                            addOnce(drawList.passTextures, texture);
+                    }
                 }
                 const uint8_t kind = gpuScene->instancePoints[state.firstInstance + i];
                 const bool points = kind != POINT_RUN_NONE;
@@ -1087,6 +1169,8 @@ namespace rasm
                 run.chunks += (meshlets + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE;
             }
         }
+        if (!ctx.hasIndirectDrawCount())
+            buildDrawSlots(drawList, *gpuScene);
 
         drawList.staleSlots = static_cast<uint8_t>((1u << MAX_FRAMES_IN_FLIGHT) - 1);
     }
@@ -1102,13 +1186,16 @@ namespace rasm
         uint32_t &capacity = drawList.bufferCapacity[frame];
         const uint32_t drawStride = ctx.getIndirectDrawStride();
         const auto drawCount = static_cast<uint32_t>(drawList.draws.size());
+        // Tier B's draw slots follow the draws (getDrawSlotOffsets).
+        const bool slots = !ctx.hasIndirectDrawCount();
         if (capacity < drawCount)
         {
             // Only this slot's last frame used the old buffer, and the fence wait covered it.
             if (buffer.isValid())
                 ctx.destroyBuffer(buffer);
             capacity = std::max(drawCount, capacity * 2);
-            buffer = ctx.createBuffer({.name = "Draw Info Buffer", .usage = BufferUsage::INDIRECT, .size = static_cast<uint64_t>(capacity) * drawStride});
+            const uint64_t size = slots ? getDrawSlotOffsets(capacity, drawStride).size : static_cast<uint64_t>(capacity) * drawStride;
+            buffer = ctx.createBuffer({.name = "Draw Info Buffer", .usage = BufferUsage::INDIRECT, .size = size});
             if (!buffer.isValid())
             {
                 spdlog::error("Failed to create a draw info buffer of {} draws.", capacity);
@@ -1128,6 +1215,12 @@ namespace rasm
             for (size_t i = 0; i < drawList.draws.size(); ++i)
                 std::memcpy(records.data() + (i + 1) * drawStride - sizeof(gfx::DrawInfo), &drawList.draws[i], sizeof(gfx::DrawInfo));
             filled = ctx.fillBuffer(buffer, records.data(), records.size(), 0);
+        }
+        if (filled && slots)
+        {
+            const DrawSlotOffsets offsets = getDrawSlotOffsets(capacity, drawStride);
+            filled = ctx.fillBuffer(buffer, drawList.drawSlots.data(), drawList.drawSlots.size() * sizeof(uint32_t), offsets.drawSlots) &&
+                     ctx.fillBuffer(buffer, drawList.slots.data(), drawList.slots.size() * sizeof(DrawSlot), offsets.slotRanges);
         }
         if (filled)
             drawList.staleSlots &= static_cast<uint8_t>(~bit);
@@ -2012,18 +2105,26 @@ namespace rasm
                 spdlog::error("Failed to create the debug view pipeline; the scene is drawn shaded.");
         }
         // Without the culling pipelines the scene is still drawn, only unculled, so a culling shader error does not blank it.
-        // Culling packs each run's visible draws and draws them with a count, which tier B (WebGPU) lacks: it draws the
-        // lists unculled until phase 6 PR 11 culls on it.
-        const bool indirectDrawCount = ctx.hasIndirectDrawCount();
-        if (indirectDrawCount && (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid()))
+        // Culling packs each run's visible draws and draws them with a count. Tier B (WebGPU) has no draw count: culling
+        // also writes each draw slot's records (slotMain), which the CPU draws one by one (buildDrawSlots).
+        const bool slots = !ctx.hasIndirectDrawCount();
+        if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid() || (slots && !gpuScene->cullSlotPipeline.isValid()))
         {
             const std::string cullSource = readShaderFile(config, "passes/cull.slang");
-            gpuScene->cullCountPipeline = createComputePipeline("cullCount", cullSource, "countMain");
-            gpuScene->cullWritePipeline = createComputePipeline("cullWrite", cullSource, "writeMain");
-            if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid())
-                spdlog::error("Failed to create the culling pipelines; the scene is drawn without culling.");
+            if (!gpuScene->cullCountPipeline.isValid())
+                gpuScene->cullCountPipeline = createComputePipeline("cullCount", cullSource, "countMain");
+            if (!gpuScene->cullWritePipeline.isValid())
+                gpuScene->cullWritePipeline = createComputePipeline("cullWrite", cullSource, "writeMain");
+            if (slots && !gpuScene->cullSlotPipeline.isValid())
+                gpuScene->cullSlotPipeline = createComputePipeline("cullSlots", cullSource, "slotMain");
+            if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid() || (slots && !gpuScene->cullSlotPipeline.isValid()))
+                spdlog::error(slots ? "Failed to create the culling pipelines; tier B draws the scene only culled, so it draws nothing."
+                                    : "Failed to create the culling pipelines; the scene is drawn without culling.");
         }
-        const bool culled = indirectDrawCount && gpuScene->cullCountPipeline.isValid() && gpuScene->cullWritePipeline.isValid();
+        const bool culled = gpuScene->cullCountPipeline.isValid() && gpuScene->cullWritePipeline.isValid() && (!slots || gpuScene->cullSlotPipeline.isValid());
+        // Tier B's scene shaders read each instance's draw at its instance index, which only the draw slots' records give.
+        if (slots && !culled)
+            return;
 
         // The meshlet pipelines, made once a scene has meshlets to draw. With mesh shaders: the task and mesh pipelines of
         // the runs that have meshlets; where the device has none, or they fail, the vertex-pulling passes. Without either,
@@ -2040,7 +2141,8 @@ namespace rasm
         }
         // The mesh shaders read the meshlet data stream, which RendererConfig::geometryPoolMeshletData = 0 leaves out.
         const MeshletPath meshletPath = resolveMeshletPath(config.meshletPath, ctx.hasMeshShaders() && geometryPool->meshletDataBuffer().isValid());
-        meshletDraws = meshletDraws && culled && meshletPath != MeshletPath::OFF;
+        // Tier B draws no meshlets: their draws need a count.
+        meshletDraws = meshletDraws && culled && !slots && meshletPath != MeshletPath::OFF;
         view.meshShaders = meshletDraws && meshletPath == MeshletPath::MESH_SHADERS && createMeshletPipelines(viewIndex, opaqueMeshlets, maskMeshlets);
         // AUTO picked the mesh shaders for their cost; without their pipelines it draws whole, as where the GPU has none.
         meshletDraws = meshletDraws && (view.meshShaders || config.meshletPath != MeshletPath::AUTO);
@@ -2160,7 +2262,9 @@ namespace rasm
             const uint32_t capacity = visibleCapacity < drawCount ? std::max(drawCount, visibleCapacity * 2) : visibleCapacity;
             const uint32_t meshlets = meshletCapacity < meshletNeed ? std::max(meshletNeed, meshletCapacity * 2) : meshletCapacity;
             const uint32_t chunks = chunkCapacity < chunkNeed ? std::max(chunkNeed, chunkCapacity * 2) : chunkCapacity;
-            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawLayout(capacity, meshlets, chunks, ctx.getIndirectDrawStride()).size))
+            // Tier B's records follow: a draw slot has at most one per draw.
+            const uint64_t records = ctx.hasIndirectDrawCount() ? 0 : static_cast<uint64_t>(capacity) * ctx.getIndirectDrawStride();
+            if (ctx.resizeBuffer(view.visibleDraws[frame], getVisibleDrawLayout(capacity, meshlets, chunks, ctx.getIndirectDrawStride()).size + records))
             {
                 visibleCapacity = capacity;
                 meshletCapacity = meshlets;
@@ -2180,6 +2284,26 @@ namespace rasm
         }
         view.meshletRuns = culled ? meshletRuns : 0;
         const VisibleDrawLayout layout = getVisibleDrawLayout(view, frame, ctx.getIndirectDrawStride());
+
+        // Tier B's counts of visible draws per draw slot and LOD, which the GPU's atomics add to. slotMain sets them back to
+        // zero, so a new buffer is zeroed once.
+        const auto slotCount = static_cast<uint32_t>(drawList.slots.size());
+        uint32_t &slotCountCapacity = view.slotCountCapacity[frame];
+        if (slots && slotCountCapacity < slotCount)
+        {
+            const uint32_t capacity = std::max(slotCount, slotCountCapacity * 2);
+            const std::vector<uint32_t> zeros(static_cast<size_t>(capacity) * MAX_MESH_LODS, 0);
+            if (view.slotCounts[frame].isValid())
+                ctx.destroyBuffer(view.slotCounts[frame]);
+            view.slotCounts[frame] = ctx.createBuffer({.name = "Draw Slot Counts", .usage = BufferUsage::STORAGE, .size = zeros.size() * sizeof(uint32_t), .gpuAtomics = true});
+            if (!view.slotCounts[frame].isValid() || !ctx.fillBuffer(view.slotCounts[frame], zeros.data(), zeros.size() * sizeof(uint32_t), 0))
+            {
+                spdlog::error("Failed to create the draw slot counts of {} draw slots; the view draws nothing.", capacity);
+                slotCountCapacity = 0;
+                return;
+            }
+            slotCountCapacity = capacity;
+        }
 
         // Occlusion culling samples the pass's depth, which is in the bindless set from its creation
         // (RenderContext::createAttachments). Its Hi-Z covers the whole attachment.
@@ -2282,6 +2406,15 @@ namespace rasm
             sceneData.cullSlotsPtr = sceneData.drawInfoPtr + layout.cullSlots;
             sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;
             sceneData.drawCountsPtr = sceneData.drawInfoPtr + layout.drawCounts;
+        }
+        if (slots)
+        {
+            const DrawSlotOffsets offsets = getDrawSlotOffsets(drawList.bufferCapacity[frame], ctx.getIndirectDrawStride());
+            sceneData.drawSlotsPtr = sceneData.allDrawsPtr + offsets.drawSlots;
+            sceneData.slotRangesPtr = sceneData.allDrawsPtr + offsets.slotRanges;
+            sceneData.slotRecordsPtr = sceneData.drawInfoPtr + layout.slotRecords;
+            sceneData.slotCountsPtr = ctx.getBufferDeviceAddress(view.slotCounts[frame]);
+            sceneData.slotCount = slotCount;
         }
         sceneData.meshletsPtr = ctx.getBufferDeviceAddress(geometryPool->meshletBuffer());
         if (view.meshShaders)
@@ -2616,6 +2749,16 @@ namespace rasm
             ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
             recordBlendSort(viewIndex);
         }
+        // Tier B: each draw slot's records, from the counts and the packed (and sorted) draws, which also sets the counts
+        // back to zero for the next cull.
+        const auto slotCount = static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].slots.size());
+        if (gpuScene->cullSlotPipeline.isValid() && slotCount > 0)
+        {
+            ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
+            ctx.bindPipeline(commandBuffer, gpuScene->cullSlotPipeline);
+            ctx.pushConstants(commandBuffer, gpuScene->cullSlotPipeline, &pushConstants, sizeof(pushConstants), 0);
+            ctx.dispatch(commandBuffer, (slotCount + CULL_GROUP_SIZE - 1) / CULL_GROUP_SIZE);
+        }
     }
 
     // The meshlets of the chunks writeMain wrote: tested and masked per chunk, a run at a time (the chunk count is the
@@ -2796,7 +2939,9 @@ namespace rasm
                 cullMode = cullMode == CullMode::BACK ? CullMode::FRONT : CullMode::BACK;
             ctx.setCullMode(commandBuffer, cullMode);
             ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
-            if (view.culled)
+            if (run.slotCount > 0)
+                drawRunSlots(viewIndex, i);
+            else if (view.culled)
                 ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * drawStride, view.visibleDraws[frame], layout.drawCounts + i * sizeof(uint32_t), run.count, drawStride);
             else
                 ctx.drawIndexedIndirect(commandBuffer, drawList.buffers[frame], run.first * drawStride, run.count, drawStride);
@@ -2915,11 +3060,46 @@ namespace rasm
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
-        if (view.culled)
+        if (run.slotCount > 0)
+            drawRunSlots(viewIndex, runIndex);
+        else if (view.culled)
             ctx.drawIndexedIndirectCount(commandBuffer, view.visibleDraws[frame], run.first * drawStride, view.visibleDraws[frame], getVisibleDrawLayout(view, frame, drawStride).drawCounts + runIndex * sizeof(uint32_t),
                                          run.count, drawStride);
         else
             ctx.drawIndexedIndirect(commandBuffer, gpuScene->drawLists[view.scene.index].buffers[frame], run.first * drawStride, run.count, drawStride);
+    }
+
+    // Tier B: a run's draw slots, each with its material's textures (group 2, bound when the material changes) and its records,
+    // one indirect draw each: an instanced LOD of its visible draws, or none (slotMain).
+    void Renderer::drawRunSlots(uint32_t viewIndex, uint32_t runIndex)
+    {
+        const SceneView &view = gpuScene->views[viewIndex];
+        const auto frame = static_cast<uint32_t>(frameCount);
+        const SceneDrawList &drawList = gpuScene->drawLists[view.scene.index];
+        const DrawRun &run = drawList.runs[runIndex];
+        const auto commandBuffer = frameResources[frame].commandBuffer;
+        const uint32_t drawStride = ctx.getIndirectDrawStride();
+        const uint64_t records = getVisibleDrawLayout(view, frame, drawStride).slotRecords;
+        // A run that keeps its places (cull.slang's isSlotRun) draws a place per record, whose draw only the GPU knows after
+        // sorting: its textures are the pass's (rebuildDrawList), with no material group.
+        const bool places = runIndex == view.sceneData.blendRun || runIndex == view.sceneData.pointRun;
+        if (places)
+            ctx.setMaterialTextures(commandBuffer, nullptr, 0);
+        uint32_t boundMaterial = UINT32_MAX;
+        for (uint32_t i = run.firstSlot; i < run.firstSlot + run.slotCount; ++i)
+        {
+            const uint32_t material = drawList.slotMaterials[i];
+            if (!places && material != boundMaterial && material < registry.materials.size())
+            {
+                ctx.setMaterialTextures(commandBuffer, registry.materials[material].textures, MAX_TEXTURE_SLOTS);
+                boundMaterial = material;
+            }
+            // A record at a time: the instances find their draws by their instance index, not by their index in the call
+            // (which WebGPU's command buffer would bind per record).
+            const DrawSlot &slot = drawList.slots[i];
+            for (uint32_t r = slot.firstRecord; r < slot.firstRecord + slot.recordCount; ++r)
+                ctx.drawIndexedIndirect(commandBuffer, view.visibleDraws[frame], static_cast<uint32_t>(records + static_cast<uint64_t>(r) * drawStride), 1, drawStride);
+        }
     }
 
     // One triangle at the far plane, after the view's draws: the depth test passes only where they left the clear

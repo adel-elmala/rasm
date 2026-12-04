@@ -85,11 +85,14 @@ namespace rasm::rhi
         for (UniformBlock &block : uniforms)
             block.used = 0;
         uniformBlock = 0;
+        sceneOffset = 0;
         pushChanged = true;
         pipeline = nullptr;
         computePipeline = nullptr;
         cullMode = CullMode::NONE;
         passGroup = nullptr;
+        materialGroup = nullptr;
+        std::fill(std::begin(materialTextures), std::end(materialTextures), nullptr);
         indexBuffer = nullptr;
         indirectUsed = 0;
         viewportSet = false;
@@ -274,11 +277,30 @@ namespace rasm::rhi
         }
         std::memcpy(pushData + offset, data, size);
         pushChanged = true;
+        // RASM's push constants start with the view's scene data (core.slang's PushConstants::scene), which shaders read
+        // through binding 8 (gSceneData): its offset there, as D3D12 binds b2.
+        if (offset == 0 && size >= sizeof(uint64_t))
+        {
+            uint64_t reference = 0;
+            std::memcpy(&reference, data, sizeof(reference));
+            sceneOffset = device.getBindings().findUniformOffset(reference);
+        }
     }
 
     void WebGPUCommandBuffer::setPassTextures(const PassTextures &passTextures)
     {
         passGroup = device.getBindings().getPassGroup(passTextures);
+    }
+
+    // The scene calls it per draw slot, mostly with the material it bound last: the group is looked up only for new textures.
+    void WebGPUCommandBuffer::setMaterialTextures(Texture *const *textures, uint32_t count)
+    {
+        Texture *named[MATERIAL_TEXTURES] = {};
+        std::copy(textures, textures + std::min(count, MATERIAL_TEXTURES), named);
+        if (materialGroup != nullptr && std::equal(std::begin(named), std::end(named), std::begin(materialTextures)))
+            return;
+        std::copy(std::begin(named), std::end(named), std::begin(materialTextures));
+        materialGroup = device.getBindings().getMaterialGroup(named, MATERIAL_TEXTURES);
     }
 
     // Group 0 of the slot that holds the push constants: a new slot when they changed. A block's groups are made again
@@ -323,16 +345,17 @@ namespace rasm::rhi
     }
 
     // Sets a group on the open pass where it, or its dynamic offset, changed.
-    void WebGPUCommandBuffer::bindGroup(uint32_t index, WGPUBindGroup group, uint32_t offset, bool dynamic)
+    void WebGPUCommandBuffer::bindGroup(uint32_t index, WGPUBindGroup group, const uint32_t *offsets, uint32_t offsetCount)
     {
-        if (bound.groups[index] == group && bound.offsets[index] == offset)
+        uint32_t *boundOffsets = bound.offsets[index];
+        if (bound.groups[index] == group && std::equal(offsets, offsets + offsetCount, boundOffsets))
             return;
         bound.groups[index] = group;
-        bound.offsets[index] = offset;
+        std::copy(offsets, offsets + offsetCount, boundOffsets);
         if (pass != nullptr)
-            wgpuRenderPassEncoderSetBindGroup(pass, index, group, dynamic ? 1 : 0, dynamic ? &offset : nullptr);
+            wgpuRenderPassEncoderSetBindGroup(pass, index, group, offsetCount, offsets);
         else
-            wgpuComputePassEncoderSetBindGroup(computePass, index, group, dynamic ? 1 : 0, dynamic ? &offset : nullptr);
+            wgpuComputePassEncoderSetBindGroup(computePass, index, group, offsetCount, offsets);
     }
 
     // The render pipeline of the bound cull mode, the four groups (the draw's index in group 3) and the index buffer.
@@ -351,10 +374,15 @@ namespace rasm::rhi
             passPipeline = renderPipeline;
         }
         WGPUBindGroup pushGroup = takePushSlot(LayoutKind::RENDER); // before pushOffset, which it moves
-        bindGroup(0, pushGroup, pushOffset, true);
-        bindGroup(1, passGroup != nullptr ? passGroup : bindings.getPassGroup({}), 0, false);
-        bindGroup(2, bindings.getEmptyGroup(), 0, false);
-        bindGroup(3, bindings.getDrawGroup(drawIndex), bindings.getDrawOffset(drawIndex), true);
+        const uint32_t poolOffsets[2] = {pushOffset, sceneOffset};
+        bindGroup(0, pushGroup, poolOffsets, 2);
+        // Until a pass names textures, the empty slots' groups, looked up once.
+        passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
+        materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
+        bindGroup(1, passGroup, nullptr, 0);
+        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t drawOffset = bindings.getDrawOffset(drawIndex);
+        bindGroup(3, bindings.getDrawGroup(drawIndex), &drawOffset, 1);
         if (indexBuffer != nullptr && !indexBound)
         {
             wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer->buffer, indexFormat, indexBuffer->offset + indexOffset, indexBuffer->desc.size - indexOffset);
@@ -384,10 +412,15 @@ namespace rasm::rhi
             passCompute = computePipeline->compute;
         }
         WGPUBindGroup pushGroup = takePushSlot(LayoutKind::COMPUTE); // before pushOffset, which it moves
-        bindGroup(0, pushGroup, pushOffset, true);
-        bindGroup(1, passGroup != nullptr ? passGroup : bindings.getPassGroup({}), 0, false);
-        bindGroup(2, bindings.getEmptyGroup(), 0, false);
-        bindGroup(3, bindings.getDrawGroup(0), 0, true);
+        const uint32_t poolOffsets[2] = {pushOffset, sceneOffset};
+        bindGroup(0, pushGroup, poolOffsets, 2);
+        // Until a pass names textures, the empty slots' groups, looked up once.
+        passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
+        materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
+        bindGroup(1, passGroup, nullptr, 0);
+        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t drawOffset = 0;
+        bindGroup(3, bindings.getDrawGroup(0), &drawOffset, 1);
         return true;
     }
 

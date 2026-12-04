@@ -17,6 +17,7 @@ namespace rasm::rhi
     constexpr uint32_t                  PUSH_CONSTANTS_BYTES    = 16;
 
     constexpr uint32_t                  NO_POOL                 = UINT32_MAX;
+    constexpr uint64_t                  NO_UNIFORM              = UINT64_MAX;
 
     // A buffer shaders reach is a range of a storage pool (WebGPUBindings): buffer is the pool's, at offset. A TRANSFER
     // buffer is a buffer of its own (pool NO_POOL, offset 0). A buffer the host fills keeps a copy of its bytes: WebGPU
@@ -29,6 +30,7 @@ namespace rasm::rhi
         uint64_t                        offset                  = 0;
         uint64_t                        rangeSize               = 0;        // the pool range's, a multiple of POOL_ALIGNMENT
         uint32_t                        pool                    = NO_POOL;  // the pool's slot, ATOMIC_POOL_SLOT for the atomic pool
+        uint64_t                        uniformOffset           = NO_UNIFORM;   // a UNIFORM buffer's copy in the uniform pool, which fillBuffer also writes
         std::vector<uint8_t>            hostCopy;
     };
 

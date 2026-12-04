@@ -40,6 +40,14 @@
 // instance and draws those the early phase did not. The bits are a hint only: whatever they hold, the late phase draws
 // every seen meshlet the early one left out. A run's meshlets past runMeshletBudget are not split: the draw goes in
 // one chunk flagged CHUNK_WHOLE, drawn whole among the meshlet draws.
+//
+// Tier B (WGSL: WebGPU has no draw count). The CPU draws every record itself, so a run's draws are sorted into draw slots
+// of one material and one geometry (Renderer's buildDrawSlots), and culling writes each slot's records. countMain counts
+// a slot's visible draws per LOD in slotCountsPtr (the atomic pool) and keeps each draw's rank among those of its LOD;
+// writeMain puts the draw at the slot's first draw plus the counts of its finer LODs plus that rank, so each LOD's draws
+// lie together; slotMain then writes the records: per LOD with visible draws, one instanced draw of them, which the vertex
+// shader reads at its instance index (getSceneDrawIndex). A sorted blend run and the point run keep their order and a
+// slot per draw, packed as above: each record draws one place of the run. No meshlets: their draws need a count.
 
 static const uint   CULL_GROUP_SIZE     = 64;           // Must match CULL_GROUP_SIZE in gpuScene.cpp.
 static const uint   CULLED              = 0xFFFFFFFF;   // cullSlotsPtr of a culled draw
@@ -60,6 +68,9 @@ static const uint   STATS_DRAWS         = 0;
 static const uint   STATS_LOD0_TRIANGLES = 3;
 static const uint   STATS_LOD_DRAWS     = 5;
 static const uint   STATS_LOD_TRIANGLES = STATS_MESHLETS + 3;    // low, high: the visible draws' triangles at their LOD, before meshlet culling
+// cullSlotsPtr of a visible draw of a tier B slot run: its rank among its slot's draws of its LOD, the LOD above it.
+static const uint   SLOT_LOD_SHIFT      = 29;
+static const uint   SLOT_RANK_MASK      = (1u << SLOT_LOD_SHIFT) - 1;
 
 // The view depths a draw's bounding sphere spans; with perspective not nearer than the near plane.
 float2 getSphereDepths(GpuPtr<SceneData> scene, Sphere sphere)
@@ -125,6 +136,22 @@ bool isMeshletRun(GpuPtr<SceneData> scene, uint run)
 {
     return (((*scene).meshletRuns >> run) & 1) != 0;
 }
+
+#if defined(RASM_WGSL)
+// A run drawn by draw slots: every run but the sorted blend run and the point run, which keep their order.
+bool isSlotRun(GpuPtr<SceneData> scene, uint run)
+{
+    return notNull((*scene).slotRangesPtr) && run != (*scene).blendRun && run != (*scene).pointRun;
+}
+
+uint getDrawRun(GpuPtr<SceneData> scene, uint drawIndex)
+{
+    uint run = 0;
+    for (uint i = 1; i < (*scene).runCount; ++i)
+        run = drawIndex >= loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, i, uint) ? i : run;
+    return run;
+}
+#endif
 
 // Writes each draw's slot among its group's visible draws and its LOD (or CULLED), and the group's visible
 // count. The group's visible draws, triangles and LODs go into the frame's stats with atomics. A draw drawn by
@@ -252,6 +279,13 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             }
         }
     }
+#if defined(RASM_WGSL)
+    // Tier B: a visible draw of a slot run counts in its slot's LOD, and takes its rank there.
+    bool slotRun            = isSlotRun(scene, group.run);
+    uint slotRank           = 0;
+    if (visible && slotRun)
+        atomicAdd((*scene).slotCountsPtr, (*scene).drawSlotsPtr[drawIndex] * MAX_MESH_LODS + lod, 1, slotRank);
+#endif
     if (threadId.x == 0)
     {
         groupAtomicStore(groupNearest, 0xFFFFFFFF);
@@ -280,7 +314,11 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     for (uint i = 0; i < threadId.x; ++i)
         slot += visibleFlags[i];
     if (drawIndex < group.endDraw)
+#if defined(RASM_WGSL)
+        (*scene).cullSlotsPtr[drawIndex] = visible ? (slotRun ? slotRank | lod << SLOT_LOD_SHIFT : slot | lod << CULL_LOD_SHIFT) : packed;
+#else
         (*scene).cullSlotsPtr[drawIndex] = visible ? (slot | lod << CULL_LOD_SHIFT) : packed;
+#endif
     if (threadId.x == CULL_GROUP_SIZE - 1)
     {
         uint count = slot + visibleFlags[threadId.x];
@@ -324,7 +362,22 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
 
     // Only a view with weighted draws measures their range, so the others pay no second barrier (a uniform branch): the
-    // group's range in shared memory, then one pair of atomics a group.
+    // group's range in shared memory, then one pair of atomics a group. WGSL takes a value a read-write buffer holds as
+    // non-uniform, so there every view pays the barrier.
+#if defined(RASM_WGSL)
+    bool weighted = notNull((*scene).weightedRangePtr);
+    if (weighted && nearestBits <= farthestBits)
+    {
+        groupAtomicMin(groupNearest, nearestBits);
+        groupAtomicMax(groupFarthest, farthestBits);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (weighted && threadId.x == 0 && groupAtomicLoad(groupNearest) <= groupAtomicLoad(groupFarthest))
+    {
+        atomicMin((*scene).weightedRangePtr, 0, groupAtomicLoad(groupNearest));
+        atomicMax((*scene).weightedRangePtr, 1, groupAtomicLoad(groupFarthest));
+    }
+#else
     if (notNull((*scene).weightedRangePtr))
     {
         if (nearestBits <= farthestBits)
@@ -339,6 +392,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             atomicMax((*scene).weightedRangePtr, 1, groupAtomicLoad(groupFarthest));
         }
     }
+#endif
 }
 
 // Copies the visible draws to their packed place, after the visible draws of the run's earlier groups. A draw drawn
@@ -371,7 +425,12 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     uint drawIndex      = group.firstDraw + threadId.x;
     uint packed         = drawIndex < group.endDraw ? (*scene).cullSlotsPtr[drawIndex] : CULLED;
+#if defined(RASM_WGSL)
+    bool slotRun        = isSlotRun(scene, group.run);
+    bool byMeshlets     = !slotRun && packed != CULLED && (packed & CULL_MESHLETS) != 0;
+#else
     bool byMeshlets     = packed != CULLED && (packed & CULL_MESHLETS) != 0;
+#endif
     uint lod            = packed >> CULL_LOD_SHIFT;
     DrawInfo draw       = {};
     uint meshlets       = 0;
@@ -429,6 +488,22 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_WHOLE, 1);
         }
     }
+#if defined(RASM_WGSL)
+    else if (slotRun && packed != CULLED)
+    {
+        // Tier B: after the slot's visible draws of finer LODs, at the draw's rank among those of its own.
+        uint slotLod    = packed >> SLOT_LOD_SHIFT;
+        uint slotIndex  = (*scene).drawSlotsPtr[drawIndex];
+        uint place      = (*scene).slotRangesPtr[slotIndex].x + (packed & SLOT_RANK_MASK);
+        for (uint finer = 0; finer < slotLod; ++finer)
+        {
+            uint count  = 0;
+            atomicAdd((*scene).slotCountsPtr, slotIndex * MAX_MESH_LODS + finer, 0, count);
+            place      += count;
+        }
+        (*scene).drawInfoPtr[place] = getLodDraw(getDrawGeometry(scene, draw), draw, slotLod);
+    }
+#endif
     else if (packed != CULLED && packed != CULL_RASTER)
     {
         uint slot       = packed & ((1u << CULL_LOD_SHIFT) - 1);
@@ -448,6 +523,61 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         }
     }
 }
+
+#if defined(RASM_WGSL)
+// Tier B: each draw slot's records, which Renderer::drawRunSlots draws one indirect draw each, once writeMain (and the
+// blend sort) placed the visible draws. A slot run's records are the slot's LODs that have visible draws, finest first,
+// each an instanced draw of them, then records that draw nothing; its counts go back to zero for the next cull. A slot
+// of a sorted blend run or the point run is one place of the run: its record draws the draw packed there, if the run has
+// that many.
+[shader("compute")]
+[numthreads(CULL_GROUP_SIZE, 1, 1)]
+void slotMain(uint3 threadId : SV_DispatchThreadID)
+{
+    GpuPtr<SceneData> scene     = pc.scene;
+    uint slotIndex              = threadId.x;
+    if (slotIndex >= (*scene).slotCount)
+        return;
+    uint4 slot                  = (*scene).slotRangesPtr[slotIndex];    // first draw, draw count, first record, record count
+    GpuPtr<DrawInfo> records    = (*scene).slotRecordsPtr + slot.z;
+    uint run                    = getDrawRun(scene, slot.x);
+    DrawInfo empty              = {};
+    if (!isSlotRun(scene, run))
+    {
+        uint place              = slot.x - loadArrayField(scene, runFirst, SCENE_RUN_FIRST_OFFSET, run, uint);
+        DrawInfo record         = empty;
+        if (place < (*scene).drawCountsPtr[run])
+        {
+            record              = (*scene).drawInfoPtr[slot.x];
+            record.instanceCount = 1;
+            record.firstInstance = slot.x;
+        }
+        records[0]              = record;
+        return;
+    }
+    DrawInfo draw               = (*scene).allDrawsPtr[slot.x];
+    GpuPtr<GeometryData> geometry = getDrawGeometry(scene, draw);
+    uint lodCount               = clamp((*geometry).lodCount, 1, MAX_MESH_LODS);
+    uint first                  = slot.x;
+    uint record                 = 0;
+    for (uint lod = 0; lod < lodCount; ++lod)
+    {
+        uint count              = 0;
+        atomicExchange((*scene).slotCountsPtr, slotIndex * MAX_MESH_LODS + lod, 0, count);
+        if (count > 0 && record < slot.w)
+        {
+            DrawInfo lodDraw    = getLodDraw(geometry, draw, lod);
+            lodDraw.instanceCount = count;
+            lodDraw.firstInstance = first;
+            records[record]     = lodDraw;
+            record             += 1;
+            first              += count;
+        }
+    }
+    for (; record < slot.w; ++record)
+        records[record]         = empty;
+}
+#endif
 
 // Tests a chunk's meshlets (lib/meshletCulling.slang) and keeps the visible ones as the chunk's mask, and their count in
 // the sum of its group of 64 chunks: a sum the order of the adds does not change, so meshletWriteMain's draws stay in

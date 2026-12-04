@@ -35,6 +35,10 @@ groupshared GroupAtomic visibleDecalCount;
 groupshared uint    tileHits[TILE_GROUP_SIZE];
 groupshared uint    tileCount;
 groupshared uint    tileDecals[TILE_GROUP_SIZE];
+#if defined(RASM_WGSL)
+groupshared bool    tileSkip;                       // GROUP_UNIFORM's
+groupshared uint    tileUniformCount;
+#endif
 
 // Floats as uints that keep their order, negative ones too, so atomic min and max compare them.
 uint toOrderedBits(float value)
@@ -258,7 +262,8 @@ void tilesMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint tile                 = groupId.x;
     float sliceNear           = asfloat(clusters[CLUSTER_SLICE_NEAR]);
     float sliceFar            = asfloat(clusters[CLUSTER_SLICE_FAR]);
-    if (!(sliceFar > sliceNear))
+    GROUP_UNIFORM(bool, empty, tileSkip, !(sliceFar > sliceNear));
+    if (empty)
     {
         if (threadId.x == 0)
             clusters[TILE_COUNTS + tile] = 0;
@@ -272,15 +277,18 @@ void tilesMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
 
     // TILE_GROUP_SIZE lights at a time; the hits are packed in order by a prefix sum of the hit flags.
-    uint localCount         = (*scene).localLightCount;
+    GROUP_UNIFORM(uint, localCount, tileUniformCount, (*scene).localLightCount);
     uint maskOffset         = getMaskOffset(scene);
     uint listOffset         = TILE_LISTS + tile * MAX_TILE_LIGHTS;
     for (uint first = 0; first < localCount; first += TILE_GROUP_SIZE)
     {
-        // Every thread reads the same two words, so a chunk without a visible light is skipped by the whole group.
+        // Every thread reads the same two words, so a chunk without a visible light is skipped by the whole group. WGSL
+        // takes them as non-uniform (GROUP_UNIFORM), and a skip would leave the barriers that keep its group variable.
+#if !defined(RASM_WGSL)
         uint word           = first / 32;
         if (clusters[maskOffset + word] == 0 && (first + 32 >= localCount || clusters[maskOffset + word + 1] == 0))
             continue;
+#endif
         uint i              = first + threadId.x;
         bool hit            = i < localCount && (clusters[maskOffset + i / 32] & (1u << (i % 32))) != 0 && touchesTile(planes, loadSphere(clusters, i));
         tileHits[threadId.x] = hit ? 1 : 0;
@@ -432,7 +440,8 @@ void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThre
     uint cluster              = tile + CLUSTER_TILES * slice;
     float sliceNear           = asfloat(clusters[CLUSTER_SLICE_NEAR]);
     float sliceFar            = asfloat(clusters[CLUSTER_SLICE_FAR]);
-    if (!(sliceFar > sliceNear) || decals[DECAL_VISIBLE] == 0)
+    GROUP_UNIFORM(bool, empty, tileSkip, !(sliceFar > sliceNear) || decals[DECAL_VISIBLE] == 0);
+    if (empty)
     {
         if (slice < CLUSTER_SLICES)
             decals[DECAL_COUNTS + cluster] = 0;
@@ -450,17 +459,20 @@ void decalClustersMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThre
         boxHalf             = (boxMax - boxMin) * 0.5;
     }
 
-    uint decalCount         = (*scene).decalCount;
+    GROUP_UNIFORM(uint, decalCount, tileUniformCount, (*scene).decalCount);
     uint maskOffset         = DECAL_BOXES + DECAL_BOX_WORDS * decalCount;
     uint listOffset         = DECAL_LISTS + cluster * MAX_CLUSTER_DECALS;
     uint count              = 0;
     uint dropped            = 0;
     for (uint first = 0; first < decalCount; first += TILE_GROUP_SIZE)
     {
-        // Every thread reads the same two words, so a chunk without a visible decal is skipped by the whole group.
+        // Every thread reads the same two words, so a chunk without a visible decal is skipped by the whole group (not on
+        // WGSL, as for the lights).
+#if !defined(RASM_WGSL)
         uint word           = first / 32;
         if (decals[maskOffset + word] == 0 && (first + 32 >= decalCount || decals[maskOffset + word + 1] == 0))
             continue;
+#endif
         uint i              = first + threadId.x;
         float3 center;
         float3 axes[3];

@@ -969,6 +969,8 @@ namespace rasm::rhi
         const size_t start = offset & ~size_t{3};
         const size_t end = std::min((offset + size + 3) & ~size_t{3}, webgpuBuffer->hostCopy.size());
         wgpuQueueWriteBuffer(queue, webgpuBuffer->buffer, webgpuBuffer->offset + start, webgpuBuffer->hostCopy.data() + start, end - start);
+        if (webgpuBuffer->uniformOffset != NO_UNIFORM)
+            wgpuQueueWriteBuffer(queue, bindings->getUniformPool(), webgpuBuffer->uniformOffset + start, webgpuBuffer->hostCopy.data() + start, end - start);
         return true;
     }
 

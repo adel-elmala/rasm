@@ -10,6 +10,9 @@
 struct VSInput
 {
     uint vertexID : SV_VertexID;
+#if defined(RASM_WGSL)
+    uint instanceId : SV_InstanceID;   // tier B: the draw's place at drawInfoPtr (getSceneDrawIndex)
+#endif
 };
 
 float4 getDepthPosition(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
@@ -25,7 +28,7 @@ float4 getDepthPosition(GpuPtr<InstanceData> instance, int vertexOffset, uint ve
 [shader("vertex")]
 float4 vertMain(VSInput input) : SV_POSITION
 {
-    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getSceneDrawIndex(input.instanceId);
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     // SV_VertexID is the raw index-buffer value, as in rasm.slang.
     return getDepthPosition(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
@@ -93,7 +96,7 @@ MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint v
 [shader("vertex")]
 MaskOutput vertMask(VSInput input)
 {
-    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getSceneDrawIndex(input.instanceId);
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     return getMaskOutput(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
 }

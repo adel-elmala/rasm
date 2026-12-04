@@ -169,6 +169,7 @@ namespace rasm
         geometry = {.vertexCount = static_cast<uint32_t>(raw.vertices.size()),
                     .indexCount = static_cast<uint32_t>(raw.indices.size()),
                     .lodIndexCount = static_cast<uint32_t>(lodIndexCount),
+                    .lodCount = static_cast<uint32_t>(lodCount),
                     .colorCount = static_cast<uint32_t>(raw.colors.size()),
                     .skinCount = static_cast<uint32_t>(raw.skin.size()),
                     .morphCount = static_cast<uint32_t>(raw.morphs.size()),
