@@ -593,6 +593,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     uint32_t  firstIndex       = 0;
     uint32_t  indexCount       = 0;
     uint32_t  lodIndexCount    = 0;
+    uint32_t  lodCount         = 1;
     uint32_t  firstColor       = 0;
     uint32_t  colorCount       = 0;
     uint32_t  firstSkin        = 0;
@@ -619,6 +620,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
     <dl>
       <dt>firstIndex, indexCount</dt><dd>LOD 0, the full detail.</dd>
       <dt>lodIndexCount</dt><dd>The indices of LOD 1 and coarser, together. They come right after LOD 0's in the pool.</dd>
+      <dt>lodCount</dt><dd>LOD 0 and the coarser ones, at most <code>MAX_MESH_LODS</code>; 1 for a mesh without <a href="../guides/lod-selection.html">LODs</a>. On WebGPU it sets how many indirect draws a draw slot of the sub-mesh gets (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>).</dd>
       <dt>firstColor, colorCount</dt><dd>The sub-mesh's vertex colors in the color pool; <code>colorCount</code> is 0 without colors.</dd>
       <dt>firstSkin, skinCount</dt><dd>The sub-mesh's <a href="#SkinVertex"><code>SkinVertex</code></a>es in the skin stream; <code>skinCount</code> is 0 when it is not skinned.</dd>
       <dt>firstMorph, morphCount, morphTargetCount</dt><dd>The sub-mesh's <a href="#MorphDelta"><code>MorphDelta</code></a>s in the morph stream: <code>morphCount</code> = <code>vertexCount</code> · <code>morphTargetCount</code>, target by target. Both are 0 without morph targets.</dd>

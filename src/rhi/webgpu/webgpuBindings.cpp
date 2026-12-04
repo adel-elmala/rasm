@@ -10,17 +10,24 @@ namespace rasm::rhi
 {
     namespace
     {
-        // Group 1's bindings (gpuPtr.slang): the 2D textures and their samplers, the cubes and theirs, the multisampled
-        // color and depth textures, the storage image and the slots' indices.
+        // Group 1's bindings (gpuPtr.slang): the 2D textures, the filtering ones' samplers and the raw ones' one nearest
+        // sampler, the cubes and their samplers, the multisampled color and depth textures, the storage images and the slots'
+        // indices. A stage has 16 samplers: 6 + 1 + 3 here and a material's 6 in group 2.
         constexpr uint32_t PASS_SAMPLER_BINDING = PASS_TEXTURES + PASS_RAW_TEXTURES;
-        constexpr uint32_t PASS_CUBE_BINDING = 2 * (PASS_TEXTURES + PASS_RAW_TEXTURES);
+        constexpr uint32_t PASS_RAW_SAMPLER_BINDING = PASS_SAMPLER_BINDING + PASS_TEXTURES;
+        constexpr uint32_t PASS_CUBE_BINDING = PASS_RAW_SAMPLER_BINDING + 1;
         constexpr uint32_t PASS_CUBE_SAMPLER_BINDING = PASS_CUBE_BINDING + PASS_CUBE_TEXTURES;
         constexpr uint32_t PASS_MS_BINDING = PASS_CUBE_SAMPLER_BINDING + PASS_CUBE_TEXTURES;
         constexpr uint32_t PASS_MS_DEPTH_BINDING = PASS_MS_BINDING + 1;
         constexpr uint32_t PASS_STORAGE_BINDING = PASS_MS_DEPTH_BINDING + 1;
         constexpr uint32_t PASS_SLOTS_BINDING = PASS_STORAGE_BINDING + PASS_STORAGE_IMAGES;
         constexpr uint32_t PASS_BINDINGS = PASS_SLOTS_BINDING + 1;
-        constexpr uint32_t POOL_BINDINGS = POOL_COUNT + 2;
+        // Group 2's: a material's textures, their samplers and the slots' indices.
+        constexpr uint32_t MATERIAL_SAMPLER_BINDING = MATERIAL_TEXTURES;
+        constexpr uint32_t MATERIAL_SLOTS_BINDING = 2 * MATERIAL_TEXTURES;
+        constexpr uint32_t MATERIAL_BINDINGS = MATERIAL_SLOTS_BINDING + 1;
+        constexpr uint32_t UNIFORM_POOL_BINDING = POOL_COUNT + 2;
+        constexpr uint32_t POOL_BINDINGS = POOL_COUNT + 3;
         constexpr uint32_t DRAW_INDICES_FIRST = 1024; // the draw index buffer's first size, doubled as draws need it
         constexpr WGPUShaderStage ALL_STAGES = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
 
@@ -42,12 +49,15 @@ namespace rasm::rhi
 
     WebGPUBindings::~WebGPUBindings()
     {
-        for (auto &[key, group] : passGroups)
+        for (auto *groups : {&passGroups, &materialGroups})
         {
-            wgpuBindGroupRelease(group.bindGroup);
-            wgpuBufferRelease(group.slots);
+            for (auto &[key, group] : *groups)
+            {
+                wgpuBindGroupRelease(group.bindGroup);
+                wgpuBufferRelease(group.slots);
+            }
         }
-        for (StoragePool *pool : {&pools[0], &pools[1], &pools[2], &pools[3], &pools[4], &pools[5], &atomicPool})
+        for (StoragePool *pool : {&pools[0], &pools[1], &pools[2], &pools[3], &pools[4], &pools[5], &atomicPool, &uniformPool})
         {
             if (pool->buffer != nullptr)
             {
@@ -60,11 +70,8 @@ namespace rasm::rhi
             if (buffer != nullptr)
                 wgpuBufferRelease(buffer);
         }
-        for (WGPUBindGroup group : {emptyGroup, drawGroup})
-        {
-            if (group != nullptr)
-                wgpuBindGroupRelease(group);
-        }
+        if (drawGroup != nullptr)
+            wgpuBindGroupRelease(drawGroup);
         for (WGPUTextureView view : {default2D, defaultCube, defaultMs, defaultStorage[0], defaultStorage[1]})
         {
             if (view != nullptr)
@@ -82,21 +89,32 @@ namespace rasm::rhi
             if (layout != nullptr)
                 wgpuPipelineLayoutRelease(layout);
         }
-        for (WGPUBindGroupLayout layout : {poolLayouts[0], poolLayouts[1], passLayout, emptyLayout, drawLayout})
+        for (WGPUBindGroupLayout layout : {poolLayouts[0], poolLayouts[1], passLayout, materialLayout, drawLayout})
         {
             if (layout != nullptr)
                 wgpuBindGroupLayoutRelease(layout);
         }
     }
 
-    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool newStorageTier2)
+    // Without layouts (Dawn's Null backend, which rasm-cook's WGSL check uses for Tint alone) the pools are made and no
+    // pipeline can be.
+    bool WebGPUBindings::initialize(WGPUDevice newDevice, WGPUQueue newQueue, const WGPULimits &newLimits, bool newFloat32Filterable, bool newStorageTier2, bool layouts)
     {
         device = newDevice;
         queue = newQueue;
         limits = newLimits;
         float32Filterable = newFloat32Filterable;
         storageTier2 = newStorageTier2;
-        if (!createLayouts() || !createDefaults())
+        // Every stage sees groups 1 and 2: more sampled textures than WebGPU's default 16 (D79).
+        const uint32_t sampledTextures = PASS_TEXTURES + PASS_RAW_TEXTURES + PASS_CUBE_TEXTURES + 2 + MATERIAL_TEXTURES;
+        const uint32_t samplers = PASS_TEXTURES + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
+        if (layouts && (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers))
+        {
+            spdlog::error("WebGPU: tier B binds {} sampled textures and {} samplers per stage; this adapter has {} and {}.", sampledTextures, samplers,
+                          limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage);
+            return false;
+        }
+        if ((layouts && !createLayouts()) || !createDefaults())
             return false;
         const WGPUBufferDescriptor atomicDesc = {.label = toStringView("Atomic Pool"),
                                                  .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst,
@@ -104,10 +122,15 @@ namespace rasm::rhi
         atomicPool.buffer = wgpuDeviceCreateBuffer(device, &atomicDesc);
         atomicPool.size = ATOMIC_POOL_BYTES;
         atomicPool.ranges.reset(ATOMIC_POOL_BYTES);
-        return atomicPool.buffer != nullptr && getDrawGroup(DRAW_INDICES_FIRST - 1) != nullptr;
+        // Binding 8 reads UNIFORM_BINDING_BYTES from any range's start, so the pool has that much past its last range.
+        const WGPUBufferDescriptor uniformDesc = {.label = toStringView("Uniform Pool"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = UNIFORM_POOL_BYTES + UNIFORM_BINDING_BYTES};
+        uniformPool.buffer = wgpuDeviceCreateBuffer(device, &uniformDesc);
+        uniformPool.size = UNIFORM_POOL_BYTES + UNIFORM_BINDING_BYTES;
+        uniformPool.ranges.reset(UNIFORM_POOL_BYTES);
+        return atomicPool.buffer != nullptr && uniformPool.buffer != nullptr && (!layouts || getDrawGroup(DRAW_INDICES_FIRST - 1) != nullptr);
     }
 
-    // Group 0 of each kind, group 1, the empty group 2 and group 3, and the pipeline layouts of the four.
+    // Group 0 of each kind, groups 1, 2 and 3, and the pipeline layouts of the four.
     bool WebGPUBindings::createLayouts()
     {
         for (uint32_t kind = 0; kind < 2; ++kind)
@@ -123,17 +146,17 @@ namespace rasm::rhi
             entries[POOL_COUNT + 1] = {.binding = POOL_COUNT + 1,
                                        .visibility = render ? WGPUShaderStage_Fragment : WGPUShaderStage_Compute,
                                        .buffer = {.type = WGPUBufferBindingType_Storage}};
+            entries[UNIFORM_POOL_BINDING] = {.binding = UNIFORM_POOL_BINDING, .visibility = ALL_STAGES, .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true}};
             const WGPUBindGroupLayoutDescriptor desc = {.label = toStringView(render ? "Pools (render)" : "Pools (compute)"), .entryCount = POOL_BINDINGS, .entries = entries};
             poolLayouts[kind] = wgpuDeviceCreateBindGroupLayout(device, &desc);
         }
 
         WGPUBindGroupLayoutEntry entries[PASS_BINDINGS] = {};
         for (uint32_t i = 0; i < PASS_TEXTURES + PASS_RAW_TEXTURES; ++i)
-        {
-            const bool raw = i >= PASS_TEXTURES;
-            entries[i] = textureEntry(i, raw ? WGPUTextureSampleType_UnfilterableFloat : WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D, false);
-            entries[PASS_SAMPLER_BINDING + i] = samplerEntry(PASS_SAMPLER_BINDING + i, raw ? WGPUSamplerBindingType_NonFiltering : WGPUSamplerBindingType_Filtering);
-        }
+            entries[i] = textureEntry(i, i >= PASS_TEXTURES ? WGPUTextureSampleType_UnfilterableFloat : WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D, false);
+        for (uint32_t i = 0; i < PASS_TEXTURES; ++i)
+            entries[PASS_SAMPLER_BINDING + i] = samplerEntry(PASS_SAMPLER_BINDING + i, WGPUSamplerBindingType_Filtering);
+        entries[PASS_RAW_SAMPLER_BINDING] = samplerEntry(PASS_RAW_SAMPLER_BINDING, WGPUSamplerBindingType_NonFiltering);
         for (uint32_t i = 0; i < PASS_CUBE_TEXTURES; ++i)
         {
             entries[PASS_CUBE_BINDING + i] = textureEntry(PASS_CUBE_BINDING + i, WGPUTextureSampleType_Float, WGPUTextureViewDimension_Cube, false);
@@ -152,8 +175,17 @@ namespace rasm::rhi
         const WGPUBindGroupLayoutDescriptor passDesc = {.label = toStringView("Pass Textures"), .entryCount = PASS_BINDINGS, .entries = entries};
         passLayout = wgpuDeviceCreateBindGroupLayout(device, &passDesc);
 
-        const WGPUBindGroupLayoutDescriptor emptyDesc = {.label = toStringView("Empty")};
-        emptyLayout = wgpuDeviceCreateBindGroupLayout(device, &emptyDesc);
+        WGPUBindGroupLayoutEntry materialEntries[MATERIAL_BINDINGS] = {};
+        for (uint32_t i = 0; i < MATERIAL_TEXTURES; ++i)
+        {
+            materialEntries[i] = textureEntry(i, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D, false);
+            materialEntries[MATERIAL_SAMPLER_BINDING + i] = samplerEntry(MATERIAL_SAMPLER_BINDING + i, WGPUSamplerBindingType_Filtering);
+        }
+        materialEntries[MATERIAL_SLOTS_BINDING] = {.binding = MATERIAL_SLOTS_BINDING,
+                                                   .visibility = ALL_STAGES,
+                                                   .buffer = {.type = WGPUBufferBindingType_Uniform, .minBindingSize = MATERIAL_SLOT_WORDS * 4}};
+        const WGPUBindGroupLayoutDescriptor materialDesc = {.label = toStringView("Material Textures"), .entryCount = MATERIAL_BINDINGS, .entries = materialEntries};
+        materialLayout = wgpuDeviceCreateBindGroupLayout(device, &materialDesc);
 
         const WGPUBindGroupLayoutEntry drawEntry = {.binding = 0, .visibility = ALL_STAGES, .buffer = {.type = WGPUBufferBindingType_Uniform, .hasDynamicOffset = true, .minBindingSize = 16}};
         const WGPUBindGroupLayoutDescriptor drawDesc = {.label = toStringView("Draw Index"), .entryCount = 1, .entries = &drawEntry};
@@ -161,11 +193,11 @@ namespace rasm::rhi
 
         for (uint32_t kind = 0; kind < 2; ++kind)
         {
-            const WGPUBindGroupLayout groups[4] = {poolLayouts[kind], passLayout, emptyLayout, drawLayout};
+            const WGPUBindGroupLayout groups[4] = {poolLayouts[kind], passLayout, materialLayout, drawLayout};
             const WGPUPipelineLayoutDescriptor desc = {.label = toStringView(kind == 0 ? "RASM Render Layout" : "RASM Compute Layout"), .bindGroupLayoutCount = 4, .bindGroupLayouts = groups};
             pipelineLayouts[kind] = wgpuDeviceCreatePipelineLayout(device, &desc);
         }
-        return poolLayouts[0] != nullptr && poolLayouts[1] != nullptr && passLayout != nullptr && emptyLayout != nullptr && drawLayout != nullptr &&
+        return poolLayouts[0] != nullptr && poolLayouts[1] != nullptr && passLayout != nullptr && materialLayout != nullptr && drawLayout != nullptr &&
                pipelineLayouts[0] != nullptr && pipelineLayouts[1] != nullptr;
     }
 
@@ -192,8 +224,8 @@ namespace rasm::rhi
     }
 
     // What a slot without a texture binds (WebGPU binds every entry of a group), the two samplers the slots fall back to,
-    // the empty group 2, and a range of POOL_ALIGNMENT bytes for each pool not made yet: ranges of one buffer that do
-    // not overlap may be bound writable at once.
+    // and a range of POOL_ALIGNMENT bytes for each pool not made yet: ranges of one buffer that do not overlap may be
+    // bound writable at once.
     bool WebGPUBindings::createDefaults()
     {
         default2D = createDefaultView(Format::R8G8B8A8_UNORM, 1, false, WGPUTextureUsage_TextureBinding, "Empty 2D Slot");
@@ -221,12 +253,10 @@ namespace rasm::rhi
                                                    .maxAnisotropy = 1};
         linearSampler = wgpuDeviceCreateSampler(device, &linearDesc);
         nearestSampler = wgpuDeviceCreateSampler(device, &nearestDesc);
-        const WGPUBindGroupDescriptor emptyDesc = {.label = toStringView("Empty"), .layout = emptyLayout};
-        emptyGroup = wgpuDeviceCreateBindGroup(device, &emptyDesc);
         const WGPUBufferDescriptor unusedDesc = {.label = toStringView("Unused Pools"), .usage = WGPUBufferUsage_Storage, .size = POOL_COUNT * POOL_ALIGNMENT};
         unusedPools = wgpuDeviceCreateBuffer(device, &unusedDesc);
         return default2D != nullptr && defaultCube != nullptr && defaultMs != nullptr && defaultStorage[0] != nullptr && defaultStorage[1] != nullptr && linearSampler != nullptr &&
-               nearestSampler != nullptr && emptyGroup != nullptr && unusedPools != nullptr;
+               nearestSampler != nullptr && unusedPools != nullptr;
     }
 
     // Pool k holds at least FIRST_POOL_BYTES << k, so a few pools hold a big scene and a small one takes little memory,
@@ -257,7 +287,8 @@ namespace rasm::rhi
         return true;
     }
 
-    // A range of the first pool with room, or of a new pool; the atomic pool for a buffer of GPU atomics.
+    // A range of the first pool with room, or of a new pool; the atomic pool for a buffer of GPU atomics. A UNIFORM buffer
+    // also gets a copy in the uniform pool, which binding 8 reads where the push constants name the buffer.
     bool WebGPUBindings::allocate(WebGPUBuffer &buffer)
     {
         const BufferDesc &desc = buffer.desc;
@@ -287,6 +318,17 @@ namespace rasm::rhi
             {
                 buffer.pool = slot;
                 buffer.buffer = pools[slot].buffer;
+                if (desc.usage != BufferUsage::UNIFORM)
+                    return true;
+                // A buffer with no room there keeps only its pool range: shaders read it as storage (binding 8 is the
+                // views' scene data, a few KiB each).
+                if (uniformPool.ranges.allocate(buffer.rangeSize, buffer.uniformOffset))
+                    uniformBuffers.push_back(&buffer);
+                else
+                {
+                    spdlog::warn("WebGPU: the uniform pool's {} KiB are full: '{}' ({} bytes) has no copy there.", UNIFORM_POOL_BYTES >> 10, desc.name, desc.size);
+                    buffer.uniformOffset = NO_UNIFORM;
+                }
                 return true;
             }
         }
@@ -296,8 +338,33 @@ namespace rasm::rhi
 
     void WebGPUBindings::free(const WebGPUBuffer &buffer)
     {
+        if (buffer.uniformOffset != NO_UNIFORM)
+        {
+            uniformPool.ranges.free(buffer.uniformOffset, buffer.rangeSize);
+            std::erase(uniformBuffers, &buffer);
+        }
         StoragePool &pool = buffer.pool == ATOMIC_POOL_SLOT ? atomicPool : pools[buffer.pool];
         pool.ranges.free(buffer.offset, buffer.rangeSize);
+    }
+
+    WGPUBuffer WebGPUBindings::getUniformPool() const
+    {
+        return uniformPool.buffer;
+    }
+
+    // Binding 8's offset for a GPU reference: into the copy of the UNIFORM buffer that holds it, or 0 (the push constants
+    // of shaders that read no gSceneData). A few buffers have copies: the views' scene data, one per frame slot.
+    uint32_t WebGPUBindings::findUniformOffset(uint64_t reference) const
+    {
+        const auto slot = static_cast<uint32_t>(reference >> 32);
+        const auto offset = static_cast<uint32_t>(reference);
+        for (const WebGPUBuffer *buffer : uniformBuffers)
+        {
+            const uint64_t uniform = buffer->uniformOffset + (offset - buffer->offset);
+            if (buffer->pool == slot && offset >= buffer->offset && offset - buffer->offset < buffer->desc.size && uniform % POOL_ALIGNMENT == 0)
+                return static_cast<uint32_t>(uniform);
+        }
+        return 0;
     }
 
     WGPUPipelineLayout WebGPUBindings::getPipelineLayout(LayoutKind kind) const
@@ -318,6 +385,7 @@ namespace rasm::rhi
                 entries[1 + slot] = {.binding = 1 + slot, .buffer = unusedPools, .offset = slot * POOL_ALIGNMENT, .size = POOL_ALIGNMENT};
         }
         entries[POOL_COUNT + 1] = {.binding = POOL_COUNT + 1, .buffer = atomicPool.buffer, .offset = 0, .size = atomicPool.size};
+        entries[UNIFORM_POOL_BINDING] = {.binding = UNIFORM_POOL_BINDING, .buffer = uniformPool.buffer, .offset = 0, .size = UNIFORM_BINDING_BYTES};
         const WGPUBindGroupDescriptor desc = {.label = toStringView("Pools"), .layout = poolLayouts[static_cast<uint32_t>(kind)], .entryCount = POOL_BINDINGS, .entries = entries};
         return wgpuDeviceCreateBindGroup(device, &desc);
     }
@@ -362,7 +430,7 @@ namespace rasm::rhi
             uint32_t slot = PASS_SLOT_WORDS;
             if (desc.samples > 1)
                 binding = isDepthFormat(desc.format) ? PASS_MS_DEPTH_BINDING : PASS_MS_BINDING;
-            else if (desc.cube && nextCube < PASS_CUBE_TEXTURES)
+            else if (desc.cube && isFilterable(desc.format) && nextCube < PASS_CUBE_TEXTURES)
             {
                 slot = PASS_TEXTURES + PASS_RAW_TEXTURES + nextCube;
                 binding = PASS_CUBE_BINDING + nextCube++;
@@ -384,11 +452,12 @@ namespace rasm::rhi
             }
             views[binding] = texture->sampledView;
             if (slot < PASS_SLOT_WORDS)
-            {
                 indices[slot] = texture->bindlessIndex;
-                const bool raw = slot >= PASS_TEXTURES && slot < PASS_TEXTURES + PASS_RAW_TEXTURES;
+            // The raw slots share the nearest sampler.
+            if (slot < PASS_TEXTURES || (slot >= PASS_TEXTURES + PASS_RAW_TEXTURES && slot < PASS_SLOT_WORDS))
+            {
                 const uint32_t samplerBinding = binding < PASS_CUBE_BINDING ? PASS_SAMPLER_BINDING + binding : PASS_CUBE_SAMPLER_BINDING + (binding - PASS_CUBE_BINDING);
-                samplers[samplerBinding] = raw ? nearestSampler : (texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler);
+                samplers[samplerBinding] = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
             }
         }
 
@@ -420,19 +489,24 @@ namespace rasm::rhi
 
         // Once per set of textures: the group is found in the map after.
         if (leftOut != nullptr)
-            spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D, {} raw, {} cube): it samples as 0.", leftOut->desc.name, PASS_TEXTURES,
-                          PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES);
+        {
+            if (leftOut->desc.cube && !isFilterable(leftOut->desc.format))
+                spdlog::error("WebGPU: a pass samples the cube '{}', whose texels do not filter (a point light's shadow): tier B has no slot for it yet (phase 6 PR 12), so it samples as 0.",
+                              leftOut->desc.name);
+            else
+                spdlog::error("WebGPU: a pass samples more textures of the kind of '{}' than tier B binds ({} 2D, {} raw, {} cube): it samples as 0.", leftOut->desc.name, PASS_TEXTURES,
+                              PASS_RAW_TEXTURES, PASS_CUBE_TEXTURES);
+        }
         PassGroup group;
         const WGPUBufferDescriptor slotsDesc = {.label = toStringView("Pass Texture Slots"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(indices)};
         group.slots = wgpuDeviceCreateBuffer(device, &slotsDesc);
         wgpuQueueWriteBuffer(queue, group.slots, 0, indices, sizeof(indices));
         WGPUBindGroupEntry entries[PASS_BINDINGS] = {};
         for (uint32_t i = 0; i < PASS_TEXTURES + PASS_RAW_TEXTURES; ++i)
-        {
             entries[i] = {.binding = i, .textureView = views[i] != nullptr ? views[i] : default2D};
-            entries[PASS_SAMPLER_BINDING + i] = {.binding = PASS_SAMPLER_BINDING + i,
-                                                 .sampler = samplers[PASS_SAMPLER_BINDING + i] != nullptr ? samplers[PASS_SAMPLER_BINDING + i] : (i >= PASS_TEXTURES ? nearestSampler : linearSampler)};
-        }
+        for (uint32_t i = 0; i < PASS_TEXTURES; ++i)
+            entries[PASS_SAMPLER_BINDING + i] = {.binding = PASS_SAMPLER_BINDING + i, .sampler = samplers[PASS_SAMPLER_BINDING + i] != nullptr ? samplers[PASS_SAMPLER_BINDING + i] : linearSampler};
+        entries[PASS_RAW_SAMPLER_BINDING] = {.binding = PASS_RAW_SAMPLER_BINDING, .sampler = nearestSampler};
         for (uint32_t i = 0; i < PASS_CUBE_TEXTURES; ++i)
         {
             entries[PASS_CUBE_BINDING + i] = {.binding = PASS_CUBE_BINDING + i, .textureView = views[PASS_CUBE_BINDING + i] != nullptr ? views[PASS_CUBE_BINDING + i] : defaultCube};
@@ -450,9 +524,60 @@ namespace rasm::rhi
         return group.bindGroup;
     }
 
-    WGPUBindGroup WebGPUBindings::getEmptyGroup() const
+    // A material's group: its textures in their slots (a material's PbrSlot order), each with its sampler, made once for
+    // each set of views, samplers and indices. A slot without a texture binds the empty 2D texture and samples as 0; a
+    // texture that does not filter (a material's are color data) is left out with an error.
+    WGPUBindGroup WebGPUBindings::getMaterialGroup(Texture *const *textures, uint32_t count)
     {
-        return emptyGroup;
+        WGPUTextureView views[MATERIAL_TEXTURES] = {};
+        WGPUSampler samplers[MATERIAL_TEXTURES] = {};
+        uint32_t indices[MATERIAL_SLOT_WORDS];
+        std::fill(std::begin(indices), std::end(indices), NO_TEXTURE_SLOT);
+        const WebGPUTexture *leftOut = nullptr;
+        for (uint32_t i = 0; i < std::min(count, MATERIAL_TEXTURES); ++i)
+        {
+            const auto *texture = static_cast<const WebGPUTexture *>(textures[i]);
+            if (texture == nullptr || texture->bindlessIndex == UINT32_MAX || texture->sampledView == nullptr)
+                continue;
+            if (texture->desc.cube || texture->desc.samples > 1 || !isFilterable(texture->desc.format))
+            {
+                leftOut = texture;
+                continue;
+            }
+            views[i] = texture->sampledView;
+            samplers[i] = texture->bindlessSampler != nullptr ? texture->bindlessSampler : linearSampler;
+            indices[i] = texture->bindlessIndex;
+        }
+
+        std::vector<uintptr_t> &key = passKey;
+        key.clear();
+        for (uint32_t i = 0; i < MATERIAL_TEXTURES; ++i)
+        {
+            key.push_back(reinterpret_cast<uintptr_t>(views[i]));
+            key.push_back(reinterpret_cast<uintptr_t>(samplers[i]));
+            key.push_back(indices[i]);
+        }
+        auto found = materialGroups.find(key);
+        if (found != materialGroups.end())
+            return found->second.bindGroup;
+
+        if (leftOut != nullptr)
+            spdlog::error("WebGPU: a material's texture '{}' is not a 2D texture that filters, which tier B's material group binds: it samples as 0.", leftOut->desc.name);
+        PassGroup group;
+        const WGPUBufferDescriptor slotsDesc = {.label = toStringView("Material Texture Slots"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(indices)};
+        group.slots = wgpuDeviceCreateBuffer(device, &slotsDesc);
+        wgpuQueueWriteBuffer(queue, group.slots, 0, indices, sizeof(indices));
+        WGPUBindGroupEntry entries[MATERIAL_BINDINGS] = {};
+        for (uint32_t i = 0; i < MATERIAL_TEXTURES; ++i)
+        {
+            entries[i] = {.binding = i, .textureView = views[i] != nullptr ? views[i] : default2D};
+            entries[MATERIAL_SAMPLER_BINDING + i] = {.binding = MATERIAL_SAMPLER_BINDING + i, .sampler = samplers[i] != nullptr ? samplers[i] : linearSampler};
+        }
+        entries[MATERIAL_SLOTS_BINDING] = {.binding = MATERIAL_SLOTS_BINDING, .buffer = group.slots, .offset = 0, .size = sizeof(indices)};
+        const WGPUBindGroupDescriptor desc = {.label = toStringView("Material Textures"), .layout = materialLayout, .entryCount = MATERIAL_BINDINGS, .entries = entries};
+        group.bindGroup = wgpuDeviceCreateBindGroup(device, &desc);
+        materialGroups.emplace(key, group);
+        return group.bindGroup;
     }
 
     // The draw indices' group, which grows (doubling) to hold drawIndex: each index is a 16-byte uniform at a multiple of
@@ -497,24 +622,27 @@ namespace rasm::rhi
         return drawIndex * limits.minUniformBufferOffsetAlignment;
     }
 
-    // The pass groups that hold one of the views go: they would keep the texture's memory, and a bind group of a destroyed
-    // texture fails its submit.
+    // The pass and material groups that hold one of the views go: they would keep the texture's memory, and a bind group
+    // of a destroyed texture fails its submit.
     void WebGPUBindings::forgetViews(const WGPUTextureView *views, uint32_t count)
     {
-        for (auto group = passGroups.begin(); group != passGroups.end();)
+        for (auto *groups : {&passGroups, &materialGroups})
         {
-            const std::vector<uintptr_t> &key = group->first;
-            bool holds = false;
-            for (uint32_t i = 0; i < count && !holds; ++i)
-                holds = views[i] != nullptr && std::find(key.begin(), key.end(), reinterpret_cast<uintptr_t>(views[i])) != key.end();
-            if (holds)
+            for (auto group = groups->begin(); group != groups->end();)
             {
-                wgpuBindGroupRelease(group->second.bindGroup);
-                wgpuBufferRelease(group->second.slots);
-                group = passGroups.erase(group);
+                const std::vector<uintptr_t> &key = group->first;
+                bool holds = false;
+                for (uint32_t i = 0; i < count && !holds; ++i)
+                    holds = views[i] != nullptr && std::find(key.begin(), key.end(), reinterpret_cast<uintptr_t>(views[i])) != key.end();
+                if (holds)
+                {
+                    wgpuBindGroupRelease(group->second.bindGroup);
+                    wgpuBufferRelease(group->second.slots);
+                    group = groups->erase(group);
+                }
+                else
+                    ++group;
             }
-            else
-                ++group;
         }
     }
 }

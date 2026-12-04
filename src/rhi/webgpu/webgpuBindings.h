@@ -15,9 +15,11 @@ namespace rasm::rhi
     // shaders/lib/gpuPtr.slang declares under RASM_WGSL:
     //
     //   group 0   the push constants (binding 0, a dynamic offset into a command buffer's uniform ring), the storage pools
-    //             (1-6) and the atomic pool (7). A render pipeline sees the pools read-only, a compute pipeline read-write.
+    //             (1-6), the atomic pool (7) and the uniform pool (8, at a dynamic offset: the buffer the push constants'
+    //             first 8 bytes name, core.slang's gSceneData). A render pipeline sees the pools read-only, a compute
+    //             pipeline read-write.
     //   group 1   a pass's textures: a slot per texture, each sampled one with a sampler, and their bindless indices.
-    //   group 2   empty (a material's textures, with the per-draw indirect draws of phase 6 PR 11).
+    //   group 2   a material's textures (setMaterialTextures): the scene binds them per draw slot, with its indirect draws.
     //   group 3   the draw's index in its indirect call (binding 0, a dynamic offset into a buffer of indices).
     //
     // Every buffer shaders reach is a range of a storage pool: a few big buffers, each at most the adapter's largest
@@ -27,13 +29,16 @@ namespace rasm::rhi
     constexpr uint32_t                  ATOMIC_POOL_SLOT            = POOL_COUNT;
     constexpr uint64_t                  POOL_ALIGNMENT              = 256;          // a range's start: WebGPU's storage offset alignment
     constexpr uint64_t                  FIRST_POOL_BYTES            = 128ull << 20; // pool k is at least FIRST_POOL_BYTES << k, at most the largest binding
-    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 4ull << 20;
+    constexpr uint64_t                  ATOMIC_POOL_BYTES           = 16ull << 20;  // the frame's counters and the views' draw slot counts
+    constexpr uint64_t                  UNIFORM_POOL_BYTES          = 1ull << 20;   // copies of the UNIFORM buffers: the views' scene data
+    constexpr uint64_t                  UNIFORM_BINDING_BYTES       = 4096;         // binding 8's size, past the last range too: SceneData and its rows
     constexpr uint32_t                  PASS_TEXTURES               = 6;            // 2D textures a filtering sampler reads
-    constexpr uint32_t                  PASS_RAW_TEXTURES           = 2;            // 2D textures read with a nearest sampler: depth, 32-bit floats that do not filter
+    constexpr uint32_t                  PASS_RAW_TEXTURES           = 4;            // 2D textures read with one nearest sampler: depth (a light's cascades), 32-bit floats that do not filter
     constexpr uint32_t                  PASS_CUBE_TEXTURES          = 3;            // a scene pass's environment: specular, irradiance and sky
     constexpr uint32_t                  PASS_STORAGE_IMAGES         = 2;
-    constexpr uint32_t                  PASS_STORAGE_SLOT           = 12;           // the storage images' first word in gPassSlots
+    constexpr uint32_t                  PASS_STORAGE_SLOT           = 13;           // the storage images' first word in gPassSlots
     constexpr uint32_t                  PASS_SLOT_WORDS             = 16;           // gPassSlots: a bindless index per slot, 2D, raw, cubes, then storage images
+    constexpr uint32_t                  MATERIAL_SLOT_WORDS         = 8;            // gMaterialSlots: a bindless index per material slot (MATERIAL_TEXTURES), then padding
     constexpr uint32_t                  NO_TEXTURE_SLOT             = 0xFFFFFFFF;
 
     enum class LayoutKind : uint32_t
@@ -52,7 +57,7 @@ namespace rasm::rhi
     struct PassGroup
     {
         WGPUBindGroup                   bindGroup                   = nullptr;
-        WGPUBuffer                      slots                       = nullptr;      // gPassSlots
+        WGPUBuffer                      slots                       = nullptr;      // gPassSlots, or a material group's gMaterialSlots
     };
 
     class WebGPUBindings
@@ -62,14 +67,16 @@ namespace rasm::rhi
                                         ~WebGPUBindings();
                                         WebGPUBindings(const WebGPUBindings&) = delete;
         WebGPUBindings&                 operator=(const WebGPUBindings&) = delete;
-        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool storageTier2);
+        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool storageTier2, bool layouts);
         bool                            allocate(WebGPUBuffer& buffer);
         void                            free(const WebGPUBuffer& buffer);
+        WGPUBuffer                      getUniformPool() const;
+        uint32_t                        findUniformOffset(uint64_t reference) const;
         WGPUPipelineLayout              getPipelineLayout(LayoutKind kind) const;
         WGPUBindGroup                   createPoolGroup(WGPUBuffer uniforms, LayoutKind kind) const;
         uint32_t                        getPoolGeneration() const;
         WGPUBindGroup                   getPassGroup(const PassTextures& passTextures);
-        WGPUBindGroup                   getEmptyGroup() const;
+        WGPUBindGroup                   getMaterialGroup(Texture* const* textures, uint32_t count);
         WGPUBindGroup                   getDrawGroup(uint32_t drawIndex);
         uint32_t                        getDrawOffset(uint32_t drawIndex) const;
         void                            forgetViews(const WGPUTextureView* views, uint32_t count);
@@ -88,12 +95,14 @@ namespace rasm::rhi
         bool                            storageTier2                = false;
         WGPUBindGroupLayout             poolLayouts[2]              = {};       // by LayoutKind
         WGPUBindGroupLayout             passLayout                  = nullptr;
-        WGPUBindGroupLayout             emptyLayout                 = nullptr;
+        WGPUBindGroupLayout             materialLayout              = nullptr;
         WGPUBindGroupLayout             drawLayout                  = nullptr;
         WGPUPipelineLayout              pipelineLayouts[2]          = {};
         StoragePool                     pools[POOL_COUNT];
         uint32_t                        poolCount                   = 0;
         StoragePool                     atomicPool;
+        StoragePool                     uniformPool;
+        std::vector<const WebGPUBuffer*> uniformBuffers;                        // those with a copy in the uniform pool
         uint32_t                        poolGeneration              = 0;        // grows with each new pool: a pool group made before misses it
         WGPUBuffer                      unusedPools                 = nullptr;  // a POOL_ALIGNMENT range each for the pools not made yet
         std::vector<WGPUTexture>        defaultTextures;
@@ -103,9 +112,9 @@ namespace rasm::rhi
         WGPUTextureView                 defaultStorage[PASS_STORAGE_IMAGES] = {};   // a texture each: two bindings may not write one
         WGPUSampler                     linearSampler               = nullptr;
         WGPUSampler                     nearestSampler              = nullptr;
-        WGPUBindGroup                   emptyGroup                  = nullptr;
         std::map<std::vector<uintptr_t>, PassGroup> passGroups;                 // by the slots' views, samplers and indices
-        std::vector<uintptr_t>          passKey;                                // getPassGroup's, kept for its memory
+        std::map<std::vector<uintptr_t>, PassGroup> materialGroups;             // the same, for group 2
+        std::vector<uintptr_t>          passKey;                                // getPassGroup's and getMaterialGroup's, kept for its memory
         WGPUBuffer                      drawIndices                 = nullptr;  // index i at getDrawOffset(i)
         WGPUBindGroup                   drawGroup                   = nullptr;
         uint32_t                        drawCapacity                = 0;

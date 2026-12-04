@@ -51,7 +51,8 @@ namespace rasm
                     .independentBlend = ctx.hasIndependentBlend(),
                     .sampleRateShading = ctx.hasSampleRateShading(),
                     .encodedSwapchain = ctx.getSwapchainEncodedFormat() != Format::UNKNOWN,
-                    .conservativeDepth = ctx.hasConservativeDepth()};
+                    .conservativeDepth = ctx.hasConservativeDepth(),
+                    .drawSlots = !ctx.hasIndirectDrawCount()};
         }
     }
 
@@ -92,6 +93,8 @@ namespace rasm
         const std::string cull = readShaderFile(config, "passes/cull.slang");
         addCompute(requests, "cullCount", cull, "countMain");
         addCompute(requests, "cullWrite", cull, "writeMain");
+        if (caps.drawSlots)
+            addCompute(requests, "cullSlots", cull, "slotMain");
         if (config.occlusionCulling)
             addCompute(requests, "hiz", readShaderFile(config, "passes/hiz.slang"), "hizMain");
         const std::string lights = readShaderFile(config, "passes/lightClusters.slang");
@@ -171,8 +174,8 @@ namespace rasm
 
     // Every shader the renderer can ask for, on any device: the warm-up's with each capability that changes a shader's
     // source, every kind of scene target and every debug variant. rasm-cook writes them into a shader pack; a request
-    // listed twice is one shader there.
-    void listPackShaders(const std::string &shaderDir, std::vector<ShaderCompiler::Request> &requests)
+    // listed twice is one shader there. drawSlots adds tier B's (the WGSL check's list).
+    void listPackShaders(const std::string &shaderDir, bool drawSlots, std::vector<ShaderCompiler::Request> &requests)
     {
         RendererConfig config;
         config.shaderDir = shaderDir;
@@ -180,7 +183,12 @@ namespace rasm
         config.ui = true;
         for (uint32_t variant = 0; variant < 4; ++variant)
         {
-            const ShaderCaps caps = {.meshShaders = true, .bufferInt64Atomics = true, .independentBlend = true, .sampleRateShading = (variant & 1u) != 0, .encodedSwapchain = (variant & 2u) != 0};
+            const ShaderCaps caps = {.meshShaders = true,
+                                     .bufferInt64Atomics = true,
+                                     .independentBlend = true,
+                                     .sampleRateShading = (variant & 1u) != 0,
+                                     .encodedSwapchain = (variant & 2u) != 0,
+                                     .drawSlots = drawSlots};
             listWarmupShaders(config, caps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);

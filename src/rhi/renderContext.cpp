@@ -1920,6 +1920,23 @@ namespace rasm
                                            .storageCount = static_cast<uint32_t>(impl->passStorageSlots.size())});
     }
 
+    void RenderContext::setMaterialTextures(const CommandBufferHandle &commandBuffer, const TextureHandle *textures, uint32_t count)
+    {
+        if (!bindsPassTextures())
+            return;
+        auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
+        if (!rhiCommandBuffer)
+            return;
+        rhi::Texture *rhiTextures[rhi::MATERIAL_TEXTURES] = {};
+        const uint32_t used = std::min(count, rhi::MATERIAL_TEXTURES);
+        for (uint32_t i = 0; i < used; ++i)
+        {
+            if (impl->textures.handles.isAlive(textures[i].index, textures[i].generation))
+                rhiTextures[i] = impl->textures.objects[textures[i].index];
+        }
+        rhiCommandBuffer->setMaterialTextures(rhiTextures, used);
+    }
+
     // The storage images of one set: slots of another set take the place of the ones named before.
     void RenderContext::addPassStorageImages(const CommandBufferHandle &commandBuffer, const DescriptorSetHandle &bindlessSet, const uint32_t *slots, uint32_t count)
     {

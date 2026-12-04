@@ -57,6 +57,7 @@ namespace rasm
         uint32_t            firstIndex       = 0;
         uint32_t            indexCount       = 0;
         uint32_t            lodIndexCount    = 0;
+        uint32_t            lodCount         = 1;        // LOD 0 and the coarser ones (MAX_MESH_LODS at most)
         uint32_t            firstColor       = 0;
         uint32_t            colorCount       = 0;
         uint32_t            firstSkin        = 0;

@@ -166,6 +166,9 @@ namespace rasm
         void                                setPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
         void                                addPassTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
         void                                addPassStorageImages(const CommandBufferHandle& commandBuffer, const DescriptorSetHandle& bindlessSet, const uint32_t* slots, uint32_t count);
+        // A material's textures for the draws up to the next call, a group of their own beside the pass's (tier B's group
+        // 2): the scene binds them per draw slot. Invalid handles leave their slot empty. Does nothing on Vulkan and D3D12.
+        void                                setMaterialTextures(const CommandBufferHandle& commandBuffer, const TextureHandle* textures, uint32_t count);
         // At the window's pixel size now.
         [[nodiscard]] SwapchainStatus       recreateSwapchain(const Window& window);
         bool                                beginRendering(const CommandBufferHandle& commandBuffer, const TextureHandle* colorAttachments, uint32_t colorCount, TextureHandle depthAttachment, const glm::vec4& clearColor, const AttachmentOps& ops = {}, uint32_t face = 0);

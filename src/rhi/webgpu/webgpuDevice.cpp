@@ -283,7 +283,8 @@ namespace rasm::rhi
         if (!storageTier2)
             spdlog::warn("WebGPU: the adapter lacks texture-formats-tier2, so shaders cannot read and write rgba16float storage images: the BRDF and environment bakes fail.");
         bindings = std::make_unique<WebGPUBindings>();
-        if (!bindings->initialize(device, queue, limits, float32Filterable, storageTier2))
+        // Dawn's Null backend runs Tint for rasm-cook's WGSL check: its 16 sampled textures are fewer than tier B's layouts take.
+        if (!bindings->initialize(device, queue, limits, float32Filterable, storageTier2, backend != WGPUBackendType_Null))
         {
             spdlog::error("WebGPU: failed to create tier B's bind group layouts.");
             return false;
@@ -969,6 +970,8 @@ namespace rasm::rhi
         const size_t start = offset & ~size_t{3};
         const size_t end = std::min((offset + size + 3) & ~size_t{3}, webgpuBuffer->hostCopy.size());
         wgpuQueueWriteBuffer(queue, webgpuBuffer->buffer, webgpuBuffer->offset + start, webgpuBuffer->hostCopy.data() + start, end - start);
+        if (webgpuBuffer->uniformOffset != NO_UNIFORM)
+            wgpuQueueWriteBuffer(queue, bindings->getUniformPool(), webgpuBuffer->uniformOffset + start, webgpuBuffer->hostCopy.data() + start, end - start);
         return true;
     }
 

@@ -93,6 +93,15 @@ namespace rasm
                     textures.push_back(renderer.getPreviousRenderTargetTexture(renderTarget, i));
             }
             ctx.setPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
+            // A compute pass's storage target is written through its storage images, which a pass names by their slots.
+            if (pass.compute && pass.outputRenderTarget.isValid() && ctx.getRenderTargetDesc(pass.outputRenderTarget).storage)
+            {
+                uint32_t slots[MAX_COLOR_ATTACHMENTS] = {};
+                const uint32_t count = std::min(ctx.getRenderTarget(pass.outputRenderTarget).colorCount, MAX_COLOR_ATTACHMENTS);
+                for (uint32_t i = 0; i < count; ++i)
+                    slots[i] = renderer.getRenderTargetStorageIndex(pass.outputRenderTarget, i);
+                ctx.addPassStorageImages(commandBuffer, renderer.getBindlessDescriptorSet(), slots, count);
+            }
         }
 
         ResourceKey keyOf(TextureHandle handle) { return {.kind = ResourceKind::TEXTURE, .index = handle.index, .generation = handle.generation}; }

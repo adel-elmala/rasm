@@ -191,7 +191,7 @@ TEST_CASE("an application's shader list names a shader per line")
 TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasing and device")
 {
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, false, packRequests);
     std::set<std::string> packed;
     for (const rasm::ShaderCompiler::Request &request : packRequests)
         packed.insert(request.outputPath + "|" + request.entryPoint + "|" + request.source);
@@ -287,7 +287,7 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
 {
     const rasm::ShaderCompiler compiler;
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, false, packRequests);
     std::map<std::string, std::string> sources;
     std::set<std::string> variants;
     for (const rasm::ShaderCompiler::Request &request : packRequests)

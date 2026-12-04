@@ -243,7 +243,7 @@ VSOutput vertMain(VSInput input, uint instanceId : SV_InstanceID)
     // Each draw names its instance row in firstInstance (D6). Slang lowers SV_VertexID to (VertexIndex - BaseVertex)
     // to match D3D semantics, so it is the raw index-buffer value (getIndexValue on WGSL) and the draw's vertexOffset is
     // added back to address the geometry pool.
-    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getDrawIndex();
+    GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getSceneDrawIndex(instanceId);
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     uint lod                      = 0;
     uint meshletKey               = 0;

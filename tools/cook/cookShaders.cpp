@@ -151,7 +151,7 @@ namespace rasm
             return false;
 
         std::vector<ShaderCompiler::Request> requests;
-        listPackShaders(options.shaderDir, requests);
+        listPackShaders(options.shaderDir, false, requests);
         std::vector<std::string> inputs;
         addShaderFiles(shaderDir, inputs);
         if (!options.list.empty())
@@ -333,7 +333,7 @@ namespace rasm
             return false;
         }
         std::vector<ShaderCompiler::Request> requests;
-        listPackShaders(options.shaderDir, requests);
+        listPackShaders(options.shaderDir, true, requests);
         ShaderCompiler compiler;
         if (!compiler.initialize(ShaderCompiler::Target::WGSL, options.shaderDir, "", 0))
             return false;

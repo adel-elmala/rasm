@@ -24,8 +24,9 @@ renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 3
 (build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
 (build/dxil/shaders.rpak), so DXC compiles none of them.
 
---backend webgpu runs the backend_* tests and those of examples 01 and 04 (render_graph, compute; the others are counted
-as skipped until phase 6 PR 11 and 12) through Dawn, on the
+--backend webgpu runs the backend_* tests, those of examples 01 and 04 (render_graph, compute) and the scenes of 02, 09
+and 11 (helmet_ibl, alpha_modes, materials, many_lights, ...; the others are counted as skipped until phase 6 PR 12)
+through Dawn, on the
 Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on
 lavapipe. It needs a build with -DRASM_WEBGPU=ON.
 

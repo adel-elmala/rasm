@@ -72,6 +72,18 @@ namespace rasm
         uint32_t                        meshletDraws                                                        = 0;    // draws whose geometry has meshlets
         uint32_t                        meshlets                                                            = 0;    // their meshlets at the LOD with the most
         uint32_t                        chunks                                                              = 0;    // their chunks of 64 at that LOD
+        uint32_t                        firstSlot                                                           = 0;    // tier B: its draw slots (SceneDrawList::slots)
+        uint32_t                        slotCount                                                           = 0;
+    };
+
+    // Tier B (no draw count): the draws of a run with one geometry and one material, one after another in the list. Its
+    // records are one indirect draw each, instanced: a LOD of the slot's visible draws (cull.slang's slotMain).
+    struct DrawSlot
+    {
+        uint32_t                        firstDraw                                                           = 0;
+        uint32_t                        drawCount                                                           = 0;
+        uint32_t                        firstRecord                                                         = 0;
+        uint32_t                        recordCount                                                         = 0;    // min(drawCount, the geometry's LOD count)
     };
 
     struct DrawTotals
@@ -92,7 +104,11 @@ namespace rasm
         uint8_t                         staleSlots                                                          = 0;
         bool                            rebuild                                                             = false;
         std::vector<EntityHandle>       labelEntities;                                                              // drawn entities with labels, for each view's placement
-        std::vector<TextureHandle>      passTextures;                                                               // tier B (RenderContext::bindsPassTextures): what the drawn materials sample
+        std::vector<TextureHandle>      passTextures;                                                               // tier B (RenderContext::bindsPassTextures): the terrain heights the drawn materials sample
+        std::vector<uint32_t>           drawSlots;                                                                  // tier B: per draw, its draw slot
+        std::vector<DrawSlot>           slots;                                                                      // tier B
+        std::vector<uint32_t>           slotMaterials;                                                              // tier B: per draw slot, the index of the material whose textures its draws bind (group 2)
+        uint32_t                        recordCount                                                         = 0;    // tier B: the slots' records
         uint32_t                        glyphChunks                                                         = 0;
         uint32_t                        glyphBatches                                                        = 0;
         CullMode                        glyphCullMode                                                       = CullMode::BACK;
@@ -148,6 +164,8 @@ namespace rasm
         uint32_t                        graphs                                                              = 0;    // graphs that hold it; 0 is a free slot
         bool                            ready                                                               = false;
         bool                            culled                                                              = false;
+        BufferHandle                    slotCounts[MAX_FRAMES_IN_FLIGHT]                                    = {};   // tier B: MAX_MESH_LODS counts per draw slot (gpuAtomics), zero between culls
+        uint32_t                        slotCountCapacity[MAX_FRAMES_IN_FLIGHT]                             = {};   // draw slots
         bool                            sky                                                                 = false;    // this frame's SceneData names a sky to draw
         bool                            grid                                                                = false;    // and a grid (its camera's)
         bool                            drawMask                                                            = false;    // this frame's pipelines for the MASK runs, or the depth-only MASK and BLEND runs, exist
@@ -253,6 +271,7 @@ namespace rasm
         PipelineHandle                  sortPipelines[BLEND_SORT_STEPS]                                     = {};
         PipelineHandle                  cullCountPipeline                                                   = {};
         PipelineHandle                  cullWritePipeline                                                   = {};
+        PipelineHandle                  cullSlotPipeline                                                    = {};   // tier B: the draw slots' records (slotMain)
         PipelineHandle                  hizPipeline                                                         = {};
         PipelineHandle                  labelDepthPipeline                                                  = {};
         PipelineHandle                  meshletCountPipeline                                                = {};
@@ -279,6 +298,8 @@ namespace rasm
         RangeAllocator                  instanceRows;                                                               // a range per entity, reused at once: each slot has its own copy
         RangeAllocator                  meshletWords;                                                               // each view's meshlet visibility words, a range per instance row of a mesh with meshlets
         std::vector<uint32_t>           instanceMeshlets;                                                           // per instance row: the meshlets of its LOD with the most
+        std::vector<uint8_t>            instanceLodCounts;                                                          // per instance row: its geometry's LODs (tier B's draw slots)
+        std::vector<uint32_t>           instanceMaterials;                                                          // per instance row: its material's index (tier B's draw slots)
         std::vector<int32_t>            instanceMeshletWords;                                                       // per instance row: its first word, -1 for none
         std::vector<uint32_t>           instanceMeshletWordCounts;
         bool                            meshletWordsFullLogged                                              = false;

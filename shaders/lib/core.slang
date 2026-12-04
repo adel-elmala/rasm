@@ -433,6 +433,12 @@ struct SceneData
     GpuPtr<uint32_t>           decalClustersPtr;                  // the view's decal clusters (lib/lightClusters.slang); null: every pixel tests every decal
     uint32_t                   decalCount;                        // rows at sceneDecalsPtr; 0: no pixel looks for a decal
     uint32_t                   decalPadding;
+    GpuPtr<uint32_t>           drawSlotsPtr;                      // tier B (no draw count): per draw of the list, its draw slot (cull.slang); null elsewhere
+    GpuPtr<uint4>              slotRangesPtr;                     // tier B: per draw slot: its first draw, draw count, first record and record count
+    GpuPtr<DrawInfo>           slotRecordsPtr;                    // tier B: the view's indirect records, each draw slot's from its first record
+    GpuPtr<uint32_t>           slotCountsPtr;                     // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
+    uint32_t                   slotCount;                         // tier B: draw slots at slotRangesPtr
+    uint32_t                   slotPadding[3];
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
@@ -475,18 +481,24 @@ struct PushConstants
 [[vk::push_constant]]
 ConstantBuffer<PushConstants> pc;
 
-#if defined(RASM_DXIL)
+#if defined(RASM_DXIL) || defined(RASM_WGSL)
 // The view's scene data, the one pc.scene points to, as a constant buffer: every thread of a draw reads the same words,
-// which the constant cache serves (D3D12CommandBuffer::pushConstants binds it at b2; P39). Its words are uint4 rows,
-// which a constant buffer lays out as the buffer holds them, and reinterpret puts them in SceneData's fields. So on DXIL
-// (*p) of any GpuPtr<SceneData> reads pc.scene's: a shader that reads another view's scene data uses p[0], or, as
-// particles.slang and inspect.slang do, push constants of its own (RASM_OWN_PUSH_CONSTANTS), which leave this out.
+// which the constant cache serves (D3D12CommandBuffer::pushConstants binds it at b2; P39). WGSL reads it as a uniform
+// too: WebGPUCommandBuffer::pushConstants binds the uniform pool's copy of the buffer pc.scene names (P44), one load
+// per field where a pool's Load<T> loads the whole struct. Its words are uint4 rows, which a constant buffer lays out
+// as the buffer holds them, and reinterpret puts them in SceneData's fields. So on DXIL and WGSL (*p) of any
+// GpuPtr<SceneData> reads pc.scene's: a shader that reads another view's scene data uses p[0], or, as particles.slang
+// and inspect.slang do, push constants of its own (RASM_OWN_PUSH_CONSTANTS), which leave this out.
 struct SceneDataRows
 {
     uint4                      rows[sizeof(SceneData) / 16];
     uint2                      tail;
 };
+#if defined(RASM_DXIL)
 ConstantBuffer<SceneDataRows> gSceneData : register(b2);
+#else
+[[vk::binding(8, 0)]] ConstantBuffer<SceneDataRows> gSceneData;
+#endif
 
 [ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
 {
@@ -500,6 +512,15 @@ uint getDrawIndex()
 {
     return getCallDrawIndex() + pc.firstDraw;
 }
+
+// The index of a scene draw's DrawInfo at drawInfoPtr. Tier B (WGSL) draws a draw slot's visible draws as the instances of
+// one record whose first instance is the first of them (cull.slang's slotMain), so there each instance's draw is at its
+// instance index.
+#if defined(RASM_WGSL)
+#define getSceneDrawIndex(instanceId)                   getInstanceIndex(instanceId)
+#else
+#define getSceneDrawIndex(instanceId)                   getDrawIndex()
+#endif
 
 // The instance of an indirect draw whose records are at draws (pc.firstDraw counted from there): its first instance plus
 // instanceId. SPIR-V's InstanceIndex has the first instance. ExecuteIndirect writes none where DXIL reads it (D71), so

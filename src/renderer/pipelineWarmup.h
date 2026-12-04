@@ -25,6 +25,7 @@ namespace rasm
         bool                    sampleRateShading       = false;
         bool                    encodedSwapchain        = false;    // the UI draws through the swapchain's UNORM view
         bool                    conservativeDepth       = true;     // the points' shaders: not on WebGPU (RenderContext::hasConservativeDepth)
+        bool                    drawSlots               = false;    // tier B culls into draw slots (cull.slang's slotMain): WebGPU, no indirect draw count
     };
 
     std::string                 getShaderVariant(const std::string& defines, const std::string& file);
@@ -33,6 +34,6 @@ namespace rasm
     void                        listSceneShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
                                                  std::vector<ShaderCompiler::Request>& requests);
     void                        listDebugShaders(const RendererConfig& config, bool motion, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
-    void                        listPackShaders(const std::string& shaderDir, std::vector<ShaderCompiler::Request>& requests);
+    void                        listPackShaders(const std::string& shaderDir, bool drawSlots, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on

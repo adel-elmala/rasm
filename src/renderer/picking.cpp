@@ -205,6 +205,12 @@ namespace rasm
             spdlog::error("pick: skip {:#x} has bits that are no PICK_SKIP_* value.", desc.skip);
             return {};
         }
+        // A pick culls and draws with a draw count, which tier B (WebGPU) lacks; its draw slots are the views' own.
+        if (!ctx.hasIndirectDrawCount())
+        {
+            spdlog::error("pick: WebGPU has no picking yet (phase 6 PR 12); the pick finds nothing.");
+            return {};
+        }
         const HandleSlot slot = picks->handles.allocate();
         if (slot.index == 0)
         {

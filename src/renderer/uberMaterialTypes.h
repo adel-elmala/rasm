@@ -844,6 +844,12 @@ namespace rasm::gfx
         uint64_t         decalClustersPtr;          // the view's decal clusters (lightClusters.slang); 0: every pixel tests every decal
         uint32_t         decalCount;                // rows at sceneDecalsPtr; 0: no pixel looks for a decal
         uint32_t         decalPadding;
+        uint64_t         drawSlotsPtr;              // tier B (no draw count): per draw of the list, its draw slot (cull.slang); 0 elsewhere
+        uint64_t         slotRangesPtr;             // tier B: per draw slot: its first draw, draw count, first record and record count
+        uint64_t         slotRecordsPtr;            // tier B: the view's indirect records, each draw slot's from its first record
+        uint64_t         slotCountsPtr;             // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
+        uint32_t         slotCount;                 // tier B: draw slots at slotRangesPtr
+        uint32_t         slotPadding[3];
     };
 
     struct PushConstants
@@ -1066,7 +1072,9 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, weightedSamples) == 2432, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, decalsPtr) == 2440, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, decalCount) == 2464, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2472, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, drawSlotsPtr) == 2472, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, slotCount) == 2504, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2520, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");
