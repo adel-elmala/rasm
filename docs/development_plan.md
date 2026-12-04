@@ -556,7 +556,18 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | the WGSL check's list | | 216 of 243 pass; 16 need a tier A part (the points: 64-bit atomics, conservative depth), 11 wait for their PR (`workgroupBarrier` in non-uniform control flow in the animation, particle-scan and meshlet-count kernels; a 64-bit count in the glyph cull) |
   | Slang's WGSL is Tint's | Slang puts a varying's `@interpolate` on a struct no stage reads (Tint refuses it); its uniform for push constants with a `GpuPtr` member is laid out as C++'s (8-byte offsets), which Tint takes | a line with no `@location` loses `@interpolate`; the uniform ring stays |
 
-  {{PERF}}
+  `perf_compare.py --backend d3d12,webgpu` (RTX 3060, Release, 1920 × 1080, 12 rounds; milliseconds, median, IQR in brackets):
+
+  | Workload | Time | Vulkan | D3D12 | WebGPU (Dawn on D3D12) | WebGPU (Dawn on Vulkan) |
+  |---|---|---|---|---|---|
+  | `01_render_graph` | GPU frame | 0.305 (0.002) | 0.278 (0.001) | 0.221 (0.000) | 0.539 (0.004) |
+  | `01_render_graph` | CPU work | 0.062 (0.020) | 0.064 (0.011) | 0.135 (0.013) | 0.118 (0.010) |
+  | `04_compute` | GPU frame | 0.020 (0.000) | 0.018 (0.000) | 0.020 (0.001) | 0.022 (0.001) |
+  | `04_compute` | CPU work | 0.014 (0.000) | 0.028 (0.000) | 0.050 (0.007) | 0.037 (0.001) |
+
+  With `--timers`: 01's scene draws unculled on WebGPU, so it runs no culling, no Hi-Z and no late pass (Vulkan: 0.017 + 0.059 + 0.016 + 0.011 ms), and its one scene pass takes 0.057 ms against Vulkan's 0.030 (every draw, and each sample's slot switch); on Dawn's D3D12 backend the frame is shorter than Vulkan's for that. On Dawn's Vulkan backend the full-screen passes that sample render targets take 4 to 5 times Vulkan's (Trail 0.189 against 0.040 ms, Present 0.178 against 0.034), Background 1.3 times; not looked into yet (`P45`). The CPU work is the submit's and Dawn's validation, as PR 9 measured, plus 0.06 to 0.07 ms for 01's bind groups and per-record indirect draws.
+
+  Vulkan against `main` and the v0.1.0 reference (05, 09, 11, 20, 28, 31, 36, 39, 12 rounds, one core kept busy): the first run flagged 11's CPU work (+11.5 %, 34 us, its IQR 0.027 against main's 0.010), which runs no new code but a few checks of `DeviceFacts` per pass; the second run: 11 +0.3 %, nothing flagged, every GPU frame within 0.1 % of `main`, no drift against the reference. 09's CPU work, which PR 9 saw at +1 to 1.7 %, measured -1.4 % and -2.0 %.
 - [ ] **PR 11, the WebGPU GPU-driven scene.** Culling on tier B (a draw slot per geometry and material, `instanceCount = 0` for a culled one, `MultiDrawIndirect` when present), a bind group per material bound per draw (`D75`), shadows, the buffers atomics write in the atomic pool (`D74`), the scene data as a uniform (`P44`). Examples 02, 05, ...; WebGPU against Vulkan.
 - [ ] **PR 12, WebGPU complete.** The other examples by tier, features gated and skips listed; the perf table, gaps explained.
 - [ ] **Metal** (later, not asked for yet).
