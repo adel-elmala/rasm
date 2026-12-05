@@ -298,7 +298,6 @@ namespace rasm::rhi
         facts.maxStorageBufferBytes = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
         facts.passTextures = true;
         facts.indirectDrawCount = false;
-        facts.conservativeDepth = false;
         facts.placedTextures = false;
         return true;
     }
@@ -600,6 +599,7 @@ namespace rasm::rhi
         pushErrorScope();
         auto *shader = new WebGPUShader();
         shader->desc = desc;
+        shader->depthOrSample = code.find("frag_depth") != std::string::npos || code.find("sample_index") != std::string::npos;
         shader->module = wgpuDeviceCreateShaderModule(device, &moduleDesc);
         if (!popErrorScope("shader", desc.name) || shader->module == nullptr)
         {
@@ -644,6 +644,7 @@ namespace rasm::rhi
                                                      .fragment = fragmentShader != nullptr ? &fragment : nullptr};
         auto *pipeline = new WebGPUPipeline();
         pipeline->desc = desc;
+        pipeline->depthOrSample = fragmentShader != nullptr && static_cast<WebGPUShader *>(fragmentShader)->depthOrSample;
         const WGPUCullMode cullModes[3] = {WGPUCullMode_None, WGPUCullMode_Front, WGPUCullMode_Back}; // CullMode's order
         pushErrorScope();
         for (uint32_t i = 0; i < 3; ++i)
@@ -943,10 +944,11 @@ namespace rasm::rhi
         return true;
     }
 
-    // Per-sample shading is WGSL's @interpolate(..., sample), which Slang's WGSL does not make yet.
+    // A fragment shader that reads its sample index (SV_SampleIndex, WGSL's @builtin(sample_index), core WebGPU) runs once
+    // per sample: the weighted composite's per-sample variant.
     bool WebGPUDevice::hasSampleRateShading() const
     {
-        return false;
+        return true;
     }
 
     bool WebGPUDevice::hasTimestamps(QueueType /*queueType*/) const
@@ -992,8 +994,8 @@ namespace rasm::rhi
         const uint64_t bytes = ((offset + size + 3) & ~uint64_t{3}) - start;
         if (webgpuBuffer->pool != NO_POOL)
         {
-            const std::string label = webgpuBuffer->desc.name + " Read";
-            const WGPUBufferDescriptor copyDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = bytes};
+            // The buffer's own name: a read each frame (a pick's) makes no string.
+            const WGPUBufferDescriptor copyDesc = {.label = toStringView(webgpuBuffer->desc.name), .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = bytes};
             source = wgpuDeviceCreateBuffer(device, &copyDesc);
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, webgpuBuffer->buffer, webgpuBuffer->offset + start, source, 0, bytes);
@@ -1046,14 +1048,17 @@ namespace rasm::rhi
                 wgpuBufferUnmap(webgpuPool->readback);
             }
         }
+        // An unwritten query resolves to 0: none yet, or a timer inside a render pass, left out (writeTimestamp). Such a
+        // timer takes the time of the query before it, so it reads 0 and the frame's other timers still count (D82).
         const uint64_t *ticks = webgpuPool->nanoseconds.data() + firstQuery;
+        if (ticks[0] == 0)
+            return false;
+        uint64_t last = ticks[0];
         for (uint32_t i = 0; i < count; ++i)
         {
-            if (ticks[i] == 0)
-                return false;
+            last = ticks[i] != 0 ? ticks[i] : last;
+            nanoseconds[i] = last < ticks[0] ? 0 : last - ticks[0];
         }
-        for (uint32_t i = 0; i < count; ++i)
-            nanoseconds[i] = ticks[i] < ticks[0] ? 0 : ticks[i] - ticks[0];
         return true;
     }
 

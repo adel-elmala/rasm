@@ -377,15 +377,18 @@ namespace rasm
         if (ui->draws.empty())
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        // Tier B binds the textures the draws sample: ImGui's own (a texture of the application, in a UI image, is the
-        // graph's when the pass reads its render target).
+        // Tier B binds the textures the draws sample: ImGui's own, and the application's that UI images show.
         if (ctx.bindsPassTextures())
         {
             for (const UiDraw &draw : ui->draws)
             {
-                const auto found = ui->textures.find(draw.texture & ~SRGB_TEXTURE_BIT);
+                const uint32_t slot = draw.texture & ~SRGB_TEXTURE_BIT;
+                const auto found = ui->textures.find(slot);
+                const auto shown = ui->shownTextures.find(slot);
                 if (found != ui->textures.end())
                     ctx.addPassTextures(commandBuffer, &found->second, 1);
+                else if (shown != ui->shownTextures.end())
+                    ctx.addPassTextures(commandBuffer, &shown->second, 1);
             }
         }
         ctx.bindPipeline(commandBuffer, ui->pipeline);
@@ -470,6 +473,9 @@ namespace rasm
             index = addBindlessTexture(bindlessDescriptorSet, texture);
         if (index == UINT32_MAX)
             return 0;
+        // Tier B binds it in the UI pass's group (drawUi), which knows it by its slot.
+        if (ui && ctx.bindsPassTextures())
+            ui->shownTextures[index & ~SRGB_TEXTURE_BIT] = texture;
         return (static_cast<uint64_t>(index) + 1) | (isSrgb(ctx.getTextureDesc(texture).format) ? SRGB_TEXTURE_ID : 0);
     }
 }

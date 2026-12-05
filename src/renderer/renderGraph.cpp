@@ -93,14 +93,20 @@ namespace rasm
                     textures.push_back(renderer.getPreviousRenderTargetTexture(renderTarget, i));
             }
             ctx.setPassTextures(commandBuffer, textures.data(), static_cast<uint32_t>(textures.size()));
-            // A compute pass's storage target is written through its storage images, which a pass names by their slots.
-            if (pass.compute && pass.outputRenderTarget.isValid() && ctx.getRenderTargetDesc(pass.outputRenderTarget).storage)
+            // A compute pass's storage target is written through its storage images, which a pass names by their slots: a
+            // target's colors that have one. (The target's desc, a copy with its name, would allocate each frame: B49.)
+            if (pass.compute && pass.outputRenderTarget.isValid())
             {
                 uint32_t slots[MAX_COLOR_ATTACHMENTS] = {};
-                const uint32_t count = std::min(ctx.getRenderTarget(pass.outputRenderTarget).colorCount, MAX_COLOR_ATTACHMENTS);
-                for (uint32_t i = 0; i < count; ++i)
-                    slots[i] = renderer.getRenderTargetStorageIndex(pass.outputRenderTarget, i);
-                ctx.addPassStorageImages(commandBuffer, renderer.getBindlessDescriptorSet(), slots, count);
+                uint32_t count = 0;
+                for (uint32_t i = 0; i < std::min(ctx.getRenderTarget(pass.outputRenderTarget).colorCount, MAX_COLOR_ATTACHMENTS); ++i)
+                {
+                    const uint32_t slot = renderer.getRenderTargetStorageIndex(pass.outputRenderTarget, i);
+                    if (slot != UINT32_MAX)
+                        slots[count++] = slot;
+                }
+                if (count > 0)
+                    ctx.addPassStorageImages(commandBuffer, renderer.getBindlessDescriptorSet(), slots, count);
             }
         }
 

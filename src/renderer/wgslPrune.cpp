@@ -135,6 +135,15 @@ namespace rasm
             return true;
         }
 
+        // A vector's components: x, y, z, w or r, g, b, a, one to four of them. A store to some (v.xyz = ..., v.x = ...)
+        // is read by a read of any others (v.w, v.xy), so it stays while the vector is read at all.
+        bool isSwizzle(std::string_view field)
+        {
+            if (field.empty() || field.size() > 4)
+                return false;
+            return field.find_first_not_of("xyzw") == std::string_view::npos || field.find_first_not_of("rgba") == std::string_view::npos;
+        }
+
         std::string_view trim(std::string_view text)
         {
             const size_t begin = text.find_first_not_of(' ');
@@ -266,7 +275,8 @@ namespace rasm
                         if (line[at] == '.' && at + 1 < line.size() && isIdentifierStart(line[at + 1]))
                         {
                             const size_t fieldEnd = identifierEnd(line, at + 1);
-                            if (at == nameEnd)
+                            // A store to a vector's components is an assignment to the vector (isSwizzle).
+                            if (at == nameEnd && !isSwizzle(line.substr(at + 1, fieldEnd - at - 1)))
                                 field = intern(line.substr(at + 1, fieldEnd - at - 1));
                             at = fieldEnd;
                         }

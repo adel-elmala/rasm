@@ -233,7 +233,7 @@ def run_headless_example(name, exe, frame, out_dir, extra_args):
         os.remove(shot)
     try:
         proc = subprocess.run([exe] + RUN_ARGS + ["--headless", "--frames", str(frame), "--out", shot] + extra_args, cwd=os.path.dirname(exe),
-                              env=layer_path_env(), capture_output=True, text=True, errors="replace", timeout=300)
+                              env=layer_path_env(), capture_output=True, text=True, errors="replace", timeout=int(os.environ.get("RASM_VERIFY_TIMEOUT", "300")))
         log, code = proc.stdout + proc.stderr, proc.returncode
     except subprocess.TimeoutExpired as e:
         log, code = ((e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")), "timeout"
@@ -284,7 +284,7 @@ def run_example(name, preset, frame, out_dir, windowed, keep, extra_args):
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     subprocess.run([sdk_tool("gfxrecon-replay"), "--screenshot-all", "--screenshot-format", "png", "--screenshot-dir", tmp, captures[0]],
-                   capture_output=True, text=True, errors="replace", timeout=300)
+                   capture_output=True, text=True, errors="replace", timeout=int(os.environ.get("RASM_VERIFY_TIMEOUT", "300")))
     pngs = sorted(glob.glob(os.path.join(tmp, "*.png")))
     if pngs:
         result["screenshot"] = os.path.join(shots, name + ".png")

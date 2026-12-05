@@ -61,6 +61,7 @@ namespace rasm::rhi
     struct WebGPUShader : Shader
     {
         WGPUShaderModule                module                  = nullptr;
+        bool                            depthOrSample           = false;    // writes frag_depth or reads sample_index (B53)
     };
 
     // WebGPU has no dynamic cull mode, so a graphics pipeline is one render pipeline per CullMode, all made with it, as on
@@ -69,6 +70,7 @@ namespace rasm::rhi
     {
         WGPURenderPipeline              render[3]               = {};       // by CullMode
         WGPUComputePipeline             compute                 = nullptr;
+        bool                            depthOrSample           = false;    // its fragment shader's (B53)
     };
 
     // Tier B has no bindless set: a pass's textures are a bind group the command buffer makes (setPassTextures), and a

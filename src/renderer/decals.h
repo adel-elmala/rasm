@@ -43,6 +43,7 @@ namespace rasm
         std::vector<uint32_t>           waiting;                                                // rows whose textures still load
         SceneDecalList                  lists[MAX_SCENES];
         PipelineHandle                  clustersPipeline                                = {};
+        std::vector<TextureHandle>      passTextures;                                           // tier B: scratch, the textures of a scene's decals that a pass binds
     };
 
     // A decal's place in its scene's list: higher priority first, then the later one first.

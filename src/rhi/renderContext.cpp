@@ -1878,11 +1878,6 @@ namespace rasm
         return impl->device ? impl->device->getFacts().indirectDrawCount : true;
     }
 
-    bool RenderContext::hasConservativeDepth() const
-    {
-        return impl->device ? impl->device->getFacts().conservativeDepth : true;
-    }
-
     bool RenderContext::bindsPassTextures() const
     {
         return impl->device && impl->device->getFacts().passTextures;
@@ -1927,8 +1922,8 @@ namespace rasm
         auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
         if (!rhiCommandBuffer)
             return;
-        rhi::Texture *rhiTextures[rhi::MATERIAL_TEXTURES] = {};
-        const uint32_t used = std::min(count, rhi::MATERIAL_TEXTURES);
+        rhi::Texture *rhiTextures[rhi::MATERIAL_GROUP_TEXTURES] = {};
+        const uint32_t used = std::min(count, rhi::MATERIAL_GROUP_TEXTURES);
         for (uint32_t i = 0; i < used; ++i)
         {
             if (impl->textures.handles.isAlive(textures[i].index, textures[i].generation))

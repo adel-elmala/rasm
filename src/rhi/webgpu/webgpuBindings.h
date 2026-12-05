@@ -32,13 +32,19 @@ namespace rasm::rhi
     constexpr uint64_t                  ATOMIC_POOL_BYTES           = 16ull << 20;  // the frame's counters and the views' draw slot counts
     constexpr uint64_t                  UNIFORM_POOL_BYTES          = 1ull << 20;   // copies of the UNIFORM buffers: the views' scene data
     constexpr uint64_t                  UNIFORM_BINDING_BYTES       = 4096;         // binding 8's size, past the last range too: SceneData and its rows
-    constexpr uint32_t                  PASS_TEXTURES               = 6;            // 2D textures a filtering sampler reads
-    constexpr uint32_t                  PASS_RAW_TEXTURES           = 4;            // 2D textures read with one nearest sampler: depth (a light's cascades), 32-bit floats that do not filter
+    constexpr uint32_t                  PASS_TEXTURES               = 12;           // 2D textures a filtering sampler reads: slot k reads with sampler k % PASS_SAMPLERS
+    constexpr uint32_t                  PASS_SAMPLERS               = 6;            // the 2D slots' samplers, each shared by PASS_TEXTURES / PASS_SAMPLERS slots (D77)
+    constexpr uint32_t                  PASS_RAW_TEXTURES           = 8;            // 2D textures read with one nearest sampler: depth (shadow maps), 32-bit floats that do not filter
     constexpr uint32_t                  PASS_CUBE_TEXTURES          = 3;            // a scene pass's environment: specular, irradiance and sky
+    constexpr uint32_t                  PASS_RAW_CUBE_TEXTURES      = 4;            // cubes read with the nearest sampler: a point light's shadow (D78)
+    constexpr uint32_t                  PASS_MS_TEXTURES            = 3;            // multisampled colors: a weighted target's sums, coverage and motion; and one multisampled depth
     constexpr uint32_t                  PASS_STORAGE_IMAGES         = 2;
-    constexpr uint32_t                  PASS_STORAGE_SLOT           = 13;           // the storage images' first word in gPassSlots
-    constexpr uint32_t                  PASS_SLOT_WORDS             = 16;           // gPassSlots: a bindless index per slot, 2D, raw, cubes, then storage images
-    constexpr uint32_t                  MATERIAL_SLOT_WORDS         = 8;            // gMaterialSlots: a bindless index per material slot (MATERIAL_TEXTURES), then padding
+    constexpr uint32_t                  PASS_CUBE_SLOT              = PASS_TEXTURES + PASS_RAW_TEXTURES;            // the cubes' first word in gPassSlots
+    constexpr uint32_t                  PASS_RAW_CUBE_SLOT          = PASS_CUBE_SLOT + PASS_CUBE_TEXTURES;          // the raw cubes'
+    constexpr uint32_t                  PASS_MS_SLOT                = PASS_RAW_CUBE_SLOT + PASS_RAW_CUBE_TEXTURES;  // the multisampled colors'
+    constexpr uint32_t                  PASS_STORAGE_SLOT           = PASS_MS_SLOT + PASS_MS_TEXTURES;              // the storage images'
+    constexpr uint32_t                  PASS_SLOT_WORDS             = 32;           // gPassSlots: a bindless index per slot, 2D, raw, cubes, raw cubes, multisampled, then storage images
+    constexpr uint32_t                  MATERIAL_SLOT_WORDS         = 8;            // gMaterialSlots: a bindless index per material slot (MATERIAL_TEXTURES), the raw slot's, then padding
     constexpr uint32_t                  NO_TEXTURE_SLOT             = 0xFFFFFFFF;
 
     enum class LayoutKind : uint32_t

@@ -107,6 +107,9 @@ namespace rasm
         uint32_t                    height                  = 0;
         BufferHandle                cull;
         uint32_t                    cullCapacity            = 0;    // draws
+        BufferHandle                atomics;                        // tier B: the cull stats and the counts per draw slot (gpuAtomics)
+        uint32_t                    atomicSlots             = 0;    // draw slots
+        uint32_t                    atomicGlyphChunks       = 0;
         BufferHandle                glyphCull;
         uint32_t                    glyphChunkCapacity      = 0;
         uint32_t                    glyphBatchCapacity      = 0;

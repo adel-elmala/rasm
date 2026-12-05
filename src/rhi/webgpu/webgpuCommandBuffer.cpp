@@ -188,6 +188,7 @@ namespace rasm::rhi
                                                    .depthStencilAttachment = depthTexture != nullptr ? &depth : nullptr};
         pass = wgpuCommandEncoderBeginRenderPass(encoder, &passDesc);
         passPipeline = nullptr;
+        passDepthOrSample = false;
         bound = {};
         indexBound = false;
         // A material group is a pass's own: the last pass's may hold this pass's attachments.
@@ -307,13 +308,13 @@ namespace rasm::rhi
     // pass (a material that shows a view's target, drawn into that target), where Vulkan reads it as it is.
     void WebGPUCommandBuffer::setMaterialTextures(Texture *const *textures, uint32_t count)
     {
-        Texture *named[MATERIAL_TEXTURES] = {};
-        for (uint32_t i = 0; i < std::min(count, MATERIAL_TEXTURES); ++i)
+        Texture *named[MATERIAL_GROUP_TEXTURES] = {};
+        for (uint32_t i = 0; i < std::min(count, MATERIAL_GROUP_TEXTURES); ++i)
             named[i] = std::find(std::begin(attachments), std::end(attachments), textures[i]) == std::end(attachments) ? textures[i] : nullptr;
         if (materialGroup != nullptr && std::equal(std::begin(named), std::end(named), std::begin(materialTextures)))
             return;
         std::copy(std::begin(named), std::end(named), std::begin(materialTextures));
-        materialGroup = device.getBindings().getMaterialGroup(named, MATERIAL_TEXTURES);
+        materialGroup = device.getBindings().getMaterialGroup(named, MATERIAL_GROUP_TEXTURES);
     }
 
     // Group 0 of the slot that holds the push constants: a new slot when they changed. A block's groups are made again
@@ -385,6 +386,12 @@ namespace rasm::rhi
         {
             wgpuRenderPassEncoderSetPipeline(pass, renderPipeline);
             passPipeline = renderPipeline;
+            // Dawn's Vulkan backend gives a pipeline that writes frag_depth (the points) or shades per sample a
+            // VkPipelineLayout of its own (its internal immediate data), and on a switch to or from one binds again only the
+            // groups set since, as dynamic offsets: every group has one (the slots' 0), and all are set again (B53).
+            if (pipeline->depthOrSample != passDepthOrSample)
+                bound = {};
+            passDepthOrSample = pipeline->depthOrSample;
         }
         WGPUBindGroup pushGroup = takePushSlot(LayoutKind::RENDER); // before pushOffset, which it moves
         const uint32_t poolOffsets[2] = {pushOffset, sceneOffset};
@@ -392,8 +399,9 @@ namespace rasm::rhi
         // Until a pass names textures, the empty slots' groups, looked up once.
         passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
         materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
-        bindGroup(1, passGroup, nullptr, 0);
-        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t slotsOffset = 0;
+        bindGroup(1, passGroup, &slotsOffset, 1);
+        bindGroup(2, materialGroup, &slotsOffset, 1);
         const uint32_t drawOffset = bindings.getDrawOffset(drawIndex);
         bindGroup(3, bindings.getDrawGroup(drawIndex), &drawOffset, 1);
         if (indexBuffer != nullptr && !indexBound)
@@ -430,8 +438,9 @@ namespace rasm::rhi
         // Until a pass names textures, the empty slots' groups, looked up once.
         passGroup = passGroup != nullptr ? passGroup : bindings.getPassGroup({});
         materialGroup = materialGroup != nullptr ? materialGroup : bindings.getMaterialGroup(nullptr, 0);
-        bindGroup(1, passGroup, nullptr, 0);
-        bindGroup(2, materialGroup, nullptr, 0);
+        const uint32_t slotsOffset = 0;
+        bindGroup(1, passGroup, &slotsOffset, 1);
+        bindGroup(2, materialGroup, &slotsOffset, 1);
         const uint32_t drawOffset = 0;
         bindGroup(3, bindings.getDrawGroup(0), &drawOffset, 1);
         return true;
@@ -532,8 +541,8 @@ namespace rasm::rhi
                 wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, destination->buffer, destination->offset + copy.dstOffset, copy.size);
                 continue;
             }
-            const std::string label = name + " Copy Within A Pool";
-            const WGPUBufferDescriptor betweenDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
+            // A fixed label: a frame's copies make no string (the image tests' steady frames allocate nothing).
+            const WGPUBufferDescriptor betweenDesc = {.label = toStringView("Copy Within A Pool"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = copy.size};
             WGPUBuffer between = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &betweenDesc);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, between, 0, copy.size);
             wgpuCommandEncoderCopyBufferToBuffer(encoder, between, 0, destination->buffer, destination->offset + copy.dstOffset, copy.size);
@@ -584,8 +593,7 @@ namespace rasm::rhi
         WGPUBuffer rows = destination;
         if (!packed)
         {
-            const std::string label = name + " Readback Rows";
-            const WGPUBufferDescriptor rowsDesc = {.label = toStringView(label), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = uint64_t{rowPitch} * height};
+            const WGPUBufferDescriptor rowsDesc = {.label = toStringView("Readback Rows"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = uint64_t{rowPitch} * height};
             rows = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &rowsDesc);
         }
         const WGPUTexelCopyTextureInfo from = {.texture = texture->texture,
@@ -604,14 +612,15 @@ namespace rasm::rhi
 
     // Core WebGPU writes timestamps at pass boundaries only: one between passes is the end of an empty compute pass,
     // which Dawn writes once the work before it is done (Vulkan: BOTTOM_OF_PIPE), as RASM's Vulkan timestamps wait for
-    // every earlier command.
+    // every earlier command. One inside a render pass (the glyphs' and particles' timers, in the scene's passes) is left
+    // out: that timer reads 0, and its time counts in its pass's.
     void WebGPUCommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
         if (pass != nullptr)
         {
             if (!warnedTimestampInPass)
-                spdlog::error("WebGPU: a timestamp inside a render pass ('{}'): core WebGPU writes them at pass boundaries only.", name);
+                spdlog::info("WebGPU: timers inside a render pass read 0 ('{}'): core WebGPU writes timestamps at pass boundaries only.", name);
             warnedTimestampInPass = true;
             return;
         }

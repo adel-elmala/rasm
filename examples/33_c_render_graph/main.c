@@ -245,17 +245,20 @@ static rasm_material createGroundMaterial(rasm_renderer *renderer)
     return rasm_create_material(renderer, RASM_MATERIAL_TYPE_PBR, &checker, 1, RASM_FALSE);
 }
 
-/* The shaders, in Slang. Each pipeline sees RASM's bindless textures at set 0 and 16 bytes of push constants. */
+/* The shaders, in Slang. Each pipeline sees RASM's bindless textures at set 0 and 16 bytes of push constants. The bins
+ * are a buffer the GPU's atomics write (gpu_atomics): every shader reaches their words through gpuPtr.slang's atomics,
+ * as WebGPU keeps such a buffer where only atomics reach, and a group counts in GroupAtomic words, WGSL's atomics. */
 static const char *HISTOGRAM_SHADER =
     "#include \"gpuPtr.slang\"\n"
     "struct Push { GpuPtr<uint> bins; uint source; uint clear; };\n"
     "[[vk::push_constant]] ConstantBuffer<Push> pc;\n"
-    "groupshared uint gBins[64];\n"
+    "groupshared GroupAtomic gBins[64];\n"
     "[shader(\"compute\")] [numthreads(16, 16, 1)]\n"
     "void compMain(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)\n"
     "{\n"
-    "    if (pc.clear != 0) { if (index < 64) pc.bins[index] = 0; return; }\n"
-    "    if (index < 64) gBins[index] = 0;\n"
+    "    uint previous;\n"
+    "    if (pc.clear != 0) { if (index < 64) atomicExchange(pc.bins, index, 0, previous); return; }\n"
+    "    if (index < 64) groupAtomicStore(gBins[index], 0);\n"
     "    GroupMemoryBarrierWithGroupSync();\n"
     "    uint width, height;\n"
     "    getTexture(pc.source).GetDimensions(width, height);\n"
@@ -263,10 +266,10 @@ static const char *HISTOGRAM_SHADER =
     "    {\n"
     "        float3 color = getTexture(pc.source).SampleLevel((float2(id.xy) + 0.5) / float2(width, height), 0).rgb;\n"
     "        float brightness = sqrt(saturate(dot(color, float3(0.2126, 0.7152, 0.0722))));\n"
-    "        InterlockedAdd(gBins[min(uint(brightness * 64.0), 63u)], 1u);\n"
+    "        groupAtomicAdd(gBins[min(uint(brightness * 64.0), 63u)], 1u);\n"
     "    }\n"
     "    GroupMemoryBarrierWithGroupSync();\n"
-    "    if (index < 64 && gBins[index] != 0) atomicAdd(pc.bins, index, gBins[index]);\n"
+    "    if (index < 64 && groupAtomicLoad(gBins[index]) != 0) atomicAdd(pc.bins, index, groupAtomicLoad(gBins[index]));\n"
     "}\n";
 
 /* One triangle over the whole output; uv (0, 0) is the top-left corner. */
@@ -279,7 +282,8 @@ static const char *HISTOGRAM_SHADER =
     "    output.uv = float2((vertexID << 1) & 2, vertexID & 2);\n"                                \
     "    output.position = float4(output.uv.x * 2.0 - 1.0, 1.0 - output.uv.y * 2.0, 0.0, 1.0);\n" \
     "    return output;\n"                                                                        \
-    "}\n"
+    "}\n"                                                                                         \
+    "uint loadBin(GpuPtr<uint> bins, uint i) { return atomicLoad(bins, i); }\n"
 
 static const char *ADAPT_SHADER = FULL_SCREEN
     "struct Push { GpuPtr<uint> bins; uint previous; uint padding; };\n"
@@ -287,7 +291,7 @@ static const char *ADAPT_SHADER = FULL_SCREEN
     "[shader(\"fragment\")] float4 fragMain(VSOutput input) : SV_TARGET\n"
     "{\n"
     "    float sum = 0.0, weighted = 0.0;\n"
-    "    for (uint i = 0; i < 64; ++i) { sum += float(pc.bins[i]); weighted += float(pc.bins[i]) * (float(i) + 0.5) / 64.0; }\n"
+    "    for (uint i = 0; i < 64; ++i) { float bin = float(loadBin(pc.bins, i)); sum += bin; weighted += bin * (float(i) + 0.5) / 64.0; }\n"
     "    float mean = sum > 0.0 ? weighted / sum : 0.5;\n"
     "    float previous = getTexture(pc.previous).SampleLevel(float2(0.5, 0.5), 0).r;\n"
     "    float adapted = previous > 0.0 ? lerp(previous, mean, 0.1) : mean;\n"
@@ -309,9 +313,9 @@ static const char *GRADE_SHADER = FULL_SCREEN
     "    if (pixel.x >= float(p.panelX) && pixel.x < float(p.panelX + p.panelWidth) && pixel.y >= panelTop && pixel.y < panelTop + float(p.panelHeight))\n"
     "    {\n"
     "        uint most = 1;\n"
-    "        for (uint i = 0; i < 64; ++i) most = max(most, p.bins[i]);\n"
+    "        for (uint i = 0; i < 64; ++i) most = max(most, loadBin(p.bins, i));\n"
     "        uint bin = uint(pixel.x - float(p.panelX)) / 4;\n"
-    "        float bar = float(p.bins[bin]) / float(most) * 0.9 * float(p.panelHeight);\n"
+    "        float bar = float(loadBin(p.bins, bin)) / float(most) * 0.9 * float(p.panelHeight);\n"
     "        bool inBar = panelTop + float(p.panelHeight) - pixel.y < bar;\n"
     "        return inBar ? float4(0.9, 0.75, 0.35, 1.0) : float4(p.panelGray, p.panelGray, p.panelGray, 1.0);\n"
     "    }\n"
@@ -587,10 +591,12 @@ static int createBuffers(App *app)
     bufferDesc.name = "histogram_bins";
     bufferDesc.byte_size = BINS * sizeof(uint32_t);
     bufferDesc.host_readable = RASM_TRUE;
+    bufferDesc.gpu_atomics = RASM_TRUE;
     app->bins = rasm_create_buffer(app->renderer, &bufferDesc);
     bufferDesc.name = "grade_params";
     bufferDesc.byte_size = sizeof(GradeParams);
     bufferDesc.host_readable = RASM_FALSE;
+    bufferDesc.gpu_atomics = RASM_FALSE;
     app->params = rasm_create_buffer(app->renderer, &bufferDesc);
     if (app->bins.id == 0 || app->params.id == 0)
         return 0;

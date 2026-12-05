@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 28
+API_VERSION = (1 << 16) | 30
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -185,6 +185,11 @@ class RenderTargetDesc(Structure):
                 ("cube", c_uint32)]
 
 
+class BufferDesc(Structure):
+    _fields_ = [("size", c_uint32), ("name", c_char_p), ("usage", c_uint32), ("byte_size", c_uint64), ("host_visible", c_uint32),
+                ("host_readable", c_uint32), ("staged", c_uint32), ("gpu_atomics", c_uint32)]
+
+
 class ViewOutput(Structure):
     _fields_ = [("size", c_uint32), ("rect", ViewRect), ("target", Handle), ("window", Handle)]
 
@@ -327,6 +332,9 @@ def declare(lib):
         "rasm_create_material": (Handle, [c_void_p, c_uint32, POINTER(Handle), c_uint32, c_uint32]),
         "rasm_get_material": (c_int32, [c_void_p, Handle, POINTER(MaterialDesc)]),
         "rasm_update_material": (c_int32, [c_void_p, Handle, POINTER(MaterialDesc)]),
+        "rasm_buffer_desc_init": (c_int32, [POINTER(BufferDesc), c_uint32]),
+        "rasm_create_buffer": (Handle, [c_void_p, POINTER(BufferDesc)]),
+        "rasm_destroy_buffer": (c_int32, [c_void_p, Handle]),
         "rasm_create_entity": (Handle, [c_void_p, c_char_p, Handle, Handle, POINTER(Transform)]),
         "rasm_add_entity_to_scene": (c_int32, [c_void_p, Handle, Handle]),
         "rasm_create_light": (Handle, [c_void_p, POINTER(LightDesc)]),
@@ -834,6 +842,19 @@ def main():
         desc.params[0], desc.params[1], desc.params[2], desc.params[3] = 1.0, 0.05, 0.05, 1.0
         desc.params[4], desc.params[5] = 0.0, 0.6
         check(lib.rasm_update_material(renderer, material, byref(desc)) == OK, "rasm_update_material", lib)
+
+        # 1.30: a buffer the GPU's atomics write (gpu_atomics), off by default; a 1.29 desc, which ends before it, still works.
+        buffer_desc = BufferDesc()
+        check(lib.rasm_buffer_desc_init(byref(buffer_desc), ctypes.sizeof(buffer_desc)) == OK and buffer_desc.gpu_atomics == 0,
+              "rasm_buffer_desc_init's gpu_atomics (1.30) is off", lib)
+        buffer_desc.byte_size = 256
+        buffer_desc.gpu_atomics = TRUE
+        counters = lib.rasm_create_buffer(renderer, byref(buffer_desc))
+        check(counters.id != 0, "rasm_create_buffer with gpu_atomics", lib)
+        check(lib.rasm_destroy_buffer(renderer, counters) == OK, "rasm_destroy_buffer", lib)
+        buffer_desc.size = BufferDesc.gpu_atomics.offset
+        older = lib.rasm_create_buffer(renderer, byref(buffer_desc))
+        check(older.id != 0 and lib.rasm_destroy_buffer(renderer, older) == OK, "rasm_create_buffer with a 1.29 desc", lib)
 
         at = Transform(Vec3(0.0, 0.0, 0.0), Vec4(0.0, 0.0, 0.0, 1.0), Vec3(1.0, 1.0, 1.0))
         entity = lib.rasm_create_entity(renderer, b"quad", mesh, material, byref(at))

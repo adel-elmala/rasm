@@ -40,7 +40,7 @@ namespace rasm
         constexpr const char *WGSL_READ_WRITE_POOL = "var<storage, read_write> gPool";
         constexpr const char *WGSL_READ_ONLY_POOL = "var<storage, read> gPool";
         constexpr const char *WGSL_INTERPOLATE = "@interpolate(";
-        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 2"; // a change to pruneWgsl's rules changes it, so cached WGSL is made again
+        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 3"; // a change to pruneWgsl's rules changes it, so cached WGSL is made again
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }

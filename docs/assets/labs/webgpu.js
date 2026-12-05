@@ -179,70 +179,89 @@ RasmLab.register("webgpu-pools", function (lab) {
 // and a texture the pass did not name samples as 0. A depth cube (a point light's shadow) does not filter and has no
 // slot yet (D78).
 RasmLab.register("webgpu-pass-slots", function (lab) {
-    const KINDS = { color: { first: 0, count: 6, label: "2D" }, raw: { first: 6, count: 4, label: "raw 2D" }, cube: { first: 10, count: 3, label: "cube" }, depthCube: { first: 0, count: 0, label: "depth cube" } };
-    const CUBE_SLOT = 10;
+    // WebGPUBindings::getPassGroup: 12 2D slots (slot k reads with sampler k % 6), 8 raw, 3 cubes, 4 raw cubes, 3
+    // multisampled colors, 2 storage images: 32 words of gPassSlots.
+    const SAMPLERS = 6;
+    const KINDS = { color: { first: 0, count: 12 }, raw: { first: 12, count: 8 }, cube: { first: 20, count: 3 }, rawCube: { first: 23, count: 4 }, ms: { first: 27, count: 3 } };
     const TEXTURES = [
-        { name: "BRDF LUT", index: 1, kind: "color" }, { name: "terrain heights (R32 float)", index: 15, kind: "raw" },
+        { name: "BRDF LUT", index: 1, kind: "color", sampler: "clamp" }, { name: "terrain heights (R16)", index: 15, kind: "raw" },
         { name: "shadow cascade 0 (D32)", index: 4, kind: "raw" }, { name: "shadow cascade 1 (D32)", index: 5, kind: "raw" },
         { name: "shadow cascade 2 (D32)", index: 6, kind: "raw" }, { name: "shadow cascade 3 (D32)", index: 9, kind: "raw" },
         { name: "environment cube", index: 20, kind: "cube" }, { name: "irradiance cube", index: 21, kind: "cube" },
-        { name: "sky cube", index: 22, kind: "cube" }, { name: "point light shadow cube (D32)", index: 23, kind: "depthCube" },
-        { name: "see-through albedo", index: 12, kind: "color" }, { name: "UI font atlas", index: 2, kind: "color" }
+        { name: "point light shadow cube (D32)", index: 23, kind: "rawCube" },
+        { name: "decal albedo", index: 12, kind: "color", sampler: "repeat" }, { name: "decal normal", index: 13, kind: "color", sampler: "repeat" },
+        { name: "decal ORM", index: 14, kind: "color", sampler: "repeat" }, { name: "UI font atlas", index: 2, kind: "color", sampler: "clamp" },
+        { name: "grid decal", index: 16, kind: "color", sampler: "mirror" }
     ];
-    const svg = lab.svg(760, 230, "The pass group's sixteen slot words: six 2D slots, four raw ones, three cubes, two storage images, one unused word; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
+    const CELL = 22.5;
+    const svg = lab.svg(760, 240, "The pass group's 32 slot words: twelve 2D slots, each with its sampler, eight raw ones, three cubes, four raw cubes, three multisampled colors and two storage images; each slot filled with the bindless index of the texture that took it; under it the shader's lookup of the asked index.");
     const cells = lab.el(svg, "g", {});
-    const lookup = lab.el(svg, "text", { x: 380, y: 200, class: "mid small mono" });
+    const lookup = lab.el(svg, "text", { x: 380, y: 222, class: "mid small mono" });
 
-    const toggles = TEXTURES.map(function (t, i) { return lab.toggle({ label: `${t.name} (index ${t.index})`, value: i < 3 }); });
+    const toggles = TEXTURES.map(function (t, i) { return lab.toggle({ label: `${t.name} (index ${t.index}${t.sampler ? ", " + t.sampler : ""})`, value: i < 3 || i === 9 }); });
     const asked = lab.slider({ label: "getTexture(index) asks for", min: 0, max: 24, step: 1, value: 4 });
     const slotOut = lab.readout("slot found");
     const leftOut = lab.readout("left out");
     const note = lab.note();
 
     lab.draw(function () {
-        const words = new Array(16).fill(null);
-        const next = { color: 0, raw: 0, cube: 0, depthCube: 0 };
+        const words = new Array(32).fill(null);
+        const samplers = new Array(SAMPLERS).fill(null);
+        const next = { raw: 0, cube: 0, rawCube: 0, ms: 0 };
         const left = [];
-        let depthCube = false;
         TEXTURES.forEach(function (t, i) {
             if (!toggles[i].value)
                 return;
+            if (t.kind === "color") {
+                // The first free 2D slot whose sampler is unset or this texture's.
+                for (let k = 0; k < KINDS.color.count; ++k) {
+                    if (!words[k] && (!samplers[k % SAMPLERS] || samplers[k % SAMPLERS] === t.sampler)) {
+                        samplers[k % SAMPLERS] = t.sampler;
+                        words[k] = t;
+                        return;
+                    }
+                }
+                left.push(t.name);
+                return;
+            }
             const kind = KINDS[t.kind];
             if (next[t.kind] >= kind.count) {
                 left.push(t.name);
-                depthCube = depthCube || t.kind === "depthCube";
                 return;
             }
             words[kind.first + next[t.kind]++] = t;
         });
         lab.clear(cells);
-        lab.el(cells, "text", { x: 20, y: 20, class: "small t-faint", text: "gPassSlots: a bindless index per slot (- for none)" });
-        for (let w = 0; w < 16; ++w) {
-            const x = 20 + w * 45;
-            const kind = w < 6 ? "color" : w < 10 ? "raw" : w < 13 ? "cube" : w < 15 ? "storage" : null;
+        lab.el(cells, "text", { x: 20, y: 20, class: "small t-faint", text: "gPassSlots: a bindless index per slot (- for none); under a 2D slot, its sampler" });
+        for (let w = 0; w < 32; ++w) {
+            const x = 20 + w * CELL;
+            const kind = w < 12 ? "color" : w < 20 ? "raw" : w < 23 ? "cube" : w < 27 ? "rawCube" : w < 30 ? "ms" : "storage";
             const t = words[w];
-            lab.el(cells, "rect", { x: x, y: 34, width: 41, height: 46, rx: 4, class: !kind ? "paper" : t ? (kind === "raw" ? "mem" : kind === "cube" ? "accent" : "shader") : "box o-50" });
-            lab.el(cells, "text", { x: x + 20, y: 62, class: "mid small mono", text: t ? String(t.index) : "-" });
-            lab.el(cells, "text", { x: x + 20, y: 98, class: "mid small t-faint", text: String(w) });
+            lab.el(cells, "rect", { x: x, y: 34, width: CELL - 2, height: 40, rx: 3, class: t ? (kind === "raw" || kind === "rawCube" ? "mem" : kind === "cube" ? "accent" : "shader") : "box o-50" });
+            lab.el(cells, "text", { x: x + CELL / 2 - 1, y: 59, class: "mid small mono", text: t ? String(t.index) : "-" });
+            lab.el(cells, "text", { x: x + CELL / 2 - 1, y: 90, class: "mid small t-faint", text: String(w) });
+            if (w < 12)
+                lab.el(cells, "text", { x: x + CELL / 2 - 1, y: 106, class: "mid small", text: "s" + (w % SAMPLERS) });
         }
-        lab.el(cells, "text", { x: 155, y: 124, class: "mid small", text: "2D, filtering samplers" });
-        lab.el(cells, "text", { x: 378, y: 124, class: "mid small", text: "raw: one nearest sampler" });
-        lab.el(cells, "text", { x: 537, y: 124, class: "mid small", text: "cubes" });
-        lab.el(cells, "text", { x: 650, y: 124, class: "mid small t-faint", text: "13-14 storage" });
+        lab.el(cells, "text", { x: 20 + 6 * CELL, y: 128, class: "mid small", text: "2D: samplers s0-s5" });
+        lab.el(cells, "text", { x: 20 + 16 * CELL, y: 128, class: "mid small", text: "raw" });
+        lab.el(cells, "text", { x: 20 + 21.5 * CELL, y: 128, class: "mid small", text: "cubes" });
+        lab.el(cells, "text", { x: 20 + 25 * CELL, y: 146, class: "mid small", text: "raw cubes" });
+        lab.el(cells, "text", { x: 20 + 28.5 * CELL, y: 128, class: "mid small", text: "MS" });
+        lab.el(cells, "text", { x: 20 + 31 * CELL, y: 146, class: "mid small t-faint", text: "storage" });
+        lab.el(cells, "text", { x: 20, y: 176, class: "small mono", text: "samplers: " + samplers.map(function (sm, i) { return `s${i} ${sm || "-"}`; }).join(" · ") });
 
         let found = -1;
-        for (let w = 0; w < CUBE_SLOT + 3; ++w) {
+        for (let w = 0; w < 27; ++w) {
             if (words[w] && words[w].index === asked.value)
                 found = w;
         }
-        const cube = found >= CUBE_SLOT;
-        lab.set(lookup, { text: found < 0 ? `getTexture(${asked.value}): no slot holds ${asked.value}, the sample is float4(0)` : `get${cube ? "Cube" : ""}Texture(${asked.value}) -> slot ${found}: switch (slot) { case ${found}: sample gPass${cube ? "Cube" : ""}Texture${cube ? found - CUBE_SLOT : found} }` });
+        const cube = found >= 20;
+        lab.set(lookup, { text: found < 0 ? `getTexture(${asked.value}): no slot holds ${asked.value}, the sample is float4(0)` : `get${cube ? "Cube" : ""}Texture(${asked.value}) -> slot ${found}: switch (slot) { case ${found}: ... }` });
         slotOut.set(found < 0 ? "none" : String(found), found < 0 ? "bad" : "ok");
         leftOut.set(String(left.length), left.length ? "bad" : "ok");
-        if (depthCube)
-            note.set("A point light's depth cube does not filter, and tier B has no slot for such a cube yet (D78): the device logs an error and the shadow reads 0, so the light casts none (phase 6 PR 12).", "bad");
-        else if (left.length)
-            note.set(`Too many of a kind: ${left.join(", ")} found no slot. The device logs an error and those samples read 0. Materials' textures do not count here: a draw slot binds them as group 2.`, "bad");
+        if (left.length)
+            note.set(`No slot for ${left.join(", ")}: the device logs an error and those samples read 0. A 2D texture finds no slot when every free one reads with another texture's sampler. Materials' textures do not count here: a draw slot binds them as group 2.`, "bad");
         else if (found < 0)
             note.set("The pass did not name that texture: tier B samples only what the pass binds (RenderContext::setPassTextures) and the draw slot's material (setMaterialTextures).", "bad");
         else

@@ -301,7 +301,8 @@ namespace rasm
             CullMode cullMode = gpuScene->drawLists[view.scene.index].glyphCullMode;
             if (view.mirrored && cullMode != CullMode::NONE)
                 cullMode = CullMode::FRONT;
-            drawGlyphs(getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity, true, shaded.weightedGlyphPipeline, cullMode, 0);
+            drawGlyphs(getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), view.glyphCull[frame], 0, layout.weightedCommands, layout.commandCapacity,
+                       gpuScene->drawLists[view.scene.index].weightedGlyphChunks, true, shaded.weightedGlyphPipeline, cullMode, 0);
         }
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
@@ -325,6 +326,9 @@ namespace rasm
         const uint32_t timer = beginGpuTimer(commandBuffer, "OIT Composite");
         const PipelineHandle pipeline = getShadedPipelines(*gpuScene, ctx, view).compositePipeline;
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
+        // Tier B binds the textures a pass samples: the weighted target's sums, coverage and motion.
+        const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
+        ctx.addPassTextures(commandBuffer, weighted.attachments[frameCount].color, weighted.colorCount);
         ctx.bindPipeline(commandBuffer, pipeline);
         ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);

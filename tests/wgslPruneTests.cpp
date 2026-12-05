@@ -63,3 +63,19 @@ TEST_CASE("pruneWgsl keeps a struct read whole and a value with a side effect")
     rasm::pruneWgsl(text);
     CHECK(text == original);
 }
+
+// A store to some of a vector's components is read by a read of others: color.rgb *= texel.rgb, then color.w (B50).
+TEST_CASE("pruneWgsl keeps a store to a vector's components while the vector is read")
+{
+    std::string text = "fn f(x : u32, t : vec4<f32>) -> f32\n"
+                       "{\n"
+                       "    var c_0 : vec4<f32> = vec4<f32>(1.0f);\n"
+                       "    var _S1 : vec3<f32> = c_0.xyz * t.xyz;\n"
+                       "    c_0.x = _S1.x;\n"
+                       "    c_0.xyz = _S1;\n"
+                       "    return c_0.w + c_0.y;\n"
+                       "}\n";
+    const std::string original = text;
+    rasm::pruneWgsl(text);
+    CHECK(text == original);
+}

@@ -8,7 +8,8 @@ backend against the same goldens.
     python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it on main
     python tools/image_tests.py --backend d3d12 --warp --suite pr   # as CI runs it on a pull request
     python tools/image_tests.py --backend d3d12 --jobs 4        # D3D12 on this machine's GPU, in 4 processes
-    python tools/image_tests.py --backend webgpu --lavapipe     # WebGPU: Dawn's Vulkan backend on lavapipe, as CI runs it
+    python tools/image_tests.py --backend webgpu --lavapipe     # WebGPU: Dawn's Vulkan backend on lavapipe, as CI runs it on main
+    python tools/image_tests.py --backend webgpu --lavapipe --suite pr  # as CI runs it on a pull request
     python tools/image_tests.py --backend webgpu --dawn d3d12   # WebGPU: Dawn's D3D12 backend on this machine's GPU
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
@@ -24,14 +25,12 @@ renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 3
 (build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
 (build/dxil/shaders.rpak), so DXC compiles none of them.
 
---backend webgpu runs the backend_* tests, those of examples 01 and 04 (render_graph, compute) and the scenes of 02, 09
-and 11 (helmet_ibl, alpha_modes, materials, many_lights, ...; the others are counted as skipped until phase 6 PR 12)
-through Dawn, on the
-Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on
-lavapipe. It needs a build with -DRASM_WEBGPU=ON.
+--backend webgpu runs every test through Dawn but the ones WebGPU cannot draw, each listed with its reason (skip), with
+WebGPU tolerances written beside the tests that need them, on the Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan
+or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on lavapipe. It needs a build with -DRASM_WEBGPU=ON.
 
---suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP for a pull request; pushes to
-main run every test.
+--suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP and on WebGPU for a pull request;
+pushes to main run every test.
 
 --jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
 compared with (rasm_image_tests --list). WARP and lavapipe each draw on several threads, so the gain is less than N
