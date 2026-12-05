@@ -128,9 +128,15 @@ namespace rasm
         std::error_code error;
         if (written)
             std::filesystem::rename(temporary, path, error);
+        // A file another process has open cannot be replaced on Windows: it holds that process's copy, which serves too.
+        std::error_code existsError;
+        const bool held = written && error && std::filesystem::exists(path, existsError);
         if (!written || error)
         {
-            spdlog::warn("Could not write the cache file {}{}{}.", pathToUtf8(path), error ? ": " : "", error ? error.message() : "");
+            if (held)
+                spdlog::debug("The cache file {} is open in another process: kept as it is.", pathToUtf8(path));
+            else
+                spdlog::warn("Could not write the cache file {}{}{}.", pathToUtf8(path), error ? ": " : "", error ? error.message() : "");
             std::filesystem::remove(temporary, error);
             return false;
         }
