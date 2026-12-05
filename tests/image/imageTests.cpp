@@ -2177,7 +2177,8 @@ namespace
         // Point clouds: a triangle a point, cut to its shape, or the compute path for the small ones; LOD by prefix;
         // colormaps; picks of single points.
         {.name = "points",        .build = buildPoints,        .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0035},
-        {.name = "points_msaa4",  .build = buildPoints,        .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0037},
+        {.name = "points_msaa4",  .build = buildPoints,        .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0037,
+         .webgpuThreshold = 16, .webgpuFraction = 0.0078}, // WebGPU draws points by triangles: D3D12's triangles take 0.68 % (points_msaa4_triangles), Dawn on D3D12 0.42 %
         {.name = "points_taa",    .build = buildPoints,        .taa = true, .frames = 16, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0024},
         {.name = "points_ortho",  .build = buildPointsOrtho,   .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0034},
         // Instanced glyphs: each glyph culled and given its shape's LOD by a compute pass, drawn by one indirect draw; a
