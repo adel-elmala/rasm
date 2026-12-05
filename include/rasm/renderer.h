@@ -698,7 +698,7 @@ namespace rasm
         void                        drawRunSlots(uint32_t view, uint32_t run);
         void                        drawSlotRecords(const SceneDrawList& drawList, uint32_t run, bool places, BufferHandle buffer, uint64_t recordsOffset);
         void                        getMaterialGroupTextures(const Material& material, TextureHandle* textures) const;
-        std::vector<uint32_t>       getTextureSets(const SceneDrawList& drawList) const;
+        const std::vector<uint32_t>& getTextureSets(const SceneDrawList& drawList) const;
         void                        prepareWeightedBlend(uint32_t view, gfx::SceneData& sceneData);
         void                        drawWeighted(uint32_t view);
         void                        drawWeightedComposite(uint32_t view);

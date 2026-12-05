@@ -29,7 +29,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -3151,12 +3150,15 @@ namespace rasm
     }
 
     // Tier B: for each material the draw list draws, the first of them whose material group binds the same textures
-    // (buildDrawSlots); UINT32_MAX for the others.
-    std::vector<uint32_t> Renderer::getTextureSets(const SceneDrawList &drawList) const
+    // (buildDrawSlots); UINT32_MAX for the others. The few sets are compared in turn, in vectors GpuScene keeps, so a
+    // rebuild in a steady frame allocates nothing.
+    const std::vector<uint32_t> &Renderer::getTextureSets(const SceneDrawList &drawList) const
     {
-        std::vector<uint32_t> sets(registry.materials.size(), UINT32_MAX);
-        std::map<std::vector<uint64_t>, uint32_t> found;
-        std::vector<uint64_t> key;
+        constexpr size_t KEY_WORDS = 2 * (MAX_TEXTURE_SLOTS + 1);
+        std::vector<uint32_t> &sets = gpuScene->textureSets;
+        std::vector<uint64_t> &keys = gpuScene->textureSetKeys;
+        sets.assign(registry.materials.size(), UINT32_MAX);
+        keys.clear();
         for (const gfx::DrawInfo &draw : drawList.draws)
         {
             const uint32_t material = gpuScene->instanceMaterials[draw.firstInstance];
@@ -3164,10 +3166,26 @@ namespace rasm
                 continue;
             TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
             getMaterialGroupTextures(registry.materials[material], textures);
-            key.clear();
-            for (const TextureHandle &texture : textures)
-                key.insert(key.end(), {texture.index, texture.generation});
-            sets[material] = found.try_emplace(key, material).first->second;
+            uint64_t key[KEY_WORDS] = {};
+            for (size_t i = 0; i <= MAX_TEXTURE_SLOTS; ++i)
+            {
+                key[2 * i] = textures[i].index;
+                key[2 * i + 1] = textures[i].generation;
+            }
+            sets[material] = material;
+            for (size_t at = 0; at < keys.size(); at += KEY_WORDS + 1)
+            {
+                if (std::equal(key, key + KEY_WORDS, keys.begin() + static_cast<std::ptrdiff_t>(at)))
+                {
+                    sets[material] = static_cast<uint32_t>(keys[at + KEY_WORDS]);
+                    break;
+                }
+            }
+            if (sets[material] == material)
+            {
+                keys.insert(keys.end(), key, key + KEY_WORDS);
+                keys.push_back(material);
+            }
         }
         return sets;
     }

@@ -302,6 +302,8 @@ namespace rasm
         std::vector<uint32_t>           instanceMeshlets;                                                           // per instance row: the meshlets of its LOD with the most
         std::vector<uint8_t>            instanceLodCounts;                                                          // per instance row: its geometry's LODs (tier B's draw slots)
         std::vector<uint32_t>           instanceMaterials;                                                          // per instance row: its material's index (tier B's draw slots)
+        std::vector<uint32_t>           textureSets;                                                                // tier B: Renderer::getTextureSets's, kept for its memory
+        std::vector<uint64_t>           textureSetKeys;                                                             // each set's textures (index, generation), then its first material
         std::vector<int32_t>            instanceMeshletWords;                                                       // per instance row: its first word, -1 for none
         std::vector<uint32_t>           instanceMeshletWordCounts;
         bool                            meshletWordsFullLogged                                              = false;
