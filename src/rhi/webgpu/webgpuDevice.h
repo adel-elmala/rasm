@@ -6,6 +6,7 @@
 #include "rhi/webgpu/webgpuTypes.h"
 #include "rhi/webgpu/webgpuQueue.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -81,6 +82,8 @@ namespace rasm::rhi
         WGPUQueue                   getWGPUQueue() const;
         WebGPUBindings&             getBindings();
         uint32_t                    getUniformAlignment() const;
+        bool                        hasMultiDraw() const;
+        bool                        hasTimestampsInPasses() const;
         bool                        wait(WGPUFuture future, uint64_t timeout);
         void                        pushErrorScope();
         bool                        popErrorScope(const char* what, const std::string& name);
@@ -89,7 +92,7 @@ namespace rasm::rhi
     private:
         bool                        createInstance(const DeviceDesc& desc);
         bool                        requestAdapter(WGPUBackendType backend, bool fallback);
-        bool                        requestDevice();
+        bool                        requestDevice(const std::string& cacheDir);
         bool                        createViews(WebGPUTexture& texture);
         static void                 onLog(WGPULoggingType type, WGPUStringView message, void* userdata1, void* userdata2);
         static void                 onError(const WGPUDevice* device, WGPUErrorType type, WGPUStringView message, void* userdata1, void* userdata2);
@@ -106,7 +109,10 @@ namespace rasm::rhi
         NativeWindow                    window                  = {};       // the main window's (DeviceDesc::window); type NONE headless
         bool                            timestamps              = false;    // timestamp-query
         bool                            float32Filterable       = false;
+        bool                            multiDraw               = false;    // Dawn's MultiDrawIndirect (experimental; not with RASM_WEBGPU_CORE=1)
+        bool                            timestampsInPasses      = false;    // Dawn's timestamps inside passes (experimental, D82)
         bool                            lost                    = false;
+        std::filesystem::path           blobFolder;                         // Dawn's blob cache (loadBlob, storeBlob); empty: none
     };
 
     std::unique_ptr<Device>         createWebGPUDevice(const DeviceDesc& desc);

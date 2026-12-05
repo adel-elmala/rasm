@@ -179,6 +179,21 @@ Prerequisites: phase 1.2 (RHI), the `D12` shader binding abstraction, and image 
 
 The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through Dawn** now; **Metal** (native, Metal 3: argument buffers, GPU addresses, ICBs, which would replace MoltenVK and its feature gaps) later. For each backend: device and swapchain bring-up first, then the unit and image tests, then the examples in order.
 
+**Status: complete for D3D12 and WebGPU (2026-12-05, PRs 1 to 12b); Metal later.** Every example and every image test runs on all three backends, with validation and no message: Vulkan (tier A), D3D12 (tier A: heap indices, `ExecuteIndirect`, mesh shaders, no Vulkan path paying anything for it) and WebGPU through Dawn on its D3D12 and Vulkan backends and on lavapipe (tier B: storage pools, a bind group per pass and per material group, draw slots for the missing draw count, triangles for points). Vulkan's frame and CPU time are within noise of the v0.1.0 reference on every gated example. Where each stands on the RTX 3060 (Release, 1920 x 1080, milliseconds; PR 12b's run):
+
+| Example | Vulkan | D3D12 | WebGPU, Dawn on D3D12 | WebGPU, Dawn on Vulkan |
+|---|---|---|---|---|
+| `02_gltf` | 0.486 / 0.065 | 0.495 / 0.101 | 0.607 / 0.270 | 0.708 / 0.205 |
+| `05_city` | 2.357 / 0.736 | 2.182 / 0.738 | 3.075 / 1.026 | 4.394 / 1.228 |
+| `09_gltf_materials` | 1.173 / 0.224 | 1.102 / 0.233 | 2.781 / 1.393 | 2.854 / 1.060 |
+| `11_many_lights` | 2.882 / 0.704 | 3.684 / 0.925 | 4.878 / 1.368 | 4.901 / 1.324 |
+| `26_picking` | 1.004 / 0.209 | 0.894 / 0.220 | 1.625 / 0.612 | 2.121 / 0.583 |
+| `31_oit` | 1.537 / 0.326 | 1.331 / 0.293 | 2.229 / 0.597 | 2.780 / 0.831 |
+| `38_particles` | 2.217 / 0.477 | 2.322 / 0.543 | 4.372 / 1.164 | 4.192 / 1.168 |
+| `39_decals` | 1.421 / 0.274 | 1.392 / 0.333 | 3.252 / 0.878 | 3.153 / 0.872 |
+
+GPU frame / CPU work. D3D12 runs every example at Vulkan's speed or faster but 11 (its light loop's loads, `P39`) and 38; WebGPU is 1.25 to 2.4 times Vulkan's GPU frame, the gap in its scene passes' texture and pool reads through switches (core WebGPU has no bindless textures or pointers), and pays Dawn's checks on the CPU (2 to 6 times). Open for later: the WGSL shader pack (`D81`), slot counts that follow the adapter (`D79`), meshlets on WebGPU (`D80`), Metal.
+
 ### Rules for every PR of this phase
 
 | Rule | What it means |
@@ -705,7 +720,113 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | `39_decals` | 1.420 | 6.119 | - | 0.241 | 1.634 | - |
 
   Against PR 11's table, Dawn's frames are 25 to 50 % slower (`P47`): with `--timers`, `main` against PR 12a's commits before its review, each pass that reads a target the frame drew takes about 0.11 ms more (Hi-Z 0.21 → 0.32 ms, Tone Map 0.21 → 0.31, Bloom 1.29 → 2.18) and the scene passes 30 to 45 % more; the pass group's larger slot counts are the likely cause. 26's CPU work (4.3 ms) is not looked into yet; its picks make a mapped buffer per readback. PR 12b's job.
-- [ ] **PR 12b, WebGPU speed.** The gaps PR 11 and 12a measured: PR 12a's larger pass groups (`P47`), Dawn's Vulkan backend's slow passes after a target is drawn (`P45`), Dawn's D3D12 backend's minutes to make the big pipelines with no cache between runs (`P46`, Dawn's blob cache), a record per draw slot and LOD and empty ones too (each an indirect draw Dawn checks; MultiDrawIndirect where the adapter has it), texture reads through a slot switch, a buffer per readback (picks), the slot counts that follow the adapter's limits (`D79`), timers inside passes (`D82`), the WGSL shader pack (`D81`). The perf table against Vulkan and D3D12, each gap explained or closed.
+- [x] **PR 12b, WebGPU speed** (done 2026-12-05). The slow passes of `P45` and `P47` were RASM's WGSL, not Dawn: the texture slot lookup read `gPassSlots` at a variable index, and every texture lookup paid for it in every pixel; it now compares a row of four words at a time at constant offsets (`matchSlots`), and every pass that reads a drawn target is back to about Vulkan's time on both Dawn backends. Dawn's blob cache is on disk (`P46`): the first frame of the examples with the most pipelines on Dawn's D3D12 backend takes 1.5 to 2 minutes the first time (21 minutes for `31_oit` before) and 1 to 2 s after. Tint's robustness is off on Dawn's D3D12 backend (`B55` keeps it on Dawn's Vulkan backend). Draw slots group materials with the same textures, and a set's records are one indirect call, a `MultiDrawIndexedIndirect` where Dawn has it; Dawn's timestamps inside passes measure the timers inside render passes (`D82`); `RASM_WEBGPU_CORE=1` keeps a native Dawn to what a browser has. Picks read back without a copy submit of their own. CI runs WebGPU's full image tests weekly and by hand, `--suite pr` otherwise, with `RASM_WEBGPU_CORE=1`. What it found:
+
+  | Plan said | Found | Now |
+  |---|---|---|
+  | `P47`: pass groups sized by what each pass reads | the group's size was not the cost: `findTextureSlot` looped over `gPassSlots`'s words and read them at a variable index, and PR 12a made that loop longer (20 slots searched, 32 words). With the loop, 05's Tone Map took 0.288 ms on Dawn's Vulkan backend; reading its texture straight from `gPassTexture0`, 0.049; with one word read at a constant offset, 0.051 | `matchSlots`: a row of four words at a time, every word at a constant offset. The layouts stay (`D79`). The storage images' two words keep the loop: read at constant offsets, the storage passes wrote nothing on Dawn's D3D12 backend, and 20, 23 and 25 to 33 drew black there (`B56`, found by the runs of every example) |
+  | `P45`: a capture of Dawn's Vulkan barriers around the switch from drawn to read | `VK_LAYER_LUNARG_api_dump`: the same layout transition RASM's Vulkan backend makes (`COLOR_ATTACHMENT_OPTIMAL` to `SHADER_READ_ONLY_OPTIMAL`), the same image usage and flags, no hidden copy or clear. The cost was the lookup above, paid per pixel, so it seemed to follow the target's size | fixed with `P47`: 05's Tone Map 0.288 → 0.070 ms (Vulkan 0.050), Hi-Z 0.315 → 0.077 (0.069), 09's Bloom 2.18 → 0.25 (0.20) |
+  | (not planned) | Tint's robustness clamps every pool word a shader reads: 05's Scene 1 on Dawn's D3D12 backend 3.42 ms with it, 2.31 without; `skip_validation`, `vulkan_use_buffer_robust_access_2` and `enable_integer_range_analysis_in_robustness` changed nothing | `disable_robustness` on Dawn's D3D12 backend, as Vulkan and D3D12 have no bounds checks; `RASM_WEBGPU_CORE=1` keeps it, as a browser does. Not on Dawn's Vulkan backend: there Dawn gives each pipeline a `VkPipelineRobustnessCreateInfo` without enabling `pipelineRobustness`, 80 validation errors in 02 (`B55`) |
+  | a record per draw slot and LOD, empty ones too: skip them, merge LODs, batch materials | counted per frame: 05 draws 68 records, 09 4730, most of them the sorted see-through run's places (1538 a view) and the shadow views'; 09's opaque run is 22 records and still takes 1.0 ms against Vulkan's 0.30, so its GPU time is shading, not draws. The CPU paid per call | slots by texture set (`Renderer::getTextureSets`): materials whose groups bind the same textures share slots; a set's records lie together and are drawn in one `drawIndexedIndirect` call |
+  | Dawn's `MultiDrawIndirect` as an optional path | behind `allow_unsafe_apis`. A set's records in one call: 09's CPU work 1.34 → 0.80 ms on Dawn's D3D12 backend, but its GPU frame 2.75 → 2.90 ms there (Dawn checks each multi-draw's records in a compute pass: Scene 1 0.98 → 1.12, each shadow pass +0.03); on Dawn's Vulkan backend both shorter | on Dawn's Vulkan backend where the adapter has it, not on D3D12; the core path (an indirect draw per record) stays, and `RASM_WEBGPU_CORE=1` runs it. Group 3's draw index is 0 for every draw: tier B's shaders find a draw by its instance index |
+  | `P46`: Dawn's blob cache | no cache at all: each `createGraphicsPipeline` makes a pipeline per cull mode, and Dawn compiled the same WGSL with DXC for each; robustness also made the HLSL larger | the blob cache on disk (`loadBlob`, `storeBlob`, `<cacheDir>/webgpu-<backend>-<vendor>-<device>`), robustness off: first frame on Dawn's D3D12 backend `31_oit` 21 min → 103 s cold, 2 s warm; `30_glyphs` 14 min → 81 s and 1 s; `26_picking` 13 min → 100 s. On lavapipe `30_glyphs` 55 min (PR 12a, other work beside it) → 6.1 min, and 5.7 with the cache: lavapipe compiles each pipeline in LLVM, which no cache keeps |
+  | texture reads through a slot switch | 09's opaque run 1.0 ms with its 2D samples, 0.53 with every one replaced by a constant (Vulkan 0.30 with them); its see-through run 0.79 → 0.05; the switch at 9 cases instead of 27: 0.79; a raw-only switch for the shadows' gathers, or `SampleGrad` outside the switch: no change | left: it is the largest gap to Vulkan (09, 11, 38), and needs bindless textures, which core WebGPU has not |
+  | a buffer per readback (picks) | a pick's readback was a pool range: each read copied it to a new `MapRead` buffer in a submit of its own and waited for the queue | picks and `readbackTexture` read back through `TRANSFER` buffers, mapped directly; the padded rows' buffer is kept. 26's CPU work on Dawn's Vulkan backend 4.32 → 0.56 ms |
+  | slot counts that follow the adapter's limits (`D79`) | not a speed question after `P47` | left open |
+  | timers inside passes (`D82`) | Dawn's experimental timestamps inside passes | on a native Dawn: every timestamp where it is written, no empty pass; 30's and 38's timers inside the scene's passes measure |
+  | the WGSL shader pack (`D81`) | with the blob cache a later start takes seconds | left open |
+  | CI: the full WebGPU image tests take about 2 hours | | weekly and by hand only; a pull request and a push to `main` run `--suite pr`. The tests run with Dawn's blob cache (`--cache-dir`), and CI runs them with `RASM_WEBGPU_CORE=1`, the browser's path |
+
+  Every example on every backend, headless, 60 frames with validation, `--fixed-step --wait-for-loads`, Release, RTX 3060, against `main`'s frames (WebGPU against PR 12a's runs of the same code): no validation or engine message on any. A cell is the share of pixels more than 2 levels off; "text" is the stats overlay's numbers:
+
+  | Example | Vulkan vs `main` | D3D12 vs `main` | Dawn on D3D12 vs `main` | Dawn on Vulkan vs `main` |
+  |---|---|---|---|---|
+  | 00 to 02, 04, 06 to 09, 11 to 14, 16, 17, 19 to 28, 31 to 33, 35 to 39 | same | same | same | same |
+  | 03, 05, 10, 15, 34 | text | text | text | text |
+  | 18 | same | same | same, `D80`'s warning | same, `D80`'s warning |
+  | 29 | same (on `main` it stopped before its frame in both runs: timing-dependent) | same | same | same |
+  | 30 | same | same | a few glyph-edge pixels (`C20`) | a few glyph-edge pixels |
+
+  `perf_compare.py --backend d3d12,webgpu --dawn d3d12,vulkan --timers` (RTX 3060, Release, 1920 x 1080; milliseconds, median of 4 runs, `main` 3 runs; the IQRs are in the PR). Dawn on D3D12 is measured at the last commit (MultiDrawIndirect off there), the other columns one commit before, which changed only that; `main`'s Dawn on Vulkan for 26, 31 and 39 is PR 12a's table:
+
+  | Example | Time | Vulkan | D3D12 | Dawn on D3D12, `main` | Dawn on D3D12 | / Vulkan | Dawn on Vulkan, `main` | Dawn on Vulkan | / Vulkan |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `02_gltf` | GPU frame | 0.486 | 0.495 | 0.732 | 0.607 | 1.25 | 1.298 | 0.708 | 1.46 |
+  | `02_gltf` | CPU work | 0.065 | 0.101 | 0.280 | 0.270 | 4.15 | 0.326 | 0.205 | 3.15 |
+  | `05_city` | GPU frame | 2.357 | 2.182 | 4.460 | 3.075 | 1.30 | 5.746 | 4.394 | 1.86 |
+  | `05_city` | CPU work | 0.736 | 0.738 | 1.264 | 1.026 | 1.39 | 1.656 | 1.228 | 1.67 |
+  | `09_gltf_materials` | GPU frame | 1.173 | 1.102 | 2.677 | 2.781 | 2.37 | 6.617 | 2.854 | 2.43 |
+  | `09_gltf_materials` | CPU work | 0.224 | 0.233 | 1.511 | 1.393 | 6.22 | 1.984 | 1.060 | 4.73 |
+  | `11_many_lights` | GPU frame | 2.882 | 3.684 | 5.044 | 4.878 | 1.69 | 7.611 | 4.901 | 1.70 |
+  | `11_many_lights` | CPU work | 0.704 | 0.925 | 1.433 | 1.368 | 1.94 | 2.190 | 1.324 | 1.88 |
+  | `26_picking` | GPU frame | 1.004 | 0.894 | - | 1.625 | 1.62 | 3.276 | 2.121 | 2.11 |
+  | `26_picking` | CPU work | 0.209 | 0.220 | - | 0.612 | 2.93 | 4.321 | 0.583 | 2.79 |
+  | `31_oit` | GPU frame | 1.537 | 1.331 | - | 2.229 | 1.45 | 4.057 | 2.780 | 1.81 |
+  | `31_oit` | CPU work | 0.326 | 0.293 | - | 0.597 | 1.83 | 1.354 | 0.831 | 2.55 |
+  | `38_particles` | GPU frame | 2.217 | 2.322 | 4.267 | 4.372 | 1.97 | 9.709 | 4.192 | 1.89 |
+  | `38_particles` | CPU work | 0.477 | 0.543 | 1.165 | 1.164 | 2.44 | 2.545 | 1.168 | 2.45 |
+  | `39_decals` | GPU frame | 1.421 | 1.392 | - | 3.252 | 2.29 | 6.119 | 3.153 | 2.22 |
+  | `39_decals` | CPU work | 0.274 | 0.333 | - | 0.878 | 3.20 | 1.634 | 0.872 | 3.18 |
+
+  Targets: Dawn on D3D12 within about 1.5 times Vulkan's GPU frame on 02 (1.25) and 05 (1.30), not on 09 (2.37) and 11 (1.69, and 1.32 times native D3D12's, whose light loop is slower too, `P39`); CPU work within 2 times on 05 and 11 (1.39, 1.94), not on 02 (0.27 against 0.07 ms: Dawn's fixed cost per frame, its checks of every call and its translation at submit) and 09 (1.39 against 0.22: per material group and draw). Every remaining gap is the scene passes': with every pass that reads a drawn target near Vulkan's time, what is left is shading, each texture sample through its slot's switch (09's opaque run 1.0 ms, 0.53 with every 2D sample replaced by a constant; Vulkan 0.30 with them) and each pool read through the pools' switch (11's light loop). 09 and 38 on Dawn on D3D12 are 0.1 ms slower than `main`: their Scene 1 takes 0.1 ms longer with Tint's robustness off (05's 1.3 ms shorter). The passes of 05 and 09 (milliseconds):
+
+  `05_city`:
+  
+  | Pass | Vulkan | Dawn on D3D12, `main` | Dawn on D3D12 | Dawn on Vulkan, `main` | Dawn on Vulkan |
+  |---|---|---|---|---|---|
+  | Cull 1 | 0.164 | 0.284 | 0.242 | 0.278 | 0.259 |
+  | Light Clusters | 0.017 | 0.018 | 0.018 | 0.023 | 0.023 |
+  | Scene 1 | 1.856 | 3.715 | 2.417 | 4.526 | 3.628 |
+  | Hi-Z | 0.069 | 0.080 | 0.083 | 0.316 | 0.078 |
+  | Cull 2 | 0.151 | 0.254 | 0.210 | 0.264 | 0.243 |
+  | Scene 2 | 0.048 | 0.053 | 0.050 | 0.057 | 0.098 |
+  | Tone Map | 0.050 | 0.076 | 0.076 | 0.288 | 0.071 |
+  
+  `09_gltf_materials`:
+  
+  | Pass | Vulkan | Dawn on D3D12, `main` | Dawn on D3D12 | Dawn on Vulkan, `main` | Dawn on Vulkan |
+  |---|---|---|---|---|---|
+  | Cascade 0 Cull 1 | 0.016 | 0.031 | 0.029 | 0.034 | 0.033 |
+  | Cull 1 | 0.014 | 0.020 | 0.018 | 0.032 | 0.032 |
+  | Cascade 0 1 | 0.043 | 0.076 | 0.075 | 0.061 | 0.098 |
+  | Cascade 0 Hi-Z | 0.092 | 0.137 | 0.144 | 0.603 | 0.131 |
+  | Cascade 0 Cull 2 | 0.015 | 0.030 | 0.028 | 0.033 | 0.033 |
+  | Cascade 0 2 | 0.009 | 0.070 | 0.069 | 0.035 | 0.078 |
+  | Scene 1 | 0.323 | 0.978 | 1.093 | 1.405 | 1.062 |
+  | Hi-Z | 0.065 | 0.081 | 0.083 | 0.315 | 0.078 |
+  | Cull 2 | 0.050 | 0.065 | 0.060 | 0.077 | 0.077 |
+  | Blend Sort | 0.033 | 0.033 | 0.032 | 0.039 | 0.039 |
+  | Scene 2 | 0.037 | 0.033 | 0.033 | 0.052 | 0.068 |
+  | Transparent | 0.226 | 0.804 | 0.796 | 1.145 | 0.773 |
+  | Bloom | 0.196 | 0.233 | 0.233 | 2.256 | 0.264 |
+  | Tone Map | 0.050 | 0.117 | 0.115 | 0.553 | 0.110 |
+
+  Core WebGPU as a browser has it (`RASM_WEBGPU_CORE=1`: robustness on, no MultiDrawIndirect, no timestamps inside passes; 3 runs): GPU frame on Dawn on D3D12 02 0.724, 05 4.362, 09 2.708, 11 4.905 ms; on Dawn on Vulkan 0.698, 4.304, 2.732, 4.867; CPU work 0.21 to 1.42 ms.
+
+  First frame (Release, the WGSL already in the shader cache, P46): Dawn on D3D12 `31_oit` 21 min → 103 s with no blob cache, 2 s with it; `30_glyphs` 14 min → 81 s, 1 s; `26_picking` 13 min → 100 s. On lavapipe `30_glyphs` 55 min → 6.1 min, 5.7 with the cache.
+
+  Vulkan against `main` and the v0.1.0 reference (`perf_compare.py --rounds 12`, one core kept busy; milliseconds, median, IQR in brackets): nothing flagged.
+
+  | Example | Time | `main` | PR 12b | vs `main` | vs reference |
+  |---|---|---|---|---|---|
+  | `05_city` | GPU frame | 2.378 (0.006) | 2.378 (0.006) | +0.0 % | -3.0 % |
+  | `05_city` | CPU work | 0.735 (0.010) | 0.726 (0.015) | -1.2 % | -1.6 % |
+  | `09_gltf_materials` | GPU frame | 1.172 (0.000) | 1.172 (0.000) | +0.0 % | -0.5 % |
+  | `09_gltf_materials` | CPU work | 0.072 (0.001) | 0.071 (0.001) | -0.9 % | -2.7 % |
+  | `11_many_lights` | GPU frame | 2.889 (0.006) | 2.891 (0.004) | +0.1 % | -0.1 % |
+  | `11_many_lights` | CPU work | 0.319 (0.015) | 0.321 (0.022) | +0.7 % | +0.4 % |
+  | `20_views` | GPU frame | 4.207 (0.007) | 4.210 (0.005) | +0.1 % | -0.7 % |
+  | `20_views` | CPU work | 0.419 (0.029) | 0.422 (0.026) | +0.7 % | -0.4 % |
+  | `28_point_cloud` | GPU frame | 1.784 (0.003) | 1.785 (0.004) | +0.1 % | -0.1 % |
+  | `28_point_cloud` | CPU work | 0.064 (0.001) | 0.064 (0.002) | -0.2 % | +0.4 % |
+  | `31_oit` | GPU frame | 1.542 (0.002) | 1.542 (0.001) | +0.0 % | -0.2 % |
+  | `31_oit` | CPU work | 0.081 (0.002) | 0.080 (0.002) | -1.4 % | -0.6 % |
+  | `36_animation_player` | GPU frame | 1.231 (0.002) | 1.231 (0.002) | -0.0 % | -0.4 % |
+  | `36_animation_player` | CPU work | 0.092 (0.002) | 0.092 (0.001) | -0.4 % | -1.3 % |
+  | `39_decals` | GPU frame | 1.419 (0.002) | 1.419 (0.001) | +0.0 % | -0.4 % |
+  | `39_decals` | CPU work | 0.097 (0.002) | 0.097 (0.001) | -0.4 % | -0.2 % |
+
+  D3D12, `main` and PR 12b each beside Vulkan (3 and 4 runs): 05 GPU frame 2.169 and 2.182 ms, 11 3.674 and 3.684, 38 2.325 and 2.322; CPU work within its IQR.
 - [ ] **Metal** (later, not asked for yet).
 
 ### Reference numbers

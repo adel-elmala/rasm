@@ -20,6 +20,8 @@ namespace rasm::rhi
         constexpr uint32_t DISPATCH_ARGUMENT_BYTES = 12;
         constexpr uint32_t DISPATCH_ARGUMENT_STRIDE = 16;
         constexpr uint32_t DISPATCH_ARGUMENTS_FIRST = 64;
+        // A drawIndexedIndirect record's bytes: MultiDrawIndirect reads them packed.
+        constexpr uint32_t INDEXED_INDIRECT_BYTES = 20;
 
         float encodeSrgb(float linear)
         {
@@ -55,8 +57,11 @@ namespace rasm::rhi
             }
             wgpuBufferRelease(block.buffer);
         }
-        if (indirectArguments != nullptr)
-            wgpuBufferRelease(indirectArguments);
+        for (WGPUBuffer buffer : {indirectArguments, readbackRows})
+        {
+            if (buffer != nullptr)
+                wgpuBufferRelease(buffer);
+        }
     }
 
     void WebGPUCommandBuffer::releaseEncoder()
@@ -372,8 +377,8 @@ namespace rasm::rhi
             wgpuComputePassEncoderSetBindGroup(computePass, index, group, offsetCount, offsets);
     }
 
-    // The render pipeline of the bound cull mode, the four groups (the draw's index in group 3) and the index buffer.
-    bool WebGPUCommandBuffer::setDrawState(uint32_t drawIndex)
+    // The render pipeline of the bound cull mode, the four groups (group 3's draw index 0) and the index buffer.
+    bool WebGPUCommandBuffer::setDrawState()
     {
         if (pass == nullptr || pipeline == nullptr || pipeline->render[0] == nullptr)
         {
@@ -402,8 +407,8 @@ namespace rasm::rhi
         const uint32_t slotsOffset = 0;
         bindGroup(1, passGroup, &slotsOffset, 1);
         bindGroup(2, materialGroup, &slotsOffset, 1);
-        const uint32_t drawOffset = bindings.getDrawOffset(drawIndex);
-        bindGroup(3, bindings.getDrawGroup(drawIndex), &drawOffset, 1);
+        const uint32_t drawOffset = 0;
+        bindGroup(3, bindings.getDrawGroup(), &drawOffset, 1);
         if (indexBuffer != nullptr && !indexBound)
         {
             wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer->buffer, indexFormat, indexBuffer->offset + indexOffset, indexBuffer->desc.size - indexOffset);
@@ -442,33 +447,38 @@ namespace rasm::rhi
         bindGroup(1, passGroup, &slotsOffset, 1);
         bindGroup(2, materialGroup, &slotsOffset, 1);
         const uint32_t drawOffset = 0;
-        bindGroup(3, bindings.getDrawGroup(0), &drawOffset, 1);
+        bindGroup(3, bindings.getDrawGroup(), &drawOffset, 1);
         return true;
     }
 
     void WebGPUCommandBuffer::draw(uint32_t vertexCount, uint32_t instanceCount)
     {
-        if (setDrawState(0))
+        if (setDrawState())
             wgpuRenderPassEncoderDraw(pass, vertexCount, instanceCount, 0, 0);
     }
 
     void WebGPUCommandBuffer::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t vertexOffset, uint32_t firstIndex, uint32_t firstInstance)
     {
-        if (setDrawState(0))
+        if (setDrawState())
             wgpuRenderPassEncoderDrawIndexed(pass, indexCount, instanceCount, firstIndex, static_cast<int32_t>(vertexOffset), firstInstance);
     }
 
-    // Core WebGPU has no multi-draw: one indirect draw per record, each with its index in the call in group 3
-    // (getCallDrawIndex on WGSL). A render pass may read a pool as indirect arguments, as it reads the pools read-only.
+    // Tier B's shaders find a draw's data by its instance index (getSceneDrawIndex, getIndirectInstanceIndex), never by its
+    // index in the call, so the draws of a call share one state: one MultiDrawIndirect where the device has it (Dawn's,
+    // experimental), else core WebGPU's one indirect draw per record. A render pass may read a pool as indirect arguments,
+    // as it reads the pools read-only.
     void WebGPUCommandBuffer::drawIndexedIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
     {
         const auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
-        for (uint32_t i = 0; i < drawCount; ++i)
+        if (drawCount == 0 || !setDrawState())
+            return;
+        if (drawCount > 1 && stride == INDEXED_INDIRECT_BYTES && device.hasMultiDraw())
         {
-            if (!setDrawState(i))
-                return;
-            wgpuRenderPassEncoderDrawIndexedIndirect(pass, webgpuBuffer->buffer, webgpuBuffer->offset + offset + uint64_t{i} * stride);
+            wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass, webgpuBuffer->buffer, webgpuBuffer->offset + offset, drawCount, nullptr, 0);
+            return;
         }
+        for (uint32_t i = 0; i < drawCount; ++i)
+            wgpuRenderPassEncoderDrawIndexedIndirect(pass, webgpuBuffer->buffer, webgpuBuffer->offset + offset + uint64_t{i} * stride);
     }
 
     // Core WebGPU has no draw count (DeviceFacts::indirectDrawCount): the scene culls into draw slots and draws their
@@ -573,7 +583,7 @@ namespace rasm::rhi
     }
 
     // WebGPU copies rows at multiples of 256 bytes: a frame whose rows are not goes through a buffer of padded rows and
-    // then a copy per row into dst, rows packed. The padded buffer is released at once: the command buffer keeps it.
+    // then a copy per row into dst, rows packed. The padded rows' buffer stays with the command buffer for the next readback.
     void WebGPUCommandBuffer::copyFromTexture(Texture *src, TextureUsage /*state*/, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
         endComputePass();
@@ -590,11 +600,21 @@ namespace rasm::rhi
             return;
         }
         const uint32_t rowPitch = static_cast<uint32_t>(alignUp(rowBytes, COPY_ROW_ALIGNMENT));
+        // The padded rows go to a buffer kept for the next readbacks (picks read back every frame); WebGPU runs the copies
+        // in order, so the readbacks of one command buffer may share it.
         WGPUBuffer rows = destination;
         if (!packed)
         {
-            const WGPUBufferDescriptor rowsDesc = {.label = toStringView("Readback Rows"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = uint64_t{rowPitch} * height};
-            rows = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &rowsDesc);
+            const uint64_t rowsSize = uint64_t{rowPitch} * height;
+            if (readbackRowsSize < rowsSize)
+            {
+                if (readbackRows != nullptr)
+                    wgpuBufferRelease(readbackRows);
+                readbackRowsSize = std::max(rowsSize, readbackRowsSize * 2);
+                const WGPUBufferDescriptor rowsDesc = {.label = toStringView("Readback Rows"), .usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst, .size = readbackRowsSize};
+                readbackRows = wgpuDeviceCreateBuffer(device.getWGPUDevice(), &rowsDesc);
+            }
+            rows = readbackRows;
         }
         const WGPUTexelCopyTextureInfo from = {.texture = texture->texture,
                                                .mipLevel = mip,
@@ -607,16 +627,28 @@ namespace rasm::rhi
             return;
         for (uint32_t row = 0; row < height; ++row)
             wgpuCommandEncoderCopyBufferToBuffer(encoder, rows, uint64_t{row} * rowPitch, destination, dstOffset + uint64_t{row} * rowBytes, rowBytes);
-        wgpuBufferRelease(rows);
     }
 
     // Core WebGPU writes timestamps at pass boundaries only: one between passes is the end of an empty compute pass,
     // which Dawn writes once the work before it is done (Vulkan: BOTTOM_OF_PIPE), as RASM's Vulkan timestamps wait for
     // every earlier command. One inside a render pass (the glyphs' and particles' timers, in the scene's passes) is left
-    // out: that timer reads 0, and its time counts in its pass's.
+    // out: that timer reads 0, and its time counts in its pass's. Where the device has Dawn's timestamps inside passes
+    // (experimental, D82), every timestamp is written where it is, in a pass or between passes, with no empty pass.
     void WebGPUCommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         auto *webgpuPool = static_cast<WebGPUQueryPool *>(pool);
+        if (std::find(timestampPools.begin(), timestampPools.end(), webgpuPool) == timestampPools.end())
+            timestampPools.push_back(webgpuPool);
+        if (device.hasTimestampsInPasses())
+        {
+            if (pass != nullptr)
+                wgpuRenderPassEncoderWriteTimestamp(pass, webgpuPool->querySet, index);
+            else if (computePass != nullptr)
+                wgpuComputePassEncoderWriteTimestamp(computePass, webgpuPool->querySet, index);
+            else
+                wgpuCommandEncoderWriteTimestamp(encoder, webgpuPool->querySet, index);
+            return;
+        }
         if (pass != nullptr)
         {
             if (!warnedTimestampInPass)
@@ -630,7 +662,5 @@ namespace rasm::rhi
         WGPUComputePassEncoder timestampPass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
         wgpuComputePassEncoderEnd(timestampPass);
         wgpuComputePassEncoderRelease(timestampPass);
-        if (std::find(timestampPools.begin(), timestampPools.end(), webgpuPool) == timestampPools.end())
-            timestampPools.push_back(webgpuPool);
     }
 }

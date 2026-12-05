@@ -42,7 +42,7 @@
 // one chunk flagged CHUNK_WHOLE, drawn whole among the meshlet draws.
 //
 // Tier B (WGSL: WebGPU has no draw count). The CPU draws every record itself, so a run's draws are sorted into draw slots
-// of one material and one geometry (Renderer's buildDrawSlots), and culling writes each slot's records. countMain counts
+// of one texture set and one geometry (Renderer's buildDrawSlots), and culling writes each slot's records. countMain counts
 // a slot's visible draws per LOD in slotCountsPtr (the atomic pool) and keeps each draw's rank among those of its LOD;
 // writeMain puts the draw at the slot's first draw plus the counts of its finer LODs plus that rank, so each LOD's draws
 // lie together; slotMain then writes the records: per LOD with visible draws, one instanced draw of them, which the vertex

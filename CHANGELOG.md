@@ -48,6 +48,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `shaders/lib/gpuPtr.slang`: `atomicLoad`, a word of a buffer the GPU's atomics write, on every target (a plain load on SPIR-V and DXIL, an atomic one on WGSL).
 - C API 1.30: `rasm_buffer_desc::gpu_atomics` (`BufferDesc::gpuAtomics`): a buffer shaders' atomics write, which WebGPU keeps where only atomics reach its words.
 - `shaders/lib/gpuPtr.slang`: `atomicExchange` on every target, and `GROUP_UNIFORM` on WGSL (a value every thread of a group read alike, made uniform with `workgroupUniformLoad` so a barrier may follow a branch on it); `core.slang`'s `getSceneDrawIndex(instanceId)`, the index of a scene draw's `DrawInfo` (its instance index on WGSL).
+- WebGPU keeps Dawn's blob cache on disk, a file per key in `<cacheDir>/webgpu-<backend>-<vendor>-<device>`: a later run makes its pipelines without Tint and DXC, and the three pipelines of each cull mode share one compile (`P46`). `rasm_image_tests --cache-dir <dir>` (EngineConfig::cacheDir), which `tools/image_tests.py --backend webgpu` passes.
+- On a native Dawn, WebGPU takes Dawn's experimental `MultiDrawIndirect` (a draw slot set's records in one call; on Dawn's Vulkan backend only) and timestamps inside passes (GPU timers inside a render pass, and no empty pass per timestamp, `D82`) where the adapter has them; the environment variable `RASM_WEBGPU_CORE=1` keeps to what a browser has.
 
 ### Changed
 
@@ -76,6 +78,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `BufferDesc::gpuAtomics` also names a buffer the GPU's atomics write: WebGPU puts it in its atomic pool. The draw slot counts use it (`D74`).
 - `SceneData` is 2520 bytes (was 2472): tier B's `drawSlotsPtr`, `slotRangesPtr`, `slotRecordsPtr`, `slotCountsPtr` and `slotCount`.
 - `RenderContext::queryVRAMStats` (and `Renderer::queryMemoryStats`, `FrameStats::memory`) on Vulkan reads VMA's budget: the driver's usage and budget as VMA last fetched them (at the start, then after 30 allocations and frees or 250 ms, `MEMORY_BUDGET_REFRESH_MS`) plus the blocks it made or freed since, as D3D12 reads D3D12MA's. It asked the driver every time, a call into the kernel: 1.4 us of CPU work in every frame that measures its stats (`P42`).
+- On WebGPU, draw slots group the draws of materials with the same textures (`Renderer::getTextureSets`), and a set's records are drawn in one indirect call; group 3's draw index is 0 for every draw.
+- On Dawn's D3D12 backend, WebGPU turns Tint's robustness off (`disable_robustness`), as Vulkan and D3D12 have no bounds checks (not on Dawn's Vulkan backend, where Dawn then breaks a Vulkan rule, `B55`): example 05's scene pass 3.4 → 2.3 ms on Dawn's D3D12 backend. `RASM_WEBGPU_CORE=1` keeps it.
+- Picks and `readbackTexture` read back through copy-only (`TRANSFER`) buffers, so WebGPU maps them with no copy submit and wait of its own; WebGPU keeps a readback's padded-rows buffer for the next one.
+- CI runs WebGPU's full image tests weekly and by hand only; a pull request and a push to `main` run `--suite pr`.
 
 ### Fixed
 
@@ -99,6 +105,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On WebGPU a material given new textures kept its old ones in the sorted see-through and point runs.
 - `RenderContext::hasConservativeDepth` and `DeviceFacts::conservativeDepth` are gone: the points' shaders write `SV_Depth` on WGSL and run on every backend.
 - Decal textures are read with `getTextureNonUniform` (new in `shaders/lib/gpuPtr.slang`): neighbouring pixels sample different decals, which D3D12's GPU-based validation stopped on, and `NonUniformResourceIndex` around a whole index did not reach DXIL's texture and sampler heap indices.
+- WebGPU's texture lookup read its slots' words at a variable index, which made every pass that samples a texture 0.2 to 0.3 ms slower on Dawn's Vulkan backend, and PR 12a's larger pass group slower still (`P45`, `P47`): example 09's GPU frame there 6.6 → 2.6 ms.
 
 ## [0.1.0] - 2026-12-02
 

@@ -279,34 +279,44 @@ namespace rasm
         }
 
         // Tier B has no draw count (DeviceFacts::indirectDrawCount), so the CPU issues every indirect draw: one per record of
-        // a draw slot, a stretch of a run's draws with one material and one geometry. Each run's draws are sorted by material,
-        // then geometry; a slot has min(draws, LODs) records, each an instanced draw of the slot's visible draws at one LOD
-        // (cull.slang's slotMain). A sorted blend run and the point run keep their order with a slot per draw: the GPU sorts
-        // the one and cuts the other.
-        void buildDrawSlots(SceneDrawList &drawList, const GpuScene &gpuScene)
+        // a draw slot, a stretch of a run's draws with one material group and one geometry. A draw reads its material's
+        // values by its instance (materialIndex), and only its textures from the group, so materials with the same textures
+        // share slots (textureSets: a material's index to the first material with its textures, Renderer::getTextureSets):
+        // 09's glass cubes, a material each, draw as one slot. Each run's draws are sorted by texture set, then geometry; a
+        // slot binds the textures of the material of its set's first draw in the run (slotMaterials), one this draw list
+        // draws, so a change to that material's textures rebuilds the list. A slot has min(draws, LODs)
+        // records, each an instanced draw of the slot's visible draws at one LOD (cull.slang's slotMain). A sorted blend run
+        // and the point run keep their order with a slot per draw: the GPU sorts the one and cuts the other.
+        void buildDrawSlots(SceneDrawList &drawList, const GpuScene &gpuScene, const std::vector<uint32_t> &textureSets)
         {
             drawList.drawSlots.assign(drawList.draws.size(), 0);
             drawList.slots.clear();
             drawList.slotMaterials.clear();
             drawList.recordCount = 0;
             const std::vector<uint32_t> &materials = gpuScene.instanceMaterials;
+            const auto setOf = [&](const gfx::DrawInfo &draw)
+            {
+                const uint32_t material = materials[draw.firstInstance];
+                return material < textureSets.size() ? textureSets[material] : material;
+            };
             for (DrawRun &run : drawList.runs)
             {
                 gfx::DrawInfo *draws = drawList.draws.data() + run.first;
                 const bool ordered = run.points || (run.alphaMode == AlphaMode::BLEND && run.blendMethod == BlendMethod::SORTED);
                 if (!ordered)
                     std::stable_sort(draws, draws + run.count, [&](const gfx::DrawInfo &a, const gfx::DrawInfo &b)
-                                     { return materials[a.firstInstance] != materials[b.firstInstance] ? materials[a.firstInstance] < materials[b.firstInstance] : a.firstIndex < b.firstIndex; });
+                                     { return setOf(a) != setOf(b) ? setOf(a) < setOf(b) : a.firstIndex < b.firstIndex; });
                 run.firstSlot = static_cast<uint32_t>(drawList.slots.size());
                 run.slotCount = 0;
+                uint32_t setMaterial = 0;
                 for (uint32_t i = 0; i < run.count; ++i)
                 {
-                    const uint32_t material = materials[draws[i].firstInstance];
-                    const bool same = !ordered && i > 0 && drawList.slotMaterials.back() == material && draws[i - 1].firstIndex == draws[i].firstIndex;
-                    if (!same)
+                    const bool sameSet = !ordered && i > 0 && setOf(draws[i - 1]) == setOf(draws[i]);
+                    setMaterial = sameSet ? setMaterial : materials[draws[i].firstInstance];
+                    if (!sameSet || draws[i - 1].firstIndex != draws[i].firstIndex)
                     {
                         drawList.slots.push_back({.firstDraw = run.first + i});
-                        drawList.slotMaterials.push_back(material);
+                        drawList.slotMaterials.push_back(setMaterial);
                         ++run.slotCount;
                     }
                     ++drawList.slots.back().drawCount;
@@ -1187,7 +1197,7 @@ namespace rasm
             }
         }
         if (!ctx.hasIndirectDrawCount())
-            buildDrawSlots(drawList, *gpuScene);
+            buildDrawSlots(drawList, *gpuScene, getTextureSets(drawList));
 
         drawList.staleSlots = static_cast<uint8_t>((1u << MAX_FRAMES_IN_FLIGHT) - 1);
     }
@@ -3139,6 +3149,47 @@ namespace rasm
         textures[MAX_TEXTURE_SLOTS] = material.terrain.heights;
     }
 
+    // Tier B: for each material the draw list draws, the first of them whose material group binds the same textures
+    // (buildDrawSlots); UINT32_MAX for the others. The few sets are compared in turn, in vectors GpuScene keeps, so a
+    // rebuild in a steady frame allocates nothing.
+    const std::vector<uint32_t> &Renderer::getTextureSets(const SceneDrawList &drawList) const
+    {
+        constexpr size_t KEY_WORDS = 2 * (MAX_TEXTURE_SLOTS + 1);
+        std::vector<uint32_t> &sets = gpuScene->textureSets;
+        std::vector<uint64_t> &keys = gpuScene->textureSetKeys;
+        sets.assign(registry.materials.size(), UINT32_MAX);
+        keys.clear();
+        for (const gfx::DrawInfo &draw : drawList.draws)
+        {
+            const uint32_t material = gpuScene->instanceMaterials[draw.firstInstance];
+            if (material >= sets.size() || sets[material] != UINT32_MAX)
+                continue;
+            TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
+            getMaterialGroupTextures(registry.materials[material], textures);
+            uint64_t key[KEY_WORDS] = {};
+            for (size_t i = 0; i <= MAX_TEXTURE_SLOTS; ++i)
+            {
+                key[2 * i] = textures[i].index;
+                key[2 * i + 1] = textures[i].generation;
+            }
+            sets[material] = material;
+            for (size_t at = 0; at < keys.size(); at += KEY_WORDS + 1)
+            {
+                if (std::equal(key, key + KEY_WORDS, keys.begin() + static_cast<std::ptrdiff_t>(at)))
+                {
+                    sets[material] = static_cast<uint32_t>(keys[at + KEY_WORDS]);
+                    break;
+                }
+            }
+            if (sets[material] == material)
+            {
+                keys.insert(keys.end(), key, key + KEY_WORDS);
+                keys.push_back(material);
+            }
+        }
+        return sets;
+    }
+
     // A run's draw slots whose records slotMain wrote at recordsOffset of buffer (a view's, or a pick's: picking.cpp). A run
     // that keeps its places draws a place per record, whose draw only the GPU knows after sorting: its textures are the
     // pass's (rebuildDrawList), with no material group.
@@ -3149,23 +3200,30 @@ namespace rasm
         const uint32_t drawStride = ctx.getIndirectDrawStride();
         if (places)
             ctx.setMaterialTextures(commandBuffer, nullptr, 0);
+        // The slots of one texture set lie together, and so do their records (buildDrawSlots): one indirect call draws them
+        // all, a MultiDrawIndirect where the device has it. The instances find their draws by their instance index.
         uint32_t boundMaterial = UINT32_MAX;
+        uint32_t firstRecord = 0;
+        uint32_t recordCount = 0;
         for (uint32_t i = run.firstSlot; i < run.firstSlot + run.slotCount; ++i)
         {
             const uint32_t material = drawList.slotMaterials[i];
             if (!places && material != boundMaterial && material < registry.materials.size())
             {
+                if (recordCount > 0)
+                    ctx.drawIndexedIndirect(commandBuffer, buffer, static_cast<uint32_t>(recordsOffset + uint64_t{firstRecord} * drawStride), recordCount, drawStride);
+                recordCount = 0;
                 TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
                 getMaterialGroupTextures(registry.materials[material], textures);
                 ctx.setMaterialTextures(commandBuffer, textures, MAX_TEXTURE_SLOTS + 1);
                 boundMaterial = material;
             }
-            // A record at a time: the instances find their draws by their instance index, not by their index in the call
-            // (which WebGPU's command buffer would bind per record).
             const DrawSlot &slot = drawList.slots[i];
-            for (uint32_t r = slot.firstRecord; r < slot.firstRecord + slot.recordCount; ++r)
-                ctx.drawIndexedIndirect(commandBuffer, buffer, static_cast<uint32_t>(recordsOffset + static_cast<uint64_t>(r) * drawStride), 1, drawStride);
+            firstRecord = recordCount == 0 ? slot.firstRecord : firstRecord;
+            recordCount += slot.recordCount;
         }
+        if (recordCount > 0)
+            ctx.drawIndexedIndirect(commandBuffer, buffer, static_cast<uint32_t>(recordsOffset + uint64_t{firstRecord} * drawStride), recordCount, drawStride);
     }
 
     // One triangle at the far plane, after the view's draws: the depth test passes only where they left the clear

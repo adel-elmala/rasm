@@ -38,6 +38,9 @@
 //   --shader-pack <file> rasm-cook's shader pack of the backend's code (EngineConfig::shaderPack): its shaders are read,
 //                        not compiled, and the others compiled as without it. tools/image_tests.py --backend d3d12 passes
 //                        the DXIL pack of tools/dxil_check.py, as DXC is slow on the CI's few threads
+//   --cache-dir <dir>    the shader and pipeline caches' folder (EngineConfig::cacheDir; default none, so every shader
+//                        is compiled): tools/image_tests.py --backend webgpu passes one, so Dawn's blob cache keeps what Tint
+//                        and the backend's compiler made for the next test and the next run (P46)
 //   --list               print the tests, each with the group it runs in one process with, and quit
 //   --stats <file.json>  with --scenes naming one backend_* test: render it at 1920 x 1080, no validation, for --frames
 //                        frames (1000), and write the frame times after --stats-warmup (200) for tools/perf_compare.py
@@ -63,6 +66,7 @@ namespace
         std::string outDir = RASM_IMAGE_TESTS_OUT_DIR;
         std::string sponza = RASM_IMAGE_TESTS_SPONZA;
         std::string shaderPack;
+        std::string cacheDir;
         std::vector<std::string> scenes;
         rasm::Backend backend = rasm::Backend::VULKAN;
         bool update = false;
@@ -2259,7 +2263,7 @@ namespace
             const bool takesValue = std::strcmp(argv[i], "--golden-dir") == 0 || std::strcmp(argv[i], "--out-dir") == 0 ||
                                     std::strcmp(argv[i], "--sponza") == 0 || std::strcmp(argv[i], "--scenes") == 0 || std::strcmp(argv[i], "--backend") == 0 ||
                                     std::strcmp(argv[i], "--stats") == 0 || std::strcmp(argv[i], "--frames") == 0 || std::strcmp(argv[i], "--stats-warmup") == 0 ||
-                                    std::strcmp(argv[i], "--shader-pack") == 0;
+                                    std::strcmp(argv[i], "--shader-pack") == 0 || std::strcmp(argv[i], "--cache-dir") == 0;
             if (takesValue && !hasValue)
             {
                 std::printf("%s needs a value.\n", argv[i]);
@@ -2279,6 +2283,8 @@ namespace
                 options.stats = argv[++i];
             else if (std::strcmp(argv[i], "--shader-pack") == 0 && hasValue)
                 options.shaderPack = argv[++i];
+            else if (std::strcmp(argv[i], "--cache-dir") == 0 && hasValue)
+                options.cacheDir = argv[++i];
             else if (std::strcmp(argv[i], "--frames") == 0 && hasValue)
                 options.frames = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
             else if (std::strcmp(argv[i], "--stats-warmup") == 0 && hasValue)
@@ -2869,7 +2875,7 @@ namespace
             .preferredBackend = options.backend,
             .assetRoot = RASM_IMAGE_TESTS_ASSET_ROOT,
             .shaderDir = RASM_IMAGE_TESTS_SHADER_DIR,
-            .cacheDir = "",
+            .cacheDir = options.cacheDir,
             .shaderPack = options.shaderPack};
         rasm::Engine engine(config);
         if (!engine.running())

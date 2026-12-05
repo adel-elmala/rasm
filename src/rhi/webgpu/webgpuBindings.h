@@ -20,7 +20,8 @@ namespace rasm::rhi
     //             pipeline read-write.
     //   group 1   a pass's textures: a slot per texture, each sampled one with a sampler, and their bindless indices.
     //   group 2   a material's textures (setMaterialTextures): the scene binds them per draw slot, with its indirect draws.
-    //   group 3   the draw's index in its indirect call (binding 0, a dynamic offset into a buffer of indices).
+    //   group 3   the draw's index in its indirect call (binding 0, at a dynamic offset): 0 for every draw, as tier B's
+    //             shaders find a draw by its instance index, so a call's draws can be one MultiDrawIndirect.
     //
     // Every buffer shaders reach is a range of a storage pool: a few big buffers, each at most the adapter's largest
     // storage binding, made as they are needed, so a GPU reference is the pool's slot and an offset (Buffer::gpuReference).
@@ -83,14 +84,14 @@ namespace rasm::rhi
         uint32_t                        getPoolGeneration() const;
         WGPUBindGroup                   getPassGroup(const PassTextures& passTextures);
         WGPUBindGroup                   getMaterialGroup(Texture* const* textures, uint32_t count);
-        WGPUBindGroup                   getDrawGroup(uint32_t drawIndex);
-        uint32_t                        getDrawOffset(uint32_t drawIndex) const;
+        WGPUBindGroup                   getDrawGroup() const;
         void                            forgetViews(const WGPUTextureView* views, uint32_t count);
         bool                            isFilterable(Format format) const;
 
     private:
         bool                            createLayouts();
         bool                            createDefaults();
+        bool                            createDrawGroup();
         bool                            createPool(uint32_t slot, uint64_t minimum);
         WGPUTextureView                 createDefaultView(Format format, uint32_t samples, bool cube, WGPUTextureUsage usage, const char* name);
 
@@ -121,9 +122,8 @@ namespace rasm::rhi
         std::map<std::vector<uintptr_t>, PassGroup> passGroups;                 // by the slots' views, samplers and indices
         std::map<std::vector<uintptr_t>, PassGroup> materialGroups;             // the same, for group 2
         std::vector<uintptr_t>          passKey;                                // getPassGroup's and getMaterialGroup's, kept for its memory
-        WGPUBuffer                      drawIndices                 = nullptr;  // index i at getDrawOffset(i)
+        WGPUBuffer                      drawIndices                 = nullptr;  // group 3's index, 0
         WGPUBindGroup                   drawGroup                   = nullptr;
-        uint32_t                        drawCapacity                = 0;
     };
 }
 // clang-format on

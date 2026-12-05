@@ -8,8 +8,8 @@ backend against the same goldens.
     python tools/image_tests.py --backend d3d12 --warp          # D3D12 on WARP, as CI runs it on main
     python tools/image_tests.py --backend d3d12 --warp --suite pr   # as CI runs it on a pull request
     python tools/image_tests.py --backend d3d12 --jobs 4        # D3D12 on this machine's GPU, in 4 processes
-    python tools/image_tests.py --backend webgpu --lavapipe     # WebGPU: Dawn's Vulkan backend on lavapipe, as CI runs it on main
-    python tools/image_tests.py --backend webgpu --lavapipe --suite pr  # as CI runs it on a pull request
+    python tools/image_tests.py --backend webgpu --lavapipe     # WebGPU: Dawn's Vulkan backend on lavapipe, as CI runs it weekly
+    python tools/image_tests.py --backend webgpu --lavapipe --suite pr  # as CI runs it on a pull request and on main
     python tools/image_tests.py --backend webgpu --dawn d3d12   # WebGPU: Dawn's D3D12 backend on this machine's GPU
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
@@ -29,8 +29,8 @@ renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 3
 WebGPU tolerances written beside the tests that need them, on the Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan
 or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on lavapipe. It needs a build with -DRASM_WEBGPU=ON.
 
---suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP and on WebGPU for a pull request;
-pushes to main run every test.
+--suite pr runs PR_SUITE, one or two tests per feature and path, which CI runs on WARP and on WebGPU for a pull request, and
+on WebGPU for a push to main too; the weekly and manual runs run every test, and so do pushes to main on WARP.
 
 --jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
 compared with (rasm_image_tests --list). WARP and lavapipe each draw on several threads, so the gain is less than N
@@ -71,8 +71,9 @@ WARP_VERSION = "1.0.22"
 WARP_URL = f"https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/{WARP_VERSION}/microsoft.direct3d.warp.{WARP_VERSION}.nupkg"
 WARP_SHA256 = "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be"
 
-# --suite pr: one or two tests per feature and path, for pull requests on WARP, where all 103 take half an hour. The
-# whole list runs on pushes to main (.github/workflows/ci.yml). A test compared with another (sameAs) renders that one too.
+# --suite pr: one or two tests per feature and path, for pull requests on WARP, where all 103 take half an hour, and for
+# pull requests and pushes to main on WebGPU on lavapipe, where they take about 2 hours. The whole list runs on pushes to main
+# on WARP, and weekly and by hand on both (.github/workflows/ci.yml). A test compared with another (sameAs) renders that one too.
 PR_SUITE = [
     "backend_clear", "backend_fullscreen", "backend_present",   # a RenderContext alone, and a window's swapchain
     "render_graph", "compute",                                  # examples 01 and 04's graphs
@@ -204,12 +205,18 @@ def make_shards(exe, selected, jobs):
 
 # Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
 # result lines of every shard in the tests' order, and the total.
+# A process's cache folder (--cache-dir) is a subfolder of its own: on Windows a file one process reads cannot be
+# replaced by another's write, which logs a warning.
 def run_shards(command, env, shards, jobs):
-    def run(shard):
-        return subprocess.run(command + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    def run(index, shard):
+        own = list(command)
+        if "--cache-dir" in own:
+            at = own.index("--cache-dir") + 1
+            own[at] = str(Path(own[at]) / f"shard-{index}")
+        return subprocess.run(own + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace")
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        results = list(pool.map(run, shards))
+        results = list(pool.map(run, range(len(shards)), shards))
     logs = [result.stdout for result in results]
     rows = []
     notes = []
@@ -321,6 +328,10 @@ def main():
             print(f"shaders from {fresh[0].relative_to(ROOT)}")
         else:
             print(f"no DXIL pack newer than shaders/ and rasm-cook ({', '.join(str(p.relative_to(ROOT)) for p in packs)}): every shader is compiled")
+    # Dawn compiles each pipeline's WGSL when it is made (P46): WebGPU runs get a cache folder, where Dawn's blob cache keeps
+    # what Tint and the backend's compiler made (a folder per adapter) for the next pipeline and the next run.
+    if webgpu:
+        command += ["--cache-dir", str(ROOT / "build" / args.preset / "image-test-cache")]
     if args.update:
         command.append("--update")
     command += ["--backend", args.backend]

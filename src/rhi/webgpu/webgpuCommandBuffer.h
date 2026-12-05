@@ -71,7 +71,7 @@ namespace rasm::rhi
         WGPUCommandBuffer           takeFinished();
 
     private:
-        bool                        setDrawState(uint32_t drawIndex);
+        bool                        setDrawState();
         bool                        setDispatchState();
         WGPUBindGroup               takePushSlot(LayoutKind kind);
         void                        bindGroup(uint32_t index, WGPUBindGroup group, const uint32_t* offsets, uint32_t offsetCount);
@@ -108,6 +108,8 @@ namespace rasm::rhi
         WGPUBuffer                  indirectArguments   = nullptr;  // a dispatch's arguments copied out of a pool (dispatchIndirect)
         uint32_t                    indirectUsed        = 0;
         uint32_t                    indirectCapacity    = 0;
+        WGPUBuffer                  readbackRows        = nullptr;  // a readback's padded rows (copyFromTexture), kept for the next
+        uint64_t                    readbackRowsSize    = 0;
         float                       viewport[6]         = {};
         uint32_t                    scissor[4]          = {};
         bool                        viewportSet         = false;
