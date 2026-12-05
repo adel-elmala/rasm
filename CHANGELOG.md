@@ -94,6 +94,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The light and decal tiles and the cull shader's weighted range failed Tint's uniformity check on WGSL (a barrier after a branch on a buffer's value).
 - On WebGPU, frames with MSAA made a heap allocation each: the render graph copied a compute pass's target desc, name and all, to see whether it is a storage target (`B49`).
 - On WebGPU a store to some of a vector's components (`color.rgb *= texel.rgb`) was dropped from the WGSL, so decals drew in their tint alone (`B50`).
+- On Dawn's Vulkan backend a draw after a switch to or from a pipeline that writes depth or shades per sample lost the pass's and the material's textures, and the device was lost (`27_cad_views`, `30_glyphs`, `31_oit`, `32_export`; `B53`).
+- After a lost device the renderer went on skipping frames, so a loop waiting for an export ran for ever; it now stops with one error (`B52`).
+- On WebGPU a material given new textures kept its old ones in the sorted see-through and point runs.
 - `RenderContext::hasConservativeDepth` and `DeviceFacts::conservativeDepth` are gone: the points' shaders write `SV_Depth` on WGSL and run on every backend.
 - Decal textures are read with `getTextureNonUniform` (new in `shaders/lib/gpuPtr.slang`): neighbouring pixels sample different decals, which D3D12's GPU-based validation stopped on, and `NonUniformResourceIndex` around a whole index did not reach DXIL's texture and sampler heap indices.
 

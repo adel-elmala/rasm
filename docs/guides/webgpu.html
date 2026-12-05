@@ -423,6 +423,7 @@
   <div><dt>The device has tiny limits</dt><dd>No limit was asked for, so the device got WebGPU's defaults (128 MiB per storage binding). Ask for the adapter's limits when making the device.</dd></div>
   <div><dt>Frame times are round numbers</dt><dd>Dawn quantizes timestamps by default, as browsers do against timing attacks. Turn the toggle <samp>timestamp_quantization</samp> off natively.</dd></div>
   <div><dt>A uniform array is twice its size</dt><dd>In a uniform buffer each array element takes a 16-byte row, as in a D3D12 constant buffer. Use vectors (<samp>vec2&lt;u32&gt;</samp>) for small arrays.</dd></div>
+  <div><dt>A group is not bound after a pipeline switch (Dawn on Vulkan)</dt><dd>Dawn gives a pipeline that writes <samp>frag_depth</samp> or shades per sample a Vulkan pipeline layout of its own, but binds again only the groups set since the switch. Vulkan's validation layer under Dawn reports <samp>VUID-vkCmdDraw*-None-08600</samp> and the device is lost. Set every group again after a switch, each with a dynamic offset (a group set again with none, and the same object, does not count; a <samp>null</samp> group is not recorded).</dd></div>
   <div><dt>A dynamic offset is refused</dt><dd>It is not a multiple of <samp>minUniformBufferOffsetAlignment</samp>, which differs per adapter (16 to 256 bytes). Read the limit; never assume 256 or 16.</dd></div>
 </dl>
 
@@ -847,11 +848,31 @@
 </table>
 </div>
 
-<h3>Image tests and speed</h3>
+<h3>Image tests</h3>
 
-<p><code>backend_clear</code>, <code>backend_fullscreen</code> and <code>backend_present</code> pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe with no pixel off. Since PR 10 so do <code>render_graph</code> and <code>compute</code>, the graphs of examples 01 and 04 (<code>ImageTest::webgpu</code>): <code>compute</code> with its threshold (Dawn on lavapipe draws lavapipe's golden exactly), <code>render_graph</code> with a WebGPU tolerance of 0.5 % of the pixels more than 16 off, for the bunny's anisotropic filtering (0.40 % on Dawn's D3D12 backend, 0.30 % on its Vulkan one, 0.09 % on lavapipe). <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does; the renderer's other tests are counted as skipped. Since PR 11 the scenes of examples 02, 09 and 11 run too: <code>helmet_ibl</code>, <code>alpha_modes</code>, <code>materials</code>, <code>many_lights</code>, <code>ktx2</code>, <code>cooked_helmet</code>, <code>debug_normals</code>, <code>taa</code>, <code>bloom</code> and <code>determinism</code>. Dawn on lavapipe draws each as Vulkan on lavapipe, within the default tolerance. On the RTX 3060 each has a WebGPU tolerance: the larger share of pixels more than 16 off on Dawn's D3D12 and Vulkan backends, plus 0.1 % (the anisotropic filtering, as on D3D12; <code>helmet_ibl</code> 1.27 % and 1.29 %). The MSAA tests wait for PR 12: their frames allocate on the heap (<code>B49</code>). <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times them and examples 01 and 04 against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, Dawn's Vulkan backend runs full-screen passes 4 to 5 times as long as Vulkan (<code>P45</code>).</p>
+<p>Since PR 12a every image test runs on WebGPU (<code>ImageTest::webgpuSkip</code> names none), against the lavapipe goldens: 103 of 103 pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe. A test takes its WebGPU tolerance where it has one, else its D3D12 one: WebGPU on a GPU filters and covers pixels as D3D12 does there. <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does (<samp>--suite pr</samp> for a pull request, every test on <code>main</code>).</p>
 
-<p>The four examples at 1920 x 1080 on the RTX 3060 (<samp>perf_compare.py --backend d3d12,webgpu --timers</samp>, Release, milliseconds, median of 8 runs):</p>
+<h3>What tier B draws another way</h3>
+
+<p>Every example runs on the three, with validation and no message, and draws what Vulkan and D3D12 draw, but for these:</p>
+
+<table>
+  <tr><th>Feature</th><th>Vulkan, D3D12 (tier A)</th><th>WebGPU (tier B)</th><th>Shows in</th></tr>
+  <tr><td>Points</td><td>a compute raster with 64-bit atomics</td><td>triangles, the depth written by the pixel shader (<samp>SV_Depth</samp>)</td><td>28, 29: single pixels of tiny points, 1.4 % of the frame</td></tr>
+  <tr><td>Meshlets</td><td>mesh shaders, or vertex pulling with a draw count</td><td>the run drawn whole, one warning when asked (<code>D80</code>)</td><td>18: the same frame</td></tr>
+  <tr><td>Shader pack</td><td>SPIR-V and DXIL packs</td><td>none: Slang compiles WGSL at run time (<code>D81</code>)</td><td>34 leaves its pack out</td></tr>
+  <tr><td>GPU timers inside a pass</td><td>yes</td><td>read 0: timestamps at pass boundaries only (<code>D82</code>)</td><td>the stats of 30 and 38</td></tr>
+  <tr><td>UI on a window, see-through parts</td><td>blended in sRGB values</td><td>Dawn on Vulkan: in linear light, its surface has no UNORM view (<code>D73</code>)</td><td>19: the UI window's background is lighter</td></tr>
+  <tr><td>First frame</td><td>seconds</td><td>Dawn on D3D12 makes each big pipeline with DXC, no cache between runs (<code>P46</code>): 1.5 to 20 minutes</td><td>31, 30, 26, 32, 27 take longest</td></tr>
+</table>
+
+<p>Nothing is skipped: no example and no image test is left out on WebGPU.</p>
+
+<h3>Speed</h3>
+
+<p>WebGPU's speed is PR 12b's work. PR 12a's larger pass groups made its frames 25 to 50 % slower than PR 11's below (each pass that reads a drawn target about 0.11 ms more, <code>P47</code>). <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times the examples against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, Dawn's Vulkan backend runs full-screen passes 4 to 5 times as long as Vulkan (<code>P45</code>).</p>
+
+<p>PR 11's four examples at 1920 x 1080 on the RTX 3060 (<samp>perf_compare.py --backend d3d12,webgpu --timers</samp>, Release, milliseconds, median of 8 runs):</p>
 
 <table>
   <tr><th>Example</th><th>Time</th><th>Vulkan</th><th>D3D12</th><th>Dawn on D3D12</th><th>Dawn on Vulkan</th></tr>

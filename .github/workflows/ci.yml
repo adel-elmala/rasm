@@ -188,9 +188,9 @@ jobs:
         run: python tools/image_tests.py --lavapipe --preset ${{ matrix.release }}
 
       # WebGPU through Dawn's Vulkan backend on the same lavapipe (RASM_WEBGPU, the Windows job only): the image tests
-      # against the same goldens, with WebGPU tolerances, but the ones WebGPU cannot draw, which it lists. A pull request
-      # runs --suite pr, one or two tests per feature and path; a push to main, a manual run and the weekly one run them
-      # all. Dawn is the vcpkg build that takes longest (about 5 minutes on 24 hardware threads, so half an hour or more on
+      # against the same goldens, with WebGPU tolerances (webgpuSkip would list a test WebGPU cannot draw; none). A pull
+      # request runs --suite pr, one or two tests per feature and path (30 minutes on 4 threads: lavapipe compiles Dawn's
+      # large uber shaders slowly, P46); a push to main, a manual run and the weekly one run them all (about 2 hours). Dawn is the vcpkg build that takes longest (about 5 minutes on 24 hardware threads, so half an hour or more on
       # the runner's 4), once: the vcpkg cache keeps it.
       - name: WebGPU image tests on lavapipe
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && contains(matrix.options, 'RASM_WEBGPU') }}
