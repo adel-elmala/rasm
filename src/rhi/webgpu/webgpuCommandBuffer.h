@@ -88,6 +88,7 @@ namespace rasm::rhi
         WebGPUPipeline*             computePipeline     = nullptr;
         CullMode                    cullMode            = CullMode::NONE;
         WGPURenderPipeline          passPipeline        = nullptr;  // the render pass's bound pipeline
+        bool                        passDepthOrSample   = false;    // and whether it writes frag_depth or reads sample_index (B53)
         WGPUComputePipeline         passCompute         = nullptr;  // the compute pass's
         BoundGroups                 bound;                          // in the open pass
         WGPUBindGroup               passGroup           = nullptr;  // group 1: setPassTextures's, or the empty slots'

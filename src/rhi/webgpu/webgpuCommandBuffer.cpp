@@ -188,6 +188,7 @@ namespace rasm::rhi
                                                    .depthStencilAttachment = depthTexture != nullptr ? &depth : nullptr};
         pass = wgpuCommandEncoderBeginRenderPass(encoder, &passDesc);
         passPipeline = nullptr;
+        passDepthOrSample = false;
         bound = {};
         indexBound = false;
         // A material group is a pass's own: the last pass's may hold this pass's attachments.
@@ -387,8 +388,10 @@ namespace rasm::rhi
             passPipeline = renderPipeline;
             // Dawn's Vulkan backend gives a pipeline that writes frag_depth (the points) or shades per sample a
             // VkPipelineLayout of its own (its internal immediate data), and on a switch to or from one binds again only the
-            // groups set since, as dynamic offsets: every group has one (the slots' 0), and all are set again.
-            bound = {};
+            // groups set since, as dynamic offsets: every group has one (the slots' 0), and all are set again (B53).
+            if (pipeline->depthOrSample != passDepthOrSample)
+                bound = {};
+            passDepthOrSample = pipeline->depthOrSample;
         }
         WGPUBindGroup pushGroup = takePushSlot(LayoutKind::RENDER); // before pushOffset, which it moves
         const uint32_t poolOffsets[2] = {pushOffset, sceneOffset};

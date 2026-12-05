@@ -599,6 +599,7 @@ namespace rasm::rhi
         pushErrorScope();
         auto *shader = new WebGPUShader();
         shader->desc = desc;
+        shader->depthOrSample = code.find("frag_depth") != std::string::npos || code.find("sample_index") != std::string::npos;
         shader->module = wgpuDeviceCreateShaderModule(device, &moduleDesc);
         if (!popErrorScope("shader", desc.name) || shader->module == nullptr)
         {
@@ -643,6 +644,7 @@ namespace rasm::rhi
                                                      .fragment = fragmentShader != nullptr ? &fragment : nullptr};
         auto *pipeline = new WebGPUPipeline();
         pipeline->desc = desc;
+        pipeline->depthOrSample = fragmentShader != nullptr && static_cast<WebGPUShader *>(fragmentShader)->depthOrSample;
         const WGPUCullMode cullModes[3] = {WGPUCullMode_None, WGPUCullMode_Front, WGPUCullMode_Back}; // CullMode's order
         pushErrorScope();
         for (uint32_t i = 0; i < 3; ++i)
