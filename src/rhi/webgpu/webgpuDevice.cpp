@@ -1046,14 +1046,17 @@ namespace rasm::rhi
                 wgpuBufferUnmap(webgpuPool->readback);
             }
         }
+        // An unwritten query resolves to 0: none yet, or a timer inside a render pass, left out (writeTimestamp). Such a
+        // timer takes the time of the query before it, so it reads 0 and the frame's other timers still count (D82).
         const uint64_t *ticks = webgpuPool->nanoseconds.data() + firstQuery;
+        if (ticks[0] == 0)
+            return false;
+        uint64_t last = ticks[0];
         for (uint32_t i = 0; i < count; ++i)
         {
-            if (ticks[i] == 0)
-                return false;
+            last = ticks[i] != 0 ? ticks[i] : last;
+            nanoseconds[i] = last < ticks[0] ? 0 : last - ticks[0];
         }
-        for (uint32_t i = 0; i < count; ++i)
-            nanoseconds[i] = ticks[i] < ticks[0] ? 0 : ticks[i] - ticks[0];
         return true;
     }
 
