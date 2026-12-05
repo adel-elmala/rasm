@@ -443,12 +443,19 @@ uint findMsTextureSlot(uint index)
     return last.y == index ? PASS_MS_SLOT + 2 : slot;
 }
 
-// A storage image's slot (30-31).
+// A storage image's slot (30-31), by a loop: read at constant offsets (gPassSlots.indices[7].z and .w), as the other
+// lookups are, the storage passes (TAA, bloom) wrote nothing on Dawn's D3D12 backend, and frames that end in one were
+// black (B56). Only compute passes look one up, once a thread.
 uint findStorageSlot(uint index)
 {
-    const uint4 last = gPassSlots.indices[7];
-    uint slot = last.z == index ? PASS_STORAGE_SLOT : NO_TEXTURE_SLOT;
-    return last.w == index ? PASS_STORAGE_SLOT + 1 : slot;
+    uint slot = NO_TEXTURE_SLOT;
+    [unroll]
+    for (uint i = PASS_STORAGE_SLOT; i < PASS_STORAGE_SLOT + PASS_STORAGE_IMAGES; ++i)
+    {
+        if (gPassSlots.indices[i / 4][i % 4] == index)
+            slot = i;
+    }
+    return slot;
 }
 
 // The sample call c(texture, sampler) on the slot's texture; 0 for no slot.
