@@ -288,8 +288,9 @@ typealias GroupAtomic = Atomic<uint>;
 // which workgroupUniformLoad reads back after a barrier; shared is not stored again before another barrier.
 #define GROUP_UNIFORM(Type, name, shared, value)                shared = (value); Type name = workgroupUniformLoad(shared)
 
-// A draw's index in its call, from a per-draw uniform (PR 11's per-draw indirect). WGSL's instance_index counts from the
-// draw's first instance already.
+// A draw's index in its call, from a uniform: 0 for every draw (WebGPUBindings's group 3). Tier B's shaders find a draw by
+// its instance index (getSceneDrawIndex, getIndirectInstanceIndex), so a call's draws can be one MultiDrawIndirect. WGSL's
+// instance_index counts from the draw's first instance already.
 struct DrawConstants
 {
     uint        drawIndex;
@@ -395,29 +396,59 @@ struct MaterialTextureSlots
 [[vk::binding(12, 2)]] ConstantBuffer<MaterialTextureSlots> gMaterialSlots;
 [[vk::binding(13, 2)]] Texture2D<float4>    gMaterialRawTexture;
 
-uint findTextureSlot(uint index, uint first, uint count)
+// The slot of index among four slots from base, else slot; the last that matches. Every word is read at a constant
+// offset: a loop that read gPassSlots's words at a variable index cost each texture lookup so much that a full-screen
+// pass took 0.2 to 0.3 ms more on Dawn's Vulkan backend, whatever its work (P45, P47).
+uint matchSlots(uint4 indices, uint index, uint base, uint slot)
 {
-    uint slot = NO_TEXTURE_SLOT;
-    [unroll]
-    for (uint i = first; i < first + count; ++i)
-    {
-        if (gPassSlots.indices[i / 4][i % 4] == index)
-            slot = i;
-    }
+    slot = indices.x == index ? base : slot;
+    slot = indices.y == index ? base + 1 : slot;
+    slot = indices.z == index ? base + 2 : slot;
+    slot = indices.w == index ? base + 3 : slot;
     return slot;
 }
 
-// A 2D texture's slot: the pass's, else the material's.
+// A 2D texture's slot: the pass's 2D and raw ones (0-19), else the material's (MATERIAL_SLOT + 0-6).
 uint find2DTextureSlot(uint index)
 {
-    uint slot = findTextureSlot(index, 0, PASS_TEXTURES + PASS_RAW_TEXTURES);
-    [unroll]
-    for (uint i = 0; i < MATERIAL_TEXTURES + 1; ++i)
-    {
-        if (gMaterialSlots.indices[i / 4][i % 4] == index)
-            slot = MATERIAL_SLOT + i;
-    }
-    return slot;
+    uint slot = NO_TEXTURE_SLOT;
+    slot = matchSlots(gPassSlots.indices[0], index, 0, slot);
+    slot = matchSlots(gPassSlots.indices[1], index, 4, slot);
+    slot = matchSlots(gPassSlots.indices[2], index, 8, slot);
+    slot = matchSlots(gPassSlots.indices[3], index, 12, slot);
+    slot = matchSlots(gPassSlots.indices[4], index, 16, slot);
+    slot = matchSlots(gMaterialSlots.indices[0], index, MATERIAL_SLOT, slot);
+    const uint4 material = gMaterialSlots.indices[1];  // its w is padding
+    slot = material.x == index ? MATERIAL_SLOT + 4 : slot;
+    slot = material.y == index ? MATERIAL_SLOT + 5 : slot;
+    return material.z == index ? MATERIAL_SLOT + 6 : slot;
+}
+
+// A cube's slot (20-26: 3 cubes, 4 raw cubes).
+uint findCubeTextureSlot(uint index)
+{
+    const uint4 last = gPassSlots.indices[6];           // its w is slot 27, the first multisampled one
+    uint slot = matchSlots(gPassSlots.indices[5], index, PASS_CUBE_SLOT, NO_TEXTURE_SLOT);
+    slot = last.x == index ? PASS_CUBE_SLOT + 4 : slot;
+    slot = last.y == index ? PASS_CUBE_SLOT + 5 : slot;
+    return last.z == index ? PASS_CUBE_SLOT + 6 : slot;
+}
+
+// A multisampled color's slot (27-29).
+uint findMsTextureSlot(uint index)
+{
+    const uint4 last = gPassSlots.indices[7];
+    uint slot = gPassSlots.indices[6].w == index ? PASS_MS_SLOT : NO_TEXTURE_SLOT;
+    slot = last.x == index ? PASS_MS_SLOT + 1 : slot;
+    return last.y == index ? PASS_MS_SLOT + 2 : slot;
+}
+
+// A storage image's slot (30-31).
+uint findStorageSlot(uint index)
+{
+    const uint4 last = gPassSlots.indices[7];
+    uint slot = last.z == index ? PASS_STORAGE_SLOT : NO_TEXTURE_SLOT;
+    return last.w == index ? PASS_STORAGE_SLOT + 1 : slot;
 }
 
 // The sample call c(texture, sampler) on the slot's texture; 0 for no slot.
@@ -660,10 +691,10 @@ struct BindlessStorageImage
 
 BindlessTexture getTexture(uint index)              { BindlessTexture result = { find2DTextureSlot(index) }; return result; }
 BindlessTexture getTextureNonUniform(uint index)    { return getTexture(index); }
-BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { findTextureSlot(index, PASS_CUBE_SLOT, PASS_CUBE_TEXTURES + PASS_RAW_CUBE_TEXTURES) }; return result; }
-BindlessMsTexture getMsTexture(uint index)          { BindlessMsTexture result = { findTextureSlot(index, PASS_MS_SLOT, PASS_MS_TEXTURES) }; return result; }
+BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { findCubeTextureSlot(index) }; return result; }
+BindlessMsTexture getMsTexture(uint index)          { BindlessMsTexture result = { findMsTextureSlot(index) }; return result; }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return gPassMsDepthTexture; }
-BindlessStorageImage getStorageImage(uint index)    { BindlessStorageImage result = { findTextureSlot(index, PASS_STORAGE_SLOT, PASS_STORAGE_IMAGES) }; return result; }
+BindlessStorageImage getStorageImage(uint index)    { BindlessStorageImage result = { findStorageSlot(index) }; return result; }
 
 #else
 

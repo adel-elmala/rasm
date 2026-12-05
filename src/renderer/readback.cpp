@@ -344,7 +344,7 @@ namespace rasm
                 pending.buffer = {};
             }
             if (!pending.buffer.isValid() && size > 0)
-                pending.buffer = ctx.createBuffer({.name = "Readback " + std::to_string(pending.handle.index), .usage = BufferUsage::STORAGE, .size = size, .hostReadable = true});
+                pending.buffer = ctx.createBuffer({.name = "Readback " + std::to_string(pending.handle.index), .usage = BufferUsage::TRANSFER, .size = size, .hostReadable = true});
             pending.failed = size == 0 || !pending.buffer.isValid() || !ctx.copyTextureToBuffer(commandBuffer, texture, pending.layer, pending.mip, pending.buffer);
             pending.recorded = !pending.failed;
             if (pending.failed)

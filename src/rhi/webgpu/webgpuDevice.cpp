@@ -1,10 +1,12 @@
 #include "rhi/webgpu/webgpuDevice.h"
+#include "core/cacheFile.h"
 #include "rhi/offscreenSwapchain.h"
 #include "rhi/webgpu/webgpuCommandBuffer.h"
 #include "rhi/webgpu/webgpuSwapchain.h"
 #include "rhi/webgpu/webgpuUtils.h"
 
 #include "dawn/native/DawnNative.h"
+#include "platform/paths.h"
 #include "spdlog/spdlog.h"
 
 #if defined(_WIN32)
@@ -32,7 +34,13 @@ namespace rasm::rhi
         // loader's VK_DRIVER_FILES naming lavapipe), or null, which draws nothing and checks shaders with no GPU
         // (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows.
         constexpr const char *BACKEND_VARIABLE = "RASM_WEBGPU_BACKEND";
+        // Set to 1: WebGPU as a browser has it: Tint's robustness on, and none of Dawn's experimental features
+        // (MultiDrawIndirect, timestamps inside passes), which a native device otherwise takes where the adapter has them.
+        constexpr const char *CORE_VARIABLE = "RASM_WEBGPU_CORE";
         constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
+        constexpr uint32_t BLOB_CACHE_MAGIC = 0x42475752; // "RWGB"
+        constexpr uint32_t BLOB_CACHE_VERSION = 1;
+        constexpr uint64_t MAX_BLOB_CACHE_BYTES = 1ull << 30;
 
         struct AdapterRequest
         {
@@ -90,6 +98,29 @@ namespace rasm::rhi
         }
 
         void onIdle(WGPUQueueWorkDoneStatus /*status*/, WGPUStringView /*message*/, void * /*userdata1*/, void * /*userdata2*/) {}
+
+        // Dawn's blob cache (P46): a file per key in the device's cache folder (userdata), named by the key's hash, which
+        // the file also holds. Dawn asks for the size first (value null), then for the bytes, and keeps what Tint and the
+        // backend's compiler made from the WGSL (HLSL and DXIL, SPIR-V, the Vulkan pipeline cache), so a later run makes its
+        // pipelines without compiling. Dawn may call from several threads: each write renames a whole file.
+        size_t loadBlob(const void *key, size_t keySize, void *value, size_t valueSize, void *userdata)
+        {
+            CacheKey hash;
+            hashBytes(hash, key, keySize);
+            std::vector<uint8_t> payload;
+            if (readCacheFile(*static_cast<const std::filesystem::path *>(userdata) / toHex(hash), BLOB_CACHE_MAGIC, BLOB_CACHE_VERSION, hash, payload) != CacheFileStatus::OK)
+                return 0;
+            if (value != nullptr && valueSize == payload.size())
+                std::memcpy(value, payload.data(), payload.size());
+            return payload.size();
+        }
+
+        void storeBlob(const void *key, size_t keySize, const void *value, size_t valueSize, void *userdata)
+        {
+            CacheKey hash;
+            hashBytes(hash, key, keySize);
+            writeCacheFile(*static_cast<const std::filesystem::path *>(userdata) / toHex(hash), BLOB_CACHE_MAGIC, BLOB_CACHE_VERSION, hash, value, valueSize);
+        }
 
         // Where Dawn looks for the Vulkan loader (vulkan-1.dll), DXC and the D3D12 debug layer besides its own and the
         // executable's folder: the system's. Its last fallback, a bare name, fails on Windows (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
@@ -268,7 +299,7 @@ namespace rasm::rhi
             spdlog::error("WebGPU: no adapter{}{}.", backend == WGPUBackendType_Undefined ? "" : " on ", backend == WGPUBackendType_Undefined ? "" : getBackendName(backend));
             return false;
         }
-        if (!requestDevice())
+        if (!requestDevice(desc.cacheDir))
             return false;
         queue = wgpuDeviceGetQueue(device);
         graphicsQueue = std::make_unique<WebGPUQueue>(*this);
@@ -327,8 +358,11 @@ namespace rasm::rhi
     // Dawn compiles HLSL with DXC on D3D12 when dxcompiler.dll is beside the executable (use_dxc), FXC otherwise.
     bool WebGPUDevice::requestAdapter(WGPUBackendType backend, bool fallback)
     {
-        const char *adapterToggles[] = {"use_dxc"};
-        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .enabledToggleCount = 1, .enabledToggles = adapterToggles};
+        // allow_unsafe_apis lists Dawn's experimental features, which requestDevice takes where they help (not with
+        // RASM_WEBGPU_CORE=1).
+        const char *adapterToggles[] = {"use_dxc", "allow_unsafe_apis"};
+        const bool core = getEnvironment(CORE_VARIABLE) == "1";
+        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .enabledToggleCount = core ? 1u : 2u, .enabledToggles = adapterToggles};
         const WGPURequestAdapterOptions options = {.nextInChain = &toggles.chain,
                                                    .featureLevel = WGPUFeatureLevel_Core,
                                                    .powerPreference = WGPUPowerPreference_HighPerformance,
@@ -345,7 +379,7 @@ namespace rasm::rhi
     // The optional features tier B uses when the adapter has them (development plan, phase 6), and the adapter's limits.
     // Timestamps are not quantized: they measure frames. The device's errors are logged as validation errors, which the
     // scripts count.
-    bool WebGPUDevice::requestDevice()
+    bool WebGPUDevice::requestDevice(const std::string &cacheDir)
     {
         WGPULimits adapterLimits = WGPU_LIMITS_INIT;
         wgpuAdapterGetLimits(adapter, &adapterLimits);
@@ -355,14 +389,47 @@ namespace rasm::rhi
         std::vector<WGPUFeatureName> features;
         const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
                                             WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
-                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2};
+                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2,
+                                            WGPUFeatureName_MultiDrawIndirect, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses};
         for (WGPUFeatureName feature : optional)
         {
             if (wgpuAdapterHasFeature(adapter, feature))
                 features.push_back(feature);
         }
-        const char *deviceToggles[] = {"timestamp_quantization"};
-        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .disabledToggleCount = 1, .disabledToggles = deviceToggles};
+        WGPUAdapterInfo info = {};
+        wgpuAdapterGetInfo(adapter, &info);
+        const WGPUBackendType backendType = info.backendType;
+        const uint32_t vendorID = info.vendorID;
+        const uint32_t deviceID = info.deviceID;
+        wgpuAdapterInfoFreeMembers(info);
+        // Without Tint's robustness every buffer and texture read is the shader's own, as on Vulkan and D3D12: its bounds
+        // checks on each pool word cost the scene passes about a third (05's Scene 1 3.4 ms with them, 2.3 without, Dawn on
+        // D3D12), and make DXC's input larger. Only on Dawn's D3D12 backend: on its Vulkan backend Dawn then gives each
+        // pipeline a VkPipelineRobustnessCreateInfo without the pipelineRobustness feature, which Vulkan's validation
+        // reports (B55). A browser always keeps them: RASM_WEBGPU_CORE=1 does too.
+        const char *disabledToggles[] = {"timestamp_quantization"};
+        const char *enabledToggles[] = {"disable_robustness"};
+        const bool robust = getEnvironment(CORE_VARIABLE) == "1" || backendType != WGPUBackendType_D3D12;
+        WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor},
+                                             .enabledToggleCount = robust ? 0u : 1u,
+                                             .enabledToggles = enabledToggles,
+                                             .disabledToggleCount = 1,
+                                             .disabledToggles = disabledToggles};
+        // Dawn's blob cache in a folder per adapter of the renderer's cache folder (P46).
+        WGPUDawnCacheDeviceDescriptor cacheDesc = {.chain = {.sType = WGPUSType_DawnCacheDeviceDescriptor}, .loadDataFunction = loadBlob, .storeDataFunction = storeBlob, .functionUserdata = &blobFolder};
+        if (!cacheDir.empty())
+        {
+            blobFolder = pathFromUtf8(cacheDir) / fmt::format("webgpu-{}-{:04x}-{:04x}", backendType == WGPUBackendType_D3D12 ? "d3d12" : "vulkan", vendorID, deviceID);
+            std::error_code error;
+            std::filesystem::create_directories(blobFolder, error);
+            if (error)
+                blobFolder.clear();
+            else
+            {
+                pruneCacheFolder(blobFolder, MAX_BLOB_CACHE_BYTES);
+                toggles.chain.next = &cacheDesc.chain;
+            }
+        }
         WGPUDeviceDescriptor deviceDesc = {.nextInChain = &toggles.chain,
                                            .label = toStringView("RASM Device"),
                                            .requiredFeatureCount = features.size(),
@@ -382,6 +449,8 @@ namespace rasm::rhi
         limits = WGPU_LIMITS_INIT;
         wgpuDeviceGetLimits(device, &limits);
         float32Filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
+        multiDraw = wgpuDeviceHasFeature(device, WGPUFeatureName_MultiDrawIndirect);
+        timestampsInPasses = timestamps && wgpuDeviceHasFeature(device, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses);
         return true;
     }
 
@@ -1220,6 +1289,16 @@ namespace rasm::rhi
     WebGPUBindings &WebGPUDevice::getBindings()
     {
         return *bindings;
+    }
+
+    bool WebGPUDevice::hasMultiDraw() const
+    {
+        return multiDraw;
+    }
+
+    bool WebGPUDevice::hasTimestampsInPasses() const
+    {
+        return timestampsInPasses;
     }
 
     uint32_t WebGPUDevice::getUniformAlignment() const

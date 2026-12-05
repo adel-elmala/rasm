@@ -477,7 +477,7 @@ namespace rasm
             const uint64_t size = std::max(copySize, slot.readbackSize * 2);
             if (slot.readback.isValid())
                 ctx.destroyBuffer(slot.readback);
-            slot.readback = ctx.createBuffer({.name = "Pick Readback", .usage = BufferUsage::STORAGE, .size = size, .hostReadable = true});
+            slot.readback = ctx.createBuffer({.name = "Pick Readback", .usage = BufferUsage::TRANSFER, .size = size, .hostReadable = true});
             resources = slot.readback.isValid();
             slot.readbackSize = resources ? size : 0;
         }

@@ -30,7 +30,6 @@ namespace rasm::rhi
         constexpr uint32_t MATERIAL_BINDINGS = MATERIAL_RAW_BINDING + 1;
         constexpr uint32_t UNIFORM_POOL_BINDING = POOL_COUNT + 2;
         constexpr uint32_t POOL_BINDINGS = POOL_COUNT + 3;
-        constexpr uint32_t DRAW_INDICES_FIRST = 1024; // the draw index buffer's first size, doubled as draws need it
         constexpr WGPUShaderStage ALL_STAGES = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
 
         uint64_t alignUp(uint64_t value, uint64_t alignment)
@@ -129,7 +128,7 @@ namespace rasm::rhi
         uniformPool.buffer = wgpuDeviceCreateBuffer(device, &uniformDesc);
         uniformPool.size = UNIFORM_POOL_BYTES + UNIFORM_BINDING_BYTES;
         uniformPool.ranges.reset(UNIFORM_POOL_BYTES);
-        return atomicPool.buffer != nullptr && uniformPool.buffer != nullptr && (!layouts || getDrawGroup(DRAW_INDICES_FIRST - 1) != nullptr);
+        return atomicPool.buffer != nullptr && uniformPool.buffer != nullptr && (!layouts || createDrawGroup());
     }
 
     // Group 0 of each kind, groups 1, 2 and 3, and the pipeline layouts of the four.
@@ -263,6 +262,19 @@ namespace rasm::rhi
         unusedPools = wgpuDeviceCreateBuffer(device, &unusedDesc);
         return default2D != nullptr && defaultCube != nullptr && defaultMs != nullptr && defaultStorage[0] != nullptr && defaultStorage[1] != nullptr && linearSampler != nullptr &&
                nearestSampler != nullptr && unusedPools != nullptr;
+    }
+
+    // Group 3's one draw index, 0: the uniform binding's 16 bytes, which WebGPU makes zero.
+    bool WebGPUBindings::createDrawGroup()
+    {
+        const WGPUBufferDescriptor bufferDesc = {.label = toStringView("Draw Index"), .usage = WGPUBufferUsage_Uniform, .size = 16};
+        drawIndices = wgpuDeviceCreateBuffer(device, &bufferDesc);
+        if (drawIndices == nullptr)
+            return false;
+        const WGPUBindGroupEntry entry = {.binding = 0, .buffer = drawIndices, .offset = 0, .size = 16};
+        const WGPUBindGroupDescriptor groupDesc = {.label = toStringView("Draw Index"), .layout = drawLayout, .entryCount = 1, .entries = &entry};
+        drawGroup = wgpuDeviceCreateBindGroup(device, &groupDesc);
+        return drawGroup != nullptr;
     }
 
     // Pool k holds at least FIRST_POOL_BYTES << k, so a few pools hold a big scene and a small one takes little memory,
@@ -614,46 +626,10 @@ namespace rasm::rhi
         return group.bindGroup;
     }
 
-    // The draw indices' group, which grows (doubling) to hold drawIndex: each index is a 16-byte uniform at a multiple of
-    // the uniform offset alignment. A group made before stays alive in the command buffers that bound it.
-    WGPUBindGroup WebGPUBindings::getDrawGroup(uint32_t drawIndex)
+    // Group 3: the draw's index in its call, 0 for every draw (tier B's shaders find a draw by its instance index).
+    WGPUBindGroup WebGPUBindings::getDrawGroup() const
     {
-        if (drawIndex < drawCapacity)
-            return drawGroup;
-        uint32_t capacity = std::max(drawCapacity, DRAW_INDICES_FIRST);
-        while (capacity <= drawIndex)
-            capacity *= 2;
-        const uint32_t stride = limits.minUniformBufferOffsetAlignment;
-        std::vector<uint32_t> words(static_cast<size_t>(capacity) * stride / 4, 0);
-        for (uint32_t i = 0; i < capacity; ++i)
-            words[static_cast<size_t>(i) * stride / 4] = i;
-        const WGPUBufferDescriptor bufferDesc = {.label = toStringView("Draw Indices"), .usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = words.size() * 4};
-        WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &bufferDesc);
-        if (buffer == nullptr)
-            return nullptr;
-        wgpuQueueWriteBuffer(queue, buffer, 0, words.data(), words.size() * 4);
-        const WGPUBindGroupEntry entry = {.binding = 0, .buffer = buffer, .offset = 0, .size = 16};
-        const WGPUBindGroupDescriptor groupDesc = {.label = toStringView("Draw Indices"), .layout = drawLayout, .entryCount = 1, .entries = &entry};
-        WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &groupDesc);
-        if (group == nullptr)
-        {
-            wgpuBufferRelease(buffer);
-            return nullptr;
-        }
-        if (drawGroup != nullptr)
-        {
-            wgpuBindGroupRelease(drawGroup);
-            wgpuBufferRelease(drawIndices);
-        }
-        drawIndices = buffer;
-        drawGroup = group;
-        drawCapacity = capacity;
         return drawGroup;
-    }
-
-    uint32_t WebGPUBindings::getDrawOffset(uint32_t drawIndex) const
-    {
-        return drawIndex * limits.minUniformBufferOffsetAlignment;
     }
 
     // The pass and material groups that hold one of the views go: they would keep the texture's memory, and a bind group
