@@ -781,7 +781,7 @@
 
 <div class="callout">
   <strong>MultiDrawIndirect, where Dawn has it</strong>
-  <p>Dawn's <samp>MultiDrawIndirect</samp> draws many records in one call. It is an experimental Dawn feature behind the toggle <samp>allow_unsafe_apis</samp>, which a browser does not have, so it is only an extra: a native device asks for it, and the core path, one indirect draw per record, stays for browsers (and for a run with <samp>RASM_WEBGPU_CORE=1</samp>). It needs no draw index: tier B's shaders find a draw by its instance index, and group 3's draw index is 0 for every draw. Measured on the RTX 3060: example 09's CPU work 1.34 → 0.80 ms on Dawn's D3D12 backend; its GPU frame 0.06 to 0.09 ms longer there (Dawn checks the multi-draw's records in a compute pass), shorter on Dawn's Vulkan backend.</p>
+  <p>Dawn's <samp>MultiDrawIndirect</samp> draws many records in one call. It is an experimental Dawn feature behind the toggle <samp>allow_unsafe_apis</samp>, which a browser does not have, so it is only an extra: a native device on Dawn's Vulkan backend asks for it, and the core path, one indirect draw per record, stays for browsers (and for a run with <samp>RASM_WEBGPU_CORE=1</samp>). It needs no draw index: tier B's shaders find a draw by its instance index, and group 3's draw index is 0 for every draw. Measured on the RTX 3060: example 09's CPU work 1.34 → 0.80 ms on Dawn's D3D12 backend, but its GPU frame 0.2 ms longer there (Dawn checks each multi-draw's records in a compute pass first, and every scene and shadow pass took longer), so RASM leaves it out on D3D12; on Dawn's Vulkan backend it is shorter on both.</p>
 </div>
 
 <h3>What the shader compiler finishes</h3>
@@ -878,13 +878,31 @@
 
 <p><code>tools/perf_compare.py</code> <samp>--backend d3d12,webgpu --timers</samp> times the examples on every backend, one column per Dawn backend (<samp>--dawn</samp>), and every pass. Phase 6 PR 12b's run on the RTX 3060 (Release, 1920 x 1080, milliseconds, median of the runs):</p>
 
-<!-- SPEED-TABLE -->
+<table>
+  <tr><th>Example</th><th>Time</th><th>Vulkan</th><th>D3D12</th><th>Dawn on D3D12</th><th>Dawn on Vulkan</th><th>Dawn on Vulkan before PR 12b</th></tr>
+  <tr><td>02_gltf</td><td>GPU frame</td><td>0.486</td><td>0.495</td><td>0.607</td><td>0.708</td><td>1.298</td></tr>
+  <tr><td>02_gltf</td><td>CPU work</td><td>0.065</td><td>0.101</td><td>0.270</td><td>0.205</td><td>0.326</td></tr>
+  <tr><td>05_city</td><td>GPU frame</td><td>2.357</td><td>2.182</td><td>3.075</td><td>4.394</td><td>5.746</td></tr>
+  <tr><td>05_city</td><td>CPU work</td><td>0.736</td><td>0.738</td><td>1.026</td><td>1.228</td><td>1.656</td></tr>
+  <tr><td>09_gltf_materials</td><td>GPU frame</td><td>1.173</td><td>1.102</td><td>2.781</td><td>2.854</td><td>6.617</td></tr>
+  <tr><td>09_gltf_materials</td><td>CPU work</td><td>0.224</td><td>0.233</td><td>1.393</td><td>1.060</td><td>1.984</td></tr>
+  <tr><td>11_many_lights</td><td>GPU frame</td><td>2.882</td><td>3.684</td><td>4.878</td><td>4.901</td><td>7.611</td></tr>
+  <tr><td>11_many_lights</td><td>CPU work</td><td>0.704</td><td>0.925</td><td>1.368</td><td>1.324</td><td>2.190</td></tr>
+  <tr><td>26_picking</td><td>GPU frame</td><td>1.004</td><td>0.894</td><td>1.625</td><td>2.121</td><td>3.276</td></tr>
+  <tr><td>26_picking</td><td>CPU work</td><td>0.209</td><td>0.220</td><td>0.612</td><td>0.583</td><td>4.321</td></tr>
+  <tr><td>31_oit</td><td>GPU frame</td><td>1.537</td><td>1.331</td><td>2.229</td><td>2.780</td><td>4.057</td></tr>
+  <tr><td>31_oit</td><td>CPU work</td><td>0.326</td><td>0.293</td><td>0.597</td><td>0.831</td><td>1.354</td></tr>
+  <tr><td>38_particles</td><td>GPU frame</td><td>2.217</td><td>2.322</td><td>4.372</td><td>4.192</td><td>9.709</td></tr>
+  <tr><td>38_particles</td><td>CPU work</td><td>0.477</td><td>0.543</td><td>1.164</td><td>1.168</td><td>2.545</td></tr>
+  <tr><td>39_decals</td><td>GPU frame</td><td>1.421</td><td>1.392</td><td>3.252</td><td>3.153</td><td>6.119</td></tr>
+  <tr><td>39_decals</td><td>CPU work</td><td>0.274</td><td>0.333</td><td>0.878</td><td>0.872</td><td>1.634</td></tr>
+</table>
 
 <p>What PR 12b found, by measuring each pass on every backend:</p>
 <ul>
   <li><b>The slot lookup</b> was the slow part of every pass that samples a texture: a loop that read <code>gPassSlots</code> at a variable index. With every word read at a fixed place, Tone Map, Hi-Z and Bloom take about Vulkan's time on both Dawn backends (<code>P45</code>, <code>P47</code>). Dawn's barriers were not the cause: they are the ones RASM's Vulkan backend places.</li>
   <li><b>Tint's robustness</b>, a bounds check on every pool word, cost the scene passes about a third. RASM turns it off on Dawn's D3D12 backend; on its Vulkan backend Dawn would then break a Vulkan rule (<code>B55</code>), so robustness stays there.</li>
-  <li><b>The CPU</b> pays Dawn's checks on every call, and its translation of the commands at submit: 0.2 to 0.3 ms a frame in a small scene (02), where Vulkan takes 0.08. MultiDrawIndirect and draw slots by texture set make one call of many records (09's CPU work 1.3 → 0.8 ms on Dawn's D3D12 backend).</li>
+  <li><b>The CPU</b> pays Dawn's checks on every call, and its translation of the commands at submit: 0.2 to 0.3 ms a frame in a small scene (02), where Vulkan takes 0.08. MultiDrawIndirect (on Dawn's Vulkan backend) and draw slots by texture set make one call of many records (09's CPU work 1.0 → 0.67 ms on Dawn's Vulkan backend).</li>
   <li><b>What is left</b> is the textures: each sample goes through its slot's switch. In 09, the opaque draws take 1.0 ms with their samples and 0.53 with every sample replaced by a constant (Vulkan: 0.30 with them), the see-through ones 0.79 and 0.05. A smaller switch or the derivatives taken outside it changed little. Bindless textures would remove the switch; core WebGPU has none yet. 11's light loop (pool reads through a switch) is the other gap.</li>
 </ul>
 
