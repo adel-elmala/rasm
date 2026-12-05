@@ -583,7 +583,7 @@ namespace rasm::rhi
     }
 
     // WebGPU copies rows at multiples of 256 bytes: a frame whose rows are not goes through a buffer of padded rows and
-    // then a copy per row into dst, rows packed. The padded buffer is released at once: the command buffer keeps it.
+    // then a copy per row into dst, rows packed. The padded rows' buffer stays with the command buffer for the next readback.
     void WebGPUCommandBuffer::copyFromTexture(Texture *src, TextureUsage /*state*/, uint32_t layer, uint32_t mip, Buffer *dst, uint64_t dstOffset, uint32_t width, uint32_t height)
     {
         endComputePass();

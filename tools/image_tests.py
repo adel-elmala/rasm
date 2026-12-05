@@ -205,12 +205,18 @@ def make_shards(exe, selected, jobs):
 
 # Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
 # result lines of every shard in the tests' order, and the total.
+# A process's cache folder (--cache-dir) is a subfolder of its own: on Windows a file one process reads cannot be
+# replaced by another's write, which logs a warning.
 def run_shards(command, env, shards, jobs):
-    def run(shard):
-        return subprocess.run(command + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    def run(index, shard):
+        own = list(command)
+        if "--cache-dir" in own:
+            at = own.index("--cache-dir") + 1
+            own[at] = str(Path(own[at]) / f"shard-{index}")
+        return subprocess.run(own + ["--scenes", ",".join(shard)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace")
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        results = list(pool.map(run, shards))
+        results = list(pool.map(run, range(len(shards)), shards))
     logs = [result.stdout for result in results]
     rows = []
     notes = []
@@ -322,8 +328,8 @@ def main():
             print(f"shaders from {fresh[0].relative_to(ROOT)}")
         else:
             print(f"no DXIL pack newer than shaders/ and rasm-cook ({', '.join(str(p.relative_to(ROOT)) for p in packs)}): every shader is compiled")
-    # Dawn compiles each pipeline's WGSL again in every process (P46): WebGPU runs share a cache folder, where Dawn's blob
-    # cache keeps what Tint and the backend's compiler made (a folder per adapter) for the other processes and the next run.
+    # Dawn compiles each pipeline's WGSL when it is made (P46): WebGPU runs get a cache folder, where Dawn's blob cache keeps
+    # what Tint and the backend's compiler made (a folder per adapter) for the next pipeline and the next run.
     if webgpu:
         command += ["--cache-dir", str(ROOT / "build" / args.preset / "image-test-cache")]
     if args.update:

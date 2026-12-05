@@ -193,9 +193,12 @@ jobs:
       # request and a push to main run --suite pr, one or two tests per feature and path; only the weekly run and a manual
       # one run them all (about 2 hours on the runner's 4 threads: lavapipe compiles Dawn's large uber shaders slowly, P46).
       # Dawn is the vcpkg build that takes longest (about 5 minutes on 24 hardware threads, so half an hour or more on the
-      # runner's 4), once: the vcpkg cache keeps it.
+      # runner's 4), once: the vcpkg cache keeps it. RASM_WEBGPU_CORE=1: core WebGPU, as a browser has it (no Dawn-only
+      # features, robustness on), the path that must always work; the GPU runs on a developer's machine take the others.
       - name: WebGPU image tests on lavapipe
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && contains(matrix.options, 'RASM_WEBGPU') }}
+        env:
+          RASM_WEBGPU_CORE: "1"
         run: python tools/image_tests.py --backend webgpu --lavapipe --preset ${{ matrix.release }} ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--suite pr' || '' }}
 
       # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches

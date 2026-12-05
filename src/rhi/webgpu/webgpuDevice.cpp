@@ -103,16 +103,29 @@ namespace rasm::rhi
         // the file also holds. Dawn asks for the size first (value null), then for the bytes, and keeps what Tint and the
         // backend's compiler made from the WGSL (HLSL and DXIL, SPIR-V, the Vulkan pipeline cache), so a later run makes its
         // pipelines without compiling. Dawn may call from several threads: each write renames a whole file.
+        // The first call keeps the bytes it read for the second (Dawn makes both on one thread), so a file another process
+        // writes in between cannot change the size Dawn asked for.
         size_t loadBlob(const void *key, size_t keySize, void *value, size_t valueSize, void *userdata)
         {
+            thread_local CacheKey loadedKey;
+            thread_local std::vector<uint8_t> loaded;
             CacheKey hash;
             hashBytes(hash, key, keySize);
-            std::vector<uint8_t> payload;
-            if (readCacheFile(*static_cast<const std::filesystem::path *>(userdata) / toHex(hash), BLOB_CACHE_MAGIC, BLOB_CACHE_VERSION, hash, payload) != CacheFileStatus::OK)
+            if (value == nullptr || hash != loadedKey)
+            {
+                loaded.clear();
+                loadedKey = hash;
+                if (readCacheFile(*static_cast<const std::filesystem::path *>(userdata) / toHex(hash), BLOB_CACHE_MAGIC, BLOB_CACHE_VERSION, hash, loaded) != CacheFileStatus::OK)
+                    loaded.clear();
+            }
+            if (value == nullptr)
+                return loaded.size();
+            if (valueSize != loaded.size())
                 return 0;
-            if (value != nullptr && valueSize == payload.size())
-                std::memcpy(value, payload.data(), payload.size());
-            return payload.size();
+            std::memcpy(value, loaded.data(), loaded.size());
+            loadedKey = {};
+            loaded = std::vector<uint8_t>();
+            return valueSize;
         }
 
         void storeBlob(const void *key, size_t keySize, const void *value, size_t valueSize, void *userdata)

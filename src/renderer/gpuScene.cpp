@@ -1198,7 +1198,7 @@ namespace rasm
             }
         }
         if (!ctx.hasIndirectDrawCount())
-            buildDrawSlots(drawList, *gpuScene, getTextureSets());
+            buildDrawSlots(drawList, *gpuScene, getTextureSets(drawList));
 
         drawList.staleSlots = static_cast<uint8_t>((1u << MAX_FRAMES_IN_FLIGHT) - 1);
     }
@@ -3150,20 +3150,24 @@ namespace rasm
         textures[MAX_TEXTURE_SLOTS] = material.terrain.heights;
     }
 
-    // Tier B: for each material, the first material whose material group binds the same textures (buildDrawSlots).
-    std::vector<uint32_t> Renderer::getTextureSets() const
+    // Tier B: for each material the draw list draws, the first of them whose material group binds the same textures
+    // (buildDrawSlots); UINT32_MAX for the others.
+    std::vector<uint32_t> Renderer::getTextureSets(const SceneDrawList &drawList) const
     {
-        std::vector<uint32_t> sets(registry.materials.size(), 0);
+        std::vector<uint32_t> sets(registry.materials.size(), UINT32_MAX);
         std::map<std::vector<uint64_t>, uint32_t> found;
         std::vector<uint64_t> key;
-        for (size_t i = 0; i < registry.materials.size(); ++i)
+        for (const gfx::DrawInfo &draw : drawList.draws)
         {
+            const uint32_t material = gpuScene->instanceMaterials[draw.firstInstance];
+            if (material >= sets.size() || sets[material] != UINT32_MAX)
+                continue;
             TextureHandle textures[MAX_TEXTURE_SLOTS + 1] = {};
-            getMaterialGroupTextures(registry.materials[i], textures);
+            getMaterialGroupTextures(registry.materials[material], textures);
             key.clear();
             for (const TextureHandle &texture : textures)
                 key.insert(key.end(), {texture.index, texture.generation});
-            sets[i] = found.try_emplace(key, static_cast<uint32_t>(i)).first->second;
+            sets[material] = found.try_emplace(key, material).first->second;
         }
         return sets;
     }
