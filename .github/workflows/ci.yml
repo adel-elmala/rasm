@@ -5,7 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Weekly, so the full D3D12 image tests on WARP run even in a week with no push to main.
+  # Weekly, so the full D3D12 image tests on WARP run even in a week with no push to main, and the full WebGPU ones,
+  # which only this run and a manual one take.
   schedule:
     - cron: "0 4 * * 1"
 
@@ -189,12 +190,13 @@ jobs:
 
       # WebGPU through Dawn's Vulkan backend on the same lavapipe (RASM_WEBGPU, the Windows job only): the image tests
       # against the same goldens, with WebGPU tolerances (webgpuSkip would list a test WebGPU cannot draw; none). A pull
-      # request runs --suite pr, one or two tests per feature and path (30 minutes on 4 threads: lavapipe compiles Dawn's
-      # large uber shaders slowly, P46); a push to main, a manual run and the weekly one run them all (about 2 hours). Dawn is the vcpkg build that takes longest (about 5 minutes on 24 hardware threads, so half an hour or more on
-      # the runner's 4), once: the vcpkg cache keeps it.
+      # request and a push to main run --suite pr, one or two tests per feature and path; only the weekly run and a manual
+      # one run them all (about 2 hours on the runner's 4 threads: lavapipe compiles Dawn's large uber shaders slowly, P46).
+      # Dawn is the vcpkg build that takes longest (about 5 minutes on 24 hardware threads, so half an hour or more on the
+      # runner's 4), once: the vcpkg cache keeps it.
       - name: WebGPU image tests on lavapipe
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && contains(matrix.options, 'RASM_WEBGPU') }}
-        run: python tools/image_tests.py --backend webgpu --lavapipe --preset ${{ matrix.release }} ${{ github.event_name == 'pull_request' && '--suite pr' || '' }}
+        run: python tools/image_tests.py --backend webgpu --lavapipe --preset ${{ matrix.release }} ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--suite pr' || '' }}
 
       # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches
       # pinned by SHA-256 (test only, never shipped): every image test, against the lavapipe goldens with D3D12 tolerances,
