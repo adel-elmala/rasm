@@ -265,6 +265,6 @@ RasmLab.register("webgpu-pass-slots", function (lab) {
         else if (found < 0)
             note.set("The pass did not name that texture: tier B samples only what the pass binds (RenderContext::setPassTextures) and the draw slot's material (setMaterialTextures).", "bad");
         else
-            note.set("The index stays the bindless one the CPU wrote: the shader compares it with the slots' words, then a switch picks the bound texture.", "ok");
+            note.set("The index stays the bindless one the CPU wrote: the shader compares it with the slots' words, a row of four at a time at fixed places, then a switch picks the bound texture.", "ok");
     });
 });

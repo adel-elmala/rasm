@@ -349,6 +349,8 @@
   <figcaption>A timestamp between passes is the end of an empty compute pass. An end-of-pass write waits for the work before it.</figcaption>
 </figure>
 
+<p>Dawn also has <b>timestamps inside passes</b>, an experimental feature (<samp>chromium-experimental-timestamp-query-inside-passes</samp>, behind <samp>allow_unsafe_apis</samp>): <samp>writeTimestamp</samp> on a render pass, a compute pass or the command encoder, so a timer needs no empty pass and may begin and end inside a render pass. A browser has none of it.</p>
+
 <h2 id="wgsl"><span class="n">8</span>WGSL: what a shader cannot do</h2>
 
 <p>WGSL is WebGPU's shading language. A shader written in another language (HLSL, Slang) is translated to it. The differences that matter for a GPU-driven renderer:</p>
@@ -424,6 +426,9 @@
   <div><dt>Frame times are round numbers</dt><dd>Dawn quantizes timestamps by default, as browsers do against timing attacks. Turn the toggle <samp>timestamp_quantization</samp> off natively.</dd></div>
   <div><dt>A uniform array is twice its size</dt><dd>In a uniform buffer each array element takes a 16-byte row, as in a D3D12 constant buffer. Use vectors (<samp>vec2&lt;u32&gt;</samp>) for small arrays.</dd></div>
   <div><dt>A group is not bound after a pipeline switch (Dawn on Vulkan)</dt><dd>Dawn gives a pipeline that writes <samp>frag_depth</samp> or shades per sample a Vulkan pipeline layout of its own, but binds again only the groups set since the switch. Vulkan's validation layer under Dawn reports <samp>VUID-vkCmdDraw*-None-08600</samp> and the device is lost. Set every group again after a switch, each with a dynamic offset (a group set again with none, and the same object, does not count; a <samp>null</samp> group is not recorded).</dd></div>
+  <div><dt>Every pass that samples a texture is slow</dt><dd>The shader read a uniform array at a variable index (a loop over a slot table): on Dawn's Vulkan backend each lookup cost a full-screen pass 0.2 to 0.3 ms. Read each word at a constant offset.</dd></div>
+  <div><dt>The first frame takes minutes</dt><dd>Dawn compiles each pipeline's WGSL when it is made, and again for each pipeline that differs only in its state (a cull mode), with no cache unless the device has one. Give the device Dawn's blob cache (<samp>DawnCacheDeviceDescriptor</samp>) and keep it on disk.</dd></div>
+  <div><dt>Buffer reads cost more than on Vulkan</dt><dd>Tint's robustness clamps every index into a storage buffer. A browser always keeps it; a native program that trusts its shaders can turn it off (<samp>disable_robustness</samp>). On Dawn's Vulkan backend that toggle makes Dawn give each pipeline a <samp>VkPipelineRobustnessCreateInfo</samp> without the <samp>pipelineRobustness</samp> feature, which Vulkan's validation reports, so RASM turns it off on the D3D12 backend only.</dd></div>
   <div><dt>A dynamic offset is refused</dt><dd>It is not a multiple of <samp>minUniformBufferOffsetAlignment</samp>, which differs per adapter (16 to 256 bytes). Read the limit; never assume 256 or 16.</dd></div>
 </dl>
 
@@ -584,28 +589,28 @@
 <p>Core WebGPU has no array of every texture, and WGSL keeps no texture in a variable. So a pass names the textures it samples, and the command buffer binds them as group 1 (<code>RenderContext::setPassTextures</code>, <code>CommandBuffer::setPassTextures</code>). The render graph names every texture a pass reads, and a compute pass's storage target as its storage images (bloom, TAA, the MSAA resolve); the scene passes add the environment's, the textures of the sorted see-through draws and, in a view with decals, the decals' maps (<code>Renderer::addSceneTextures</code>), the particle passes the emitters' textures, the weighted composite the weighted target's colors, the UI ImGui's and the application's textures its images show (<code>getUiTexture</code>), the environment bake its storage images (<code>addPassStorageImages</code>). The other materials' textures are a group of their own (below). On Vulkan and D3D12 the calls do nothing: <code>DeviceFacts::passTextures</code> is false.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="The Present pass of example 01 reads composite_rt's two colors, bindless indices 12 and 13. Each takes the next 2D slot: slot 0 holds 12, slot 1 holds 13. gPassSlots, a uniform of 16 words, holds those indices. The shader calls getTexture(13): find2DTextureSlot compares 13 with words 0 to 9, then with the material group's 6 words, and finds slot 1. Sample then runs a switch on the slot, whose case 1 samples gPassTexture1 with gPassSampler1.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The Present pass of example 01 reads composite_rt's two colors, bindless indices 12 and 13. Each takes the next 2D slot: slot 0 holds 12, slot 1 holds 13. gPassSlots, a uniform of 32 words, holds those indices. The shader calls getTexture(13): find2DTextureSlot compares 13 with words 0 to 19, four at a time, then with the material group's 7 words, and finds slot 1. Sample then runs a switch on the slot, whose case 1 samples gPassTexture1 with gPassSampler1.">
     <text x="20" y="22" class="small t-faint">the pass reads (render graph)</text>
     <rect x="20" y="32" width="170" height="34" rx="4" class="shader"/><text x="105" y="54" class="mid small mono">color · index 12</text>
     <rect x="20" y="74" width="170" height="34" rx="4" class="shader"/><text x="105" y="96" class="mid small mono">mask · index 13</text>
     <line x1="190" y1="49" x2="246" y2="49" class="arrow" marker-end="url(#ah)"/>
     <line x1="190" y1="91" x2="246" y2="91" class="arrow" marker-end="url(#ah)"/>
 
-    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 27)</text>
+    <text x="250" y="22" class="small t-faint">gPassSlots (group 1, binding 43)</text>
     <g class="small mono">
       <rect x="250" y="32" width="56" height="34" rx="3" class="shader"/><text x="278" y="54" class="mid">12</text>
       <rect x="250" y="74" width="56" height="34" rx="3" class="shader"/><text x="278" y="96" class="mid">13</text>
     </g>
     <text x="320" y="54" class="small">slot 0 → gPassTexture0</text>
     <text x="320" y="96" class="small">slot 1 → gPassTexture1</text>
-    <text x="250" y="130" class="small t-faint">slots 2-9: none (0xFFFFFFFF), 1 x 1 placeholders bound</text>
+    <text x="250" y="130" class="small t-faint">slots 2-19: none (0xFFFFFFFF), 1 x 1 placeholders bound</text>
 
     <rect x="20" y="152" width="720" height="84" rx="6" class="box"/>
-    <text x="36" y="176" class="small mono">getTexture(pc.indices[1])          // 13: the 10 words, then the material's 6 → slot 1</text>
+    <text x="36" y="176" class="small mono">getTexture(pc.indices[1])          // 13: rows 0-4 of 4 words, then the material's 7 → slot 1</text>
     <text x="36" y="198" class="small mono">  .Sample(uv)  →  switch (slot) { case 0: gPassTexture0.Sample(gPassSampler0, uv) ...</text>
     <text x="36" y="220" class="small mono">                                  case 1: gPassTexture1.Sample(gPassSampler1, uv) ... }</text>
   </svg>
-  <figcaption>The index a shader gets stays the bindless one the CPU wrote (<code>getBindlessTextureIndex</code>), so the shaders and the CPU structs are the same on every backend. Each sample switches on the slot it found.</figcaption>
+  <figcaption>The index a shader gets stays the bindless one the CPU wrote (<code>getBindlessTextureIndex</code>), so the shaders and the CPU structs are the same on every backend. The lookup reads every word at a fixed place, a row of four at a time (<code>matchSlots</code>): a loop that read the words at a variable index made every pass that samples a texture 0.2 to 0.3 ms slower on Dawn's Vulkan backend (<code>P45</code>). Each sample switches on the slot it found.</figcaption>
 </figure>
 
 <p>Each texture takes the next slot of its kind (<code>WebGPUBindings::getPassGroup</code>): 12 2D textures that filter, 8 raw ones (depth, such as shadow maps, 32-bit floats where <samp>float32-filterable</samp> is missing, and 16-bit UNORM), which share one nearest sampler, 3 cubes that filter, 4 raw cubes (a point light's shadow, with the nearest sampler), 3 multisampled colors (a weighted target's sums, coverage and motion) and a multisampled depth, 2 storage images. A stage has 16 samplers, so the 12 2D slots share 6: slot <i>k</i> reads with sampler <i>k</i> mod 6, and a texture takes the first free slot whose sampler is unset or its own (the one it was put in the bindless set with, <code>updateBindlessTexture</code>). The words of <code>gPassSlots</code>: 0-11 2D, 12-19 raw, 20-22 cubes, 23-26 raw cubes, 27-29 multisampled, 30-31 storage images. A texture past its kind's slots, or a seventh sampler, is left out with an error and samples as 0. A sample in a switch is not in uniform control flow, which WGSL calls an error for derivatives: the shader compiler puts <samp>diagnostic(off, derivative_uniformity)</samp> first, the rule of SPIR-V and DXIL.</p>
@@ -674,7 +679,7 @@
 
 <h3>Culling into draw slots</h3>
 
-<p>On Vulkan and D3D12 the cull shader packs each run's visible draws and the GPU counts them: one <code>drawIndexedIndirectCount</code> per run. Core WebGPU has no draw count, so the CPU must issue every indirect draw itself, and it does not know how many draws are visible. RASM cuts each run into <b>draw slots</b>: a stretch of draws with one material and one geometry (<code>buildDrawSlots</code> sorts a run by material, then by first index). A slot has <b>min(draws, LODs)</b> records: each is one instanced indirect draw of the slot's visible draws at one LOD. The CPU knows the slots and the records; the GPU fills in how many instances each record draws.</p>
+<p>On Vulkan and D3D12 the cull shader packs each run's visible draws and the GPU counts them: one <code>drawIndexedIndirectCount</code> per run. Core WebGPU has no draw count, so the CPU must issue every indirect draw itself, and it does not know how many draws are visible. RASM cuts each run into <b>draw slots</b>: a stretch of draws with one material group and one geometry (<code>buildDrawSlots</code> sorts a run by texture set, then by first index). A draw reads its material's values through its instance and only its textures from the group, so materials with the same textures share slots (<code>Renderer::getTextureSets</code>): example 09's glass cubes, a material each, are one slot. A slot has <b>min(draws, LODs)</b> records: each is one instanced indirect draw of the slot's visible draws at one LOD. The CPU knows the slots and the records; the GPU fills in how many instances each record draws.</p>
 
 <div class="legend">
   <span><i class="mem"></i>the draw list (CPU-built)</span>
@@ -763,11 +768,11 @@
 </figure>
 
 <ol class="flow">
-  <li class="cpu"><b>buildDrawSlots</b> (CPU, when the draw list is rebuilt): sort each run by material, then first index; cut it into slots; give each slot its records. Per draw its slot, per slot <code>{firstDraw, drawCount, firstRecord, recordCount}</code>, after the draws in the draw list's buffer.</li>
+  <li class="cpu"><b>buildDrawSlots</b> (CPU, when the draw list is rebuilt): sort each run by texture set, then first index; cut it into slots; give each slot its records. Per draw its slot, per slot <code>{firstDraw, drawCount, firstRecord, recordCount}</code>, after the draws in the draw list's buffer.</li>
   <li class="shader"><b>countMain</b>: cull, pick the LOD, then <code>atomicAdd</code> on the slot's count for that LOD (<code>slotCountsPtr</code>, 8 words a slot, in the atomic pool); the value it returns is the draw's rank.</li>
   <li class="shader"><b>writeMain</b>: place = the slot's first draw + the counts of the finer LODs + the rank, so each LOD's draws lie together.</li>
   <li class="shader"><b>slotMain</b> (a thread per slot): a record per LOD with visible draws, finest first, <code>instanceCount</code> = the count, <code>firstInstance</code> = its first place; the other records draw nothing.</li>
-  <li class="cpu"><b>drawRunSlots</b>: per slot, the material group when the material changed, then one <code>drawIndexedIndirect</code> per record.</li>
+  <li class="cpu"><b>drawRunSlots</b>: the material group when the texture set changes, then the records of that set's slots, which lie together, in one <code>drawIndexedIndirect</code> call: one MultiDrawIndirect where the device has it, else an indirect draw per record.</li>
 </ol>
 
 <p>A draw's <code>firstInstance</code> is its instance row on Vulkan and D3D12. Here it is the place of the record's first draw, and WGSL's <samp>instance_index</samp> counts from it, so a vertex shader finds its <code>DrawInfo</code> at <code>drawInfoPtr</code>[<samp>instance_index</samp>] (<code>getSceneDrawIndex</code> in <code>core.slang</code>, which is <code>getDrawIndex</code> on SPIR-V and DXIL), and its instance row in that <code>DrawInfo</code>. The records sit after the visible draws in the view's visible-draw buffer (<code>slotRecordsPtr</code>). Each record is drawn alone, with a count of 1, so group 3's draw index stays 0.</p>
@@ -775,8 +780,8 @@
 <p>Two runs keep their places: the sorted see-through run, which the GPU sorts after culling, and the point run. Each of their draws is a slot of one record. They are packed and sorted as on Vulkan, and record <var>i</var> draws place <var>i</var> when the run has that many visible draws. Depth-only views (the shadow cascades) cull and draw the same way. Meshlets are off on tier B: their draws need a count. Tier B never draws unculled: when a cull pipeline fails, the view draws nothing and logs an error.</p>
 
 <div class="callout">
-  <strong>Why not MultiDrawIndirect?</strong>
-  <p>Dawn's <samp>MultiDrawIndirect</samp> would draw a run's records in one call with a count. It is a Dawn feature behind the toggle <samp>allow_unsafe_apis</samp>, which a browser does not have. RASM keeps to core WebGPU, so the same path runs in a browser build: one indirect draw per record.</p>
+  <strong>MultiDrawIndirect, where Dawn has it</strong>
+  <p>Dawn's <samp>MultiDrawIndirect</samp> draws many records in one call. It is an experimental Dawn feature behind the toggle <samp>allow_unsafe_apis</samp>, which a browser does not have, so it is only an extra: a native device asks for it, and the core path, one indirect draw per record, stays for browsers (and for a run with <samp>RASM_WEBGPU_CORE=1</samp>). It needs no draw index: tier B's shaders find a draw by its instance index, and group 3's draw index is 0 for every draw. Measured on the RTX 3060: example 09's CPU work 1.34 → 0.80 ms on Dawn's D3D12 backend; its GPU frame 0.06 to 0.09 ms longer there (Dawn checks the multi-draw's records in a compute pass), shorter on Dawn's Vulkan backend.</p>
 </div>
 
 <h3>What the shader compiler finishes</h3>
@@ -861,38 +866,26 @@
   <tr><td>Points</td><td>a compute raster with 64-bit atomics</td><td>triangles, the depth written by the pixel shader (<samp>SV_Depth</samp>)</td><td>28, 29: single pixels of tiny points, 1.4 % of the frame</td></tr>
   <tr><td>Meshlets</td><td>mesh shaders, or vertex pulling with a draw count</td><td>the run drawn whole, one warning when asked (<code>D80</code>)</td><td>18: the same frame</td></tr>
   <tr><td>Shader pack</td><td>SPIR-V and DXIL packs</td><td>none: Slang compiles WGSL at run time (<code>D81</code>)</td><td>34 leaves its pack out</td></tr>
-  <tr><td>GPU timers inside a pass</td><td>yes</td><td>read 0: timestamps at pass boundaries only (<code>D82</code>)</td><td>the stats of 30 and 38</td></tr>
+  <tr><td>A draw's index in its indirect call</td><td><code>getCallDrawIndex</code> counts the records of a call</td><td>0 for every record, so a call can be one MultiDrawIndirect: shaders find a draw by its instance index (<code>getIndirectInstanceIndex</code>, <code>D83</code>)</td><td>none of RASM's passes</td></tr>
+  <tr><td>GPU timers inside a pass</td><td>yes</td><td>with Dawn's experimental timestamps inside passes (a native Dawn), yes; in core WebGPU they read 0: timestamps at pass boundaries only (<code>D82</code>)</td><td>the stats of 30 and 38 with <samp>RASM_WEBGPU_CORE=1</samp></td></tr>
   <tr><td>UI on a window, see-through parts</td><td>blended in sRGB values</td><td>Dawn on Vulkan: in linear light, its surface has no UNORM view (<code>D73</code>)</td><td>19: the UI window's background is lighter</td></tr>
-  <tr><td>First frame</td><td>seconds</td><td>Dawn on D3D12 makes each big pipeline with DXC, no cache between runs (<code>P46</code>): 1.5 to 20 minutes</td><td>31, 30, 26, 32, 27 take longest</td></tr>
+  <tr><td>First frame</td><td>seconds</td><td>Dawn on D3D12 makes each big pipeline with DXC the first time: 1.5 to 2 minutes, then seconds from Dawn's blob cache (<code>P46</code>)</td><td>31, 30, 26 take longest</td></tr>
 </table>
 
 <p>Nothing is skipped: no example and no image test is left out on WebGPU.</p>
 
 <h3>Speed</h3>
 
-<p>WebGPU's speed is PR 12b's work. PR 12a's larger pass groups made its frames 25 to 50 % slower than PR 11's below (each pass that reads a drawn target about 0.11 ms more, <code>P47</code>). <code>tools/perf_compare.py</code> <samp>--backend webgpu</samp> times the examples against Vulkan, one column per Dawn backend (<samp>--dawn</samp>). On the RTX 3060, Dawn's Vulkan backend runs full-screen passes 4 to 5 times as long as Vulkan (<code>P45</code>).</p>
+<p><code>tools/perf_compare.py</code> <samp>--backend d3d12,webgpu --timers</samp> times the examples on every backend, one column per Dawn backend (<samp>--dawn</samp>), and every pass. Phase 6 PR 12b's run on the RTX 3060 (Release, 1920 x 1080, milliseconds, median of the runs):</p>
 
-<p>PR 11's four examples at 1920 x 1080 on the RTX 3060 (<samp>perf_compare.py --backend d3d12,webgpu --timers</samp>, Release, milliseconds, median of 8 runs):</p>
+<!-- SPEED-TABLE -->
 
-<table>
-  <tr><th>Example</th><th>Time</th><th>Vulkan</th><th>D3D12</th><th>Dawn on D3D12</th><th>Dawn on Vulkan</th></tr>
-  <tr><td>02 glTF</td><td>GPU frame</td><td>0.485</td><td>0.494</td><td>0.649</td><td>0.949</td></tr>
-  <tr><td>02 glTF</td><td>CPU work</td><td>0.086</td><td>0.107</td><td>0.264</td><td>0.215</td></tr>
-  <tr><td>05 city (145 k objects)</td><td>GPU frame</td><td>2.339</td><td>2.176</td><td>3.469</td><td>4.340</td></tr>
-  <tr><td>05 city</td><td>CPU work</td><td>0.726</td><td>0.736</td><td>1.060</td><td>1.198</td></tr>
-  <tr><td>09 materials</td><td>GPU frame</td><td>1.166</td><td>1.097</td><td>2.252</td><td>4.295</td></tr>
-  <tr><td>09 materials</td><td>CPU work</td><td>0.232</td><td>0.239</td><td>1.427</td><td>1.206</td></tr>
-  <tr><td>11 many lights</td><td>GPU frame</td><td>2.865</td><td>3.668</td><td>4.701</td><td>5.958</td></tr>
-  <tr><td>11 many lights</td><td>CPU work</td><td>0.692</td><td>0.902</td><td>1.301</td><td>1.668</td></tr>
-</table>
-
-<p>What the passes show (<samp>--timers</samp>):</p>
+<p>What PR 12b found, by measuring each pass on every backend:</p>
 <ul>
-  <li><b>Culling</b> takes 1.4 to 2 times Vulkan's: the third dispatch (<code>slotMain</code>), the atomics, and every pool read in a switch.</li>
-  <li><b>Drawing</b> the scene takes 1.4 to 1.8 times (05's Scene 1: 2.7 and 3.3 ms against 1.8): a record per draw slot and LOD, empty ones too, each an indirect draw that Dawn checks, and each texture read through its slot's switch.</li>
-  <li><b>See-through</b> draws cost most (09's Transparent: 0.64 and 0.81 ms against 0.22): the sorted run draws a record per place, one draw each.</li>
-  <li><b>The CPU</b> pays per record: 05, with 145 k objects in a few hundred draw slots, takes 1.1 to 1.2 ms against 0.73; 09, whose glass cubes each have a material of their own, so a slot each, takes 1.2 to 1.4 ms against 0.23. MultiDrawIndirect would make a material's records one call, but only Dawn has it, behind Dawn's unsafe-API toggle.</li>
-  <li><b>Dawn's Vulkan backend</b> is slow wherever a pass reads a target the frame drew (<code>P45</code>): Tone Map 0.21 to 0.38 ms against 0.05, Hi-Z 0.21 ms (0.39 ms for a 2048 x 2048 cascade) against 0.06 to 0.09, Bloom 1.29 ms against 0.20. The same time for different passes on targets of one size points at the switch of the target from drawn to read, not at the pass's own work.</li>
+  <li><b>The slot lookup</b> was the slow part of every pass that samples a texture: a loop that read <code>gPassSlots</code> at a variable index. With every word read at a fixed place, Tone Map, Hi-Z and Bloom take about Vulkan's time on both Dawn backends (<code>P45</code>, <code>P47</code>). Dawn's barriers were not the cause: they are the ones RASM's Vulkan backend places.</li>
+  <li><b>Tint's robustness</b>, a bounds check on every pool word, cost the scene passes about a third. RASM turns it off on Dawn's D3D12 backend; on its Vulkan backend Dawn would then break a Vulkan rule (<code>B55</code>), so robustness stays there.</li>
+  <li><b>The CPU</b> pays Dawn's checks on every call, and its translation of the commands at submit: 0.2 to 0.3 ms a frame in a small scene (02), where Vulkan takes 0.08. MultiDrawIndirect and draw slots by texture set make one call of many records (09's CPU work 1.3 → 0.8 ms on Dawn's D3D12 backend).</li>
+  <li><b>What is left</b> is the textures: each sample goes through its slot's switch. In 09, the opaque draws take 1.0 ms with their samples and 0.53 with every sample replaced by a constant (Vulkan: 0.30 with them), the see-through ones 0.79 and 0.05. A smaller switch or the derivatives taken outside it changed little. Bindless textures would remove the switch; core WebGPU has none yet. 11's light loop (pool reads through a switch) is the other gap.</li>
 </ul>
 
 <h3>This page and RASM</h3>
@@ -908,7 +901,7 @@
   <tr><td>Pipelines</td><td><code>WebGPUPipeline</code> holds a render pipeline per <code>CullMode</code>, or a compute pipeline, made in an error scope with the render or compute layout; counter-clockwise front faces, reversed depth (<samp>GreaterEqual</samp>), the blend modes of D3D12's <code>toBlendDesc</code>. No mesh pipelines.</td></tr>
   <tr><td>Render passes</td><td>Vulkan's load and store ops, depth cleared to 0; a cube's face through its own 2D view. A viewport or scissor set outside a pass applies to the next one.</td></tr>
   <tr><td>Barriers</td><td><code>transitionTexture</code>, <code>memoryBarrier</code> and <code>aliasingBarrier</code> record nothing: WebGPU places them.</td></tr>
-  <tr><td>Timestamps</td><td>At pass boundaries; one inside a render pass is left out, so the glyphs' and the particles' timers read 0 (<code>D82</code>).</td></tr>
+  <tr><td>Timestamps</td><td>Where they are written, with Dawn's timestamps inside passes (native, experimental); in core WebGPU at pass boundaries, an empty compute pass each, and one inside a render pass is left out, so the glyphs' and the particles' timers read 0 (<code>D82</code>).</td></tr>
   <tr><td>What draws another way</td><td>Points by triangles (no 64-bit atomics; their depth is <samp>SV_Depth</samp> on WGSL, which has no conservative depth); meshlet runs whole, with one warning when <code>RendererConfig::meshletPath</code> asks for them (<code>D80</code>). No WGSL shader pack (<code>D81</code>): example 34 compiles its shaders on WebGPU.</td></tr>
 </table>
 </div>
@@ -958,7 +951,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>A readback and the timestamps map and unmap a buffer per read, a wait each (<code>P43</code>). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), there is no WGSL shader pack (<code>D81</code>), and timers inside render passes read 0 (<code>D82</code>). Phase 6 PR 12b measures speed: Dawn's full-screen passes on its Vulkan backend are slow (<code>P45</code>), and its D3D12 backend takes minutes to make the big pipelines (<code>P46</code>).</p>
+  <p>The timestamps and the readbacks of a pool's range map and unmap a buffer per read, a wait each (<code>P43</code>; picks and texture readbacks no longer copy first). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), there is no WGSL shader pack (<code>D81</code>), and in core WebGPU timers inside render passes read 0 (<code>D82</code>). A texture read through its slot's switch is the largest gap left to Vulkan (the speed table above).</p>
 </div>
 
 <h3>Further reading</h3>
