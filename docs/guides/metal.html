@@ -43,6 +43,7 @@
     <li>A <b>command allocator</b> owns the memory of a command buffer, like a Vulkan command pool. A command buffer records <b>encoders</b>: a render encoder per render pass, a compute encoder for dispatches and copies.</li>
     <li>Metal 4 tracks <b>no hazards</b>. The program places barriers: after earlier encoders of the queue, or after earlier work of the same encoder.</li>
     <li>Shaders get their buffers from an <b>argument table</b>: slots that hold GPU addresses. There is no <var>setBytes</var>: small constants go in a buffer too.</li>
+    <li>A texture or a sampler has a 64-bit <b>resource ID</b>. A buffer of IDs is a bindless array: the shader reads an ID and uses it as the texture.</li>
     <li>Every resource the GPU touches must be in a <b>residency set</b> on the queue or the command buffer.</li>
     <li><b>MSL</b> lays out a struct with its own rules: a <var>float3</var> is 16 bytes, aligned to 16. The CPU's tight structs need another way to read them.</li>
     <li>A command buffer keeps <b>nothing alive</b>: a buffer, a texture or a drawable must live until the GPU is done with it.</li>
@@ -253,6 +254,7 @@
 <ul>
   <li><b>Residency.</b> Before the GPU touches memory, it must be in a residency set added to the queue (for all its work) or to a command buffer. Adding and removing is cheap; <var>commit</var> makes the changes count. A resource that is missing is not an error message: the GPU reads garbage or faults.</li>
   <li><b>Constants.</b> Older Metal copied a few bytes into the command with <var>setBytes</var>, like push constants. Metal 4 has no such call. A program writes them into a buffer it owns, as WebGPU programs do (<a href="webgpu.html#binding">WebGPU</a>).</li>
+  <li><b>Textures by ID.</b> Each texture and each sampler has a <var>gpuResourceID</var>, a 64-bit number. A shader that reads one from memory can use it as the texture or the sampler. So a buffer of IDs is a bindless texture array, with no descriptor heap: the CPU writes an ID into a slot, the shader indexes the slot. A sampler needs <var>supportArgumentBuffers</var> to have an ID. A texture reached this way must be resident too.</li>
 </ul>
 
 <h2 id="msl"><span class="n">6</span>MSL and the layout of a struct</h2>
@@ -324,7 +326,7 @@
 
 <h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
-<p>RASM's Metal backend lives in <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS), and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). It is Metal 4 through metal-cpp, a vcpkg port (<code>ports/metal-cpp/portfile.cmake</code>) whose implementation is compiled once in <code>src/thirdparty_impl.cpp</code>. Phase 6 PR 13 brought it up: render passes, full-screen draws, copies, readbacks, timestamps and the window. The renderer stops at its first bindless texture, with one error that names the PR that brings it.</p>
+<p>RASM's Metal backend lives in <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS), and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). It is Metal 4 through metal-cpp, a vcpkg port (<code>ports/metal-cpp/portfile.cmake</code>) whose implementation is compiled once in <code>src/thirdparty_impl.cpp</code>. Phase 6 PR 13 brought it up: render passes, full-screen draws, copies, readbacks, timestamps and the window. Bindless textures and compute work (<samp>04_compute</samp> runs); the renderer's scene stops at its first GPU draw count, with one error that names the PR that brings it.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="RASM's Metal backend. MetalDevice owns the MTL device, one MTL4 command queue, one residency set every buffer and texture joins, and the MTL4 compiler. MetalCommandBuffer owns an allocator, a command buffer, a render and a compute argument table and the constant ring. MetalQueue commits the residency changes, waits for the drawables and fences, commits, signals the drawables and the fence. MetalSwapchain keeps the layer's drawables in slots.">
@@ -366,9 +368,59 @@
   <tr><th>Slot</th><th>Name</th><th>Holds</th></tr>
   <tr><td><var>buffer(0)</var></td><td><code>PUSH_CONSTANTS_INDEX</code></td><td>the push constants: a slot of <code>CONSTANT_SLOT_BYTES</code> in the command buffer's constant ring (<code>takeConstantSlot</code>), written by <code>pushConstants</code></td></tr>
   <tr><td><var>buffer(1)</var></td><td><code>DRAW_CONSTANTS_INDEX</code></td><td><code>DrawConstants</code>: the draw's index in its indirect call. <code>drawIndexedIndirect</code> draws one record at a time, each with its own slot; a direct draw reads zeros</td></tr>
-  <tr><td><var>buffer(2)</var></td><td><code>BINDLESS_TABLES_INDEX</code></td><td><code>BindlessTables</code>: the addresses of the tables of texture and sampler IDs (zeros until PR 14)</td></tr>
+  <tr><td><var>buffer(2)</var></td><td><code>BINDLESS_TABLES_INDEX</code></td><td><code>BindlessTables</code>: the addresses of the device's tables of texture and sampler IDs (<code>getBindlessTables</code>)</td></tr>
 </table>
 </div>
+
+<h3>The bindless tables</h3>
+
+<p>The device keeps one shared buffer for every bindless texture, as D3D12 keeps one descriptor heap. A shader's texture index has two parts: the texture's slot in the low 16 bits, its sampler's slot in the high 16 bits (<code>textureIndexBits</code>, set when the sampler is made). <code>getTexture</code> in <code>gpuPtr.slang</code> reads both IDs and samples.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="A texture index, 0x0003002A, split into a sampler slot of 3 in the high 16 bits and a texture slot of 42 in the low 16 bits. Below, the bindless tables buffer in bytes: a 16-byte header with the two tables' addresses at byte 0, the texture ID table from byte 256 with 65,536 texture slots then 1,024 storage images, and the sampler ID table from byte 532,736 with 2,048 slots, 549,120 bytes in all. Texture slot 42 is at byte 592, sampler slot 3 at byte 532,760. Buffer slot 2 of the argument table points at the header; the shader reads both IDs and samples the texture with the sampler.">
+    <text x="20" y="30" class="small title">a texture index (32 bits)</text>
+    <rect x="210" y="14" width="150" height="26" rx="4" class="gpu"/>
+    <text x="285" y="32" class="mid small mono">0x0003</text>
+    <rect x="360" y="14" width="150" height="26" rx="4" class="cpu"/>
+    <text x="435" y="32" class="mid small mono">0x002A</text>
+    <text x="285" y="56" class="mid small">sampler slot 3</text>
+    <text x="435" y="56" class="mid small">texture slot 42</text>
+    <text x="530" y="32" class="small t-faint">a sampler's textureIndexBits | the slot</text>
+
+    <text x="20" y="102" class="small title">tables buffer</text>
+    <rect x="20" y="118" width="60" height="44" rx="4" class="zone"/>
+    <text x="50" y="136" class="mid small">header</text>
+    <text x="50" y="152" class="mid small t-faint">16 B</text>
+    <rect x="80" y="118" width="440" height="44" rx="4" class="cpu"/>
+    <text x="310" y="136" class="mid small">texture IDs: 65,536 textures, then 1,024 storage images</text>
+    <text x="310" y="152" class="mid small t-faint">8 bytes each</text>
+    <rect x="520" y="118" width="220" height="44" rx="4" class="gpu"/>
+    <text x="640" y="136" class="mid small">sampler IDs: 2,048</text>
+    <text x="640" y="152" class="mid small t-faint">8 bytes each</text>
+    <line x1="96" y1="118" x2="96" y2="162" class="arrow"/>
+    <line x1="532" y1="118" x2="532" y2="162" class="arrow gpu"/>
+    <line x1="420" y1="62" x2="98" y2="114" class="arrow" marker-end="url(#ah)"/>
+    <line x1="300" y1="62" x2="530" y2="114" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="20" y="180" class="small mono">0</text>
+    <text x="80" y="180" class="small mono">256</text>
+    <text x="520" y="180" class="small mono">532,736</text>
+    <text x="740" y="180" class="end small mono">549,120</text>
+    <text x="96" y="198" class="small">slot 42: byte 592</text>
+    <text x="532" y="198" class="small">slot 3: byte 532,760</text>
+
+    <rect x="160" y="232" width="440" height="44" rx="6" class="box"/>
+    <text x="380" y="251" class="mid small mono">buffer(2) → header → texture ID[42], sampler ID[3]</text>
+    <text x="380" y="268" class="mid small mono">texture.sample(sampler, uv)</text>
+    <path d="M 160 254 C 70 254, 50 230, 50 166" class="arrow mem" marker-end="url(#ah-mem)"/>
+  </svg>
+  <figcaption>One index, two lookups, in one buffer of shared memory that stays resident. The CPU writes an ID when a texture gets a slot (<code>updateBindlessTexture</code>) or a sampler is made; the shader only reads.</figcaption>
+</figure>
+
+<ul>
+  <li><b>Storage images</b> come after the textures' slots (from slot 65,536). Each is a view of one mip as a 2D array (6 layers for a cube), made the first time and released with its texture.</li>
+  <li><b>No per-frame work.</b> The tables buffer joins the residency set once, and every texture joins it when it is made; a view shares its texture's memory. Binding is one address at <var>buffer(2)</var> when an encoder starts.</li>
+  <li><b>A slot with no texture</b> holds 0. RASM never reads one: a texture's index exists only after its slot is written.</li>
+</ul>
 
 <h3>GpuPtr on MSL: words at a GPU address</h3>
 
@@ -411,9 +463,10 @@
 <p><samp>rasm-cook shaders --target msl</samp> (<code>checkTextShaders</code>) and <samp>tools/wgsl_check.py --target msl</samp> compile every warm-up shader to MSL, check its structs, and give it to Metal's compiler: 290 of 291 pass.</p>
 
 <div class="stats">
-  <div><b>3 of 3</b><span>backend image tests pass on Metal</span><small>against the lavapipe goldens, API and shader validation on</small></div>
+  <div><b>5 of 5</b><span>backend image tests pass on Metal</span><small>against the lavapipe goldens, API and shader validation on</small></div>
   <div><b>290 / 291</b><span>warm-up shaders compile to MSL</span><small>Slang, the struct check, Metal's compiler</small></div>
   <div><b>0.17 ms</b><span>a full-screen pass at 1920 × 1080</span><small>M4 Pro, GPU timestamps, median of 50 frames</small></div>
+  <div><b>0 px</b><span>differ between Metal and Vulkan</span><small><samp>04_compute</samp> at frame 60, <samp>backend_texture</samp>, <samp>backend_storage</samp></small></div>
 </div>
 
 <h3>This page and RASM</h3>
@@ -425,10 +478,11 @@
   <tr><td>Reference counts</td><td>Each RASM object retains the native objects it keeps and releases them when it is destroyed. <code>AutoreleaseScope</code> wraps each call that makes autoreleased objects (names, errors, drawables, the timestamps' data).</td></tr>
   <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp> and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp> before the device is made, unless the environment already sets them.</td></tr>
   <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage; each copy or dispatch in the compute encoder waits for the earlier ones (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. Safe, but no overlap (<code>P48</code>).</td></tr>
+  <tr><td>Textures by ID</td><td>The device's tables buffer at <var>buffer(2)</var>: texture IDs by slot, storage image views after them, sampler IDs by the sampler's slot (<a href="#in-rasm">The bindless tables</a>).</td></tr>
   <tr><td>Pipelines</td><td>Made by the device's compiler; each render pipeline has its own depth-stencil state (reversed depth, <samp>GreaterEqual</samp>). The pipeline is set at a pass's first draw (<code>beginDraw</code>), never from an earlier pass. Fast math is off.</td></tr>
   <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every resource joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
   <tr><td>Timestamps</td><td><code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
-  <tr><td>Not yet</td><td>Bindless textures (PR 14), the indirect draw count (PR 15), mesh shaders (PR 16), placed textures and narrower barriers (PR 17): each logs one error through <code>logNotYet</code>.</td></tr>
+  <tr><td>Not yet</td><td>The indirect draw count (PR 15), mesh shaders (PR 16), placed textures and narrower barriers (PR 17): each logs one error through <code>logNotYet</code>.</td></tr>
 </table>
 </div>
 
@@ -440,6 +494,7 @@
   <tr><td>Native structs, slots</td><td><code>src/rhi/metal/metalTypes.h</code></td></tr>
   <tr><td>Formats, autorelease pools, errors</td><td><code>src/rhi/metal/metalUtils.cpp</code>: <code>logNotYet</code>, <code>toMTLPixelFormat</code>, <code>getEncodedPixelFormat</code>, <code>AutoreleaseScope</code>, <code>toNSString</code>, <code>getErrorText</code>, <code>getDataBytes</code></td></tr>
   <tr><td>Device and resources</td><td><code>MetalDevice</code> in <code>src/rhi/metal/metalDevice.cpp</code>: <code>createMetalDevice</code>, <code>makeResident</code>, <code>commitResidency</code>, <code>waitForFence</code>, <code>getTimestamps</code></td></tr>
+  <tr><td>Bindless tables</td><td><code>MetalDevice</code>: <code>getBindlessTables</code>, <code>createSampler</code> (a sampler slot), <code>updateBindlessTexture</code>, <code>updateBindlessStorageImage</code>; the shader side: <code>BindlessTables</code>, <code>getTexture</code>, <code>getStorageImage</code> in <code>shaders/lib/gpuPtr.slang</code></td></tr>
   <tr><td>Recording</td><td><code>MetalCommandBuffer</code> in <code>src/rhi/metal/metalCommandBuffer.cpp</code>: <code>beginDraw</code>, <code>beginComputeWork</code>, <code>takeConstantSlot</code></td></tr>
   <tr><td>Submit</td><td><code>MetalQueue</code> in <code>src/rhi/metal/metalQueue.cpp</code></td></tr>
   <tr><td>The window's layer</td><td><code>MetalSwapchain</code> in <code>src/rhi/metal/metalSwapchain.cpp</code>: <code>getDrawable</code></td></tr>
@@ -447,7 +502,7 @@
   <tr><td>The MSL target</td><td><code>finishMsl</code>, <code>addMslThreadgroup</code> in <code>src/renderer/slangCompiler.cpp</code>; the <samp>RASM_METAL</samp> branch of <code>shaders/lib/gpuPtr.slang</code></td></tr>
   <tr><td>The MSL check</td><td><code>checkTextShaders</code> in <code>tools/cook/cookShaders.cpp</code>, <code>tools/wgsl_check.py</code> <samp>--target msl</samp></td></tr>
   <tr><td>Build</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>vcpkg.json</code> (feature <samp>metal</samp>), <code>ports/metal-cpp/portfile.cmake</code>, <code>src/thirdparty_impl.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code> (a hidden layer, <code>HiddenLayer</code>, for <samp>backend_present</samp>); <code>tools/image_tests.py</code> <samp>--backend metal</samp>; <code>tools/perf_compare.py</code> <samp>--backend metal</samp></td></tr>
+  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code> (a hidden layer, <code>HiddenLayer</code>, for <samp>backend_present</samp>; <samp>backend_texture</samp> and <samp>backend_storage</samp> for the bindless tables); <code>tools/image_tests.py</code> <samp>--backend metal</samp>; <code>tools/perf_compare.py</code> <samp>--backend metal</samp></td></tr>
 </table>
 </div>
 
@@ -465,7 +520,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>Phase 6 PRs 14 to 17 of the <a href="../development_plan.md">development plan</a>: bindless textures and compute everywhere (examples 01 and 04), the GPU-driven scene with the draw count from indirect command buffers, mesh shaders and every example, then speed against Vulkan through MoltenVK. Slang's MSL needs RASM's fixes, and the shadow mesh shader still fails (<code>D84</code>). The barriers are wider than RASM asks for (<code>P48</code>).</p>
+  <p>Phase 6 PRs 15 to 17 of the <a href="../development_plan.md">development plan</a>: the GPU-driven scene with the draw count from indirect command buffers (examples 00 and 01 stop there today), mesh shaders and every example, then speed against Vulkan through MoltenVK. Slang's MSL needs RASM's fixes, and the shadow mesh shader still fails (<code>D84</code>). The barriers are wider than RASM asks for (<code>P48</code>).</p>
 </div>
 
 <h3>Further reading</h3>
