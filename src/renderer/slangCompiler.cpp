@@ -29,6 +29,14 @@ namespace rasm
         constexpr const char *DXIL_DEFINE = "RASM_DXIL";
         // WGSL (WebGPU): RASM_WGSL picks gpuPtr.slang's forms for it.
         constexpr const char *WGSL_DEFINE = "RASM_WGSL";
+        // MSL (Metal): RASM_METAL picks gpuPtr.slang's forms for it. The Metal framework compiles the MSL text at run time.
+        constexpr const char *METAL_DEFINE = "RASM_METAL";
+        // Slang 2026.7 loads a whole float array field from words as one as_type of one word, which Apple's compiler
+        // refuses: finishMsl writes the loads out.
+        constexpr const char *MSL_ARRAY_LOAD = "as_type<array<float";
+        constexpr const char *MSL_ARRAY_LOAD_END = ")>>2])";
+        constexpr const char *MSL_THREADGROUP = "// rasm threadgroup ";
+        constexpr const char *MSL_FINISH_VERSION = "finishMsl 2"; // a change to finishMsl's rules changes it, so cached MSL is made again
         // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
         // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
         constexpr const char *WGSL_UNIFORM = "var<uniform>";
@@ -93,6 +101,59 @@ namespace rasm
             }
             pruneWgsl(text);
             code.assign(text.begin(), text.end());
+        }
+
+        // "as_type<array<floatK, int(N)>>(words[(offset)>>2])" becomes the array of its N elements, each its K words from
+        // offset on, in C++'s scalar layout (the GpuPtr's, gpuPtr.slang).
+        void finishMsl(std::vector<uint8_t> &code)
+        {
+            std::string text(code.begin(), code.end());
+            for (size_t at = text.find(MSL_ARRAY_LOAD); at != std::string::npos; at = text.find(MSL_ARRAY_LOAD, at))
+            {
+                const size_t typeStart = at + std::strlen("as_type<");
+                const size_t typeEnd = text.find(">>(", typeStart) + 1;
+                const size_t wordsStart = typeEnd + 2;
+                const size_t wordsEnd = text.find("[(", wordsStart);
+                const size_t offsetEnd = text.find(MSL_ARRAY_LOAD_END, wordsEnd);
+                if (typeEnd == 0 || wordsEnd == std::string::npos || offsetEnd == std::string::npos)
+                    break;
+                const char componentChar = text[at + std::strlen(MSL_ARRAY_LOAD)];
+                const uint32_t components = componentChar >= '2' && componentChar <= '4' ? uint32_t(componentChar - '0') : 1;
+                const size_t countStart = text.find("int(", at) + std::strlen("int(");
+                const uint32_t count = uint32_t(std::stoul(text.substr(countStart, typeEnd - countStart)));
+                const std::string words = text.substr(wordsStart, wordsEnd - wordsStart);
+                const std::string offset = text.substr(wordsEnd + 2, offsetEnd - wordsEnd - 2);
+                const std::string elementType = components == 1 ? "float" : "float" + std::to_string(components);
+
+                std::string loads = text.substr(typeStart, typeEnd - typeStart) + "{";
+                for (uint32_t element = 0; element < count; ++element)
+                {
+                    loads += element == 0 ? "" : ", ";
+                    loads += elementType + "(";
+                    for (uint32_t component = 0; component < components; ++component)
+                    {
+                        const uint32_t byte = (element * components + component) * 4;
+                        loads += (component == 0 ? "" : ", ") + std::string("as_type<float>(") + words + "[((" + offset + ") + " + std::to_string(byte) + "U)>>2])";
+                    }
+                    loads += ")";
+                }
+                loads += "}";
+                text.replace(at, offsetEnd + std::strlen(MSL_ARRAY_LOAD_END) - at, loads);
+                at += loads.size();
+            }
+            code.assign(text.begin(), text.end());
+        }
+
+        // Metal's dispatch takes the threads of a group from the host: a compute shader's MSL starts with a line that
+        // names them (MSL_THREADGROUP, rhi/metal/metalTypes.h reads it).
+        void addMslThreadgroup(std::vector<uint8_t> &code, slang::EntryPointReflection *entryPoint)
+        {
+            if (entryPoint->getStage() != SLANG_STAGE_COMPUTE)
+                return;
+            SlangUInt sizes[3] = {1, 1, 1};
+            entryPoint->getComputeThreadGroupSize(3, sizes);
+            const std::string line = std::string(MSL_THREADGROUP) + std::to_string(sizes[0]) + " " + std::to_string(sizes[1]) + " " + std::to_string(sizes[2]) + "\n";
+            code.insert(code.begin(), line.begin(), line.end());
         }
 
         void diagnoseIfNeeded(slang::IBlob *diagnosticsBlob)
@@ -392,7 +453,7 @@ namespace rasm
             return held && held->getKind() == Kind::Struct ? getTypeName(held) : "";
         }
 
-        // collectStructLayouts for what WGSL's GpuPtr reaches, in the scalar layout.
+        // collectStructLayouts for what WGSL's and MSL's GpuPtr reaches, in the scalar layout.
         void collectScalarStructLayouts(slang::TypeReflection *type, StructLayouts &layouts)
         {
             using Kind = slang::TypeReflection::Kind;
@@ -425,26 +486,27 @@ namespace rasm
                 collectScalarStructLayouts(type->getFieldByIndex(i)->getType(), layouts);
         }
 
-        // Every struct the layout reaches, through fields, arrays and pointers (GpuPtr on DXIL and WGSL), by name. A struct
-        // seen before is skipped, which also ends pointer cycles. On WGSL what a GpuPtr reaches has the scalar layout.
-        void collectStructLayouts(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout, StructLayouts &layouts, bool wgsl)
+        // Every struct the layout reaches, through fields, arrays and pointers (GpuPtr on DXIL, WGSL and MSL), by name. A
+        // struct seen before is skipped, which also ends pointer cycles. On WGSL and MSL what a GpuPtr reaches has the scalar
+        // layout (scalar): their GpuPtr reads words, where their own structs align a 3-vector to 16 bytes.
+        void collectStructLayouts(slang::ProgramLayout *program, slang::TypeLayoutReflection *layout, StructLayouts &layouts, bool scalar)
         {
             using Kind = slang::TypeReflection::Kind;
             if (!layout)
                 return;
-            if (wgsl && isGpuPtr(layout))
+            if (scalar && isGpuPtr(layout))
             {
                 collectScalarStructLayouts(getPointeeType(layout->getType()), layouts);
                 return;
             }
             if (isGpuPtr(layout) || layout->getKind() == Kind::Pointer)
             {
-                collectStructLayouts(program, getPointee(program, layout), layouts, wgsl);
+                collectStructLayouts(program, getPointee(program, layout), layouts, scalar);
                 return;
             }
             if (layout->getKind() == Kind::Array)
             {
-                collectStructLayouts(program, layout->getElementTypeLayout(), layouts, wgsl);
+                collectStructLayouts(program, layout->getElementTypeLayout(), layouts, scalar);
                 return;
             }
             if (layout->getKind() != Kind::Struct)
@@ -463,7 +525,7 @@ namespace rasm
             }
             flattenFields(layout, "", 0, structLayout.fields);
             for (unsigned int i = 0; i < layout->getFieldCount(); ++i)
-                collectStructLayouts(program, layout->getFieldByIndex(i)->getTypeLayout(), layouts, wgsl);
+                collectStructLayouts(program, layout->getFieldByIndex(i)->getTypeLayout(), layouts, scalar);
         }
 
         void hashOptions(CacheKey &key, const slang::CompilerOptionEntry *options, uint32_t count)
@@ -521,7 +583,6 @@ namespace rasm
                 break;
             case ShaderCompiler::Target::MSL:
                 targetDesc.format = SLANG_METAL;
-                targetDesc.profile = globalSession->findProfile("metal_2_3");
                 break;
             case ShaderCompiler::Target::HLSL:
                 targetDesc.format = SLANG_HLSL;
@@ -591,6 +652,7 @@ namespace rasm
         const char *searchPaths[] = {searchPath.c_str()};
         const slang::PreprocessorMacroDesc dxilMacro = {DXIL_DEFINE, "1"};
         const slang::PreprocessorMacroDesc wgslMacro = {WGSL_DEFINE, "1"};
+        const slang::PreprocessorMacroDesc metalMacro = {METAL_DEFINE, "1"};
         slang::CompilerOptionEntry options[SESSION_OPTION_COUNT] = {};
         getSessionOptions(options);
 
@@ -601,9 +663,11 @@ namespace rasm
         sessionDesc.searchPathCount = static_cast<uint32_t>(sizeof(searchPaths) / sizeof(searchPaths[0]));
         sessionDesc.compilerOptionEntries = options;
         sessionDesc.compilerOptionEntryCount = SESSION_OPTION_COUNT;
-        if (target == ShaderCompiler::Target::DXIL || target == ShaderCompiler::Target::WGSL)
+        if (target == ShaderCompiler::Target::DXIL || target == ShaderCompiler::Target::WGSL || target == ShaderCompiler::Target::MSL)
         {
-            sessionDesc.preprocessorMacros = target == ShaderCompiler::Target::DXIL ? &dxilMacro : &wgslMacro;
+            sessionDesc.preprocessorMacros = target == ShaderCompiler::Target::DXIL   ? &dxilMacro
+                                             : target == ShaderCompiler::Target::WGSL ? &wgslMacro
+                                                                                      : &metalMacro;
             sessionDesc.preprocessorMacroCount = 1;
         }
 
@@ -709,7 +773,7 @@ namespace rasm
                 continue;
             slang::TypeLayoutReflection *pcLayout = parameter->getTypeLayout()->getElementTypeLayout();
             shader.pushConstants = pcLayout ? getStructName(pcLayout) : "";
-            collectStructLayouts(programLayout, pcLayout, shader.layouts, context.target == ShaderCompiler::Target::WGSL);
+            collectStructLayouts(programLayout, pcLayout, shader.layouts, context.target == ShaderCompiler::Target::WGSL || context.target == ShaderCompiler::Target::MSL);
         }
 
         constexpr SlangInt TARGET_INDEX = 0;
@@ -738,6 +802,11 @@ namespace rasm
             bindPushConstants(shader.code, shader.pushConstants);
             finishWgsl(shader.code, programLayout->getEntryPointByIndex(0)->getStage());
         }
+        else if (context.target == ShaderCompiler::Target::MSL)
+        {
+            finishMsl(shader.code);
+            addMslThreadgroup(shader.code, programLayout->getEntryPointByIndex(0));
+        }
         return true;
     }
 
@@ -756,6 +825,11 @@ namespace rasm
             hashString(key, DXIL_DEFINE);
             hashFile(key, slangLibrary.parent_path() / "dxcompiler.dll");
             hashFile(key, slangLibrary.parent_path() / "dxil.dll");
+        }
+        else if (target == ShaderCompiler::Target::MSL)
+        {
+            hashString(key, METAL_DEFINE);
+            hashString(key, MSL_FINISH_VERSION);
         }
         else if (target == ShaderCompiler::Target::WGSL)
         {

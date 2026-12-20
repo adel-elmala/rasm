@@ -8,6 +8,7 @@
 //   SPIR-V   a buffer device address. GpuPtr<T> is T*, so the code is the same as with pointers.
 //   DXIL     bits 63..32: the buffer's raw SRV in the descriptor heap, its raw UAV right after it; bits 31..0: a byte offset.
 //   WGSL     bits 63..32: a storage pool's slot; bits 31..0: a byte offset in it (phase 6, PR 10).
+//   MSL      the buffer's GPU address, read as words in C++'s scalar layout (MSL's own structs pad a 3-vector).
 //
 // Shaders read a reference only in the forms every target has: (*p).field, p[i], p + n, isNull(p), notNull(p) and the
 // atomic functions below. 0 is null, and adding to a reference adds to its offset.
@@ -165,6 +166,193 @@ Texture2DMS<float> getMsDepthTexture(uint index)    { return *DescriptorHandle<T
 static const uint STORAGE_IMAGE_HEAP_BASE = 65536;
 
 RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<RWTexture2DArray<float4>>(uint2(STORAGE_IMAGE_HEAP_BASE + index, 0)); }
+
+#elif defined(RASM_METAL)
+
+// Metal (development plan, phase 6, "Metal"; docs/guides/metal.html). The reference is the buffer's GPU address
+// (MTLBuffer::gpuAddress) plus a byte offset, as on SPIR-V, but MSL aligns a 3-vector to 16 bytes and Slang has no scalar
+// layout for MSL, so T* would read C++'s structs at the wrong offsets. The words at the address are read instead, as a
+// byte address buffer, with Slang's Load<T> and Store<T>, which keep C++'s scalar layout, as on DXIL: the same forms
+// (storeField, the atomic*Field macros, loadArrayField), with the address in place of DXIL's heap index and offset.
+
+RWByteAddressBuffer getBuffer(uint64_t address)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "((uint device*)($0))";
+    }
+}
+
+struct GpuPtr<T>
+{
+    uint64_t    bits;
+
+    __subscript(uint index) -> T
+    {
+        [ForceInline] get   { return getBuffer(bits).Load<T>(index * sizeof(T)); }
+        [nonmutating] set   { getBuffer(bits).Store<T>(index * sizeof(T), newValue); }
+    }
+}
+
+[ForceInline] __generic<T> __prefix T operator*(GpuPtr<T> p)    { return p[0]; }
+__generic<T> GpuPtr<T> operator+(GpuPtr<T> p, uint count)       { GpuPtr<T> result = { p.bits + count * sizeof(T) }; return result; }
+__generic<T> GpuPtr<T> operator+(GpuPtr<T> p, int count)        { GpuPtr<T> result = { p.bits + uint64_t(int64_t(count) * sizeof(T)) }; return result; }
+__generic<T> bool isNull(GpuPtr<T> p)                           { return p.bits == 0; }
+__generic<T> bool notNull(GpuPtr<T> p)                          { return p.bits != 0; }
+
+void atomicAdd(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedAdd(index * 4, value); }
+void atomicAdd(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedAdd(index * 4, value, original); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedMin(index * 4, value); }
+void atomicMin(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedMin(index * 4, value, original); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value)                          { getBuffer(p.bits).InterlockedMax(index * 4, value); }
+void atomicMax(GpuPtr<uint> p, uint index, uint value, out uint original)       { getBuffer(p.bits).InterlockedMax(index * 4, value, original); }
+void atomicCompareExchange(GpuPtr<uint> p, uint index, uint compare, uint value, out uint original)
+{
+    getBuffer(p.bits).InterlockedCompareExchange(index * 4, compare, value, original);
+}
+void atomicExchange(GpuPtr<uint> p, uint index, uint value, out uint original)  { getBuffer(p.bits).InterlockedExchange(index * 4, value, original); }
+uint atomicLoad(GpuPtr<uint> p, uint index)                                     { return getBuffer(p.bits).Load(index * 4); }
+
+// Slang has no 64-bit atomics on Metal; MSL's atomic_ulong has max on GPUs that have them (Device::hasBufferInt64Atomics).
+void atomicMax64(uint64_t address, uint64_t value)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "atomic_max_explicit((device atomic_ulong*)($0), $1, memory_order_relaxed)";
+    }
+}
+
+void atomicMax(GpuPtr<uint64_t> p, uint index, uint64_t value)                  { atomicMax64(p.bits + index * 8, value); }
+
+#define storeField(p, field, offset, value)                     getBuffer((p).bits).Store((offset), value)
+#define atomicAddField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedAdd((offset), __VA_ARGS__)
+#define atomicMinField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedMin((offset), __VA_ARGS__)
+#define atomicMaxField(p, field, offset, ...)                   getBuffer((p).bits).InterlockedMax((offset), __VA_ARGS__)
+#define atomicCompareExchangeField(p, field, offset, ...)       getBuffer((p).bits).InterlockedCompareExchange((offset), __VA_ARGS__)
+#define atomicAddElementField(p, index, field, offset, ...)     atomicAddField((p) + (index), field, offset, __VA_ARGS__)
+#define loadArrayField(p, field, offset, index, Type)           getBuffer((p).bits).Load<Type>((offset) + (index) * sizeof(Type))
+#define loadElementArrayField(p, element, field, offset, index, Type)   loadArrayField((p) + (element), field, offset, index, Type)
+
+#define DXIL_UNROLL
+
+// Push constants are an MSL struct in the constant address space: a uint2 after a 64-bit reference is where C++'s two
+// words are.
+typealias PushConstantPadding2 = uint2;
+
+// A draw's index in its call, from a small buffer the device binds at buffer(1) (phase 6, PR 15: the scene's indirect
+// draws). Metal's [[instance_id]] counts from the draw's first instance already, as WGSL's instance_index does.
+struct DrawConstants
+{
+    uint        drawIndex;
+    uint        firstInstance;
+};
+
+ConstantBuffer<DrawConstants> gDrawConstants : register(b1);
+
+uint getCallDrawIndex()                 { return gDrawConstants.drawIndex; }
+uint getInstanceIndex(uint instanceId)  { return instanceId; }
+
+// The bindless textures (argument buffers, tier 2): tables of MTLResourceIDs in GPU memory, whose addresses the device
+// binds at buffer(2). A sampled texture's index holds its texture's slot in the low 16 bits and its sampler's in the high
+// ones (Sampler::textureIndexBits), as on DXIL; the storage images come after the textures' slots.
+struct BindlessTables
+{
+    uint64_t    textures;   // MTLResourceID per slot: MAX_BINDLESS_TEXTURES textures, then the storage images
+    uint64_t    samplers;   // MTLResourceID per sampler slot
+};
+
+ConstantBuffer<BindlessTables> gBindless : register(b2);
+
+static const uint STORAGE_IMAGE_HEAP_BASE = 65536;
+
+Texture2D<float4> getTableTexture(uint slot)            { return *((DescriptorHandle<Texture2D<float4>>*)gBindless.textures)[slot]; }
+TextureCube<float4> getTableCubeTexture(uint slot)      { return *((DescriptorHandle<TextureCube<float4>>*)gBindless.textures)[slot]; }
+SamplerState getTableSampler(uint slot)                 { return *((DescriptorHandle<SamplerState>*)gBindless.samplers)[slot]; }
+
+// A texture and a sampler of its own, with the methods the shaders call, as on DXIL.
+struct BindlessTexture
+{
+    Texture2D<float4>   texture;
+    SamplerState        sampler;
+
+    float4 Sample(float2 uv)                                                        { return texture.Sample(sampler, uv); }
+    float4 SampleBias(float2 uv, float bias)                                        { return texture.SampleBias(sampler, uv, bias); }
+    float4 SampleGrad(float2 uv, float2 dx, float2 dy)                              { return texture.SampleGrad(sampler, uv, dx, dy); }
+    float4 SampleLevel(float2 uv, float lod)                                        { return texture.SampleLevel(sampler, uv, lod); }
+    float4 Gather(float2 uv)                                                        { return texture.Gather(sampler, uv); }
+    float4 Load(int3 location)                                                      { return texture.Load(location); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+};
+
+struct BindlessCubeTexture
+{
+    TextureCube<float4> texture;
+    SamplerState        sampler;
+
+    float4 SampleLevel(float3 direction, float lod)                                 { return texture.SampleLevel(sampler, direction, lod); }
+    float4 Gather(float3 direction)                                                 { return texture.Gather(sampler, direction); }
+    void GetDimensions(out uint width, out uint height)                             { texture.GetDimensions(width, height); }
+    void GetDimensions(uint mip, out uint width, out uint height, out uint levels)  { texture.GetDimensions(mip, width, height, levels); }
+};
+
+// Metal indexes an argument buffer by any index in a thread, so a texture that differs between neighbouring threads needs
+// no mark.
+BindlessTexture getTexture(uint index)
+{
+    BindlessTexture result = { getTableTexture(index & 0xFFFF), getTableSampler(index >> 16) };
+    return result;
+}
+
+BindlessTexture getTextureNonUniform(uint index)    { return getTexture(index); }
+
+BindlessCubeTexture getCubeTexture(uint index)
+{
+    BindlessCubeTexture result = { getTableCubeTexture(index & 0xFFFF), getTableSampler(index >> 16) };
+    return result;
+}
+
+// Slang 2026.7 gives MSL's texture2d_ms an int2 location and get_width a mip level: both stop Apple's compiler. These
+// write the two calls themselves.
+float4 readMs(Texture2DMS<float4> texture, int2 location, int sample)
+{
+    __target_switch { case metal: __intrinsic_asm "$0.read(uint2($1), uint($2))"; }
+}
+float readMsDepth(Texture2DMS<float> texture, int2 location, int sample)
+{
+    __target_switch { case metal: __intrinsic_asm "$0.read(uint2($1), uint($2)).x"; }
+}
+uint getMsWidth(Texture2DMS<float4> texture)    { __target_switch { case metal: __intrinsic_asm "$0.get_width()"; } }
+uint getMsHeight(Texture2DMS<float4> texture)   { __target_switch { case metal: __intrinsic_asm "$0.get_height()"; } }
+uint getMsSamples(Texture2DMS<float4> texture)  { __target_switch { case metal: __intrinsic_asm "$0.get_num_samples()"; } }
+
+struct BindlessMsTexture
+{
+    Texture2DMS<float4> texture;
+
+    float4 Load(int2 location, int sample)                                  { return readMs(texture, location, sample); }
+    void GetDimensions(out uint width, out uint height, out uint samples)   { width = getMsWidth(texture); height = getMsHeight(texture); samples = getMsSamples(texture); }
+};
+
+struct BindlessMsDepthTexture
+{
+    Texture2DMS<float> texture;
+
+    float Load(int2 location, int sample)   { return readMsDepth(texture, location, sample); }
+};
+
+BindlessMsTexture getMsTexture(uint index)
+{
+    BindlessMsTexture result = { *((DescriptorHandle<Texture2DMS<float4>>*)gBindless.textures)[index & 0xFFFF] };
+    return result;
+}
+
+BindlessMsDepthTexture getMsDepthTexture(uint index)
+{
+    BindlessMsDepthTexture result = { *((DescriptorHandle<Texture2DMS<float>>*)gBindless.textures)[index & 0xFFFF] };
+    return result;
+}
+
+RWTexture2DArray<float4> getStorageImage(uint index) { return *((DescriptorHandle<RWTexture2DArray<float4>>*)gBindless.textures)[STORAGE_IMAGE_HEAP_BASE + index]; }
 
 #elif defined(RASM_WGSL)
 
@@ -790,11 +978,19 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return gStorageImages[ind
 
 // The index buffer's value of an indexed draw's vertex, from SV_VertexID and the draw's base vertex (its record's
 // vertexOffset). Slang gives SPIR-V and DXIL the value itself (D3D's SV_VertexID: VertexIndex - BaseVertex on SPIR-V);
-// WGSL's vertex_index has the base vertex added, as Vulkan's VertexIndex has.
-#if defined(RASM_WGSL)
+// WGSL's vertex_index and MSL's [[vertex_id]] have the base vertex added, as Vulkan's VertexIndex has.
+#if defined(RASM_WGSL) || defined(RASM_METAL)
 #define getIndexValue(vertexId, vertexOffset)                   ((vertexId) - uint(vertexOffset))
 #else
 #define getIndexValue(vertexId, vertexOffset)                   (vertexId)
+#endif
+
+// How fast a value changes from one pixel to the next: fwidth, which Slang 2026.7 does not give MSL. The same sum of the
+// two derivatives there.
+#if defined(RASM_METAL)
+#define pixelChange(x)                                          (abs(ddx(x)) + abs(ddy(x)))
+#else
+#define pixelChange(x)                                          fwidth(x)
 #endif
 
 #if !defined(RASM_WGSL)
