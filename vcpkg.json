@@ -75,6 +75,15 @@
                     "platform": "windows"
                 }
             ]
+        },
+        "metal": {
+            "description": "Metal 4 (CMake option RASM_METAL, macOS): Apple's metal-cpp headers (the overlay port ports/metal-cpp)",
+            "dependencies": [
+                {
+                    "name": "metal-cpp",
+                    "platform": "osx"
+                }
+            ]
         }
     }
 }

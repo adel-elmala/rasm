@@ -25,7 +25,8 @@ env:
   LLVM_VERSION: 22.1.8
 
 jobs:
-  # One job per OS runs both presets: they share the vcpkg packages, so they are built and cached once. A third job,
+  # One job per OS runs both presets: they share the vcpkg packages, so they are built and cached once. The macOS job
+  # builds the Metal backend but runs nothing on it: the runners are virtual machines with no Metal 4 GPU. A third job,
   # d3d12-warp, builds the release preset's image tests and DXIL shader pack only and runs every image test on D3D12 on
   # WARP: WARP draws on the CPU, so those tests take about half an hour, beside the Windows job instead of after it.
   build:
@@ -36,7 +37,7 @@ jobs:
       matrix:
         include:
           - { name: windows-latest, os: windows-latest, debug: x64-debug, release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, warp: false, targets: "" }
-          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: "", warp: false, targets: "" }
+          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: -DRASM_METAL=ON, warp: false, targets: "" }
           - { name: d3d12-warp, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON, warp: true, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil }
     defaults:
       run:

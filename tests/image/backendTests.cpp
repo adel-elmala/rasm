@@ -18,6 +18,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
 #endif
 
 namespace
@@ -101,6 +104,29 @@ float4 fragMain(VSOutput input) : SV_TARGET
                 DestroyWindow(handle);
         }
     };
+#elif defined(__APPLE__)
+    // A CAMetalLayer in no window, made through the Objective-C runtime: its drawables are made and presented as a
+    // window's are, and nothing shows.
+    struct HiddenLayer
+    {
+        id handle = nullptr;
+
+        bool create()
+        {
+            Class layerClass = objc_getClass("CAMetalLayer");
+            if (layerClass == nullptr)
+                return false;
+            id layer = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(layerClass, sel_registerName("alloc"));
+            handle = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(layer, sel_registerName("init"));
+            return handle != nullptr;
+        }
+
+        ~HiddenLayer()
+        {
+            if (handle != nullptr)
+                reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(handle, sel_registerName("release"));
+        }
+    };
 #endif
 
     rasm::ShaderHandle compileShader(rasm::ShaderCompiler &compiler, rasm::RenderContext &context, rasm::ShaderType type, const char *entryPoint)
@@ -134,7 +160,7 @@ float4 fragMain(VSOutput input) : SV_TARGET
 
 bool backendWindowsWork()
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     return true;
 #else
     return false;
@@ -156,6 +182,17 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
             return false;
         }
         window.native = {.type = rasm::NativeWindowType::WINDOWS, .display = GetModuleHandleW(nullptr), .window = hidden.handle, .pixelWidth = run.width, .pixelHeight = run.height};
+    }
+#elif defined(__APPLE__)
+    HiddenLayer hidden;
+    if (run.window)
+    {
+        if (!hidden.create())
+        {
+            std::printf("The hidden layer was not made.\n");
+            return false;
+        }
+        window.native = {.type = rasm::NativeWindowType::METAL, .window = hidden.handle, .pixelWidth = run.width, .pixelHeight = run.height};
     }
 #else
     if (run.window)
@@ -182,6 +219,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
         rasm::ShaderCompiler compiler;
         const auto target = run.backend == rasm::Backend::DX12     ? rasm::ShaderCompiler::Target::DXIL
                             : run.backend == rasm::Backend::WEBGPU ? rasm::ShaderCompiler::Target::WGSL
+                            : run.backend == rasm::Backend::METAL  ? rasm::ShaderCompiler::Target::MSL
                                                                    : rasm::ShaderCompiler::Target::SPIRV;
         if (!compiler.initialize(target, run.shaderDir, "", 1))
             return endBackendTest(context, false);
