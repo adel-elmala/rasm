@@ -135,6 +135,10 @@ add_executable(rasm_image_tests "image/imageTests.cpp" "image/allocationCounter.
 target_link_libraries(rasm_image_tests PRIVATE rasm::rasm)
 # The backend tests render with a RenderContext alone and compile their shader with the private ShaderCompiler.
 target_include_directories(rasm_image_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+# On macOS backend_present draws into a CAMetalLayer of its own, in no window.
+if (APPLE)
+    target_link_libraries(rasm_image_tests PRIVATE "-framework QuartzCore")
+endif()
 target_compile_definitions(rasm_image_tests PRIVATE RASM_IMAGE_TESTS_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
                                                     RASM_IMAGE_TESTS_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders"
                                                     RASM_IMAGE_TESTS_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/golden/lavapipe"

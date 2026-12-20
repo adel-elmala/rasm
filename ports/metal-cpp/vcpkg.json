@@ -1,0 +1,8 @@
+{
+  "name": "metal-cpp",
+  "version": "26.0",
+  "description": "Apple's header-only C++ interface for Metal, Foundation and QuartzCore (Metal 4).",
+  "homepage": "https://developer.apple.com/metal/cpp/",
+  "license": "Apache-2.0",
+  "supports": "osx"
+}

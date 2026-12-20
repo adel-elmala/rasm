@@ -1,13 +1,15 @@
 """Every shader of the warm-up list compiled to WGSL and checked by Dawn's Tint: the WebGPU spike's measure of how far
 the shaders are from WebGPU (development plan, phase 6, PR 9 and 10). Not a must-pass: the shaders that still fail use a
 part tier B lacks (64-bit atomics, conservative depth) or wait for the PR of their feature (the plan's PR 10 entry).
+With --target msl, the same for Metal (PR 13): MSL, checked by Metal's own compiler through a headless Metal device
+(rasm-cook built with -DRASM_METAL=ON, on a Mac with Metal 4); task and mesh shaders are checked too.
 
-    python tools/wgsl_check.py [--cook <rasm-cook>] [--shaders shaders] [--jobs N]
+    python tools/wgsl_check.py [--target wgsl|msl] [--cook <rasm-cook>] [--shaders shaders] [--jobs N]
 
 It runs rasm-cook shaders --target wgsl in N processes, each with --shard i/N: each shader is compiled by Slang, its
 structs are compared with the C++ ones (the scalar layout GpuPtr reads on WGSL), and its WGSL is given to Tint through a headless WebGPU
-device on Dawn's Null backend, which needs no GPU (rasm-cook built with -DRASM_WEBGPU=ON). Each shard writes a line per shader to build/wgsl/report-<i>.txt; this
-script merges them into build/wgsl/report.txt and prints how many pass each step and the causes of the failures,
+device on Dawn's Null backend, which needs no GPU (rasm-cook built with -DRASM_WEBGPU=ON). Each shard writes a line per shader to build/<target>/report-<i>.txt; this
+script merges them into build/<target>/report.txt and prints how many pass each step and the causes of the failures,
 grouped by their first error with the numbers and names taken out. The exit code is 0 unless a process fails.
 """
 
@@ -23,22 +25,22 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "build" / "wgsl"
 
 
 def default_cook():
     name = "rasm-cook.exe" if os.name == "nt" else "rasm-cook"
-    for preset in ("x64-release", "x64-debug"):
+    for preset in ("x64-release", "x64-debug", "macOS-release", "macOS"):
         candidate = ROOT / "build" / preset / "tools" / "cook" / name
         if candidate.exists():
             return candidate
-    sys.exit("rasm-cook not found: build with -DRASM_WEBGPU=ON, or pass --cook")
+    sys.exit("rasm-cook not found: build with -DRASM_WEBGPU=ON (or -DRASM_METAL=ON for --target msl), or pass --cook")
 
 
 # A failure's cause: its first error, without the file, line, column, Slang's _S names, numbers and quoted names.
 def cause(error):
     text = re.sub(r"^Shader compilation diagnostics: ", "", error)
     text = re.sub(r"WebGPU: failed to create the shader '[^']*': ", "", text)
+    text = re.sub(r"Metal: the shader '[^']*' \([^)]*\) did not compile: ", "", text)
     text = re.sub(r"Error while parsing WGSL: :\d+:\d+ ", "", text)
     text = re.sub(r"\S+\.slang[^(]*\(\d+\): ", "", text)
     text = re.sub(r"\b_S\d+\b", "_S", text)
@@ -50,12 +52,15 @@ def cause(error):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--cook", help="rasm-cook built with Slang and RASM_WEBGPU (default: build/x64-release's, else x64-debug's)")
+    parser.add_argument("--target", choices=["wgsl", "msl"], default="wgsl", help="wgsl (default): WebGPU's, through Tint; msl: Metal's, through Metal's compiler")
+    parser.add_argument("--cook", help="rasm-cook built with Slang and RASM_WEBGPU or RASM_METAL (default: build/x64-release's, else x64-debug's, macOS-release's, macOS's)")
     parser.add_argument("--shaders", default=str(ROOT / "shaders"), help="the shader folder (default: the working tree's)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="processes (default: one per hardware thread)")
     args = parser.parse_args()
 
     cook = Path(args.cook) if args.cook else default_cook()
+    msl = args.target == "msl"
+    OUT = ROOT / "build" / args.target
     OUT.mkdir(parents=True, exist_ok=True)
     jobs = max(1, args.jobs)
     start = time.monotonic()
@@ -63,7 +68,7 @@ def main():
     def run(index):
         report = OUT / f"report-{index}.txt"
         report.unlink(missing_ok=True)
-        command = [str(cook), "shaders", "--shaders", args.shaders, "--out", str(report), "--target", "wgsl", "--shard", f"{index}/{jobs}"]
+        command = [str(cook), "shaders", "--shaders", args.shaders, "--out", str(report), "--target", args.target, "--shard", f"{index}/{jobs}"]
         return subprocess.run(command, capture_output=True, text=True, errors="replace", env={**os.environ, "RASM_WEBGPU_BACKEND": "null"})
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -85,15 +90,16 @@ def main():
     total = len(rows)
     slang = sum(row[3] == "ok" for row in rows)
     structs = sum(row[4] == "ok" for row in rows)
-    tint = sum(row[5] == "ok" for row in rows)
+    backend = sum(row[5] == "ok" for row in rows)
     passed = sum(row[3] == "ok" and row[4] == "ok" and row[5] == "ok" for row in rows)
-    print(f"{total} shaders of the warm-up list, WGSL (Slang, then Dawn's Tint), {time.monotonic() - start:.0f} s "
-          f"({len(skipped)} task and mesh shaders left out: WebGPU has none):")
-    print(f"  Slang compiles {slang}, structs match C++ {structs}, Tint takes {tint}, all three {passed}")
+    compiler = "Metal" if msl else "Tint"
+    left_out = "" if msl else f" ({len(skipped)} task and mesh shaders left out: WebGPU has none)"
+    print(f"{total} shaders of the warm-up list, {'MSL' if msl else 'WGSL'} (Slang, then {compiler}), {time.monotonic() - start:.0f} s{left_out}:")
+    print(f"  Slang compiles {slang}, structs match C++ {structs}, {compiler} takes {backend}, all three {passed}")
     causes = Counter()
     examples = defaultdict(list)
     for row in rows:
-        step = "slang" if row[3] != "ok" else "tint" if row[5] == "failed" else "structs" if row[4] != "ok" else None
+        step = "slang" if row[3] != "ok" else compiler.lower() if row[5] == "failed" else "structs" if row[4] != "ok" else None
         if step:
             key = f"{step}: {cause(row[6] if len(row) > 6 else '')}"
             causes[key] += 1

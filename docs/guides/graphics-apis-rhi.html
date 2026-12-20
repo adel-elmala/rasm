@@ -593,10 +593,10 @@
 
 <h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
 
-<p>RASM has a thin RHI with virtual interfaces and two backends: Vulkan 1.4, and Direct3D 12 in a build with <code>RASM_D3D12</code>, which is being brought up (<a href="d3d12.html">Direct3D 12</a>). Above it sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call. The engine and the render graph use only <code>RenderContext</code>.</p>
+<p>RASM has a thin RHI with virtual interfaces and four backends: Vulkan 1.4, Direct3D 12 in a build with <code>RASM_D3D12</code> (<a href="d3d12.html">Direct3D 12</a>), WebGPU through Dawn in a build with <code>RASM_WEBGPU</code> (<a href="webgpu.html">WebGPU</a>), and Metal 4 in a build with <code>RASM_METAL</code>, which is being brought up (<a href="metal.html">Metal</a>). Above it sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call. The engine and the render graph use only <code>RenderContext</code>.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice picks VulkanDevice, D3D12Device in a build with RASM_D3D12, or WebGPUDevice through Dawn in a build with RASM_WEBGPU, which is in its bring-up; Metal logs an error and returns null. The Vulkan backend uses Vulkan 1.4, VMA and vk-bootstrap; the D3D12 backend the Agility SDK and D3D12MA.">
+  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice picks VulkanDevice, D3D12Device in a build with RASM_D3D12, WebGPUDevice through Dawn in a build with RASM_WEBGPU, or MetalDevice (Metal 4 through metal-cpp) in a build with RASM_METAL, which is in its bring-up. Without the option a backend logs an error and returns null. The Vulkan backend uses Vulkan 1.4, VMA and vk-bootstrap; the D3D12 backend the Agility SDK and D3D12MA.">
     <rect x="20" y="16" width="720" height="40" rx="6" class="cpu"/>
     <text x="380" y="34" class="mid title">Application</text>
     <text x="380" y="49" class="mid small">examples, games, tools</text>
@@ -635,16 +635,18 @@
     <text x="325" y="350" class="mid mono">D3D12Device ...</text>
     <text x="325" y="368" class="mid small">src/rhi/d3d12/</text>
     <text x="325" y="386" class="mid small">RASM_D3D12 · phase 6</text>
-    <rect x="420" y="328" width="150" height="74" rx="6" class="ghost"/>
-    <text x="495" y="361" class="mid mono t-faint">METAL</text>
-    <text x="495" y="379" class="mid small t-faint">logs, returns null</text>
+    <line x1="495" y1="306" x2="495" y2="326" class="arrow" marker-end="url(#ah)"/>
+    <rect x="420" y="328" width="150" height="74" rx="6" class="box"/>
+    <text x="495" y="350" class="mid mono">MetalDevice ...</text>
+    <text x="495" y="368" class="mid small">src/rhi/metal/</text>
+    <text x="495" y="386" class="mid small">RASM_METAL · metal-cpp</text>
     <line x1="665" y1="306" x2="665" y2="326" class="arrow" marker-end="url(#ah)"/>
     <rect x="590" y="328" width="150" height="74" rx="6" class="box"/>
     <text x="665" y="350" class="mid mono">WebGPUDevice ...</text>
     <text x="665" y="368" class="mid small">src/rhi/webgpu/</text>
     <text x="665" y="386" class="mid small">RASM_WEBGPU · Dawn</text>
   </svg>
-  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. Vulkan headers stay in the Vulkan files, with three exceptions: <code>src/rhi/device.cpp</code>, the KTX2 format constants in <code>src/assets/ktxImage.cpp</code>, and <code>src/thirdparty_impl.cpp</code>. D3D12 and DXGI headers stay under <code>src/rhi/d3d12/</code>, Dawn's under <code>src/rhi/webgpu/</code>; only <code>src/rhi/device.cpp</code> includes the devices' headers. The platform layer hands the device a <code>NativeWindow</code>, which has no Vulkan type.</figcaption>
+  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. Vulkan headers stay in the Vulkan files, with three exceptions: <code>src/rhi/device.cpp</code>, the KTX2 format constants in <code>src/assets/ktxImage.cpp</code>, and <code>src/thirdparty_impl.cpp</code>. D3D12 and DXGI headers stay under <code>src/rhi/d3d12/</code>, Dawn's under <code>src/rhi/webgpu/</code>, metal-cpp's under <code>src/rhi/metal/</code> (its implementation in <code>src/thirdparty_impl.cpp</code>); only <code>src/rhi/device.cpp</code> includes the devices' headers. The platform layer hands the device a <code>NativeWindow</code>, which has no Vulkan type.</figcaption>
 </figure>
 
 <p>Here is one buffer, from creation to use. The handle lives above the line; the native buffer lives below it.</p>

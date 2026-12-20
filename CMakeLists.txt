@@ -23,6 +23,13 @@ option(RASM_WEBGPU "Build the WebGPU backend through Dawn (Windows), with the WG
 if (RASM_WEBGPU)
     list(APPEND VCPKG_MANIFEST_FEATURES "webgpu")
 endif()
+# The Metal backend (src/rhi/metal/, development plan phase 6) through Metal 4 and Apple's metal-cpp, chosen at run time
+# like D3D12. macOS only; the device needs macOS 26 and an Apple GPU (M1 or later), and the MSL shader target compiles
+# with no other tool (the Metal framework compiles MSL at run time).
+option(RASM_METAL "Build the Metal 4 backend (macOS), with the MSL shader target" OFF)
+if (RASM_METAL)
+    list(APPEND VCPKG_MANIFEST_FEATURES "metal")
+endif()
 
 project(rasm VERSION 0.1.0 LANGUAGES CXX)
 
@@ -82,6 +89,9 @@ if (RASM_D3D12)
 endif()
 if (RASM_WEBGPU AND NOT WIN32)
     message(FATAL_ERROR "RASM_WEBGPU is for Windows so far (development plan, phase 6)")
+endif()
+if (RASM_METAL AND NOT APPLE)
+    message(FATAL_ERROR "RASM_METAL is for macOS")
 endif()
 # Slang loads dxcompiler.dll, which loads dxil.dll, to compile to DXIL, and Dawn's D3D12 backend to compile its HLSL;
 # nothing links them. The port names dxil.dll's Release path wrong, so both are found beside dxcompiler.dll.

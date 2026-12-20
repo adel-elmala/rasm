@@ -39,7 +39,7 @@
   <h3>In short</h3>
   <ul>
     <li>A struct on the CPU keeps a plain <b>64-bit number</b>. Only the meaning of its bits changes per API.</li>
-    <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset, read as two 32-bit words: WGSL has no 64-bit integers.</li>
+    <li><b>Vulkan:</b> the number is a buffer device address. <b>D3D12:</b> the high 32 bits are a buffer's index in the descriptor heap, the low 32 bits a byte offset. <b>WebGPU:</b> a storage pool and a byte offset, read as two 32-bit words: WGSL has no 64-bit integers. <b>Metal:</b> the buffer's GPU address, as on Vulkan, but read as 32-bit words, because Metal's own structs pad a <var>float3</var> to 16 bytes.</li>
     <li>Adding <var>n</var> elements adds <var>n</var> × the element size on every API. Buffers stay under <b>4 GB</b>, so the offset fits in the low 32 bits. 0 is null.</li>
     <li>In the shader, <var>Ref</var>&lt;<var>T</var>&gt; is a plain pointer on Vulkan (the same code as before) and a small struct elsewhere. Shaders write only the forms both can read: <b>(*p).field</b>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, a null test and atomic functions. A store to one field, or an atomic on one, names the field and its byte offset.</li>
     <li>The draw index, the instance index and texture access differ per API too, so they get the same treatment: one helper, written once per API.</li>
@@ -159,6 +159,7 @@
   <tr><td>Vulkan</td><td colspan="2">a buffer device address</td><td>a pointer: <var>PhysicalStorageBuffer</var> loads and stores</td></tr>
   <tr><td>D3D12</td><td>the buffer's raw SRV in the descriptor heap; its raw UAV is the next index</td><td>a byte offset in the buffer</td><td>a <var>RWByteAddressBuffer</var> from the heap: loads, stores and atomics through the UAV</td></tr>
   <tr><td>WebGPU</td><td>a storage pool slot</td><td>a byte offset in the pool</td><td>pool buffers bound once, read as <var>array&lt;u32&gt;</var>; the shader holds the reference as a <var>uint2</var> (x the offset, y the slot)</td></tr>
+  <tr><td>Metal</td><td colspan="2">the buffer's GPU address</td><td>a <var>device uint*</var> at that address, read and written a word at a time, so a struct keeps C++'s scalar layout</td></tr>
 </table>
 </div>
 
@@ -624,6 +625,7 @@ if (notNull((*scene).stats))
   <tr><td><code>BindlessTexture</code>, <code>BindlessCubeTexture</code></td><td><code>Sampler2D</code>, <code>SamplerCube</code></td><td>a texture and a sampler side by side, with the methods the shaders call: Slang 2026.2 hands a <code>Sampler2D</code>'s sampler to <var>GetDimensions</var> and <var>Load</var>, which DXC refuses</td></tr>
   <tr><td><code>PushConstantPadding2</code></td><td><code>uint[2]</code></td><td><code>uint2</code>: push constants are a constant buffer on DXIL, which puts each array element in a 16-byte row</td></tr>
   <tr><td>WGSL (<code>RASM_WGSL</code>)</td><td colspan="2">tier B (phase 6, PR 10), which the WebGPU device binds: <code>GpuPtr</code> holds a <var>uint2</var> (WGSL has no 64-bit integers), and <var>[i]</var> is a <var>Load</var>&lt;<var>T</var>&gt; or <var>Store</var>&lt;<var>T</var>&gt; on the pool a <var>switch</var> on the slot picks, <code>gPool0</code> to <code>gPool5</code>, which keeps C++'s scalar layout; the shader compiler prunes the loads of the fields nothing reads (<code>pruneWgsl</code>). The atomics go to <code>gAtomicPool</code>, a pool seen only as <var>atomic&lt;u32&gt;</var>, by offset; a workgroup's counters are <code>GroupAtomic</code> (<var>Atomic&lt;uint&gt;</var>). <code>getTexture</code> finds the slot of the pass's group, or of the draw's material group, whose bindless index matches, and each sample switches on the slot; <code>getIndexValue</code> takes the base vertex back off WGSL's <var>vertex_index</var>. The view's scene data is a uniform, as on DXIL: <code>(*p)</code> of a <code>GpuPtr&lt;SceneData&gt;</code> reads <code>gSceneData</code> (group 0, binding 8) (<a href="webgpu.html#in-rasm">WebGPU</a>)</td></tr>
+  <tr><td>MSL (<code>RASM_METAL</code>)</td><td colspan="2">tier A with words (phase 6, PR 13): <code>GpuPtr</code> holds the GPU address, and <var>[i]</var> is Slang's byte-address <var>Load</var>&lt;<var>T</var>&gt; or <var>Store</var>&lt;<var>T</var>&gt; on a <var>device uint*</var> at it (<code>getBuffer</code>), which keeps C++'s scalar layout where MSL's structs would pad a <var>float3</var> to 16 bytes; the shader compiler checks the structs in the scalar layout, as WGSL's, and <code>finishMsl</code> writes out the load of a whole float array, which Slang gets wrong. A 64-bit <code>atomicMax</code> is MSL's <var>atomic_max_explicit</var>. The draw's index in its call is <code>DrawConstants</code> at <var>buffer(1)</var>; <code>getIndexValue</code> takes the base vertex back off <var>[[vertex_id]]</var>, as on WGSL; the textures come from tables of resource IDs at <var>buffer(2)</var> (PR 14) (<a href="metal.html#in-rasm">Metal</a>)</td></tr>
 </table>
 </div>
 
@@ -710,7 +712,7 @@ python tools/dxil_check.py</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>D3D12 runs every example (<a href="d3d12.html">Direct3D 12</a>). On WGSL the WebGPU device binds the pools since phase 6 PR 10, and since PR 11 the GPU-driven scene runs there: examples 01, 02, 04, 05, 06, 09 and 11. The WGSL check finds 220 of the 244 WGSL shaders that compile, that Tint takes, and whose structs match C++'s scalar layout (the task and mesh ones are left out), and lists why the rest fail: the points' 64-bit atomics and conservative depth, which tier B lacks, and barriers in non-uniform control flow in the animation, particle and meshlet kernels (<a href="webgpu.html#in-rasm">WebGPU</a>).</p>
+  <p>D3D12 runs every example (<a href="d3d12.html">Direct3D 12</a>). On WGSL the WebGPU device binds the pools since phase 6 PR 10, and since PR 11 the GPU-driven scene runs there: examples 01, 02, 04, 05, 06, 09 and 11. The WGSL check finds 220 of the 244 WGSL shaders that compile, that Tint takes, and whose structs match C++'s scalar layout (the task and mesh ones are left out), and lists why the rest fail: the points' 64-bit atomics and conservative depth, which tier B lacks, and barriers in non-uniform control flow in the animation, particle and meshlet kernels (<a href="webgpu.html#in-rasm">WebGPU</a>). Metal reads the words since phase 6 PR 13: 290 of the 291 warm-up shaders compile with Metal's compiler, and the device binds no texture yet (<a href="metal.html#in-rasm">Metal</a>).</p>
 </div>
 
 <h3>Further reading</h3>

@@ -29,7 +29,8 @@ jobs:
   #   windows-debug     x64-debug: build, unit tests, the Vulkan loader check.
   #   windows-release   x64-release: build, unit tests, the image tests on lavapipe, the C UI example, the renderer
   #                     without Slang and the install consumers.
-  #   macos-latest      both presets, as one job: about 15 minutes.
+  #   macos-latest      both presets, as one job: about 15 minutes. It builds the Metal backend but runs nothing on it:
+  #                     the runners are virtual machines with no Metal 4 GPU.
   #   webgpu-N          the WebGPU image tests on lavapipe, a quarter each (--shard N/4) in two processes: lavapipe
   #                     compiles Dawn's uber shaders in LLVM on one thread per process (P46), 48 to 145 minutes in one.
   #   d3d12-warp-N      the D3D12 image tests on WARP, half each (--shard N/2), from example 34's DXIL shader pack.
@@ -46,7 +47,7 @@ jobs:
         include:
           - { name: windows-debug, os: windows-latest, debug: x64-debug, release: "", options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: "", shard: "", save: true }
           - { name: windows-release, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: vulkan, shard: "", save: true }
-          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: "", targets: "", tests: "", shard: "", save: true }
+          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: -DRASM_METAL=ON, targets: "", tests: "", shard: "", save: true }
           - { name: webgpu-1, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 1/4, save: false }
           - { name: webgpu-2, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 2/4, save: false }
           - { name: webgpu-3, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 3/4, save: false }

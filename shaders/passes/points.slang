@@ -117,7 +117,7 @@ float getPointCoverage(PointVertex input, float distance2)
     bool square     = input.sphere.z == POINT_SHAPE_SQUARE || input.sphere.z == POINT_SHAPE_PIXELS;
     float distance  = square ? max(abs(input.corner.x), abs(input.corner.y)) : sqrt(distance2);
 #if defined(RASM_ALPHA_TO_COVERAGE)
-    float soft      = saturate((1.0 - distance) / max(fwidth(distance), 1e-4) + 0.5);
+    float soft      = saturate((1.0 - distance) / max(pixelChange(distance), 1e-4) + 0.5);
     return input.sphere.z == POINT_SHAPE_PIXELS ? (distance <= 1.0 ? 1.0 : 0.0) : soft;
 #else
     return distance <= 1.0 ? 1.0 : 0.0;

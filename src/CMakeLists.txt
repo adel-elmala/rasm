@@ -35,6 +35,10 @@ endif()
 if (RASM_WEBGPU)
     find_package(Dawn CONFIG REQUIRED)
 endif()
+# The Metal backend (src/rhi/metal/, macOS): Apple's metal-cpp headers, which have no CMake package.
+if (RASM_METAL)
+    find_path(RASM_METAL_CPP_DIR Metal/Metal.hpp PATH_SUFFIXES metal-cpp REQUIRED)
+endif()
 
 # Two libraries. rasm::renderer is the renderer alone (rasm::Renderer, RenderContext, the UI, the native and headless
 # platforms, the camera and input helpers): it links no SDL3, tinygltf, tinyobjloader or libktx. rasm::rasm adds the
@@ -173,6 +177,20 @@ if (RASM_WEBGPU)
     )
     target_link_libraries(rasm_renderer PRIVATE dawn::webgpu_dawn)
     target_compile_definitions(rasm_renderer PRIVATE RASM_WEBGPU=1)
+endif()
+# Chosen at run time like D3D12; built only with RASM_METAL. metal-cpp is header-only (its implementation is in
+# thirdparty_impl.cpp) and the frameworks come with macOS, so a consumer needs no package for them.
+if (RASM_METAL)
+    target_sources(rasm_renderer PRIVATE
+        "rhi/metal/metalCommandBuffer.cpp"
+        "rhi/metal/metalDevice.cpp"
+        "rhi/metal/metalQueue.cpp"
+        "rhi/metal/metalSwapchain.cpp"
+        "rhi/metal/metalUtils.cpp"
+    )
+    target_include_directories(rasm_renderer SYSTEM PRIVATE "$<BUILD_INTERFACE:${RASM_METAL_CPP_DIR}>")
+    target_link_libraries(rasm_renderer PRIVATE "-framework Foundation" "-framework Metal" "-framework QuartzCore")
+    target_compile_definitions(rasm_renderer PRIVATE RASM_METAL=1)
 endif()
 
 target_sources(rasm PRIVATE

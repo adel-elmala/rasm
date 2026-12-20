@@ -48,6 +48,7 @@ const SECTIONS = [
             { path: "guides/vulkan-loader.html",         title: "The Vulkan loader",                   blurb: "How a call reaches the driver, and why RASM loads Vulkan at run time." },
             { path: "guides/d3d12.html",                 title: "Direct3D 12",                         blurb: "D3D12 for a Vulkan reader: the Agility SDK, descriptor heaps, root signatures, enhanced barriers, ExecuteIndirect, DXGI." },
             { path: "guides/webgpu.html",                title: "WebGPU",                              blurb: "WebGPU for a Vulkan reader: Dawn, futures, bind groups and dynamic offsets, usage scopes, WGSL's limits, tier B." },
+            { path: "guides/metal.html",                 title: "Metal",                               blurb: "Metal 4 for a Vulkan reader: metal-cpp, allocators and encoders, barriers, argument tables, residency, MSL's layout." },
             { path: "guides/shader-caching.html",        title: "Shader and pipeline caches",          blurb: "Keep compiled shaders and pipelines on disk, and know when they are stale." },
             { path: "guides/shader-warmup.html",         title: "Shader warm-up",                      blurb: "Compile every shader a frame can need on workers, before a frame asks for it." },
             { path: "guides/frames-in-flight.html",      title: "Frames in flight",                    blurb: "The CPU and the GPU work on different frames at once." },

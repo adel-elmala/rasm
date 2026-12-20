@@ -187,7 +187,7 @@ namespace
         const char *webgpuSkip = nullptr; // why WebGPU cannot draw it (development plan, phase 6, PR 12a); null: it runs
         uint32_t webgpuThreshold = 0;     // on WebGPU, against the same golden: 0 keeps threshold and fraction
         double webgpuFraction = 0.0;
-        bool window = false; // a backend test that presents through a hidden window's swapchain (Windows)
+        bool window = false; // a backend test that presents through a hidden window's swapchain (Windows; macOS: a layer in no window)
     };
 
     struct Comparison

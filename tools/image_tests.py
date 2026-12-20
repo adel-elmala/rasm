@@ -282,7 +282,8 @@ def run_shards(command, env, shards, jobs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lavapipe", action="store_true", help="download (once) and run a third-party Mesa build, lavapipe, pinned by SHA-256")
-    parser.add_argument("--preset", default="x64-release", help="the build preset whose rasm_image_tests runs (default x64-release)")
+    parser.add_argument("--preset", default="macOS-release" if sys.platform == "darwin" else "x64-release",
+                        help="the build preset whose rasm_image_tests runs (default x64-release, macOS-release on macOS)")
     parser.add_argument("--build", action="store_true", help="build rasm_image_tests first")
     parser.add_argument("--update", action="store_true", help="write the rendered images as the new goldens")
     parser.add_argument("--scenes", help="only these tests, comma-separated (rasm_image_tests --list names them)")
@@ -402,7 +403,7 @@ def main():
         returncode, log = result.returncode, result.stdout
     (ROOT / "build" / args.preset / "image-tests.log").write_text(log, encoding="utf-8")
 
-    devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log) +
+    devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log) + re.findall(r"Metal: (.+?), Metal 4", log) +
                          [f"{name} (Dawn on {api})" for name, api in re.findall(r"WebGPU adapter: (.+?) \(Dawn on (\w+)", log)]))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
     if sharded:

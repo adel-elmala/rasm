@@ -1,5 +1,5 @@
 // The renderer's translation unit for the implementations of header-only third-party libraries: stb (images for
-// readPng, writePng and the mip chains) and VMA. Every other file includes these headers without the *_IMPLEMENTATION
+// readPng, writePng and the mip chains), VMA, and with RASM_METAL Apple's metal-cpp (its selectors and classes). Every other file includes these headers without the *_IMPLEMENTATION
 // macro. thirdparty_loaders_impl.cpp holds the loaders' (tinygltf, tinyobjloader), in the rasm library.
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -18,3 +18,12 @@
 // matches every other translation unit that includes vk_mem_alloc.h.
 #define VMA_IMPLEMENTATION
 #include "vk_mem_alloc.h"
+
+#if defined(RASM_METAL)
+#define NS_PRIVATE_IMPLEMENTATION
+#define MTL_PRIVATE_IMPLEMENTATION
+#define CA_PRIVATE_IMPLEMENTATION
+#include "Foundation/Foundation.hpp"
+#include "Metal/Metal.hpp"
+#include "QuartzCore/QuartzCore.hpp"
+#endif
