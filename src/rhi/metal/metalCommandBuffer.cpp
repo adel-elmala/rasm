@@ -225,8 +225,8 @@ namespace rasm::rhi
                 MTL::RenderPassStencilAttachmentDescriptor *stencil = pass->stencilAttachment();
                 stencil->setTexture(texture->texture);
                 stencil->setSlice(texture->desc.cube ? face : 0);
-                stencil->setLoadAction(MTL::LoadActionClear);
-                stencil->setStoreAction(MTL::StoreActionDontCare);
+                stencil->setLoadAction(ops.loadDepth ? MTL::LoadActionLoad : MTL::LoadActionClear);
+                stencil->setStoreAction(ops.storeDepth ? MTL::StoreActionStore : MTL::StoreActionDontCare);
             }
             targetWidth = texture->desc.width;
             targetHeight = texture->desc.height;

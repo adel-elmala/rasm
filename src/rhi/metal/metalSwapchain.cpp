@@ -29,7 +29,7 @@ namespace rasm::rhi
         layer->setDevice(device.getMTLDevice());
         layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm_sRGB);
         layer->setFramebufferOnly(false);
-        layer->setMaximumDrawableCount(3);
+        layer->setMaximumDrawableCount(IMAGE_COUNT);
         layer->setDisplaySyncEnabled(true);
         device.getMTLQueue()->addResidencySet(layer->residencySet());
         for (uint32_t i = 0; i < IMAGE_COUNT; ++i)
@@ -51,12 +51,15 @@ namespace rasm::rhi
         drawables[index] = nullptr;
     }
 
-    // The slot's last drawable belongs to a frame RenderContext has waited for (IMAGE_COUNT is one more than the frames in
-    // flight), so it goes now.
+    // The next slot's last drawable belongs to a frame RenderContext has waited for (IMAGE_COUNT is one more than the
+    // frames in flight), so it goes first: the layer reuses a drawable only once nothing holds it, and it has as many
+    // drawables as there are slots.
     SwapchainStatus MetalSwapchain::acquireNextImage(uint32_t &index)
     {
         if (extent.x == 0 || extent.y == 0)
             return SwapchainStatus::OUT_OF_DATE;
+        const uint32_t next = (imageIndex + 1) % IMAGE_COUNT;
+        releaseImage(next);
         AutoreleaseScope scope;
         CA::MetalDrawable *drawable = layer->nextDrawable();
         if (drawable == nullptr)
@@ -64,8 +67,7 @@ namespace rasm::rhi
             spdlog::error("Metal: the layer gave no drawable.");
             return SwapchainStatus::OUT_OF_DATE;
         }
-        imageIndex = (imageIndex + 1) % IMAGE_COUNT;
-        releaseImage(imageIndex);
+        imageIndex = next;
         drawables[imageIndex] = drawable->retain();
         MetalTexture &image = images[imageIndex];
         image.texture = drawable->texture();

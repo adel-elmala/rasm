@@ -211,12 +211,13 @@ namespace rasm::rhi
 
         // A command buffer that fails on the GPU reports it to the commit's feedback, on a thread of Metal's.
         commitOptions = MTL4::CommitOptions::alloc()->init();
-        commitOptions->addFeedbackHandler([this](MTL4::CommitFeedback *feedback)
+        // The handler holds its own reference to the flag: Metal may call it after the device is gone.
+        commitOptions->addFeedbackHandler([failedFlag = failed](MTL4::CommitFeedback *feedback)
                                           {
             if (feedback->error() != nullptr)
             {
                 spdlog::error("Metal: a command buffer failed on the GPU: {}", getErrorText(feedback->error()));
-                failed = true;
+                *failedFlag = true;
             } });
 
         zeroConstants = device->newBuffer(ZERO_CONSTANTS_BYTES, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
@@ -227,7 +228,8 @@ namespace rasm::rhi
         makeResident(zeroConstants);
 
         nanosecondsPerTick = 1.0e9 / static_cast<double>(std::max<uint64_t>(device->queryTimestampFrequency(), 1));
-        facts.maxStorageBufferBytes = device->maxBufferLength();
+        // GpuPtr on MSL adds 32-bit byte offsets to a buffer's address, so a buffer shaders reach stays under 4 GiB.
+        facts.maxStorageBufferBytes = std::min<uint64_t>(device->maxBufferLength(), uint64_t{1} << 32);
         facts.placedTextures = false;
         graphicsQueue = std::make_unique<MetalQueue>(*this);
         spdlog::info("Metal: {}, Metal 4{}", device->name()->utf8String(), desc.enableValidation ? ", API validation on" : "");
@@ -850,7 +852,7 @@ namespace rasm::rhi
     {
         MTL::SharedEvent *event = static_cast<MetalFence *>(fence)->event;
         if (event->signaledValue() >= value)
-            return !failed;
+            return !*failed;
         const uint64_t milliseconds = timeout == UINT64_MAX ? UINT64_MAX : (timeout + NANOSECONDS_PER_MILLISECOND - 1) / NANOSECONDS_PER_MILLISECOND;
         if (!event->waitUntilSignaledValue(value, milliseconds))
         {
@@ -858,7 +860,7 @@ namespace rasm::rhi
                 spdlog::error("Metal: a wait for fence value {} failed.", value);
             return false;
         }
-        return !failed;
+        return !*failed;
     }
 
     uint64_t MetalDevice::getFenceValue(Fence *fence)

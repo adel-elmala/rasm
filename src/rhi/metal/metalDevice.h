@@ -88,21 +88,21 @@ namespace rasm::rhi
     private:
         void                        makeNonResident(const MTL::Allocation* allocation);
 
-        MTL::Device*                    device                  = nullptr;
-        MTL4::CommandQueue*             queue                   = nullptr;
-        MTL4::Compiler*                 compiler                = nullptr;
-        MTL::CompileOptions*            compileOptions          = nullptr;
-        MTL::ResidencySet*              residencySet            = nullptr;
-        MTL4::CommitOptions*            commitOptions           = nullptr;
-        MTL::Buffer*                    zeroConstants           = nullptr;  // what the argument table holds before a draw names its own
-        MTL::SharedEvent*               idleEvent               = nullptr;  // waitIdle's
-        uint64_t                        idleValue               = 0;
-        std::unique_ptr<MetalQueue>     graphicsQueue;
-        std::mutex                      residencyMutex;
-        bool                            residencyChanged        = false;
-        double                          nanosecondsPerTick      = 1.0;
-        NativeWindow                    window                  = {};       // the main window's (DeviceDesc::window); type NONE headless
-        std::atomic<bool>               failed                  = false;    // a command buffer failed on the GPU (commit feedback)
+        MTL::Device*                        device                  = nullptr;
+        MTL4::CommandQueue*                 queue                   = nullptr;
+        MTL4::Compiler*                     compiler                = nullptr;
+        MTL::CompileOptions*                compileOptions          = nullptr;
+        MTL::ResidencySet*                  residencySet            = nullptr;
+        MTL4::CommitOptions*                commitOptions           = nullptr;
+        MTL::Buffer*                        zeroConstants           = nullptr;    // what the argument table holds before a draw names its own
+        MTL::SharedEvent*                   idleEvent               = nullptr;    // waitIdle's
+        uint64_t                            idleValue               = 0;
+        std::unique_ptr<MetalQueue>         graphicsQueue;
+        std::mutex                          residencyMutex;
+        bool                                residencyChanged        = false;
+        double                              nanosecondsPerTick      = 1.0;
+        NativeWindow                        window                  = {};         // the main window's (DeviceDesc::window); type NONE headless
+        std::shared_ptr<std::atomic<bool>>  failed                  = std::make_shared<std::atomic<bool>>(false);    // a command buffer failed on the GPU; shared with the feedback handler
     };
 
     std::unique_ptr<Device>         createMetalDevice(const DeviceDesc& desc);

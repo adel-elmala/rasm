@@ -36,7 +36,7 @@ namespace rasm
         constexpr const char *MSL_ARRAY_LOAD = "as_type<array<float";
         constexpr const char *MSL_ARRAY_LOAD_END = ")>>2])";
         constexpr const char *MSL_THREADGROUP = "// rasm threadgroup ";
-        constexpr const char *MSL_FINISH_VERSION = "finishMsl 2"; // a change to finishMsl's rules changes it, so cached MSL is made again
+        constexpr const char *MSL_FINISH_VERSION = "finishMsl 3"; // a change to finishMsl's rules changes it, so cached MSL is made again
         // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
         // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
         constexpr const char *WGSL_UNIFORM = "var<uniform>";
@@ -104,23 +104,43 @@ namespace rasm
         }
 
         // "as_type<array<floatK, int(N)>>(words[(offset)>>2])" becomes the array of its N elements, each its K words from
-        // offset on, in C++'s scalar layout (the GpuPtr's, gpuPtr.slang).
+        // offset on, in C++'s scalar layout (the GpuPtr's, gpuPtr.slang). Text of another shape is left as it is.
         void finishMsl(std::vector<uint8_t> &code)
         {
             std::string text(code.begin(), code.end());
-            for (size_t at = text.find(MSL_ARRAY_LOAD); at != std::string::npos; at = text.find(MSL_ARRAY_LOAD, at))
+            for (size_t at = text.find(MSL_ARRAY_LOAD); at != std::string::npos; at = text.find(MSL_ARRAY_LOAD, at + 1))
             {
+                // The type: "array<float" then an optional K of 2 to 4, ", int(", N, ")>".
                 const size_t typeStart = at + std::strlen("as_type<");
-                const size_t typeEnd = text.find(">>(", typeStart) + 1;
-                const size_t wordsStart = typeEnd + 2;
+                size_t cursor = at + std::strlen(MSL_ARRAY_LOAD);
+                uint32_t components = 1;
+                if (cursor < text.size() && text[cursor] >= '2' && text[cursor] <= '4')
+                    components = uint32_t(text[cursor++] - '0');
+                if (text.compare(cursor, std::strlen(", int("), ", int(") != 0)
+                    continue;
+                cursor += std::strlen(", int(");
+                uint32_t count = 0;
+                const size_t countStart = cursor;
+                while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9' && cursor - countStart < 6)
+                    count = count * 10 + uint32_t(text[cursor++] - '0');
+                if (cursor == countStart || text.compare(cursor, std::strlen(")>>("), ")>>(") != 0)
+                    continue;
+                const size_t typeEnd = cursor + 2;
+                const size_t wordsStart = cursor + 4;
                 const size_t wordsEnd = text.find("[(", wordsStart);
-                const size_t offsetEnd = text.find(MSL_ARRAY_LOAD_END, wordsEnd);
-                if (typeEnd == 0 || wordsEnd == std::string::npos || offsetEnd == std::string::npos)
-                    break;
-                const char componentChar = text[at + std::strlen(MSL_ARRAY_LOAD)];
-                const uint32_t components = componentChar >= '2' && componentChar <= '4' ? uint32_t(componentChar - '0') : 1;
-                const size_t countStart = text.find("int(", at) + std::strlen("int(");
-                const uint32_t count = uint32_t(std::stoul(text.substr(countStart, typeEnd - countStart)));
+                if (wordsEnd == std::string::npos || text.find(';', wordsStart) < wordsEnd)
+                    continue;
+                // The offset is the bracketed expression after "[(": its parentheses are matched, as it may hold loads.
+                size_t offsetEnd = wordsEnd + 1;
+                for (int depth = 0; offsetEnd < text.size(); ++offsetEnd)
+                {
+                    depth += text[offsetEnd] == '(' ? 1 : text[offsetEnd] == ')' ? -1
+                                                                                 : 0;
+                    if (depth == 0)
+                        break;
+                }
+                if (offsetEnd >= text.size() || text.compare(offsetEnd, std::strlen(MSL_ARRAY_LOAD_END), MSL_ARRAY_LOAD_END) != 0)
+                    continue;
                 const std::string words = text.substr(wordsStart, wordsEnd - wordsStart);
                 const std::string offset = text.substr(wordsEnd + 2, offsetEnd - wordsEnd - 2);
                 const std::string elementType = components == 1 ? "float" : "float" + std::to_string(components);
@@ -139,7 +159,7 @@ namespace rasm
                 }
                 loads += "}";
                 text.replace(at, offsetEnd + std::strlen(MSL_ARRAY_LOAD_END) - at, loads);
-                at += loads.size();
+                at += loads.size() - 1;
             }
             code.assign(text.begin(), text.end());
         }

@@ -341,15 +341,25 @@ namespace rasm
         if (!compiler.initialize(options.target, options.shaderDir, "", 0))
             return false;
         std::unique_ptr<rhi::Device> device;
+        bool built = false;
 #if defined(RASM_METAL)
         if (msl)
+        {
+            built = true;
             device = rhi::createDevice(Backend::METAL, {.appName = "rasm-cook"});
+        }
 #endif
 #if defined(RASM_WEBGPU)
         if (!msl)
+        {
+            built = true;
             device = rhi::createDevice(Backend::WEBGPU, {.appName = "rasm-cook"});
+        }
 #endif
-        if (!device)
+        // A device this build has but could not make is an error: the check would pass with nothing checked.
+        if (built && !device)
+            return false;
+        if (!built)
             spdlog::warn("rasm-cook shaders --target {}: no {} device (a build with {}), so only Slang checks the shaders.", target, msl ? "Metal" : "WebGPU",
                          msl ? "RASM_METAL" : "RASM_WEBGPU");
         std::ofstream report(pathFromUtf8(options.out), std::ios::binary);
