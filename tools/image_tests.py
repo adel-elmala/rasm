@@ -221,8 +221,8 @@ def fetch_warp():
 
 # The selected tests in count shards of whole groups (rasm_image_tests --list: a test and those compared with it, the
 # exports), the costliest first (seconds, 10 for a test seconds leaves out) onto the shard that costs least so far, each
-# shard in the tests' own order. A shard is empty when there are fewer groups than shards. The same list, seconds and
-# count deal the same shards, on any machine.
+# shard in the tests' own order, the costliest shard first. A shard is empty when there are fewer groups than shards.
+# The same list, seconds and count deal the same shards, on any machine.
 def make_shards(exe, selected, count, seconds):
     listed = subprocess.run([str(exe), "--list"], capture_output=True, text=True, check=True).stdout.split()
     groups = {}
@@ -237,7 +237,7 @@ def make_shards(exe, selected, count, seconds):
     for names in sorted(groups.values(), key=cost, reverse=True):
         min(shards, key=cost).extend(names)
     order = {name: i for i, name in enumerate(listed[0::2])}
-    return [sorted(shard, key=order.get) for shard in shards]
+    return [sorted(shard, key=order.get) for shard in sorted(shards, key=cost, reverse=True)]
 
 
 # Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
@@ -381,7 +381,9 @@ def main():
     command += ["--backend", args.backend]
 
     start = time.monotonic()
-    # Every machine of a --shard run deals all of them, shard_count * jobs, and takes its own jobs of them.
+    # Every machine of a --shard run deals all of them, shard_count * jobs, and takes its own jobs of them in snake order
+    # (machine 1 of 4 takes shares 1, 8, 9, ...), so the costliest share runs beside the cheapest and every machine's
+    # processes cost about the same in all.
     sharded = args.jobs > 1 or shard_count > 1
     shards = []
     if sharded:
@@ -389,7 +391,8 @@ def main():
         shards = make_shards(exe, selected, shard_count * args.jobs, seconds)
         if not any(shards):
             sys.exit(f"No test is named {scenes} (rasm_image_tests --list names them).")
-        shards = [shard for shard in shards[shard_index * args.jobs:(shard_index + 1) * args.jobs] if shard]
+        shards = [shards[r * shard_count + (shard_index if r % 2 == 0 else shard_count - 1 - shard_index)] for r in range(args.jobs)]
+        shards = [shard for shard in shards if shard]
         if not shards:
             print(f"--shard {args.shard}: no test falls to this share ({shard_count * args.jobs} shares, fewer groups of tests).")
             return 0
