@@ -33,8 +33,8 @@ or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on lavapipe. It nee
 on WebGPU for a push to main too; the weekly and manual runs run every test, and so do pushes to main on WARP.
 
 --jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
-compared with (rasm_image_tests --list). The shares are balanced by time on WebGPU (WEBGPU_SECONDS) and by test count on
-the other backends. WARP and lavapipe each draw on several threads, so the gain is less than N
+compared with (rasm_image_tests --list). The shares are balanced by the time each test took on CI (TEST_SECONDS) for
+WebGPU on lavapipe and D3D12 on WARP, and by test count otherwise. WARP and lavapipe each draw on several threads, so the gain is less than N
 (docs/guides/image-tests.html).
 
 --shard K/N runs the K-th of N shares of the tests (each of them --jobs processes), so N machines can split one run, as
@@ -96,19 +96,31 @@ PR_SUITE = [
     "far_shadows", "views",
 ]
 
-# What a test cost on CI's runner on WebGPU on lavapipe (--backend webgpu --lavapipe), in seconds, for the tests over half
-# a minute: --jobs and --shard deal the tests by it. lavapipe compiles Dawn's uber shaders in LLVM (P46), and one process
-# compiles each pipeline once, so a test costs what it is the first of its process to need: a family (glyphs, weighted,
-# decals, ...) costs minutes once. The PR suite's tests are as they ran in it, the others as in the full run. A test left
-# out counts 10 s; a stale number only makes the shares less even.
-WEBGPU_SECONDS = {
-    "render_graph": 274, "msaa4": 895, "labels_taa": 670, "glyphs": 769, "weighted_ortho": 961, "export_labels": 764,
-    "decals": 408, "attachments": 329, "particles": 304, "materials": 128, "animation_blend": 95, "points": 56,
-    "points_msaa4": 38,
-    "sponza": 96, "alpha_modes": 113, "taa": 169, "debug_normals": 96, "particles_taa": 233, "decals_taa": 290,
-    "decals_msaa4": 251, "vectors_taa": 207, "points_taa": 78, "glyphs_msaa4": 201, "glyphs_taa": 238, "weighted": 456,
-    "weighted_msaa4": 642, "weighted_taa": 600, "points_taa_triangles": 75, "meshlet_sponza": 89, "mesh_sponza": 72,
-    "mesh_msaa4": 80, "export_weighted": 1420, "export_points": 201, "export_grid": 95, "export_far_labels": 114,
+# What a test cost on CI's runner, in seconds, for the tests over a quarter of a minute: --jobs and --shard deal the
+# tests by it for WebGPU on lavapipe and D3D12 on WARP. One process compiles each pipeline once (on lavapipe, Dawn's uber
+# shaders in LLVM, P46; on WARP, the DXIL in WARP's JIT), so a test costs what it is the first of its process to need: a
+# family (glyphs, weighted, decals, ...) costs minutes once. The PR suite's tests are as they ran in it, the others as in
+# the full run. A test left out counts 10 s; a stale number only makes the shares less even.
+TEST_SECONDS = {
+    "webgpu-lavapipe": {
+        "render_graph": 274, "msaa4": 895, "labels_taa": 670, "glyphs": 769, "weighted_ortho": 961, "export_labels": 764,
+        "decals": 408, "attachments": 329, "particles": 304, "materials": 128, "animation_blend": 95, "points": 56,
+        "points_msaa4": 38,
+        "sponza": 96, "alpha_modes": 113, "taa": 169, "debug_normals": 96, "particles_taa": 233, "decals_taa": 290,
+        "decals_msaa4": 251, "vectors_taa": 207, "points_taa": 78, "glyphs_msaa4": 201, "glyphs_taa": 238, "weighted": 456,
+        "weighted_msaa4": 642, "weighted_taa": 600, "points_taa_triangles": 75, "meshlet_sponza": 89, "mesh_sponza": 72,
+        "mesh_msaa4": 80, "export_weighted": 1420, "export_points": 201, "export_grid": 95, "export_far_labels": 114,
+    },
+    "d3d12-warp": {
+        "render_graph": 66, "materials": 19, "many_lights": 115, "msaa4": 50, "points_msaa4": 72, "labels_taa": 105,
+        "mesh_helmet": 31, "glyphs": 42, "weighted_ortho": 228, "decals": 60, "animation_blend": 173, "attachments": 356,
+        "export_labels": 28,
+        "sponza": 59, "alpha_modes": 36, "sponza_msaa4": 36, "taa": 44, "ktx2": 30, "cooked_helmet": 19, "skinning": 78,
+        "attachments_taa": 16, "particles_taa": 15, "decals_taa": 66, "decals_msaa4": 52, "views_shadows": 16,
+        "vectors_taa": 38, "picking_taa": 16, "ortho_taa": 17, "points_taa": 19, "glyphs_msaa4": 19, "glyphs_taa": 29,
+        "weighted": 92, "weighted_msaa4": 104, "weighted_taa": 110, "points_taa_triangles": 16, "meshlet_sponza": 36,
+        "mesh_sponza": 58, "mesh_msaa4": 87, "mesh_taa": 38, "far_taa": 17, "export_weighted": 33,
+    },
 }
 
 SPONZA_COMMIT = "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
@@ -372,7 +384,8 @@ def main():
     sharded = args.jobs > 1 or shard_count > 1
     shards = []
     if sharded:
-        shards = make_shards(exe, selected, shard_count * args.jobs, WEBGPU_SECONDS if webgpu else {})
+        seconds = TEST_SECONDS.get("webgpu-lavapipe" if webgpu and args.lavapipe else "d3d12-warp" if args.warp else "", {})
+        shards = make_shards(exe, selected, shard_count * args.jobs, seconds)
         if not any(shards):
             sys.exit(f"No test is named {scenes} (rasm_image_tests --list names them).")
         shards = [shard for shard in shards[shard_index * args.jobs:(shard_index + 1) * args.jobs] if shard]
