@@ -14,6 +14,8 @@ enum class BackendScene
     NONE,
     CLEAR,          // the swapchain image cleared to a color
     FULLSCREEN,     // cleared, then a full-screen triangle with push constants, blended premultiplied over the clear
+    TEXTURE,        // two filled textures sampled through the bindless set: a checker (nearest, repeat), four corners (linear, clamp)
+    STORAGE,        // a compute pass writes a storage image, then a full-screen pass reads it back through the bindless set
 };
 
 // The frame times of a run with stats (tools/perf_compare.py --backend), one per frame after the warm-up.

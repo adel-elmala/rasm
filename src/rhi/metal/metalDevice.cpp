@@ -22,6 +22,13 @@ namespace rasm::rhi
         constexpr const char *SHADER_VALIDATION_VARIABLE = "MTL_SHADER_VALIDATION";
         constexpr uint32_t RESIDENCY_CAPACITY = 1024;
         constexpr uint64_t ZERO_CONSTANTS_BYTES = 64;
+        // The bindless tables' buffer: gpuPtr.slang's BindlessTables (the two tables' addresses), then a resource ID per
+        // texture slot, the storage images after them (STORAGE_IMAGE_HEAP_BASE in the shader), then one per sampler slot.
+        constexpr uint32_t SAMPLER_SLOTS = 2048;
+        constexpr uint64_t TEXTURE_TABLE_OFFSET = 256;
+        constexpr uint64_t RESOURCE_ID_BYTES = sizeof(MTL::ResourceID);
+        constexpr uint64_t SAMPLER_TABLE_OFFSET = TEXTURE_TABLE_OFFSET + uint64_t{MAX_BINDLESS_TEXTURES + MAX_BINDLESS_STORAGE_IMAGES} * RESOURCE_ID_BYTES;
+        constexpr uint64_t BINDLESS_TABLES_BYTES = SAMPLER_TABLE_OFFSET + uint64_t{SAMPLER_SLOTS} * RESOURCE_ID_BYTES;
         constexpr uint64_t NANOSECONDS_PER_MILLISECOND = 1000000;
     }
 
@@ -129,6 +136,11 @@ namespace rasm::rhi
             return MTL::Size(x, y, z);
         }
 
+        void writeResourceID(MTL::Buffer *tables, uint64_t offset, MTL::ResourceID id)
+        {
+            std::memcpy(static_cast<uint8_t *>(tables->contents()) + offset, &id, sizeof(id));
+        }
+
         MTL4::LibraryFunctionDescriptor *newFunctionDescriptor(const Shader *shader)
         {
             auto *function = MTL4::LibraryFunctionDescriptor::alloc()->init();
@@ -146,6 +158,8 @@ namespace rasm::rhi
             queue->removeResidencySet(residencySet);
         if (zeroConstants != nullptr)
             zeroConstants->release();
+        if (bindlessTables != nullptr)
+            bindlessTables->release();
         if (idleEvent != nullptr)
             idleEvent->release();
         if (commitOptions != nullptr)
@@ -227,6 +241,16 @@ namespace rasm::rhi
         std::memset(zeroConstants->contents(), 0, ZERO_CONSTANTS_BYTES);
         makeResident(zeroConstants);
 
+        // A slot no texture was written to holds 0, which Metal reads as no texture.
+        bindlessTables = device->newBuffer(BINDLESS_TABLES_BYTES, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
+        if (bindlessTables == nullptr)
+            return false;
+        bindlessTables->setLabel(toNSString("Bindless Tables"));
+        std::memset(bindlessTables->contents(), 0, BINDLESS_TABLES_BYTES);
+        const uint64_t tableAddresses[2] = {bindlessTables->gpuAddress() + TEXTURE_TABLE_OFFSET, bindlessTables->gpuAddress() + SAMPLER_TABLE_OFFSET};
+        std::memcpy(bindlessTables->contents(), tableAddresses, sizeof(tableAddresses));
+        makeResident(bindlessTables);
+
         nanosecondsPerTick = 1.0e9 / static_cast<double>(std::max<uint64_t>(device->queryTimestampFrequency(), 1));
         // GpuPtr on MSL adds 32-bit byte offsets to a buffer's address, so a buffer shaders reach stays under 4 GiB.
         facts.maxStorageBufferBytes = std::min<uint64_t>(device->maxBufferLength(), uint64_t{1} << 32);
@@ -254,6 +278,11 @@ namespace rasm::rhi
     uint64_t MetalDevice::getZeroConstants() const
     {
         return zeroConstants->gpuAddress();
+    }
+
+    uint64_t MetalDevice::getBindlessTables() const
+    {
+        return bindlessTables->gpuAddress();
     }
 
     void MetalDevice::makeResident(const MTL::Allocation *allocation)
@@ -360,7 +389,8 @@ namespace rasm::rhi
         return nullptr;
     }
 
-    // supportArgumentBuffers: the bindless tables hold samplers by their resource IDs (phase 6 PR 14).
+    // supportArgumentBuffers: the bindless sampler table holds the sampler by its resource ID, in a slot that a texture's
+    // index carries in its high 16 bits (textureIndexBits), as D3D12's sampler heap slot.
     Sampler *MetalDevice::createSampler(const SamplerDesc &desc)
     {
         AutoreleaseScope scope;
@@ -385,6 +415,27 @@ namespace rasm::rhi
             delete sampler;
             return nullptr;
         }
+        {
+            std::lock_guard<std::mutex> lock(samplerMutex);
+            if (!freeSamplerSlots.empty())
+            {
+                sampler->slot = freeSamplerSlots.back();
+                freeSamplerSlots.pop_back();
+            }
+            else if (samplerSlotCount < SAMPLER_SLOTS)
+            {
+                sampler->slot = samplerSlotCount++;
+            }
+            else
+            {
+                spdlog::error("Metal: the sampler '{}' is one more than the {} the bindless sampler table holds.", desc.name, SAMPLER_SLOTS);
+                sampler->sampler->release();
+                delete sampler;
+                return nullptr;
+            }
+        }
+        sampler->textureIndexBits = sampler->slot << 16;
+        writeResourceID(bindlessTables, SAMPLER_TABLE_OFFSET + sampler->slot * RESOURCE_ID_BYTES, sampler->sampler->gpuResourceID());
         return sampler;
     }
 
@@ -603,6 +654,11 @@ namespace rasm::rhi
     void MetalDevice::destroyTexture(Texture *texture)
     {
         auto *metalTexture = static_cast<MetalTexture *>(texture);
+        for (MTL::Texture *view : metalTexture->storageViews)
+        {
+            if (view != nullptr)
+                view->release();
+        }
         if (metalTexture->encodedTexture != nullptr)
             metalTexture->encodedTexture->release();
         if (metalTexture->texture != nullptr)
@@ -622,7 +678,11 @@ namespace rasm::rhi
     {
         auto *metalSampler = static_cast<MetalSampler *>(sampler);
         if (metalSampler->sampler != nullptr)
+        {
             metalSampler->sampler->release();
+            std::lock_guard<std::mutex> lock(samplerMutex);
+            freeSamplerSlots.push_back(metalSampler->slot);
+        }
         delete metalSampler;
     }
 
@@ -837,14 +897,33 @@ namespace rasm::rhi
         return false;
     }
 
-    void MetalDevice::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, Sampler * /*sampler*/)
+    // The texture's resource ID in its slot; the shader takes the sampler from the index's high bits (textureIndexBits).
+    void MetalDevice::updateBindlessTexture(DescriptorSet * /*descriptorSet*/, uint32_t slot, Texture *texture, Sampler * /*sampler*/)
     {
-        logNotYet(("A sampled texture ('" + texture->desc.name + "')").c_str(), 14);
+        assert(slot < MAX_BINDLESS_TEXTURES);
+        writeResourceID(bindlessTables, TEXTURE_TABLE_OFFSET + slot * RESOURCE_ID_BYTES, static_cast<MetalTexture *>(texture)->texture->gpuResourceID());
     }
 
-    void MetalDevice::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t /*slot*/, Texture *texture, uint32_t /*mip*/)
+    // One mip of every layer, as a 2D array (getStorageImage's RWTexture2DArray), after the textures' slots. The view is
+    // the texture's: it is made once and released with it.
+    void MetalDevice::updateBindlessStorageImage(DescriptorSet * /*descriptorSet*/, uint32_t slot, Texture *texture, uint32_t mip)
     {
-        logNotYet(("A storage image ('" + texture->desc.name + "')").c_str(), 14);
+        auto *metalTexture = static_cast<MetalTexture *>(texture);
+        assert(texture->desc.usage == TextureUsage::SAMPLED_STORAGE && mip < texture->mipLevels && slot < MAX_BINDLESS_STORAGE_IMAGES);
+        if (metalTexture->storageViews.size() < texture->mipLevels)
+            metalTexture->storageViews.resize(texture->mipLevels, nullptr);
+        if (metalTexture->storageViews[mip] == nullptr)
+        {
+            AutoreleaseScope scope;
+            const NS::UInteger layers = texture->desc.cube ? CUBE_FACES : 1;
+            metalTexture->storageViews[mip] = metalTexture->texture->newTextureView(metalTexture->texture->pixelFormat(), MTL::TextureType2DArray, NS::Range(mip, 1), NS::Range(0, layers));
+            if (metalTexture->storageViews[mip] == nullptr)
+            {
+                spdlog::error("Metal: failed to make mip {} of the texture '{}' a storage image.", mip, texture->desc.name);
+                return;
+            }
+        }
+        writeResourceID(bindlessTables, TEXTURE_TABLE_OFFSET + (MAX_BINDLESS_TEXTURES + slot) * RESOURCE_ID_BYTES, metalTexture->storageViews[mip]->gpuResourceID());
     }
 
     // The timeout is in nanoseconds, as Vulkan's; Metal waits in milliseconds.
