@@ -4,6 +4,9 @@
 #if defined(RASM_D3D12)
 #include "rhi/d3d12/d3d12Device.h"
 #endif
+#if defined(RASM_METAL)
+#include "rhi/metal/metalDevice.h"
+#endif
 #if defined(RASM_WEBGPU)
 #include "rhi/webgpu/webgpuDevice.h"
 #endif
@@ -62,9 +65,9 @@ namespace rasm::rhi
         }
     }
 
-    // Only the D3D12 and WebGPU backends use them: a Vulkan-only build leaves them out (their dead code moved the frame's
+    // Only the D3D12, Metal and WebGPU backends use them: a Vulkan-only build leaves them out (their dead code moved the frame's
     // code, phase 6 PR 9's perf gate).
-#if defined(RASM_D3D12) || defined(RASM_WEBGPU)
+#if defined(RASM_D3D12) || defined(RASM_METAL) || defined(RASM_WEBGPU)
     bool isDepthFormat(Format format)
     {
         return format == Format::D24_UNORM_S8_UINT || format == Format::D32_SFLOAT || format == Format::D32_SFLOAT_S8_UINT;
@@ -113,8 +116,12 @@ namespace rasm::rhi
             return nullptr;
 #endif
         case Backend::METAL:
-            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM has no Metal backend yet (development plan, phase 6).");
+#if defined(RASM_METAL)
+            return createMetalDevice(desc);
+#else
+            spdlog::error("The backend is METAL (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_METAL=ON (macOS).");
             return nullptr;
+#endif
         case Backend::WEBGPU:
 #if defined(RASM_WEBGPU)
             return createWebGPUDevice(desc);

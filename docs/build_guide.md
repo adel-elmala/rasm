@@ -189,6 +189,17 @@ Slang loads DXC from beside its own library to compile to DXIL, shader model 6.6
 
 `python tools/wgsl_check.py` compiles every shader of the warm-up list to WGSL and gives it to Dawn's Tint, a `rasm-cook shaders --target wgsl` process per hardware thread (`--shard i/n`) on Dawn's Null backend: 17 s here on 24 threads with a warm cache (92 s before the scene data became a uniform on WGSL, `P44`). It leaves out the 48 task and mesh shaders (WebGPU has none), writes `build/wgsl/report.txt`, a line per shader (Slang, the structs against C++'s in the scalar layout `GpuPtr` reads, Tint, the first error), and prints how many pass each step and the causes of the failures: 235 of 244 pass (phase 6 PR 12a); the other 9 are the compute points' shaders, which need 64-bit atomics (tier A). It is not a check that must pass; CI does not run it.
 
+`RASM_METAL` (off by default, macOS only) builds the Metal backend of phase 6 (`src/rhi/metal/`), which `EngineConfig::preferredBackend` (`--backend metal`) picks at run time. It is Metal 4, through Apple's [metal-cpp](https://developer.apple.com/metal/cpp/): the option adds the `metal` feature of `vcpkg.json`, which installs the header-only `metal-cpp` port (`ports/metal-cpp`, Apple's macOS 26 release), and links the Foundation, Metal and QuartzCore frameworks. The device needs macOS 26 and a GPU of the Metal 4 family (Apple silicon); elsewhere it logs one error, and `--backend vulkan` runs through MoltenVK as before. So far (phase 6 PR 13) it clears, draws full-screen passes, copies, reads back, measures GPU time and presents to a window's `CAMetalLayer`; the renderer stops at its first bindless texture with one error that names the PR that brings it. `enableValidation` turns on Metal's API validation (`MTL_DEBUG_LAYER`) and `enableGpuValidation` its shader validation (`MTL_SHADER_VALIDATION`), unless the environment already sets them.
+
+```bash
+cmake --preset macOS-release -DRASM_METAL=ON
+cmake --build --preset macOS-release
+python3 tools/image_tests.py --backend metal --scenes backend_clear,backend_fullscreen,backend_present
+./build/macOS-release/examples/00_hello_scene --backend metal
+```
+
+`python3 tools/wgsl_check.py --target msl` compiles every shader of the warm-up list to MSL in a `rasm-cook shaders --target msl` process per hardware thread, checks its structs in the scalar layout and compiles it with Metal's own compiler (`MTL4::Compiler`, so it needs the same Mac): 290 of 291 pass (22 s on an M4 Pro); the shadow mesh shader waits for PR 16 (`D84`). It writes `build/msl/report.txt`.
+
 `RASM_C_IMGUI_EXAMPLE` (off by default, on in CI) downloads cimgui at the commit of its 1.92.6 tag (`cmake/RasmCimgui.cmake`) and builds it as a shared library of its own, a second copy of Dear ImGui as a binding has. `examples/33_c_render_graph` then draws a window through it from C, and `tools/check_install.py --ctypes` passes it to `tests/c_api/ctypes_smoke.py`, which draws one from Python. RASM's libraries never link it.
 
 ## Static and dynamic analysis
@@ -321,7 +332,7 @@ python tools/perf_compare.py --examples 05_city --rounds 4 --out perf.md
 
 ```
   build/perf/src/<sha>   a git worktree of each revision (only committed code is measured)
-  build/perf/<sha>       its clean x64-release build, examples only, made once and used again
+  build/perf/<sha>       its clean x64-release build (macOS-release on a Mac), examples only, made once and used again
 
   round 1:  base  head  ref    each: every example, --headless --fixed-step --wait-for-loads --stats
   round 2:  head  ref   base   (the order turns, so heat and background load fall on each alike)
@@ -350,6 +361,8 @@ Background work moves them more than one would think. The frame's thread sleeps 
 `--backend d3d12 --timers` adds a table of every GPU timer (the passes) of the examples on both backends, from the examples' `--stats-timers`, to find the passes a gap is in.
 
 `--backend webgpu` (a build with `-DRASM_WEBGPU=ON`) measures WebGPU once per Dawn backend that `--dawn` names (`d3d12,vulkan` by default, through `RASM_WEBGPU_BACKEND`), each in a column of its own against Vulkan; its default workloads are the `backend_*` tests and examples 01 and 04 (`WEBGPU_WORKLOADS`), and `--examples` names others that run on WebGPU: 02, 05, 06, 09 and 11. `--backend d3d12,webgpu` adds D3D12's column to the same run, built with both options into `build/perf/<sha>-d3d12-webgpu`.
+
+`--backend metal` (on a Mac with Metal 4; the script builds with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`, in the `macOS-release` preset as on every Mac) measures Metal beside Vulkan through MoltenVK; its workloads so far are `backend_clear` and `backend_fullscreen` (`METAL_WORKLOADS`).
 
 ## Profiling with Tracy
 

@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metal · RASM</title>
+<meta name="description" content="How Metal 4 works for a contributor who knows Vulkan: metal-cpp and reference counts, command allocators and encoders, barriers with no tracking, argument tables of GPU addresses, residency sets, MSL's struct layout, drawables and shared events, and RASM's Metal backend: GpuPtr read as words, the constant ring, and what Slang's MSL needs.">
+<meta name="rasm-sources" content="src/rhi/metal/metalTypes.h src/rhi/metal/metalUtils.h src/rhi/metal/metalUtils.cpp src/rhi/metal/metalDevice.h src/rhi/metal/metalDevice.cpp src/rhi/metal/metalCommandBuffer.h src/rhi/metal/metalCommandBuffer.cpp src/rhi/metal/metalQueue.h src/rhi/metal/metalQueue.cpp src/rhi/metal/metalSwapchain.h src/rhi/metal/metalSwapchain.cpp src/rhi/device.cpp src/renderer/slangCompiler.cpp shaders/lib/gpuPtr.slang src/thirdparty_impl.cpp tools/cook/cookShaders.cpp tools/wgsl_check.py tools/image_tests.py tools/perf_compare.py CMakeLists.txt src/CMakeLists.txt vcpkg.json ports/metal-cpp/portfile.cmake tests/image/backendTests.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/metal.js"></script>
+</head>
+<body data-root="../" data-page="guides/metal.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Foundations</p>
+<h1>Metal</h1>
+<p class="lead">Metal is Apple's graphics API. Its fourth version, Metal 4, works the way Vulkan does: command allocators, barriers the program places, GPU addresses, and a list of the memory the GPU may touch. This page explains Metal 4 for a reader who knows Vulkan. The <a href="#in-rasm">last part</a> shows RASM's Metal backend, which is being brought up.</p>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li><b>Metal 4</b> needs macOS 26 and an Apple GPU (Apple silicon). Older Macs run Vulkan through <b>MoltenVK</b>, which turns Vulkan calls into Metal calls.</li>
+    <li>Metal is an Objective-C API. <b>metal-cpp</b> is Apple's header-only C++ interface to it: the same objects, with reference counts the program keeps itself (<var>retain</var>, <var>release</var>, autorelease pools).</li>
+    <li>A <b>command allocator</b> owns the memory of a command buffer, like a Vulkan command pool. A command buffer records <b>encoders</b>: a render encoder per render pass, a compute encoder for dispatches and copies.</li>
+    <li>Metal 4 tracks <b>no hazards</b>. The program places barriers: after earlier encoders of the queue, or after earlier work of the same encoder.</li>
+    <li>Shaders get their buffers from an <b>argument table</b>: slots that hold GPU addresses. There is no <var>setBytes</var>: small constants go in a buffer too.</li>
+    <li>Every resource the GPU touches must be in a <b>residency set</b> on the queue or the command buffer.</li>
+    <li><b>MSL</b> lays out a struct with its own rules: a <var>float3</var> is 16 bytes, aligned to 16. The CPU's tight structs need another way to read them.</li>
+    <li>A command buffer keeps <b>nothing alive</b>: a buffer, a texture or a drawable must live until the GPU is done with it.</li>
+  </ul>
+</div>
+
+<h2 id="metal4"><span class="n">1</span>Metal 4 and metal-cpp</h2>
+
+<p>A Mac program calls Metal through Apple's frameworks. Metal 4 is a new set of objects beside the older ones, with names that start with <var>MTL4</var>. A C++ program reaches them through metal-cpp: each C++ call is a small inline function that sends the Objective-C message.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A C++ program includes the metal-cpp headers. Each call becomes an Objective-C message to Metal.framework, Foundation and QuartzCore. Metal 4 runs on Apple silicon with macOS 26. On an older Mac, the program can use Vulkan through MoltenVK, which also calls Metal.">
+    <rect x="20" y="20" width="200" height="56" rx="6" class="cpu"/>
+    <text x="120" y="44" class="mid title">C++ program</text>
+    <text x="120" y="62" class="mid small">MTL4::CommandQueue* queue</text>
+    <line x1="222" y1="48" x2="286" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="290" y="20" width="200" height="56" rx="6" class="box"/>
+    <text x="390" y="44" class="mid title">metal-cpp headers</text>
+    <text x="390" y="62" class="mid small">inline: send the message</text>
+    <line x1="492" y1="48" x2="536" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="540" y="20" width="200" height="56" rx="6" class="box"/>
+    <text x="640" y="44" class="mid title">Metal.framework</text>
+    <text x="640" y="62" class="mid small">Foundation, QuartzCore</text>
+    <line x1="640" y1="78" x2="640" y2="128" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="540" y="132" width="200" height="56" rx="6" class="gpu"/>
+    <text x="640" y="156" class="mid title">Apple GPU</text>
+    <text x="640" y="174" class="mid small">Metal 4: macOS 26</text>
+    <rect x="20" y="132" width="200" height="56" rx="6" class="ghost"/>
+    <text x="120" y="156" class="mid title">Vulkan program</text>
+    <text x="120" y="174" class="mid small">any Mac</text>
+    <line x1="222" y1="160" x2="286" y2="160" class="arrow" marker-end="url(#ah)"/>
+    <rect x="290" y="132" width="200" height="56" rx="6" class="ghost"/>
+    <text x="390" y="156" class="mid title">MoltenVK</text>
+    <text x="390" y="174" class="mid small">Vulkan calls to Metal calls</text>
+    <line x1="492" y1="160" x2="536" y2="160" class="arrow" marker-end="url(#ah)"/>
+    <text x="380" y="226" class="mid small t-faint">MoltenVK lacks some of Vulkan (mesh shaders, some atomics); a native backend has all of Metal.</text>
+  </svg>
+  <figcaption>Two ways to the same GPU. The native way has no translation layer, and reaches Metal 4's features directly.</figcaption>
+</figure>
+
+<p>The parts of Vulkan have a Metal 4 twin:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Vulkan</th><th>Metal 4</th><th>Note</th></tr>
+  <tr><td>VkDevice</td><td><var>MTL::Device</var></td><td>one per GPU; it makes buffers, textures, samplers, events</td></tr>
+  <tr><td>VkQueue</td><td><var>MTL4::CommandQueue</var></td><td>one kind of queue for all work</td></tr>
+  <tr><td>VkCommandPool</td><td><var>MTL4::CommandAllocator</var></td><td>reset once the GPU is done with its buffers</td></tr>
+  <tr><td>VkCommandBuffer</td><td><var>MTL4::CommandBuffer</var></td><td>made once, recorded again with an allocator each time</td></tr>
+  <tr><td>vkCmdBeginRendering</td><td>a render encoder</td><td>one per render pass</td></tr>
+  <tr><td>vkCmdDispatch, vkCmdCopyBuffer</td><td>a compute encoder</td><td>Metal 4 copies in the compute encoder too</td></tr>
+  <tr><td>vkCmdPipelineBarrier2</td><td><var>barrierAfterQueueStages</var>, <var>barrierAfterEncoderStages</var></td><td>stages only; no layouts</td></tr>
+  <tr><td>descriptor sets, push constants</td><td><var>MTL4::ArgumentTable</var></td><td>slots of GPU addresses and resource IDs</td></tr>
+  <tr><td>timeline semaphore</td><td><var>MTL::SharedEvent</var></td><td>a 64-bit value the GPU signals and waits for</td></tr>
+  <tr><td>vkCreateGraphicsPipelines</td><td><var>MTL4::Compiler</var></td><td>an object that compiles libraries and pipelines</td></tr>
+  <tr><td>VkSwapchainKHR</td><td><var>CAMetalLayer</var> and its drawables</td><td>the window's layer gives a drawable per frame</td></tr>
+  <tr><td>timestamp query pool</td><td><var>MTL4::CounterHeap</var></td><td>resolved on the CPU</td></tr>
+</table>
+</div>
+
+<h2 id="refcounts"><span class="n">2</span>Reference counts and autorelease pools</h2>
+
+<p>Every Metal object has a reference count. metal-cpp does not count for you: a C++ pointer is a plain pointer. Two rules decide who must release an object.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A call named new, alloc or copy returns an object with a count of 1 that the caller owns and must release.">
+      <rect x="20" y="30" width="90" height="40" rx="6" class="cpu"/>
+      <text x="65" y="55" class="mid small mono">newBuffer()</text>
+      <line x1="112" y1="50" x2="146" y2="50" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <rect x="150" y="30" width="70" height="40" rx="6" class="mem"/>
+      <text x="185" y="55" class="mid small">count 1</text>
+      <text x="120" y="104" class="mid small">the caller owns it: release()</text>
+    </svg>
+    <h4>new, alloc, copy: yours</h4>
+    <p>The caller owns the result and calls <var>release</var> when done.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Any other call that returns an object, such as nextDrawable, returns an autoreleased object: the nearest autorelease pool releases it when the pool drains.">
+      <rect x="10" y="20" width="220" height="70" rx="6" class="zone"/>
+      <text x="20" y="36" class="small t-faint">autorelease pool</text>
+      <rect x="30" y="44" width="100" height="36" rx="6" class="cpu"/>
+      <text x="80" y="66" class="mid small mono">nextDrawable()</text>
+      <rect x="146" y="44" width="70" height="36" rx="6" class="mem"/>
+      <text x="181" y="66" class="mid small">pool's</text>
+      <text x="120" y="112" class="mid small">retain() to keep it after the pool</text>
+    </svg>
+    <h4>Other calls: the pool's</h4>
+    <p>The object belongs to the nearest autorelease pool. Keep it past the pool only with <var>retain</var>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="With no autorelease pool on the thread, autoreleased objects are never released and pile up frame after frame.">
+      <rect x="30" y="80" width="30" height="20" rx="3" class="bad"/>
+      <rect x="66" y="64" width="30" height="36" rx="3" class="bad"/>
+      <rect x="102" y="48" width="30" height="52" rx="3" class="bad"/>
+      <rect x="138" y="32" width="30" height="68" rx="3" class="bad"/>
+      <rect x="174" y="16" width="30" height="84" rx="3" class="bad"/>
+      <text x="120" y="118" class="mid small">frames →  memory grows</text>
+    </svg>
+    <h4>No pool: a leak</h4>
+    <p>A C++ thread has no pool of its own. Make one around each call that returns autoreleased objects.</p>
+  </div>
+</div>
+
+<h2 id="encoders"><span class="n">3</span>Allocators, command buffers and encoders</h2>
+
+<p>The CPU records work in a command buffer, with the memory of an allocator. Inside it, each run of work is an <b>encoder</b>. A frame keeps an allocator per frame in flight and resets it after the GPU finished that frame.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="An allocator gives a command buffer its memory. The command buffer holds a compute encoder with copies, a render encoder for the scene pass, a render encoder for the tone map pass, and a compute encoder with a dispatch and a timestamp. The queue commits it, waits for events before and signals one after.">
+    <rect x="20" y="20" width="140" height="44" rx="6" class="mem"/>
+    <text x="90" y="40" class="mid title">allocator</text>
+    <text x="90" y="56" class="mid small">frame slot 0</text>
+    <line x1="162" y1="42" x2="196" y2="42" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="200" y="20" width="540" height="120" rx="6" class="cpu"/>
+    <text x="212" y="38" class="small title">command buffer</text>
+    <rect x="212" y="50" width="120" height="76" rx="5" class="gpu"/>
+    <text x="272" y="72" class="mid small title">compute encoder</text>
+    <text x="272" y="92" class="mid small">copy, copy</text>
+    <text x="272" y="108" class="mid small">dispatch</text>
+    <rect x="342" y="50" width="120" height="76" rx="5" class="shader"/>
+    <text x="402" y="72" class="mid small title">render encoder</text>
+    <text x="402" y="92" class="mid small">scene pass</text>
+    <text x="402" y="108" class="mid small">draws</text>
+    <rect x="472" y="50" width="120" height="76" rx="5" class="shader"/>
+    <text x="532" y="72" class="mid small title">render encoder</text>
+    <text x="532" y="92" class="mid small">tone map</text>
+    <text x="532" y="108" class="mid small">one triangle</text>
+    <rect x="602" y="50" width="126" height="76" rx="5" class="gpu"/>
+    <text x="665" y="72" class="mid small title">compute encoder</text>
+    <text x="665" y="92" class="mid small">copy to readback</text>
+    <text x="665" y="108" class="mid small">timestamp</text>
+    <line x1="470" y1="142" x2="470" y2="170" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="200" y="174" width="540" height="36" rx="6" class="box"/>
+    <text x="470" y="197" class="mid small">queue: wait for events → commit the command buffer → signal an event</text>
+  </svg>
+  <figcaption>A render pass is its own encoder. Copies and dispatches outside a pass share a compute encoder; Metal 4 has no separate copy encoder.</figcaption>
+</figure>
+
+<h2 id="barriers"><span class="n">4</span>Barriers with no tracking</h2>
+
+<p>Older Metal watched every resource and placed the waits itself. Metal 4 does not. Without a barrier, a pass may start before the pass that writes its input has finished. There are two kinds of barrier, both by stage:</p>
+
+<div class="split">
+  <div class="good">
+    <h4>Queue barrier</h4>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A queue barrier at the start of encoder B: B's vertex and fragment stages wait for every earlier stage of encoder A, which was recorded before it on the same queue.">
+      <rect x="20" y="30" width="130" height="36" rx="5" class="gpu"/>
+      <text x="85" y="53" class="mid small">encoder A writes</text>
+      <rect x="170" y="80" width="130" height="36" rx="5" class="shader"/>
+      <text x="235" y="103" class="mid small">encoder B reads</text>
+      <line x1="160" y1="20" x2="160" y2="130" class="arrow hot thick"/>
+      <path d="M150,48 C165,48 160,98 168,98" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="160" y="14" class="mid small t-hot">B's stages after A's</text>
+    </svg>
+    <p><var>barrierAfterQueueStages</var>: this encoder's stages wait for the given stages of every earlier encoder on the queue.</p>
+  </div>
+  <div class="good">
+    <h4>Encoder barrier</h4>
+    <svg viewBox="0 0 320 140" role="img" aria-label="An encoder barrier inside one compute encoder: dispatch 2 waits for dispatch 1, which wrote what it reads.">
+      <rect x="10" y="24" width="300" height="100" rx="6" class="zone"/>
+      <text x="20" y="40" class="small t-faint">one compute encoder</text>
+      <rect x="24" y="56" width="110" height="36" rx="5" class="gpu"/>
+      <text x="79" y="79" class="mid small">dispatch 1</text>
+      <rect x="186" y="56" width="110" height="36" rx="5" class="gpu"/>
+      <text x="241" y="79" class="mid small">dispatch 2</text>
+      <line x1="160" y1="48" x2="160" y2="116" class="arrow hot thick"/>
+      <line x1="136" y1="74" x2="182" y2="74" class="arrow hot" marker-end="url(#ah-hot)"/>
+    </svg>
+    <p><var>barrierAfterEncoderStages</var>: the next work of this encoder waits for its earlier work.</p>
+  </div>
+</div>
+
+<p>A Metal texture has no layout, so a barrier only orders work and makes writes visible. A program that ports from Vulkan keeps its barrier calls, and drops the layouts.</p>
+
+<h2 id="binding"><span class="n">5</span>Argument tables and residency</h2>
+
+<p>A shader in Metal 4 reads its buffers from the slots of an <b>argument table</b>. A slot holds a GPU address, the same 64-bit number a buffer device address is in Vulkan. A program with bindless buffers needs only a few slots: one for its constants, one for a table of more addresses.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="An argument table with slots 0, 1 and 2. Slot 0 holds the address of 16 bytes of constants in a ring buffer the CPU writes. Slot 1 holds the address of a small buffer of per-draw values. Slot 2 holds the address of a table that lists more GPU addresses and texture IDs. Below, the residency set lists every buffer and texture the GPU may touch.">
+    <rect x="20" y="24" width="150" height="132" rx="6" class="cpu"/>
+    <text x="95" y="44" class="mid small title">argument table</text>
+    <rect x="34" y="56" width="122" height="26" rx="4" class="box"/>
+    <text x="95" y="74" class="mid small mono">buffer(0)</text>
+    <rect x="34" y="88" width="122" height="26" rx="4" class="box"/>
+    <text x="95" y="106" class="mid small mono">buffer(1)</text>
+    <rect x="34" y="120" width="122" height="26" rx="4" class="box"/>
+    <text x="95" y="138" class="mid small mono">buffer(2)</text>
+    <line x1="158" y1="69" x2="236" y2="44" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="158" y1="101" x2="236" y2="101" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="158" y1="133" x2="236" y2="156" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="240" y="20" width="500" height="44" rx="6" class="mem"/>
+    <text x="252" y="38" class="small title">constant ring</text>
+    <text x="252" y="54" class="small">16-byte slots the CPU writes as it records: Metal 4 has no setBytes</text>
+    <rect x="240" y="80" width="500" height="44" rx="6" class="mem"/>
+    <text x="252" y="98" class="small title">per-draw values</text>
+    <text x="252" y="114" class="small">for example the index of the draw in an indirect call</text>
+    <rect x="240" y="140" width="500" height="44" rx="6" class="mem"/>
+    <text x="252" y="158" class="small title">a table of addresses and texture IDs</text>
+    <text x="252" y="174" class="small">the shader follows it to every other buffer and texture</text>
+    <rect x="20" y="198" width="720" height="30" rx="6" class="zone"/>
+    <text x="380" y="218" class="mid small">residency set: every buffer and texture above, and every one the table points to</text>
+  </svg>
+  <figcaption>The table holds addresses, not buffers. So Metal cannot see which buffers a shader will reach: the program lists them in a residency set.</figcaption>
+</figure>
+
+<ul>
+  <li><b>Residency.</b> Before the GPU touches memory, it must be in a residency set added to the queue (for all its work) or to a command buffer. Adding and removing is cheap; <var>commit</var> makes the changes count. A resource that is missing is not an error message: the GPU reads garbage or faults.</li>
+  <li><b>Constants.</b> Older Metal copied a few bytes into the command with <var>setBytes</var>, like push constants. Metal 4 has no such call. A program writes them into a buffer it owns, as WebGPU programs do (<a href="webgpu.html#binding">WebGPU</a>).</li>
+</ul>
+
+<h2 id="msl"><span class="n">6</span>MSL and the layout of a struct</h2>
+
+<p>Metal's shading language, MSL, is C++ with GPU types. It has pointers into device memory, so a GPU address can be cast to a struct pointer and read. But MSL lays out a struct by its own rules, and they differ from a tight C++ struct.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Type</th><th>C++ (tight, scalar layout)</th><th>MSL</th></tr>
+  <tr><td><var>float</var>, <var>uint</var></td><td>4 bytes, aligned to 4</td><td>4 bytes, aligned to 4</td></tr>
+  <tr><td><var>float2</var></td><td>8 bytes, aligned to 4</td><td>8 bytes, aligned to 8</td></tr>
+  <tr><td><var>float3</var></td><td>12 bytes, aligned to 4</td><td><b>16 bytes, aligned to 16</b></td></tr>
+  <tr><td><var>packed_float3</var></td><td>—</td><td>12 bytes, aligned to 4</td></tr>
+  <tr><td><var>float4</var></td><td>16 bytes, aligned to 4</td><td>16 bytes, aligned to 16</td></tr>
+  <tr><td>64-bit integer</td><td>8 bytes, aligned to 8</td><td>8 bytes, aligned to 8</td></tr>
+</table>
+</div>
+
+<figure class="lab" data-lab="metal-struct-layout" data-title="Lay out a struct in C++ and in MSL">
+  <figcaption>Pick a struct and see where each field lands. Then turn on <var>packed_float3</var>: one struct now matches, one does not, because MSL still aligns a <var>float2</var> to 8 bytes.</figcaption>
+</figure>
+
+<p>Two ways out: write MSL with packed types and matching padding by hand, or read the memory as 32-bit words and build each field from them. A shader compiler that writes MSL for you (Slang) chooses the types itself, so the second way is the one that always works.</p>
+
+<h3>Other differences from SPIR-V</h3>
+
+<ul>
+  <li><b>Vertex and instance index.</b> <var>[[vertex_id]]</var> includes the base vertex and <var>[[instance_id]]</var> the base instance. In Vulkan <var>VertexIndex</var> includes the base vertex too, but an index into a vertex buffer of one mesh needs it taken off again.</li>
+  <li><b>Thread groups.</b> A compute kernel does not name its thread group size. The dispatch gives it.</li>
+  <li><b>Compiling.</b> MSL is text. The <var>MTL4::Compiler</var> object turns it into a library, then a library's functions into pipelines; a big shader takes about a second.</li>
+  <li><b>Depth format.</b> A Metal 4 render pipeline names its color formats but not its depth format: that comes from the pass.</li>
+</ul>
+
+<h2 id="present"><span class="n">7</span>Drawables, events and timestamps</h2>
+
+<p>A window shows a <var>CAMetalLayer</var>. Each frame, the layer gives a <b>drawable</b>: a texture to draw into, then show. The queue waits for the drawable before the frame's work, signals it after, and the drawable is presented.</p>
+
+<ol class="flow">
+  <li class="cpu">take the layer's next drawable</li>
+  <li class="gpu">the GPU waits until the display lets it go</li>
+  <li class="shader">the frame's work draws into it</li>
+  <li class="gpu">the GPU signals: drawing done</li>
+  <li class="cpu">present it at the next refresh</li>
+</ol>
+
+<p>The calls, in order: the layer's <var>nextDrawable</var> (it may wait for a free one), the queue's <var>wait</var> on the drawable, the commit, the queue's <var>signalDrawable</var>, and the drawable's <var>present</var>.</p>
+
+<div class="callout warn">
+  <strong>A command buffer keeps nothing alive</strong>
+  <p>In older Metal a command buffer retained every object it used. Metal 4 does not. A drawable, a buffer or a texture released while the GPU still uses it is freed under the GPU. Keep each one until the frame's event says the GPU is done.</p>
+</div>
+
+<ul>
+  <li><b>Events.</b> An <var>MTL::SharedEvent</var> is a 64-bit counter. The queue signals a value after a command buffer, and waits for one before another. The CPU waits for a value with a timeout in milliseconds. It is the twin of a Vulkan timeline semaphore.</li>
+  <li><b>Timestamps.</b> An <var>MTL4::CounterHeap</var> of timestamps is written inside a pass, inside a compute encoder, or between encoders. The CPU resolves a range into an array of 64-bit ticks (0 for a slot not written), and the device's timestamp frequency turns ticks into time.</li>
+</ul>
+
+<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+
+<dl class="pitfalls">
+  <div><dt>The GPU reads garbage, or the command buffer fails with a page fault</dt><dd>A buffer or texture the shader reached through an address is not in a residency set on the queue or the command buffer, or the set was not committed after it was added.</dd></div>
+  <div><dt>Memory grows every frame</dt><dd>Autoreleased objects with no pool on the thread. Put a pool around each call that returns one.</dd></div>
+  <div><dt>A crash or garbage after a resource was destroyed</dt><dd>Metal 4 command buffers do not retain. Destroy a resource only after the GPU finished the frames that use it.</dd></div>
+  <div><dt>A pass reads the input of the frame before</dt><dd>A missing barrier: Metal 4 tracks no hazards.</dd></div>
+  <div><dt>Validation: "sample count does not match"</dt><dd>A pipeline is checked against the pass's attachments when it is set. Set the pass's own pipeline, not one left from an earlier pass.</dd></div>
+  <div><dt>Fields read at wrong offsets</dt><dd>MSL's <var>float3</var> is 16 bytes and its <var>float2</var> aligned to 8; a tight C++ struct is not.</dd></div>
+  <div><dt>NaN tests and precision change</dt><dd>Metal's compiler uses fast math by default. Turn it off where the code needs IEEE behaviour.</dd></div>
+</dl>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>RASM's Metal backend lives in <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS), and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). It is Metal 4 through metal-cpp, a vcpkg port (<code>ports/metal-cpp/portfile.cmake</code>) whose implementation is compiled once in <code>src/thirdparty_impl.cpp</code>. Phase 6 PR 13 brought it up: render passes, full-screen draws, copies, readbacks, timestamps and the window. The renderer stops at its first bindless texture, with one error that names the PR that brings it.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="RASM's Metal backend. MetalDevice owns the MTL device, one MTL4 command queue, one residency set every buffer and texture joins, and the MTL4 compiler. MetalCommandBuffer owns an allocator, a command buffer, a render and a compute argument table and the constant ring. MetalQueue commits the residency changes, waits for the drawables and fences, commits, signals the drawables and the fence. MetalSwapchain keeps the layer's drawables in slots.">
+    <rect x="20" y="20" width="350" height="124" rx="6" class="cpu"/>
+    <text x="34" y="40" class="small title">MetalDevice</text>
+    <text x="34" y="62" class="small">MTL::Device: Metal 4 family required</text>
+    <text x="34" y="80" class="small">one MTL4::CommandQueue for every QueueType</text>
+    <text x="34" y="98" class="small">one residency set: makeResident when made</text>
+    <text x="34" y="116" class="small">MTL4::Compiler: libraries and pipelines</text>
+    <text x="34" y="134" class="small">SharedEvent fences, a counter heap per pool</text>
+    <rect x="390" y="20" width="350" height="124" rx="6" class="cpu"/>
+    <text x="404" y="40" class="small title">MetalCommandBuffer</text>
+    <text x="404" y="62" class="small">an allocator and a command buffer, reset in begin</text>
+    <text x="404" y="80" class="small">a render and a compute argument table</text>
+    <text x="404" y="98" class="small">a render encoder per pass, one compute encoder</text>
+    <text x="404" y="116" class="small">between passes; a barrier at each encoder start</text>
+    <text x="404" y="134" class="small">constant ring: 16-byte slots in 64 KiB blocks</text>
+    <rect x="20" y="160" width="350" height="88" rx="6" class="gpu"/>
+    <text x="34" y="180" class="small title">MetalQueue::submit</text>
+    <text x="34" y="200" class="small">commitResidency → wait drawables and fences</text>
+    <text x="34" y="218" class="small">→ commit → signalDrawable → signal the fence</text>
+    <text x="34" y="236" class="small">a feedback handler logs a failed command buffer</text>
+    <rect x="390" y="160" width="350" height="88" rx="6" class="mem"/>
+    <text x="404" y="180" class="small title">MetalSwapchain</text>
+    <text x="404" y="200" class="small">CAMetalLayer, BGRA8Unorm_sRGB drawables</text>
+    <text x="404" y="218" class="small">IMAGE_COUNT slots keep each drawable alive</text>
+    <text x="404" y="236" class="small">until its slot comes round again</text>
+    <text x="380" y="282" class="mid small t-faint">headless: OffscreenSwapchain, as on every backend</text>
+  </svg>
+  <figcaption>The four parts of the RHI. Each native object is retained by the RASM object that holds it, and released when that one is destroyed.</figcaption>
+</figure>
+
+<h3>The argument table</h3>
+
+<p>Every render and compute encoder gets the same three slots. Each holds an address; a slot with nothing to say points at a buffer of zeros (<code>getZeroConstants</code>).</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Slot</th><th>Name</th><th>Holds</th></tr>
+  <tr><td><var>buffer(0)</var></td><td><code>PUSH_CONSTANTS_INDEX</code></td><td>the push constants: a slot of <code>CONSTANT_SLOT_BYTES</code> in the command buffer's constant ring (<code>takeConstantSlot</code>), written by <code>pushConstants</code></td></tr>
+  <tr><td><var>buffer(1)</var></td><td><code>DRAW_CONSTANTS_INDEX</code></td><td><code>DrawConstants</code>: the draw's index in its indirect call. <code>drawIndexedIndirect</code> draws one record at a time, each with its own slot; a direct draw reads zeros</td></tr>
+  <tr><td><var>buffer(2)</var></td><td><code>BINDLESS_TABLES_INDEX</code></td><td><code>BindlessTables</code>: the addresses of the tables of texture and sampler IDs (zeros until PR 14)</td></tr>
+</table>
+</div>
+
+<h3>GpuPtr on MSL: words at a GPU address</h3>
+
+<p>RASM's structs are tight on the CPU (scalar layout), and Slang writes MSL with MSL's own struct layout. So on Metal <code>GpuPtr</code> holds the GPU address and reads it as 32-bit words, through Slang's byte-address loads on a <var>device uint*</var> (<code>getBuffer</code> in <code>shaders/lib/gpuPtr.slang</code>). The fields land where the CPU wrote them, as on WebGPU's pools. The shader compiler checks the structs against C++'s in the scalar layout.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="A struct with a float3 center and a float radius, 16 bytes on the CPU. A shader that casts the address to MSL's struct reads radius at byte 16, past the struct. RASM's GpuPtr reads four words at the address and builds center from words 0 to 2 and radius from word 3.">
+    <text x="20" y="22" class="small t-faint">CPU bytes at the address</text>
+    <rect x="160" y="30" width="240" height="36" rx="3" class="mem"/>
+    <text x="280" y="53" class="mid small mono halo">center (words 0..2)</text>
+    <rect x="402" y="30" width="78" height="36" rx="3" class="mem"/>
+    <text x="441" y="53" class="mid small mono">radius</text>
+    <path d="M160,26V70M240,26V70M320,26V70M400,26V70M480,26V70" class="grid"/>
+    <text x="20" y="110" class="small t-bad title">MSL struct</text>
+    <text x="20" y="126" class="small t-bad">reads radius at 16</text>
+    <rect x="160" y="96" width="318" height="30" rx="3" class="bad o-50"/>
+    <text x="319" y="116" class="mid small">center: 16 bytes</text>
+    <rect x="482" y="96" width="78" height="30" rx="3" class="bad"/>
+    <text x="521" y="116" class="mid small mono">radius?</text>
+    <text x="20" y="150" class="small t-ok title">GpuPtr on MSL</text>
+    <text x="160" y="150" class="small t-ok">load words 0, 1, 2 → center; word 3 → radius: the CPU's offsets</text>
+  </svg>
+  <figcaption>The worked example of the lab above: <var>float3</var> + <var>float</var> is 16 bytes on the CPU and 32 in MSL.</figcaption>
+</figure>
+
+<h3>What Slang's MSL needs</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Slang writes</th><th>Metal's compiler</th><th>RASM</th></tr>
+  <tr><td>a float array of a struct, loaded as one <var>as_type&lt;array&lt;float, N&gt;&gt;</var> of one word</td><td>refuses it</td><td><code>finishMsl</code> in <code>src/renderer/slangCompiler.cpp</code> writes N word loads</td></tr>
+  <tr><td><var>texture2d_ms</var>'s <var>read(int2)</var>, <var>get_width(0)</var></td><td>refuses them</td><td><code>readMs</code>, <code>readMsDepth</code>, <code>getMsWidth</code> and siblings, through <code>BindlessMsTexture</code></td></tr>
+  <tr><td>no <var>fwidth</var></td><td>—</td><td><code>pixelChange</code>: <var>abs(ddx) + abs(ddy)</var>, the same sum</td></tr>
+  <tr><td>no 64-bit atomic max</td><td>—</td><td><code>atomicMax64</code>: MSL's <var>atomic_max_explicit</var> on an <var>atomic_ulong</var></td></tr>
+  <tr><td>a kernel without its thread group</td><td>the dispatch needs it</td><td><code>addMslThreadgroup</code> writes it as the MSL's first line (<code>MSL_THREADGROUP</code>); <code>createShader</code> reads it</td></tr>
+  <tr><td>a mesh shader that writes its vertices field by field</td><td>refuses it: a vertex is written whole</td><td>open, for PR 16 (<code>D84</code>)</td></tr>
+</table>
+</div>
+
+<p><samp>rasm-cook shaders --target msl</samp> (<code>checkTextShaders</code>) and <samp>tools/wgsl_check.py --target msl</samp> compile every warm-up shader to MSL, check its structs, and give it to Metal's compiler: 290 of 291 pass.</p>
+
+<div class="stats">
+  <div><b>3 of 3</b><span>backend image tests pass on Metal</span><small>against the lavapipe goldens, API and shader validation on</small></div>
+  <div><b>290 / 291</b><span>warm-up shaders compile to MSL</span><small>Slang, the struct check, Metal's compiler</small></div>
+  <div><b>0.17 ms</b><span>a full-screen pass at 1920 × 1080</span><small>M4 Pro, GPU timestamps, median of 50 frames</small></div>
+</div>
+
+<h3>This page and RASM</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Metal 4 family</td><td><code>MetalDevice</code> refuses a device without it, with one error; Vulkan through MoltenVK runs there.</td></tr>
+  <tr><td>Reference counts</td><td>Each RASM object retains the native objects it keeps and releases them when it is destroyed. <code>AutoreleaseScope</code> wraps each call that makes autoreleased objects (names, errors, drawables, the timestamps' data).</td></tr>
+  <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp> and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp> before the device is made, unless the environment already sets them.</td></tr>
+  <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage; each copy or dispatch in the compute encoder waits for the earlier ones (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. Safe, but no overlap (<code>P48</code>).</td></tr>
+  <tr><td>Pipelines</td><td>Made by the device's compiler; each render pipeline has its own depth-stencil state (reversed depth, <samp>GreaterEqual</samp>). The pipeline is set at a pass's first draw (<code>beginDraw</code>), never from an earlier pass. Fast math is off.</td></tr>
+  <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every resource joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
+  <tr><td>Timestamps</td><td><code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
+  <tr><td>Not yet</td><td>Bindless textures (PR 14), the indirect draw count (PR 15), mesh shaders (PR 16), placed textures and narrower barriers (PR 17): each logs one error through <code>logNotYet</code>.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>Native structs, slots</td><td><code>src/rhi/metal/metalTypes.h</code></td></tr>
+  <tr><td>Formats, autorelease pools, errors</td><td><code>src/rhi/metal/metalUtils.cpp</code>: <code>logNotYet</code>, <code>toMTLPixelFormat</code>, <code>getEncodedPixelFormat</code>, <code>AutoreleaseScope</code>, <code>toNSString</code>, <code>getErrorText</code>, <code>getDataBytes</code></td></tr>
+  <tr><td>Device and resources</td><td><code>MetalDevice</code> in <code>src/rhi/metal/metalDevice.cpp</code>: <code>createMetalDevice</code>, <code>makeResident</code>, <code>commitResidency</code>, <code>waitForFence</code>, <code>getTimestamps</code></td></tr>
+  <tr><td>Recording</td><td><code>MetalCommandBuffer</code> in <code>src/rhi/metal/metalCommandBuffer.cpp</code>: <code>beginDraw</code>, <code>beginComputeWork</code>, <code>takeConstantSlot</code></td></tr>
+  <tr><td>Submit</td><td><code>MetalQueue</code> in <code>src/rhi/metal/metalQueue.cpp</code></td></tr>
+  <tr><td>The window's layer</td><td><code>MetalSwapchain</code> in <code>src/rhi/metal/metalSwapchain.cpp</code>: <code>getDrawable</code></td></tr>
+  <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createMetalDevice</code> in a <samp>RASM_METAL</samp> build</td></tr>
+  <tr><td>The MSL target</td><td><code>finishMsl</code>, <code>addMslThreadgroup</code> in <code>src/renderer/slangCompiler.cpp</code>; the <samp>RASM_METAL</samp> branch of <code>shaders/lib/gpuPtr.slang</code></td></tr>
+  <tr><td>The MSL check</td><td><code>checkTextShaders</code> in <code>tools/cook/cookShaders.cpp</code>, <code>tools/wgsl_check.py</code> <samp>--target msl</samp></td></tr>
+  <tr><td>Build</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>vcpkg.json</code> (feature <samp>metal</samp>), <code>ports/metal-cpp/portfile.cmake</code>, <code>src/thirdparty_impl.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code> (a hidden layer, <code>HiddenLayer</code>, for <samp>backend_present</samp>); <code>tools/image_tests.py</code> <samp>--backend metal</samp>; <code>tools/perf_compare.py</code> <samp>--backend metal</samp></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Rules to keep</strong>
+  <ul>
+    <li>Metal types stay under <code>src/rhi/metal/</code>. Only <code>src/rhi/device.cpp</code> includes its header, inside <samp>#if defined(RASM_METAL)</samp>.</li>
+    <li>Retain what you keep, release it when done; wrap calls that return autoreleased objects in an <code>AutoreleaseScope</code>.</li>
+    <li>Every buffer and texture joins the residency set when it is made and leaves it when it is destroyed.</li>
+    <li>Keep every object a command buffer uses alive until its frame's fence: Metal 4 does not retain them.</li>
+    <li>Shaders read GPU memory only through <code>GpuPtr</code>'s forms: an MSL struct pointer would read MSL's layout.</li>
+    <li>Run with <code>enableValidation</code>: a change that adds a Metal validation message is not done. CI cannot run Metal (<code>D85</code>): run <samp>tools/image_tests.py --backend metal</samp> on a Mac before a Metal change.</li>
+  </ul>
+</div>
+
+<div class="callout">
+  <strong>Still open</strong>
+  <p>Phase 6 PRs 14 to 17 of the <a href="../development_plan.md">development plan</a>: bindless textures and compute everywhere (examples 01 and 04), the GPU-driven scene with the draw count from indirect command buffers, mesh shaders and every example, then speed against Vulkan through MoltenVK. Slang's MSL needs RASM's fixes, and the shadow mesh shader still fails (<code>D84</code>). The barriers are wider than RASM asks for (<code>P48</code>).</p>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Apple, <i>Metal 4</i> documentation: "Understanding the Metal 4 core API", "Synchronizing passes with barriers", "Simplifying GPU resource management with residency sets".</li>
+  <li>Apple, <i>Metal Shading Language Specification</i>: "Vector data types" (alignment), "Packed vector types".</li>
+  <li>Apple, <i>metal-cpp</i> README: "Memory management" (retain, release and autorelease pools).</li>
+  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="d3d12.html">Direct3D 12</a>, <a href="webgpu.html">WebGPU</a>, <a href="portable-gpu-references.html">Portable GPU references</a>, <a href="struct-layout.html">Struct layout</a>, <a href="gpu-sync.html">GPU synchronization</a>, <a href="swapchain.html">The swapchain</a>.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

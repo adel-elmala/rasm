@@ -358,7 +358,7 @@ float getVectorDistance(float2 edge, float metric)
 // The share of the pixel a value under its limit covers, over one pixel's change of it.
 float getVectorCoverage(float value, float limit)
 {
-    float change = fwidth(value);
+    float change = pixelChange(value);
     if (change < 1e-6)
         return value <= limit ? 1.0 : 0.0;
     return saturate((limit - value) / change + 0.5);
@@ -398,7 +398,7 @@ float4 shadeGlyph(BindlessTexture atlas, VectorData style, float4 vertexColor, f
     float value         = atlas.Sample(uv).r;
     // Screen pixels per unit of stored distance, from how fast uv moves over the screen.
     float2 unitRange    = style.distanceRange / float2(width, height);
-    float screenRange   = max(0.5 * dot(unitRange, 1.0 / max(fwidth(uv), float2(1e-8))), 1.0);
+    float screenRange   = max(0.5 * dot(unitRange, 1.0 / max(pixelChange(uv), float2(1e-8))), 1.0);
     float distance      = (value - 0.5) * screenRange;
     float reach         = haloPass ? clamp(halo, 0.0, max(0.5 * screenRange - 1.0, 0.0)) : 0.0;
     float4 color        = haloPass ? style.outlineColor : style.color * vertexColor;

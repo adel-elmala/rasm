@@ -6,7 +6,7 @@
                                  [--out table.md]
 
 Each revision is checked out into build/perf/src/<sha> (a git worktree) and built clean, once, with the x64-release preset
-into build/perf/<sha>: only the examples, with the vcpkg packages shared in build/perf/vcpkg_installed. A folder with a
+(macOS-release on a Mac) into build/perf/<sha>: only the examples, with the vcpkg packages shared in build/perf/vcpkg_installed. A folder with a
 finished build is used again; one without is made again from nothing. Only committed code is measured.
 
 Then, round after round, each example runs headless on each revision in a rotated order (A B R, B R A, R A B, ...), so
@@ -30,9 +30,11 @@ Delete build/perf and run `git worktree prune` to free the space.
 
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
+    python tools/perf_compare.py --backend metal          # on a Mac: Vulkan (MoltenVK) and Metal 4
 
 --backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
-backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, and the tests) into build/perf/<sha>-<backends>. WebGPU is measured once
+backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, -DRASM_METAL=ON, and the tests) into build/perf/<sha>-<backends>. Metal runs
+the backend_* tests so far (its default, phase 6 PR 13). WebGPU is measured once
 per Dawn backend that --dawn names (RASM_WEBGPU_BACKEND), and runs the backend_* tests and examples 01 and 04 so far (its default). Its workloads are the examples it names, run
 with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
 full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
@@ -58,6 +60,8 @@ EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_po
 BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "02_gltf", "04_compute", "05_city", "09_gltf_materials", "11_many_lights"]
 # WebGPU runs the backend_* tests and examples 01 and 04 so far (phase 6, PR 10).
 WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "04_compute"]
+METAL_WORKLOADS = ["backend_clear", "backend_fullscreen"]
+PRESET = "macOS-release" if sys.platform == "darwin" else "x64-release"
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
@@ -104,7 +108,7 @@ def build(sha, examples, backend=None):
         subprocess.run(["cmake", "-E", "rm", "-rf", str(out)], check=True)
     print(f"building {sha[:12]} into {out} ...", flush=True)
     options = ["-DRASM_BUILD_TESTS=ON", *(f"-DRASM_{name.upper()}=ON" for name in backend.split("-"))] if backend else ["-DRASM_BUILD_TESTS=OFF"]
-    configure = ["cmake", "--preset", "x64-release", "-B", str(out), *options, "-DRASM_INSTALL=OFF",
+    configure = ["cmake", "--preset", PRESET, "-B", str(out), *options, "-DRASM_INSTALL=OFF",
                  f"-DVCPKG_INSTALLED_DIR={PERF / 'vcpkg_installed'}"]
     targets = sorted({"rasm_image_tests" if e.startswith("backend_") else e for e in examples})
     for command in (configure, ["cmake", "--build", str(out), "--target", *targets]):
@@ -190,11 +194,11 @@ def timers_table(arms, examples, results):
     return "GPU timers (the passes), milliseconds, median of the runs.\n\n" + "\n".join(lines) + "\n"
 
 
-# An arm's column title: D3D12, or WebGPU (Dawn on D3D12).
+# An arm's column title: D3D12, Metal, or WebGPU (Dawn on D3D12).
 def label(name):
     if name.startswith("webgpu-"):
         return f"WebGPU (Dawn on {name[len('webgpu-'):].replace('d3d12', 'D3D12').replace('vulkan', 'Vulkan')})"
-    return name.upper()
+    return "Metal" if name == "metal" else name.upper()
 
 
 # --backend: the head on Vulkan and on the other backends, interleaved; the table shows each one's change against
@@ -202,7 +206,7 @@ def label(name):
 def compare_backends(args):
     head = resolve(args.head)
     backends = [b for b in args.backend.split(",") if b]
-    default_workloads = BACKEND_WORKLOADS if "d3d12" in backends and "webgpu" not in backends else WEBGPU_WORKLOADS
+    default_workloads = METAL_WORKLOADS if "metal" in backends else BACKEND_WORKLOADS if "d3d12" in backends and "webgpu" not in backends else WEBGPU_WORKLOADS
     examples = [e for e in (args.examples or ",".join(default_workloads)).split(",") if e]
     if git("status", "--porcelain", "--untracked-files=no"):
         print("note: the working tree has changes; only committed code is measured.")
@@ -220,6 +224,8 @@ def compare_backends(args):
             import image_tests
             d3d12_env["RASM_D3D12_WARP"] = str(image_tests.fetch_warp())
         arms.append(("d3d12", d3d12_env, "d3d12"))
+    if "metal" in backends:
+        arms.append(("metal", env, "metal"))
     if "webgpu" in backends:
         for dawn in [d for d in args.dawn.split(",") if d]:
             arms.append((f"webgpu-{dawn}", {**env, "RASM_WEBGPU_BACKEND": dawn}, "webgpu"))
@@ -266,7 +272,7 @@ def main():
     parser.add_argument("--frames", type=int, default=1000)
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--out", help="also write the table as Markdown to this file")
-    parser.add_argument("--backend", help="d3d12, webgpu or d3d12,webgpu: compare the head on Vulkan and on these backends instead of revisions")
+    parser.add_argument("--backend", help="d3d12, webgpu, d3d12,webgpu or metal: compare the head on Vulkan and on these backends instead of revisions")
     parser.add_argument("--dawn", default="d3d12,vulkan", help="with --backend webgpu: Dawn's backends, an arm each (default d3d12,vulkan)")
     parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
     parser.add_argument("--timers", action="store_true", help="with --backend: also a table of the examples' GPU timers")
@@ -275,8 +281,8 @@ def main():
         sys.exit("--warmup must be less than --frames")
     if args.rounds < 1:
         sys.exit("--rounds must be 1 or more")
-    if args.backend and not set(args.backend.split(",")) <= {"d3d12", "webgpu"}:
-        sys.exit("--backend takes d3d12, webgpu or both (d3d12,webgpu)")
+    if args.backend and not set(args.backend.split(",")) <= {"d3d12", "webgpu", "metal"}:
+        sys.exit("--backend takes d3d12, webgpu or both (d3d12,webgpu), or metal")
     if args.warp and "d3d12" not in (args.backend or ""):
         sys.exit("--warp is for --backend d3d12")
     if not set(args.dawn.split(",")) <= {"d3d12", "vulkan"}:

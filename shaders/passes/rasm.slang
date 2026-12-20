@@ -388,12 +388,12 @@ FragmentOutput toVectorOutput(float4 color, float4 currentClip, float4 previousC
 #endif
 
 // A cut-out's alpha made sharp around the cutoff: 0.5 exactly at alphaCutoff, and from 0 to 1 over one pixel's change
-// of alpha (fwidth). Alpha-to-coverage then covers samples by where the edge crosses the pixel, at any distance, while
+// of alpha (fwidth, pixelChange). Alpha-to-coverage then covers samples by where the edge crosses the pixel, at any distance, while
 // the edge stays where the cutoff puts it. Where alpha does not change, there is no edge to place, and the cutoff
 // decides as discard does: alpha at the cutoff (a cutoff of 1 on opaque texels) is covered.
 float getCoverage(float alpha, float cutoff)
 {
-    float change = fwidth(alpha);
+    float change = pixelChange(alpha);
     if (change < 1e-4)
         return alpha >= cutoff ? 1.0 : 0.0;
     return saturate((alpha - cutoff) / change + 0.5);
