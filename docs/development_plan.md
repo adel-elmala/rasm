@@ -12,14 +12,14 @@ This plan turns RASM from a working GPU-driven prototype into an engine that can
 
 ## Capability tiers (target for the RHI)
 
-| Feature | Tier A: Vulkan 1.3+, D3D12 SM6.6, Metal 3 | Tier B: WebGPU (core) |
+| Feature | Tier A: Vulkan 1.3+, D3D12 SM6.6, Metal 4 | Tier B: WebGPU (core) |
 |---|---|---|
 | Resource access | Bindless descriptor heaps or arrays | Bind groups per pass and per material, texture arrays or atlases |
 | GPU data | Bindless buffers (BDA on Vulkan/Metal, descriptor-heap structured buffers on D3D12) | Storage buffers bound per pass |
 | Indirect draws | Multi-draw indirect + draw count | `drawIndexedIndirect` per draw (or the multi-draw extension where present) |
 | Per-draw constants | Push constants / root constants | Small uniform buffer + dynamic offset |
 | Compute culling | Yes | Yes |
-| Mesh shaders | Optional (Vulkan/D3D12/Metal 3) | No |
+| Mesh shaders | Optional (Vulkan/D3D12/Metal) | No |
 
 The engine's **data model** (GPU scene tables, instance and material indices, draw lists) is the same across tiers. Only the *binding* and *submission* layer differs. This is why `D12` must be solved before a second backend is started.
 
@@ -177,9 +177,9 @@ Goal: production look and completeness for glTF content. The order is roughly by
 
 Prerequisites: phase 1.2 (RHI), the `D12` shader binding abstraction, and image tests from phase 4 that compare every backend against Vulkan.
 
-The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through Dawn** now; **Metal** (native, Metal 3: argument buffers, GPU addresses, ICBs, which would replace MoltenVK and its feature gaps) later. For each backend: device and swapchain bring-up first, then the unit and image tests, then the examples in order.
+The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through Dawn** now; **Metal** (native, which would replace MoltenVK and its feature gaps) later: Metal 4 through metal-cpp, chosen by the owner when it started (2026-12-20), PRs 13 to 17. For each backend: device and swapchain bring-up first, then the unit and image tests, then the examples in order.
 
-**Status: complete for D3D12 and WebGPU (2026-12-05, PRs 1 to 12b); Metal later.** Every example and every image test runs on all three backends, with validation and no message: Vulkan (tier A), D3D12 (tier A: heap indices, `ExecuteIndirect`, mesh shaders, no Vulkan path paying anything for it) and WebGPU through Dawn on its D3D12 and Vulkan backends and on lavapipe (tier B: storage pools, a bind group per pass and per material group, draw slots for the missing draw count, triangles for points). Vulkan's frame and CPU time are within noise of the v0.1.0 reference on every gated example. Where each stands on the RTX 3060 (Release, 1920 x 1080, milliseconds; PR 12b's run):
+**Status: complete for D3D12 and WebGPU (2026-12-05, PRs 1 to 12b); Metal brought up (2026-12-20, PR 13), PRs 14 to 17 open.** Every example and every image test runs on all three backends, with validation and no message: Vulkan (tier A), D3D12 (tier A: heap indices, `ExecuteIndirect`, mesh shaders, no Vulkan path paying anything for it) and WebGPU through Dawn on its D3D12 and Vulkan backends and on lavapipe (tier B: storage pools, a bind group per pass and per material group, draw slots for the missing draw count, triangles for points). Vulkan's frame and CPU time are within noise of the v0.1.0 reference on every gated example. Where each stands on the RTX 3060 (Release, 1920 x 1080, milliseconds; PR 12b's run):
 
 | Example | Vulkan | D3D12 | WebGPU, Dawn on D3D12 | WebGPU, Dawn on Vulkan |
 |---|---|---|---|---|
@@ -192,7 +192,7 @@ The backends, in the owner's order (2026-12-02): **D3D12** and **WebGPU through 
 | `38_particles` | 2.217 / 0.477 | 2.322 / 0.543 | 4.372 / 1.164 | 4.192 / 1.168 |
 | `39_decals` | 1.421 / 0.274 | 1.392 / 0.333 | 3.252 / 0.878 | 3.153 / 0.872 |
 
-GPU frame / CPU work. D3D12 runs every example at Vulkan's speed or faster but 11 (its light loop's loads, `P39`) and 38; WebGPU is 1.25 to 2.4 times Vulkan's GPU frame, the gap in its scene passes' texture and pool reads through switches (core WebGPU has no bindless textures or pointers), and pays Dawn's checks on the CPU (2 to 6 times). Open for later: the WGSL shader pack (`D81`), slot counts that follow the adapter (`D79`), meshlets on WebGPU (`D80`), Metal.
+GPU frame / CPU work. D3D12 runs every example at Vulkan's speed or faster but 11 (its light loop's loads, `P39`) and 38; WebGPU is 1.25 to 2.4 times Vulkan's GPU frame, the gap in its scene passes' texture and pool reads through switches (core WebGPU has no bindless textures or pointers), and pays Dawn's checks on the CPU (2 to 6 times). Open for later: the WGSL shader pack (`D81`), slot counts that follow the adapter (`D79`), meshlets on WebGPU (`D80`), Metal's PRs 14 to 17.
 
 ### Rules for every PR of this phase
 
@@ -263,7 +263,8 @@ Risks that PR 9's spike settles before PR 10 builds on them:
 | `d3d12-memory-allocator` | 3.0.1 | allocation |
 | `directx-dxc` | 2026-02-20 (1.9.2602) | `dxcompiler.dll` and `dxil.dll` for Slang → DXIL |
 | `dawn` | 20260219.200501 | `webgpu_dawn` (D3D12 and Vulkan on Windows, Metal on macOS, Null), default features off, `d3d12` and `vulkan` on; the overlay `ports/dawn` builds Tint's SPIR-V writer, which Dawn's Vulkan backend needs (PR 9). A big build: 5.3 to 5.6 minutes on 24 hardware threads, about half an hour on CI's 4, once; CI keeps it in the vcpkg cache. |
-| `shader-slang` | 2026.2 | DXIL works; WGSL has the quirks above |
+| `metal-cpp` | macOS 26 (overlay `ports/metal-cpp`, PR 13) | Metal 4 from C++: Apple's header-only interface |
+| `shader-slang` | 2026.2 | DXIL works; WGSL has the quirks above; MSL needs `finishMsl` and word loads (PR 13) |
 
 The work also needs:
 - new vcpkg features `d3d12` and `webgpu`;
@@ -827,7 +828,25 @@ The vcpkg commit stays for D3D12. The WebGPU PRs may move it if Slang's WGSL or 
   | `39_decals` | CPU work | 0.097 (0.002) | 0.097 (0.001) | -0.4 % | -0.2 % |
 
   D3D12, `main` and PR 12b each beside Vulkan (3 and 4 runs): 05 GPU frame 2.169 and 2.182 ms, 11 3.674 and 3.684, 38 2.325 and 2.322; CPU work within its IQR.
-- [ ] **Metal** (later, not asked for yet).
+- [x] **PR 13, Metal bring-up and spike** (done 2026-12-20). The owner chose **Metal 4 through metal-cpp** (2026-12-20): Metal 4 has what RASM's RHI is built around (command allocators, explicit barriers, argument tables of GPU addresses, residency sets, a compiler object), and a Mac without it (before macOS 26, or an Intel Mac) runs Vulkan through MoltenVK as before. `src/rhi/metal/` behind `RASM_METAL` (macOS; the `metal` vcpkg feature brings `metal-cpp`, Apple's header-only C++ interface, through the overlay `ports/metal-cpp`, its implementation in `thirdparty_impl.cpp`; no `find_dependency` line, as nothing is linked but Apple's frameworks): `MetalDevice` (a device with `MTL::GPUFamilyMetal4`, one `MTL4::CommandQueue`, a residency set every resource joins, an `MTL4::Compiler`, Metal's API and shader validation from `enableValidation` and `enableGpuValidation`), shared events as fences, buffers at GPU addresses, textures, samplers, render and compute pipelines, `MetalCommandBuffer` (render passes, full-screen and indexed draws, indirect draws one record at a time, dispatches, copies, readbacks, timestamps in a counter heap, the push constants in a constant ring), `MetalQueue` and `MetalSwapchain` (the window's `CAMetalLayer`; `OffscreenSwapchain` headless). The rest fails through `logNotYet` with one error naming PR 14 to 17, so the renderer stops at its first bindless texture. The MSL target: `RASM_METAL` forms in `shaders/lib/gpuPtr.slang` (SPIR-V the same: `spirv_compare.py` 291 of 291; WGSL the same 235 of 244 as `main`), `finishMsl` and the thread group line in the shader compiler, `rasm-cook shaders --target msl` and `tools/wgsl_check.py --target msl` (290 of 291 warm-up shaders through Slang, the structs and Metal's compiler). `backend_clear`, `backend_fullscreen` and `backend_present` pass on Metal against the lavapipe goldens with their existing tolerances (M4 Pro, macOS 26, API and shader validation on; the full-screen pass at most 1 off), and `backend_present` now runs on macOS for Vulkan too (a hidden `CAMetalLayer`); `tools/image_tests.py --backend metal`, `perf_compare.py --backend metal`. CI builds `RASM_METAL` on macOS but runs nothing on it: its runners are virtual machines with no Metal 4 GPU (`D85`). New guide: [Metal](guides/metal.html). What the spike found (M4 Pro, macOS 26, Xcode's Metal 4 SDK, Slang 2026.x):
+
+  | Plan said | Found | Now |
+  |---|---|---|
+  | Metal 3: argument buffers, GPU addresses, ICBs; Objective-C++ | Metal 3 needs macOS 15 for residency sets anyway, and tracks hazards itself, which RASM would switch off and rebuild; Metal 4 (macOS 26) has Vulkan's model: allocators, explicit barriers, argument tables, residency sets only, `MTL4::Compiler`. It has no `setBytes`, and its command buffers keep nothing alive | Metal 4 through metal-cpp (owner, 2026-12-20). Push constants in a 16-byte slot of a constant ring at an argument table address; a drawable stays in a swapchain slot until the slot comes round again |
+  | MSL reads RASM's pointers as they are (`T*`, like SPIR-V) | Slang's MSL lays a struct out by MSL's rules: a `float3` aligned to 16 bytes, where C++ and SPIR-V's scalar layout pack it to 4; Slang has no scalar layout for Metal | `GpuPtr<T>` holds the GPU address and reads words through Slang's byte-address loads (`getBuffer` cast to `device uint*`), so C++'s layout holds; `validateRasmStructs` checks MSL in the scalar layout, as WGSL |
+  | Slang's MSL compiles | Of the 72 pass entry points, Apple's compiler refused those that load a float array from a struct: Slang emits it as one `as_type<array<float, N>>` of one word (12); `texture2d_ms`'s `read(int2)` and `get_width(0)` (the resolves); `fwidth` is missing; `InterlockedMax` on 64 bits; the `metal_2_3` profile is unknown; a mesh shader's output written field by field (`shadowMesh`'s `meshMain`: "mesh output must be assigned as whole struct") | `finishMsl` writes the array load as N word loads; `readMs`, `readMsDepth` and `getMsWidth` and siblings; `pixelChange` for `fwidth`; MSL's `atomic_max_explicit` on an `atomic_ulong`; no profile. The mesh output waits for PR 16 (`D84`) |
+  | vertex and instance index as Vulkan's | Metal's `[[vertex_id]]` and `[[instance_id]]` include the base vertex and the base instance, as WGSL's | `getIndexValue` on MSL as on WGSL |
+  | a compute pipeline knows its thread group | an MSL kernel does not: the dispatch names it | the shader compiler writes the thread group as the MSL's first line (`// rasm threadgroup X Y Z`), which `createShader` reads |
+  | bindless textures through an argument buffer | Metal 4's argument tables hold buffers and textures by slot; a shader reads a texture from a buffer of `MTLResourceID`s (a small test: 2 textures, a sampler, from a table at a GPU address) | PR 14: the bindless tables at buffer(2) |
+  | render passes | a render pipeline set at a pass's start, left from an earlier pass, fails Metal's check of its sample count against the pass's attachments | the pipeline is set at the pass's first draw |
+  | timestamps | `resolveCounterRange` returns an `NSData` with 0 for a timestamp not written; `queryTimestampFrequency` scales it | `getTimestamps` reads it (metal-cpp hides `bytes`: `getDataBytes`) |
+  | Apple's compiler on the uber shaders | the uber vertex and fragment shaders are 76,000 and 59,000 lines of MSL; Apple's compiler takes 1.35 and 0.54 s | no pipeline cache yet: PR 17 |
+
+  The rest of Metal:
+  - [ ] **PR 14, resources and bindless.** The bindless tables (an argument table of resource IDs at buffer(2), the samplers beside it), residency for the bindless set, uploads, compute everywhere; examples 01 and 04 and their image tests.
+  - [ ] **PR 15, the GPU-driven scene.** The draw count (indirect command buffers, their range from a GPU buffer), shadows; examples 02, 05, 06, 09 and 11 and their image tests.
+  - [ ] **PR 16, every feature.** Mesh shaders (`D84`), 64-bit atomics for the points, MSAA, every example and every image test.
+  - [ ] **PR 17, speed.** Barriers narrowed to RASM's own (`P48`), placed textures, a pipeline cache; Metal against Vulkan through MoltenVK, and maybe Metal by default on macOS.
 
 ### Reference numbers
 
