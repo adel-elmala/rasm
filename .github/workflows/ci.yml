@@ -130,18 +130,6 @@ jobs:
           echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
           echo "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> "$GITHUB_ENV"
 
-      # The shards of example 34's DXIL pack from an earlier run: rasm-cook keeps each shader of a pack whose key and
-      # compiler match (cookShaders), so DXC compiles only the shaders that changed (all of them took 10 minutes in four
-      # processes). The merged pack is not kept, so the build writes it anew, newer than shaders/ and rasm-cook.
-      - name: Restore the DXIL shader pack
-        id: dxil-cache
-        if: matrix.tests == 'warp'
-        uses: actions/cache/restore@v4
-        with:
-          path: build/${{ matrix.release }}/examples/cooked/shaders.dxil.rpak.shard-*
-          key: dxil-pack-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'shaders/**', 'src/renderer/shaderCompiler.cpp', 'src/renderer/slangCompiler.cpp') }}
-          restore-keys: dxil-pack-${{ env.VCPKG_COMMIT }}-
-
       # RASM_C_IMGUI_EXAMPLE downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window and the ctypes run.
       - name: Configure ${{ matrix.debug }}
         if: matrix.debug != ''
@@ -182,6 +170,31 @@ jobs:
         if: ${{ !cancelled() && matrix.release != '' }}
         run: cmake --preset ${{ matrix.release }} -DRASM_C_IMGUI_EXAMPLE=ON ${{ matrix.options }} $LAUNCHER
 
+      # rasm-cook keeps a pack's shaders only when its compiler version matches (getCompilerVersion), which hashes the size
+      # and write time of Slang's and DXC's DLLs beside it (hashFile in src/renderer/slangCompiler.cpp). The build copies
+      # them there with a new write time each run, so the WARP jobs build rasm-cook first, name the compilers by the DLLs'
+      # contents, and give the DLLs a fixed write time: the same DLLs then make the same compiler version in every run.
+      - name: Build rasm-cook and name its compilers
+        id: compilers
+        if: ${{ matrix.tests == 'warp' && !cancelled() && steps.configure-release.outcome == 'success' }}
+        run: |
+          cmake --build --preset ${{ matrix.release }} --target rasm-cook
+          cd build/${{ matrix.release }}/tools/cook
+          echo "stamp=$(sha256sum *.dll | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          touch -d "2000-01-01 00:00:00 UTC" *.dll
+
+      # The shards of example 34's DXIL pack from an earlier run with the same compilers: rasm-cook keeps each shader whose
+      # key matches (cookShaders), so DXC compiles only the shaders that changed (all of them took 10 minutes in four
+      # processes). The merged pack is not kept, so the build writes it anew, newer than shaders/ and rasm-cook.
+      - name: Restore the DXIL shader pack
+        id: dxil-cache
+        if: ${{ steps.compilers.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/${{ matrix.release }}/examples/cooked/shaders.dxil.rpak.shard-*
+          key: dxil-pack-${{ steps.compilers.outputs.stamp }}-${{ hashFiles('CMakeLists.txt', 'shaders/**', 'src/renderer/shaderCompiler.cpp', 'src/renderer/slangCompiler.cpp') }}
+          restore-keys: dxil-pack-${{ steps.compilers.outputs.stamp }}-
+
       # The d3d12-warp jobs build only the image tests and example 34's DXIL shader pack (RASM_EXAMPLE_DXIL_PACK): every
       # shader of the warm-up list compiled to DXIL, shader model 6.6, by the DXC that RASM_D3D12 puts beside rasm-cook,
       # with its structs checked against the C++ ones (development plan, phase 6), in a rasm-cook process per hardware
@@ -191,7 +204,7 @@ jobs:
         if: ${{ !cancelled() && steps.configure-release.outcome == 'success' }}
         run: cmake --build --preset ${{ matrix.release }} ${{ matrix.targets }}
 
-      # Saved by the first WARP job only when the shaders, the compilers or the cook changed.
+      # Saved by the first WARP job only when the compilers, the shaders or the cook changed.
       - name: Save the DXIL shader pack
         if: ${{ matrix.tests == 'warp' && matrix.shard == '1/2' && steps.build-release.outcome == 'success' && steps.dxil-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
