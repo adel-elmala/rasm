@@ -33,8 +33,12 @@ or d3d12, the default; --lavapipe runs Dawn's Vulkan backend on lavapipe. It nee
 on WebGPU for a push to main too; the weekly and manual runs run every test, and so do pushes to main on WARP.
 
 --jobs N runs the tests in N processes at once, each a share of them; a test stays in the process of the test it is
-compared with (rasm_image_tests --list). WARP and lavapipe each draw on several threads, so the gain is less than N
+compared with (rasm_image_tests --list). The shares are balanced by the time each test took on CI (TEST_SECONDS) for
+WebGPU on lavapipe and D3D12 on WARP, and by test count otherwise. WARP and lavapipe each draw on several threads, so the gain is less than N
 (docs/guides/image-tests.html).
+
+--shard K/N runs the K-th of N shares of the tests (each of them --jobs processes), so N machines can split one run, as
+CI does: every machine deals the same shares from the same list.
 
 The script also fetches Sponza, which the sponza test draws, from a pinned commit of KhronosGroup/glTF-Sample-Assets,
 checked by SHA-256, into build/test-assets/. Its license (CRYENGINE Limited License) does not allow it in the repository.
@@ -91,6 +95,33 @@ PR_SUITE = [
     "export_labels", "export_labels_single",                    # tiled export, one tile against tiles
     "far_shadows", "views",
 ]
+
+# What a test cost on CI's runner, in seconds, for the tests over a quarter of a minute: --jobs and --shard deal the
+# tests by it for WebGPU on lavapipe and D3D12 on WARP. One process compiles each pipeline once (on lavapipe, Dawn's uber
+# shaders in LLVM, P46; on WARP, the DXIL in WARP's JIT), so a test costs what it is the first of its process to need: a
+# family (glyphs, weighted, decals, ...) costs minutes once. The PR suite's tests are as they ran in it, the others as in
+# the full run. A test left out counts 10 s; a stale number only makes the shares less even.
+TEST_SECONDS = {
+    "webgpu-lavapipe": {
+        "render_graph": 274, "msaa4": 895, "labels_taa": 670, "glyphs": 769, "weighted_ortho": 961, "export_labels": 764,
+        "decals": 408, "attachments": 329, "particles": 304, "materials": 128, "animation_blend": 95, "points": 56,
+        "points_msaa4": 38,
+        "sponza": 96, "alpha_modes": 113, "taa": 169, "debug_normals": 96, "particles_taa": 233, "decals_taa": 290,
+        "decals_msaa4": 251, "vectors_taa": 207, "points_taa": 78, "glyphs_msaa4": 201, "glyphs_taa": 238, "weighted": 456,
+        "weighted_msaa4": 642, "weighted_taa": 600, "points_taa_triangles": 75, "meshlet_sponza": 89, "mesh_sponza": 72,
+        "mesh_msaa4": 80, "export_weighted": 1420, "export_points": 201, "export_grid": 95, "export_far_labels": 114,
+    },
+    "d3d12-warp": {
+        "render_graph": 66, "materials": 19, "many_lights": 115, "msaa4": 50, "points_msaa4": 72, "labels_taa": 105,
+        "mesh_helmet": 31, "glyphs": 42, "weighted_ortho": 228, "decals": 60, "animation_blend": 173, "attachments": 356,
+        "export_labels": 28,
+        "sponza": 59, "alpha_modes": 36, "sponza_msaa4": 36, "taa": 44, "ktx2": 30, "cooked_helmet": 19, "skinning": 78,
+        "attachments_taa": 16, "particles_taa": 15, "decals_taa": 66, "decals_msaa4": 52, "views_shadows": 16,
+        "vectors_taa": 38, "picking_taa": 16, "ortho_taa": 17, "points_taa": 19, "glyphs_msaa4": 19, "glyphs_taa": 29,
+        "weighted": 92, "weighted_msaa4": 104, "weighted_taa": 110, "points_taa_triangles": 16, "meshlet_sponza": 36,
+        "mesh_sponza": 58, "mesh_msaa4": 87, "mesh_taa": 38, "far_taa": 17, "export_weighted": 33,
+    },
+}
 
 SPONZA_COMMIT = "e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea"
 SPONZA_URL = f"https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/{SPONZA_COMMIT}/Models/Sponza/glTF/"
@@ -188,19 +219,25 @@ def fetch_warp():
     return dll
 
 
-# The selected tests in shards of whole groups (rasm_image_tests --list: a test and those compared with it, the exports),
-# longest first onto the shard with the fewest tests, each shard in the tests' own order.
-def make_shards(exe, selected, jobs):
+# The selected tests in count shards of whole groups (rasm_image_tests --list: a test and those compared with it, the
+# exports), the costliest first (seconds, 10 for a test seconds leaves out) onto the shard that costs least so far, each
+# shard in the tests' own order, the costliest shard first. A shard is empty when there are fewer groups than shards.
+# The same list, seconds and count deal the same shards, on any machine.
+def make_shards(exe, selected, count, seconds):
     listed = subprocess.run([str(exe), "--list"], capture_output=True, text=True, check=True).stdout.split()
     groups = {}
     for name, group in zip(listed[0::2], listed[1::2]):
         if selected is None or name in selected:
             groups.setdefault(group, []).append(name)
-    shards = [[] for _ in range(max(1, min(jobs, len(groups))))]
-    for names in sorted(groups.values(), key=len, reverse=True):
-        min(shards, key=len).extend(names)
+
+    def cost(names):
+        return sum(seconds.get(name, 10) for name in names)
+
+    shards = [[] for _ in range(count)]
+    for names in sorted(groups.values(), key=cost, reverse=True):
+        min(shards, key=cost).extend(names)
     order = {name: i for i, name in enumerate(listed[0::2])}
-    return [sorted(shard, key=order.get) for shard in shards if shard]
+    return [sorted(shard, key=order.get) for shard in sorted(shards, key=cost, reverse=True)]
 
 
 # Runs each shard in a process of its own, at most jobs at once, and returns one log: each shard's lines, then the
@@ -261,7 +298,13 @@ def main():
                         help="with --backend d3d12: download (once) and run WARP from the Microsoft.Direct3D.WARP NuGet package, pinned by SHA-256")
     parser.add_argument("--jobs", type=int, default=1,
                         help="run the tests in this many processes at once, each a share of them (default 1); a test stays with the tests it is compared with")
+    parser.add_argument("--shard", metavar="K/N",
+                        help="run only the K-th of N shares of the tests (1 <= K <= N), so N machines split one run; each share runs in --jobs processes")
     args = parser.parse_args()
+    shard = re.fullmatch(r"(\d+)/(\d+)", args.shard or "1/1")
+    if not shard or not 1 <= int(shard[1]) <= int(shard[2]) or args.jobs < 1:
+        sys.exit("--shard is K/N with 1 <= K <= N, and --jobs at least 1.")
+    shard_index, shard_count = int(shard[1]) - 1, int(shard[2])
 
     vulkan = args.backend == "vulkan"
     webgpu = args.backend == "webgpu"
@@ -338,10 +381,24 @@ def main():
     command += ["--backend", args.backend]
 
     start = time.monotonic()
-    shards = make_shards(exe, selected, args.jobs) if args.jobs > 1 else []
-    if args.jobs > 1 and not shards:
-        sys.exit(f"No test is named {scenes} (rasm_image_tests --list names them).")
-    if shards:
+    # Every machine of a --shard run deals all of them, shard_count * jobs, and takes its own jobs of them in snake order
+    # (machine 1 of 4 takes shares 1, 8, 9, ...), so the costliest share runs beside the cheapest and every machine's
+    # processes cost about the same in all.
+    sharded = args.jobs > 1 or shard_count > 1
+    shards = []
+    if sharded:
+        seconds = TEST_SECONDS.get("webgpu-lavapipe" if webgpu and args.lavapipe else "d3d12-warp" if args.warp else "", {})
+        shards = make_shards(exe, selected, shard_count * args.jobs, seconds)
+        if not any(shards):
+            sys.exit(f"No test is named {scenes} (rasm_image_tests --list names them).")
+        shards = [shards[r * shard_count + (shard_index if r % 2 == 0 else shard_count - 1 - shard_index)] for r in range(args.jobs)]
+        shards = [shard for shard in shards if shard]
+        if not shards:
+            print(f"--shard {args.shard}: no test falls to this share ({shard_count * args.jobs} shares, fewer groups of tests).")
+            return 0
+        if shard_count > 1:
+            print(f"--shard {args.shard}: {sum(len(shard) for shard in shards)} tests in {len(shards)} processes", flush=True)
+    if sharded:
         returncode, log = run_shards(command, env, shards, args.jobs)
     else:
         result = subprocess.run(command + (["--scenes", scenes] if args.scenes else []), cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -352,7 +409,7 @@ def main():
     devices = sorted(set(re.findall(r"name: (.+?) -- type", log) + re.findall(r"D3D12 adapter: (.+?) \(Agility", log) + re.findall(r"Metal: (.+?), Metal 4", log) +
                          [f"{name} (Dawn on {api})" for name, api in re.findall(r"WebGPU adapter: (.+?) \(Dawn on (\w+)", log)]))
     table = [line for line in log.splitlines() if re.match(r"^(test |\S+ +(pass|FAIL|update|skip) |skipped: |\d+ of \d+ tests|  \S)", line)]
-    if args.jobs > 1:
+    if sharded:
         table = log[log.rindex("test           result"):].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
     print(f"device: {', '.join(devices) or 'unknown'}")
