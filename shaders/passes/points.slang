@@ -33,7 +33,7 @@ struct PointVertex
 // SV_VertexID is the raw index (Slang subtracts BaseVertex): point p's corner c is 3p + c, of a triangle around the
 // square from (-1, -1) to (1, 1) that the fragment stage cuts to the point's shape.
 [shader("vertex")]
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 PointVertex vertMain(uint vertexID : SV_VertexID, uint instanceId : SV_InstanceID)
 #else
 PointVertex vertMain(uint vertexID : SV_VertexID)

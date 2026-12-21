@@ -41,13 +41,14 @@
 // every seen meshlet the early one left out. A run's meshlets past runMeshletBudget are not split: the draw goes in
 // one chunk flagged CHUNK_WHOLE, drawn whole among the meshlet draws.
 //
-// Tier B (WGSL: WebGPU has no draw count). The CPU draws every record itself, so a run's draws are sorted into draw slots
-// of one texture set and one geometry (Renderer's buildDrawSlots), and culling writes each slot's records. countMain counts
-// a slot's visible draws per LOD in slotCountsPtr (the atomic pool) and keeps each draw's rank among those of its LOD;
-// writeMain puts the draw at the slot's first draw plus the counts of its finer LODs plus that rank, so each LOD's draws
-// lie together; slotMain then writes the records: per LOD with visible draws, one instanced draw of them, which the vertex
-// shader reads at its instance index (getSceneDrawIndex). A sorted blend run and the point run keep their order and a
-// slot per draw, packed as above: each record draws one place of the run. No meshlets: their draws need a count.
+// Draw slots (WGSL and MSL: WebGPU and Metal have no draw count). The CPU draws every record itself, so a run's draws
+// are sorted into draw slots of one texture set and one geometry (Renderer's buildDrawSlots), and culling writes each
+// slot's records. countMain counts a slot's visible draws per LOD in slotCountsPtr (the atomic pool) and keeps each
+// draw's rank among those of its LOD; writeMain puts the draw at the slot's first draw plus the counts of its finer
+// LODs plus that rank, so each LOD's draws lie together; slotMain then writes the records: per LOD with visible draws,
+// one instanced draw of them, which the vertex shader reads at its instance index (getSceneDrawIndex). A sorted blend
+// run and the point run keep their order and a slot per draw, packed as above: each record draws one place of the run.
+// No meshlets: their draws need a count.
 
 static const uint   CULL_GROUP_SIZE     = 64;           // Must match CULL_GROUP_SIZE in gpuScene.cpp.
 static const uint   CULLED              = 0xFFFFFFFF;   // cullSlotsPtr of a culled draw
@@ -137,7 +138,7 @@ bool isMeshletRun(GpuPtr<SceneData> scene, uint run)
     return (((*scene).meshletRuns >> run) & 1) != 0;
 }
 
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 // A run drawn by draw slots: every run but the sorted blend run and the point run, which keep their order.
 bool isSlotRun(GpuPtr<SceneData> scene, uint run)
 {
@@ -279,7 +280,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             }
         }
     }
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
     // Tier B: a visible draw of a slot run counts in its slot's LOD, and takes its rank there.
     bool slotRun            = isSlotRun(scene, group.run);
     uint slotRank           = 0;
@@ -314,7 +315,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     for (uint i = 0; i < threadId.x; ++i)
         slot += visibleFlags[i];
     if (drawIndex < group.endDraw)
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
         (*scene).cullSlotsPtr[drawIndex] = visible ? (slotRun ? slotRank | lod << SLOT_LOD_SHIFT : slot | lod << CULL_LOD_SHIFT) : packed;
 #else
         (*scene).cullSlotsPtr[drawIndex] = visible ? (slot | lod << CULL_LOD_SHIFT) : packed;
@@ -425,7 +426,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
 
     uint drawIndex      = group.firstDraw + threadId.x;
     uint packed         = drawIndex < group.endDraw ? (*scene).cullSlotsPtr[drawIndex] : CULLED;
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
     bool slotRun        = isSlotRun(scene, group.run);
     bool byMeshlets     = !slotRun && packed != CULLED && (packed & CULL_MESHLETS) != 0;
 #else
@@ -488,7 +489,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
                 atomicAdd((*scene).cullStatsPtr, STATS_MESHLETS_WHOLE, 1);
         }
     }
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
     else if (slotRun && packed != CULLED)
     {
         // Tier B: after the slot's visible draws of finer LODs, at the draw's rank among those of its own.
@@ -527,7 +528,7 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     }
 }
 
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 // Tier B: each draw slot's records, which Renderer::drawRunSlots draws one indirect draw each, once writeMain (and the
 // blend sort) placed the visible draws. A slot run's records are the slot's LODs that have visible draws, finest first,
 // each an instanced draw of them, then records that draw nothing; its counts go back to zero for the next cull. A slot

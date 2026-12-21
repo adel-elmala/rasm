@@ -255,6 +255,8 @@ namespace rasm::rhi
         // GpuPtr on MSL adds 32-bit byte offsets to a buffer's address, so a buffer shaders reach stays under 4 GiB.
         facts.maxStorageBufferBytes = std::min<uint64_t>(device->maxBufferLength(), uint64_t{1} << 32);
         facts.placedTextures = false;
+        // No draw count (MetalCommandBuffer::drawIndexedIndirectCount): the scene draws by draw slots, as on WebGPU.
+        facts.indirectDrawCount = false;
         graphicsQueue = std::make_unique<MetalQueue>(*this);
         spdlog::info("Metal: {}, Metal 4{}", device->name()->utf8String(), desc.enableValidation ? ", API validation on" : "");
         return true;
@@ -784,9 +786,10 @@ namespace rasm::rhi
         return true;
     }
 
+    // A fragment shader that reads its sample's index ([[sample_id]], Slang's SV_SampleIndex) runs once per sample.
     bool MetalDevice::hasSampleRateShading() const
     {
-        return false;
+        return true;
     }
 
     bool MetalDevice::hasTimestamps(QueueType /*queueType*/) const

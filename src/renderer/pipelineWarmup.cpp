@@ -172,7 +172,7 @@ namespace rasm
 
     // Every shader the renderer can ask for, on any device: the warm-up's with each capability that changes a shader's
     // source, every kind of scene target and every debug variant. rasm-cook writes them into a shader pack; a request
-    // listed twice is one shader there. drawSlots adds tier B's (the WGSL check's list).
+    // listed twice is one shader there. drawSlots adds tier B's (the WGSL and MSL checks' list).
     void listPackShaders(const std::string &shaderDir, bool drawSlots, std::vector<ShaderCompiler::Request> &requests)
     {
         RendererConfig config;

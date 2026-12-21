@@ -513,10 +513,10 @@ uint getDrawIndex()
     return getCallDrawIndex() + pc.firstDraw;
 }
 
-// The index of a scene draw's DrawInfo at drawInfoPtr. Tier B (WGSL) draws a draw slot's visible draws as the instances of
-// one record whose first instance is the first of them (cull.slang's slotMain), so there each instance's draw is at its
-// instance index.
-#if defined(RASM_WGSL)
+// The index of a scene draw's DrawInfo at drawInfoPtr. With no draw count (WGSL, MSL) RASM draws a draw slot's visible
+// draws as the instances of one record whose first instance is the first of them (cull.slang's slotMain), so there each
+// instance's draw is at its instance index.
+#if defined(RASM_DRAW_SLOTS)
 #define getSceneDrawIndex(instanceId)                   getInstanceIndex(instanceId)
 #else
 #define getSceneDrawIndex(instanceId)                   getDrawIndex()

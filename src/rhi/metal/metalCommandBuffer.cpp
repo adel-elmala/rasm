@@ -377,9 +377,14 @@ namespace rasm::rhi
             setDrawIndex(0);
     }
 
+    // Metal has no draw count (DeviceFacts::indirectDrawCount): an indirect command buffer's range can come from the GPU,
+    // but its draws are written by a compute pass, which cannot run inside the render pass that records this call. The
+    // scene culls into draw slots instead, a record each, as on WebGPU.
     void MetalCommandBuffer::drawIndexedIndirectCount(Buffer * /*buffer*/, uint64_t /*offset*/, Buffer * /*countBuffer*/, uint64_t /*countOffset*/, uint32_t /*maxDrawCount*/, uint32_t /*stride*/)
     {
-        logNotYet("A draw count from the GPU (drawIndexedIndirectCount)", 15);
+        if (!warnedIndirectCount)
+            spdlog::error("Metal: '{}' records an indirect draw with a count, which Metal lacks (DeviceFacts::indirectDrawCount): it draws nothing.", name);
+        warnedIndirectCount = true;
     }
 
     void MetalCommandBuffer::drawMeshTasksIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)

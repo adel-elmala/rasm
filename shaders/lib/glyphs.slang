@@ -154,7 +154,7 @@ float4 getGlyphColor(PointData style, GlyphChunk chunk, Glyph glyph)
     return float4(decodeSrgb(color.r), decodeSrgb(color.g), decodeSrgb(color.b), color.a);
 }
 
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 // Tier B: glyphCullPtr is a buffer of the atomic pool (Renderer::prepareGlyphCull), where only atomics reach: the header,
 // then each chunk slot's visible glyphs per LOD, which GlyphChunkSlot::counts holds on the other targets.
 GpuPtr<uint> getGlyphCounts(GpuPtr<SceneData> scene)
@@ -209,7 +209,7 @@ bool appendGlyphChunk(GpuPtr<SceneData> scene, uint row, uint glyphCount, uint l
     storeField(chunk, firstBatch, GLYPH_CHUNK_FIRST_BATCH_OFFSET, first);
     storeField(chunk, firstCommand, GLYPH_CHUNK_FIRST_COMMAND_OFFSET, firstCommand);
     storeField(chunk, lodCount, GLYPH_CHUNK_LOD_COUNT_OFFSET, lodCount);
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
     for (uint l = 0; l < MAX_MESH_LODS; ++l)
     {
         uint previous   = 0;

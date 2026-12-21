@@ -38,9 +38,8 @@
 //                      name timed several times in a frame, once per view, adds up), for tools/perf_compare.py --timers
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
-//   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (vulkan runs every example; d3d12, with RASM_D3D12,
-//                      runs the GPU-driven scene with its shadows, mesh shaders, compute points and glyphs (01 to 31
-//                      and more; phase 6 PR 8b brings the rest); another backend stops the run with one error)
+//   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (each runs every example; a backend this RASM
+//                      was built without, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with one error)
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
 {

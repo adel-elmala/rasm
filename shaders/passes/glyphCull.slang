@@ -24,11 +24,16 @@ static const uint   STATS_GLYPHS_VISIBLE    = STATS_GLYPHS + 1;
 
 // A chunk's visible glyphs of a LOD, and the add to them: GlyphChunkSlot::counts, or on tier B the glyph buffer's atomic
 // part (lib/glyphs.slang).
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 #define GLYPH_CHUNK_COUNT(scene, batch, lod)                    loadGlyphCount(scene, (batch).slotIndex, lod)
 #define ADD_GLYPH_CHUNK_COUNT(scene, batch, lod, value, first)  atomicAdd(getGlyphCounts(scene), (batch).slotIndex * MAX_MESH_LODS + (lod), value, first)
 static const uint   GLYPH_RESET_GROUP_SIZE  = 64;   // Must match GLYPH_RESET_GROUP_SIZE in glyphCull.cpp.
+#else
+#define GLYPH_CHUNK_COUNT(scene, batch, lod)                    ((batch).slot.counts[lod])
+#define ADD_GLYPH_CHUNK_COUNT(scene, batch, lod, value, first)  atomicAddElementField((*scene).glyphChunksPtr, (batch).slotIndex, counts[lod], GLYPH_CHUNK_COUNTS_OFFSET + (lod) * 4, value, first)
+#endif
 
+#if defined(RASM_WGSL)
 // The high word of a * b: WGSL has no 64-bit integers.
 uint mulHigh(uint a, uint b)
 {
@@ -39,9 +44,6 @@ uint mulHigh(uint a, uint b)
     uint middle         = ((a0 * b0) >> 16) + ((a0 * b1) & 0xFFFF) + ((a1 * b0) & 0xFFFF);
     return a1 * b1 + ((a0 * b1) >> 16) + ((a1 * b0) >> 16) + (middle >> 16);
 }
-#else
-#define GLYPH_CHUNK_COUNT(scene, batch, lod)                    ((batch).slot.counts[lod])
-#define ADD_GLYPH_CHUNK_COUNT(scene, batch, lod, value, first)  atomicAddElementField((*scene).glyphChunksPtr, (batch).slotIndex, counts[lod], GLYPH_CHUNK_COUNTS_OFFSET + (lod) * 4, value, first)
 #endif
 
 groupshared GroupAtomic lodCounts[MAX_MESH_LODS];
@@ -81,7 +83,7 @@ Sphere getGlyphSphere(GpuPtr<SceneData> scene, GpuPtr<InstanceData> instance, Gp
     return sphere;
 }
 
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
 // Tier B: the header's words by atomics, and the 2 * pc.argument commands emptied, since the CPU draws each record with
 // no count (Renderer::drawGlyphs).
 [shader("compute")]

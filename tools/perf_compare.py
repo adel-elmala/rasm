@@ -60,7 +60,8 @@ EXAMPLES = ["05_city", "09_gltf_materials", "11_many_lights", "20_views", "28_po
 BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "02_gltf", "04_compute", "05_city", "09_gltf_materials", "11_many_lights"]
 # WebGPU runs the backend_* tests and examples 01 and 04 so far (phase 6, PR 10).
 WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "04_compute"]
-METAL_WORKLOADS = ["backend_clear", "backend_fullscreen"]
+# Metal runs every example since phase 6 PR 15, the GPU-driven scene by draw slots.
+METAL_WORKLOADS = BACKEND_WORKLOADS
 PRESET = "macOS-release" if sys.platform == "darwin" else "x64-release"
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2

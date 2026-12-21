@@ -32,9 +32,8 @@
 //   --update             write the rendered images as the new goldens instead of comparing
 //   --sponza <file>      Sponza.gltf, which tools/image_tests.py fetches (it is not in the repository)
 //   --backend <name>     vulkan (the default), d3d12, metal or webgpu: EngineConfig::preferredBackend. D3D12 runs every
-//                        test, with its own tolerances where it needs them; WebGPU every test but those it cannot draw,
-//                        each listed with its reason (webgpuSkip); Metal the backend_* tests; the others are counted as
-//                        skipped.
+//                        test, with its own tolerances where it needs them; WebGPU and Metal every test but those they
+//                        cannot draw, each listed with its reason (webgpuSkip, metalSkip), which are counted as skipped.
 //   --shader-pack <file> rasm-cook's shader pack of the backend's code (EngineConfig::shaderPack): its shaders are read,
 //                        not compiled, and the others compiled as without it. tools/image_tests.py --backend d3d12 passes
 //                        the DXIL pack of tools/dxil_check.py, as DXC is slow on the CI's few threads
@@ -187,6 +186,9 @@ namespace
         const char *webgpuSkip = nullptr; // why WebGPU cannot draw it (development plan, phase 6, PR 12a); null: it runs
         uint32_t webgpuThreshold = 0;     // on WebGPU, against the same golden: 0 keeps threshold and fraction
         double webgpuFraction = 0.0;
+        const char *metalSkip = nullptr; // why Metal cannot draw it yet (development plan, phase 6); null: it runs
+        uint32_t metalThreshold = 0;     // on Metal, against the same golden: 0 keeps D3D12's, or threshold and fraction
+        double metalFraction = 0.0;
         bool window = false; // a backend test that presents through a hidden window's swapchain (Windows; macOS: a layer in no window)
     };
 
@@ -2120,17 +2122,19 @@ namespace
         // and 0.84 %, materials 0.71 % and 0.65 %, sponza 2.17 % and 2.39 %). MSAA waits for phase 6 PR 12: its frames
         // allocate on the heap (B49).
         {.name = "helmet_ibl",    .build = buildHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.014},
-        {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249},
+        {.name = "sponza",        .build = buildSponza, .d3d12Threshold = 16, .d3d12Fraction = 0.0228, .webgpuThreshold = 16, .webgpuFraction = 0.0249, .metalThreshold = 16,
+         .metalFraction = 0.031},
         {.name = "alpha_modes",   .build = buildAlphaModes, .d3d12Threshold = 16, .d3d12Fraction = 0.0113, .webgpuThreshold = 16, .webgpuFraction = 0.0113},
         {.name = "msaa4",         .build = buildAlphaModes,    .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0095},
-        {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0192},
+        {.name = "sponza_msaa4",  .build = buildSponza,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0192, .metalThreshold = 16, .metalFraction = 0.0259},
         {.name = "taa",           .build = buildHelmet,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0065, .webgpuThreshold = 16,
          .webgpuFraction = 0.0065},
         {.name = "bloom",         .build = buildEmissive,      .bloom = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0038, .webgpuThreshold = 16,
          .webgpuFraction = 0.0038},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
-        {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpuThreshold = 16, .webgpuFraction = 0.0067},
+        {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpuThreshold = 16, .webgpuFraction = 0.0067, .metalThreshold = 16,
+         .metalFraction = 0.0104},
         {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.0141},
         {.name = "debug_normals", .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.0091,
          .webgpuThreshold = 16, .webgpuFraction = 0.0094},
@@ -2202,7 +2206,8 @@ namespace
         // No light and no environment: the light loops run for no light (B38).
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
-        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037},
+        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16,
+         .metalFraction = 0.079}, // The Apple GPU keeps other points of the half faded-in sheet than lavapipe does, through Vulkan (MoltenVK) the same
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
         {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},
@@ -2693,11 +2698,17 @@ namespace
             fraction = test.d3d12Fraction;
         }
         // WebGPU draws on the GPU as D3D12 does there (the same filtering, the same coverage), so it takes D3D12's
-        // tolerance where a test has none of its own.
+        // tolerance where a test has none of its own. Metal's GPU filters and covers as the other GPUs do, apart from
+        // lavapipe: D3D12's tolerance fits it too, but for the few tests with their own.
         if (options.backend == rasm::Backend::WEBGPU && (test.webgpuThreshold > 0 || test.d3d12Threshold > 0))
         {
             threshold = test.webgpuThreshold > 0 ? test.webgpuThreshold : test.d3d12Threshold;
             fraction = test.webgpuThreshold > 0 ? test.webgpuFraction : test.d3d12Fraction;
+        }
+        if (options.backend == rasm::Backend::METAL && (test.metalThreshold > 0 || test.d3d12Threshold > 0))
+        {
+            threshold = test.metalThreshold > 0 ? test.metalThreshold : test.d3d12Threshold;
+            fraction = test.metalThreshold > 0 ? test.metalFraction : test.d3d12Fraction;
         }
         const Comparison comparison = compareImages(actual, expected, threshold, diff);
         const double total = static_cast<double>(actual.width) * actual.height;
@@ -2829,11 +2840,11 @@ namespace
         return test.scene == BackendScene::NONE;
     }
 
-    // Vulkan, D3D12 and WebGPU run every test, but those WebGPU cannot draw (webgpuSkip); Metal only the backend_* ones so
-    // far (development plan, phase 6).
+    // Vulkan and D3D12 run every test; WebGPU and Metal every test but those they cannot draw (webgpuSkip, metalSkip).
     bool runsOnBackend(const ImageTest &test, rasm::Backend backend)
     {
-        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || backend == rasm::Backend::DX12 || (backend == rasm::Backend::WEBGPU && test.webgpuSkip == nullptr);
+        return !isEngineTest(test) || backend == rasm::Backend::VULKAN || backend == rasm::Backend::DX12 || (backend == rasm::Backend::WEBGPU && test.webgpuSkip == nullptr) ||
+               (backend == rasm::Backend::METAL && test.metalSkip == nullptr);
     }
 
     // One engine for every test, so the pipelines are compiled once, from source: no disk caches, so every run takes the
@@ -2850,8 +2861,10 @@ namespace
             if (!runsOnBackend(test, options.backend))
             {
                 ++skipped;
-                if (options.backend == rasm::Backend::WEBGPU && test.webgpuSkip != nullptr)
-                    std::printf("%-14s %-6s %s\n", test.name, "skip", test.webgpuSkip);
+                const char *reason = options.backend == rasm::Backend::WEBGPU ? test.webgpuSkip : options.backend == rasm::Backend::METAL ? test.metalSkip
+                                                                                                                                          : nullptr;
+                if (reason != nullptr)
+                    std::printf("%-14s %-6s %s\n", test.name, "skip", reason);
                 continue;
             }
             if (isEngineTest(test))

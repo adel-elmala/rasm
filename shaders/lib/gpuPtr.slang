@@ -31,6 +31,12 @@
 // loads the one element. SPIR-V reads it through the pointer either way: (*p).array[i], the same code. The same element
 // of an array in element e of p, p[e].array[i], is loadElementArrayField(p, e, field, offset, i, Type).
 
+// Tier B's draw slots (DeviceFacts::indirectDrawCount false): WGSL and MSL have no draw count, so the scene culls into
+// draw slots, a record each, which the CPU draws one by one (cull.slang's slotMain).
+#if defined(RASM_WGSL) || defined(RASM_METAL)
+#define RASM_DRAW_SLOTS
+#endif
+
 #if defined(RASM_DXIL)
 
 RWByteAddressBuffer getBuffer(uint64_t bits)
