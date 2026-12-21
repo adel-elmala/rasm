@@ -9,14 +9,15 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace rasm::rhi
 {
     // The Metal 4 device (development plan, phase 6, "Metal"): Apple silicon on macOS 26 or later, one MTL4 queue, shared
     // events for the fences, a constant ring for the push constants, and one residency set that holds every buffer and
-    // texture. So far it brings up buffers, render targets, render and compute pipelines, copies, readbacks, timestamps
-    // and the layer's drawables; the rest of the RHI (bindless textures, indirect counts, mesh shaders) fails with an
-    // error that names the PR that brings it.
+    // texture. So far it brings up buffers, textures and the bindless tables, render and compute pipelines, copies,
+    // readbacks, timestamps and the layer's drawables; the rest of the RHI (indirect counts, mesh shaders, placed
+    // textures) fails with an error that names the PR that brings it.
     class MetalDevice final : public Device
     {
     public:
@@ -80,6 +81,7 @@ namespace rasm::rhi
         MTL4::CommandQueue*         getMTLQueue() const;
         MTL4::CommitOptions*        getCommitOptions() const;
         uint64_t                    getZeroConstants() const;
+        uint64_t                    getBindlessTables() const;
         // Resources join the residency set when they are made and leave it when they are destroyed; the queue commits
         // the set's changes before each submit.
         void                        makeResident(const MTL::Allocation* allocation);
@@ -96,6 +98,10 @@ namespace rasm::rhi
         MTL4::CommitOptions*                commitOptions           = nullptr;
         MTL::Buffer*                        zeroConstants           = nullptr;    // what the argument table holds before a draw names its own
         MTL::SharedEvent*                   idleEvent               = nullptr;    // waitIdle's
+        MTL::Buffer*                        bindlessTables          = nullptr;    // gpuPtr.slang's BindlessTables, then the texture and the sampler IDs
+        std::mutex                          samplerMutex;
+        std::vector<uint32_t>               freeSamplerSlots;
+        uint32_t                            samplerSlotCount        = 0;
         uint64_t                            idleValue               = 0;
         std::unique_ptr<MetalQueue>         graphicsQueue;
         std::mutex                          residencyMutex;

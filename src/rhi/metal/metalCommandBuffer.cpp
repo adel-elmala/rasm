@@ -244,7 +244,7 @@ namespace rasm::rhi
         renderTable->setAddress(pushAddress != 0 ? pushAddress : device.getZeroConstants(), PUSH_CONSTANTS_INDEX);
         renderPushAddress = pushAddress;
         renderTable->setAddress(device.getZeroConstants(), DRAW_CONSTANTS_INDEX);
-        renderTable->setAddress(device.getZeroConstants(), BINDLESS_TABLES_INDEX);
+        renderTable->setAddress(device.getBindlessTables(), BINDLESS_TABLES_INDEX);
         renderEncoder->setArgumentTable(renderTable, MTL::RenderStageVertex | MTL::RenderStageFragment);
         renderEncoder->setFrontFacingWinding(MTL::WindingCounterClockwise);
         renderEncoder->setCullMode(toCullMode(cullMode));
@@ -332,7 +332,7 @@ namespace rasm::rhi
         indexType = format == Format::U16_UINT ? MTL::IndexTypeUInt16 : MTL::IndexTypeUInt32;
     }
 
-    // The bindless tables come with phase 6 PR 14: until then the table's index holds zeros.
+    // The bindless tables are the device's, at BINDLESS_TABLES_INDEX in every encoder's argument table from its start.
     void MetalCommandBuffer::bindDescriptorSet(Pipeline * /*pipeline*/, DescriptorSet * /*descriptorSet*/, uint32_t /*setIndex*/) {}
 
     void MetalCommandBuffer::pushConstants(Pipeline * /*pipeline*/, const void *data, uint32_t size, uint32_t offset)
@@ -411,7 +411,7 @@ namespace rasm::rhi
             computeTable->setAddress(pushAddress != 0 ? pushAddress : device.getZeroConstants(), PUSH_CONSTANTS_INDEX);
             computePushAddress = pushAddress;
             computeTable->setAddress(device.getZeroConstants(), DRAW_CONSTANTS_INDEX);
-            computeTable->setAddress(device.getZeroConstants(), BINDLESS_TABLES_INDEX);
+            computeTable->setAddress(device.getBindlessTables(), BINDLESS_TABLES_INDEX);
             computeEncoder->setArgumentTable(computeTable);
             if (computePipeline != nullptr)
                 computeEncoder->setComputePipelineState(computePipeline->compute);
@@ -507,17 +507,19 @@ namespace rasm::rhi
                                  dstOffset, rowPitch, rowPitch * height, options);
     }
 
-    // In a pass after its fragments, in the compute encoder after its work so far, or between encoders.
+    // In a pass after its fragments, or between encoders: the compute encoder ends first. Two timestamps written into a
+    // compute encoder with no work between them (a timer's end, the next one's begin) leave the second unwritten.
     void MetalCommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         if (!isRecording("writeTimestamp"))
             return;
         MTL4::CounterHeap *heap = static_cast<MetalQueryPool *>(pool)->heap;
         if (renderEncoder != nullptr)
+        {
             renderEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, MTL::RenderStageFragment, heap, index);
-        else if (computeEncoder != nullptr)
-            computeEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, heap, index);
-        else
-            commandBuffer->writeTimestampIntoHeap(heap, index);
+            return;
+        }
+        endCompute();
+        commandBuffer->writeTimestampIntoHeap(heap, index);
     }
 }

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace rasm::rhi
 {
@@ -33,16 +34,20 @@ namespace rasm::rhi
     };
 
     // encodedTexture: the UNORM view of an sRGB texture (TextureDesc::encodedView, a swapchain image), which
-    // AttachmentOps::encodedColor draws through.
+    // AttachmentOps::encodedColor draws through. storageViews: a mip's view as a 2D array (getStorageImage), made the
+    // first time the mip is a storage image (MetalDevice::updateBindlessStorageImage).
     struct MetalTexture : Texture
     {
         MTL::Texture*                   texture                 = nullptr;
         MTL::Texture*                   encodedTexture          = nullptr;
+        std::vector<MTL::Texture*>      storageViews;
     };
 
+    // slot: the sampler's place in the bindless sampler table (textureIndexBits = slot << 16).
     struct MetalSampler : Sampler
     {
         MTL::SamplerState*              sampler                 = nullptr;
+        uint32_t                        slot                    = 0;
     };
 
     // The MSL text Slang made, compiled into a library by the device's MTL4::Compiler; the entry point keeps its name.
@@ -63,7 +68,7 @@ namespace rasm::rhi
         MTL::Size                       threadgroup             = MTL::Size(1, 1, 1);
     };
 
-    // The bindless tables come with phase 6 PR 14, so these hold nothing of their own yet.
+    // The bindless tables are the device's (MetalDevice::bindlessTables), as D3D12's heaps are, so these hold nothing.
     struct MetalDescriptorSetLayout : DescriptorSetLayout
     {
     };

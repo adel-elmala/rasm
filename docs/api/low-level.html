@@ -838,7 +838,7 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const De
 <div class="api" id="getBindlessTextureIndex">
   <pre class="sig">uint32_t getBindlessTextureIndex(const TextureHandle&amp; texture) const;</pre>
   <div class="body">
-    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 puts the sampler's heap slot in bits 16 to 31. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
+    <p>The texture's bindless index, what a shader passes to <code>getTexture</code>, or <code>UINT32_MAX</code> (the same value as <code>INVALID_TEXTURE_INDEX</code>) for a texture without one, or one that was destroyed: its slot in binding 0 of the bindless set, with the bits the backend adds for its sampler. On Vulkan there are none, so the index is the slot; Direct3D 12 puts the sampler's heap slot in bits 16 to 31, and Metal its sampler table slot. Two array reads, no hash. <a href="materials.html#getBindlessTextureIndex">Renderer::getBindlessTextureIndex</a> calls it.</p>
   </div>
 </div>
 

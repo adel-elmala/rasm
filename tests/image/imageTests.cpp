@@ -2073,6 +2073,8 @@ namespace
         {.name = "backend_clear",       .build = nullptr, .threshold = 1, .fraction = 0.0,   .scene = BackendScene::CLEAR},
         {.name = "backend_fullscreen",  .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::FULLSCREEN},
         {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
+        {.name = "backend_texture",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::TEXTURE},
+        {.name = "backend_storage",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::STORAGE},
         // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit bunny, a history target and
         // two color attachments sampled by later passes; a compute pass that writes a storage buffer a draw then reads.
         // Each GPU filters the bunny's minified texture anisotropically its own way: against lavapipe, 0.25 % of the

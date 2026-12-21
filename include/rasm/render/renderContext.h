@@ -104,7 +104,7 @@ namespace rasm
         // index, or UINT32_MAX on failure. A bindless index it returned may be passed as slot: its low 16 bits are the slot.
         uint32_t                            updateBindlessDescriptorSet(const DescriptorSetHandle& bindlessSet, const TextureHandle& texture, SamplerType sampler = SamplerType::LINEAR_REPEAT, uint32_t slot = ANY_BINDLESS_SLOT);
         // What a shader passes to getTexture, or UINT32_MAX for none: the texture's slot in binding 0 of the bindless set,
-        // with the bits the backend adds for its sampler (none on Vulkan; D3D12 puts the sampler's heap slot above bit 16).
+        // with the bits the backend adds for its sampler (none on Vulkan; D3D12 and Metal put the sampler's slot above bit 16).
         uint32_t                            getBindlessTextureIndex(const TextureHandle& texture) const;
         bool                                isAlive(const TextureHandle& texture) const;
         bool                                isAlive(const BufferHandle& buffer) const;

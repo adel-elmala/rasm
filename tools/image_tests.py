@@ -80,6 +80,7 @@ WARP_SHA256 = "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be"
 # on WARP, and weekly and by hand on both (.github/workflows/ci.yml). A test compared with another (sameAs) renders that one too.
 PR_SUITE = [
     "backend_clear", "backend_fullscreen", "backend_present",   # a RenderContext alone, and a window's swapchain
+    "backend_texture", "backend_storage",                       # bindless textures, samplers, a storage image
     "render_graph", "compute",                                  # examples 01 and 04's graphs
     "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
     "no_light",

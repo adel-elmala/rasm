@@ -137,7 +137,7 @@ namespace rasm::rhi
     struct Sampler
     {
         SamplerDesc                         desc;
-        uint32_t                            textureIndexBits    = 0;        // ORed into the bindless index of a texture sampled with it (D3D12: its sampler heap slot << 16); Vulkan: 0
+        uint32_t                            textureIndexBits    = 0;        // ORed into the bindless index of a texture sampled with it (D3D12: its sampler heap slot << 16; Metal: its sampler table slot << 16); Vulkan: 0
     };
 
     struct Shader

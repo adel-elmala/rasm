@@ -65,8 +65,106 @@ float4 fragMain(VSOutput input) : SV_TARGET
 }
 )";
 
+    // The bindless tests: textures through getTexture, and a compute pass that writes a storage image through
+    // getStorageImage, then a pass that reads its texels back one to four pixels (bindless textures, development plan,
+    // phase 6). No pixel centre falls on a texel's edge, so nearest sampling picks the same texel on every GPU.
+    constexpr const char *TEXTURE_SHADER = R"(
+#include "gpuPtr.slang"
+
+struct TexturePushConstants
+{
+    uint first;     // TEXTURE: the checker; STORAGE: the storage image's bindless index (sampled) or slot (written)
+    uint second;    // TEXTURE: the corners
+    uint width;     // STORAGE: the storage image's size
+    uint height;
+};
+
+[[vk::push_constant]]
+ConstantBuffer<TexturePushConstants> pc;
+
+struct VSOutput
+{
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+[shader("vertex")]
+VSOutput vertMain(uint vertexID : SV_VertexID)
+{
+    VSOutput output;
+    output.uv  = float2((vertexID << 1) & 2, vertexID & 2);
+    output.pos = float4(output.uv.x * 2.0 - 1.0, 1.0 - output.uv.y * 2.0, 0.0, 1.0);
+    return output;
+}
+
+// The left half: the 4 x 4 checker twice each way (its sampler repeats). The right half: the 2 x 2 corners in a 4 x 4
+// grid of cells, each sampled at one point: a texel's centre (0.25, 0.75), between two texels (0.5: the two blended
+// half and half) or past the edge (1.25: clamped to the last texel). GPUs round a sample's weights to different
+// precisions, so the test samples only where the weights are 0, 0.5 or 1, which every GPU gets the same.
+[shader("fragment")]
+float4 textureMain(VSOutput input) : SV_TARGET
+{
+    float2 uv = input.uv;
+    if (uv.x < 0.5)
+        return getTexture(pc.first).SampleLevel(float2(uv.x * 4.0, uv.y * 2.0), 0.0);
+    float2 cell = min(floor(float2((uv.x - 0.5) * 2.0, uv.y) * 4.0), 3.0);
+    float2 at = 0.25 + cell * 0.25 + step(2.5, cell) * 0.25;
+    return getTexture(pc.second).SampleLevel(at, 0.0);
+}
+
+[shader("fragment")]
+float4 storageMain(VSOutput input) : SV_TARGET
+{
+    return getTexture(pc.first).Load(int3(int2(input.pos.xy) / 4, 0));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void storageWriteMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= pc.width || id.y >= pc.height)
+        return;
+    float2 uv = (float2(id.xy) + 0.5) / float2(pc.width, pc.height);
+    float rings = 0.5 + 0.5 * cos(length(uv - 0.5) * 30.0);
+    float4 color = float4(uv.x, rings, uv.y, 1.0);
+    if ((id.x / 8 + id.y / 8) % 2 == 0)
+        color.rgb *= 0.5;
+    getStorageImage(pc.first)[uint3(id.xy, 0)] = color;
+}
+)";
+
     constexpr glm::vec4 CLEAR_COLOR(0.2f, 0.4f, 0.8f, 1.0f); // linear
     constexpr glm::vec4 TINT(1.0f, 0.9f, 0.8f, 1.0f);
+    constexpr uint32_t STORAGE_SCALE = 4; // window pixels per storage texel, each way
+    constexpr uint32_t STORAGE_GROUP = 8; // storageWriteMain's numthreads
+
+    // RGBA8 UNORM texels, rows from the top: a 4 x 4 checker of four colors, and four corners.
+    constexpr uint8_t CHECKER_TEXELS[4 * 4 * 4] = {
+        255, 0, 0, 255, 255, 255, 255, 255, 0, 160, 0, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255, 255, 255, 200, 0, 255,
+        0, 160, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 200, 0, 255, 255, 255, 255, 255, 0, 0, 255, 255};
+    constexpr uint8_t CORNER_TEXELS[2 * 2 * 4] = {
+        255, 0, 0, 255, 0, 255, 0, 255,
+        0, 0, 255, 255, 255, 255, 0, 255};
+
+    struct TestPushConstants
+    {
+        uint32_t first = 0;
+        uint32_t second = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+
+    // What a scene draws with: its pipelines, its textures and what the shaders are given.
+    struct TestObjects
+    {
+        rasm::PipelineHandle pipeline;
+        rasm::PipelineHandle compute;
+        rasm::TextureHandle textures[2];
+        uint32_t textureCount = 0;
+        TestPushConstants pushConstants;
+    };
 
 #if defined(_WIN32)
     LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -129,16 +227,101 @@ float4 fragMain(VSOutput input) : SV_TARGET
     };
 #endif
 
-    rasm::ShaderHandle compileShader(rasm::ShaderCompiler &compiler, rasm::RenderContext &context, rasm::ShaderType type, const char *entryPoint)
+    rasm::ShaderHandle compileShader(rasm::ShaderCompiler &compiler, rasm::RenderContext &context, const char *source, const char *file, rasm::ShaderType type, const char *entryPoint)
     {
-        const char *suffix = type == rasm::ShaderType::VERTEX ? ".vert" : ".frag";
-        auto compiled = compiler.compileFromString(FULLSCREEN_SHADER, std::string("backend_fullscreen") + suffix + ".slang", entryPoint);
+        const char *suffix = type == rasm::ShaderType::VERTEX ? ".vert" : type == rasm::ShaderType::COMPUTE ? ".comp"
+                                                                                                            : ".frag";
+        auto compiled = compiler.compileFromString(source, std::string(file) + suffix + ".slang", entryPoint);
         if (compiled.code.empty())
         {
             std::printf("The backend test's shader (%s) did not compile.\n", entryPoint);
             return {};
         }
         return context.createShader({.name = std::string("Backend Test") + suffix, .type = type, .entryPoint = entryPoint, .code = std::move(compiled.code)});
+    }
+
+    rasm::PipelineHandle createDrawPipeline(rasm::RenderContext &context, rasm::Format format, rasm::ShaderHandle vertex, rasm::ShaderHandle fragment, rasm::BlendMode blend)
+    {
+        rasm::PipelineDesc desc = {.name = "Backend Test",
+                                   .vertexShader = vertex,
+                                   .fragmentShader = fragment,
+                                   .descriptorSetLayout = context.getBindlessDescriptorSetLayout(),
+                                   .blendMode = blend,
+                                   .depthWrite = false,
+                                   .depthTest = false};
+        desc.colorAttachmentFormats[0] = format;
+        return context.createPipeline(desc);
+    }
+
+    // The scene's shaders, pipelines and textures. The textures' fills go with the first submit, before its draws.
+    bool createTestObjects(rasm::RenderContext &context, const BackendRun &run, rasm::Format format, TestObjects &objects)
+    {
+        if (run.scene != BackendScene::FULLSCREEN && run.scene != BackendScene::TEXTURE && run.scene != BackendScene::STORAGE)
+            return true;
+        rasm::ShaderCompiler compiler;
+        const auto target = run.backend == rasm::Backend::DX12     ? rasm::ShaderCompiler::Target::DXIL
+                            : run.backend == rasm::Backend::WEBGPU ? rasm::ShaderCompiler::Target::WGSL
+                            : run.backend == rasm::Backend::METAL  ? rasm::ShaderCompiler::Target::MSL
+                                                                   : rasm::ShaderCompiler::Target::SPIRV;
+        if (!compiler.initialize(target, run.shaderDir, "", 1))
+            return false;
+        if (run.scene == BackendScene::FULLSCREEN)
+        {
+            const rasm::ShaderHandle vertex = compileShader(compiler, context, FULLSCREEN_SHADER, "backend_fullscreen", rasm::ShaderType::VERTEX, "vertMain");
+            const rasm::ShaderHandle fragment = compileShader(compiler, context, FULLSCREEN_SHADER, "backend_fullscreen", rasm::ShaderType::FRAGMENT, "fragMain");
+            compiler.shutdown();
+            if (!vertex.isValid() || !fragment.isValid())
+                return false;
+            objects.pipeline = createDrawPipeline(context, format, vertex, fragment, rasm::BlendMode::PREMULTIPLIED_ALPHA);
+            return objects.pipeline.isValid();
+        }
+
+        const bool storage = run.scene == BackendScene::STORAGE;
+        const rasm::ShaderHandle vertex = compileShader(compiler, context, TEXTURE_SHADER, "backend_texture", rasm::ShaderType::VERTEX, "vertMain");
+        const rasm::ShaderHandle fragment = compileShader(compiler, context, TEXTURE_SHADER, "backend_texture", rasm::ShaderType::FRAGMENT, storage ? "storageMain" : "textureMain");
+        const rasm::ShaderHandle compute = storage ? compileShader(compiler, context, TEXTURE_SHADER, "backend_texture", rasm::ShaderType::COMPUTE, "storageWriteMain") : rasm::ShaderHandle();
+        compiler.shutdown();
+        if (!vertex.isValid() || !fragment.isValid() || (storage && !compute.isValid()))
+            return false;
+        objects.pipeline = createDrawPipeline(context, format, vertex, fragment, rasm::BlendMode::NONE);
+        if (!objects.pipeline.isValid())
+            return false;
+        const rasm::DescriptorSetHandle bindlessSet = context.getBindlessDescriptorSet();
+        if (storage)
+        {
+            objects.compute = context.createPipeline({.name = "Backend Test Storage", .computeShader = compute, .descriptorSetLayout = context.getBindlessDescriptorSetLayout()});
+            const uint32_t width = run.width / STORAGE_SCALE;
+            const uint32_t height = run.height / STORAGE_SCALE;
+            objects.textures[0] = context.createTexture({.name = "Backend Test Storage", .width = width, .height = height, .format = rasm::Format::R16G16B16A16_SFLOAT, .usage = rasm::TextureUsage::SAMPLED_STORAGE});
+            objects.textureCount = 1;
+            objects.pushConstants = {.first = 0, .width = width, .height = height};
+            return objects.compute.isValid() && objects.textures[0].isValid() && context.updateBindlessStorageImage(bindlessSet, 0, objects.textures[0], 0) &&
+                   context.updateBindlessDescriptorSet(bindlessSet, objects.textures[0], rasm::SamplerType::NEAREST_CLAMP) != UINT32_MAX;
+        }
+
+        objects.textures[0] = context.createTexture({.name = "Backend Test Checker", .width = 4, .height = 4, .format = rasm::Format::R8G8B8A8_UNORM});
+        objects.textures[1] = context.createTexture({.name = "Backend Test Corners", .width = 2, .height = 2, .format = rasm::Format::R8G8B8A8_UNORM});
+        objects.textureCount = 2;
+        if (!objects.textures[0].isValid() || !objects.textures[1].isValid() || !context.fillTexture(objects.textures[0], CHECKER_TEXELS) || !context.fillTexture(objects.textures[1], CORNER_TEXELS))
+            return false;
+        objects.pushConstants.first = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[0], rasm::SamplerType::NEAREST_REPEAT);
+        objects.pushConstants.second = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[1], rasm::SamplerType::LINEAR_CLAMP);
+        return objects.pushConstants.first != UINT32_MAX && objects.pushConstants.second != UINT32_MAX;
+    }
+
+    // The storage image written by compute, then readable by the draw (STORAGE).
+    bool writeStorageImage(rasm::RenderContext &context, const rasm::CommandBufferHandle &commandBuffer, const TestObjects &objects)
+    {
+        const rasm::DescriptorSetHandle bindlessSet = context.getBindlessDescriptorSet();
+        const uint32_t slot = 0;
+        bool ok = context.transitionImageLayout(commandBuffer, objects.textures[0], rasm::TextureUsage::STORAGE, true);
+        context.setPassTextures(commandBuffer, nullptr, 0);
+        context.addPassStorageImages(commandBuffer, bindlessSet, &slot, 1);
+        context.bindPipeline(commandBuffer, objects.compute);
+        context.bindDescriptorSet(commandBuffer, objects.compute, bindlessSet, 0);
+        context.pushConstants(commandBuffer, objects.compute, &objects.pushConstants, sizeof(objects.pushConstants));
+        context.dispatch(commandBuffer, (objects.pushConstants.width + STORAGE_GROUP - 1) / STORAGE_GROUP, (objects.pushConstants.height + STORAGE_GROUP - 1) / STORAGE_GROUP);
+        return ok && context.transitionImageLayout(commandBuffer, objects.textures[0], rasm::TextureUsage::SAMPLED);
     }
 
     // Every object of the context goes before it, so neither backend reports one left over on a failure.
@@ -213,32 +396,11 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
     }
 
     const rasm::Format format = context.getSwapchainImageFormat();
-    rasm::PipelineHandle pipeline;
-    if (run.scene == BackendScene::FULLSCREEN)
+    TestObjects objects;
+    if (!createTestObjects(context, run, format, objects))
     {
-        rasm::ShaderCompiler compiler;
-        const auto target = run.backend == rasm::Backend::DX12     ? rasm::ShaderCompiler::Target::DXIL
-                            : run.backend == rasm::Backend::WEBGPU ? rasm::ShaderCompiler::Target::WGSL
-                            : run.backend == rasm::Backend::METAL  ? rasm::ShaderCompiler::Target::MSL
-                                                                   : rasm::ShaderCompiler::Target::SPIRV;
-        if (!compiler.initialize(target, run.shaderDir, "", 1))
-            return endBackendTest(context, false);
-        const rasm::ShaderHandle vertex = compileShader(compiler, context, rasm::ShaderType::VERTEX, "vertMain");
-        const rasm::ShaderHandle fragment = compileShader(compiler, context, rasm::ShaderType::FRAGMENT, "fragMain");
-        compiler.shutdown();
-        if (!vertex.isValid() || !fragment.isValid())
-            return endBackendTest(context, false);
-        rasm::PipelineDesc desc = {.name = "Backend Test",
-                                   .vertexShader = vertex,
-                                   .fragmentShader = fragment,
-                                   .descriptorSetLayout = context.getBindlessDescriptorSetLayout(),
-                                   .blendMode = rasm::BlendMode::PREMULTIPLIED_ALPHA,
-                                   .depthWrite = false,
-                                   .depthTest = false};
-        desc.colorAttachmentFormats[0] = format;
-        pipeline = context.createPipeline(desc);
-        if (!pipeline.isValid())
-            return endBackendTest(context, false);
+        std::printf("The backend test's shaders, pipelines or textures were not made.\n");
+        return endBackendTest(context, false);
     }
 
     const uint64_t bytes = uint64_t{4} * run.width * run.height;
@@ -294,15 +456,29 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
         ok = context.beginCommandBuffer(commandBuffer);
         if (stats != nullptr)
             context.writeTimestamp(commandBuffer, timers[slot], 0);
+        if (ok && objects.compute.isValid())
+            ok = writeStorageImage(context, commandBuffer, objects);
         ok = ok && context.transitionImageLayout(commandBuffer, target, rasm::TextureUsage::COLOR_ATTACHMENT, true);
         ok = ok && context.beginRendering(commandBuffer, &target, 1, {}, CLEAR_COLOR);
-        if (ok && pipeline.isValid())
+        if (ok && objects.pipeline.isValid())
         {
             context.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(run.width), static_cast<float>(run.height));
             context.setScissor(commandBuffer, 0, 0, run.width, run.height);
             context.setCullMode(commandBuffer, rasm::CullMode::NONE);
-            context.bindPipeline(commandBuffer, pipeline);
-            context.pushConstants(commandBuffer, pipeline, &TINT, sizeof(TINT));
+            context.setPassTextures(commandBuffer, objects.textures, objects.textureCount);
+            context.bindPipeline(commandBuffer, objects.pipeline);
+            if (run.scene == BackendScene::FULLSCREEN)
+            {
+                context.pushConstants(commandBuffer, objects.pipeline, &TINT, sizeof(TINT));
+            }
+            else
+            {
+                context.bindDescriptorSet(commandBuffer, objects.pipeline, context.getBindlessDescriptorSet(), 0);
+                TestPushConstants pushConstants = objects.pushConstants;
+                if (run.scene == BackendScene::STORAGE)
+                    pushConstants.first = context.getBindlessTextureIndex(objects.textures[0]);
+                context.pushConstants(commandBuffer, objects.pipeline, &pushConstants, sizeof(pushConstants));
+            }
             context.draw(commandBuffer, 3);
         }
         ok = ok && context.endRendering(commandBuffer);
