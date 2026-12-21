@@ -31,7 +31,7 @@ jobs:
   #                     without Slang and the install consumers.
   #   macos-latest      both presets, as one job: about 15 minutes. It builds the Metal backend but runs nothing on it:
   #                     the runners are virtual machines with no Metal 4 GPU.
-  #   webgpu-N          the WebGPU image tests on lavapipe, a quarter each (--shard N/4) in two processes: lavapipe
+  #   webgpu-N          the WebGPU image tests on lavapipe, an eighth each (--shard N/8) in one process: lavapipe
   #                     compiles Dawn's uber shaders in LLVM on one thread per process (P46), 48 to 145 minutes in one.
   #   d3d12-warp-N      the D3D12 image tests on WARP, half each (--shard N/2), from example 34's DXIL shader pack.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
@@ -48,10 +48,14 @@ jobs:
           - { name: windows-debug, os: windows-latest, debug: x64-debug, release: "", options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: "", shard: "", save: true }
           - { name: windows-release, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: vulkan, shard: "", save: true }
           - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: -DRASM_METAL=ON, targets: "", tests: "", shard: "", save: true }
-          - { name: webgpu-1, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 1/4, save: false }
-          - { name: webgpu-2, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 2/4, save: false }
-          - { name: webgpu-3, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 3/4, save: false }
-          - { name: webgpu-4, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 4/4, save: false }
+          - { name: webgpu-1, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 1/8, save: false }
+          - { name: webgpu-2, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 2/8, save: false }
+          - { name: webgpu-3, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 3/8, save: false }
+          - { name: webgpu-4, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 4/8, save: false }
+          - { name: webgpu-5, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 5/8, save: false }
+          - { name: webgpu-6, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 6/8, save: false }
+          - { name: webgpu-7, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 7/8, save: false }
+          - { name: webgpu-8, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 8/8, save: false }
           - { name: d3d12-warp-1, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil, tests: warp, shard: 1/2, save: false }
           - { name: d3d12-warp-2, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON, targets: --target rasm_image_tests 34_cooked_assets_shaders_dxil, tests: warp, shard: 2/2, save: false }
     defaults:
@@ -253,9 +257,9 @@ jobs:
       # WebGPU through Dawn's Vulkan backend on the same lavapipe: the image tests against the same goldens, with WebGPU
       # tolerances (webgpuSkip would list a test WebGPU cannot draw; none). A pull request and a push to main run --suite pr,
       # one or two tests per feature and path; only the weekly run and a manual one run them all. lavapipe compiles Dawn's
-      # large uber shaders in LLVM, on one thread per process, and one process compiles each pipeline once (P46), so four
-      # jobs take a quarter each (--shard), dealt by the time each test took (TEST_SECONDS in tools/image_tests.py), in
-      # two processes each (--jobs 2) on the runner's 4 threads. Dawn is the vcpkg build that takes longest (about 5
+      # large uber shaders in LLVM, on one thread per process, and one process compiles each pipeline once (P46), so eight
+      # jobs take an eighth each (--shard), dealt by the time each test took (TEST_SECONDS in tools/image_tests.py), in
+      # one process each: two processes on the runner's 4 threads (2 cores) slowed each other's compiles. Dawn is the vcpkg build that takes longest (about 5
       # minutes on 24 hardware threads, so half an hour or more on the runner's 4), once: the vcpkg cache keeps it.
       # RASM_WEBGPU_CORE=1: core WebGPU, as a browser has it (no Dawn-only features, robustness on), the path that must
       # always work; the GPU runs on a developer's machine take the others.
@@ -263,7 +267,7 @@ jobs:
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && matrix.tests == 'webgpu' }}
         env:
           RASM_WEBGPU_CORE: "1"
-        run: python tools/image_tests.py --backend webgpu --lavapipe --preset ${{ matrix.release }} --shard ${{ matrix.shard }} --jobs 2 ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--suite pr' || '' }}
+        run: python tools/image_tests.py --backend webgpu --lavapipe --preset ${{ matrix.release }} --shard ${{ matrix.shard }} ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && '--suite pr' || '' }}
 
       # D3D12 on WARP, Microsoft's CPU rasterizer, from the Microsoft.Direct3D.WARP NuGet package that the script fetches
       # pinned by SHA-256 (test only, never shipped): the image tests against the lavapipe goldens with D3D12 tolerances,
