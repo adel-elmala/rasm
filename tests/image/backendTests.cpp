@@ -97,14 +97,19 @@ VSOutput vertMain(uint vertexID : SV_VertexID)
     return output;
 }
 
-// The left half: the 4 x 4 checker twice each way (its sampler repeats); the right half: the 2 x 2 corners blended.
+// The left half: the 4 x 4 checker twice each way (its sampler repeats). The right half: the 2 x 2 corners in a 4 x 4
+// grid of cells, each sampled at one point: a texel's centre (0.25, 0.75), between two texels (0.5: the two blended
+// half and half) or past the edge (1.25: clamped to the last texel). GPUs round a sample's weights to different
+// precisions, so the test samples only where the weights are 0, 0.5 or 1, which every GPU gets the same.
 [shader("fragment")]
 float4 textureMain(VSOutput input) : SV_TARGET
 {
     float2 uv = input.uv;
     if (uv.x < 0.5)
         return getTexture(pc.first).SampleLevel(float2(uv.x * 4.0, uv.y * 2.0), 0.0);
-    return getTexture(pc.second).SampleLevel(float2((uv.x - 0.5) * 2.0, uv.y), 0.0);
+    float2 cell = min(floor(float2((uv.x - 0.5) * 2.0, uv.y) * 4.0), 3.0);
+    float2 at = 0.25 + cell * 0.25 + step(2.5, cell) * 0.25;
+    return getTexture(pc.second).SampleLevel(at, 0.0);
 }
 
 [shader("fragment")]
