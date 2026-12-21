@@ -507,17 +507,19 @@ namespace rasm::rhi
                                  dstOffset, rowPitch, rowPitch * height, options);
     }
 
-    // In a pass after its fragments, in the compute encoder after its work so far, or between encoders.
+    // In a pass after its fragments, or between encoders: the compute encoder ends first. Two timestamps written into a
+    // compute encoder with no work between them (a timer's end, the next one's begin) leave the second unwritten.
     void MetalCommandBuffer::writeTimestamp(QueryPool *pool, uint32_t index)
     {
         if (!isRecording("writeTimestamp"))
             return;
         MTL4::CounterHeap *heap = static_cast<MetalQueryPool *>(pool)->heap;
         if (renderEncoder != nullptr)
+        {
             renderEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, MTL::RenderStageFragment, heap, index);
-        else if (computeEncoder != nullptr)
-            computeEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, heap, index);
-        else
-            commandBuffer->writeTimestampIntoHeap(heap, index);
+            return;
+        }
+        endCompute();
+        commandBuffer->writeTimestampIntoHeap(heap, index);
     }
 }

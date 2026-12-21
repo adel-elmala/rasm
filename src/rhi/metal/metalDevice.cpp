@@ -241,7 +241,7 @@ namespace rasm::rhi
         std::memset(zeroConstants->contents(), 0, ZERO_CONSTANTS_BYTES);
         makeResident(zeroConstants);
 
-        // A slot no texture was written to holds 0, which Metal reads as no texture.
+        // A slot starts as 0; as with Vulkan's partly bound descriptors, a shader never reads a slot nothing was written to.
         bindlessTables = device->newBuffer(BINDLESS_TABLES_BYTES, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
         if (bindlessTables == nullptr)
             return false;
@@ -919,7 +919,9 @@ namespace rasm::rhi
             metalTexture->storageViews[mip] = metalTexture->texture->newTextureView(metalTexture->texture->pixelFormat(), MTL::TextureType2DArray, NS::Range(mip, 1), NS::Range(0, layers));
             if (metalTexture->storageViews[mip] == nullptr)
             {
+                // The slot may hold a destroyed texture's view: it is cleared, so a dispatch never writes through it.
                 spdlog::error("Metal: failed to make mip {} of the texture '{}' a storage image.", mip, texture->desc.name);
+                writeResourceID(bindlessTables, TEXTURE_TABLE_OFFSET + (MAX_BINDLESS_TEXTURES + slot) * RESOURCE_ID_BYTES, MTL::ResourceID{0});
                 return;
             }
         }

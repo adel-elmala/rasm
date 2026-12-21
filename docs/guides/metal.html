@@ -309,7 +309,7 @@
 
 <ul>
   <li><b>Events.</b> An <var>MTL::SharedEvent</var> is a 64-bit counter. The queue signals a value after a command buffer, and waits for one before another. The CPU waits for a value with a timeout in milliseconds. It is the twin of a Vulkan timeline semaphore.</li>
-  <li><b>Timestamps.</b> An <var>MTL4::CounterHeap</var> of timestamps is written inside a pass, inside a compute encoder, or between encoders. The CPU resolves a range into an array of 64-bit ticks (0 for a slot not written), and the device's timestamp frequency turns ticks into time.</li>
+  <li><b>Timestamps.</b> An <var>MTL4::CounterHeap</var> of timestamps is written inside a pass, inside a compute encoder, or between encoders. In a compute encoder, a timestamp right after another one, with no work between them, is not written. The CPU resolves a range into an array of 64-bit ticks (0 for a slot not written), and the device's timestamp frequency turns ticks into time.</li>
 </ul>
 
 <h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
@@ -321,6 +321,7 @@
   <div><dt>A pass reads the input of the frame before</dt><dd>A missing barrier: Metal 4 tracks no hazards.</dd></div>
   <div><dt>Validation: "sample count does not match"</dt><dd>A pipeline is checked against the pass's attachments when it is set. Set the pass's own pipeline, not one left from an earlier pass.</dd></div>
   <div><dt>Fields read at wrong offsets</dt><dd>MSL's <var>float3</var> is 16 bytes and its <var>float2</var> aligned to 8; a tight C++ struct is not.</dd></div>
+  <div><dt>A timestamp reads 0</dt><dd>It was written into a compute encoder right after another timestamp, with no work between them: Metal 4 writes only the first. End the compute encoder and write it between encoders.</dd></div>
   <div><dt>NaN tests and precision change</dt><dd>Metal's compiler uses fast math by default. Turn it off where the code needs IEEE behaviour.</dd></div>
 </dl>
 
@@ -481,7 +482,7 @@
   <tr><td>Textures by ID</td><td>The device's tables buffer at <var>buffer(2)</var>: texture IDs by slot, storage image views after them, sampler IDs by the sampler's slot (<a href="#in-rasm">The bindless tables</a>).</td></tr>
   <tr><td>Pipelines</td><td>Made by the device's compiler; each render pipeline has its own depth-stencil state (reversed depth, <samp>GreaterEqual</samp>). The pipeline is set at a pass's first draw (<code>beginDraw</code>), never from an earlier pass. Fast math is off.</td></tr>
   <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every resource joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
-  <tr><td>Timestamps</td><td><code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
+  <tr><td>Timestamps</td><td><code>writeTimestamp</code> writes in a render pass, or ends the compute encoder and writes between encoders. <code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
   <tr><td>Not yet</td><td>The indirect draw count (PR 15), mesh shaders (PR 16), placed textures and narrower barriers (PR 17): each logs one error through <code>logNotYet</code>.</td></tr>
 </table>
 </div>
