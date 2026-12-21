@@ -184,8 +184,9 @@ namespace rasm::rhi
 
     void MetalCommandBuffer::setDrawIndex(uint32_t drawIndex)
     {
+        const uint64_t address = device.getDrawIndexConstants(drawIndex);
         const DrawConstants constants = {.drawIndex = drawIndex};
-        renderTable->setAddress(drawIndex == 0 ? device.getZeroConstants() : takeConstantSlot(&constants, sizeof(constants)), DRAW_CONSTANTS_INDEX);
+        renderTable->setAddress(address != 0 ? address : takeConstantSlot(&constants, sizeof(constants)), DRAW_CONSTANTS_INDEX);
     }
 
     // A render encoder per pass. Color 0 goes through its UNORM view when ops ask (encodedColor); the depth clears to 0,

@@ -475,7 +475,7 @@
 </figure>
 
 <ul>
-  <li><code>MetalCommandBuffer::drawIndexedIndirect</code> draws one record at a time, with its index in the call at <var>buffer(1)</var>; a slot's visible draws are the instances of its record, so the vertex shader finds its draw by its instance index (<code>getSceneDrawIndex</code>).</li>
+  <li><code>MetalCommandBuffer::drawIndexedIndirect</code> draws one record at a time, with its index in the call at <var>buffer(1)</var>: an entry of the device's table of draw indices (<code>getDrawIndexConstants</code>), so the records copy nothing; a slot's visible draws are the instances of its record, so the vertex shader finds its draw by its instance index (<code>getSceneDrawIndex</code>).</li>
   <li>Glyphs and particles have their own no-count paths, which Metal takes too. Meshlet runs are drawn whole (<code>D80</code>).</li>
   <li>Metal binds textures by ID, so it needs no slot per texture set; slots still group by texture set, as WebGPU's must (development plan, PR 17).</li>
 </ul>

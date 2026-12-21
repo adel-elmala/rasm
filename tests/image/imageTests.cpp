@@ -2207,7 +2207,7 @@ namespace
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
         {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16,
-         .metalFraction = 0.079}, // The Apple GPU keeps other points of the half faded-in sheet than lavapipe does, through Vulkan (MoltenVK) the same
+         .metalFraction = 0.079}, // The Apple GPU sizes the half faded-in sheet's points a little otherwise than lavapipe, through Vulkan (MoltenVK) the same (C23)
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
         {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},

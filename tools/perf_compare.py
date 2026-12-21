@@ -34,7 +34,7 @@ Delete build/perf and run `git worktree prune` to free the space.
 
 --backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
 backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, -DRASM_METAL=ON, and the tests) into build/perf/<sha>-<backends>. Metal runs
-the backend_* tests so far (its default, phase 6 PR 13). WebGPU is measured once
+D3D12's workloads (its default since phase 6 PR 15: the backend_* tests and examples 01, 02, 04, 05, 09 and 11). WebGPU is measured once
 per Dawn backend that --dawn names (RASM_WEBGPU_BACKEND), and runs the backend_* tests and examples 01 and 04 so far (its default). Its workloads are the examples it names, run
 with --backend, and the backend_* tests of rasm_image_tests, which render with a RenderContext alone (a clear, and a
 full-screen pass) at 1920 x 1080 and write the same frame times (rasm_image_tests --stats). They and the
