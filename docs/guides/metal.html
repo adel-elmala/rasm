@@ -477,7 +477,7 @@
 <ul>
   <li><code>MetalCommandBuffer::drawIndexedIndirect</code> draws one record at a time, with its index in the call at <var>buffer(1)</var>: an entry of the device's table of draw indices (<code>getDrawIndexConstants</code>), so the records copy nothing; a slot's visible draws are the instances of its record, so the vertex shader finds its draw by its instance index (<code>getSceneDrawIndex</code>).</li>
   <li>Glyphs and particles have their own no-count paths, which Metal takes too. Meshlet runs are drawn whole (<code>D80</code>).</li>
-  <li>Metal binds textures by ID, so it needs no slot per texture set; slots still group by texture set, as WebGPU's must (development plan, PR 17).</li>
+  <li>Metal binds textures by ID, so it needs no slot per texture set; slots still group by texture set, as WebGPU's must, which costs <samp>09_gltf_materials</samp> 17 % more CPU work than Vulkan through MoltenVK (<code>P50</code>, PR 17).</li>
 </ul>
 
 <h3>GpuPtr on MSL: words at a GPU address</h3>
@@ -524,7 +524,7 @@
   <div><b>105 of 105</b><span>image tests pass on Metal</span><small>against the lavapipe goldens, 0 validation messages</small></div>
   <div><b>291 / 292</b><span>warm-up shaders compile to MSL</span><small>Slang, the struct check, Metal's compiler</small></div>
   <div><b>0.17 ms</b><span>a full-screen pass at 1920 × 1080</span><small>M4 Pro, GPU timestamps, median of 50 frames</small></div>
-  <div><b>1.7 ms</b><span>GPU frame of <samp>05_city</samp> on Metal</span><small>27.9 ms on Vulkan through MoltenVK; M4 Pro, Debug build</small></div>
+  <div><b>2.5 ms</b><span>GPU frame of <samp>05_city</samp> on Metal</span><small>29.5 ms on Vulkan through MoltenVK; M4 Pro, Release, 1920 × 1080</small></div>
 </div>
 
 <h3>This page and RASM</h3>
@@ -581,7 +581,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>Phase 6 PRs 16 and 17 of the <a href="../development_plan.md">development plan</a>: mesh shaders and 64-bit atomics for the compute points, then speed against Vulkan through MoltenVK. Slang's MSL needs RASM's fixes, and the shadow mesh shader still fails (<code>D84</code>). The barriers are wider than RASM asks for (<code>P48</code>).</p>
+  <p>Phase 6 PRs 16 and 17 of the <a href="../development_plan.md">development plan</a>: mesh shaders and 64-bit atomics for the compute points, then speed against Vulkan through MoltenVK. Slang's MSL needs RASM's fixes, and the shadow mesh shader still fails (<code>D84</code>). The barriers are wider than RASM asks for (<code>P48</code>), and the light loop of <samp>11_many_lights</samp> runs 2.7 times as long as through MoltenVK (<code>P49</code>).</p>
 </div>
 
 <h3>Further reading</h3>
