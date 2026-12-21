@@ -778,7 +778,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="hasIndirectDrawCount">
   <pre class="sig">bool hasIndirectDrawCount() const;</pre>
   <div class="body">
-    <p>Whether <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a> exists: true on Vulkan and Direct3D 12, false on WebGPU (tier B), whose core API has no draw count. There the renderer culls its scenes into draw slots (a material and a geometry each) and draws each slot's records, one instanced indirect draw per LOD, one call each (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>); a call logs one error and draws nothing. Read once when the device is made (<code>rhi::DeviceFacts::indirectDrawCount</code>).</p>
+    <p>Whether <a href="#drawIndexedIndirectCount">drawIndexedIndirectCount</a> exists: true on Vulkan and Direct3D 12, false on WebGPU (tier B), whose core API has no draw count, and on Metal, which has none either. There the renderer culls its scenes into draw slots (a texture set and a geometry each) and draws each slot's records, one instanced indirect draw per LOD, one call each (<a href="../guides/webgpu.html#in-rasm">WebGPU</a>, <a href="../guides/metal.html#in-rasm">Metal</a>); a call logs one error and draws nothing. Read once when the device is made (<code>rhi::DeviceFacts::indirectDrawCount</code>).</p>
   </div>
 </div>
 
