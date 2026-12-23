@@ -25,6 +25,11 @@ moves like the CPU work, so it checks it). A revision older than cpuThreadMs (ph
 The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/development_plan.md, phase 6, "Reference
 numbers"): the GPU frame of one build varies by about 0.2 % between runs, so 1 % decides; the CPU work, a few tenths of
 a millisecond, varies by 5 to 10 %, so for it only a larger loss is seen; the CPU thread's noise is in the plan.
+The size of a program's environment and of its path can move its CPU times, most likely through where its stack lands
+inside a memory page: the same in every run of a build, but not in two builds. It moved 11_many_lights's CPU work by up
+to 7 % on an M4 Pro, with no change in the code that runs (P51). So each round runs every arm with another size of an unused
+environment variable (stack_padding), and the median is over many places, not one. On a Mac the script also keeps the
+machine awake (caffeinate): asleep, it runs only for moments, and the times mean nothing.
 The table is printed, and written as Markdown with --out (for the PR body). The exit code is 1 when anything is flagged.
 Delete build/perf and run `git worktree prune` to free the space.
 
@@ -66,6 +71,7 @@ PRESET = "macOS-release" if sys.platform == "darwin" else "x64-release"
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
+PAGE_BYTES = 16384  # the largest page of the machines measured (Apple silicon); a multiple of the others' 4096
 
 
 def git(*args):
@@ -117,6 +123,19 @@ def build(sha, examples, backend=None):
         if proc.returncode != 0:
             sys.exit(f"{' '.join(command)} failed:\n{proc.stdout[-4000:]}\n{proc.stderr[-4000:]}")
     done.write_text(sha + "\n")
+
+
+# The environment with a variable no program reads, whose size moves the stack: another place in the page each round
+# (steps of the golden ratio, which spread evenly for any number of rounds), the same for every arm of a round.
+def stack_padding(round_index, env=None):
+    size = int(round_index * 0.6180339887 % 1.0 * PAGE_BYTES)
+    return {**(os.environ if env is None else env), "RASM_PERF_PADDING": "x" * size}
+
+
+# Keeps a Mac awake until this script ends. -s holds only on AC power; -i also stops the idle sleep on a battery.
+def keep_awake():
+    if sys.platform == "darwin":
+        subprocess.Popen(["caffeinate", "-s", "-i", "-w", str(os.getpid())])
 
 
 # backend: the --backend a backend build's workload runs with (None: a build of the default backend, run as it is).
@@ -237,7 +256,7 @@ def compare_backends(args):
         print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _, _ in order)}", flush=True)
         for example in examples:
             for name, arm_env, backend in order:
-                for key, value in run(head, example, args, backend, build_backend, arm_env).items():
+                for key, value in run(head, example, args, backend, build_backend, stack_padding(round_index, arm_env)).items():
                     results[(name, example)].setdefault(key, []).append(value)
 
     others = arms[1:]
@@ -290,6 +309,7 @@ def main():
         sys.exit("--dawn takes d3d12, vulkan or both")
     if args.timers and not args.backend:
         sys.exit("--timers is for --backend")
+    keep_awake()
     if args.backend:
         return compare_backends(args)
     args.examples = args.examples or ",".join(EXAMPLES)
@@ -315,7 +335,7 @@ def main():
         print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _ in order)}", flush=True)
         for example in examples:
             for name, sha in order:
-                for key, value in run(sha, example, args).items():
+                for key, value in run(sha, example, args, env=stack_padding(round_index)).items():
                     results[(name, example)][key].append(value)
 
     has_reference = len(arms) == 3
