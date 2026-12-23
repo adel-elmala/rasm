@@ -630,7 +630,7 @@
   <div><b>105 of 105</b><span>image tests pass on Metal</span><small>against the lavapipe goldens, 0 validation messages</small></div>
   <div><b>292 / 292</b><span>warm-up shaders compile to MSL</span><small>Slang, the struct check, Metal's compiler</small></div>
   <div><b>0.17 ms</b><span>a full-screen pass at 1920 × 1080</span><small>M4 Pro, GPU timestamps, median of 50 frames</small></div>
-  <div><b>2.5 ms</b><span>GPU frame of <samp>05_city</samp> on Metal</span><small>29.5 ms on Vulkan (KosmicKrisp driver); M4 Pro, Release, 1920 × 1080</small></div>
+  <div><b>1.8 ms</b><span>GPU frame of <samp>05_city</samp> on Metal</span><small>29.5 ms on Vulkan (KosmicKrisp driver); M4 Pro, Release, 1920 × 1080</small></div>
 </div>
 
 <h3>This page and RASM</h3>
@@ -689,7 +689,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>Slang's MSL needs RASM's fixes (<code>D84</code>), and vertex pulling draws no meshlets on Metal (<code>D80</code>). <samp>09_gltf_materials</samp> needs more CPU work than on Vulkan, and the reason is not known yet (<code>P50</code>). Vulkan stays the default on macOS.</p>
+  <p>Slang's MSL needs RASM's fixes (<code>D84</code>), and vertex pulling draws no meshlets on Metal (<code>D80</code>). <samp>sponza</samp> comes out in one of two slightly different images from run to run (<code>C24</code>). Vulkan stays the default on macOS.</p>
 </div>
 
 <h3>Further reading</h3>
