@@ -472,7 +472,7 @@
 
 <ul>
   <li><b>Storage images</b> come after the textures' slots (from slot 65,536). Each is a view of one mip as a 2D array (6 layers for a cube), made the first time and released with its texture.</li>
-  <li><b>No per-frame work.</b> The tables buffer joins the residency set once, and every texture joins it when it is made; a view shares its texture's memory. Binding is one address at <var>buffer(2)</var> when an encoder starts.</li>
+  <li><b>No per-frame work.</b> The tables buffer joins the residency set once, and every texture joins it when it is made (a placed one through its heap); a view shares its texture's memory. Binding is one address at <var>buffer(2)</var> when an encoder starts.</li>
   <li><b>A slot with no texture</b> holds 0. RASM never reads one: a texture's index exists only after its slot is written.</li>
 </ul>
 
@@ -644,7 +644,7 @@
   <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage; each copy or dispatch in the compute encoder waits for the earlier ones (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. Safe, but no overlap; narrower barriers gained nothing (<code>P48</code>). After an <code>aliasingBarrier</code>, the next encoder's barrier also carries <samp>VisibilityOptionResourceAlias</samp>, for textures that share memory.</td></tr>
   <tr><td>Textures by ID</td><td>The device's tables buffer at <var>buffer(2)</var>: texture IDs by slot, storage image views after them, sampler IDs by the sampler's slot (<a href="#in-rasm">The bindless tables</a>).</td></tr>
   <tr><td>Pipelines</td><td>Made by the device's compiler; each render pipeline has its own depth-stencil state (reversed depth, <samp>GreaterEqual</samp>). The pipeline is set at a pass's first draw (<code>beginDraw</code>), never from an earlier pass. Shaders compile with relaxed math and the fast functions (<code>P49</code>); positions far from the origin keep their order of operations through <code>keepOrder</code> (<a href="large-world-precision.html">large worlds</a>).</td></tr>
-  <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every resource joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
+  <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every buffer, heap and texture with memory of its own joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
   <tr><td>Timestamps</td><td><code>writeTimestamp</code> writes in a render pass, or ends the compute encoder and writes between encoders. <code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
   <tr><td>Draw count</td><td>None: <code>DeviceFacts::indirectDrawCount</code> is false, so the scene draws by draw slots (<a href="#in-rasm">No draw count: draw slots</a>). <code>drawIndexedIndirectCount</code> logs one error and draws nothing.</td></tr>
   <tr><td>Per-sample shading</td><td><code>hasSampleRateShading</code>: a fragment shader that reads <samp>SV_SampleIndex</samp> (<var>[[sample_id]]</var>) runs once per sample, so the see-through composite keeps each sample's surfaces.</td></tr>
@@ -680,7 +680,7 @@
   <ul>
     <li>Metal types stay under <code>src/rhi/metal/</code>. Only <code>src/rhi/device.cpp</code> includes its header, inside <samp>#if defined(RASM_METAL)</samp>.</li>
     <li>Retain what you keep, release it when done; wrap calls that return autoreleased objects in an <code>AutoreleaseScope</code>.</li>
-    <li>Every buffer and texture joins the residency set when it is made and leaves it when it is destroyed.</li>
+    <li>Every buffer, heap and texture with memory of its own joins the residency set when it is made and leaves it when it is destroyed. A placed texture does neither: its heap is resident for it.</li>
     <li>Keep every object a command buffer uses alive until its frame's fence: Metal 4 does not retain them.</li>
     <li>Shaders read GPU memory only through <code>GpuPtr</code>'s forms: an MSL struct pointer would read MSL's layout.</li>
     <li>Run with <code>enableValidation</code>: a change that adds a Metal validation message is not done. CI cannot run Metal (<code>D85</code>): run <samp>tools/image_tests.py --backend metal</samp> on a Mac before a Metal change.</li>

@@ -14,9 +14,9 @@ namespace rasm::rhi
     // A command buffer and its allocator, reset in begin() (the frame's fence wait comes first). Render passes are render
     // encoders; copies, dispatches and timestamps outside a pass share one compute encoder until the next pass. Metal 4
     // tracks no hazards: each encoder starts after all earlier work of the queue (a queue barrier), and each copy or
-    // dispatch after the encoder's earlier ones (phase 6 PR 17 narrows both to the barriers RASM asks for). Bindings are
-    // argument tables of buffer addresses: the push constants and a draw's index are slots of a constant ring, 64 KiB
-    // blocks of shared memory that begin() starts over.
+    // dispatch after the encoder's earlier ones; an aliasing barrier starts a new encoder. Bindings are argument tables of
+    // buffer addresses: the push constants and a draw's index are slots of a constant ring, 64 KiB blocks of shared memory
+    // that begin() starts over.
     class MetalCommandBuffer final : public CommandBuffer
     {
     public:
