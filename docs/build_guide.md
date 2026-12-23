@@ -337,7 +337,8 @@ python tools/perf_compare.py --examples 05_city --rounds 4 --out perf.md
   build/perf/<sha>       its clean x64-release build (macOS-release on a Mac), examples only, made once and used again
 
   round 1:  base  head  ref    each: every example, --headless --fixed-step --wait-for-loads --stats
-  round 2:  head  ref   base   (the order turns, so heat and background load fall on each alike)
+  round 2:  head  ref   base   (the order turns, so heat and background load fall on each alike;
+                                each round has its own stack padding, the same for its three runs)
   ...
 ```
 
@@ -356,7 +357,9 @@ A run's value is the median of its frames; a revision's value is the median of i
 | `REGRESSION` | head is slower than base by more than max(1 % of base, base's IQR) |
 | `DRIFT` | head is slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first commit that has `perf_compare.py` (the v0.1.0 engine plus this harness), so losses too small to flag in one PR show once they add up. |
 
-The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen. The CPU thread time moves just like the CPU work (its A/A is within ±4 %): the noise is the thread's own work, not its waits or other processes ([development plan, reference numbers](development_plan.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times.
+The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen. The CPU thread time moves just like the CPU work (its A/A is within ±4 %): the noise is the thread's own work, not its waits or other processes ([development plan, reference numbers](development_plan.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times. On a Mac the script keeps the machine awake while it runs (`caffeinate`; on battery a closed lid still puts it to sleep).
+
+Two builds can also differ in CPU time with no change in the code that runs. The size of the environment and of the program's path moves it, most likely through where the stack lands inside a memory page, and is the same in every run of a build. On an M4 Pro it moved example 11's CPU work by up to 7 % (`P51`). So each round runs its arms with another size of an unused environment variable (`stack_padding`), and the median is over many places. Do the same in a timing script of your own.
 
 Background work moves them more than one would think. The frame's thread sleeps while it waits for the GPU, and the CPU lowers that core's clock and power state; the work after the wait then runs slower, the longer the sleep. With one other core kept busy, example 11's CPU work fell from 0.69 to 0.31 ms on Vulkan and from 0.88 to 0.35 ms on D3D12, and 09's from 0.22 to 0.08 ms (RTX 3060, Release, phase 6 PR 7b). So a frame bound by the GPU shows more CPU work the longer its GPU frame is, on any backend, and two builds compare only at the same GPU frame or interleaved, as the script runs them (`P41`). On an otherwise idle machine the CPU work of every revision is 3 to 4 times larger and its IQR up to half of it (31: 0.28 ms against 0.08 with a core busy), which hides any change: phase 6 PR 8c ran the gate with one core kept busy (`python -c "while True: pass"` beside it), as a stray process had done for PR 8b's runs.
 
@@ -364,7 +367,7 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `--backend webgpu` (a build with `-DRASM_WEBGPU=ON`) measures WebGPU once per Dawn backend that `--dawn` names (`d3d12,vulkan` by default, through `RASM_WEBGPU_BACKEND`), each in a column of its own against Vulkan; its default workloads are the `backend_*` tests and examples 01 and 04 (`WEBGPU_WORKLOADS`), and `--examples` names others that run on WebGPU: 02, 05, 06, 09 and 11. `--backend d3d12,webgpu` adds D3D12's column to the same run, built with both options into `build/perf/<sha>-d3d12-webgpu`.
 
-`--backend metal` (on a Mac with Metal 4; the script builds with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`, in the `macOS-release` preset as on every Mac) measures Metal beside Vulkan through MoltenVK; its workloads are D3D12's: the backend tests and examples 01, 02, 04, 05, 09 and 11 (`METAL_WORKLOADS`).
+`--backend metal` (on a Mac with Metal 4; the script builds with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`, in the `macOS-release` preset as on every Mac) measures Metal beside Vulkan; its workloads are D3D12's: the backend tests and examples 01, 02, 04, 05, 09 and 11 (`METAL_WORKLOADS`).
 
 ## Profiling with Tracy
 
