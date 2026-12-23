@@ -124,8 +124,8 @@ namespace rasm
 
         // The path a view draws its meshlets by. AUTO takes the mesh shaders where the device has them and leaves meshlets off
         // elsewhere: measured on an RTX 3060, the mesh shaders cost about 1% where LODs already cut the triangles and save up
-        // to 30% on dense meshes, while vertex pulling costs about 11% in the first case (P28). MESH_SHADERS asked for
-        // explicitly falls back to vertex pulling.
+        // to 30% on dense meshes, while vertex pulling costs about 11% in the first case (P28; Metal on an M4 Pro: 1.4% at
+        // most, up to 26%). MESH_SHADERS asked for explicitly falls back to vertex pulling.
         MeshletPath resolveMeshletPath(MeshletPath path, bool meshShaders)
         {
             if (path == MeshletPath::AUTO)
@@ -133,6 +133,13 @@ namespace rasm
             if (path == MeshletPath::MESH_SHADERS && !meshShaders)
                 return MeshletPath::VERTEX_PULLING;
             return path;
+        }
+
+        // A path asked for by name that this device cannot draw: with no draw count the meshlets' draws are only a mesh
+        // shader's, as vertex pulling needs the count (D80).
+        bool drawsMeshletsWhole(const RenderContext &ctx, MeshletPath path)
+        {
+            return !ctx.hasIndirectDrawCount() && (path == MeshletPath::VERTEX_PULLING || (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders()));
         }
 
         // An orthographic view's direction, or a perspective one's position: what the meshlet cone test looks from. In
@@ -634,8 +641,8 @@ namespace rasm
             spdlog::error("Failed to create the GPU scene tables (RendererConfig::maxInstances = {}, maxMaterials = {}).", config.maxInstances, config.maxMaterials);
             return false;
         }
-        if (!ctx.hasIndirectDrawCount() && (config.meshletPath == MeshletPath::MESH_SHADERS || config.meshletPath == MeshletPath::VERTEX_PULLING))
-            spdlog::warn("RendererConfig::meshletPath asks for meshlets, and a device with no draw count (WebGPU, Metal) draws them whole, by its draw slots (D80).");
+        if (drawsMeshletsWhole(ctx, config.meshletPath))
+            spdlog::warn("RendererConfig::meshletPath asks for meshlets, and a device with no draw count draws them only by mesh shaders (Metal: MESH_SHADERS; WebGPU has none): they are drawn whole (D80).");
         else if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
             spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1): meshlets are drawn by vertex pulling.");
         gpuScene->instanceRows.reset(config.maxInstances);
@@ -2171,12 +2178,12 @@ namespace rasm
         }
         // The mesh shaders read the meshlet data stream, which RendererConfig::geometryPoolMeshletData = 0 leaves out.
         const MeshletPath meshletPath = resolveMeshletPath(config.meshletPath, ctx.hasMeshShaders() && geometryPool->meshletDataBuffer().isValid());
-        // Tier B draws meshlet runs whole: their meshlet draws need a count, and a run's draws more than one material
-        // (createGpuScene says so once, D80).
-        meshletDraws = meshletDraws && culled && !slots && meshletPath != MeshletPath::OFF;
+        // With no draw count (draw slots) meshlets are drawn by mesh shaders or not at all: vertex pulling's meshlet draws
+        // need a count, and a run's draws have more than one material (createGpuScene says so once, D80).
+        meshletDraws = meshletDraws && culled && meshletPath != MeshletPath::OFF && (!slots || meshletPath == MeshletPath::MESH_SHADERS);
         view.meshShaders = meshletDraws && meshletPath == MeshletPath::MESH_SHADERS && createMeshletPipelines(viewIndex, opaqueMeshlets, maskMeshlets);
         // AUTO picked the mesh shaders for their cost; without their pipelines it draws whole, as where the GPU has none.
-        meshletDraws = meshletDraws && (view.meshShaders || config.meshletPath != MeshletPath::AUTO);
+        meshletDraws = meshletDraws && (view.meshShaders || (!slots && config.meshletPath != MeshletPath::AUTO));
         if (meshletDraws && !view.meshShaders && (!gpuScene->meshletCountPipeline.isValid() || !gpuScene->meshletWritePipeline.isValid()))
         {
             const std::string cullSource = readShaderFile(config, "passes/cull.slang");
@@ -3028,7 +3035,7 @@ namespace rasm
 
     // The task and mesh pipelines a view's meshlet runs need, made the first time like the MASK ones: the opaque runs'
     // and the MASK runs', shaded, in the view's debug view, or depth-only. False while one is missing (a shader error
-    // retries next frame), and the view then draws its meshlets by vertex pulling (whole with AUTO).
+    // retries next frame), and the view then draws its meshlets by vertex pulling (whole with AUTO or draw slots).
     bool Renderer::createMeshletPipelines(uint32_t viewIndex, bool opaque, bool mask)
     {
         SceneView &view = gpuScene->views[viewIndex];
@@ -3066,7 +3073,7 @@ namespace rasm
                 maskPipeline = createMeshScenePipeline(debugVariant ? "rasmDebugMeshMask" : (view.decals ? "rasmDecalsMeshMask" : "rasmMeshMask"), "passes/rasm.slang", maskDefines, view.renderTarget, "meshMain", "fragMain", blendMode, true,
                                                        coverage, debugVariant ? &maskPending : nullptr);
             if ((opaque && !opaquePipeline.isValid() && !pending) || (mask && !maskPipeline.isValid() && !maskPending))
-                spdlog::error("Failed to create the mesh shader pipelines; meshlets are drawn by vertex pulling, or whole with MeshletPath::AUTO.");
+                spdlog::error("Failed to create the mesh shader pipelines; meshlets are drawn by vertex pulling, or whole with MeshletPath::AUTO or no draw count.");
         }
         return (!opaque || opaquePipeline.isValid()) && (!mask || maskPipeline.isValid());
     }
@@ -3307,9 +3314,9 @@ namespace rasm
             spdlog::error("setMeshletPath: {} is not a MeshletPath.", static_cast<uint32_t>(path));
             return;
         }
-        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders, and whole where there is no draw count (draw slots).
-        if ((path == MeshletPath::MESH_SHADERS || path == MeshletPath::VERTEX_PULLING) && !ctx.hasIndirectDrawCount() && config.meshletPath != path)
-            spdlog::warn("setMeshletPath: a device with no draw count (WebGPU, Metal) draws meshlets whole, by its draw slots (D80).");
+        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders, and whole where that needs the draw count it lacks.
+        if (drawsMeshletsWhole(ctx, path) && config.meshletPath != path)
+            spdlog::warn("setMeshletPath: a device with no draw count draws meshlets only by mesh shaders (Metal: MESH_SHADERS; WebGPU has none): they are drawn whole (D80).");
         else if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
             spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1); meshlets are drawn by vertex pulling.");
         config.meshletPath = path;

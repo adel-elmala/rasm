@@ -48,7 +48,8 @@
 // LODs plus that rank, so each LOD's draws lie together; slotMain then writes the records: per LOD with visible draws,
 // one instanced draw of them, which the vertex shader reads at its instance index (getSceneDrawIndex). A sorted blend
 // run and the point run keep their order and a slot per draw, packed as above: each record draws one place of the run.
-// No meshlets: their draws need a count.
+// Meshlets only by mesh shaders (Metal): a draw drawn by meshlets takes no slot and writes its chunks, which the run's
+// one task draw reads (lib/meshletTask.slang); meshlet draws by vertex pulling need a count (D80).
 
 static const uint   CULL_GROUP_SIZE     = 64;           // Must match CULL_GROUP_SIZE in gpuScene.cpp.
 static const uint   CULLED              = 0xFFFFFFFF;   // cullSlotsPtr of a culled draw
@@ -69,9 +70,18 @@ static const uint   STATS_DRAWS         = 0;
 static const uint   STATS_LOD0_TRIANGLES = 3;
 static const uint   STATS_LOD_DRAWS     = 5;
 static const uint   STATS_LOD_TRIANGLES = STATS_MESHLETS + 3;    // low, high: the visible draws' triangles at their LOD, before meshlet culling
-// cullSlotsPtr of a visible draw of a tier B slot run: its rank among its slot's draws of its LOD, the LOD above it.
+// cullSlotsPtr of a visible draw of a tier B slot run: its rank among its slot's draws of its LOD, SLOT_WHOLE_DRAW, the LOD
+// above it. A rank past 32767 has CULL_MESHLETS's bit, so the flag, which no draw drawn by meshlets has, tells them apart.
 static const uint   SLOT_LOD_SHIFT      = 29;
-static const uint   SLOT_RANK_MASK      = (1u << SLOT_LOD_SHIFT) - 1;
+static const uint   SLOT_WHOLE_DRAW     = 1u << 28;
+static const uint   SLOT_RANK_MASK      = SLOT_WHOLE_DRAW - 1;
+
+// Whether a visible draw's packed cullSlotsPtr says it is drawn by meshlets.
+#if defined(RASM_DRAW_SLOTS)
+#define isDrawnByMeshlets(packed)       (((packed) & (CULL_MESHLETS | SLOT_WHOLE_DRAW)) == CULL_MESHLETS)
+#else
+#define isDrawnByMeshlets(packed)       (((packed) & CULL_MESHLETS) != 0)
+#endif
 
 // The view depths a draw's bounding sphere spans; with perspective not nearer than the near plane.
 float2 getSphereDepths(GpuPtr<SceneData> scene, Sphere sphere)
@@ -200,7 +210,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             // The early pass's slots are still in cullSlotsPtr until this thread overwrites them below.
             uint early      = (*scene).cullSlotsPtr[drawIndex];
             if (early != CULLED)
-                earlyFlags  = (early & CULL_MESHLETS) != 0 && (early & CULL_WHOLE) == 0 ? CULL_EARLY_MESHLETS : CULL_DRAWN_EARLY;
+                earlyFlags  = isDrawnByMeshlets(early) && (early & CULL_WHOLE) == 0 ? CULL_EARLY_MESHLETS : CULL_DRAWN_EARLY;
             bool seen       = inFrustum && ((vector & VECTOR_OVERLAY) != 0 || !isOccluded(scene, sphere));
             (*scene).visibilityPtr[draw.firstInstance] = seen ? 1 : 0;
             candidate       = seen;
@@ -316,7 +326,7 @@ void countMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         slot += visibleFlags[i];
     if (drawIndex < group.endDraw)
 #if defined(RASM_DRAW_SLOTS)
-        (*scene).cullSlotsPtr[drawIndex] = visible ? (slotRun ? slotRank | lod << SLOT_LOD_SHIFT : slot | lod << CULL_LOD_SHIFT) : packed;
+        (*scene).cullSlotsPtr[drawIndex] = visible ? (slotRun ? slotRank | SLOT_WHOLE_DRAW | lod << SLOT_LOD_SHIFT : slot | lod << CULL_LOD_SHIFT) : packed;
 #else
         (*scene).cullSlotsPtr[drawIndex] = visible ? (slot | lod << CULL_LOD_SHIFT) : packed;
 #endif
@@ -428,10 +438,8 @@ void writeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
     uint packed         = drawIndex < group.endDraw ? (*scene).cullSlotsPtr[drawIndex] : CULLED;
 #if defined(RASM_DRAW_SLOTS)
     bool slotRun        = isSlotRun(scene, group.run);
-    bool byMeshlets     = !slotRun && packed != CULLED && (packed & CULL_MESHLETS) != 0;
-#else
-    bool byMeshlets     = packed != CULLED && (packed & CULL_MESHLETS) != 0;
 #endif
+    bool byMeshlets     = packed != CULLED && isDrawnByMeshlets(packed);
     uint lod            = packed >> CULL_LOD_SHIFT;
     DrawInfo draw       = {};
     uint meshlets       = 0;
