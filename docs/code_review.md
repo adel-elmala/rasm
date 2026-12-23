@@ -614,6 +614,8 @@ After it (`perf_compare.py --backend d3d12 --timers`, 12 rounds): D3D12's GPU fr
 
 **P50 — Metal's draw slots group by texture set, which it does not need.** Draw slots (phase 6 PR 15) cut a run at each texture set, because WebGPU binds a slot's textures as a group (`passTextures`). Metal reads every texture by ID, so a slot could hold every draw of one geometry; with more slots the CPU records more draws: `09_gltf_materials`'s CPU work is 1.22 ms on Metal against 1.05 on Vulkan through MoltenVK (+17 %), though its GPU frame is 24 % shorter. Fix direction (PR 17): `getTextureSets` gives every material the same set where `bindsPassTextures` is false. *Performance*, logged with phase 6 PR 15.
 
+**P51 — `11_many_lights`'s CPU work on Vulkan has drifted past 1 % of v0.1.0.** `perf_compare.py` flags `DRIFT` on `main` (ad7f155) on the M4 Pro through MoltenVK, 24 rounds: 1.717 ms (IQR 0.012) against the reference's 1.673 (0.012), +2.6 %. No single change was flagged: PRs 13 and 15 showed +1.5 % for it, and PR 16 adds 0.0 % (1.717 against `main`'s 1.717). The other gated examples are within 1 % or their IQR. Fix direction: bisect with `perf_compare.py --base <old> --head <new> --examples 11_many_lights --rounds 24`. *Performance*, *confirmed* by measurement, logged 2026-12-23.
+
 ---
 
 ## 5. Code health
