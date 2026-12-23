@@ -77,6 +77,7 @@ namespace rasm::rhi
         MTL::ScissorRect              scissor             = {};
         bool                          viewportSet         = false;
         bool                          scissorSet          = false;
+        bool                          warnedIndirectCount = false;
         uint32_t                      targetWidth         = 0;        // the pass's attachments, which the scissor stays inside
         uint32_t                      targetHeight        = 0;
         MetalBuffer*                  indexBuffer         = nullptr;

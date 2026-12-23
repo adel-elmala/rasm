@@ -10,7 +10,7 @@
 struct VSInput
 {
     uint vertexID : SV_VertexID;
-#if defined(RASM_WGSL)
+#if defined(RASM_DRAW_SLOTS)
     uint instanceId : SV_InstanceID;   // tier B: the draw's place at drawInfoPtr (getSceneDrawIndex)
 #endif
 };

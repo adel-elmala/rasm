@@ -336,7 +336,7 @@ namespace rasm
             return false;
         }
         std::vector<ShaderCompiler::Request> requests;
-        listPackShaders(options.shaderDir, !msl, requests);
+        listPackShaders(options.shaderDir, true, requests);
         ShaderCompiler compiler;
         if (!compiler.initialize(options.target, options.shaderDir, "", 0))
             return false;

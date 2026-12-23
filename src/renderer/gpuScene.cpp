@@ -635,7 +635,7 @@ namespace rasm
             return false;
         }
         if (!ctx.hasIndirectDrawCount() && (config.meshletPath == MeshletPath::MESH_SHADERS || config.meshletPath == MeshletPath::VERTEX_PULLING))
-            spdlog::warn("RendererConfig::meshletPath asks for meshlets, and WebGPU draws them whole: it has no mesh shaders, and vertex pulling's meshlet draws need a draw count (D80).");
+            spdlog::warn("RendererConfig::meshletPath asks for meshlets, and a device with no draw count (WebGPU, Metal) draws them whole, by its draw slots (D80).");
         else if (config.meshletPath == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders())
             spdlog::warn("RendererConfig::meshletPath is MESH_SHADERS, and this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1): meshlets are drawn by vertex pulling.");
         gpuScene->instanceRows.reset(config.maxInstances);
@@ -2135,7 +2135,7 @@ namespace rasm
                 spdlog::error("Failed to create the debug view pipeline; the scene is drawn shaded.");
         }
         // Without the culling pipelines the scene is still drawn, only unculled, so a culling shader error does not blank it.
-        // Culling packs each run's visible draws and draws them with a count. Tier B (WebGPU) has no draw count: culling
+        // Culling packs each run's visible draws and draws them with a count. WebGPU and Metal have no draw count: culling
         // also writes each draw slot's records (slotMain), which the CPU draws one by one (buildDrawSlots).
         const bool slots = !ctx.hasIndirectDrawCount();
         if (!gpuScene->cullCountPipeline.isValid() || !gpuScene->cullWritePipeline.isValid() || (slots && !gpuScene->cullSlotPipeline.isValid()))
@@ -3307,9 +3307,9 @@ namespace rasm
             spdlog::error("setMeshletPath: {} is not a MeshletPath.", static_cast<uint32_t>(path));
             return;
         }
-        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders, and whole on WebGPU.
+        // Kept as asked: prepareSceneView draws by vertex pulling where the device has no mesh shaders, and whole where there is no draw count (draw slots).
         if ((path == MeshletPath::MESH_SHADERS || path == MeshletPath::VERTEX_PULLING) && !ctx.hasIndirectDrawCount() && config.meshletPath != path)
-            spdlog::warn("setMeshletPath: WebGPU draws meshlets whole: it has no mesh shaders, and vertex pulling's meshlet draws need a draw count (D80).");
+            spdlog::warn("setMeshletPath: a device with no draw count (WebGPU, Metal) draws meshlets whole, by its draw slots (D80).");
         else if (path == MeshletPath::MESH_SHADERS && !ctx.hasMeshShaders() && config.meshletPath != MeshletPath::MESH_SHADERS)
             spdlog::warn("setMeshletPath: this device has no mesh shaders (Vulkan: VK_EXT_mesh_shader; D3D12: mesh shader tier 1); meshlets are drawn by vertex pulling.");
         config.meshletPath = path;

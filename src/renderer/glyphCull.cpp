@@ -37,8 +37,9 @@ namespace rasm
         return layout;
     }
 
-    // Tier B (WebGPU) keeps the words the glyph cull's atomics write in a buffer of their own (BufferDesc::gpuAtomics): the
-    // header, then each chunk slot's visible glyphs per LOD (GlyphChunkSlot::counts on the other backends).
+    // With no draw count (WebGPU, Metal), RASM keeps the words the glyph cull's atomics write in a buffer of their own
+    // (BufferDesc::gpuAtomics): the header, then each chunk slot's visible glyphs per LOD (GlyphChunkSlot::counts on
+    // the other backends).
     uint64_t getGlyphAtomicsBytes(uint32_t chunkCapacity)
     {
         return sizeof(gfx::GlyphCullHeader) + static_cast<uint64_t>(chunkCapacity) * MAX_MESH_LODS * sizeof(uint32_t);

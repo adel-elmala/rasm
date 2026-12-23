@@ -153,7 +153,7 @@ namespace rasm
         // The largest buffer shaders may reach, in bytes: Vulkan's maxBufferSize, D3D12's 512 MiB raw views, WebGPU's largest
         // storage binding; 0 without a device.
         uint64_t                            getMaxStorageBufferSize() const;
-        // drawIndexedIndirectCount: Vulkan and D3D12; not WebGPU (tier B).
+        // drawIndexedIndirectCount: Vulkan and D3D12; not WebGPU or Metal (draw slots).
         bool                                hasIndirectDrawCount() const;
         // Tier B (WebGPU) has no bindless textures: a pass's shaders sample only the textures the pass names, which it
         // binds as a group of slots (docs/guides/webgpu.html). The render graph names the textures each pass reads; a

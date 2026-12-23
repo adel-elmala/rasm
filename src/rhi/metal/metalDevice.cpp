@@ -22,6 +22,10 @@ namespace rasm::rhi
         constexpr const char *SHADER_VALIDATION_VARIABLE = "MTL_SHADER_VALIDATION";
         constexpr uint32_t RESIDENCY_CAPACITY = 1024;
         constexpr uint64_t ZERO_CONSTANTS_BYTES = 64;
+        // gpuPtr.slang's DrawConstants for draw indices 0 to DRAW_INDEX_COUNT - 1, a 16-byte slot each (the constant ring's
+        // size): an indirect draw's records point buffer(1) at their own, so a draw slot's many records copy nothing.
+        constexpr uint32_t DRAW_INDEX_COUNT = 65536;
+        constexpr uint64_t DRAW_INDEX_BYTES = 16;
         // The bindless tables' buffer: gpuPtr.slang's BindlessTables (the two tables' addresses), then a resource ID per
         // texture slot, the storage images after them (STORAGE_IMAGE_HEAP_BASE in the shader), then one per sampler slot.
         constexpr uint32_t SAMPLER_SLOTS = 2048;
@@ -158,6 +162,8 @@ namespace rasm::rhi
             queue->removeResidencySet(residencySet);
         if (zeroConstants != nullptr)
             zeroConstants->release();
+        if (drawIndices != nullptr)
+            drawIndices->release();
         if (bindlessTables != nullptr)
             bindlessTables->release();
         if (idleEvent != nullptr)
@@ -240,6 +246,15 @@ namespace rasm::rhi
             return false;
         std::memset(zeroConstants->contents(), 0, ZERO_CONSTANTS_BYTES);
         makeResident(zeroConstants);
+        drawIndices = device->newBuffer(DRAW_INDEX_COUNT * DRAW_INDEX_BYTES, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
+        if (drawIndices == nullptr)
+            return false;
+        drawIndices->setLabel(toNSString("Draw Indices"));
+        auto *entries = static_cast<uint8_t *>(drawIndices->contents());
+        std::memset(entries, 0, DRAW_INDEX_COUNT * DRAW_INDEX_BYTES);
+        for (uint32_t i = 0; i < DRAW_INDEX_COUNT; ++i)
+            std::memcpy(entries + i * DRAW_INDEX_BYTES, &i, sizeof(i));
+        makeResident(drawIndices);
 
         // A slot starts as 0; as with Vulkan's partly bound descriptors, a shader never reads a slot nothing was written to.
         bindlessTables = device->newBuffer(BINDLESS_TABLES_BYTES, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
@@ -255,6 +270,8 @@ namespace rasm::rhi
         // GpuPtr on MSL adds 32-bit byte offsets to a buffer's address, so a buffer shaders reach stays under 4 GiB.
         facts.maxStorageBufferBytes = std::min<uint64_t>(device->maxBufferLength(), uint64_t{1} << 32);
         facts.placedTextures = false;
+        // No draw count (MetalCommandBuffer::drawIndexedIndirectCount): the scene draws by draw slots, as on WebGPU.
+        facts.indirectDrawCount = false;
         graphicsQueue = std::make_unique<MetalQueue>(*this);
         spdlog::info("Metal: {}, Metal 4{}", device->name()->utf8String(), desc.enableValidation ? ", API validation on" : "");
         return true;
@@ -278,6 +295,12 @@ namespace rasm::rhi
     uint64_t MetalDevice::getZeroConstants() const
     {
         return zeroConstants->gpuAddress();
+    }
+
+    // 0 past the table: the caller writes that draw's constants into a slot of its own.
+    uint64_t MetalDevice::getDrawIndexConstants(uint32_t drawIndex) const
+    {
+        return drawIndex < DRAW_INDEX_COUNT ? drawIndices->gpuAddress() + drawIndex * DRAW_INDEX_BYTES : 0;
     }
 
     uint64_t MetalDevice::getBindlessTables() const
@@ -784,9 +807,10 @@ namespace rasm::rhi
         return true;
     }
 
+    // A fragment shader that reads its sample's index ([[sample_id]], Slang's SV_SampleIndex) runs once per sample.
     bool MetalDevice::hasSampleRateShading() const
     {
-        return false;
+        return true;
     }
 
     bool MetalDevice::hasTimestamps(QueueType /*queueType*/) const

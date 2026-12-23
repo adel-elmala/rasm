@@ -81,6 +81,7 @@ namespace rasm::rhi
         MTL4::CommandQueue*         getMTLQueue() const;
         MTL4::CommitOptions*        getCommitOptions() const;
         uint64_t                    getZeroConstants() const;
+        uint64_t                    getDrawIndexConstants(uint32_t drawIndex) const;
         uint64_t                    getBindlessTables() const;
         // Resources join the residency set when they are made and leave it when they are destroyed; the queue commits
         // the set's changes before each submit.
@@ -97,6 +98,7 @@ namespace rasm::rhi
         MTL::ResidencySet*                  residencySet            = nullptr;
         MTL4::CommitOptions*                commitOptions           = nullptr;
         MTL::Buffer*                        zeroConstants           = nullptr;    // what the argument table holds before a draw names its own
+        MTL::Buffer*                        drawIndices             = nullptr;    // DrawConstants for each draw index of an indirect call
         MTL::SharedEvent*                   idleEvent               = nullptr;    // waitIdle's
         MTL::Buffer*                        bindlessTables          = nullptr;    // gpuPtr.slang's BindlessTables, then the texture and the sampler IDs
         std::mutex                          samplerMutex;
