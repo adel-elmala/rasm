@@ -15,9 +15,8 @@ namespace rasm::rhi
 {
     // The Metal 4 device (development plan, phase 6, "Metal"): Apple silicon on macOS 26 or later, one MTL4 queue, shared
     // events for the fences, a constant ring for the push constants, and one residency set that holds every buffer and
-    // texture. So far it brings up buffers, textures and the bindless tables, render and compute pipelines, copies,
-    // readbacks, timestamps and the layer's drawables; the rest of the RHI (indirect counts, mesh shaders, placed
-    // textures) fails with an error that names the PR that brings it.
+    // texture. It has no draw count (the scene draws by draw slots) and no placed textures yet (PR 17), which fail with an
+    // error.
     class MetalDevice final : public Device
     {
     public:
@@ -109,6 +108,7 @@ namespace rasm::rhi
         std::mutex                          residencyMutex;
         bool                                residencyChanged        = false;
         double                              nanosecondsPerTick      = 1.0;
+        bool                                int64Atomics            = false;      // 64-bit atomic max on a buffer: the Apple9 family (M3) on
         NativeWindow                        window                  = {};         // the main window's (DeviceDesc::window); type NONE headless
         std::shared_ptr<std::atomic<bool>>  failed                  = std::make_shared<std::atomic<bool>>(false);    // a command buffer failed on the GPU; shared with the feedback handler
     };

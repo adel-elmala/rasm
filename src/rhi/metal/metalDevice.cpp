@@ -125,7 +125,30 @@ namespace rasm::rhi
             attachment->setAlphaBlendOperation(MTL::BlendOperationAdd);
         }
 
-        // The thread group a compute shader's MSL names in its first line (MSL_THREADGROUP).
+        void setColorAttachments(MTL4::RenderPipelineColorAttachmentDescriptorArray *attachments, const PipelineDesc &desc)
+        {
+            const uint32_t colorCount = colorAttachmentCount(desc.colorAttachmentFormats);
+            for (uint32_t i = 0; i < colorCount; ++i)
+            {
+                MTL4::RenderPipelineColorAttachmentDescriptor *attachment = attachments->object(i);
+                attachment->setPixelFormat(toMTLPixelFormat(desc.colorAttachmentFormats[i]));
+                setBlend(attachment, desc.blendMode, i);
+            }
+        }
+
+        // Reversed-Z (GREATER_EQUAL). Metal 4 takes the depth format from the pass.
+        MTL::DepthStencilState *newDepthState(MTL::Device *device, const PipelineDesc &desc)
+        {
+            const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
+            auto *depthDesc = MTL::DepthStencilDescriptor::alloc()->init();
+            depthDesc->setDepthCompareFunction(hasDepth && desc.depthTest ? MTL::CompareFunctionGreaterEqual : MTL::CompareFunctionAlways);
+            depthDesc->setDepthWriteEnabled(hasDepth && desc.depthWrite);
+            MTL::DepthStencilState *state = device->newDepthStencilState(depthDesc);
+            depthDesc->release();
+            return state;
+        }
+
+        // The thread group a compute, task or mesh shader's MSL names in its first line (MSL_THREADGROUP).
         MTL::Size readThreadgroup(const std::vector<uint8_t> &code)
         {
             const size_t prefix = std::strlen(MSL_THREADGROUP);
@@ -272,6 +295,7 @@ namespace rasm::rhi
         facts.placedTextures = false;
         // No draw count (MetalCommandBuffer::drawIndexedIndirectCount): the scene draws by draw slots, as on WebGPU.
         facts.indirectDrawCount = false;
+        int64Atomics = device->supportsFamily(MTL::GPUFamilyApple9);
         graphicsQueue = std::make_unique<MetalQueue>(*this);
         spdlog::info("Metal: {}, Metal 4{}", device->name()->utf8String(), desc.enableValidation ? ", API validation on" : "");
         return true;
@@ -487,8 +511,7 @@ namespace rasm::rhi
     }
 
     // Vulkan's pipeline state (VulkanDevice::createRasterPipeline): no vertex input (the shaders pull their vertices),
-    // reversed-Z (GREATER_EQUAL), counter-clockwise front faces (the command buffer sets the winding). Metal 4 takes the
-    // depth format from the pass.
+    // reversed-Z (newDepthState), counter-clockwise front faces (the command buffer sets the winding).
     Pipeline *MetalDevice::createGraphicsPipeline(const PipelineDesc &desc, Shader *vertexShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
     {
         AutoreleaseScope scope;
@@ -499,13 +522,7 @@ namespace rasm::rhi
         MTL4::LibraryFunctionDescriptor *fragmentFunction = fragmentShader != nullptr ? newFunctionDescriptor(fragmentShader) : nullptr;
         if (fragmentFunction != nullptr)
             pipelineDesc->setFragmentFunctionDescriptor(fragmentFunction);
-        const uint32_t colorCount = colorAttachmentCount(desc.colorAttachmentFormats);
-        for (uint32_t i = 0; i < colorCount; ++i)
-        {
-            MTL4::RenderPipelineColorAttachmentDescriptor *attachment = pipelineDesc->colorAttachments()->object(i);
-            attachment->setPixelFormat(toMTLPixelFormat(desc.colorAttachmentFormats[i]));
-            setBlend(attachment, desc.blendMode, i);
-        }
+        setColorAttachments(pipelineDesc->colorAttachments(), desc);
         pipelineDesc->setRasterSampleCount(std::max(desc.samples, 1u));
         pipelineDesc->setAlphaToCoverageState(desc.alphaToCoverage ? MTL4::AlphaToCoverageStateEnabled : MTL4::AlphaToCoverageStateDisabled);
         pipelineDesc->setInputPrimitiveTopology(toTopologyClass(desc.topology));
@@ -522,16 +539,11 @@ namespace rasm::rhi
             return nullptr;
         }
 
-        const bool hasDepth = desc.depthStencilAttachmentFormat != Format::UNKNOWN;
-        auto *depthDesc = MTL::DepthStencilDescriptor::alloc()->init();
-        depthDesc->setDepthCompareFunction(hasDepth && desc.depthTest ? MTL::CompareFunctionGreaterEqual : MTL::CompareFunctionAlways);
-        depthDesc->setDepthWriteEnabled(hasDepth && desc.depthWrite);
         auto *pipeline = new MetalPipeline();
         pipeline->desc = desc;
         pipeline->render = state;
-        pipeline->depthStencil = device->newDepthStencilState(depthDesc);
+        pipeline->depthStencil = newDepthState(device, desc);
         pipeline->primitive = toPrimitiveType(desc.topology);
-        depthDesc->release();
         return pipeline;
     }
 
@@ -558,10 +570,41 @@ namespace rasm::rhi
         return pipeline;
     }
 
-    Pipeline *MetalDevice::createMeshPipeline(const PipelineDesc &desc, Shader * /*taskShader*/, Shader * /*meshShader*/, Shader * /*fragmentShader*/, DescriptorSetLayout * /*layout*/)
+    // A task shader (Metal's object shader), a mesh shader and a fragment shader with a graphics pipeline's state. The
+    // payload's size and the mesh workgroups a task may launch are in the MSL Slang writes.
+    Pipeline *MetalDevice::createMeshPipeline(const PipelineDesc &desc, Shader *taskShader, Shader *meshShader, Shader *fragmentShader, DescriptorSetLayout * /*layout*/)
     {
-        logNotYet(("A mesh pipeline ('" + desc.name + "')").c_str(), 16);
-        return nullptr;
+        AutoreleaseScope scope;
+        auto *pipelineDesc = MTL4::MeshRenderPipelineDescriptor::alloc()->init();
+        pipelineDesc->setLabel(toNSString(desc.name));
+        auto *taskFunction = newFunctionDescriptor(taskShader);
+        auto *meshFunction = newFunctionDescriptor(meshShader);
+        auto *fragmentFunction = newFunctionDescriptor(fragmentShader);
+        pipelineDesc->setObjectFunctionDescriptor(taskFunction);
+        pipelineDesc->setMeshFunctionDescriptor(meshFunction);
+        pipelineDesc->setFragmentFunctionDescriptor(fragmentFunction);
+        setColorAttachments(pipelineDesc->colorAttachments(), desc);
+        pipelineDesc->setRasterSampleCount(std::max(desc.samples, 1u));
+        pipelineDesc->setAlphaToCoverageState(desc.alphaToCoverage ? MTL4::AlphaToCoverageStateEnabled : MTL4::AlphaToCoverageStateDisabled);
+
+        NS::Error *error = nullptr;
+        MTL::RenderPipelineState *state = compiler->newRenderPipelineState(pipelineDesc, nullptr, &error);
+        pipelineDesc->release();
+        taskFunction->release();
+        meshFunction->release();
+        fragmentFunction->release();
+        if (state == nullptr)
+        {
+            spdlog::error("Metal: failed to create the mesh pipeline '{}': {}", desc.name, getErrorText(error));
+            return nullptr;
+        }
+        auto *pipeline = new MetalPipeline();
+        pipeline->desc = desc;
+        pipeline->render = state;
+        pipeline->depthStencil = newDepthState(device, desc);
+        pipeline->taskThreadgroup = static_cast<MetalShader *>(taskShader)->threadgroup;
+        pipeline->meshThreadgroup = static_cast<MetalShader *>(meshShader)->threadgroup;
+        return pipeline;
     }
 
     DescriptorSetLayout *MetalDevice::createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc &desc)
@@ -785,15 +828,15 @@ namespace rasm::rhi
         return false;
     }
 
-    // Metal's mesh shaders come with phase 6 PR 16.
+    // Every GPU with Metal 4 has them (Apple7, the M1, on).
     bool MetalDevice::hasMeshShaders() const
     {
-        return false;
+        return true;
     }
 
     bool MetalDevice::hasBufferInt64Atomics() const
     {
-        return false;
+        return int64Atomics;
     }
 
     // Apple GPUs make 2D textures up to 16384 texels on a side.

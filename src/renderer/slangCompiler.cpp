@@ -35,8 +35,9 @@ namespace rasm
         // refuses: finishMsl writes the loads out.
         constexpr const char *MSL_ARRAY_LOAD = "as_type<array<float";
         constexpr const char *MSL_ARRAY_LOAD_END = ")>>2])";
+        constexpr const char *MSL_USER_NAME = "[[user("; // a varying's name, which joins two stages
         constexpr const char *MSL_THREADGROUP = "// rasm threadgroup ";
-        constexpr const char *MSL_FINISH_VERSION = "finishMsl 3"; // a change to finishMsl's rules changes it, so cached MSL is made again
+        constexpr const char *MSL_FINISH_VERSION = "finishMsl 5"; // a change to the MSL finishing rules below changes it, so cached MSL is made again
         // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
         // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
         constexpr const char *WGSL_UNIFORM = "var<uniform>";
@@ -164,11 +165,35 @@ namespace rasm
             code.assign(text.begin(), text.end());
         }
 
-        // Metal's dispatch takes the threads of a group from the host: a compute shader's MSL starts with a line that
-        // names them (MSL_THREADGROUP, rhi/metal/metalTypes.h reads it).
+        // Slang names a mesh shader's output [[user(TEXCOORD1)]] and the same input of the fragment shader
+        // [[user(TEXCOORD_1)]] (index 0: TEXCOORD0 and TEXCOORD), so Metal finds no match (D84): a mesh shader's names
+        // become the fragment shader's.
+        void nameMslMeshOutputs(std::vector<uint8_t> &code, slang::EntryPointReflection *entryPoint)
+        {
+            if (entryPoint->getStage() != SLANG_STAGE_MESH)
+                return;
+            std::string text(code.begin(), code.end());
+            for (size_t at = text.find(MSL_USER_NAME); at != std::string::npos; at = text.find(MSL_USER_NAME, at + 1))
+            {
+                const size_t end = text.find(')', at);
+                if (end == std::string::npos)
+                    break;
+                size_t digits = end;
+                while (text[digits - 1] >= '0' && text[digits - 1] <= '9')
+                    --digits;
+                const std::string index = text.substr(digits, end - digits);
+                if (!index.empty())
+                    text.replace(digits, end - digits, index == "0" ? "" : "_" + index);
+            }
+            code.assign(text.begin(), text.end());
+        }
+
+        // Metal's dispatches and mesh draws take the threads of a group from the host: a compute, task or mesh shader's MSL
+        // starts with a line that names them (MSL_THREADGROUP, rhi/metal/metalTypes.h reads it).
         void addMslThreadgroup(std::vector<uint8_t> &code, slang::EntryPointReflection *entryPoint)
         {
-            if (entryPoint->getStage() != SLANG_STAGE_COMPUTE)
+            const SlangStage stage = entryPoint->getStage();
+            if (stage != SLANG_STAGE_COMPUTE && stage != SLANG_STAGE_AMPLIFICATION && stage != SLANG_STAGE_MESH)
                 return;
             SlangUInt sizes[3] = {1, 1, 1};
             entryPoint->getComputeThreadGroupSize(3, sizes);
@@ -825,6 +850,7 @@ namespace rasm
         else if (context.target == ShaderCompiler::Target::MSL)
         {
             finishMsl(shader.code);
+            nameMslMeshOutputs(shader.code, programLayout->getEntryPointByIndex(0));
             addMslThreadgroup(shader.code, programLayout->getEntryPointByIndex(0));
         }
         return true;

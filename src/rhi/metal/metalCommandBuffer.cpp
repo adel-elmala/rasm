@@ -13,7 +13,7 @@ namespace rasm::rhi
     {
         constexpr uint32_t CONSTANT_BLOCK_BYTES = 64 * 1024;
         // Every earlier stage of the queue before any of the encoder's: phase 6 PR 17 narrows these to RASM's barriers.
-        constexpr MTL::Stages RENDER_STAGES = MTL::StageVertex | MTL::StageFragment;
+        constexpr MTL::Stages RENDER_STAGES = MTL::StageVertex | MTL::StageObject | MTL::StageMesh | MTL::StageFragment;
         constexpr MTL::Stages COMPUTE_STAGES = MTL::StageDispatch | MTL::StageBlit;
 
         struct DrawConstants
@@ -246,7 +246,7 @@ namespace rasm::rhi
         renderPushAddress = pushAddress;
         renderTable->setAddress(device.getZeroConstants(), DRAW_CONSTANTS_INDEX);
         renderTable->setAddress(device.getBindlessTables(), BINDLESS_TABLES_INDEX);
-        renderEncoder->setArgumentTable(renderTable, MTL::RenderStageVertex | MTL::RenderStageFragment);
+        renderEncoder->setArgumentTable(renderTable, MTL::RenderStageVertex | MTL::RenderStageObject | MTL::RenderStageMesh | MTL::RenderStageFragment);
         renderEncoder->setFrontFacingWinding(MTL::WindingCounterClockwise);
         renderEncoder->setCullMode(toCullMode(cullMode));
         if (viewportSet)
@@ -388,9 +388,14 @@ namespace rasm::rhi
         warnedIndirectCount = true;
     }
 
-    void MetalCommandBuffer::drawMeshTasksIndirect(Buffer * /*buffer*/, uint64_t /*offset*/, uint32_t /*drawCount*/, uint32_t /*stride*/)
+    // One draw per record: Metal's is Vulkan's, three group counts.
+    void MetalCommandBuffer::drawMeshTasksIndirect(Buffer *buffer, uint64_t offset, uint32_t drawCount, uint32_t stride)
     {
-        logNotYet("A mesh shader draw", 16);
+        if (!beginDraw())
+            return;
+        const uint64_t records = static_cast<MetalBuffer *>(buffer)->buffer->gpuAddress() + offset;
+        for (uint32_t i = 0; i < drawCount; ++i)
+            renderEncoder->drawMeshThreadgroups(records + uint64_t{i} * stride, renderPipeline->taskThreadgroup, renderPipeline->meshThreadgroup);
     }
 
     // Copies and dispatches outside a pass share a compute encoder; each waits for the ones before it.
