@@ -777,7 +777,7 @@ uint64_t pack(const Request *req, uint32_t count, uint64_t *offsets)
   <tr><th>API</th><th>The barrier for a takeover</th></tr>
   <tr><td>Vulkan</td><td>A global memory barrier (<samp>VkMemoryBarrier2</samp>): wait for the stages that used the old resources, flush their writes, before the stages of the new one. Then the image barrier from <samp>UNDEFINED</samp> as usual.</td></tr>
   <tr><td>Direct3D 12</td><td>With the old barriers, an <b>aliasing barrier</b>, <samp>D3D12_RESOURCE_BARRIER_TYPE_ALIASING</samp>, naming the resource before and the resource after (or none, meaning "any"). With enhanced barriers, the new resource's barrier from <samp>UNDEFINED</samp>, after the old one's work, with <samp>D3D12_TEXTURE_BARRIER_FLAG_DISCARD</samp> for a render target, depth or UAV texture (RASM's <code>aliasingBarrier</code> adds a global barrier for storage writes).</td></tr>
-  <tr><td>Metal</td><td>Resources from a heap are usually not tracked. A <samp>MTLFence</samp>, updated after the old resource's last pass and waited for before the new one's first pass.</td></tr>
+  <tr><td>Metal</td><td>Resources from a heap are usually not tracked. Metal 3: a <samp>MTLFence</samp>, updated after the old resource's last pass and waited for before the new one's first pass. Metal 4: a barrier with <samp>MTL4VisibilityOptionResourceAlias</samp> (RASM's <code>aliasingBarrier</code>).</td></tr>
 </table>
 </div>
 

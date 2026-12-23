@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-RASM is an early-stage C++20 GPU-driven rendering engine (two static libs: `rasm::renderer`, the renderer alone, and `rasm::rasm`, which adds the Engine, the SDL platform and the AssetLoader; + example executables). Vulkan 1.4 is the main backend; D3D12, WebGPU and Metal 4 run everything too (Metal's speed is still phase 6 work). Shaders are written in Slang. Target users: indie games, visualization tools, map engines.
+RASM is an early-stage C++20 GPU-driven rendering engine (two static libs: `rasm::renderer`, the renderer alone, and `rasm::rasm`, which adds the Engine, the SDL platform and the AssetLoader; + example executables). Vulkan 1.4 is the main backend; D3D12, WebGPU and Metal 4 run everything too. Shaders are written in Slang. Target users: indie games, visualization tools, map engines.
 
 ## Docs — read the relevant one before changing code
 
