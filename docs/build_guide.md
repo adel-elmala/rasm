@@ -198,7 +198,7 @@ python3 tools/image_tests.py --backend metal --scenes backend_clear,backend_full
 ./build/macOS-release/examples/00_hello_scene --backend metal
 ```
 
-`python3 tools/wgsl_check.py --target msl` compiles every shader of the warm-up list to MSL in a `rasm-cook shaders --target msl` process per hardware thread, checks its structs in the scalar layout and compiles it with Metal's own compiler (`MTL4::Compiler`, so it needs the same Mac): 291 of 292 pass (23 s on an M4 Pro); the shadow mesh shader waits for PR 16 (`D84`). It writes `build/msl/report.txt`.
+`python3 tools/wgsl_check.py --target msl` compiles every shader of the warm-up list to MSL in a `rasm-cook shaders --target msl` process per hardware thread, checks its structs in the scalar layout and compiles it with Metal's own compiler (`MTL4::Compiler`, so it needs the same Mac): all 292 pass (17 s on an M4 Pro). It writes `build/msl/report.txt`.
 
 `RASM_C_IMGUI_EXAMPLE` (off by default, on in CI) downloads cimgui at the commit of its 1.92.6 tag (`cmake/RasmCimgui.cmake`) and builds it as a shared library of its own, a second copy of Dear ImGui as a binding has. `examples/33_c_render_graph` then draws a window through it from C, and `tools/check_install.py --ctypes` passes it to `tests/c_api/ctypes_smoke.py`, which draws one from Python. RASM's libraries never link it.
 

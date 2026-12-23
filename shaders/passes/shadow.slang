@@ -51,8 +51,19 @@ void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
 {
     MeshletDraw meshlet     = getMeshletDraw(pc.scene, meshletPayload.chunk, meshletPayload.lanes[groupId.x]);
     SetMeshOutputCounts(meshlet.vertexCount, meshlet.triangleCount);
+#if defined(RASM_METAL)
+    // Metal writes a mesh's vertex whole (D84); SPIR-V and DXIL keep the one field, so unused stays unwritten there.
+    if (threadId.x < meshlet.vertexCount)
+    {
+        DepthVertex vertex;
+        vertex.clipPosition = getDepthPosition(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));
+        vertex.unused       = 0;
+        vertices[threadId.x] = vertex;
+    }
+#else
     if (threadId.x < meshlet.vertexCount)
         vertices[threadId.x].clipPosition = getDepthPosition(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));
+#endif
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
 }

@@ -2224,7 +2224,9 @@ namespace
         // pixels (3 of Sponza's 147456) that a triangle's neighbour covers. So they allow 3 levels, and 0.01% beyond them.
         {.name = "meshlets",      .build = buildHelmet,        .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "helmet_ibl"},
         {.name = "meshlet_sponza", .build = buildSponza,       .meshlets = rasm::MeshletPath::VERTEX_PULLING, .threshold = 0, .fraction = 0.0, .sameAs = "sponza"},
-        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl"},
+        // An Apple GPU makes a surface's 2 x 2 pixel quads a little differently for a mesh shader, so a few texture reads take
+        // another mip (0.0136% here); positions and interpolated values are the same, and with MSAA the whole image.
+        {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .metalThreshold = 3, .metalFraction = 0.0002},
         {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.004},
         {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4", .d3d12Threshold = 3, .d3d12Fraction = 0.0047},
         {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa"},
@@ -2528,8 +2530,10 @@ namespace
         engine.setCameraBloomStrength(camera, test.bloom ? 0.15f : 0.0f);
         engine.resetCameraHistory(camera);
         engine.setDebugView(test.view);
-        // WebGPU draws meshlets whole, the same pixels, and asking for them there warns (D80): asked where they draw.
-        engine.setMeshletPath(engine.getRenderContext().hasIndirectDrawCount() ? test.meshlets : rasm::MeshletPath::OFF);
+        // With no draw count only mesh shaders draw meshlets (Metal), and asking for another path warns (D80): the test
+        // then draws them whole, the same pixels.
+        const bool meshletsDraw = engine.getRenderContext().hasIndirectDrawCount() || (test.meshlets == rasm::MeshletPath::MESH_SHADERS && engine.getRenderContext().hasMeshShaders());
+        engine.setMeshletPath(meshletsDraw ? test.meshlets : rasm::MeshletPath::OFF);
         // Asked only on a change and where the device has 64-bit atomics, as asking warns where it has none: a device
         // without them draws every point by triangles, which take the same pixels (points_triangles).
         const bool computePoints = test.computePoints && engine.getRenderContext().hasBufferInt64Atomics();

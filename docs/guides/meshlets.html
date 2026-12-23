@@ -294,7 +294,7 @@
     </svg>
     <h4>Task and mesh shaders</h4>
     <p>A task shader culls a chunk of meshlets and launches a mesh shader workgroup per survivor. No list, no extra pass.</p>
-    <p class="cost">Needs mesh shader support (Vulkan VK_EXT_mesh_shader, D3D12, Metal 3).</p>
+    <p class="cost">Needs mesh shader support (Vulkan VK_EXT_mesh_shader, D3D12, Metal 3 and later).</p>
   </div>
 </div>
 
@@ -421,7 +421,7 @@
   <tr><td>Occlusion</td><td>a bit per meshlet</td><td>Per view, in <code>SceneView::meshletVisibility</code>; each instance row of a mesh with meshlets owns words at <code>InstanceData::meshletVisibility</code>, one word per row on average (<code>EngineConfig::maxInstances</code> words per view). A row that finds none is still culled, only without its bits.</td></tr>
   <tr><td>Order</td><td>prefix sums</td><td>Chunks of 64 meshlets in list order; a sum per 64 chunks added with atomics; <code>meshletWriteMain</code> adds the earlier sums and chunks.</td></tr>
   <tr><td>Memory</td><td>a budget</td><td>Vertex pulling: <code>EngineConfig::maxViewMeshlets</code> (2¹⁶, 1.3 MiB) meshlet draws per view and frame slot, made only for views that draw meshlets; a draw past it is drawn whole. Mesh shaders: no list, no budget.</td></tr>
-  <tr><td>Mesh shaders</td><td>task + mesh</td><td><code>VK_EXT_mesh_shader</code>, turned on where the GPU has it (<code>RenderContext::hasMeshShaders</code>; not on MoltenVK). A task workgroup of 64 threads per chunk, a mesh workgroup of 64 threads per visible meshlet. The draw passes then read (<code>Scene 1</code>) and write (<code>Scene 2</code>) the meshlet bits.</td></tr>
+  <tr><td>Mesh shaders</td><td>task + mesh</td><td><code>VK_EXT_mesh_shader</code>, turned on where the GPU has it (<code>RenderContext::hasMeshShaders</code>; not on MoltenVK), and D3D12's and Metal's own (<a href="metal.html">Metal</a> calls the task shader an object shader). They need no draw count, so Metal, which culls into draw slots, draws meshlets this way only; WebGPU, with neither, draws every mesh whole (<code>D80</code>). A task workgroup of 64 threads per chunk, a mesh workgroup of 64 threads per visible meshlet. The draw passes then read (<code>Scene 1</code>) and write (<code>Scene 2</code>) the meshlet bits.</td></tr>
 </table>
 </div>
 
@@ -436,6 +436,7 @@
 </div>
 
 <p>With LODs, the vertex-pulling passes cost more than the triangles they drop; the mesh shaders, with no passes of their own, cost about 1%. <code>05_city</code>, with few big meshes, is the same on all three (1.91, 1.92, 1.93 ms). So <code>MeshletPath::AUTO</code> takes the mesh shaders where the GPU has them and leaves meshlets off elsewhere; vertex pulling is there to choose for dense meshes seen up close (<code>P28</code>).</p>
+<p>On Metal (M4 Pro), off / mesh shaders: 3.34 / 3.20 ms with LODs, 7.75 / 5.72 ms with every mesh at LOD 0, and <code>05_city</code> 2.49 / 2.53 ms. The rule is the same there.</p>
 
 <h3>Code map</h3>
 
