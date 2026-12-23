@@ -1242,7 +1242,7 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
 <div class="api" id="hasBufferInt64Atomics">
   <pre class="sig">bool hasBufferInt64Atomics() const;</pre>
   <div class="body">
-    <p><code>true</code> when the device has 64-bit atomics on buffers (Vulkan: <code>shaderBufferInt64Atomics</code>, Vulkan 1.2, which the engine turns on whenever the GPU has it; D3D12: <code>AtomicInt64OnDescriptorHeapResourceSupported</code>, as the shaders take every buffer from the descriptor heap). The compute path of small points needs it (<a href="engine.html#setComputePoints"><code>Renderer::setComputePoints</code></a>); without it every point is drawn by triangles. Desktop GPUs and lavapipe have it; MoltenVK and some mobile GPUs may not.</p>
+    <p><code>true</code> when the device has 64-bit atomics on buffers (Vulkan: <code>shaderBufferInt64Atomics</code>, Vulkan 1.2, which the engine turns on whenever the GPU has it; D3D12: <code>AtomicInt64OnDescriptorHeapResourceSupported</code>, as the shaders take every buffer from the descriptor heap; Metal: the Apple9 GPU family, the M3 and later). The compute path of small points needs it (<a href="engine.html#setComputePoints"><code>Renderer::setComputePoints</code></a>); without it every point is drawn by triangles. Desktop GPUs and lavapipe have it; MoltenVK and some mobile GPUs may not.</p>
   </div>
 </div>
 
@@ -1263,7 +1263,7 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
 <div class="api" id="hasMeshShaders">
   <pre class="sig">bool hasMeshShaders() const;</pre>
   <div class="body">
-    <p><code>true</code> when the device has task and mesh shaders (Vulkan: <code>VK_EXT_mesh_shader</code>; D3D12: mesh shader tier 1, amplification and mesh shaders) with limits that hold the engine's meshlet passes: workgroups of 64 threads, 64 vertices and 124 triangles per mesh workgroup, 65,535 task workgroups in x and y. They are turned on whenever the GPU has them; MoltenVK has none. Then every pipeline's push constants also reach the task and mesh stages, and barriers on <code>PipelineStage::GRAPHICS</code> cover them.</p>
+    <p><code>true</code> when the device has task and mesh shaders (Vulkan: <code>VK_EXT_mesh_shader</code>; D3D12: mesh shader tier 1, amplification and mesh shaders; Metal: object and mesh shaders, always) with limits that hold the engine's meshlet passes: workgroups of 64 threads, 64 vertices and 124 triangles per mesh workgroup, 65,535 task workgroups in x and y. They are turned on whenever the GPU has them; MoltenVK has none. Then every pipeline's push constants also reach the task and mesh stages, and barriers on <code>PipelineStage::GRAPHICS</code> cover them.</p>
   </div>
 </div>
 
