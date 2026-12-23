@@ -57,6 +57,7 @@ namespace rasm::rhi
         bool                          beginDraw();
         MTL4::ComputeCommandEncoder*  beginComputeWork();
         void                          endCompute();
+        MTL4::VisibilityOptions       takeQueueVisibility();
         bool                          isRecording(const char* what) const;
 
         MetalDevice&                  device;
@@ -77,6 +78,7 @@ namespace rasm::rhi
         MTL::ScissorRect              scissor             = {};
         bool                          viewportSet         = false;
         bool                          scissorSet          = false;
+        bool                          aliased             = false;    // an aliasing barrier the next encoder's barrier carries
         bool                          warnedIndirectCount = false;
         uint32_t                      targetWidth         = 0;        // the pass's attachments, which the scissor stays inside
         uint32_t                      targetHeight        = 0;

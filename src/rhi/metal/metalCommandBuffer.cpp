@@ -12,7 +12,7 @@ namespace rasm::rhi
     namespace
     {
         constexpr uint32_t CONSTANT_BLOCK_BYTES = 64 * 1024;
-        // Every earlier stage of the queue before any of the encoder's: phase 6 PR 17 narrows these to RASM's barriers.
+        // Every earlier stage of the queue before any of the encoder's.
         constexpr MTL::Stages RENDER_STAGES = MTL::StageVertex | MTL::StageObject | MTL::StageMesh | MTL::StageFragment;
         constexpr MTL::Stages COMPUTE_STAGES = MTL::StageDispatch | MTL::StageBlit;
 
@@ -121,6 +121,7 @@ namespace rasm::rhi
         indexBuffer = nullptr;
         viewportSet = false;
         scissorSet = false;
+        aliased = false;
         cullMode = CullMode::NONE;
         return true;
     }
@@ -241,7 +242,7 @@ namespace rasm::rhi
             return;
         }
         renderEncoder->retain();
-        renderEncoder->barrierAfterQueueStages(MTL::StageAll, RENDER_STAGES, MTL4::VisibilityOptionDevice);
+        renderEncoder->barrierAfterQueueStages(MTL::StageAll, RENDER_STAGES, takeQueueVisibility());
         renderTable->setAddress(pushAddress != 0 ? pushAddress : device.getZeroConstants(), PUSH_CONSTANTS_INDEX);
         renderPushAddress = pushAddress;
         renderTable->setAddress(device.getZeroConstants(), DRAW_CONSTANTS_INDEX);
@@ -418,7 +419,7 @@ namespace rasm::rhi
                 return nullptr;
             }
             computeEncoder->retain();
-            computeEncoder->barrierAfterQueueStages(MTL::StageAll, COMPUTE_STAGES, MTL4::VisibilityOptionDevice);
+            computeEncoder->barrierAfterQueueStages(MTL::StageAll, COMPUTE_STAGES, takeQueueVisibility());
             computeTable->setAddress(pushAddress != 0 ? pushAddress : device.getZeroConstants(), PUSH_CONSTANTS_INDEX);
             computePushAddress = pushAddress;
             computeTable->setAddress(device.getZeroConstants(), DRAW_CONSTANTS_INDEX);
@@ -468,11 +469,24 @@ namespace rasm::rhi
         encoder->dispatchThreadgroups(static_cast<MetalBuffer *>(buffer)->buffer->gpuAddress() + offset, computePipeline->threadgroup);
     }
 
-    // The barriers at each encoder's start and before each copy or dispatch already order everything (phase 6 PR 17
-    // narrows them to these).
+    // The barriers at each encoder's start and before each copy or dispatch already order everything; narrower ones gained
+    // nothing (P48).
     void MetalCommandBuffer::memoryBarrier(PipelineStage /*before*/, PipelineStage /*after*/) {}
 
-    void MetalCommandBuffer::aliasingBarrier() {}
+    // Textures placed in the same memory: the next encoder's barrier also flushes what the ones there before left in the
+    // caches, so the next copy or dispatch needs an encoder of its own.
+    void MetalCommandBuffer::aliasingBarrier()
+    {
+        endCompute();
+        aliased = true;
+    }
+
+    MTL4::VisibilityOptions MetalCommandBuffer::takeQueueVisibility()
+    {
+        const MTL4::VisibilityOptions options = aliased ? MTL4::VisibilityOptionDevice | MTL4::VisibilityOptionResourceAlias : MTL4::VisibilityOptionDevice;
+        aliased = false;
+        return options;
+    }
 
     void MetalCommandBuffer::copyBuffers(Buffer *src, const BufferCopy *copies, uint32_t copyCount)
     {

@@ -56,6 +56,48 @@ namespace rasm::rhi
             return usage;
         }
 
+        // Private memory. Null after an error: Metal has no texture of the format.
+        MTL::TextureDescriptor *newTextureDescriptor(const TextureDesc &desc)
+        {
+            const MTL::PixelFormat format = toMTLPixelFormat(desc.format);
+            if (format == MTL::PixelFormatInvalid)
+            {
+                spdlog::error("Metal: the texture '{}' has a format Metal has no texture of ({}).", desc.name, static_cast<uint32_t>(desc.format));
+                return nullptr;
+            }
+            const uint32_t samples = std::max(desc.samples, 1u);
+            auto *textureDesc = MTL::TextureDescriptor::alloc()->init();
+            textureDesc->setTextureType(desc.cube ? MTL::TextureTypeCube : (samples > 1 ? MTL::TextureType2DMultisample : MTL::TextureType2D));
+            textureDesc->setPixelFormat(format);
+            textureDesc->setWidth(desc.width);
+            textureDesc->setHeight(desc.height);
+            textureDesc->setMipmapLevelCount(getMipLevelCount(desc));
+            textureDesc->setSampleCount(samples);
+            textureDesc->setUsage(getTextureUsage(desc));
+            textureDesc->setResourceOptions(MTL::ResourceStorageModePrivate | MTL::ResourceHazardTrackingModeUntracked);
+            return textureDesc;
+        }
+
+        // Takes over the Metal texture, null when Metal failed to make it. An sRGB texture with an encoded view also has a
+        // UNORM view of its bytes, which Apple GPUs make with no PixelFormatView usage.
+        MetalTexture *finishTexture(const TextureDesc &desc, MTL::Texture *mtlTexture)
+        {
+            if (mtlTexture == nullptr)
+            {
+                spdlog::error("Metal: failed to create the texture '{}' ({}x{}).", desc.name, desc.width, desc.height);
+                return nullptr;
+            }
+            mtlTexture->setLabel(toNSString(desc.name));
+            auto *texture = new MetalTexture();
+            texture->desc = desc;
+            texture->mipLevels = getMipLevelCount(desc);
+            texture->texture = mtlTexture;
+            const MTL::PixelFormat encoded = desc.encodedView && !desc.cube ? getEncodedPixelFormat(mtlTexture->pixelFormat()) : MTL::PixelFormatInvalid;
+            if (encoded != MTL::PixelFormatInvalid)
+                texture->encodedTexture = mtlTexture->newTextureView(encoded);
+            return texture;
+        }
+
         MTL::SamplerAddressMode toAddressMode(AddressMode mode)
         {
             switch (mode)
@@ -245,12 +287,12 @@ namespace rasm::rhi
         }
         queue->addResidencySet(residencySet);
 
-        // Precise math, as SPIR-V's and DXIL's: Metal's default fast math changes NaNs and the precision of large-world
-        // positions.
+        // Relaxed math with the fast functions, far faster than safe math (P49). Unlike Metal's default, fast math, it keeps
+        // infs and NaNs, and the split positions keep their order of operations by themselves (renderSpace.slang).
         compileOptions = MTL::CompileOptions::alloc()->init();
         compileOptions->setLanguageVersion(MTL::LanguageVersion4_0);
-        compileOptions->setMathMode(MTL::MathModeSafe);
-        compileOptions->setMathFloatingPointFunctions(MTL::MathFloatingPointFunctionsPrecise);
+        compileOptions->setMathMode(MTL::MathModeRelaxed);
+        compileOptions->setMathFloatingPointFunctions(MTL::MathFloatingPointFunctionsFast);
 
         // A command buffer that fails on the GPU reports it to the commit's feedback, on a thread of Metal's.
         commitOptions = MTL4::CommitOptions::alloc()->init();
@@ -292,7 +334,6 @@ namespace rasm::rhi
         nanosecondsPerTick = 1.0e9 / static_cast<double>(std::max<uint64_t>(device->queryTimestampFrequency(), 1));
         // GpuPtr on MSL adds 32-bit byte offsets to a buffer's address, so a buffer shaders reach stays under 4 GiB.
         facts.maxStorageBufferBytes = std::min<uint64_t>(device->maxBufferLength(), uint64_t{1} << 32);
-        facts.placedTextures = false;
         // No draw count (MetalCommandBuffer::drawIndexedIndirectCount): the scene draws by draw slots, as on WebGPU.
         facts.indirectDrawCount = false;
         int64Atomics = device->supportsFamily(MTL::GPUFamilyApple9);
@@ -377,63 +418,70 @@ namespace rasm::rhi
         return buffer;
     }
 
-    // Private memory; an sRGB texture with an encoded view also has a UNORM view of its bytes, which Apple GPUs make with
-    // no PixelFormatView usage.
     Texture *MetalDevice::createTexture(const TextureDesc &desc)
     {
         AutoreleaseScope scope;
-        const MTL::PixelFormat format = toMTLPixelFormat(desc.format);
-        if (format == MTL::PixelFormatInvalid)
-        {
-            spdlog::error("Metal: the texture '{}' has a format Metal has no texture of ({}).", desc.name, static_cast<uint32_t>(desc.format));
+        MTL::TextureDescriptor *textureDesc = newTextureDescriptor(desc);
+        if (textureDesc == nullptr)
             return nullptr;
-        }
-        const uint32_t samples = std::max(desc.samples, 1u);
-        auto *textureDesc = MTL::TextureDescriptor::alloc()->init();
-        textureDesc->setTextureType(desc.cube ? MTL::TextureTypeCube : (samples > 1 ? MTL::TextureType2DMultisample : MTL::TextureType2D));
-        textureDesc->setPixelFormat(format);
-        textureDesc->setWidth(desc.width);
-        textureDesc->setHeight(desc.height);
-        textureDesc->setMipmapLevelCount(getMipLevelCount(desc));
-        textureDesc->setSampleCount(samples);
-        textureDesc->setUsage(getTextureUsage(desc));
-        textureDesc->setResourceOptions(MTL::ResourceStorageModePrivate | MTL::ResourceHazardTrackingModeUntracked);
-
-        auto *texture = new MetalTexture();
-        texture->desc = desc;
-        texture->mipLevels = getMipLevelCount(desc);
-        texture->texture = device->newTexture(textureDesc);
+        MTL::Texture *mtlTexture = device->newTexture(textureDesc);
         textureDesc->release();
-        if (texture->texture == nullptr)
-        {
-            spdlog::error("Metal: failed to create the texture '{}' ({}x{}).", desc.name, desc.width, desc.height);
-            delete texture;
+        MetalTexture *texture = finishTexture(desc, mtlTexture);
+        if (texture == nullptr)
             return nullptr;
-        }
-        texture->texture->setLabel(toNSString(desc.name));
-        const MTL::PixelFormat encoded = desc.encodedView && !desc.cube ? getEncodedPixelFormat(format) : MTL::PixelFormatInvalid;
-        if (encoded != MTL::PixelFormatInvalid)
-            texture->encodedTexture = texture->texture->newTextureView(encoded);
-        makeResident(texture->texture);
+        texture->memoryBytes = mtlTexture->allocatedSize();
+        makeResident(mtlTexture);
         return texture;
     }
 
-    MemoryRequirements MetalDevice::getTextureMemoryRequirements(const TextureDesc & /*desc*/)
+    MemoryRequirements MetalDevice::getTextureMemoryRequirements(const TextureDesc &desc)
     {
-        return {};
+        AutoreleaseScope scope;
+        MTL::TextureDescriptor *textureDesc = newTextureDescriptor(desc);
+        if (textureDesc == nullptr)
+            return {};
+        const MTL::SizeAndAlign requirements = device->heapTextureSizeAndAlign(textureDesc);
+        textureDesc->release();
+        return {.size = requirements.size, .alignment = requirements.align};
     }
 
-    // No heaps yet (DeviceFacts::placedTextures is false): the render graph gives each transient target its own texture.
-    Heap *MetalDevice::createHeap(uint64_t /*size*/, uint64_t /*alignment*/, uint32_t /*heapKind*/, const std::string &name)
+    // A placement heap: RASM picks each texture's offset. It is resident as a whole, so its textures need not be.
+    Heap *MetalDevice::createHeap(uint64_t size, uint64_t /*alignment*/, uint32_t heapKind, const std::string &name)
     {
-        logNotYet(("A heap of placed textures ('" + name + "')").c_str(), 17);
-        return nullptr;
+        AutoreleaseScope scope;
+        auto *heapDesc = MTL::HeapDescriptor::alloc()->init();
+        heapDesc->setType(MTL::HeapTypePlacement);
+        heapDesc->setSize(size);
+        heapDesc->setResourceOptions(MTL::ResourceStorageModePrivate | MTL::ResourceHazardTrackingModeUntracked);
+        MTL::Heap *mtlHeap = device->newHeap(heapDesc);
+        heapDesc->release();
+        if (mtlHeap == nullptr)
+        {
+            spdlog::error("Metal: failed to allocate the heap '{}' of {} bytes.", name, size);
+            return nullptr;
+        }
+        mtlHeap->setLabel(toNSString(name));
+        makeResident(mtlHeap);
+        auto *heap = new MetalHeap();
+        heap->size = size;
+        heap->heapKind = heapKind;
+        heap->heap = mtlHeap;
+        return heap;
     }
 
-    Texture *MetalDevice::createPlacedTexture(const TextureDesc &desc, Heap * /*heap*/, uint64_t /*offset*/)
+    // The texture does not own its memory: destroyTexture releases only the texture, and the heap outlives it.
+    Texture *MetalDevice::createPlacedTexture(const TextureDesc &desc, Heap *heap, uint64_t offset)
     {
-        logNotYet(("A placed texture ('" + desc.name + "')").c_str(), 17);
-        return nullptr;
+        AutoreleaseScope scope;
+        MTL::TextureDescriptor *textureDesc = newTextureDescriptor(desc);
+        if (textureDesc == nullptr)
+            return nullptr;
+        MTL::Texture *mtlTexture = static_cast<MetalHeap *>(heap)->heap->newTexture(textureDesc, offset);
+        textureDesc->release();
+        MetalTexture *texture = finishTexture(desc, mtlTexture);
+        if (texture != nullptr)
+            texture->placed = true;
+        return texture;
     }
 
     // supportArgumentBuffers: the bindless sampler table holds the sampler by its resource ID, in a slot that a texture's
@@ -729,7 +777,8 @@ namespace rasm::rhi
             metalTexture->encodedTexture->release();
         if (metalTexture->texture != nullptr)
         {
-            makeNonResident(metalTexture->texture);
+            if (!metalTexture->placed)
+                makeNonResident(metalTexture->texture);
             metalTexture->texture->release();
         }
         delete metalTexture;
@@ -737,7 +786,10 @@ namespace rasm::rhi
 
     void MetalDevice::destroyHeap(Heap *heap)
     {
-        delete heap;
+        auto *metalHeap = static_cast<MetalHeap *>(heap);
+        makeNonResident(metalHeap->heap);
+        metalHeap->heap->release();
+        delete metalHeap;
     }
 
     void MetalDevice::destroySampler(Sampler *sampler)

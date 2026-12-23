@@ -41,6 +41,13 @@ namespace rasm::rhi
         MTL::Texture*                   texture                 = nullptr;
         MTL::Texture*                   encodedTexture          = nullptr;
         std::vector<MTL::Texture*>      storageViews;
+        bool                            placed                  = false;    // in a MetalHeap, which is resident for it
+    };
+
+    // A placement heap: transient render targets share its memory (MetalDevice::createPlacedTexture).
+    struct MetalHeap : Heap
+    {
+        MTL::Heap*                      heap                    = nullptr;
     };
 
     // slot: the sampler's place in the bindless sampler table (textureIndexBits = slot << 16).
