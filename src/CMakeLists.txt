@@ -332,6 +332,13 @@ endif()
 
 # They hold only the third-party *_IMPLEMENTATION code, so clang-tidy has nothing of RASM's to check there.
 set_source_files_properties("thirdparty_impl.cpp" "thirdparty_loaders_impl.cpp" PROPERTIES SKIP_LINTING ON)
+# A Debug build optimizes them: image decoding, mip chains and glTF parsing are most of a Debug start without it, and
+# RASM's own code stays as easy to debug. meshoptimizer the same way, by its Release library; on Windows a Debug build
+# cannot link that one (another C++ runtime).
+set_property(SOURCE "thirdparty_impl.cpp" "thirdparty_loaders_impl.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+if (NOT WIN32)
+    set_target_properties(meshoptimizer::meshoptimizer PROPERTIES MAP_IMPORTED_CONFIG_DEBUG Release)
+endif()
 # stb_image_resize2's deliberate tricks: it indexes before its sRGB table (array-bounds), reads info->user_data after
 # clearing info in STBIR__FREE_AND_CLEAR (null, object-size) and copies with unaligned 8-byte stores in STBIR_MOVE_* (alignment).
 # The other UBSan checks and ASan still cover the file.
