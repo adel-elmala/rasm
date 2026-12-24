@@ -595,10 +595,25 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
     NEAREST_REPEAT,
     NEAREST_MIRRORED_REPEAT,
     NEAREST_CLAMP,
+
+    // One mode for u, another for v
+    LINEAR_REPEAT_MIRROR,
+    LINEAR_REPEAT_CLAMP,
+    LINEAR_MIRROR_REPEAT,
+    LINEAR_MIRROR_CLAMP,
+    LINEAR_CLAMP_REPEAT,
+    LINEAR_CLAMP_MIRROR,
+    NEAREST_REPEAT_MIRROR,
+    NEAREST_REPEAT_CLAMP,
+    NEAREST_MIRROR_REPEAT,
+    NEAREST_MIRROR_CLAMP,
+    NEAREST_CLAMP_REPEAT,
+    NEAREST_CLAMP_MIRROR,
+
     COUNT,
 };</pre>
   <div class="body">
-    <p>The six samplers that all bindless textures share (in <code>rasm/render/resource.h</code>; also on <a href="low-level.html#SamplerType">low-level.html</a>). <code>LINEAR_*</code> filter smoothly between pixels and mip levels, with 8× anisotropic filtering. <code>NEAREST_*</code> take the closest pixel (pixel art, data). The <code>*_REPEAT</code> samplers tile the image, <code>*_MIRRORED_REPEAT</code> tile it with every other copy flipped, and <code>*_CLAMP</code> stretch the edge pixels. <code>COUNT</code> is not a sampler.</p>
+    <p>The samplers that all bindless textures share (in <code>rasm/render/resource.h</code>; also on <a href="low-level.html#SamplerType">low-level.html</a>). <code>LINEAR_*</code> filter smoothly between pixels and mip levels, with 8× anisotropic filtering. <code>NEAREST_*</code> take the closest pixel (pixel art, data). The <code>*_REPEAT</code> samplers tile the image, <code>*_MIRRORED_REPEAT</code> tile it with every other copy flipped, and <code>*_CLAMP</code> stretch the edge pixels. The last twelve wrap differently in u and in v: <code>LINEAR_REPEAT_CLAMP</code> repeats in u and clamps in v. <code>COUNT</code> is not a sampler.</p>
   </div>
 </div>
 
@@ -616,11 +631,11 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
   <tr><td>base color (with its alpha), metallic, roughness, emissive factors; normal scale; occlusion strength</td><td>the matching <code>PbrParam</code> values</td></tr>
   <tr><td><code>KHR_materials_emissive_strength</code></td><td><code>EMISSIVE_STRENGTH</code></td></tr>
   <tr><td><code>KHR_texture_transform</code> on a texture</td><td>its <code>textureTransforms</code> entry; the extension's <code>texCoord</code>, when present, replaces the texture's</td></tr>
+  <tr><td>a texture's sampler</td><td>a <a href="#SamplerType"><code>SamplerType</code></a>: <code>wrapS</code> and <code>wrapT</code> as they are, and one filter for near and far, <code>magFilter</code> (or <code>minFilter</code> without one)</td></tr>
   <tr><td>base color and emissive textures</td><td><code>R8G8B8A8_SRGB</code>; from a KTX2 image, the best sRGB block format the device has (<code>BC7_SRGB</code>, …)</td></tr>
   <tr><td>metallic-roughness, normal, occlusion textures</td><td><code>R8G8B8A8_UNORM</code>, or a UNORM block format from a KTX2 image (<code>BC5_UNORM</code> for a two-channel normal map, <code>BC4_UNORM</code> for a one-channel occlusion map); metallic-roughness goes in both <code>METALLIC</code> and <code>ROUGHNESS</code></td></tr>
   <tr><td><code>KHR_texture_basisu</code> on a texture</td><td>its KTX2 image, transcoded on the worker (<a href="../guides/texture-compression.html">texture compression</a>); the texture's own <code>source</code>, a PNG or JPEG fallback, when the KTX2 image fails</td></tr>
   <tr><td><code>texCoord</code> of each texture</td><td><code>texCoords</code>; a set above 2 logs a warning and uses set 0</td></tr>
-  <tr><td>a sampler</td><td><code>wrapS</code> picks repeat, mirrored repeat or clamp for both axes; <code>magFilter</code> picks nearest or linear</td></tr>
   <tr><td>an image</td><td>one texture per (image, format, sampler) in a file; not 8-bit per channel: error, no texture</td></tr>
 </table>
 </div>

@@ -873,7 +873,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
     <line x1="230" y1="62" x2="258" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="20" y="196" width="720" height="40" rx="20" class="shader"/>
-    <text x="380" y="221" class="mid">fragMain: getTexture(i).Sample(uv) · the GPU picks λ from derivatives · one of six samplers</text>
+    <text x="380" y="221" class="mid">fragMain: getTexture(i).Sample(uv) · the GPU picks λ from derivatives · one of 18 samplers</text>
   </svg>
   <figcaption><code>loadTexture</code>'s worker (<code>decodeTexture</code>) and a glTF image's job (<code>runImageWork</code>) make the levels; <code>finishTextureLoad</code> copies them. A texture the app fills with one level through <code>RenderContext::fillTexture</code> gets the same filter from <code>buildMipChain</code>, in the caller's thread. A Basis KTX2 file without mips is transcoded to RGBA8 and goes through <code>buildMipChain</code> on the worker.</figcaption>
 </figure>
@@ -892,13 +892,15 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Upload</td><td>staging buffer and copy</td><td>The staging ring and a GPU copy (<a href="gpu-memory.html#in-rasm">GPU memory</a>), or host image copy where it costs the GPU nothing for the format: <code>vkTransitionImageLayout</code> moves the image to the shader-read layout and <code>vkCopyMemoryToImage</code> writes every level from CPU memory (<a href="texture-uploads.html#memory">texture uploads</a>).</td></tr>
   <tr><td>Level choice</td><td>λ from derivatives, clamped</td><td>The hardware rule. Every sampler has <code>maxLod</code> = <code>VK_LOD_CLAMP_NONE</code>, minimum 0 and no bias, so one sampler serves textures with any number of levels.</td></tr>
   <tr><td>Filters</td><td>nearest to anisotropic</td><td><code>LINEAR_*</code> samplers: linear mag, min and mip filter (trilinear) with 8× anisotropy, capped by the device's limit. <code>NEAREST_*</code>: nearest everything, nearest mip, no anisotropy.</td></tr>
-  <tr><td>Wrap modes</td><td>4 modes, per axis</td><td>Repeat, mirrored repeat and clamp to edge; no border. The same mode on every axis.</td></tr>
-  <tr><td>glTF samplers</td><td>separate wrap per axis, separate min and mag filters</td><td><code>getGltfSamplerType</code> reads only <code>wrapS</code> (used for both axes) and <code>magFilter</code> (nearest or linear for everything). <samp>wrapT</samp> and <code>minFilter</code> are ignored.</td></tr>
+  <tr><td>Wrap modes</td><td>4 modes, per axis</td><td>Repeat, mirrored repeat and clamp to edge; no border. Each axis has its own.</td></tr>
+  <tr><td>glTF samplers</td><td>separate wrap per axis, separate min and mag filters</td><td><code>getGltfSamplerType</code> keeps both wrap modes. One filter serves near and far: <code>magFilter</code>, or <code>minFilter</code> when the file gives only that. So a texture that asks for nearest up close and linear far away is nearest everywhere.</td></tr>
   <tr><td>Explicit levels</td><td><var>SampleLevel</var>, <var>Load</var></td><td>The material shaders use <code class="lang-text">Sample</code> with automatic derivatives. The Hi-Z build reads depth with <code class="lang-text">Load</code>, and builds its own depth pyramid with a minimum instead of an average (see <a href="occlusion-culling.html">occlusion culling</a>).</td></tr>
 </table>
 </div>
 
-<h3>The six samplers</h3>
+<h3>The samplers</h3>
+
+<p>There are 18: two filters, each with nine pairs of wrap modes. Six use one mode for both axes:</p>
 
 <div class="table-wrap">
 <table>
@@ -909,6 +911,17 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td><code>NEAREST_REPEAT</code></td><td>nearest / nearest / nearest</td><td>repeat</td><td>off</td><td>glTF textures with a nearest <code>magFilter</code></td></tr>
   <tr><td><code>NEAREST_MIRRORED_REPEAT</code></td><td>nearest / nearest / nearest</td><td>mirrored repeat</td><td>off</td><td>the same, mirrored</td></tr>
   <tr><td><code>NEAREST_CLAMP</code></td><td>nearest / nearest / nearest</td><td>clamp to edge</td><td>off</td><td>depth textures for occlusion culling</td></tr>
+</table>
+</div>
+
+<p>The other twelve use one mode for u and another for v. The name gives u's first: with <code>LINEAR_REPEAT_CLAMP</code>, the image of a road repeats along the road and stops at its edges. Here are the linear ones; the nearest ones have the same pairs.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>u \ v</th><th>repeat</th><th>mirrored repeat</th><th>clamp</th></tr>
+  <tr><th>repeat</th><td><code>LINEAR_REPEAT</code></td><td><code>LINEAR_REPEAT_MIRROR</code></td><td><code>LINEAR_REPEAT_CLAMP</code></td></tr>
+  <tr><th>mirrored repeat</th><td><code>LINEAR_MIRROR_REPEAT</code></td><td><code>LINEAR_MIRRORED_REPEAT</code></td><td><code>LINEAR_MIRROR_CLAMP</code></td></tr>
+  <tr><th>clamp</th><td><code>LINEAR_CLAMP_REPEAT</code></td><td><code>LINEAR_CLAMP_MIRROR</code></td><td><code>LINEAR_CLAMP</code></td></tr>
 </table>
 </div>
 
@@ -923,7 +936,7 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
   <tr><td>Mip generation</td><td><code>buildTextureLevels</code> in <code>src/rhi/mipChain.cpp</code>, called by <code>decodeTexture</code> and <code>runImageWork</code> on the workers; <code>buildMipChain</code>, called by <code>RenderContext::fillTexture</code> and, for KTX2 without mips, by <code>decodeKtx</code></td></tr>
   <tr><td>Upload</td><td><code>RenderContext::fillTexture</code>; <code>VulkanDevice::fillTexture</code> (host copy) or <code>UploadManager::uploadTexture</code> (staging)</td></tr>
   <tr><td>Sampler objects</td><td><code>VulkanDevice::createSampler</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>rhi::SamplerDesc</code> in <code>src/rhi/device.h</code></td></tr>
-  <tr><td>The six sampler settings</td><td><code>samplerDesc</code> in <code>src/rhi/renderContext.cpp</code>; <code>SamplerType</code> in <code>include/rasm/render/resource.h</code></td></tr>
+  <tr><td>The sampler settings</td><td><code>samplerDesc</code> in <code>src/rhi/renderContext.cpp</code>; <code>SamplerType</code> in <code>include/rasm/render/resource.h</code></td></tr>
   <tr><td>glTF sampler mapping</td><td><code>getGltfSamplerType</code> in <code>src/assets/materialImport.cpp</code></td></tr>
   <tr><td>When pixels arrive</td><td><code>AssetLoader::Impl::finishTextureLoad</code> in <code>src/assets/texture.cpp</code>; <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
 </table>

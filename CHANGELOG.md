@@ -51,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - WebGPU keeps Dawn's blob cache on disk, a file per key in `<cacheDir>/webgpu-<backend>-<vendor>-<device>`: a later run makes its pipelines without Tint and DXC, and the three pipelines of each cull mode share one compile (`P46`). `rasm_image_tests --cache-dir <dir>` (EngineConfig::cacheDir), which `tools/image_tests.py --backend webgpu` passes.
 - On a native Dawn, WebGPU takes Dawn's experimental `MultiDrawIndirect` (a draw slot set's records in one call; on Dawn's Vulkan backend only) and timestamps inside passes (GPU timers inside a render pass, and no empty pass per timestamp, `D82`) where the adapter has them; the environment variable `RASM_WEBGPU_CORE=1` keeps to what a browser has.
 - `tools/perf_compare.py --on metal` compares revisions on Metal on a Mac. There the CPU is judged by its instructions per frame, because macOS moves a run between fast and slow cores and the CPU times follow (`P52`).
+- `SamplerType`: twelve more, for a texture that wraps differently in u and in v, such as `LINEAR_REPEAT_CLAMP` (u's mode, then v's). C API 1.31: `RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR` to `RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR`.
 
 ### Changed
 
@@ -87,6 +88,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A glTF texture keeps the wrap mode of each direction (`wrapS` and `wrapT`; both took `wrapS`), and one that gives only `minFilter` takes its filter from it (`B29`). A model cooked before this keeps the old sampler until it is cooked again.
+- A normal map under a rotated or mirrored `KHR_texture_transform`, on a mesh with tangents, was lit from the wrong side (`D26`).
 - A mesh without normals is lit flat, by its triangles' own planes: a glTF primitive without `NORMAL`, as the specification asks (`B26`), one whose morph targets or skin bend it (`B32`), an OBJ file without `vn` lines, and a `createMesh` with zero normals. The last two were lit as if every triangle faced +Z. A model cooked before this keeps its smooth normals until it is cooked again.
 - On Vulkan, a run whose pipelines were all in the pipeline cache no longer rewrites the cache file at exit. Some drivers (KosmicKrisp on macOS) give the same data back in another order, so every run rewrote the whole file.
 - A Vulkan device with a window, made after a headless one in the same process, crashed in vk-bootstrap's surface query: a headless instance now takes the surface extensions too where the loader has them (`B41`).

@@ -84,6 +84,7 @@ namespace rasm
         STORAGE_IMAGE,
     };
 
+    // How a texture is filtered, and what it shows outside 0..1: one mode for u and v, or u's mode and then v's.
     enum class SamplerType
     {
         LINEAR_REPEAT,
@@ -92,6 +93,18 @@ namespace rasm
         NEAREST_REPEAT,
         NEAREST_MIRRORED_REPEAT,
         NEAREST_CLAMP,
+        LINEAR_REPEAT_MIRROR,
+        LINEAR_REPEAT_CLAMP,
+        LINEAR_MIRROR_REPEAT,
+        LINEAR_MIRROR_CLAMP,
+        LINEAR_CLAMP_REPEAT,
+        LINEAR_CLAMP_MIRROR,
+        NEAREST_REPEAT_MIRROR,
+        NEAREST_REPEAT_CLAMP,
+        NEAREST_MIRROR_REPEAT,
+        NEAREST_MIRROR_CLAMP,
+        NEAREST_CLAMP_REPEAT,
+        NEAREST_CLAMP_MIRROR,
         COUNT,
     };
 

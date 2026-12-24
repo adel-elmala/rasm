@@ -587,6 +587,18 @@ float2 applyTextureTransform(TextureTransform transform, float2 uv)
     return float2(dot(transform.matrix.xy, uv), dot(transform.matrix.zw, uv)) + transform.offset;
 }
 
+// A mesh's tangent frame follows its own UVs. A normal map sampled through a transform needs the frame of the transformed
+// ones: its x points where the new u grows, its y where the new v falls (cross(N, T) * w, as glTF has it). Interpolation
+// shortens the normal, and with it the bitangent, so the tangent is scaled alike; the result's length is free, since
+// getNormalFromMap normalizes it. w = 0 (no tangents) stays 0: that frame comes from the sampled UVs.
+float4 transformTangent(TextureTransform transform, float3 normal, float4 tangent)
+{
+    float4 m = transform.matrix;
+    float side = m.x * m.w - m.y * m.z < 0.0 ? -1.0 : 1.0;
+    float3 bitangent = cross(normal, tangent.xyz) * tangent.w;
+    return float4((tangent.xyz * (m.w * length(normal)) + bitangent * m.z) * side, tangent.w * side);
+}
+
 // The UV set one texture asked for, through its KHR_texture_transform. The flag is the same for the whole draw, so the
 // branch is uniform, and a material without transforms does not load them. A shader that reads several textures
 // branches once for all of them instead (fragMain): a branch per texture costs the opaque draws about 6% (05_city).

@@ -1,0 +1,820 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "RASM assets/models/gltf/TextureSettings/generate.py"
+ },
+ "extensionsUsed": [
+  "KHR_texture_transform"
+ ],
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "repeat_repeat",
+   "mesh": 0,
+   "translation": [
+    -2.75,
+    1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "mirror_repeat",
+   "mesh": 1,
+   "translation": [
+    -1.65,
+    1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "clamp_repeat",
+   "mesh": 2,
+   "translation": [
+    -0.5499999999999998,
+    1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "repeat_mirror",
+   "mesh": 3,
+   "translation": [
+    -2.75,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "mirror_mirror",
+   "mesh": 4,
+   "translation": [
+    -1.65,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "clamp_mirror",
+   "mesh": 5,
+   "translation": [
+    -0.5499999999999998,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "repeat_clamp",
+   "mesh": 6,
+   "translation": [
+    -2.75,
+    -1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "mirror_clamp",
+   "mesh": 7,
+   "translation": [
+    -1.65,
+    -1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "clamp_clamp",
+   "mesh": 8,
+   "translation": [
+    -0.5499999999999998,
+    -1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "none_tangents",
+   "mesh": 9,
+   "translation": [
+    1.2,
+    1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "none_derivatives",
+   "mesh": 10,
+   "translation": [
+    2.3,
+    1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "turned_tangents",
+   "mesh": 11,
+   "translation": [
+    1.2,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "turned_derivatives",
+   "mesh": 12,
+   "translation": [
+    2.3,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "mirrored_tangents",
+   "mesh": 13,
+   "translation": [
+    1.2,
+    -1.1,
+    0.0
+   ]
+  },
+  {
+   "name": "mirrored_derivatives",
+   "mesh": 14,
+   "translation": [
+    2.3,
+    -1.1,
+    0.0
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "name": "repeat_repeat",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  },
+  {
+   "name": "mirror_repeat",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 1
+    }
+   ]
+  },
+  {
+   "name": "clamp_repeat",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 2
+    }
+   ]
+  },
+  {
+   "name": "repeat_mirror",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 3
+    }
+   ]
+  },
+  {
+   "name": "mirror_mirror",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 4
+    }
+   ]
+  },
+  {
+   "name": "clamp_mirror",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 5
+    }
+   ]
+  },
+  {
+   "name": "repeat_clamp",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 6
+    }
+   ]
+  },
+  {
+   "name": "mirror_clamp",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 7
+    }
+   ]
+  },
+  {
+   "name": "clamp_clamp",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 4
+     },
+     "indices": 6,
+     "material": 8
+    }
+   ]
+  },
+  {
+   "name": "none_tangents",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 5,
+      "TANGENT": 3
+     },
+     "indices": 6,
+     "material": 9
+    }
+   ]
+  },
+  {
+   "name": "none_derivatives",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 5
+     },
+     "indices": 6,
+     "material": 10
+    }
+   ]
+  },
+  {
+   "name": "turned_tangents",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 2,
+      "TEXCOORD_0": 5,
+      "TANGENT": 3
+     },
+     "indices": 6,
+     "material": 11
+    }
+   ]
+  },
+  {
+   "name": "turned_derivatives",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 2,
+      "TEXCOORD_0": 5
+     },
+     "indices": 6,
+     "material": 12
+    }
+   ]
+  },
+  {
+   "name": "mirrored_tangents",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 5,
+      "TANGENT": 3
+     },
+     "indices": 6,
+     "material": 13
+    }
+   ]
+  },
+  {
+   "name": "mirrored_derivatives",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 5
+     },
+     "indices": 6,
+     "material": 14
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "repeat_repeat",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "mirror_repeat",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "clamp_repeat",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 2
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "repeat_mirror",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "mirror_mirror",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "clamp_mirror",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 5
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "repeat_clamp",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 6
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "mirror_clamp",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 7
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "clamp_clamp",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 8
+    },
+    "metallicFactor": 0.0,
+    "roughnessFactor": 1.0
+   }
+  },
+  {
+   "name": "none_tangents",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9
+   }
+  },
+  {
+   "name": "none_derivatives",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9
+   }
+  },
+  {
+   "name": "turned_tangents",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9,
+    "extensions": {
+     "KHR_texture_transform": {
+      "rotation": -1.0471975511965976,
+      "offset": [
+       0.6830127018922192,
+       -0.1830127018922194
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "turned_derivatives",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9,
+    "extensions": {
+     "KHR_texture_transform": {
+      "rotation": -1.0471975511965976,
+      "offset": [
+       0.6830127018922192,
+       -0.1830127018922194
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "mirrored_tangents",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9,
+    "extensions": {
+     "KHR_texture_transform": {
+      "scale": [
+       -1.0,
+       1.0
+      ],
+      "offset": [
+       1.0,
+       0.0
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "mirrored_derivatives",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.6,
+     0.6,
+     0.65,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.6
+   },
+   "normalTexture": {
+    "index": 9,
+    "extensions": {
+     "KHR_texture_transform": {
+      "scale": [
+       -1.0,
+       1.0
+      ],
+      "offset": [
+       1.0,
+       0.0
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 1,
+   "source": 0
+  },
+  {
+   "sampler": 2,
+   "source": 0
+  },
+  {
+   "sampler": 3,
+   "source": 0
+  },
+  {
+   "sampler": 4,
+   "source": 0
+  },
+  {
+   "sampler": 5,
+   "source": 0
+  },
+  {
+   "sampler": 6,
+   "source": 0
+  },
+  {
+   "sampler": 7,
+   "source": 0
+  },
+  {
+   "sampler": 8,
+   "source": 0
+  },
+  {
+   "sampler": 9,
+   "source": 1
+  }
+ ],
+ "samplers": [
+  {
+   "wrapS": 10497,
+   "wrapT": 10497,
+   "magFilter": 9729,
+   "minFilter": 9987
+  },
+  {
+   "wrapS": 33648,
+   "wrapT": 10497,
+   "magFilter": 9728
+  },
+  {
+   "wrapS": 33071,
+   "wrapT": 10497,
+   "magFilter": 9729,
+   "minFilter": 9987
+  },
+  {
+   "wrapS": 10497,
+   "wrapT": 33648,
+   "minFilter": 9728
+  },
+  {
+   "wrapS": 33648,
+   "wrapT": 33648,
+   "magFilter": 9729,
+   "minFilter": 9987
+  },
+  {
+   "wrapS": 33071,
+   "wrapT": 33648,
+   "magFilter": 9728
+  },
+  {
+   "wrapS": 10497,
+   "wrapT": 33071,
+   "magFilter": 9729,
+   "minFilter": 9987
+  },
+  {
+   "wrapS": 33648,
+   "wrapT": 33071,
+   "minFilter": 9728
+  },
+  {
+   "wrapS": 33071,
+   "wrapT": 33071,
+   "magFilter": 9729,
+   "minFilter": 9987
+  },
+  {
+   "wrapS": 10497,
+   "wrapT": 10497,
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "images": [
+  {
+   "name": "flag",
+   "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAOElEQVR42mO4o6GhEXCHWLTAhgGo4TXRgBoa5LABGmgg2Unk+4FmGmjvB1pqoE1aerZFjkgE1AAAlwwTD91BYcwAAAAASUVORK5CYII="
+  },
+  {
+   "name": "dome",
+   "uri": "data:image/png;base64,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"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    -0.5,
+    -0.5,
+    0.0
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.0
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 6,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 48,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 96,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 144,
+   "byteLength": 64
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 208,
+   "byteLength": 32
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 240,
+   "byteLength": 32
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 272,
+   "byteLength": 12
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 284,
+   "uri": "data:application/octet-stream;base64,AAAAvwAAAL8AAAAAAAAAPwAAAL8AAAAAAAAAPwAAAD8AAAAAAAAAvwAAAD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/Os0TvzrNE786zRM/Os0TPzrNE786zRM/Os0TPzrNEz86zRM/Os0TvzrNEz86zRM/AACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAPwAAgL8AAABAAAAAQAAAAEAAAABAAACAvwAAgL8AAIC/AAAAAAAAgD8AAIA/AACAPwAAgD8AAAAAAAAAAAAAAAAAAAEAAgAAAAIAAwA="
+  }
+ ]
+}

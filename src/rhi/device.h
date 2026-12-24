@@ -30,7 +30,8 @@ namespace rasm::rhi
         Filter          magFilter           = Filter::LINEAR;
         Filter          minFilter           = Filter::LINEAR;
         Filter          mipFilter           = Filter::LINEAR;
-        AddressMode     addressMode         = AddressMode::REPEAT;
+        AddressMode     addressU            = AddressMode::REPEAT;
+        AddressMode     addressV            = AddressMode::REPEAT;
         float           maxAnisotropy       = 1.0f;
     };
 

@@ -87,6 +87,8 @@ float3 getDebugNormal(GpuPtr<MaterialData> model, float3 position, float3 normal
     if (hasTexture(material.normalTextureIndex))
     {
         float2 uv = getTextureUV(model, TRANSFORM_NORMAL, material.normalTextureCoordinate, uv0, uv1, uv2);
+        if (((*model).flags & MATERIAL_TEXTURE_TRANSFORM) != 0)
+            tangent = transformTangent((*model).textureTransforms[TRANSFORM_NORMAL], normal, tangent);
         n = getNormalFromMap(getTexture(material.normalTextureIndex), uv, position, normal, tangent, material.scale, ((*model).flags & MATERIAL_NORMAL_XY) != 0);
     }
     n = normalize(n);

@@ -489,14 +489,13 @@ namespace rasm::rhi
     Sampler *MetalDevice::createSampler(const SamplerDesc &desc)
     {
         AutoreleaseScope scope;
-        const MTL::SamplerAddressMode address = toAddressMode(desc.addressMode);
         auto *samplerDesc = MTL::SamplerDescriptor::alloc()->init();
         samplerDesc->setMagFilter(desc.magFilter == Filter::LINEAR ? MTL::SamplerMinMagFilterLinear : MTL::SamplerMinMagFilterNearest);
         samplerDesc->setMinFilter(desc.minFilter == Filter::LINEAR ? MTL::SamplerMinMagFilterLinear : MTL::SamplerMinMagFilterNearest);
         samplerDesc->setMipFilter(desc.mipFilter == Filter::LINEAR ? MTL::SamplerMipFilterLinear : MTL::SamplerMipFilterNearest);
-        samplerDesc->setSAddressMode(address);
-        samplerDesc->setTAddressMode(address);
-        samplerDesc->setRAddressMode(address);
+        samplerDesc->setSAddressMode(toAddressMode(desc.addressU));
+        samplerDesc->setTAddressMode(toAddressMode(desc.addressV));
+        samplerDesc->setRAddressMode(toAddressMode(desc.addressU));
         samplerDesc->setMaxAnisotropy(static_cast<NS::UInteger>(std::clamp(desc.maxAnisotropy, 1.0f, 16.0f)));
         samplerDesc->setSupportArgumentBuffers(true);
         samplerDesc->setLabel(toNSString(desc.name));

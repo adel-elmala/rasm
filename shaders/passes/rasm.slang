@@ -479,6 +479,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
         info.baseColorUV            = applyTextureTransform((*model).textureTransforms[TRANSFORM_BASE_COLOR], info.baseColorUV);
         info.metallicRoughnessUV    = applyTextureTransform((*model).textureTransforms[TRANSFORM_METALLIC_ROUGHNESS], info.metallicRoughnessUV);
         info.normalUV               = applyTextureTransform((*model).textureTransforms[TRANSFORM_NORMAL], info.normalUV);
+        info.vTangent               = transformTangent((*model).textureTransforms[TRANSFORM_NORMAL], input.worldNormal, input.worldTangent);
         info.occlusionUV            = applyTextureTransform((*model).textureTransforms[TRANSFORM_OCCLUSION], info.occlusionUV);
         info.emissiveUV             = applyTextureTransform((*model).textureTransforms[TRANSFORM_EMISSIVE], info.emissiveUV);
     }

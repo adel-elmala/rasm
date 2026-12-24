@@ -16,6 +16,7 @@
 #include <cassert>
 #include <chrono>
 #include <deque>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -249,21 +250,38 @@ namespace rasm
 
         rhi::SamplerDesc samplerDesc(SamplerType type)
         {
-            switch (type)
+            struct Row
             {
-            case SamplerType::LINEAR_MIRRORED_REPEAT:
-                return {.name = "Linear Mirrored Repeat Sampler", .addressMode = rhi::AddressMode::MIRRORED_REPEAT, .maxAnisotropy = 8.0f};
-            case SamplerType::LINEAR_CLAMP:
-                return {.name = "Linear Clamp Sampler", .addressMode = rhi::AddressMode::CLAMP_TO_EDGE, .maxAnisotropy = 8.0f};
-            case SamplerType::NEAREST_REPEAT:
-                return {.name = "Nearest Repeat Sampler", .magFilter = rhi::Filter::NEAREST, .minFilter = rhi::Filter::NEAREST, .mipFilter = rhi::Filter::NEAREST};
-            case SamplerType::NEAREST_MIRRORED_REPEAT:
-                return {.name = "Nearest Mirrored Repeat Sampler", .magFilter = rhi::Filter::NEAREST, .minFilter = rhi::Filter::NEAREST, .mipFilter = rhi::Filter::NEAREST, .addressMode = rhi::AddressMode::MIRRORED_REPEAT};
-            case SamplerType::NEAREST_CLAMP:
-                return {.name = "Nearest Clamp Sampler", .magFilter = rhi::Filter::NEAREST, .minFilter = rhi::Filter::NEAREST, .mipFilter = rhi::Filter::NEAREST, .addressMode = rhi::AddressMode::CLAMP_TO_EDGE};
-            default:
-                return {.name = "Linear Repeat Sampler", .maxAnisotropy = 8.0f};
-            }
+                const char *name;
+                bool nearest;
+                rhi::AddressMode u;
+                rhi::AddressMode v;
+            };
+            // In SamplerType's order.
+            static const Row ROWS[] = {
+                {"Linear Repeat Sampler", false, rhi::AddressMode::REPEAT, rhi::AddressMode::REPEAT},
+                {"Linear Mirrored Repeat Sampler", false, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::MIRRORED_REPEAT},
+                {"Linear Clamp Sampler", false, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Nearest Repeat Sampler", true, rhi::AddressMode::REPEAT, rhi::AddressMode::REPEAT},
+                {"Nearest Mirrored Repeat Sampler", true, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::MIRRORED_REPEAT},
+                {"Nearest Clamp Sampler", true, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Linear Repeat Mirror Sampler", false, rhi::AddressMode::REPEAT, rhi::AddressMode::MIRRORED_REPEAT},
+                {"Linear Repeat Clamp Sampler", false, rhi::AddressMode::REPEAT, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Linear Mirror Repeat Sampler", false, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::REPEAT},
+                {"Linear Mirror Clamp Sampler", false, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Linear Clamp Repeat Sampler", false, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::REPEAT},
+                {"Linear Clamp Mirror Sampler", false, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::MIRRORED_REPEAT},
+                {"Nearest Repeat Mirror Sampler", true, rhi::AddressMode::REPEAT, rhi::AddressMode::MIRRORED_REPEAT},
+                {"Nearest Repeat Clamp Sampler", true, rhi::AddressMode::REPEAT, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Nearest Mirror Repeat Sampler", true, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::REPEAT},
+                {"Nearest Mirror Clamp Sampler", true, rhi::AddressMode::MIRRORED_REPEAT, rhi::AddressMode::CLAMP_TO_EDGE},
+                {"Nearest Clamp Repeat Sampler", true, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::REPEAT},
+                {"Nearest Clamp Mirror Sampler", true, rhi::AddressMode::CLAMP_TO_EDGE, rhi::AddressMode::MIRRORED_REPEAT},
+            };
+            static_assert(std::size(ROWS) == static_cast<size_t>(SamplerType::COUNT));
+            const Row &row = ROWS[static_cast<size_t>(type)];
+            const rhi::Filter filter = row.nearest ? rhi::Filter::NEAREST : rhi::Filter::LINEAR;
+            return {.name = row.name, .magFilter = filter, .minFilter = filter, .mipFilter = filter, .addressU = row.u, .addressV = row.v, .maxAnisotropy = row.nearest ? 1.0f : 8.0f};
         }
 
         // A stale handle (its object was destroyed, maybe its slot reused) fails like one that was never made.

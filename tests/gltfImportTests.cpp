@@ -3,6 +3,8 @@
 #include "doctest/doctest.h"
 #include "platform/paths.h"
 
+#include "tiny_gltf.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -225,4 +227,37 @@ TEST_CASE("a glTF that requires an unsupported extension does not load, one that
     CHECK_FALSE(importGltf(buffer, views, R"("extensionsUsed":["EXT_meshopt_compression"],"extensionsRequired":["EXT_meshopt_compression"],)" + rest).loaded);
     CHECK(importGltf(buffer, views, R"("extensionsUsed":["EXT_meshopt_compression","KHR_materials_sheen"],)" + rest).loaded);
     CHECK(importGltf(buffer, views, R"("extensionsUsed":["KHR_texture_transform"],"extensionsRequired":["KHR_texture_transform"],)" + rest).loaded);
+}
+
+TEST_CASE("a glTF sampler keeps the wrap mode of each direction, and one filter")
+{
+    tinygltf::Model model;
+    auto getType = [&](int wrapS, int wrapT, int magFilter, int minFilter)
+    {
+        tinygltf::Sampler sampler;
+        sampler.wrapS = wrapS;
+        sampler.wrapT = wrapT;
+        sampler.magFilter = magFilter;
+        sampler.minFilter = minFilter;
+        model.samplers = {sampler};
+        return rasm::getGltfSamplerType(model, 0);
+    };
+    const int repeat = TINYGLTF_TEXTURE_WRAP_REPEAT;
+    const int mirror = TINYGLTF_TEXTURE_WRAP_MIRRORED_REPEAT;
+    const int clamp = TINYGLTF_TEXTURE_WRAP_CLAMP_TO_EDGE;
+    const int linear = TINYGLTF_TEXTURE_FILTER_LINEAR;
+    const int nearest = TINYGLTF_TEXTURE_FILTER_NEAREST;
+
+    CHECK(rasm::getGltfSamplerType(model, -1) == rasm::SamplerType::LINEAR_REPEAT);
+    CHECK(getType(repeat, repeat, -1, -1) == rasm::SamplerType::LINEAR_REPEAT);
+    CHECK(getType(mirror, mirror, linear, -1) == rasm::SamplerType::LINEAR_MIRRORED_REPEAT);
+    CHECK(getType(clamp, clamp, linear, -1) == rasm::SamplerType::LINEAR_CLAMP);
+    CHECK(getType(repeat, clamp, linear, -1) == rasm::SamplerType::LINEAR_REPEAT_CLAMP);
+    CHECK(getType(clamp, repeat, linear, -1) == rasm::SamplerType::LINEAR_CLAMP_REPEAT);
+    CHECK(getType(mirror, clamp, nearest, -1) == rasm::SamplerType::NEAREST_MIRROR_CLAMP);
+    CHECK(getType(repeat, mirror, nearest, linear) == rasm::SamplerType::NEAREST_REPEAT_MIRROR);
+    // minFilter decides only when there is no magFilter.
+    CHECK(getType(repeat, repeat, -1, TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR) == rasm::SamplerType::NEAREST_REPEAT);
+    CHECK(getType(repeat, repeat, -1, TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST) == rasm::SamplerType::LINEAR_REPEAT);
+    CHECK(getType(repeat, repeat, linear, nearest) == rasm::SamplerType::LINEAR_REPEAT);
 }

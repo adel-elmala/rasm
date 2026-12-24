@@ -651,11 +651,10 @@ namespace rasm::rhi
 
     Sampler *WebGPUDevice::createSampler(const SamplerDesc &desc)
     {
-        const WGPUAddressMode address = toAddressMode(desc.addressMode);
         const WGPUSamplerDescriptor samplerDesc = {.label = toStringView(desc.name),
-                                                   .addressModeU = address,
-                                                   .addressModeV = address,
-                                                   .addressModeW = address,
+                                                   .addressModeU = toAddressMode(desc.addressU),
+                                                   .addressModeV = toAddressMode(desc.addressV),
+                                                   .addressModeW = toAddressMode(desc.addressU),
                                                    .magFilter = desc.magFilter == Filter::LINEAR ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
                                                    .minFilter = desc.minFilter == Filter::LINEAR ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
                                                    .mipmapFilter = desc.mipFilter == Filter::LINEAR ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest,

@@ -85,6 +85,7 @@ PR_SUITE = [
     "render_graph", "compute",                                  # examples 01 and 04's graphs
     "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
     "no_light", "flat_normals",                                 # a mesh without normals
+    "texture_settings",                                         # sampler wrap modes, a turned normal map
     "msaa4", "points_msaa4",                                    # MSAA, alpha-to-coverage
     "labels_taa",                                               # TAA, labels
     "mesh_helmet",                                              # mesh shaders

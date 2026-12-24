@@ -48,7 +48,7 @@ namespace rasm
     ImportMaterial  readGltfMaterial(const tinygltf::Model& model, int materialIndex);
     // What a texture in this slot holds: color (sRGB), data, a normal map or occlusion.
     KtxSlot     getKtxSlot(PbrSlot slot);
-    // A glTF sampler as one of the shared samplers: wrapS for both axes, magFilter for every filter.
+    // A glTF sampler as one of the shared samplers: wrapS for u, wrapT for v, and one filter for near and far.
     SamplerType getGltfSamplerType(const tinygltf::Model& model, int samplerIndex);
     uint64_t    getKtxSlotKey(int image, KtxSlot slot);
     uint64_t    getKtxImageKey(int image, Format format);

@@ -45,7 +45,19 @@ namespace
     static_assert(RASM_SAMPLER_TYPE_NEAREST_REPEAT == static_cast<uint32_t>(SamplerType::NEAREST_REPEAT));
     static_assert(RASM_SAMPLER_TYPE_NEAREST_MIRRORED_REPEAT == static_cast<uint32_t>(SamplerType::NEAREST_MIRRORED_REPEAT));
     static_assert(RASM_SAMPLER_TYPE_NEAREST_CLAMP == static_cast<uint32_t>(SamplerType::NEAREST_CLAMP));
-    static_assert(RASM_SAMPLER_TYPE_NEAREST_CLAMP + 1 == static_cast<uint32_t>(SamplerType::COUNT));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR == static_cast<uint32_t>(SamplerType::LINEAR_REPEAT_MIRROR));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_REPEAT_CLAMP == static_cast<uint32_t>(SamplerType::LINEAR_REPEAT_CLAMP));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_MIRROR_REPEAT == static_cast<uint32_t>(SamplerType::LINEAR_MIRROR_REPEAT));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_MIRROR_CLAMP == static_cast<uint32_t>(SamplerType::LINEAR_MIRROR_CLAMP));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_CLAMP_REPEAT == static_cast<uint32_t>(SamplerType::LINEAR_CLAMP_REPEAT));
+    static_assert(RASM_SAMPLER_TYPE_LINEAR_CLAMP_MIRROR == static_cast<uint32_t>(SamplerType::LINEAR_CLAMP_MIRROR));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_REPEAT_MIRROR == static_cast<uint32_t>(SamplerType::NEAREST_REPEAT_MIRROR));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_REPEAT_CLAMP == static_cast<uint32_t>(SamplerType::NEAREST_REPEAT_CLAMP));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_MIRROR_REPEAT == static_cast<uint32_t>(SamplerType::NEAREST_MIRROR_REPEAT));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_MIRROR_CLAMP == static_cast<uint32_t>(SamplerType::NEAREST_MIRROR_CLAMP));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_CLAMP_REPEAT == static_cast<uint32_t>(SamplerType::NEAREST_CLAMP_REPEAT));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR == static_cast<uint32_t>(SamplerType::NEAREST_CLAMP_MIRROR));
+    static_assert(RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR + 1 == static_cast<uint32_t>(SamplerType::COUNT));
     static_assert(RASM_PIPELINE_STAGE_COMPUTE == static_cast<uint32_t>(PipelineStage::COMPUTE));
     static_assert(RASM_PIPELINE_STAGE_GRAPHICS == static_cast<uint32_t>(PipelineStage::GRAPHICS));
     static_assert(RASM_PIPELINE_STAGE_HOST == static_cast<uint32_t>(PipelineStage::HOST));
@@ -261,7 +273,7 @@ uint32_t RASM_CALL rasm_add_bindless_texture(rasm_renderer *renderer, rasm_textu
 try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(texture.id, __func__, "texture") || !c::checkEnum(sampler, RASM_SAMPLER_TYPE_NEAREST_CLAMP + 1, __func__, "sampler"))
+    if (r == nullptr || !c::checkHandle(texture.id, __func__, "texture") || !c::checkEnum(sampler, RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR + 1, __func__, "sampler"))
         return RASM_INVALID_INDEX;
     return r->addBindlessTexture(r->getBindlessDescriptorSet(), c::toCpp(texture), static_cast<SamplerType>(sampler));
 }
