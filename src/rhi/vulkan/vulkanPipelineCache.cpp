@@ -94,7 +94,13 @@ namespace rasm::rhi
             data.clear();
             cache = createCache(vk, device, data);
         }
-        loadedChecksum = checksum(data.data(), data.size());
+    }
+
+    // What the driver says of each pipeline it made: whether the cache had it.
+    void VulkanPipelineCache::addFeedback(const VkPipelineCreationFeedback &feedback)
+    {
+        constexpr VkPipelineCreationFeedbackFlags HIT = VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT | VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT;
+        grown = grown || (feedback.flags & HIT) != HIT;
     }
 
     void VulkanPipelineCache::save(const VolkDeviceTable &vk, VkDevice device)
@@ -103,28 +109,30 @@ namespace rasm::rhi
 
         if (cache == VK_NULL_HANDLE)
             return;
-        std::vector<uint8_t> data = getCacheData(vk, device, cache);
-        if (!data.empty() && checksum(data.data(), data.size()) != loadedChecksum)
+        // The data itself does not say whether it changed: some drivers (KosmicKrisp) give the same pipelines back in
+        // another order on each run. So a run whose pipelines were all in the cache neither reads nor writes it here.
+        if (grown)
         {
             // Another run may have saved since this one loaded; merging keeps its pipelines too.
             std::vector<uint8_t> saved;
-            if (readCacheFile(path, PIPELINE_CACHE_MAGIC, PIPELINE_CACHE_VERSION, identity, saved) == CacheFileStatus::OK && matchesDevice(saved, vendorID, deviceID, uuid) &&
-                checksum(saved.data(), saved.size()) != loadedChecksum)
+            if (readCacheFile(path, PIPELINE_CACHE_MAGIC, PIPELINE_CACHE_VERSION, identity, saved) == CacheFileStatus::OK && matchesDevice(saved, vendorID, deviceID, uuid))
             {
                 VkPipelineCache other = createCache(vk, device, saved);
-                if (other != VK_NULL_HANDLE && vk.vkMergePipelineCaches(device, cache, 1, &other) == VK_SUCCESS)
-                    data = getCacheData(vk, device, cache);
+                if (other != VK_NULL_HANDLE && vk.vkMergePipelineCaches(device, cache, 1, &other) != VK_SUCCESS)
+                    spdlog::warn("Failed to merge the pipeline cache with {}.", pathToUtf8(path));
                 if (other != VK_NULL_HANDLE)
                     vk.vkDestroyPipelineCache(device, other, nullptr);
             }
+            const std::vector<uint8_t> data = getCacheData(vk, device, cache);
 
+            // Equal to the file's on a driver that gives no feedback and keeps the order: not written again.
             std::error_code error;
             if (data.size() > MAX_PIPELINE_CACHE_BYTES)
             {
                 std::filesystem::remove(path, error);
                 spdlog::info("Pipeline cache: over {} MiB, removed; the next run starts a new one.", MAX_PIPELINE_CACHE_BYTES >> 20);
             }
-            else if (!data.empty() && writeCacheFile(path, PIPELINE_CACHE_MAGIC, PIPELINE_CACHE_VERSION, identity, data.data(), data.size()))
+            else if (!data.empty() && data != saved && writeCacheFile(path, PIPELINE_CACHE_MAGIC, PIPELINE_CACHE_VERSION, identity, data.data(), data.size()))
             {
                 spdlog::info("Pipeline cache: saved {} KiB", data.size() >> 10);
             }

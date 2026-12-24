@@ -9,7 +9,7 @@ The open findings: known bugs, design limits, slow spots and code to clean up. E
 | **P** | Performance |
 | **C** | Code health |
 
-**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B57`, `D88`, `P53` and `C26`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
+**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B57`, `D88`, `P54` and `C26`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
 
 **Confidence.** *Confirmed* means the failure follows from the code as read, or was seen. *Measured* has numbers behind it. *Likely* needs a check at run time before it is fixed. *Design* is a known limit, with the reason and a way out.
 
@@ -224,6 +224,8 @@ Links name the file, and the text names the function, because line numbers move.
 **P35 — `29_point_streaming` has one 14 ms frame at its start.** Its second frame waits 14 ms, and it is not the clearing of new video memory that made other examples wait (the same with every buffer unmapped). Where all of video memory is host-visible, a new 64 or 128 MiB VMA block is still cleared like a big buffer. *Measured* on an RTX 3060 on Windows, not on the Mac; the cause of 29's frame is not known.
 
 **P37 — A scene file's JSON parse is most of its load.** `05_city`'s 145,628 entities (25.6 MB) load in 490 ms (Release): 20 ms reading the file, 420 ms in `parseSceneFile` (nlohmann's DOM, then the checks), 45 ms making the objects. Fix direction, if a game's levels need it: nlohmann's SAX interface straight into `SceneFileData`, or a binary form beside the JSON. *Measured* (2026-12-01).
+
+**P53 — Every start reads and checks the whole pipeline cache file.** `VulkanPipelineCache::load` ([vulkanPipelineCache.cpp](../src/rhi/vulkan/vulkanPipelineCache.cpp)) reads the file, checks its checksum byte by byte and hands it all to the driver, whatever part the start needs. The examples of one build folder share one file, and most of them once make it 38 MB; `00_hello_scene` alone needs 4.5 MB. With a file of 57 MB `00_hello_scene`'s first complete frame comes 330 ms later than with 4.5 MB in Debug (936 against 604 ms) and 64 ms later in Release (386 against 322 ms; M4 Pro, KosmicKrisp, headless), while the file saves this driver's start 15 to 50 ms, since macOS keeps the compiled shaders itself. The checksum must stay: a driver may crash on damaged data. Fix direction: a checksum that takes 8 bytes a step (a new version of the cache files and the shader pack), or a file per application. *Measured* (2026-12-25).
 
 ### Backends and measuring
 

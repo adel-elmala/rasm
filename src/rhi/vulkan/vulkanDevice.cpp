@@ -1126,9 +1126,11 @@ namespace rasm::rhi
             .sampleShadingEnable = VK_FALSE,
             .alphaToCoverageEnable = desc.alphaToCoverage ? VK_TRUE : VK_FALSE};
 
+        VkPipelineCreationFeedback feedback = {};
+        const VkPipelineCreationFeedbackCreateInfo feedbackInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pNext = &pipelineRenderingInfo, .pPipelineCreationFeedback = &feedback};
         VkGraphicsPipelineCreateInfo pipelineInfo = {
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-            .pNext = &pipelineRenderingInfo,
+            .pNext = &feedbackInfo,
             .stageCount = stageCount,
             .pStages = stages,
             .pVertexInputState = mesh ? nullptr : &vertexInputInfo,
@@ -1148,6 +1150,7 @@ namespace rasm::rhi
             spdlog::error("Failed to create graphics pipeline. Error: {}", toVkResultString(result));
             return nullptr;
         }
+        pipelineCache.addFeedback(feedback);
 
         setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<uint64_t>(vkPipeline), desc.name);
 
@@ -1163,8 +1166,11 @@ namespace rasm::rhi
     {
         const VkPipelineLayout pipelineLayout = static_cast<VulkanDescriptorSetLayout *>(layout)->pipelineLayout;
 
+        VkPipelineCreationFeedback feedback = {};
+        const VkPipelineCreationFeedbackCreateInfo feedbackInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO, .pPipelineCreationFeedback = &feedback};
         VkComputePipelineCreateInfo pipelineInfo = {
             .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .pNext = &feedbackInfo,
             .stage = {
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                 .stage = VK_SHADER_STAGE_COMPUTE_BIT,
@@ -1180,6 +1186,7 @@ namespace rasm::rhi
             spdlog::error("Failed to create compute pipeline. Error: {}", toVkResultString(result));
             return nullptr;
         }
+        pipelineCache.addFeedback(feedback);
 
         setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<uint64_t>(vkPipeline), desc.name);
 
