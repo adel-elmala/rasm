@@ -2156,7 +2156,9 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
-        {.name = "texture_settings", .build = buildTextureSettings},
+        // Hard texel edges everywhere, which lavapipe softens (C26): 3.2 % of the pixels past 16 levels on an Apple M4, but
+        // 0.13 % past 48, where one quad with a wrong wrap mode or a wrongly lit dome is 0.7 % or more.
+        {.name = "texture_settings", .build = buildTextureSettings, .d3d12Threshold = 48, .d3d12Fraction = 0.003},
         {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpuThreshold = 16, .webgpuFraction = 0.0067, .metalThreshold = 16,
          .metalFraction = 0.0104},
         {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.0141},
