@@ -33,6 +33,16 @@ machine awake (caffeinate): asleep, it runs only for moments, and the times mean
 The table is printed, and written as Markdown with --out (for the PR body). The exit code is 1 when anything is flagged.
 Delete build/perf and run `git worktree prune` to free the space.
 
+    python tools/perf_compare.py --on metal               # on a Mac: the same comparison of revisions, on Metal
+
+--on metal builds the revisions with -DRASM_METAL=ON into build/perf/<sha>-metal and runs them on Metal. The reference is then
+the last commit of Metal's bring-up (METAL_REFERENCE), since v0.1.0 has no Metal. Use it on a Mac, where the Vulkan
+driver's own time hides much of RASM's.
+
+On a Mac the CPU times say little: macOS moves a program that waits often to the slow efficiency cores, which makes them up
+to 6 times larger for the same work (P52). So there the CPU is judged by the instructions it runs per frame, over all of
+the program's threads, which one build repeats within 0.2 % on either kind of core. The CPU times are in the table and never flagged.
+
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
     python tools/perf_compare.py --backend metal          # on a Mac: Vulkan (MoltenVK) and Metal 4
@@ -50,11 +60,14 @@ the examples on both backends (the examples' --stats-timers; median of the runs'
 """
 
 import argparse
+import ctypes
 import json
 import os
 import statistics
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -69,8 +82,13 @@ WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "0
 METAL_WORKLOADS = BACKEND_WORKLOADS
 PRESET = "macOS-release" if sys.platform == "darwin" else "x64-release"
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
-OPTIONAL_METRICS = {"cpuThreadMs"}  # older than phase 6 PR 2
+NOT_FLAGGED = set()
+if sys.platform == "darwin":
+    METRICS.append(("cpuInstructions", "CPU, million instructions"))
+    NOT_FLAGGED = {"cpuWorkMs", "cpuThreadMs"}
+OPTIONAL_METRICS = {"cpuThreadMs"}  # not in a revision older than phase 6 PR 2
 LIMIT_PERCENT = 1.0
+METAL_REFERENCE = "27ef19a1f91c"  # phase 6 PR 17, the last of Metal's bring-up
 PAGE_BYTES = 16384  # the largest page of the machines measured (Apple silicon); a multiple of the others' 4096
 
 
@@ -138,6 +156,47 @@ def keep_awake():
         subprocess.Popen(["caffeinate", "-s", "-i", "-w", str(os.getpid())])
 
 
+# The instructions a process has run on a Mac, on either kind of core (rusage_info_v6's ri_instructions, word 31).
+def instructions(pid):
+    info = (ctypes.c_uint64 * 64)()
+    return info[31] if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 6, ctypes.byref(info)) == 0 else None
+
+
+# Runs a command like subprocess.run, and on a Mac also gives its instructions per millisecond, in millions, from 45 to
+# 92 % of the run: after the loads, before the last frame is written. None elsewhere.
+def run_watched(command, cwd, env, timeout):
+    proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    samples = []
+    ended = threading.Event()
+
+    def watch():
+        while not ended.wait(0.02):
+            count = instructions(proc.pid)
+            if count is not None:
+                samples.append((time.monotonic(), count))
+
+    watcher = threading.Thread(target=watch)
+    if sys.platform == "darwin":
+        watcher.start()
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    finally:
+        ended.set()
+        if watcher.is_alive():
+            watcher.join()
+    rate = None
+    if len(samples) > 1:
+        start, length = samples[0][0], samples[-1][0] - samples[0][0]
+        window = [sample for sample in samples if 0.45 <= (sample[0] - start) / length <= 0.92]
+        if len(window) > 1:
+            rate = (window[-1][1] - window[0][1]) / 1e6 / ((window[-1][0] - window[0][0]) * 1000.0)
+    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr), rate
+
+
 # backend: the --backend a backend build's workload runs with (None: a build of the default backend, run as it is).
 def run(sha, example, args, backend=None, build_backend=None, env=None):
     exe = executable(sha, example, build_backend)
@@ -155,7 +214,7 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     if args.timers and not example.startswith("backend_"):
         command += ["--stats-timers"]
     try:
-        proc = subprocess.run(command, cwd=exe.parent, capture_output=True, text=True, errors="replace", timeout=900, env=env)
+        proc, instruction_rate = run_watched(command, exe.parent, env, 900)
     except subprocess.TimeoutExpired as e:
         output = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         sys.exit(f"{example} ({sha[:12]}) did not end within 900 s; its last output:\n{output[-3000:]}")
@@ -164,12 +223,14 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     if proc.returncode != 0:
         sys.exit(f"{example} ({sha[:12]}) failed with exit code {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
     frames = json.loads(stats.read_text(encoding="utf-8"))
-    missing = [key for key, _ in METRICS if not frames.get(key) and key not in OPTIONAL_METRICS]
+    missing = [key for key, _ in METRICS if key != "cpuInstructions" and not frames.get(key) and key not in OPTIONAL_METRICS]
     if missing:
         sys.exit(f"{example} ({sha[:12]}) wrote no {', '.join(missing)} values")
     values = {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
     for name, times in frames.get("timers", {}).items():
         values["timer:" + name] = statistics.median(times)
+    if instruction_rate is not None and frames.get("cpuFrameMs"):
+        values["cpuInstructions"] = instruction_rate * statistics.mean(frames["cpuFrameMs"])
     return values
 
 
@@ -293,6 +354,7 @@ def main():
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--out", help="also write the table as Markdown to this file")
     parser.add_argument("--backend", help="d3d12, webgpu, d3d12,webgpu or metal: compare the head on Vulkan and on these backends instead of revisions")
+    parser.add_argument("--on", choices=["metal"], help="compare the revisions on this backend instead of Vulkan (a Mac)")
     parser.add_argument("--dawn", default="d3d12,vulkan", help="with --backend webgpu: Dawn's backends, an arm each (default d3d12,vulkan)")
     parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
     parser.add_argument("--timers", action="store_true", help="with --backend: also a table of the examples' GPU timers")
@@ -307,6 +369,10 @@ def main():
         sys.exit("--warp is for --backend d3d12")
     if not set(args.dawn.split(",")) <= {"d3d12", "vulkan"}:
         sys.exit("--dawn takes d3d12, vulkan or both")
+    if args.on and args.backend:
+        sys.exit("--on compares revisions on one backend, --backend compares backends: take one")
+    if args.on and sys.platform != "darwin":
+        sys.exit("--on metal needs a Mac")
     if args.timers and not args.backend:
         sys.exit("--timers is for --backend")
     keep_awake()
@@ -317,7 +383,7 @@ def main():
     examples = [e for e in args.examples.split(",") if e]
     arms = [("base", resolve(args.base)), ("head", resolve(args.head))]
     if args.reference != "none":
-        reference = find_reference(arms[1][1]) if args.reference == "auto" else resolve(args.reference)
+        reference = resolve(args.reference) if args.reference != "auto" else resolve(METAL_REFERENCE) if args.on else find_reference(arms[1][1])
         if reference is None:
             sys.exit(f"no commit in {args.head}'s history adds {SCRIPT}; pass --reference <rev> or none")
         arms.append(("reference", reference))
@@ -327,7 +393,7 @@ def main():
         print(f"{name:<10} {sha[:12]}  {git('log', '-1', '--format=%s', sha)}")
 
     for sha in sorted({sha for _, sha in arms}):
-        build(sha, examples)
+        build(sha, examples, args.on)
 
     results = {(name, example): {key: [] for key, _ in METRICS} for name, _ in arms for example in examples}
     for round_index in range(args.rounds):
@@ -335,8 +401,8 @@ def main():
         print(f"round {round_index + 1}/{args.rounds}: {' '.join(name for name, _ in order)}", flush=True)
         for example in examples:
             for name, sha in order:
-                for key, value in run(sha, example, args, env=stack_padding(round_index)).items():
-                    results[(name, example)][key].append(value)
+                for key, value in run(sha, example, args, args.on, args.on, stack_padding(round_index)).items():
+                    results[(name, example)].setdefault(key, []).append(value)
 
     has_reference = len(arms) == 3
     header = "| Example | Time | base (IQR) | head (IQR) | head vs base |" + (" reference | head vs reference |" if has_reference else "") + " |"
@@ -347,18 +413,18 @@ def main():
             base, base_iqr = summary(results[("base", example)][key])
             head, head_iqr = summary(results[("head", example)][key])
             flags = []
-            if base is not None and head is not None and head - base > max(base * LIMIT_PERCENT / 100.0, base_iqr):
+            if key not in NOT_FLAGGED and base is not None and head is not None and head - base > max(base * LIMIT_PERCENT / 100.0, base_iqr):
                 flags.append("REGRESSION")
             row = f"| {example} | {label} | {cell(base, base_iqr)} | {cell(head, head_iqr)} | {change(head, base)} |"
             if has_reference:
                 ref, ref_iqr = summary(results[("reference", example)][key])
-                if ref is not None and head is not None and head - ref > max(ref * LIMIT_PERCENT / 100.0, ref_iqr):
+                if key not in NOT_FLAGGED and ref is not None and head is not None and head - ref > max(ref * LIMIT_PERCENT / 100.0, ref_iqr):
                     flags.append("DRIFT")
                 row += f" {cell(ref, ref_iqr)} | {change(head, ref)} |"
             flagged += len(flags)
             lines.append(row + f" {' '.join(flags)} |")
     caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), "
-               f"Release, headless 1920 x 1080. " + " ".join(f"{name} {sha[:12]}" for name, sha in arms) + ".")
+               f"Release, headless 1920 x 1080{', Metal' if args.on else ''}. " + " ".join(f"{name} {sha[:12]}" for name, sha in arms) + ".")
     table = caption + "\n\n" + "\n".join(lines) + "\n"
     print("\n" + table)
     if args.out:

@@ -51,7 +51,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
 **Goal:** a stranger can install RASM on Windows, macOS or Linux, and the first model they load looks right.
 
-- [ ] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py` compares two revisions on Metal (today it compares revisions on Vulkan only), and marks runs on the efficiency cores (`P52`). Then a baseline for the Mac beside the RTX 3060's.
+- [x] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py --on metal` compares revisions on Metal, and judges the CPU by its instructions per frame, which do not depend on the core macOS picks (`P52`). The Mac's baseline is in the [build guide](build_guide.md#on-a-mac).
 - [ ] glTF import:
   - [ ] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
   - [ ] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
@@ -206,7 +206,7 @@ These started as phase 6's rules and hold for all work now.
 
 | Rule | What it means |
 |---|---|
-| Nothing gets slower | `tools/perf_compare.py` ([build guide](build_guide.md#measuring-frame-times)) on `main`, the branch and the v0.1.0 reference, for every change to the renderer, the RHI or the shaders. A regression or a drift it flags is fixed before the PR is ready, and the table goes into the PR body. On the Mac the check runs on Metal, once phase 7's first item is done; until then on Vulkan, whose driver there is far slower. Vulkan on NVIDIA, and D3D12 and Dawn on Windows, cannot be timed without a tester **[hardware]**. |
+| Nothing gets slower | `tools/perf_compare.py` ([build guide](build_guide.md#measuring-frame-times)) on `main`, the branch and the v0.1.0 reference, for every change to the renderer, the RHI or the shaders. A regression or a drift it flags is fixed before the PR is ready, and the table goes into the PR body. On the Mac the check runs on Metal (`--on metal`, against the end of Metal's bring-up instead of v0.1.0). Vulkan on NVIDIA, and D3D12 and Dawn on Windows, cannot be timed without a tester **[hardware]**. |
 | No hot-path cost | No new virtual call per draw, dispatch or barrier on Vulkan's path, no `if (backend == ...)` in hot paths, and backend facts read once when the device is made. |
 | Same image | A change that should not alter the image keeps every image (`verify-change`), and a shader refactor keeps the SPIR-V (`tools/spirv_compare.py`). |
 | Images match across backends | The image tests compare every backend with the lavapipe goldens. Each tolerance is as tight as the backend allows, with its reason written next to the test. |

@@ -10,7 +10,7 @@ description: Wrap up a RASM change before calling it done. Verify it, format it,
 - Rendering, RHI, shader or engine change → `verify-change` skill (`run` against the baseline taken at the start). For barrier or pass changes add `--sync`.
 - GPU struct change → walk the `gpu-struct-sync` checklist once more.
 - CPU-only change → `ctest --preset x64-debug` is enough (`macOS` on a Mac).
-- Renderer, RHI or shader change → `python tools/perf_compare.py` on the committed branch, with its table for the PR body (development plan, "Rules for every PR").
+- Renderer, RHI or shader change → `python tools/perf_compare.py` (`--on metal` on a Mac) on the committed branch, with its table for the PR body (development plan, "Rules for every PR").
 - Performance claim → a before/after `compare` from the `tracy-profile` skill. Mention run-to-run noise.
 
 ## 2. Format

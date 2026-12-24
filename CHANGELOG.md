@@ -50,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `shaders/lib/gpuPtr.slang`: `atomicExchange` on every target, and `GROUP_UNIFORM` on WGSL (a value every thread of a group read alike, made uniform with `workgroupUniformLoad` so a barrier may follow a branch on it); `core.slang`'s `getSceneDrawIndex(instanceId)`, the index of a scene draw's `DrawInfo` (its instance index on WGSL).
 - WebGPU keeps Dawn's blob cache on disk, a file per key in `<cacheDir>/webgpu-<backend>-<vendor>-<device>`: a later run makes its pipelines without Tint and DXC, and the three pipelines of each cull mode share one compile (`P46`). `rasm_image_tests --cache-dir <dir>` (EngineConfig::cacheDir), which `tools/image_tests.py --backend webgpu` passes.
 - On a native Dawn, WebGPU takes Dawn's experimental `MultiDrawIndirect` (a draw slot set's records in one call; on Dawn's Vulkan backend only) and timestamps inside passes (GPU timers inside a render pass, and no empty pass per timestamp, `D82`) where the adapter has them; the environment variable `RASM_WEBGPU_CORE=1` keeps to what a browser has.
+- `tools/perf_compare.py --on metal` compares revisions on Metal on a Mac. There the CPU is judged by its instructions per frame, because macOS moves a run between fast and slow cores and the CPU times follow (`P52`).
 
 ### Changed
 
