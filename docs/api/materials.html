@@ -286,7 +286,7 @@ enum class VectorDepth : uint32_t { TESTED, OVERLAY };</pre>
   <tr><td><code>ALBEDO</code></td><td><code>R8G8B8A8_SRGB</code></td><td>RGBA × albedo factor × the vertex color. Alpha counts only with <code>MASK</code> or <code>BLEND</code>.</td></tr>
   <tr><td><code>METALLIC</code></td><td><code>R8G8B8A8_UNORM</code></td><td>The glTF metallic-roughness texture: G × roughness factor, B × metallic factor.</td></tr>
   <tr><td><code>ROUGHNESS</code></td><td><code>R8G8B8A8_UNORM</code></td><td>Nothing: roughness comes from the <code>METALLIC</code> texture's G. glTF import puts the same texture in both slots.</td></tr>
-  <tr><td><code>NORMAL</code></td><td><code>R8G8B8A8_UNORM</code></td><td>Tangent-space normal, scaled by <code>NORMAL_SCALE</code>. Uses the vertex tangent, or builds one from the UVs.</td></tr>
+  <tr><td><code>NORMAL</code></td><td><code>R8G8B8A8_UNORM</code></td><td>Tangent-space normal, scaled by <code>NORMAL_SCALE</code>. Uses the vertex tangent, or builds one from the UVs. A 16-bit image, in this or any other data slot, is <code>R16G16B16A16_UNORM</code>.</td></tr>
   <tr><td><code>OCCLUSION</code></td><td><code>R8G8B8A8_UNORM</code></td><td>R, mixed in by <code>OCCLUSION_STRENGTH</code>. It darkens only the ambient light.</td></tr>
   <tr><td><code>EMISSIVE</code></td><td><code>R8G8B8A8_SRGB</code></td><td>RGB × emissive factor × emissive strength, added to the result. The factor alone glows without a texture.</td></tr>
 </table>
@@ -493,7 +493,7 @@ engine.updateMaterial(pulse, values);</code></pre>
   </div>
   <div>
     <h4>Later</h4>
-    <p>A load worker decodes the pixels to RGBA8 and makes their mip levels, or reads and transcodes a <samp>.ktx2</samp> file, whose levels come from the file. A later <code>beginFrame</code> copies the levels into the texture, under the per-frame load budget. Then <code>isLoaded</code> is true and waiting entities are drawn.</p>
+    <p>A load worker decodes the pixels to RGBA, 8 or 16 bits per channel, and makes their mip levels, or reads and transcodes a <samp>.ktx2</samp> file, whose levels come from the file. A later <code>beginFrame</code> copies the levels into the texture, under the per-frame load budget. Then <code>isLoaded</code> is true and waiting entities are drawn.</p>
   </div>
 </div>
 
@@ -505,7 +505,7 @@ engine.updateMaterial(pulse, values);</code></pre>
       <dt>path</dt><dd>Relative to <code>EngineConfig::assetRoot</code>, or absolute. The extension is checked in lower case only.</dd>
       <dt>format</dt><dd>The slot the texture is for. <code>R8G8B8A8_SRGB</code> (default) for a color slot: albedo and emissive. <code>R8G8B8A8_UNORM</code> for a data slot: normal, metallic-roughness and occlusion maps. Any other format logs "loadTexture takes R8G8B8A8_SRGB for a color slot or R8G8B8A8_UNORM for a data slot." and returns an invalid handle.</dd>
     </dl>
-    <p>An image is uploaded in exactly that format. A <samp>.ktx2</samp> file gets the best GPU format the device has for the slot and the file's channels, which <code>getTextureDesc</code> then reports:</p>
+    <p>An image is uploaded in exactly that format, except a 16-bit PNG in a data slot, which keeps its bits as <code>R16G16B16A16_UNORM</code> (8 bytes per texel) where the device can filter it. A <samp>.ktx2</samp> file gets the best GPU format the device has for the slot and the file's channels, which <code>getTextureDesc</code> then reports:</p>
     <div class="table-wrap">
     <table>
       <tr><th>Slot, channels in the file</th><th>Format, best first</th></tr>
@@ -633,10 +633,10 @@ ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(text
   <tr><td><code>KHR_texture_transform</code> on a texture</td><td>its <code>textureTransforms</code> entry; the extension's <code>texCoord</code>, when present, replaces the texture's</td></tr>
   <tr><td>a texture's sampler</td><td>a <a href="#SamplerType"><code>SamplerType</code></a>: <code>wrapS</code> and <code>wrapT</code> as they are, and one filter for near and far, <code>magFilter</code> (or <code>minFilter</code> without one)</td></tr>
   <tr><td>base color and emissive textures</td><td><code>R8G8B8A8_SRGB</code>; from a KTX2 image, the best sRGB block format the device has (<code>BC7_SRGB</code>, …)</td></tr>
-  <tr><td>metallic-roughness, normal, occlusion textures</td><td><code>R8G8B8A8_UNORM</code>, or a UNORM block format from a KTX2 image (<code>BC5_UNORM</code> for a two-channel normal map, <code>BC4_UNORM</code> for a one-channel occlusion map); metallic-roughness goes in both <code>METALLIC</code> and <code>ROUGHNESS</code></td></tr>
+  <tr><td>metallic-roughness, normal, occlusion textures</td><td><code>R8G8B8A8_UNORM</code>, <code>R16G16B16A16_UNORM</code> from a 16-bit image, or a UNORM block format from a KTX2 image (<code>BC5_UNORM</code> for a two-channel normal map, <code>BC4_UNORM</code> for a one-channel occlusion map); metallic-roughness goes in both <code>METALLIC</code> and <code>ROUGHNESS</code></td></tr>
   <tr><td><code>KHR_texture_basisu</code> on a texture</td><td>its KTX2 image, transcoded on the worker (<a href="../guides/texture-compression.html">texture compression</a>); the texture's own <code>source</code>, a PNG or JPEG fallback, when the KTX2 image fails</td></tr>
   <tr><td><code>texCoord</code> of each texture</td><td><code>texCoords</code>; a set above 2 logs a warning and uses set 0</td></tr>
-  <tr><td>an image</td><td>one texture per (image, format, sampler) in a file; not 8-bit per channel: error, no texture</td></tr>
+  <tr><td>an image</td><td>one texture per (image, format, sampler) in a file</td></tr>
 </table>
 </div>
 

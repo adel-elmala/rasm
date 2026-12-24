@@ -1,3 +1,4 @@
+#include "assets/ktxImage.h"
 #include "assets/meshImport.h"
 #include "importMeshText.h"
 #include "rhi/mipChain.h"
@@ -10,6 +11,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -144,4 +146,39 @@ TEST_CASE("a glTF's PNG images get their mips on import, renormalized in a norma
     CHECK(getLength(data.levels.data() + data.levelSizes[0]) == doctest::Approx(0.71f).epsilon(0.03));
     // The decoded pixels go once the levels are made.
     CHECK(raw.model->images[0].image.empty());
+}
+
+TEST_CASE("a 16-bit image keeps its bits in a data slot, where the device samples them")
+{
+    // 2 x 2 texels of 16-bit RGB: normals along +x and +z. Material 0 reads it as a normal map, material 1 as color.
+    const std::string gltf = R"({"asset":{"version":"2.0"},"images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACEAIAAACtREYwAAAAFElEQVR42mP4/7+BAQL//4dSECEAnbIL+WID/rEAAAAASUVORK5CYII="}],
+        "textures":[{"source":0}],"materials":[{"normalTexture":{"index":0}},{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}]})";
+
+    const GLTFRaw raw = importMeshText(gltf, ".gltf", formatBit(Format::R16G16B16A16_UNORM));
+    REQUIRE(raw.loaded);
+    REQUIRE(raw.imageLevels.contains(getImageLevelsKey(0, KtxSlot::NORMAL)));
+    REQUIRE(raw.imageLevels.contains(getImageLevelsKey(0, KtxSlot::COLOR)));
+    const TextureRaw &normals = *raw.imageLevels.at(getImageLevelsKey(0, KtxSlot::NORMAL));
+    CHECK(normals.format == Format::R16G16B16A16_UNORM);
+    REQUIRE(normals.levelSizes.size() == 2);
+    CHECK(normals.levelSizes[0] == 2 * 2 * 8);
+    CHECK(normals.levelSizes[1] == 8);
+    uint16_t texels[5 * 4];
+    REQUIRE(normals.levels.size() == sizeof(texels));
+    std::memcpy(texels, normals.levels.data(), sizeof(texels));
+    CHECK(texels[0] == 65535);
+    CHECK(texels[1] == 32768);
+    CHECK(texels[3] == 65535);
+    // The mip points halfway between +x and +z, at unit length: 0.7071 of 32767.5, within what 8 bits could not hold.
+    const uint16_t *mip = texels + 4 * 4;
+    CHECK(std::abs(static_cast<int>(mip[0]) - 55938) <= 4);
+    CHECK(std::abs(static_cast<int>(mip[2]) - 55938) <= 4);
+    CHECK(mip[3] == 65535);
+    // Color stays 8 bits of sRGB.
+    CHECK(raw.imageLevels.at(getImageLevelsKey(0, KtxSlot::COLOR))->format == Format::R8G8B8A8_SRGB);
+
+    // A device that can't sample the format gets 8 bits.
+    const GLTFRaw narrow = importMeshText(gltf, ".gltf");
+    REQUIRE(narrow.loaded);
+    CHECK(narrow.imageLevels.at(getImageLevelsKey(0, KtxSlot::NORMAL))->format == Format::R8G8B8A8_UNORM);
 }

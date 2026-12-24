@@ -989,7 +989,7 @@
 <div class="split">
   <div>
     <h4><code>loadTexture</code></h4>
-    <p>The main thread reads only the image header (<code>stbi_info</code>) and creates the texture at full size at once, so a material can use the handle before the pixels exist. The worker runs <code>decodeTexture</code> (<code>stbi_load</code>, always 4 channels, then every mip with <code>buildTextureLevels</code>). <code>finishTextureLoad</code> copies the levels and sets <code>texturesFinished</code>, so <code>syncGpuScene</code> checks the waiting entities.</p>
+    <p>The main thread reads only the image header (<code>stbi_info</code>) and creates the texture at full size at once, so a material can use the handle before the pixels exist. The worker runs <code>decodeTexture</code> (<code>stbi_load</code>, or <code>stbi_load_16</code> for a 16-bit data image, always 4 channels, then every mip with <code>buildTextureLevels</code>). <code>finishTextureLoad</code> copies the levels and sets <code>texturesFinished</code>, so <code>syncGpuScene</code> checks the waiting entities.</p>
   </div>
   <div>
     <h4>Images inside a glTF file</h4>
@@ -1034,7 +1034,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>No priority per load: the queue is FIFO. A <a href="tile-streaming.html">tile streamer</a> ranks whole tiles instead, and keeps few loads in flight, so the FIFO matters little there. A model's geometry and each texture are finished in one step, however big (<code>P24</code>). A 16-bit image loads as 8 bits (<code>D36</code>). A texture, mesh or environment can be destroyed while it loads: its load is dropped (a queued job never runs), and a mesh's pool ranges come back (<a href="resource-lifetime.html">deferred destruction</a>).</p>
+  <p>No priority per load: the queue is FIFO. A <a href="tile-streaming.html">tile streamer</a> ranks whole tiles instead, and keeps few loads in flight, so the FIFO matters little there. A model's geometry and each texture are finished in one step, however big (<code>P24</code>). A texture, mesh or environment can be destroyed while it loads: its load is dropped (a queued job never runs), and a mesh's pool ranges come back (<a href="resource-lifetime.html">deferred destruction</a>).</p>
 </div>
 
 <h3>Further reading</h3>

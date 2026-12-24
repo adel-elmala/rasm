@@ -108,7 +108,8 @@ namespace rasm
         R16_UNORM,              // one channel: a terrain tile's heights (rasm/terrain.h)
         R32_SFLOAT,
         R8_UNORM,               // one byte: a font's distance atlas (rasm/text.h)
-        R32G32B32A32_UINT,      // four words: the pick pass's ids and positions (rasm/picking.h); the last value: VulkanDevice::FORMAT_COUNT
+        R32G32B32A32_UINT,      // four words: the pick pass's ids and positions (rasm/picking.h)
+        R16G16B16A16_UNORM,     // a 16-bit image in a data slot, such as a normal map; the last value: VulkanDevice::FORMAT_COUNT
     };
 
     // The scene passes' HDR color, and a scene target's optional second color: each pixel's motion since the last frame,

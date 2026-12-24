@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On a native Dawn, WebGPU takes Dawn's experimental `MultiDrawIndirect` (a draw slot set's records in one call; on Dawn's Vulkan backend only) and timestamps inside passes (GPU timers inside a render pass, and no empty pass per timestamp, `D82`) where the adapter has them; the environment variable `RASM_WEBGPU_CORE=1` keeps to what a browser has.
 - `tools/perf_compare.py --on metal` compares revisions on Metal on a Mac. There the CPU is judged by its instructions per frame, because macOS moves a run between fast and slow cores and the CPU times follow (`P52`).
 - `SamplerType`: twelve more, for a texture that wraps differently in u and in v, such as `LINEAR_REPEAT_CLAMP` (u's mode, then v's). C API 1.31: `RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR` to `RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR`.
+- `Format::R16G16B16A16_UNORM` (C API 1.32: `RASM_FORMAT_R16G16B16A16_UNORM`), for 16-bit images.
 
 ### Changed
 
@@ -88,6 +89,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A 16-bit PNG in a data slot (a normal map, metallic-roughness, occlusion) keeps its 16 bits, from a glTF and from `loadTexture`; it was cut to 8 (`D36`). WebGPU, which does not filter 16-bit textures, still loads it with 8, and `rasm-cook` still encodes from 8.
 - A glTF texture keeps the wrap mode of each direction (`wrapS` and `wrapT`; both took `wrapS`), and one that gives only `minFilter` takes its filter from it (`B29`). A model cooked before this keeps the old sampler until it is cooked again.
 - A normal map under a rotated or mirrored `KHR_texture_transform`, on a mesh with tangents, was lit from the wrong side (`D26`).
 - A mesh without normals is lit flat, by its triangles' own planes: a glTF primitive without `NORMAL`, as the specification asks (`B26`), one whose morph targets or skin bend it (`B32`), an OBJ file without `vn` lines, and a `createMesh` with zero normals. The last two were lit as if every triangle faced +Z. A model cooked before this keeps its smooth normals until it is cooked again.

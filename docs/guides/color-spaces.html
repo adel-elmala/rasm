@@ -871,7 +871,7 @@ encode (linear light L → sRGB code s):
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Color vs data textures</td><td>section 4</td><td>glTF: base color and emissive are uploaded as <code>R8G8B8A8_SRGB</code>, metallic-roughness, normal and occlusion as <code>R8G8B8A8_UNORM</code> (<code>loadMaterial</code>). <code>loadTexture</code> takes the format from the caller, <code>R8G8B8A8_SRGB</code> by default, and refuses any other format than these two. A KTX2 texture follows the slot too, not the file: a color slot gets an sRGB format (<code>BC7_SRGB</code>, <code>ASTC_4x4_SRGB</code>, …), a data slot a UNORM one, whatever transfer function the file names (<a href="texture-compression.html#mips-color">texture compression</a>).</td></tr>
+  <tr><td>Color vs data textures</td><td>section 4</td><td>glTF: base color and emissive are uploaded as <code>R8G8B8A8_SRGB</code>, metallic-roughness, normal and occlusion as <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image (<code>loadMaterial</code>). <code>loadTexture</code> takes the format from the caller, <code>R8G8B8A8_SRGB</code> by default, and refuses any other format than these two. A KTX2 texture follows the slot too, not the file: a color slot gets an sRGB format (<code>BC7_SRGB</code>, <code>ASTC_4x4_SRGB</code>, …), a data slot a UNORM one, whatever transfer function the file names (<a href="texture-compression.html#mips-color">texture compression</a>).</td></tr>
   <tr><td>Decoding</td><td>by the format, before filtering</td><td>The same: the sampler decodes <samp>_SRGB</samp> textures. No shader calls the curve.</td></tr>
   <tr><td>Mips</td><td>averaged in linear</td><td>Yes, for sRGB formats (see <a href="mipmaps-sampling.html#in-rasm">mipmaps</a>).</td></tr>
   <tr><td>Factors</td><td>linear</td><td>glTF factors are linear and copied as they are. Hand-made materials start with white base color (<code>createMaterial</code>); a color typed in by hand must be linear.</td></tr>
@@ -905,7 +905,7 @@ encode (linear light L → sRGB code s):
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Normal, metallic-roughness and occlusion textures are <code>R8G8B8A8_UNORM</code>; color and emissive textures are <code>R8G8B8A8_SRGB</code>.</li>
+    <li>Normal, metallic-roughness and occlusion textures are UNORM (<code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image); color and emissive textures are <code>R8G8B8A8_SRGB</code>.</li>
     <li>Shaders output linear color. Never apply the sRGB curve in a shader: the swapchain format encodes.</li>
     <li>The swapchain must be an sRGB format; with a UNORM one, the image comes out too dark.</li>
     <li>Tone map once, in the tone-map pass. Material shaders write unbounded linear light.</li>

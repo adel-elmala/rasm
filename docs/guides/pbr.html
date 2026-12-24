@@ -1268,7 +1268,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li><code>Light</code>, <code>Material</code> and <code>SceneData</code> are CPU↔GPU structs: a change to them follows <a href="struct-layout.html#in-rasm">the struct layout rules</a>, on both sides.</li>
-    <li>Color and emissive textures are <code>R8G8B8A8_SRGB</code>; metallic-roughness, normal and occlusion textures are <code>R8G8B8A8_UNORM</code>. The shader expects linear values from all of them.</li>
+    <li>Color and emissive textures are <code>R8G8B8A8_SRGB</code>; metallic-roughness, normal and occlusion textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image. The shader expects linear values from all of them.</li>
     <li><code>shadePBR</code> outputs linear color with no upper limit. Do not tone map or apply the sRGB curve in the shader: the tone-map pass and the swapchain do.</li>
     <li>A light's <code>direction</code> points from the light toward the surface; for a spot light it is the cone's axis.</li>
   </ul>

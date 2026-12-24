@@ -85,6 +85,8 @@ namespace rasm::rhi
             return MTL::PixelFormatR8Unorm;
         case Format::R32G32B32A32_UINT:
             return MTL::PixelFormatRGBA32Uint;
+        case Format::R16G16B16A16_UNORM:
+            return MTL::PixelFormatRGBA16Unorm;
         default:
             return MTL::PixelFormatInvalid;
         }

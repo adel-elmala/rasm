@@ -75,6 +75,7 @@ namespace rasm::rhi
             return WGPUTextureFormat_R8Unorm;
         case Format::R32G32B32A32_UINT:
             return WGPUTextureFormat_RGBA32Uint;
+        // WebGPU does not filter 16-bit UNORM, so it has no R16G16B16A16_UNORM: a 16-bit image loads with 8 bits.
         default:
             return WGPUTextureFormat_Undefined;
         }

@@ -33,7 +33,11 @@ namespace rasm
             ZoneScoped;
 
             int width, height, nChannels;
-            unsigned char *data = stbi_load(path.c_str(), &width, &height, &nChannels, 4);
+            void *data = nullptr;
+            if (format == Format::R16G16B16A16_UNORM)
+                data = stbi_load_16(path.c_str(), &width, &height, &nChannels, 4);
+            else
+                data = stbi_load(path.c_str(), &width, &height, &nChannels, 4);
             if (!data)
                 return {};
             TextureRaw raw;
@@ -125,6 +129,9 @@ namespace rasm
             desc.width = static_cast<uint32_t>(width);
             desc.height = static_cast<uint32_t>(height);
             desc.mipLevels = rhi::getFullMipCount(desc.width, desc.height);
+            // A 16-bit image keeps its bits as data (D36), where the device can filter them. Color stays 8 bits of sRGB.
+            if (format == Format::R8G8B8A8_UNORM && stbi_is_16_bit(path.c_str()) && renderer->ctx.supportsTextureFormat(Format::R16G16B16A16_UNORM))
+                desc.format = Format::R16G16B16A16_UNORM;
         }
 
         auto textureHandle = renderer->ctx.createTexture(desc);
@@ -141,7 +148,7 @@ namespace rasm
         // levels, and while the job runs an image's decoded pixels or a KTX2 file's bytes.
         std::error_code error;
         const uint64_t fileBytes = std::filesystem::file_size(pathFromUtf8(path), error);
-        uint64_t levelBytes = extension == "ktx2" ? (error ? 0 : fileBytes) : static_cast<uint64_t>(desc.width) * desc.height * 4;
+        uint64_t levelBytes = extension == "ktx2" ? (error ? 0 : fileBytes) : rhi::getTextureLevelSize(desc.format, desc.width, desc.height);
         for (uint32_t level = 0; level < desc.mipLevels; ++level)
             levelBytes += rhi::getTextureLevelSize(desc.format, std::max(1u, desc.width >> level), std::max(1u, desc.height >> level));
         auto job = std::make_shared<TextureLoadJob>();

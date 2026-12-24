@@ -51,6 +51,7 @@ namespace rasm::rhi
         case Format::R16_UNORM:
             return {.bytes = 2};
         case Format::R16G16B16A16_SFLOAT:
+        case Format::R16G16B16A16_UNORM:
         case Format::R32G32_SFLOAT:
         case Format::D32_SFLOAT_S8_UINT:
             return {.bytes = 8};

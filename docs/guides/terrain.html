@@ -442,7 +442,7 @@ streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .mat
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>Whole-globe roots: the bending is a parabola for tiles up to a few hundred kilometres, and the roots of a globe's tree need a curved grid (<code>D44</code>). No geomorphing: a tile swaps at once when the cut changes. A heights file from disk (a 16-bit PNG) loads as 8 bits (<code>D36</code>), so the application fills the texture itself.</p>
+  <p>Whole-globe roots: the bending is a parabola for tiles up to a few hundred kilometres, and the roots of a globe's tree need a curved grid (<code>D44</code>). No geomorphing: a tile swaps at once when the cut changes. No heights file from disk: <code>loadTexture</code> gives a 16-bit PNG four channels, and a tile reads one, so the application fills the texture itself.</p>
 </div>
 
 <h3>Further reading</h3>

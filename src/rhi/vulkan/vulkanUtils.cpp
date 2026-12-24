@@ -20,6 +20,8 @@ namespace rasm::rhi
             return VK_FORMAT_R8_UNORM;
         case Format::R32G32B32A32_UINT:
             return VK_FORMAT_R32G32B32A32_UINT;
+        case Format::R16G16B16A16_UNORM:
+            return VK_FORMAT_R16G16B16A16_UNORM;
         case Format::R8G8B8A8_UNORM:
             return VK_FORMAT_R8G8B8A8_UNORM;
         case Format::R16G16B16A16_SFLOAT:
@@ -84,6 +86,8 @@ namespace rasm::rhi
             return Format::R8_UNORM;
         case VK_FORMAT_R32G32B32A32_UINT:
             return Format::R32G32B32A32_UINT;
+        case VK_FORMAT_R16G16B16A16_UNORM:
+            return Format::R16G16B16A16_UNORM;
         case VK_FORMAT_R8G8B8A8_UNORM:
             return Format::R8G8B8A8_UNORM;
         case VK_FORMAT_R8G8B8A8_SRGB:

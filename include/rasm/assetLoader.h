@@ -78,7 +78,8 @@ namespace rasm
         MeshHandle                  loadMesh(const std::string& path);
         MeshHandle                  loadGLTF(const std::string& path);
         // format names the slot: R8G8B8A8_SRGB for color (base color, emissive), R8G8B8A8_UNORM for data (normal,
-        // metallic-roughness, occlusion). A .ktx2 file gets the best GPU format the device has for that slot.
+        // metallic-roughness, occlusion). A .ktx2 file gets the best GPU format the device has for that slot,
+        // and a 16-bit PNG in a data slot keeps its bits (R16G16B16A16_UNORM) where the device filters them.
         TextureHandle               loadTexture(const std::string& path, Format format = Format::R8G8B8A8_SRGB);
         EnvironmentHandle           loadEnvironment(const std::string& path);
         // Reads a font file and builds its atlas (buildFontAtlas), on this thread: upload it with Renderer::createFont,

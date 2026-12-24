@@ -357,7 +357,7 @@ TEST_CASE("glTF KHR_texture_basisu images are transcoded on import, once per kin
 TEST_CASE("a texture whose file failed gets plain levels of whole blocks")
 {
     for (const Format format : {Format::BC7_SRGB, Format::BC4_UNORM, Format::BC5_UNORM, Format::ASTC_4x4_UNORM, Format::ETC2_R8G8B8A8_SRGB,
-                                Format::EAC_R11_UNORM, Format::EAC_R11G11_UNORM, Format::R8G8B8A8_UNORM})
+                                Format::EAC_R11_UNORM, Format::EAC_R11G11_UNORM, Format::R8G8B8A8_UNORM, Format::R16G16B16A16_UNORM})
     {
         CAPTURE(static_cast<int>(format));
         TextureRaw raw;
