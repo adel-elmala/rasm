@@ -9,7 +9,7 @@ The open findings: known bugs, design limits, slow spots and code to clean up. E
 | **P** | Performance |
 | **C** | Code health |
 
-**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B57`, `D88`, `P54` and `C26`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
+**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B57`, `D89`, `P54` and `C26`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
 
 **Confidence.** *Confirmed* means the failure follows from the code as read, or was seen. *Measured* has numbers behind it. *Likely* needs a check at run time before it is fixed. *Design* is a known limit, with the reason and a way out.
 
@@ -72,6 +72,8 @@ Links name the file, and the text names the function, because line numbers move.
 **D36 — A 16-bit image loads as 8 bits.** stb_image gives 8 bits per channel: `loadTexture` decodes with `stbi_load` ([textureLoad.cpp](../src/assets/textureLoad.cpp)), and a glTF's PNG with `stbi_load_from_memory` in its image job, which logs one info line for a 16-bit image ([meshImport.cpp](../src/assets/meshImport.cpp)). Before `P14` such a glTF image was refused. Data that needs the precision loses it: a height map shows steps, and a 16-bit normal map bands on smooth curves. Decode with `stbi_load_16` and keep `R16G16B16A16_UNORM` (or BC5 / BC6H through KTX2) for data slots. *Confirmed* by reading.
 
 **D40 — A view texture has no mips.** A view texture (`ViewOutput::target`) is a color target with one mip, drawn every frame by the tone-map pass ([toneMap.cpp](../src/renderer/toneMap.cpp)). A material that samples it on a far or slanted surface (a TV across a room) reads one texel per pixel from a much larger image, so the picture shimmers as the camera moves, as an unmipmapped texture does (`docs/guides/mipmaps-sampling.html`). Build its mips after the tone map (a compute pass that halves level by level, like the bloom chain) when a view texture is sampled smaller than its size. *Confirmed* by reading; the TV of `examples/20_views` is seen near its size, so it does not show there.
+
+**D88 — Flat normals turn noisy in a deep orthographic zoom.** A mesh without normals takes its triangles' planes from the screen derivatives of the position (`getSurfaceNormal`, [pbr.slang](../shaders/lib/pbr.slang)). An orthographic zoom shrinks the box and leaves the camera where it is, so the positions stay large while a pixel's step shrinks: with the camera 20 m away and 1 cm of the model across half the view, a float's step is about a tenth of a pixel's, which tilts the normal by several degrees. Perspective views are not affected, because a pixel's step grows with the distance. Fix direction: move the orthographic camera closer as it zooms, or give such a mesh flat normals on its vertices at import. *Confirmed* by reading; the numbers are an estimate.
 
 ### Maps, vectors and text
 

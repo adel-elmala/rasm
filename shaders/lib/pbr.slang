@@ -190,7 +190,7 @@ float4 shadePBR(PBRInfo pbrInfo)
 
     // 2. Setup vectors
     // Here and not in fragMain: read early, the normal and the position take registers all the way (05_city +2.8 % of its
-    // GPU frame on an M4 Pro, against 0.8 % here).
+    // GPU frame on an M4 Pro, against 0.9 % here).
     float3 surfaceNormal = getSurfaceNormal(pbrInfo.vNormal, pbrInfo.vPosition, pbrInfo.backFace);
     float3 n = surfaceNormal;
     uint normalIdx = pbrInfo.material.normal.normalTextureIndex;

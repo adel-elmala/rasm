@@ -1241,7 +1241,7 @@ cone   = clamp(cos θ · scale + offset, 0, 1)²</code></pre>
   <tr><th>Missing</th><th>The shader uses</th></tr>
   <tr><td>base color</td><td><code>baseColorFactor</code> (with its alpha) × the vertex color alone (<code>sampleBaseColor</code>). The vertex color is white for a mesh without one.</td></tr>
   <tr><td>metallic-roughness</td><td><code>metallicFactor</code> and <code>roughnessFactor</code>. With a texture: G channel × roughness factor, B channel × metallic factor.</td></tr>
-  <tr><td>normal</td><td>the interpolated vertex normal (see <a href="normal-mapping.html#in-rasm">Normal mapping</a>)</td></tr>
+  <tr><td>normal</td><td>the interpolated vertex normal, or the triangle's plane when the mesh has no normals (see <a href="normal-mapping.html#in-rasm">Normal mapping</a>)</td></tr>
   <tr><td>occlusion</td><td>1: no occlusion. With a texture: R channel, mixed with 1 by <code>strength</code>.</td></tr>
   <tr><td>emissive</td><td><code>emissiveFactor</code> alone, which is 0 for a material made with <code>createMaterial</code></td></tr>
 </table>

@@ -153,6 +153,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [ ] Feature edges, and drawings with hidden lines removed or dashed.
 - [ ] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`).
 - [ ] Prints: an export with the view's shadows (`D58`).
+- [ ] Flat normals that stay clean in a deep orthographic zoom (`D88`): CAD exports often have no normals.
 - [ ] A CAD example on a real assembly, in orthographic views with dimensions, sections and a part list.
 
 RASM draws triangles and does not read STEP or other CAD formats: the application converts them.
