@@ -689,7 +689,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>Slang's MSL needs RASM's fixes (<code>D84</code>), and vertex pulling draws no meshlets on Metal (<code>D80</code>). <samp>sponza</samp> comes out in one of two slightly different images from run to run (<code>C24</code>). Vulkan stays the default on macOS.</p>
+  <p>Slang's MSL needs RASM's fixes (<code>D84</code>), and vertex pulling draws no meshlets on Metal (<code>D80</code>). From the first few frames on, the GPU shades neighbouring triangles in one 2 × 2 quad, so texture reads at their edges may take another mip than on Vulkan; stopping it costs up to 38% of the GPU frame, so RASM lets it be (<code>C24</code>). Vulkan stays the default on macOS.</p>
 </div>
 
 <h3>Further reading</h3>
