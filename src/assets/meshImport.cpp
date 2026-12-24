@@ -181,6 +181,7 @@ namespace rasm
                     continue;
                 }
 
+                // Without NORMAL the normals stay 0, which the fragment shader draws flat, as glTF asks.
                 std::vector<float> normals;
                 uint32_t normComponents = 0;
                 const bool hasNormals = readVertexAttribute(model, primitive, "NORMAL", vertexCount, 3, normals, normComponents, primitiveName);
@@ -225,7 +226,7 @@ namespace rasm
 
                 // The morph targets' deltas, into the morph stream.
                 std::vector<MorphDelta> morphs;
-                const uint32_t morphTargetCount = readMorphTargets(model, primitive, vertexCount, primitiveName, morphs);
+                const uint32_t morphTargetCount = readMorphTargets(model, primitive, vertexCount, hasNormals, primitiveName, morphs);
 
                 // Interleave the data into our standard Vertex struct
                 std::vector<Vertex> vertices(vertexCount);
@@ -277,29 +278,6 @@ namespace rasm
                 {
                     spdlog::warn("glTF {}: skipping primitive without a complete triangle.", primitiveName);
                     continue;
-                }
-
-                // Compute smooth normals if the primitive has no NORMAL attribute
-                if (!hasNormals)
-                {
-                    for (size_t i = 0; i + 2 < indices.size(); i += 3)
-                    {
-                        Vertex &v0 = vertices[indices[i]];
-                        Vertex &v1 = vertices[indices[i + 1]];
-                        Vertex &v2 = vertices[indices[i + 2]];
-                        glm::vec3 faceNormal = glm::cross(v1.pos - v0.pos, v2.pos - v0.pos);
-                        v0.normal += faceNormal;
-                        v1.normal += faceNormal;
-                        v2.normal += faceNormal;
-                    }
-                    for (auto &vert : vertices)
-                    {
-                        float len2 = glm::dot(vert.normal, vert.normal);
-                        if (len2 > 0.0f)
-                            vert.normal *= glm::inversesqrt(len2);
-                        else
-                            vert.normal = glm::vec3(0.0f, 0.0f, 1.0f);
-                    }
                 }
 
                 // Materials create textures, so the main thread turns the index into a handle (finishMeshLoad).

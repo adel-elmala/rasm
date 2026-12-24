@@ -8,6 +8,19 @@
 #include "lightClusters.slang"
 #include "shadow.slang"
 
+// The front side's normal. Vertices without one have 0 (a glTF primitive without NORMAL, an OBJ file without vn): the
+// triangle is then flat, as glTF asks, and its normal is its plane's, taken from the position on screen, so it follows a
+// morph target or a skin. On screen y goes down, so cross(ddy, ddx) of a point that is seen faces the camera.
+float3 getSurfaceNormal(float3 normal, float3 position, bool backFace)
+{
+    if (dot(normal, normal) > 1e-12)
+        return normal;
+    float3 plane    = cross(ddy(position), ddx(position));
+    float length2   = dot(plane, plane);
+    plane           = length2 > 0.0 ? plane * rsqrt(length2) : float3(0.0, 0.0, 1.0);
+    return backFace ? -plane : plane;
+}
+
 // Perturb the normal with a tangent-space normal map. Meshes with glTF TANGENTs (tangent.w = ±1) use the
 // authored frame. Otherwise a UV-aligned frame is reconstructed from fragment derivatives, which supports
 // mirrored UVs and the normal texture's selected UV set.
@@ -63,7 +76,7 @@ float3 getNormalFromMap(BindlessTexture texture, float2 uv, float3 position, flo
 struct PBRInfo
 {
     float3      vPosition;           // world position
-    float3      vNormal;             // world normal
+    float3      vNormal;             // world normal, 0 when the mesh has none (getSurfaceNormal)
     float4      vTangent;            // world tangent, w = bitangent sign (0 when the mesh has no tangents)
     float3      cameraPosition;      // world camera position
     bool        backFace;            // the fragment is on the back of a double-sided surface
@@ -176,10 +189,13 @@ float4 shadePBR(PBRInfo pbrInfo)
     }
 
     // 2. Setup vectors
-    float3 n = pbrInfo.vNormal;
+    // Here and not in fragMain: read early, the normal and the position take registers all the way (05_city +2.8 % of its
+    // GPU frame on an M4 Pro, against 0.8 % here).
+    float3 surfaceNormal = getSurfaceNormal(pbrInfo.vNormal, pbrInfo.vPosition, pbrInfo.backFace);
+    float3 n = surfaceNormal;
     uint normalIdx = pbrInfo.material.normal.normalTextureIndex;
     if (hasTexture(normalIdx))
-        n = getNormalFromMap(getTexture(normalIdx), pbrInfo.normalUV, pbrInfo.vPosition, pbrInfo.vNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
+        n = getNormalFromMap(getTexture(normalIdx), pbrInfo.normalUV, pbrInfo.vPosition, surfaceNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
     n = normalize(n);
     // glTF: a double-sided back face is lit with the reversed normal (the front's T, B and N all negated).
     if (pbrInfo.backFace)
@@ -190,7 +206,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     // (RASM_DECALS), so the others keep their registers.
     if (pbrInfo.decals)
     {
-        float3 faceNormal = normalize(pbrInfo.vNormal);
+        float3 faceNormal = normalize(surfaceNormal);
         DecalFootprint footprint = { pbrInfo.vPosition, ddx(pbrInfo.vPosition), ddy(pbrInfo.vPosition), pbrInfo.backFace ? -faceNormal : faceNormal,
                                      exp2((*pc.scene).textureLodBias) };
         DecalSurface surface = { baseColor, roughness, metallic, ao, n };
@@ -222,7 +238,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     // 4. The lights, in three loops. A loop's light index is the same for the whole draw where it can be, so the
     // shadow maps' texture indices stay uniform.
     // a. The view's shadowed lights. The shadow is read only where the light reaches the surface (P12).
-    float3 shadowNormal = pbrInfo.backFace ? -pbrInfo.vNormal : pbrInfo.vNormal;
+    float3 shadowNormal = pbrInfo.backFace ? -surfaceNormal : surfaceNormal;
     for (uint s = 0; s < (*scene).shadowedLightCount; ++s)
     {
         ShadowedLight shadowed = loadArrayField(scene, shadowedLights, SCENE_SHADOWED_LIGHTS_OFFSET, s, ShadowedLight);

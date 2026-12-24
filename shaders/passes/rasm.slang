@@ -166,8 +166,9 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     output.clipPosition         = mul(projectionMat, mul(viewMat, mul(modelMat, float4(vert.pos, 1.0))));
     output.worldPosition        = mul(modelMat, float4(vert.pos, 1.0)).xyz;
     output.worldNormal          = mul(normalMat, vert.normal);
-    if (dot(output.worldNormal, output.worldNormal) < 1e-12) output.worldNormal = float3(0.0, 0.0, 1.0);
-    output.worldNormal          = normalize(output.worldNormal);
+    // A mesh without normals has 0 here, which the fragment shaders replace (getSurfaceNormal).
+    float normalLength2         = dot(output.worldNormal, output.worldNormal);
+    output.worldNormal          = normalLength2 < 1e-12 ? float3(0.0) : output.worldNormal * rsqrt(normalLength2);
     // Tangents lie in the surface, so they transform with the model matrix, not the normal matrix. A mirroring
     // transform (negative determinant, e.g. a negative glTF node scale) reverses cross(N, T), so fold its sign into w.
     float3x3 modelMat3          = (float3x3)modelMat;
@@ -434,8 +435,8 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
 #endif
 #if defined(RASM_DEBUG_VIEW)
     // A debug view (Engine::setDebugView) shows a value of the fragment instead of its shading; cut-outs still cut.
-    return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, input.worldNormal, input.worldTangent, input.uv0, input.uv1, input.uv2,
-                                   input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
+    return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, getSurfaceNormal(input.worldNormal, input.worldPosition, isBackFace(input.handedness, isFrontFace)),
+                                   input.worldTangent, input.uv0, input.uv1, input.uv2, input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
 #else
     if ((*model).materialId == MaterialId.VECTOR)
     {
@@ -556,8 +557,7 @@ PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
     if (((*model).flags & MATERIAL_WEIGHTED) != 0 && getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < getPickMinAlpha())
         discard;
 #endif
-    float3 normal = input.worldNormal;
-    normal = dot(normal, normal) > 1e-12 ? normalize(normal) : float3(0.0, 1.0, 0.0);
+    float3 normal = normalize(getSurfaceNormal(input.worldNormal, input.worldPosition, backFace));
     if (backFace)
         normal = -normal;
     PickOutput output;

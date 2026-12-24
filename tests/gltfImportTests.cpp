@@ -29,7 +29,7 @@ namespace
     }
 }
 
-TEST_CASE("an indexed glTF triangle imports its vertices, indices and a generated normal")
+TEST_CASE("an indexed glTF triangle imports its vertices and indices, and leaves the missing normals 0")
 {
     const rasm::GLTFRaw raw = importTriangleMesh(R"({"attributes":{"POSITION":0},"indices":1,"material":2})");
 
@@ -41,7 +41,7 @@ TEST_CASE("an indexed glTF triangle imports its vertices, indices and a generate
     REQUIRE(sub.objRaw.vertices.size() == 4);
     CHECK(sub.objRaw.vertices[1].pos == glm::vec3(1, 0, 0));
     CHECK(sub.objRaw.indices == std::vector<uint32_t>{0, 1, 2});
-    CHECK(isNear(sub.objRaw.vertices[0].normal, {0, 0, 1}));
+    CHECK(sub.objRaw.vertices[0].normal == glm::vec3(0.0f));
     CHECK(sub.objRaw.vertices[0].tangent.w == 0.0f);
 }
 

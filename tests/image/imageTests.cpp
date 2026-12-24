@@ -221,8 +221,8 @@ namespace
         return rasm::Transform{position, glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(scale)};
     }
 
-    // A unit cube, one quad per face so each face has its own normal.
-    rasm::MeshHandle createCube(rasm::Engine &engine)
+    // A unit cube, one quad per face so each face has its own normal, or none: 0, which is drawn flat.
+    rasm::MeshHandle createCube(rasm::Engine &engine, bool withNormals = true)
     {
         const glm::vec3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         const glm::vec2 uvs[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
@@ -235,7 +235,7 @@ namespace
             const glm::vec3 corners[4] = {n - u - v, n + u - v, n + u + v, n - u + v};
             const auto first = static_cast<uint32_t>(vertices.size());
             for (int i = 0; i < 4; ++i)
-                vertices.push_back({.pos = corners[i] * 0.5f, .normal = n, .uv = {uvs[i], uvs[i], uvs[i]}, .tangent = glm::vec4(0.0f)});
+                vertices.push_back({.pos = corners[i] * 0.5f, .normal = withNormals ? n : glm::vec3(0.0f), .uv = {uvs[i], uvs[i], uvs[i]}, .tangent = glm::vec4(0.0f)});
             for (uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
                 indices.push_back(first + index);
         }
@@ -836,6 +836,14 @@ namespace
         content.center = glm::vec3(0.0f, 0.5f, 0.0f);
         content.fovY = 50.0f;
         return cube.isValid() && content.local[0].isValid() && content.local[1].isValid();
+    }
+
+    // local_shadows' scene, whose shapes are all flat, without a normal on any vertex: the same image.
+    bool buildFlatNormals(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        Assets bare = assets;
+        bare.cube = createCube(engine, false);
+        return buildLocalShadows(engine, bare, content);
     }
 
     // FlightHelmet's textures are KTX2 (Basis), transcoded to the best block format the device samples.
@@ -2135,6 +2143,7 @@ namespace
          .webgpuFraction = 0.0038},
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
+        {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
         {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpuThreshold = 16, .webgpuFraction = 0.0067, .metalThreshold = 16,
          .metalFraction = 0.0104},
         {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.0141},

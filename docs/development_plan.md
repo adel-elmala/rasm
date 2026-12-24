@@ -53,7 +53,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
 - [ ] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py` compares two revisions on Metal (today it compares revisions on Vulkan only), and marks runs on the efficiency cores (`P52`). Then a baseline for the Mac beside the RTX 3060's.
 - [ ] glTF import:
-  - [ ] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
+  - [x] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
   - [ ] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
   - [ ] 16-bit images (`D36`).
 - [ ] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).

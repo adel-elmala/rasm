@@ -19,7 +19,7 @@ namespace rasm
     glm::vec3                           getMorphNormal(const MorphDelta& delta);
     glm::vec3                           getMorphTangent(const MorphDelta& delta);
     uint32_t                            getMorphTargetCount(const tinygltf::Model& model, int mesh);
-    uint32_t                            readMorphTargets(const tinygltf::Model& model, const tinygltf::Primitive& primitive, size_t vertexCount,
+    uint32_t                            readMorphTargets(const tinygltf::Model& model, const tinygltf::Primitive& primitive, size_t vertexCount, bool hasNormals,
                                                          const std::string& primitiveName, std::vector<MorphDelta>& out);
     std::unordered_map<int, uint32_t>   importMorphWeights(const tinygltf::Model& model, std::vector<SubGLTFRaw>& subMeshes, AnimationRaw& raw);
 

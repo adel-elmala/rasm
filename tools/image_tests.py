@@ -84,7 +84,7 @@ PR_SUITE = [
     "backend_texture", "backend_storage",                       # bindless textures, samplers, a storage image
     "render_graph", "compute",                                  # examples 01 and 04's graphs
     "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
-    "no_light",
+    "no_light", "flat_normals",                                 # a mesh without normals
     "msaa4", "points_msaa4",                                    # MSAA, alpha-to-coverage
     "labels_taa",                                               # TAA, labels
     "mesh_helmet",                                              # mesh shaders
