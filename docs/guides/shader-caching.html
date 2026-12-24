@@ -255,16 +255,17 @@
     <p>Two programs started together each loaded the old file. Before writing, read the file again and merge what the other one saved (<code>vkMergePipelineCaches</code>).</p>
   </div>
   <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Data that did not change since it was loaded is not written again.">
-      <rect x="20" y="40" width="90" height="44" rx="5" class="mem"/>
-      <text x="65" y="66" class="mid small">loaded</text>
-      <text x="120" y="66" class="mid">=</text>
-      <rect x="130" y="40" width="90" height="44" rx="5" class="mem"/>
-      <text x="175" y="66" class="mid small">at exit</text>
+    <svg viewBox="0 0 240 130" role="img" aria-label="The driver says of each pipeline whether it was in the cache. When every one was, nothing is written.">
+      <rect x="20" y="40" width="60" height="44" rx="5" class="gpu"/>
+      <text x="50" y="66" class="mid small t-ok">hit</text>
+      <rect x="90" y="40" width="60" height="44" rx="5" class="gpu"/>
+      <text x="120" y="66" class="mid small t-ok">hit</text>
+      <rect x="160" y="40" width="60" height="44" rx="5" class="gpu"/>
+      <text x="190" y="66" class="mid small t-ok">hit</text>
       <text x="120" y="112" class="mid small t-ok">no write</text>
     </svg>
     <h4>Write only changes</h4>
-    <p>Compare a checksum of the data at exit with the one loaded. A start that made no new pipeline writes nothing.</p>
+    <p>Ask the driver of each pipeline whether the cache had it (<code>VkPipelineCreationFeedback</code>), and write only after a miss. Comparing the bytes is not enough: a driver may give the same pipelines back in another order.</p>
   </div>
 </div>
 
@@ -389,7 +390,7 @@
   <tr><td>Key</td><td><code>CacheKey</code>, FNV-1a 128 (<code>hashBytes</code>, <code>hashString</code> with the length first). The file is <samp>shaders/&lt;32 hex digits&gt;.shader</samp>, and its header holds the key again.</td></tr>
   <tr><td>File format</td><td><code>readCacheFile</code> / <code>writeCacheFile</code> in <code>src/core/cacheFile.cpp</code>: magic, version, key, size, FNV-1a 64 checksum, then the payload. Both caches use it. <code>CacheFileStatus</code> says <code>MISSING</code>, <code>STALE</code> or <code>CORRUPT</code>.</td></tr>
   <tr><td>Reflection</td><td>Each entry holds the push constants' struct name and every struct <code>pc</code> reaches (<code>StructLayout</code>: size, members, flattened fields). <code>validateRasmStructs</code> checks them on every compile and every hit; the inspector's GPU tables section reads them through <code>ShaderCompiler::findStructLayout</code>.</td></tr>
-  <tr><td>Pipeline cache</td><td><code>VulkanPipelineCache</code>: checks the file's identity (vendor, device, driver version, UUID) and Vulkan's own header, merges what another run saved, writes only when the data changed. Over 256 MiB it is deleted.</td></tr>
+  <tr><td>Pipeline cache</td><td><code>VulkanPipelineCache</code>: checks the file's identity (vendor, device, driver version, UUID) and Vulkan's own header, merges what another run saved, writes only after a pipeline the driver did not find in it (<code>VulkanPipelineCache::addFeedback</code>; no feedback counts as a miss). Over 256 MiB it is deleted. Every start reads and checks the whole file (<code>P53</code>).</td></tr>
   <tr><td>Size limit</td><td><code>pruneCacheFolder</code>: past <code>MAX_SHADER_CACHE_BYTES</code> (256 MiB), the files used longest ago go, down to 3/4. A hit sets the file's time.</td></tr>
   <tr><td>Off</td><td><code>cacheDir = ""</code>. The image tests and the unit tests turn it off; every example takes <samp>--no-cache</samp>.</td></tr>
 </table>

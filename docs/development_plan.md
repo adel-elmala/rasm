@@ -271,7 +271,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 - [ ] Kept from closed entries, details in the log: one draw for many instances of a mesh (`P3`), uploads recorded off the main thread (`D13`), the cost of D3D12's light loop (`P39`) and of its upload heap (`P38`) **[hardware]**, the WARP bug sent to Microsoft (`B45`).
 - [ ] Vertices ordered for coarse levels of detail too.
 - [ ] A texture cache across models, defragmenting the geometry pool, streaming single LODs.
-- [ ] Loading: a priority per load, a model's geometry in parts (`P24`), both stages of a pipeline linked in one step (`P23`).
+- [ ] Loading: a priority per load, a model's geometry in parts (`P24`), both stages of a pipeline linked in one step (`P23`), a pipeline cache file that costs a start less (`P53`).
 - [ ] Animation: skip still and unseen entities (`P18`), a compact skin dispatch (`P19`), packed morph weights (`P20`).
 - [ ] Lights: finer far clusters (`P15`), light preparation in groups (`P16`). Shadows: one view for all maps of a light (`D20`).
 - [ ] Scenes that change a lot (`P7`), adaptive points (`P33`), meshlets by vertex pulling (`P28`), async compute (`P11`), the material copy (`P9`).

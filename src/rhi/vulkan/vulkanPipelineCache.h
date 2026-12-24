@@ -13,6 +13,7 @@ namespace rasm::rhi
     {
     public:
         void                            load(const VolkDeviceTable& vk, VkDevice device, const VkPhysicalDeviceProperties& properties, const std::string& cacheDir);
+        void                            addFeedback(const VkPipelineCreationFeedback& feedback);
         void                            save(const VolkDeviceTable& vk, VkDevice device);
         VkPipelineCache                 get() const;
 
@@ -20,7 +21,7 @@ namespace rasm::rhi
         VkPipelineCache                 cache               = VK_NULL_HANDLE;
         std::filesystem::path           path;
         CacheKey                        identity;
-        uint64_t                        loadedChecksum      = 0;
+        bool                            grown               = false;    // a pipeline was made that the loaded data did not hold
         uint32_t                        vendorID            = 0;
         uint32_t                        deviceID            = 0;
         uint8_t                         uuid[VK_UUID_SIZE]  = {};
