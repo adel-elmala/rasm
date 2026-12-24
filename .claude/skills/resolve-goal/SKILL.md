@@ -13,7 +13,7 @@ description: Take one open goal from docs/development_plan.md all the way to a p
 
 ## 1. Pick the goal and get ready
 
-- The goal is the `- [ ]` item (or the open part of one) in [docs/development_plan.md](../../../docs/development_plan.md) that the user named. If they named none, take the first open item of the earliest phase that is not done, and say which one you took.
+- The goal is the `- [ ]` item (or the open part of one) in [docs/development_plan.md](../../../docs/development_plan.md) that the user named. If they named none, take the first open item of the earliest phase that is not done, and say which one you took. An item with sub-items is done one sub-item at a time. A track G item is taken after the items of the phase it names, and before the next phase. Leave out a part marked **[hardware]** (it needs a machine the user does not have), and skip the item only when all of it is marked. For a part marked **[CI]**, push, read the CI job, and say in the report that it was not run locally. Items under "Open work outside the phases" are taken only when the user names one.
 - Read everything the item points to: its review IDs in `docs/code_review.md`, the matching sections of `docs/architecture.md`, the guides in `docs/guides/` about the same topic, and the code they link to. Know what exists today before you plan.
 - `git status --short` must be clean. If it is not, stop and ask the user what to do with the open changes. Never stash, reset or commit them yourself.
 - Branch from a fresh `main`: `git switch main`, `git pull`, `git switch -c feat/<camelCaseName>` (`fix/` for a bug item). Same style as the earlier branches: `feat/shadows`, `feat/graphDump`.
@@ -81,7 +81,7 @@ The review must not lean on your own view of the code. Start a **new** agent (th
 `subagent_type: "general-purpose"`, not a fork) and give it only this:
 
 ```
-You review a branch of the RASM repo (e:\projects\rasm). Run the code-review skill with the
+You review a branch of the RASM repo (<absolute path of the repo>). Run the code-review skill with the
 arguments "high <branch>" so it reviews every commit on <branch> against main. Read CLAUDE.md
 and docs/code_review.md first: known issues listed there are not new findings. Do not change
 any file. In your final message, list every finding as plain text: file:line, severity, a one-line
@@ -194,6 +194,7 @@ and how they turn it on (the API call or config field).>
 | Unit tests | pass |
 | Examples, validation on | 0 messages |
 | Image vs baseline | same / changed as intended |
+| Frame times (`perf_compare.py`; renderer, RHI and shader changes) | nothing flagged, table below |
 | CI (windows-latest, macos-latest) | pass |
 | Review (high) | N findings, N fixed, N not bugs, N logged |
 

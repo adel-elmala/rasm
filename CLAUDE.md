@@ -4,14 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-RASM is an early-stage C++20 GPU-driven rendering engine (two static libs: `rasm::renderer`, the renderer alone, and `rasm::rasm`, which adds the Engine, the SDL platform and the AssetLoader; + example executables). Vulkan 1.4 is the main backend; D3D12, WebGPU and Metal 4 run everything too. Shaders are written in Slang. Target users: indie games, visualization tools, map engines.
+RASM is an early-stage C++20 GPU-driven rendering engine (two static libs: `rasm::renderer`, the renderer alone, and `rasm::rasm`, which adds the Engine, the SDL platform and the AssetLoader; + example executables). Vulkan 1.4 is the main backend; D3D12, WebGPU and Metal 4 run everything too (each a build option). Shaders are written in Slang. Target users: indie games, visualization tools, map engines.
 
 ## Docs — read the relevant one before changing code
 
 - [docs/architecture.md](docs/architecture.md) — how the engine works today: handles/registries, `RenderContext` dedup caches, frame loop, the GPU-driven path (GPU scene tables, `syncGpuScene`, the scene passes of `addScenePasses`), CPU↔GPU struct contract, materials/bindless, asset import, render graph, limits.
 - [docs/coding_style.md](docs/coding_style.md) — naming, headers, formatting (aligned `// clang-format off` headers), error handling, Vulkan and Slang rules.
-- [docs/code_review.md](docs/code_review.md) — known bugs/design issues with IDs (`B1`, `D4`, `P1`, `C3`, ...). Check it before "fixing" odd behaviour; reference IDs in commits.
-- [docs/development_plan.md](docs/development_plan.md) — phased roadmap; phase 0 (stabilization) comes first.
+- [docs/code_review.md](docs/code_review.md) — open bugs/design issues with IDs (`B26`, `D44`, `P7`, `C3`, ...). Check it before "fixing" odd behaviour; reference IDs in commits. An ID that is not there is closed: look in the log.
+- [docs/development_plan.md](docs/development_plan.md) — what comes next: the target, the phases (7 to 11, and the guides track G), the rules for every PR, and the open work by topic.
+- [docs/log/](docs/log/) — the first plan (phases 0 to 6) and review, closed: how each part was built and measured, and every fixed ID. "Development plan, phase 6" in code comments and in this file means this plan. Never edit it.
 - [docs/build_guide.md](docs/build_guide.md) — toolchain setup (vcpkg, Vulkan SDK, Ninja, Clang).
 - [docs/index.html](docs/index.html) — HTML docs for humans: an engine tour plus concept guides, one idea each, explained on its own and ending with an "In RASM" section (`docs/guides/`), and the API reference for application developers (`docs/api/`). Open in a browser; no build.
 
@@ -41,7 +42,7 @@ cmake --install build\x64-debug                        # into install/, for find
 - A new dependency linked to `rasm_renderer` or `rasm`, PUBLIC or PRIVATE, also needs a `find_dependency` line in `cmake/rasmConfig.cmake.in`, in that target's part (the `renderer` component, or `rasm`): both are static, so consumers link it too. `rasm_renderer` never links SDL3, tinygltf, tinyobjloader or libktx (`examples/21_renderer` links only it).
 - Run `clang-format -i <file>` on `.cpp` files you change. It keeps line breaks (no column limit) and skips `// clang-format off` regions. Every header is wrapped in those guards and hand-aligned in columns, so new headers need them too (see `docs/coding_style.md` section 4).
 - `rasm_tests` (doctest, no GPU) covers CPU-side code only. Verify rendering changes by running the examples with `EngineConfig::enableValidation = true` — a change that adds validation messages is not done. Run them headless (`--headless --frames N --out <png>`, which `verify-change` does), so no window opens. `--backend vulkan|d3d12|metal|webgpu` picks `EngineConfig::preferredBackend` in every example and in `tools/image_tests.py` (every backend runs everything; CI cannot run Metal, so run `tools/image_tests.py --backend metal` on a Mac before a Metal change).
-- Performance: `python tools/perf_compare.py` measures Release GPU frame and CPU work times of `main`, the branch and the v0.1.0 reference, headless and interleaved (build guide, [Measuring frame times](docs/build_guide.md#measuring-frame-times)). Every phase 6 PR puts its table in the PR body; a regression or a drift it flags is fixed first.
+- Performance: `python tools/perf_compare.py` measures Release GPU frame and CPU work times of `main`, the branch and the v0.1.0 reference, headless and interleaved (build guide, [Measuring frame times](docs/build_guide.md#measuring-frame-times)). Every PR that touches the renderer, the RHI or the shaders puts its table in the PR body; a regression or a drift it flags is fixed first.
 - Analysis (local only, see [docs/build_guide.md](docs/build_guide.md#static-and-dynamic-analysis)): every build has `RASM_WARNINGS` on and must stay warning-free. `cmake --build --preset x64-tidy` runs clang-tidy (`.clang-tidy`) and `x64-asan` builds with ASan + UBSan (`macOS-asan`, `macOS-tsan` on macOS). Turn a check off only with a reason in `.clang-tidy`, or `// NOLINT(<check>): <reason>` at the site.
 - Shaders are compiled at runtime from `EngineConfig::shaderDir`, by default a `shaders/` folder beside the executable. Examples set `shaderDir` to the repo's `shaders/` and `assetRoot` to its `assets/`, so a shader edit shows up the next time an example starts, with no build. `tools/compile-shaders.bat` is only an offline compile check.
 

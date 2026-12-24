@@ -27,7 +27,7 @@ K=.claude/skills/vulkan-ref/scripts/vkref.py
 - **Before new RHI/Vulkan code** (barriers in phase 3, compute in phase 2, new descriptors): run `rules` for every new command and struct you fill in. That's cheaper than finding the problems through validation one at a time.
 - **Before relying on a feature**: `device <feature>` for this GPU, `def <feature struct>` for which core version or extension provides it. RASM requires Vulkan 1.4 and enables its features in `src/rhi/vulkan/vulkanDevice.cpp`. A new feature must be enabled there, and listed in `docs/architecture.md` §3.
 - **Reading captures**: GFXR `.jsonl` and `rdc.py state` print raw hex flags. `flags` turns them into names.
-- **Portability (capability tiers in `docs/development_plan.md`)**: `device` only knows this machine (NVIDIA RTX 3060). For other vendors, MoltenVK or mobile, check https://vulkan.gpuinfo.org (WebFetch) and note the source.
+- **Portability (capability tiers in `docs/development_plan.md`)**: `device` only knows the machine it runs on. For other vendors, drivers or mobile, check https://vulkan.gpuinfo.org (WebFetch) and note the source.
 
 ## Notes
 

@@ -19,7 +19,7 @@
 <div class="hero">
 <p class="eyebrow" data-fixed="1">Documentation</p>
 <h1>RASM <span>docs</span></h1>
-<p class="lead">RASM (رسم) is a GPU-driven rendering engine in C++20, with a Vulkan 1.4 backend and Slang shaders. The documentation has two parts: the API reference, to build applications with RASM, and the guides, to learn how it works inside.</p>
+<p class="lead">RASM (رسم) is a GPU-driven rendering engine in C++20, with Slang shaders and four backends: Vulkan 1.4, Direct3D 12, Metal 4 and WebGPU. The documentation has two parts: the API reference, to build applications with RASM, and the guides, to learn how it works inside.</p>
 
 <div class="cards">
   <a class="card" href="#api"><b>API reference →</b><span>For application developers. Link RASM, write a first program, then every public type and function, with examples.</span></a>
@@ -92,7 +92,7 @@
 <p>Each guide explains one technique on its own, with pictures first, and ends with an "In RASM" part that shows what the engine does and where in the code. Start with the tour, or open the <a href="guides/index.html">guide index</a> for the map of the engine, the guides by topic and the full list.</p>
 
 <div class="cards">
-  <a class="card" href="guides/big-picture.html"><b>The big picture</b><span>The layers from your app down to Vulkan, and who owns what.</span></a>
+  <a class="card" href="guides/big-picture.html"><b>The big picture</b><span>The layers from your app down to the graphics API, and who owns what.</span></a>
   <a class="card" href="guides/frame-loop.html"><b>One frame, step by step</b><span>Everything that happens between two presents.</span></a>
   <a class="card" href="guides/gpu-scene.html"><b>The GPU scene tables</b><span>How entities become rows the GPU reads.</span></a>
   <a class="card" href="guides/index.html"><b>All guides →</b><span>The engine on one page, the guides by topic, and every guide in reading order.</span></a>
@@ -102,8 +102,9 @@
 <p>These Markdown files hold the full technical record. The pages above are the friendly way in; these are the reference.</p>
 <ul>
   <li><a href="architecture.md">architecture.md</a> — every detail of how the engine works today.</li>
-  <li><a href="code_review.md">code_review.md</a> — known bugs and design issues, by ID (<code>B1</code>, <code>D4</code>, …).</li>
-  <li><a href="development_plan.md">development_plan.md</a> — the roadmap.</li>
+  <li><a href="code_review.md">code_review.md</a> — open bugs and design issues, by ID (<code>B26</code>, <code>D44</code>, …).</li>
+  <li><a href="development_plan.md">development_plan.md</a> — what comes next.</li>
+  <li><a href="log/development_plan_2026.md">log/development_plan_2026.md</a> and <a href="log/code_review_2026.md">log/code_review_2026.md</a> — the first plan and review, closed: how each part was built, and every fixed ID.</li>
   <li><a href="coding_style.md">coding_style.md</a> and <a href="build_guide.md">build_guide.md</a>.</li>
 </ul>
 

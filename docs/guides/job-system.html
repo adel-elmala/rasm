@@ -623,7 +623,7 @@
   <div><b>3519 → 2964 MiB</b><span>300 images asked in one frame</span><small>peak private memory; at most 512 MiB decoded at once</small></div>
 </div>
 
-<p>The main thread does the same work, so the longest frame while a model loads stays about the same (5 to 9 ms); Sponza's is sometimes up to 16 ms, because 23 busy workers and the driver leave the main thread less of the CPU (<code>P25</code>). The burst (<samp>17_streaming --burst</samp>) ends in 453 ms against 501, and its longest frame is 22.2 ms against 37.2. On Windows the old <samp>std::async</samp> used the system's thread pool, so it had 44 threads at most, not 300; libc++ on macOS starts one thread per call.</p>
+<p>The main thread does the same work, so the longest frame while a model loads stays about the same (5 to 9 ms); Sponza's is sometimes up to 16 ms, because 23 busy workers and the driver leave the main thread less of the CPU. (Measured before the workers ran below the main thread's priority.) The burst (<samp>17_streaming --burst</samp>) ends in 453 ms against 501, and its longest frame is 22.2 ms against 37.2. On Windows the old <samp>std::async</samp> used the system's thread pool, so it had 44 threads at most, not 300; libc++ on macOS starts one thread per call.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -657,7 +657,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>No priority per load: the load queue is FIFO. Files are read by the same workers that decode. The workers run at the main thread's priority, so a full pool can stretch a frame (<code>P25</code>). A load's steps on the main thread are not split (<code>P24</code>).</p>
+  <p>No priority per load: the load queue is FIFO. Files are read by the same workers that decode. A load's steps on the main thread are not split (<code>P24</code>).</p>
 </div>
 
 <h3>Further reading</h3>

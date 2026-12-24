@@ -887,7 +887,7 @@
 
 <div class="callout warn">
   <strong>Known issues</strong>
-  <p><b>D7</b>: one window: the engine draws one main window, and its own camera input covers all of it.</p>
+  <p><b>D31</b>: the UI draws only into the main window, and the engine's own camera takes only that window's input.</p>
   <p><b>B21</b>: the swapchain always uses <code>VK_PRESENT_MODE_FIFO_KHR</code>, so the frame rate is capped at the display refresh rate.</p>
   <p><b>P11</b>: async compute does not pay off for the scene passes yet, so it is off by default.</p>
 </div>

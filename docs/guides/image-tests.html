@@ -323,7 +323,7 @@
     <line x1="500" y1="220" x2="500" y2="250" class="arrow ok" marker-end="url(#ah-ok)"/>
     <text x="500" y="270" class="mid small">a table: test, result, share over T, largest difference, seconds</text>
   </svg>
-  <figcaption>One engine runs all the renderer's tests, so lavapipe compiles each pipeline once. D3D12 runs every test too (since phase 6 PR 8b), with its own tolerances where it needs them; WebGPU too (since phase 6 PR 12a; <code>webgpuSkip</code> would leave out a test it cannot draw, with the reason, and names none), and Metal too (since phase 6 PR 15; <code>metalSkip</code> the same, none so far), and the runner prints how many it skipped. <samp>--jobs N</samp> runs N such engines at once, each on a share of the tests.</figcaption>
+  <figcaption>One engine runs all the renderer's tests, so lavapipe compiles each pipeline once. D3D12, WebGPU and Metal run every test too, with their own tolerances where they need them (<code>webgpuSkip</code> and <code>metalSkip</code> would leave out a test a backend cannot draw, with the reason, and name none), and the runner prints how many it skipped. <samp>--jobs N</samp> runs N such engines at once, each on a share of the tests.</figcaption>
 </figure>
 
 <h3>The tests</h3>

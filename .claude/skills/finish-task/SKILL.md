@@ -9,7 +9,8 @@ description: Wrap up a RASM change before calling it done. Verify it, format it,
 
 - Rendering, RHI, shader or engine change → `verify-change` skill (`run` against the baseline taken at the start). For barrier or pass changes add `--sync`.
 - GPU struct change → walk the `gpu-struct-sync` checklist once more.
-- CPU-only change → `ctest --preset x64-debug` is enough.
+- CPU-only change → `ctest --preset x64-debug` is enough (`macOS` on a Mac).
+- Renderer, RHI or shader change → `python tools/perf_compare.py` on the committed branch, with its table for the PR body (development plan, "Rules for every PR").
 - Performance claim → a before/after `compare` from the `tracy-profile` skill. Mention run-to-run noise.
 
 ## 2. Format
@@ -44,12 +45,12 @@ Get the date with `date +%F`. Never guess it.
 **`docs/code_review.md`**
 - Fixed: right after the bold title add `*Fixed YYYY-MM-DD:* <what the code does now>. The original finding follows.` and keep the original text.
 - Partly: `*Partly fixed YYYY-MM-DD:* <what is done>. Still open: <what is not>.` Other markers in use: `*Mostly fixed*`, `*Resolved*`, `*Worked around YYYY-MM-DD; root cause unknown:*`, `*Extended YYYY-MM-DD:*`.
-- New finding: the next free ID of its kind (`B` bug, `D` design, `P` performance, `C` code health). Bugs go under the right severity. Bold one-sentence title, then the evidence with links `[file.cpp:N](../src/dir/file.cpp#LN)`, the fix direction, then `*Confirmed.*` or `*Likely.*`. Get the line numbers with grep, never from memory.
+- New finding: the next free ID of its kind, never one that `docs/log/code_review_2026.md` holds (`B` bug, `D` design, `P` performance, `C` code health). Bugs go under "RASM's own", "Seen, not understood yet" or "In Dawn, worked around", other kinds under their topic. Bold one-sentence title, then the evidence with a link to the file, `[file.cpp](../src/dir/file.cpp)`, and the function's name, with no line numbers (they move), the fix direction, then `*Confirmed.*` or `*Likely.*`.
 
 **`docs/development_plan.md`**
 - Done item: `- [x] ... (`ID`, done YYYY-MM-DD).`
 - Part of an open item done: keep `- [ ]` and add `(done YYYY-MM-DD)` after the finished part.
-- New work found: add an item to the right phase only if the user agrees. Otherwise a review ID is enough.
+- New work found: add an item to a phase only if the user agrees. Otherwise it goes to "Open work outside the phases", with its review ID.
 
 **`docs/architecture.md`**: describes how the engine works *today*, in present tense, with no history. Update the sections whose behavior changed (frame loop, uploads, struct contract sizes, materials, limits, Tracy zones).
 

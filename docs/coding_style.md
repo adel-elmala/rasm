@@ -1,6 +1,6 @@
 # RASM Coding Style
 
-These rules describe how RASM code is written. Most of them are what the code already does. Where the existing code is inconsistent, this guide picks one form: new code follows it, and old code is migrated when it is next touched (the cleanup items are tracked in [code_review.md](code_review.md#5-code-health)).
+These rules describe how RASM code is written. Most of them are what the code already does. Where the existing code is inconsistent, this guide picks one form: new code follows it, and old code is migrated when it is next touched (the cleanup items are tracked in [code_review.md](code_review.md#4-code-health)).
 
 ## 1. Language and toolchain
 

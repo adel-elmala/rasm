@@ -956,7 +956,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>With async compute every resource is shared by both queue families instead of moving ownership (<b>P11</b>); only a texture a load fills on the transfer queue moves ownership, once (<a href="transfer-queue.html">transfer queues</a>). The render graph places barriers and aliases transient render targets, but does not cull passes (<b>D9</b>). Aliasing needs its own global barrier: see <a href="memory-aliasing.html">Transient memory and aliasing</a>.</p>
+  <p>With async compute every resource is shared by both queue families instead of moving ownership (<b>P11</b>); only a texture a load fills on the transfer queue moves ownership, once (<a href="transfer-queue.html">transfer queues</a>). The render graph places barriers and aliases transient render targets, but does not cull passes. Aliasing needs its own global barrier: see <a href="memory-aliasing.html">Transient memory and aliasing</a>.</p>
 </div>
 
 <h3>Further reading</h3>

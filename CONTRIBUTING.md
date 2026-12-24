@@ -8,7 +8,7 @@ Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md). For questions,
 
 You do not need to write engine code to help.
 
-- **Run the examples on your machine and tell us how it went.** RASM is built and tested on Windows with an NVIDIA GPU, and on macOS through MoltenVK. Linux has never been tested, and neither have AMD or Intel GPUs. A report that says "it works on my Radeon on Fedora" is just as useful as one that says "it crashes". Use the [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml) form.
+- **Run the examples on your machine and tell us how it went.** RASM is built and tested on Windows with an NVIDIA GPU, and on macOS with Apple silicon. Linux has never been tested, and neither have AMD or Intel GPUs. A report that says "it works on my Radeon on Fedora" is just as useful as one that says "it crashes". Use the [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml) form.
 - **Report bugs** with the [bug report](https://github.com/adel-elmala/rasm/issues/new?template=bug_report.yml) form. The validation layer output is the most useful part.
 - **Improve the docs.** The guides and the API reference in [`docs/`](docs) are plain HTML. If something was hard to follow, a fix or an issue that says where you got lost helps the next reader.
 - **Write bindings.** The C API ([`include/rasm/rasm_c.h`](include/rasm/rasm_c.h)) is a stable ABI made for other languages. [`tests/c_api/ctypes_smoke.py`](tests/c_api/ctypes_smoke.py) drives it from Python with no compiler, and is a good starting point for Python, C#, Rust or Zig bindings.
@@ -38,8 +38,8 @@ RASM has a small set of written rules. Please read the ones that apply to your c
 | [`CLAUDE.md`: Invariants](CLAUDE.md#invariants-that-are-easy-to-break) | The rules that are easy to break: CPU/GPU struct layout, double-precision positions, frame slots, the stable C ABI |
 | [`docs/coding_style.md`](docs/coding_style.md) | Naming, headers (`// clang-format off` and hand-aligned columns), error handling, Vulkan and Slang rules |
 | [`docs/architecture.md`](docs/architecture.md) | How the engine works today |
-| [`docs/code_review.md`](docs/code_review.md) | Known bugs and design issues, each with an ID such as `B26` or `D44`. Check it before you "fix" odd behaviour: it may be known, with a reason |
-| [`docs/development_plan.md`](docs/development_plan.md) | The roadmap and its open items |
+| [`docs/code_review.md`](docs/code_review.md) | Open bugs and design issues, each with an ID such as `B26` or `D44`. Check it before you "fix" odd behaviour: it may be known, with a reason |
+| [`docs/development_plan.md`](docs/development_plan.md) | What comes next, the rules for every PR, and the open work by topic |
 
 `CLAUDE.md` is written for the AI coding assistant the maintainer uses, but its rules apply to every contributor.
 
@@ -56,7 +56,7 @@ Open an issue or a discussion before you start on a new feature, a new abstracti
 - [ ] The documentation pages that describe the code you changed are updated, and `python .claude/skills/sync-docs/scripts/docsync.py check` passes. A new public function or type gets its entry in the API reference (`docs/api/`).
 - [ ] If your change fixes or touches an item of `docs/code_review.md`, the item is updated and its ID is in the commit message.
 
-CI builds and tests every pull request on Windows and macOS, and on Windows it also renders a set of scenes on a software GPU (lavapipe) and compares them with reference images. If your change alters one of those images on purpose, say why in the pull request and show the image before and after.
+CI builds and tests every pull request on Windows and macOS, and on Windows it also renders a set of scenes on software GPUs (lavapipe for Vulkan and WebGPU, WARP for Direct3D 12) and compares them with reference images. If your change alters one of those images on purpose, say why in the pull request and show the image before and after.
 
 ### If you use Claude Code
 
