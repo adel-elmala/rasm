@@ -26,7 +26,5 @@ namespace rasm::rhi
     const void*                     getDataBytes(const NS::Data* data);    // NSData's bytes, which metal-cpp leaves out (mutableBytes is NSMutableData's)
     MTL::PixelFormat                toMTLPixelFormat(Format format);
     MTL::PixelFormat                getEncodedPixelFormat(MTL::PixelFormat format);    // UNORM for an sRGB format, or Invalid
-    // One error for a part of the RHI that a later phase 6 PR brings to Metal, so a caller stops at the first one.
-    void                            logNotYet(const char* what, uint32_t pr);
 }
 // clang-format on

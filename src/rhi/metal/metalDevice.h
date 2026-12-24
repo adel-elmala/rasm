@@ -14,9 +14,8 @@
 namespace rasm::rhi
 {
     // The Metal 4 device (development plan, phase 6, "Metal"): Apple silicon on macOS 26 or later, one MTL4 queue, shared
-    // events for the fences, a constant ring for the push constants, and one residency set that holds every buffer and
-    // texture. It has no draw count (the scene draws by draw slots) and no placed textures yet (PR 17), which fail with an
-    // error.
+    // events for the fences, a constant ring for the push constants, and one residency set that holds every buffer,
+    // texture and heap. It has no draw count: the scene draws by draw slots.
     class MetalDevice final : public Device
     {
     public:

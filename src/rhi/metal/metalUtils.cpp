@@ -102,9 +102,4 @@ namespace rasm::rhi
             return MTL::PixelFormatInvalid;
         }
     }
-
-    void logNotYet(const char *what, uint32_t pr)
-    {
-        spdlog::error("Metal: {} is not supported yet: it comes with phase 6 PR {} (docs/development_plan.md).", what, pr);
-    }
 }
