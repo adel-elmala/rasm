@@ -368,22 +368,22 @@ The CPU times say little on a Mac. macOS moves a program that waits often and br
 
 | Row | What it is |
 |---|---|
-| CPU, million instructions | The instructions the program runs per frame, over all its threads, on either kind of core: `proc_pid_rusage`'s count between 45 and 92 % of the run, times the mean `cpuFrameMs`. It sees more or less work. It does not see the same work running slower, for example from more cache misses. |
+| CPU, million instructions | The instructions the program runs per frame, over all its threads, on either kind of core: `proc_pid_rusage`'s count over the measured frames, without the first 5 % and the last 15 % of them. It sees more or less work. It does not see the same work running slower, for example from more cache misses. The `backend_*` tests have none: they write no `cpuFrameMs`. |
 
-A test commit with 0.15 million wasted instructions per frame was flagged in both examples it ran: `31_oit` +2.9 % and `11_many_lights` +1.6 %, while the CPU work of the second read 5 % less.
+A test commit with 0.15 million wasted instructions per frame was flagged in both examples it ran: `31_oit` +3.1 % and `11_many_lights` +1.6 %. The CPU work of the second read 5 % less in one measurement and 6 % more in the next.
 
-The Mac's baseline: one build measured twice (M4 Pro, macOS 26.7, Metal, `191532d`, 6 rounds). The GPU frame repeats within 1 % (0.5 % without `20_views`) and the instructions within 0.2 %:
+The Mac's baseline: one build measured twice (M4 Pro, macOS 26.7, Metal, `191532d`, 6 rounds). The GPU frame repeats within 0.5 % and the instructions within 0.1 %. In an earlier run `20_views`' GPU frame differed by 1 %:
 
 | Example | GPU frame, ms | head vs base | Instructions, millions | head vs base |
 |---|---|---|---|---|
-| `05_city` | 1.769 | +0.5 % | 11.540 | 0.0 % |
-| `09_gltf_materials` | 1.962 | 0.0 % | 17.132 | 0.0 % |
-| `11_many_lights` | 4.119 | +0.1 % | 9.467 | 0.0 % |
-| `20_views` | 6.532 | -1.0 % | 26.738 | 0.0 % |
-| `28_point_cloud` | 2.539 | 0.0 % | 4.492 | +0.1 % |
-| `31_oit` | 2.473 | +0.1 % | 4.973 | 0.0 % |
-| `36_animation_player` | 1.772 | -0.1 % | 6.285 | -0.1 % |
-| `39_decals` | 1.939 | -0.2 % | 6.476 | -0.2 % |
+| `05_city` | 1.786 | -0.5 % | 11.890 | +0.1 % |
+| `09_gltf_materials` | 1.957 | +0.2 % | 17.118 | 0.0 % |
+| `11_many_lights` | 4.120 | 0.0 % | 9.468 | -0.1 % |
+| `20_views` | 6.528 | -0.4 % | 26.731 | -0.1 % |
+| `28_point_cloud` | 2.535 | +0.1 % | 4.633 | -0.1 % |
+| `31_oit` | 2.476 | -0.1 % | 4.963 | 0.0 % |
+| `36_animation_player` | 1.771 | 0.0 % | 6.351 | +0.1 % |
+| `39_decals` | 1.936 | 0.0 % | 6.561 | 0.0 % |
 
 ### What moves the CPU times
 

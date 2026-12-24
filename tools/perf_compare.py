@@ -41,7 +41,8 @@ driver's own time hides much of RASM's.
 
 On a Mac the CPU times say little: macOS moves a program that waits often to the slow efficiency cores, which makes them up
 to 6 times larger for the same work (P52). So there the CPU is judged by the instructions it runs per frame, over all of
-the program's threads, which one build repeats within 0.2 % on either kind of core. The CPU times are in the table and never flagged.
+the program's threads, which one build repeats within 0.1 % on an idle Mac. The CPU times are in the table and never flagged.
+The backend_* tests write no cpuFrameMs, so they have no instruction count.
 
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
@@ -162,8 +163,7 @@ def instructions(pid):
     return info[31] if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 6, ctypes.byref(info)) == 0 else None
 
 
-# Runs a command like subprocess.run, and on a Mac also gives its instructions per millisecond, in millions, from 45 to
-# 92 % of the run: after the loads, before the last frame is written. None elsewhere.
+# Runs a command like subprocess.run, and on a Mac also gives its instruction count over the run: (time, count) samples.
 def run_watched(command, cwd, env, timeout):
     proc = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     samples = []
@@ -173,7 +173,7 @@ def run_watched(command, cwd, env, timeout):
         while not ended.wait(0.02):
             count = instructions(proc.pid)
             if count is not None:
-                samples.append((time.monotonic(), count))
+                samples.append((time.time(), count))
 
     watcher = threading.Thread(target=watch)
     if sys.platform == "darwin":
@@ -182,19 +182,28 @@ def run_watched(command, cwd, env, timeout):
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
-        proc.communicate()
-        raise
+        stdout, _ = proc.communicate()
+        raise subprocess.TimeoutExpired(command, timeout, output=stdout)
     finally:
         ended.set()
         if watcher.is_alive():
             watcher.join()
-    rate = None
-    if len(samples) > 1:
-        start, length = samples[0][0], samples[-1][0] - samples[0][0]
-        window = [sample for sample in samples if 0.45 <= (sample[0] - start) / length <= 0.92]
-        if len(window) > 1:
-            rate = (window[-1][1] - window[0][1]) / 1e6 / ((window[-1][0] - window[0][0]) * 1000.0)
-    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr), rate
+    return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr), samples
+
+
+# The instructions per frame, in millions, over the measured frames from 5 to 85 % of them. frame_ms: each measured frame's
+# cpuFrameMs. end: when the stats were written, just after the last frame and its image, which the last 15 % leave out.
+def instructions_per_frame(samples, frame_ms, end):
+    first, last = len(frame_ms) // 20, len(frame_ms) * 17 // 20
+    window_end = end - sum(frame_ms[last:]) / 1000.0
+    window_start = window_end - sum(frame_ms[first:last]) / 1000.0
+    before = [sample for sample in samples if sample[0] <= window_start]
+    inside = [sample for sample in samples if window_start < sample[0] <= window_end]
+    if not before or not inside:
+        return None
+    # The samples nearest the window's ends, as the rate between them times the window's mean frame.
+    rate = (inside[-1][1] - before[-1][1]) / (inside[-1][0] - before[-1][0])
+    return rate * (window_end - window_start) / (last - first) / 1e6
 
 
 # backend: the --backend a backend build's workload runs with (None: a build of the default backend, run as it is).
@@ -214,7 +223,7 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     if args.timers and not example.startswith("backend_"):
         command += ["--stats-timers"]
     try:
-        proc, instruction_rate = run_watched(command, exe.parent, env, 900)
+        proc, samples = run_watched(command, exe.parent, env, 900)
     except subprocess.TimeoutExpired as e:
         output = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
         sys.exit(f"{example} ({sha[:12]}) did not end within 900 s; its last output:\n{output[-3000:]}")
@@ -229,8 +238,10 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     values = {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
     for name, times in frames.get("timers", {}).items():
         values["timer:" + name] = statistics.median(times)
-    if instruction_rate is not None and frames.get("cpuFrameMs"):
-        values["cpuInstructions"] = instruction_rate * statistics.mean(frames["cpuFrameMs"])
+    if samples and frames.get("cpuFrameMs"):
+        count = instructions_per_frame(samples, frames["cpuFrameMs"], stats.stat().st_mtime)
+        if count is not None:
+            values["cpuInstructions"] = count
     return values
 
 
@@ -332,7 +343,7 @@ def compare_backends(args):
                 cells += [cell(other, other_iqr), change(other, vulkan)]
             lines.append(f"| {example} | {metric} | " + " | ".join(cells) + " |")
     device = "D3D12 on WARP, the others on the GPU" if args.warp else "all on the GPU"
-    caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), Release, "
+    caption = (f"Milliseconds{' (instructions: millions)' if sys.platform == 'darwin' else ''}, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), Release, "
                f"headless 1920 x 1080, {device}. Head {head[:12]}.")
     table = caption + "\n\n" + "\n".join(lines) + "\n"
     if args.timers:
@@ -347,7 +358,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="main")
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--reference", default="auto", help="auto: the first commit with this script; none: leave it out")
+    parser.add_argument("--reference", default="auto", help="auto: the first commit with this script (with --on metal, the end of Metal's bring-up); none: leave it out")
     parser.add_argument("--examples", help=f"the workloads (default: {','.join(EXAMPLES)}; with --backend, {','.join(BACKEND_WORKLOADS)})")
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--frames", type=int, default=1000)
@@ -423,7 +434,7 @@ def main():
                 row += f" {cell(ref, ref_iqr)} | {change(head, ref)} |"
             flagged += len(flags)
             lines.append(row + f" {' '.join(flags)} |")
-    caption = (f"Milliseconds, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), "
+    caption = (f"Milliseconds{' (instructions: millions)' if sys.platform == 'darwin' else ''}, median of {args.rounds} runs (median of frames {args.warmup}..{args.frames} each), "
                f"Release, headless 1920 x 1080{', Metal' if args.on else ''}. " + " ".join(f"{name} {sha[:12]}" for name, sha in arms) + ".")
     table = caption + "\n\n" + "\n".join(lines) + "\n"
     print("\n" + table)
