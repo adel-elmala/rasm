@@ -764,7 +764,7 @@ float takeCpuWaitMs();</pre>
 <div class="api" id="getMaxStorageBufferSize">
   <pre class="sig">uint64_t getMaxStorageBufferSize() const;</pre>
   <div class="body">
-    <p>The largest buffer shaders may reach, in bytes: Vulkan's <samp>maxBufferSize</samp> (<samp>VkPhysicalDeviceMaintenance4Properties</samp>, terabytes on a desktop GPU); on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words; on WebGPU the adapter's largest storage binding, the most a storage pool holds (2 GiB on Dawn's D3D12 backend, 128 MiB on lavapipe). 0 without a device. <code>createBuffer</code> refuses a larger one with an error. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
+    <p>The largest buffer shaders may reach, in bytes: on Vulkan the smaller of <samp>maxBufferSize</samp> and <samp>maxMemoryAllocationSize</samp> (about 4 GiB on many desktop GPUs, 2 GiB on lavapipe), as a buffer is one allocation at most; on Direct3D 12, 512 MiB, as a raw view counts at most 2<sup>27</sup> 4-byte words; on WebGPU the adapter's largest storage binding, the most a storage pool holds (2 GiB on Dawn's D3D12 backend, 128 MiB on lavapipe). 0 without a device. A larger buffer may fail to be created. <a href="engine.html#exportView"><code>exportView</code></a> keeps a tile small enough that its sum, 16 bytes a pixel, fits it (5760 pixels square on Direct3D 12).</p>
   </div>
 </div>
 

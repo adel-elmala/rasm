@@ -168,6 +168,7 @@ namespace rasm
         uint32_t                                                    inspectPass = UINT32_MAX;   // Renderer::updateInspectPass's: it runs right after the last pass it reads from
         Renderer*                                                   renderer = nullptr;
         bool                                                        compiled = false;
+        bool                                                        compileFailed = false;  // logged once: it fails the same way until its passes change
     };
 }
 // clang-format on

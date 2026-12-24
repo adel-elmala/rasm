@@ -196,7 +196,12 @@ namespace rasm
             refreshEntitiesAfterMaterialChange(texturesChanged);
     }
 
-    const Material &Renderer::getMaterial(const MaterialHandle &handle)
+    Material Renderer::getMaterial(const MaterialHandle &handle) const
+    {
+        return findMaterial(handle);
+    }
+
+    const Material &Renderer::findMaterial(const MaterialHandle &handle) const
     {
         if (isLive(handle))
             return registry.materials[handle.index];
