@@ -51,6 +51,7 @@ import hashlib
 import time
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -414,6 +415,8 @@ def main():
         table = log[log.rindex("test           result"):].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
     print(f"device: {', '.join(devices) or 'unknown'}")
+    if warp or args.lavapipe:
+        print(f"CPU: {platform.processor() or 'unknown'}")   # a CPU rasterizer's image can depend on it (C25)
     print("\n".join(table))
     print(f"validation and engine messages: {len(messages)}")
     for line in sorted(set(messages))[:20]:

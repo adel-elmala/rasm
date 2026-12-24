@@ -277,6 +277,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 - [ ] Scenes that change a lot (`P7`), adaptive points (`P33`), meshlets by vertex pulling (`P28`), async compute (`P11`), the material copy (`P9`).
 
 ### Tests and tools
+- [ ] WARP's two images: confirm the cause from the CPU that CI now prints (`C25`). **[CI]**
 - [ ] Frames that are the same in every run: `sponza` on Metal (`C24`), `30_glyphs` (`C20`, seen on the RTX 3060; check the Mac first).
 - [ ] Names in the Buffers section that do not repeat (`D32`), `12_animation --bench`'s average (`C17`), one file reader (`C4`).
 - [ ] On a Windows machine: steady-frame allocations in Debug (`P29`), fresh DLLs beside examples (`C18`). **[hardware]**
