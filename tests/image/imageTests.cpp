@@ -2103,7 +2103,9 @@ namespace
         // glyphs' thin shapes flip whole pixels between rasterizers: 2.2 %, and 2.5 to 5.3 % for the glyph tests, where the
         // RTX 3060's own Vulkan is 9 to 12 % off lavapipe at 3 levels. A test compared with another test of the same run
         // (sameAs) keeps its tolerance, but mesh_sponza on WARP, whose mesh shaders round a few positions of the alpha-tested
-        // leaves and the chains differently from its vertex shaders (0.29 % past 3 levels; the RTX 3060: none).
+        // leaves and the chains differently from its vertex shaders (0.29 % or 0.43 % past 3 levels; the RTX 3060: none).
+        // WARP draws one of two images, the same one for a whole run, by the machine it runs on (C25), so the tolerance of
+        // such a test holds both: mesh_taa has 0.008 % or 0.010 %. WebGPU and Metal keep a tolerance of their own there.
         // Phase 6 PR 8b runs every other test on D3D12 the same way: T 16, and the larger of WARP's and the RTX 3060's share
         // of the pixels past it, plus a tenth of a percent. With anisotropy off, D3D12 renders each of them on the RTX 3060
         // as Vulkan does there, to 1 level, but three kinds. MSAA's alpha-to-coverage: NVIDIA's D3D12 driver spreads a
@@ -2112,7 +2114,7 @@ namespace
         // the RTX 3060 0.85 %). The labels and draped lines under TAA (labels_taa, draped_taa: 0.2 %, up to 43 levels,
         // on the glyphs' and lines' edges, the same before TAA's history kept the sampler; no row is offset). And
         // mesh_msaa4 on WARP, whose mesh shaders round a few leaf positions differently from its vertex shaders (0.36 %
-        // past 3 levels; the RTX 3060: none).
+        // or 0.47 % past 3 levels; the RTX 3060: none).
         // WebGPU (phase 6 PR 11) culls the scene into draw slots and binds each material's textures: it runs the scenes of
         // examples 02, 09 and 11, as D3D12 does. Dawn on lavapipe draws each like Vulkan on lavapipe, inside the default
         // tolerance. On the RTX 3060 the tolerance is the larger share of the pixels more than 16 off with Dawn's D3D12
@@ -2229,9 +2231,9 @@ namespace
         // An Apple GPU makes a surface's 2 x 2 pixel quads a little differently for a mesh shader, so a few texture reads take
         // another mip (0.0136% here); positions and interpolated values are the same, and with MSAA the whole image.
         {.name = "mesh_helmet",   .build = buildHelmet,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "helmet_ibl", .metalThreshold = 3, .metalFraction = 0.0002},
-        {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.004},
+        {.name = "mesh_sponza",   .build = buildSponza,        .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza", .d3d12Threshold = 3, .d3d12Fraction = 0.0045, .webgpuThreshold = 3, .webgpuFraction = 0.004, .metalThreshold = 3, .metalFraction = 0.004},
         {.name = "mesh_msaa4",    .build = buildSponza,        .samples = 4, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "sponza_msaa4", .d3d12Threshold = 3, .d3d12Fraction = 0.0047},
-        {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa"},
+        {.name = "mesh_taa",      .build = buildHelmet,        .taa = true, .frames = 16, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "taa", .d3d12Threshold = 3, .d3d12Fraction = 0.0002, .webgpuThreshold = 3, .webgpuFraction = 0.0001, .metalThreshold = 3, .metalFraction = 0.0001},
         {.name = "mesh_normals",  .build = buildHelmet,        .view = rasm::DebugView::NORMALS, .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "debug_normals"},
         // The same scenes moved 6370 km from the world's origin (Earth-centred coordinates of Paris): each view draws in
         // its camera's render space, so they look the same. Only the shadow maps' texel grids, which stay the world's,
