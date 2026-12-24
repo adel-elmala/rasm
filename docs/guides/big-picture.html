@@ -34,7 +34,7 @@
 
 <p class="eyebrow">Engine tour</p>
 <h1>The big picture</h1>
-<p class="lead">RASM is a stack of a few layers. The application talks to one class, <code>Renderer</code> (or <code>Engine</code>, a <code>Renderer</code> that also opens its window), and gets small handles back. Under it, <code>RenderContext</code> turns handles into GPU objects, and <code>rhi::Device</code> hides the graphics API. Vulkan is the only backend today.</p>
+<p class="lead">RASM is a stack of a few layers. The application talks to one class, <code>Renderer</code> (or <code>Engine</code>, a <code>Renderer</code> that also opens its window), and gets small handles back. Under it, <code>RenderContext</code> turns handles into GPU objects, and <code>rhi::Device</code> hides the graphics API: Vulkan, Direct3D 12, Metal or WebGPU.</p>
 <p>This is the first stop of a three-page tour of the engine. It shows the parts and how they fit together. Each idea behind a part (handles, bindless, culling, ...) has its own guide, linked where it comes up.</p>
 
 <div class="legend">

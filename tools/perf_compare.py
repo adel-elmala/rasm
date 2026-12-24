@@ -1,5 +1,5 @@
-"""Frame times of two revisions side by side, plus the reference: the check every Phase 6 change runs
-(docs/development_plan.md, Phase 6), so that no change makes Vulkan slower.
+"""Frame times of two revisions side by side, plus the reference: the check every change to the renderer,
+the RHI or the shaders runs (docs/development_plan.md, "Rules for every PR"), so that no change makes Vulkan slower.
 
     python tools/perf_compare.py [--base main] [--head HEAD] [--reference auto|none|<rev>]
                                  [--examples 05_city,09_gltf_materials,...] [--rounds 12] [--frames 1000] [--warmup 200]
@@ -22,9 +22,9 @@ moves like the CPU work, so it checks it). A revision older than cpuThreadMs (ph
 - DRIFT: head slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first
   commit with this script: the v0.1.0 engine plus this harness, with no rendering change. Losses too small to flag one
   change at a time show here once they add up.
-The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/development_plan.md, phase 6, "Reference
+The IQR term keeps noise from being flagged. Measured on an RTX 3060 (docs/log/development_plan_2026.md, "Reference
 numbers"): the GPU frame of one build varies by about 0.2 % between runs, so 1 % decides; the CPU work, a few tenths of
-a millisecond, varies by 5 to 10 %, so for it only a larger loss is seen; the CPU thread's noise is in the plan.
+a millisecond, varies by 5 to 10 %, so for it only a larger loss is seen; the CPU thread's noise is in that log.
 The size of a program's environment and of its path can move its CPU times, most likely through where its stack lands
 inside a memory page: the same in every run of a build, but not in two builds. It moved 11_many_lights's CPU work by up
 to 7 % on an M4 Pro, with no change in the code that runs (P51). So each round runs every arm with another size of an unused

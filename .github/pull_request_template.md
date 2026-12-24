@@ -20,6 +20,7 @@
 - [ ] `clang-format -i` was run on the changed `.cpp` files; new headers have the `// clang-format off` guards and aligned columns.
 - [ ] `ctest` passes, and new CPU-side code has tests.
 - [ ] For rendering changes: the examples run with validation on and add no validation messages (`--headless --frames N --out frame.png` runs one without a window).
+- [ ] For renderer, RHI and shader changes: the table of `python tools/perf_compare.py` is above, and nothing it flags is left.
 - [ ] The doc pages that describe the changed code are updated, and `python .claude/skills/sync-docs/scripts/docsync.py check` passes.
 - [ ] `docs/code_review.md` and `docs/development_plan.md` are updated for the items this changes.
 - [ ] A change to `include/rasm/rasm_c.h` only adds at the end and bumps `RASM_C_API_VERSION_MINOR`.

@@ -434,13 +434,13 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows for now) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It is phase 6 of the development plan. PR 9 brought the device up and measured the rules above; PR 10 binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>. PR 11 runs the GPU-driven scene: culling into <b>draw slots</b> (core WebGPU has no indirect draw count), a <b>bind group per material</b>, the view's scene data as a <b>uniform</b>, and the sun's shadow cascades. PR 12a brings the rest: picking, points by triangles, glyphs, particles, decals, weighted transparency, animation, terrain, vector maps and labels, export, several views, MSAA and point light shadows. Every example runs on Dawn's D3D12 and Vulkan backends and on lavapipe, and draws what it draws on Vulkan and D3D12; meshlet runs draw whole (below).</p>
+<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows for now) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>, a <b>bind group per material</b>, and the view's scene data as a <b>uniform</b>. The scene is culled into <b>draw slots</b>, as core WebGPU has no indirect draw count. Every example runs on Dawn's D3D12 and Vulkan backends and on lavapipe, and draws what it draws on Vulkan and D3D12; meshlet runs draw whole (below).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
   <span><i class="gpu"></i>the queue</span>
   <span><i class="ok"></i>works today</span>
-  <span><i></i>a later phase 6 PR</span>
+  <span><i></i>another way, or none</span>
 </div>
 
 <figure class="diagram">
@@ -487,7 +487,7 @@
     <text x="496" y="160" class="small">· culling into draw slots, LODs, Hi-Z</text>
     <text x="496" y="178" class="small">· shadows, picks, glyphs, particles</text>
     <text x="496" y="196" class="small">· decals, OIT, MSAA, several views</text>
-    <text x="496" y="214" class="small">· every example (PR 12a)</text>
+    <text x="496" y="214" class="small">· every example</text>
     <text x="496" y="232" class="small">· D3D12, Vulkan, lavapipe, Null</text>
 
     <text x="480" y="290" class="title t-faint">another way, or none</text>
@@ -498,7 +498,7 @@
     <text x="496" y="378" class="small">none: placed textures, mesh shaders,</text>
     <text x="496" y="396" class="small">64-bit atomics, MultiDrawIndirect</text>
   </svg>
-  <figcaption><code>WebGPUDevice</code> after PR 12a. What tier B lacks is a <code>DeviceFacts</code> field, read once, so the renderer takes its other path: no indirect draw count (it culls into draw slots and draws their records one by one), no placed textures (each transient target gets textures of its own). The points write a plain depth on WGSL, which has no conservative depth.</figcaption>
+  <figcaption><code>WebGPUDevice</code>. What tier B lacks is a <code>DeviceFacts</code> field, read once, so the renderer takes its other path: no indirect draw count (it culls into draw slots and draws their records one by one), no placed textures (each transient target gets textures of its own). The points write a plain depth on WGSL, which has no conservative depth.</figcaption>
 </figure>
 
 <h3>Tier B's four bind groups</h3>

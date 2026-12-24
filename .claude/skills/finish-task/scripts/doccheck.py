@@ -160,11 +160,13 @@ def stale_mentions(gone):
 def id_status(ids):
     review = open(os.path.join(REPO, "docs", "code_review.md"), encoding="utf-8").read().splitlines()
     plan = open(os.path.join(REPO, "docs", "development_plan.md"), encoding="utf-8").read().splitlines()
+    log = open(os.path.join(REPO, "docs", "log", "code_review_2026.md"), encoding="utf-8").read().splitlines()
     out = []
     for i in sorted(ids, key=lambda s: (s[0], int(s[1:]))):
         entry = next((l for l in review if re.match(r"^(- )?\*\*%s\b" % i, l)), None)
         if entry is None:
-            out.append("%-4s  not found in code_review.md" % i)
+            closed = any(re.match(r"^(- )?\*\*%s\b" % i, l) for l in log)
+            out.append("%-4s  %s" % (i, "closed, in docs/log/code_review_2026.md" if closed else "not found in code_review.md"))
             continue
         status = DONE_RE.search(entry)
         state = entry[status.start():entry.find(":*", status.start()) + 1].strip("*") if status else "open"

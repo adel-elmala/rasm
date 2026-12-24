@@ -237,7 +237,7 @@ public:
 BufferHandle       createBuffer(const BufferDesc&amp; desc);
 RenderTargetHandle createRenderTarget(const RenderTargetDesc&amp; desc);</pre>
   <div class="body">
-    <p>The same as <a href="low-level.html#createTexture">Renderer::createTexture</a>, <a href="low-level.html#createBuffer">Renderer::createBuffer</a> and <a href="#createRenderTarget">Renderer::createRenderTarget</a>. They do <b>not</b> declare a read or write: call <code>read</code> or <code>write</code> too. <a href="#RenderGraph-createRenderTarget"><code>RenderGraph::createRenderTarget</code></a> does the same outside a pass. A render target without <code>history</code> is <a href="#transient">transient</a>: the graph owns its memory and shares it with other transient targets. Textures, buffers and history targets live until the engine shuts down (<code>D4</code>); transient targets are freed with the graph.</p>
+    <p>The same as <a href="low-level.html#createTexture">Renderer::createTexture</a>, <a href="low-level.html#createBuffer">Renderer::createBuffer</a> and <a href="#createRenderTarget">Renderer::createRenderTarget</a>. They do <b>not</b> declare a read or write: call <code>read</code> or <code>write</code> too. <a href="#RenderGraph-createRenderTarget"><code>RenderGraph::createRenderTarget</code></a> does the same outside a pass. A render target without <code>history</code> is <a href="#transient">transient</a>: the graph owns its memory and shares it with other transient targets. Textures, buffers and history targets live until you destroy them (<a href="low-level.html"><code>destroyTexture</code>, <code>destroyBuffer</code>, <code>destroyRenderTarget</code></a>) or the engine shuts down; transient targets are freed with the graph.</p>
   </div>
 </div>
 

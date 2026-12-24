@@ -650,13 +650,12 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). It is phase 6 of the development plan: the renderer's GPU-driven scene runs on it, culling, Hi-Z, light clusters, the shadows of the sun's cascades and of local lights and the indirect draws included and so do the GPU features of PR 8a: mesh shaders, 64-bit atomics, the compute and copy queues, and glyphs. Since PR 8b every example runs on it and draws Vulkan's frame on the same GPU up to texture filtering, and every image test runs on WARP in CI (<a href="#vs-vulkan">below</a>).</p>
+<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). The whole renderer runs on it, mesh shaders, 64-bit atomics and the compute and copy queues included. Every example draws Vulkan's frame on the same GPU up to texture filtering, and every image test runs on WARP in CI (<a href="#vs-vulkan">below</a>).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
   <span><i class="mem"></i>descriptor heaps</span>
   <span><i class="ok"></i>works today</span>
-  <span><i></i>a later phase 6 PR</span>
 </div>
 
 <figure class="diagram">
@@ -717,15 +716,15 @@
     <text x="496" y="218" class="small">  dispatches, DispatchMesh</text>
     <text x="496" y="240" class="small">· timestamps, DXGI swapchain, offscreen</text>
     <text x="496" y="262" class="small">· the GPU-driven scene and its shadows:</text>
-    <text x="496" y="278" class="small">  examples 01, 02, 04, 05, 06, 09, 11</text>
+    <text x="496" y="278" class="small">  culling, Hi-Z, cascades, local lights</text>
 
-    <text x="480" y="334" class="title t-ok">PR 8a</text>
+    <text x="480" y="334" class="title t-ok">GPU features</text>
     <rect x="480" y="344" width="260" height="76" rx="6" class="ok"/>
     <text x="496" y="366" class="small">· mesh shaders, 64-bit atomics</text>
     <text x="496" y="388" class="small">· async compute, the copy queue</text>
-    <text x="496" y="410" class="small">· glyphs (D71)</text>
+    <text x="496" y="410" class="small">· instanced glyphs</text>
 
-    <text x="480" y="444" class="title t-ok">PR 8b</text>
+    <text x="480" y="444" class="title t-ok">coverage</text>
     <rect x="480" y="452" width="260" height="34" rx="6" class="ok"/>
     <text x="496" y="474" class="small">· every example, every image test</text>
   </svg>
@@ -747,7 +746,7 @@
 
 <h3>Mesh shaders, 64-bit atomics, queues and the first instance</h3>
 
-<p>Four GPU features came with phase 6 PR 8a. Each is a device fact, asked once when the device is made, and each has a fallback the renderer already had for Vulkan devices without it.</p>
+<p>Four GPU features are optional. Each is a device fact, asked once when the device is made, and each has a fallback the renderer already had for Vulkan devices without it.</p>
 
 <div class="table-wrap">
 <table>
@@ -881,7 +880,7 @@ uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
 
 <h3 id="vs-vulkan">Every example against Vulkan</h3>
 
-<p>Since phase 6 PR 8b every example runs on D3D12 with the debug layer and GPU-based validation, with no message, and every image test runs on WARP in CI. Each example's frame 60 was compared with Vulkan's on the same GPU (an RTX 3060), and so were frames 40 and 41 of examples that move under TAA and MSAA. Two runs told the causes apart: one as the examples are, and one with anisotropic filtering off and no UI.</p>
+<p>Every example runs on D3D12 with the debug layer and GPU-based validation, with no message, and every image test runs on WARP in CI. Each example's frame 60 was compared with Vulkan's on the same GPU (an RTX 3060), and so were frames 40 and 41 of examples that move under TAA and MSAA. Two runs told the causes apart: one as the examples are, and one with anisotropic filtering off and no UI.</p>
 
 <div class="stats">
   <div><b>21 of 39</b><span>examples equal to 2 levels</span><small>anisotropy off, no UI (19, with two windows, ran with its UI only)</small></div>

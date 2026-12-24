@@ -135,7 +135,7 @@
 <h2 id="build"><span class="n">2</span>Build RASM and link it</h2>
 
 <ol class="steps">
-  <li><b>Install the tools.</b> CMake 3.23 or newer, Ninja, Clang and vcpkg, with the VCPKG_ROOT environment variable set to it. The Vulkan SDK (1.4) gives the validation layer and the tools; the build does not need it. To run, the machine needs a GPU driver with Vulkan 1.4: RASM loads the Vulkan loader when the engine starts (<a href="../guides/vulkan-loader.html">The Vulkan loader</a>). The step-by-step setup is in <code>docs/build_guide.md</code>.</li>
+  <li><b>Install the tools.</b> CMake 3.23 or newer, Ninja, Clang and vcpkg, with the VCPKG_ROOT environment variable set to it. The Vulkan SDK (1.4) gives the validation layer and the tools; the build does not need it. To run on Vulkan, the default backend, the machine needs a GPU driver with Vulkan 1.4: RASM loads the Vulkan loader when the engine starts (<a href="../guides/vulkan-loader.html">The Vulkan loader</a>). The step-by-step setup is in <code>docs/build_guide.md</code>.</li>
   <li><b>Build and install RASM.</b> The presets use Ninja and <code>clang++</code>, and vcpkg builds the dependencies. <code>cmake --install</code> copies the library, the public headers and the shaders to <code>install/</code> in the repo. Debug and Release share that folder, so install both if your project builds both.
 <pre><code>cmake --preset x64-debug            # macOS: --preset macOS
 cmake --build --preset x64-debug

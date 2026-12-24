@@ -712,7 +712,7 @@ python tools/dxil_check.py</code></pre>
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>D3D12 runs every example (<a href="d3d12.html">Direct3D 12</a>). On WGSL the WebGPU device binds the pools since phase 6 PR 10, and since PR 11 the GPU-driven scene runs there: examples 01, 02, 04, 05, 06, 09 and 11. The WGSL check finds 220 of the 244 WGSL shaders that compile, that Tint takes, and whose structs match C++'s scalar layout (the task and mesh ones are left out), and lists why the rest fail: the points' 64-bit atomics and conservative depth, which tier B lacks, and barriers in non-uniform control flow in the animation, particle and meshlet kernels (<a href="webgpu.html#in-rasm">WebGPU</a>). Metal reads the words since phase 6 PR 13: all 292 warm-up shaders compile with Metal's compiler, the object and mesh shaders since PR 16 (<a href="metal.html#in-rasm">Metal</a>).</p>
+  <p>D3D12 runs every example (<a href="d3d12.html">Direct3D 12</a>). So does WebGPU, whose device binds the storage pools. The WGSL check finds 235 of the 244 WGSL shaders that compile, that Tint takes, and whose structs match C++'s scalar layout (the task and mesh ones are left out). The other 9 draw points in compute and need 64-bit atomics, which tier B lacks (<a href="webgpu.html#in-rasm">WebGPU</a>). Metal reads the words too: all 292 warm-up shaders compile with Metal's compiler (<a href="metal.html#in-rasm">Metal</a>).</p>
 </div>
 
 <h3>Further reading</h3>

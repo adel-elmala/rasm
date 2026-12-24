@@ -162,6 +162,8 @@ const SECTIONS = [
             { path: "architecture.md",                title: "architecture.md" },
             { path: "code_review.md",                 title: "code_review.md" },
             { path: "development_plan.md",            title: "development_plan.md" },
+            { path: "log/development_plan_2026.md",   title: "log: development plan 2026" },
+            { path: "log/code_review_2026.md",        title: "log: code review 2026" },
             { path: "coding_style.md",                title: "coding_style.md" },
             { path: "build_guide.md",                 title: "build_guide.md" },
         ],

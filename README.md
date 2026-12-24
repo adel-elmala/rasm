@@ -10,7 +10,7 @@
 [![CI](https://github.com/adel-elmala/rasm/actions/workflows/ci.yml/badge.svg)](https://github.com/adel-elmala/rasm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-informational)
-![Vulkan 1.4](https://img.shields.io/badge/Vulkan-1.4-AC162C)
+![Backends](https://img.shields.io/badge/backends-Vulkan%20%7C%20D3D12%20%7C%20Metal%20%7C%20WebGPU-AC162C)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey)
 
 [Features](#features) · [Getting started](#getting-started) · [Using RASM](#using-rasm-in-your-project) · [Examples](#examples) · [Documentation](#documentation) · [Roadmap](#status-and-roadmap) · [Contributing](#contributing)
@@ -49,6 +49,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 - Bindless resources and indirect draws: a handful of draw calls per frame, not one per object.
 - A render graph with automatic barriers, transient memory aliasing and async compute.
 - Shaders written in [Slang](https://shader-slang.org), compiled on worker threads at startup, with a disk cache.
+- Four graphics backends behind one interface: Vulkan, Direct3D 12, Metal 4 and WebGPU. Every example runs on all four.
 
 **Rendering**
 - Physically based materials (glTF metallic-roughness with alpha modes, texture transforms and vertex colors) and image-based lighting from HDR environments.
@@ -88,13 +89,22 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 
 ## Platform support
 
-| Platform | Compiler | Graphics API | Status |
+| Platform | Compiler | Graphics APIs | Status |
 |---|---|---|---|
-| Windows x64 | Clang 22 or newer | Vulkan 1.4 | Supported, built and tested in CI |
-| macOS (Apple Silicon, Intel) | Apple Clang | Vulkan 1.4 through MoltenVK | Supported, built and unit-tested in CI |
+| Windows x64 | Clang 22 or newer | Vulkan 1.4, Direct3D 12, WebGPU (Dawn) | Supported, built and image-tested in CI |
+| macOS (Apple Silicon, Intel) | Apple Clang | Vulkan 1.4 through MoltenVK, Metal 4 | Supported, built and unit-tested in CI |
 | Linux | Clang | Vulkan 1.4 | Not tested yet |
 
-RASM needs a GPU driver with Vulkan 1.4, or Direct3D 12 in a build with `-DRASM_D3D12=ON` (Windows). A WebGPU backend through Dawn is in its bring-up (`-DRASM_WEBGPU=ON`, Windows), and Metal is planned (see the [roadmap](#status-and-roadmap)).
+Vulkan is the default backend and is always built. The others are build options, picked at run time with `EngineConfig::preferredBackend` (the examples take `--backend`):
+
+| Backend | Build option | Needs |
+|---|---|---|
+| Vulkan | always on | A driver with Vulkan 1.4 |
+| Direct3D 12 | `-DRASM_D3D12=ON` | Windows, and a GPU with shader model 6.6, resource binding tier 3 and enhanced barriers |
+| Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
+| WebGPU | `-DRASM_WEBGPU=ON` | Windows, through [Dawn](https://dawn.googlesource.com/dawn). It does not run in a browser yet |
+
+Direct3D 12, Metal and WebGPU are newer than version 0.1.0: build from `main` to use them. RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 
 ## Getting started
 
@@ -211,22 +221,33 @@ The [`examples/`](examples) folder has 40 programs, each built around one featur
 
 ## Documentation
 
-The documentation is a set of HTML pages in [`docs/`](docs). Open [`docs/index.html`](docs/index.html) in a browser: it works offline, with no server and no build.
+The documentation is a set of HTML pages in [`docs/`](docs). Read it online at **[adel-elmala.github.io/rasm](https://adel-elmala.github.io/rasm/)**, or open [`docs/index.html`](docs/index.html) in a browser: it works offline, with no server and no build.
 
 | | For | Contents |
 |---|---|---|
-| [API reference](docs/api/index.html) | Application developers | Getting started, then every public type and function, with examples |
-| [Concept guides](docs/guides/index.html) | Contributors and the curious | One technique per page, explained with diagrams and interactive figures: GPU culling, the render graph, clustered lighting, TAA, large-world precision, point-cloud streaming and more |
+| [API reference](https://adel-elmala.github.io/rasm/api/index.html) | Application developers | Getting started, then every public type and function, with examples |
+| [Concept guides](https://adel-elmala.github.io/rasm/guides/index.html) | Contributors and the curious | One technique per page, explained with diagrams and interactive figures: GPU culling, the render graph, clustered lighting, TAA, large-world precision, point-cloud streaming and more |
 | [Architecture](docs/architecture.md) | Contributors | How the engine works today, in full technical detail |
 | [Build guide](docs/build_guide.md) | Everyone | Toolchain setup, build options, and the analysis builds |
 
 ## Status and roadmap
 
-Development follows a phased [development plan](docs/development_plan.md). Phases 0 to 5 are complete: stabilization, foundations, the GPU-driven scene, the render graph, the core rendering features, and integration for the target audiences (embedding, map engines, visualization tools and games). Version 0.1.0 is the first release; the [changelog](CHANGELOG.md) lists what it contains.
+The first plan is complete: stabilization, foundations, the GPU-driven scene, the render graph, the core rendering features, integration for the target audiences (embedding, map engines, visualization tools and games), and three new backends (Direct3D 12, Metal and WebGPU). Its [log](docs/log/development_plan_2026.md) tells how each part was built.
 
-Phase 6, new backends, is under way: Direct3D 12 runs every example; WebGPU through Dawn is in its bring-up; Metal comes later.
+The [development plan](docs/development_plan.md) holds what comes next:
 
-Known issues and design notes are tracked in [`docs/code_review.md`](docs/code_review.md).
+| Phase | What it brings |
+|---|---|
+| 7. Release 0.2 | All four backends in a release, Linux, and correct glTF import |
+| 8. In the browser | RASM on WebGPU from a link, if a first test shows it works well enough |
+| 9. The viewer | A real application for point clouds on maps |
+| 10. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
+| 11. CAD | Section planes, part outlines, hidden-line drawings |
+| Along the way | Better guides: worked examples, labs with tasks, questions to check yourself |
+
+Version 0.1.0 is the latest release, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
+
+Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_review.md).
 
 ## Contributing
 
@@ -237,13 +258,13 @@ Contributions are welcome, and so are test reports from Linux, AMD and Intel GPU
 3. Run the unit tests (`ctest`) and the examples with validation on. A change must not add validation messages.
 4. Update the documentation pages that describe the code you changed.
 
-CI builds and tests every pull request on Windows and macOS. On Windows it also renders a set of scenes on a software GPU and compares them with reference images.
+CI builds and tests every pull request on Windows and macOS. On Windows it also renders a set of scenes on software GPUs, through Vulkan, Direct3D 12 and WebGPU, and compares them with reference images.
 
 **Support RASM:** if RASM is useful to you, you can sponsor its development through [GitHub Sponsors](https://github.com/sponsors/adel-elmala).
 
 ## Acknowledgements
 
-RASM builds on these open-source projects: [volk](https://github.com/zeux/volk), [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator), [Slang](https://github.com/shader-slang/slang), [SDL](https://github.com/libsdl-org/SDL), [glm](https://github.com/g-truc/glm), [meshoptimizer](https://github.com/zeux/meshoptimizer), [tinygltf](https://github.com/syoyo/tinygltf), [tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), [KTX-Software](https://github.com/KhronosGroup/KTX-Software), [LASzip](https://github.com/LASzip/LASzip), [earcut.hpp](https://github.com/mapbox/earcut.hpp), [stb](https://github.com/nothings/stb), [Dear ImGui](https://github.com/ocornut/imgui), [Tracy](https://github.com/wolfpld/tracy), [spdlog](https://github.com/gabime/spdlog), [JSON for Modern C++](https://github.com/nlohmann/json), [zlib](https://zlib.net) and [doctest](https://github.com/doctest/doctest).
+RASM builds on these open-source projects: [volk](https://github.com/zeux/volk), [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator), [Slang](https://github.com/shader-slang/slang), [SDL](https://github.com/libsdl-org/SDL), [glm](https://github.com/g-truc/glm), [meshoptimizer](https://github.com/zeux/meshoptimizer), [tinygltf](https://github.com/syoyo/tinygltf), [tinyobjloader](https://github.com/tinyobjloader/tinyobjloader), [KTX-Software](https://github.com/KhronosGroup/KTX-Software), [LASzip](https://github.com/LASzip/LASzip), [Dawn](https://dawn.googlesource.com/dawn), [D3D12 Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator), [metal-cpp](https://developer.apple.com/metal/cpp/), [earcut.hpp](https://github.com/mapbox/earcut.hpp), [stb](https://github.com/nothings/stb), [Dear ImGui](https://github.com/ocornut/imgui), [Tracy](https://github.com/wolfpld/tracy), [spdlog](https://github.com/gabime/spdlog), [JSON for Modern C++](https://github.com/nlohmann/json), [zlib](https://zlib.net) and [doctest](https://github.com/doctest/doctest).
 
 Sample models come from the [Khronos glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) and other sources, each under its own license. The Venice Sunset environment is by Greg Zaal, from [Poly Haven](https://polyhaven.com/a/venice_sunset) (CC0).
 

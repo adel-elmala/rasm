@@ -204,7 +204,7 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 246" role="img" aria-label="A grid: four APIs against four questions. Who places barriers: the application on Vulkan and Direct3D 12, the driver on Metal unless a resource opts out, always the API on WebGPU. Raw pointers in shaders: yes on Vulkan and Metal, no on Direct3D 12 and WebGPU. Shader format: SPIR-V, DXIL, MSL, WGSL. Runs on: Windows, Linux and Android; Windows and Xbox; Apple only; browsers and native libraries.">
+  <svg viewBox="0 0 760 246" role="img" aria-label="A grid: four APIs against four questions. Who places barriers: the application on Vulkan and Direct3D 12, the driver on Metal 3 but the application on Metal 4, always the API on WebGPU. Raw pointers in shaders: yes on Vulkan and Metal, no on Direct3D 12 and WebGPU. Shader format: SPIR-V, DXIL, MSL, WGSL. Runs on: Windows, Linux and Android; Windows and Xbox; Apple only; browsers and native libraries.">
     <text x="263" y="26" class="mid title">Vulkan</text>
     <text x="398" y="26" class="mid title">Direct3D 12</text>
     <text x="533" y="26" class="mid title">Metal</text>
@@ -213,7 +213,7 @@
     <text x="20" y="64" >Who places barriers</text>
     <rect x="200" y="40" width="127" height="40" rx="6" class="cpu"/><text x="263" y="64" class="mid small">the application</text>
     <rect x="335" y="40" width="127" height="40" rx="6" class="cpu"/><text x="398" y="64" class="mid small">the application</text>
-    <rect x="470" y="40" width="127" height="40" rx="6" class="box"/><text x="533" y="64" class="mid small">the driver (opt out)</text>
+    <rect x="470" y="40" width="127" height="40" rx="6" class="box"/><text x="533" y="64" class="mid small">3: driver · 4: you</text>
     <rect x="605" y="40" width="127" height="40" rx="6" class="box"/><text x="668" y="64" class="mid small">always the API</text>
 
     <text x="20" y="112">Raw pointers in shaders</text>
@@ -243,7 +243,7 @@
 <table>
   <tr><th>Area</th><th>How they differ</th><th>What it means for an engine</th></tr>
   <tr><td>Binding model</td><td>Vulkan has descriptor sets and layouts. D3D12 has one big descriptor heap and a root signature. Metal binds by slot or through argument buffers. WebGPU has fixed bind groups with strict limits.</td><td>The hardest part to abstract. Many engines go <a href="bindless.html">bindless</a> on the APIs that allow it, so there is little to bind per draw.</td></tr>
-  <tr><td>Synchronization</td><td>Vulkan and D3D12 make the application place every barrier. Metal tracks hazards itself unless a resource opts out. WebGPU always tracks them.</td><td>The interface needs barriers for two backends, and the other two can ignore them.</td></tr>
+  <tr><td>Synchronization</td><td>Vulkan and D3D12 make the application place every barrier. Metal 3 tracks hazards itself unless a resource opts out; Metal 4 leaves every barrier to the application. WebGPU always tracks them.</td><td>The interface needs barriers, and a backend whose API tracks hazards can ignore them.</td></tr>
   <tr><td>GPU pointers</td><td>Vulkan (buffer device address) and Metal let a shader follow a raw 64-bit buffer address. HLSL on D3D12 and WGSL on WebGPU have no pointers: buffers are reached through descriptors or bindings.</td><td>A data layout built on pointers needs another way to reach buffers on D3D12 and WebGPU, such as indices into a bindless array.</td></tr>
   <tr><td>Shader language</td><td>Four different formats.</td><td>Write shaders once and cross-compile (Slang, HLSL with a converter, or similar).</td></tr>
   <tr><td>Render passes</td><td>Metal and WebGPU need explicit pass objects with load and store actions. Vulkan has render pass objects and, since 1.3, the simpler dynamic rendering. D3D12 has optional render passes.</td><td>Model passes with load and store actions: that maps to every API.</td></tr>
@@ -593,10 +593,10 @@
 
 <h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
 
-<p>RASM has a thin RHI with virtual interfaces and four backends: Vulkan 1.4, Direct3D 12 in a build with <code>RASM_D3D12</code> (<a href="d3d12.html">Direct3D 12</a>), WebGPU through Dawn in a build with <code>RASM_WEBGPU</code> (<a href="webgpu.html">WebGPU</a>), and Metal 4 in a build with <code>RASM_METAL</code>, which is being brought up (<a href="metal.html">Metal</a>). Above it sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call. The engine and the render graph use only <code>RenderContext</code>.</p>
+<p>RASM has a thin RHI with virtual interfaces and four backends: Vulkan 1.4, Direct3D 12 in a build with <code>RASM_D3D12</code> (<a href="d3d12.html">Direct3D 12</a>), WebGPU through Dawn in a build with <code>RASM_WEBGPU</code> (<a href="webgpu.html">WebGPU</a>), and Metal 4 in a build with <code>RASM_METAL</code> (<a href="metal.html">Metal</a>). Above it sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call. The engine and the render graph use only <code>RenderContext</code>.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice picks VulkanDevice, D3D12Device in a build with RASM_D3D12, WebGPUDevice through Dawn in a build with RASM_WEBGPU, or MetalDevice (Metal 4 through metal-cpp) in a build with RASM_METAL, which is in its bring-up. Without the option a backend logs an error and returns null. The Vulkan backend uses Vulkan 1.4, VMA and vk-bootstrap; the D3D12 backend the Agility SDK and D3D12MA.">
+  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice picks VulkanDevice, D3D12Device in a build with RASM_D3D12, WebGPUDevice through Dawn in a build with RASM_WEBGPU, or MetalDevice (Metal 4 through metal-cpp) in a build with RASM_METAL. Without the option a backend logs an error and returns null. The Vulkan backend uses Vulkan 1.4, VMA and vk-bootstrap; the D3D12 backend the Agility SDK and D3D12MA.">
     <rect x="20" y="16" width="720" height="40" rx="6" class="cpu"/>
     <text x="380" y="34" class="mid title">Application</text>
     <text x="380" y="49" class="mid small">examples, games, tools</text>
@@ -634,7 +634,7 @@
     <rect x="250" y="328" width="150" height="74" rx="6" class="box"/>
     <text x="325" y="350" class="mid mono">D3D12Device ...</text>
     <text x="325" y="368" class="mid small">src/rhi/d3d12/</text>
-    <text x="325" y="386" class="mid small">RASM_D3D12 · phase 6</text>
+    <text x="325" y="386" class="mid small">RASM_D3D12 · D3D12MA</text>
     <line x1="495" y1="306" x2="495" y2="326" class="arrow" marker-end="url(#ah)"/>
     <rect x="420" y="328" width="150" height="74" rx="6" class="box"/>
     <text x="495" y="350" class="mid mono">MetalDevice ...</text>
@@ -818,7 +818,7 @@
 
 <div class="callout">
   <strong>Not done yet</strong>
-  <p>Vulkan, D3D12 and WebGPU run every example and every image test (<a href="d3d12.html#in-rasm">Direct3D 12</a>, <a href="webgpu.html#in-rasm">WebGPU</a>). Metal runs them too since phase 6 PR 15: it culls into draw slots, as WebGPU does, since it has no draw count, and reads textures by ID (<a href="metal.html#in-rasm">Metal</a>). Its mesh shaders and 64-bit atomics came with PR 16. Still open: the low-level API's Vulkan names (<b>D69</b>).</p>
+  <p>All four backends run every example and every image test. Still open: the low-level API's Vulkan names (<b>D69</b>), and WebGPU in a browser: it runs only through Dawn on Windows (<a href="webgpu.html#in-rasm">WebGPU</a>).</p>
 </div>
 
 <h3>Further reading</h3>
