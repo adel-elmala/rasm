@@ -430,6 +430,12 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `--backend metal` (on a Mac with Metal 4; the script builds with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`, in the `macOS-release` preset as on every Mac) measures Metal beside Vulkan; its workloads are D3D12's: the backend tests and examples 01, 02, 04, 05, 09 and 11 (`METAL_WORKLOADS`).
 
+## Reporting how RASM runs on your machine
+
+`python3 tools/test_report.py` (`python` on Windows) runs every example of the Release build without a window (60 frames each, a fixed time step) and writes `rasm-report.zip`: `report.md` (the system, the GPU and driver, `vulkaninfo --summary` when it is installed, and a table of the examples), the last frame of each example in `images/`, and what each one printed in `logs/`. A crash, a hang (300 s), an error or a validation message shows in the table, and the exit code is then 1. When the images are more than GitHub takes in one file (25 MB), the last of them go into `rasm-report-2.zip`. Attach every zip to a [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml).
+
+`--examples <folder>` runs the examples of another folder, `--backend vulkan|d3d12|metal|webgpu` picks the backend, and `--only 02_gltf,05_city` runs some of them. The script needs Python 3.8 and nothing else, and sends nothing. It replaces your home folder, user name and computer name in the report and the logs, because a GitHub issue is public. Look through the zip all the same.
+
 ## Profiling with Tracy
 
 A build with the CMake option `RASM_TRACY` is instrumented with [Tracy](https://github.com/wolfpld/tracy). The presets turn it on; everywhere else it is off (`add_subdirectory`, or a configure without a preset). **Do not ship a program with it:** the client listens on TCP port 8086 while the program runs. Before you install RASM for a program you ship, configure with `-DRASM_TRACY=OFF`; `cmake --install` warns when it is on. Without it the zones compile to nothing and no Tracy library is linked; building RASM still needs the `tracy` port, for its headers.
