@@ -39,6 +39,7 @@ namespace rasm::rhi
     {
         uint32_t                width               = 0;
         uint32_t                height              = 0;
+        PresentMode             presentMode         = PresentMode::FIFO;
         const NativeWindow*     window              = nullptr;  // a window of its own, whose surface the swapchain makes and owns; nullptr: the device's window (DeviceDesc::window)
     };
 
@@ -116,6 +117,8 @@ namespace rasm::rhi
     constexpr uint32_t                      MAX_TEXTURE_MIPS    = 16;
 
     FormatBlock                             getFormatBlock(Format format);
+    // The mode a window's swapchain presents with: the one asked for, or the fallback PresentMode names, with a warning.
+    PresentMode                             choosePresentMode(PresentMode asked, bool hasMailbox, bool hasImmediate);
     bool                                    isDepthFormat(Format format);
     bool                                    hasStencilFormat(Format format);
     uint64_t                                getTextureLevelSize(Format format, uint32_t width, uint32_t height);

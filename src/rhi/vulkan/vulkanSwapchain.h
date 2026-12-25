@@ -44,6 +44,7 @@ namespace rasm::rhi
         const VolkDeviceTable&      vk;
         VkSurfaceKHR                surface                                     = VK_NULL_HANDLE;
         bool                        ownsSurface                                 = false;    // a window of its own: destroyed with the swapchain
+        PresentMode                 presentMode                                 = PresentMode::FIFO; // the one in use, kept by a resize
         vkb::Swapchain              swapchain                                   = {};
         std::vector<VulkanTexture>  images                                      = {};
         std::vector<VkSemaphore>    presentSemaphores                           = {};

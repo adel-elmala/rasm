@@ -119,7 +119,8 @@ namespace rasm
                              .hostImageCopy = config.hostImageCopy,
                              .sampledDepth = config.occlusionCulling,
                              .bindlessTextures = config.maxBindlessTextures,
-                             .cacheDir = this->config.cacheDir}))
+                             .cacheDir = this->config.cacheDir,
+                             .presentMode = config.presentMode}))
         {
             spdlog::error("Failed to initialize render context.");
             return;

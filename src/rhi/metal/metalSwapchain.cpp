@@ -30,7 +30,8 @@ namespace rasm::rhi
         layer->setPixelFormat(MTL::PixelFormatBGRA8Unorm_sRGB);
         layer->setFramebufferOnly(false);
         layer->setMaximumDrawableCount(IMAGE_COUNT);
-        layer->setDisplaySyncEnabled(true);
+        // A layer has vsync on or off, and no mode that drops frames without tearing.
+        layer->setDisplaySyncEnabled(choosePresentMode(desc.presentMode, false, true) == PresentMode::FIFO);
         device.getMTLQueue()->addResidencySet(layer->residencySet());
         for (uint32_t i = 0; i < IMAGE_COUNT; ++i)
         {

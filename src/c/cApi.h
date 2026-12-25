@@ -260,8 +260,8 @@ namespace rasm::c
 
     // An enum value from the caller: false, with an error, when it is past the last constant.
     bool                    checkEnum(uint32_t value, uint32_t count, const char* function, const char* name);
-    // The config's enum fields.
-    bool                    checkRendererConfig(const rasm_renderer_config& config, const char* function);
+    // The caller's config over the defaults, checked: false with the error reported when it cannot be used.
+    bool                    readRendererConfig(const rasm_renderer_config* source, uint32_t apiVersion, rasm_renderer_config& config, const char* function, const char* name);
     // False, with an error, while the renderer records a frame and calls back (rasm_render_graph_execute's pass callbacks,
     // the UI callback): the call would start a frame, change a graph or free what the frame uses.
     bool                    checkNotRecording(const rasm_renderer* renderer, const char* function);

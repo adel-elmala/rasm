@@ -389,6 +389,7 @@ public:
     bool         bloom                   = false;
     bool         ui                      = false;
     AntiAliasing antiAliasing            = AntiAliasing::NONE;
+    PresentMode  presentMode             = PresentMode::FIFO;
     bool         computePoints           = true;
 };</pre>
   <div class="body">
@@ -458,6 +459,18 @@ inline EngineConfig      toEngineConfig(const RendererConfig&amp; config, Platfo
 };</pre>
   <div class="body">
     <p>How <code>Renderer::render</code> smooths edges (<code>EngineConfig::antiAliasing</code>, or per view <a href="engine.html#View"><code>View::antiAliasing</code></a>, where <code>DEFAULT</code> takes the engine's value). <code>MSAA_nX</code> draws the scene with n samples per pixel and resolves them in a pass of the graph (<a href="engine.html#addMsaaResolvePass"><code>addMsaaResolvePass</code></a>); a count the device does not have falls back to the most it has, with a warning. <code>TAA</code> jitters the view and blends the frames (<a href="engine.html#addTaaPass"><code>addTaaPass</code></a>, <a href="../guides/taa.html">Temporal anti-aliasing</a>). See <a href="../guides/msaa.html">MSAA and alpha-to-coverage</a>.</p>
+  </div>
+</div>
+
+<div class="api" id="PresentMode">
+  <pre class="sig">enum class PresentMode
+{
+    FIFO,       // vsync
+    MAILBOX,    // the newest frame at each refresh: no cap, no tearing
+    IMMEDIATE,  // vsync off: can tear
+};</pre>
+  <div class="body">
+    <p>When a window shows a finished frame (<a href="engine.html#EngineConfig"><code>EngineConfig::presentMode</code></a>), for every window of the engine. Where a window lacks a mode, <code>IMMEDIATE</code> becomes <code>MAILBOX</code> and <code>MAILBOX</code> becomes <code>FIFO</code>, which every window has, with a warning in the log. Metal has no <code>MAILBOX</code>. See <a href="../guides/swapchain.html#present-modes">Present modes and vsync</a>.</p>
   </div>
 </div>
 

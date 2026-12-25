@@ -389,7 +389,8 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
                              .headless = !run.window,
                              .enableValidation = run.validation,
                              .transferQueue = false,
-                             .cacheDir = ""}))
+                             .cacheDir = "",
+                             .presentMode = run.presentMode}))
     {
         std::printf("The render context did not start.\n");
         return false;

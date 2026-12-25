@@ -32,6 +32,7 @@ struct BackendRun
     rasm::Backend           backend         = rasm::Backend::VULKAN;
     BackendScene            scene           = BackendScene::NONE;
     bool                    window          = false;    // into a hidden window's swapchain (Windows; macOS: a CAMetalLayer in no window), not an offscreen one
+    rasm::PresentMode       presentMode     = rasm::PresentMode::FIFO; // the window's
     bool                    validation      = true;
     uint32_t                width           = 0;
     uint32_t                height          = 0;

@@ -40,6 +40,7 @@
 //                      code) are added to <file>, for rasm-cook shaders --record
 //   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (each runs every example; a backend this RASM
 //                      was built without, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with one error)
+//   --present-mode fifo|mailbox|immediate  EngineConfig::presentMode: vsync, or its two ways off
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 struct ExampleArgs
 {
@@ -53,6 +54,7 @@ struct ExampleArgs
     bool                    shaderPackOnly  = false;
     const char*             shaderRecord    = nullptr;
     int                     backend         = -1;       // a rasm::Backend, -1 the example's own
+    int                     presentMode     = -1;       // a rasm::PresentMode, -1 the example's own
     const char*             stats           = nullptr;
     uint32_t                statsWarmup     = 200;
     bool                    statsTimers     = false;
@@ -108,6 +110,19 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
                 std::exit(1);
             }
         }
+        else if (i + 1 < argc && std::strcmp(argv[i], "--present-mode") == 0)
+        {
+            const char* name = argv[++i];
+            const char* names[] = {"fifo", "mailbox", "immediate"}; // rasm::PresentMode's order
+            args.presentMode = -1;
+            for (int m = 0; m < 3; ++m)
+                args.presentMode = std::strcmp(name, names[m]) == 0 ? m : args.presentMode;
+            if (args.presentMode < 0)
+            {
+                std::fprintf(stderr, "--present-mode %s: the modes are fifo, mailbox and immediate.\n", name);
+                std::exit(1);
+            }
+        }
     }
     return args;
 }
@@ -133,6 +148,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.shaderRecord     = args.shaderRecord;
     if (args.backend >= 0)
         config.preferredBackend = static_cast<rasm::Backend>(args.backend);
+    if (args.presentMode >= 0)
+        config.presentMode      = static_cast<rasm::PresentMode>(args.presentMode);
     if (args.stats != nullptr && args.headless)
     {
         config.enableValidation = false;
@@ -159,6 +176,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.shaderRecord     = args.shaderRecord;
     if (args.backend >= 0)
         config.preferredBackend = static_cast<rasm::Backend>(args.backend);
+    if (args.presentMode >= 0)
+        config.presentMode      = static_cast<rasm::PresentMode>(args.presentMode);
     if (args.stats != nullptr && args.headless)
     {
         config.enableValidation = false;

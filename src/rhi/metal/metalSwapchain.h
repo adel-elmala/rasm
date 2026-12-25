@@ -13,7 +13,8 @@ namespace rasm::rhi
     // The window's CAMetalLayer, with sRGB BGRA drawables (and a UNORM view of each, which the UI draws through), so it
     // looks like Vulkan's B8G8R8A8_SRGB swapchain to the code above. The layer hands out one drawable per frame; the
     // swapchain puts it into the next of its image slots, which RenderContext knows as textures, and keeps it until the
-    // slot comes round again: Metal 4's command buffers do not keep what they use alive. Presents wait for vertical blank.
+    // slot comes round again: Metal 4's command buffers do not keep what they use alive. Presents wait for vertical blank, unless
+    // SwapchainDesc::presentMode turns that off.
     class MetalSwapchain final : public Swapchain
     {
     public:

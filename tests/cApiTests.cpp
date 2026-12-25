@@ -1569,3 +1569,22 @@ TEST_CASE("the 1.29 frame stats end with the frame thread's CPU time")
     CHECK(offsetof(rasm_frame_stats, cpu_work_ms) + sizeof(float) == offsetof(rasm_frame_stats, cpu_thread_ms));
     CHECK(sizeof(rasm_frame_stats) - offsetof(rasm_frame_stats, cpu_thread_ms) < sizeof(uint64_t) + sizeof(float));
 }
+
+TEST_CASE("the 1.33 renderer config ends with the present mode")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 33);
+    rasm_renderer_config config;
+    REQUIRE(rasm_renderer_config_init(&config, sizeof(config)) == RASM_OK);
+    CHECK(config.present_mode == RASM_PRESENT_MODE_FIFO);
+    config.present_mode = RASM_PRESENT_MODE_IMMEDIATE + 1;
+    rasm_renderer *renderer = nullptr;
+    CHECK(rasm_renderer_create(RASM_C_API_VERSION, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "present_mode"));
+
+    // The last field, in what was the struct's padding, so a 1.32 caller's bytes there are not read.
+    CHECK(offsetof(rasm_renderer_config, max_particles) + sizeof(uint32_t) == offsetof(rasm_renderer_config, present_mode));
+    CHECK(offsetof(rasm_renderer_config, present_mode) + sizeof(rasm_present_mode) == sizeof(rasm_renderer_config));
+    config.anti_aliasing = 99; // so the call fails before it makes a device
+    CHECK(rasm_renderer_create((RASM_C_API_VERSION_MAJOR << 16) | 32, &config, &renderer) == RASM_ERROR_INVALID_ARGUMENT);
+    CHECK(contains(rasm_get_last_error(), "anti_aliasing"));
+}

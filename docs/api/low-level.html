@@ -1386,6 +1386,7 @@ struct RenderContextDesc
     bool          hostImageCopy           = true;
     bool          sampledDepth            = true;
     std::string   cacheDir                = {};
+    PresentMode   presentMode             = PresentMode::FIFO;
 };</pre>
   <div class="body">
     <p>The <code>Renderer</code> owns its <code>RenderContext</code>, initializes it in its constructor and cleans it up in its destructor. Do not create another one or call these. The context knows no renderer: <code>initialize</code> gets everything from the <code>RenderContextDesc</code>, the main <code>window</code> (whose <code>NativeWindow</code> makes the device's surface), <code>headless</code> (no surface; every window gets an offscreen swapchain) and <code>sampledDepth</code> (render target depths are <code>SAMPLED</code> and bindless, for Hi-Z culling: <code>RendererConfig::occlusionCulling</code>). It creates the device for the backend (only <code>VULKAN</code> exists), the main window's swapchain, the six samplers and the bindless set (<code>getBindlessDescriptorSetLayout</code>, <code>getBindlessDescriptorSet</code>), which it fills itself for render targets. <code>cleanup</code> waits until the GPU is idle and destroys every object it still holds.</p>

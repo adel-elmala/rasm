@@ -81,6 +81,7 @@ WARP_SHA256 = "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be"
 # on WARP, and weekly and by hand on both (.github/workflows/ci.yml). A test compared with another (sameAs) renders that one too.
 PR_SUITE = [
     "backend_clear", "backend_fullscreen", "backend_present",   # a RenderContext alone, and a window's swapchain
+    "backend_present_mailbox", "backend_present_immediate",     # vsync off
     "backend_texture", "backend_storage",                       # bindless textures, samplers, a storage image
     "render_graph", "compute",                                  # examples 01 and 04's graphs
     "helmet_ibl", "materials", "many_lights", "local_shadows",  # the GPU-driven scene, IBL, clustered lights, shadows
@@ -429,6 +430,8 @@ def main():
     if sharded:
         table = log[log.rindex("test           result"):].splitlines()
     messages = [line for line in log.splitlines() if re.match(r"^\[(ERROR|WARNING): (Validation|Performance|General)\]", line) or re.search(r"\] \[(error|warning)\] ", line)]
+    # What the backend_present_ tests get on a window without their mode, which presents with FIFO.
+    messages = [line for line in messages if not re.search(r"The window has no (MAILBOX|IMMEDIATE) present mode", line)]
     print(f"device: {', '.join(devices) or 'unknown'}")
     if warp or args.lavapipe:
         print(f"CPU: {platform.processor() or 'unknown'}")   # a CPU rasterizer's image can depend on it (C25)

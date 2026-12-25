@@ -10,7 +10,7 @@ namespace rasm::rhi
 
     // A DXGI flip-model swapchain of UNORM buffers, drawn through an sRGB render target view (and a UNORM one, the
     // encoded view the UI draws through), so it looks like Vulkan's B8G8R8A8_SRGB swapchain to the code above. Presents
-    // wait for vertical blank, like Vulkan's FIFO.
+    // as SwapchainDesc::presentMode says.
     class D3D12Swapchain final : public Swapchain
     {
     public:
@@ -37,6 +37,8 @@ namespace rasm::rhi
 
         D3D12Device&                device;
         HWND                        window                      = nullptr;
+        PresentMode                 presentMode                 = PresentMode::FIFO;
+        UINT                        flags                       = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         ComPtr<IDXGISwapChain3>     swapchain;
         HANDLE                      frameLatency                = nullptr;  // signaled when DXGI takes another frame
         D3D12Texture                images[BUFFER_COUNT];

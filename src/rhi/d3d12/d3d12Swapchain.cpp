@@ -11,7 +11,6 @@ namespace rasm::rhi
     namespace
     {
         constexpr DXGI_FORMAT BUFFER_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
-        constexpr UINT SWAPCHAIN_FLAGS = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         // A window the compositor does not show (minimized, hidden) may not take frames on time: the acquire goes on
         // after this, rather than wait for good.
         constexpr DWORD FRAME_LATENCY_TIMEOUT_MS = 1000;
@@ -27,8 +26,16 @@ namespace rasm::rhi
             CloseHandle(frameLatency);
     }
 
+    // DXGI has no named modes: a flip-model Present with sync interval 0 replaces the frame that waits for the refresh
+    // (MAILBOX), and with the tearing flag, which Windows must support, it is shown at once (IMMEDIATE).
     bool D3D12Swapchain::initialize(const SwapchainDesc &desc)
     {
+        BOOL tearing = FALSE;
+        if (FAILED(device.getDxgiFactory()->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))))
+            tearing = FALSE;
+        presentMode = choosePresentMode(desc.presentMode, true, tearing == TRUE);
+        if (presentMode == PresentMode::IMMEDIATE)
+            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
         const DXGI_SWAP_CHAIN_DESC1 swapchainDesc = {.Width = desc.width,
                                                      .Height = desc.height,
                                                      .Format = BUFFER_FORMAT,
@@ -38,7 +45,7 @@ namespace rasm::rhi
                                                      .Scaling = DXGI_SCALING_STRETCH,
                                                      .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD,
                                                      .AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED,
-                                                     .Flags = SWAPCHAIN_FLAGS};
+                                                     .Flags = flags};
         ComPtr<IDXGISwapChain1> swapchain1;
         HRESULT result = device.getDxgiFactory()->CreateSwapChainForHwnd(device.getGraphicsQueue()->getCommandQueue(), window, &swapchainDesc, nullptr, nullptr, &swapchain1);
         if (SUCCEEDED(result))
@@ -148,7 +155,7 @@ namespace rasm::rhi
         }
         presentPending = false;
         latencyTaken = false;
-        const HRESULT result = swapchain->Present(1, 0);
+        const HRESULT result = swapchain->Present(presentMode == PresentMode::FIFO ? 1 : 0, presentMode == PresentMode::IMMEDIATE ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (result == S_OK || result == DXGI_STATUS_OCCLUDED)
             return SwapchainStatus::OK;
         spdlog::error("D3D12: failed to present: {}.", toHresultString(result));
@@ -165,7 +172,7 @@ namespace rasm::rhi
         destroyImages();
         acquired = false;
         presentPending = false;
-        const HRESULT result = swapchain->ResizeBuffers(BUFFER_COUNT, width, height, BUFFER_FORMAT, SWAPCHAIN_FLAGS);
+        const HRESULT result = swapchain->ResizeBuffers(BUFFER_COUNT, width, height, BUFFER_FORMAT, flags);
         if (FAILED(result))
         {
             spdlog::error("D3D12: failed to resize the swapchain to {} x {}: {}.", width, height, toHresultString(result));

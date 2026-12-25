@@ -17,6 +17,19 @@
 
 namespace rasm::rhi
 {
+    PresentMode choosePresentMode(PresentMode asked, bool hasMailbox, bool hasImmediate)
+    {
+        const char *names[] = {"FIFO", "MAILBOX", "IMMEDIATE"};
+        PresentMode mode = asked;
+        if (mode == PresentMode::IMMEDIATE && !hasImmediate)
+            mode = PresentMode::MAILBOX;
+        if (mode == PresentMode::MAILBOX && !hasMailbox)
+            mode = PresentMode::FIFO;
+        if (mode != asked)
+            spdlog::warn("The window has no {} present mode: it presents with {}.", names[static_cast<uint32_t>(asked)], names[static_cast<uint32_t>(mode)]);
+        return mode;
+    }
+
     FormatBlock getFormatBlock(Format format)
     {
         switch (format)

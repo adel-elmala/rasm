@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    32
+#define RASM_C_API_VERSION_MINOR    33
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -146,6 +146,16 @@ enum
     RASM_ANTI_ALIASING_MSAA_8X      = 3,
     RASM_ANTI_ALIASING_TAA          = 4,
     RASM_ANTI_ALIASING_DEFAULT      = 5,
+};
+
+/* 1.33: when a window shows a finished frame. Where a window lacks a mode, IMMEDIATE becomes MAILBOX and MAILBOX becomes
+ * FIFO, with a warning in the log. */
+typedef uint32_t                    rasm_present_mode;
+enum
+{
+    RASM_PRESENT_MODE_FIFO          = 0,        /* vsync: a frame waits for the screen's refresh */
+    RASM_PRESENT_MODE_MAILBOX       = 1,        /* at a refresh the screen takes the newest frame: no cap and no tearing */
+    RASM_PRESENT_MODE_IMMEDIATE     = 2,        /* vsync off: a frame is shown at once, so the image can tear */
 };
 
 typedef uint32_t                    rasm_meshlet_path;
@@ -336,6 +346,7 @@ typedef struct rasm_renderer_config
     rasm_bool                       shader_pack_only;                          /* 1.23: with shader_pack, every shader comes from the pack, found by its name, entry point and defines; shader_dir is not read. The pack must be this RASM's (RASM_FALSE by default) */
     const char*                     shader_record;                             /* 1.23: a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
     uint32_t                        max_particles;                             /* 1.26: the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
+    rasm_present_mode               present_mode;                              /* 1.33: RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config
