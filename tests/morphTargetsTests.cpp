@@ -16,10 +16,11 @@ namespace
 {
     // A triangle with two morph targets: target 0 moves every vertex and its normal (dense accessors), target 1 moves
     // vertex 2 only, through a sparse accessor without a buffer view. With a clip, a CUBICSPLINE weights channel of two
-    // keys animates both weights.
-    rasm::GLTFRaw importMorphedTriangle(const std::string &meshExtras, const std::string &nodeWeights, bool withClip)
+    // keys animates both weights. Without withNormals the primitive has no NORMAL, though target 0 moves it.
+    rasm::GLTFRaw importMorphedTriangle(const std::string &meshExtras, const std::string &nodeWeights, bool withClip, bool withNormals = true)
     {
         const float positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        const float normals[] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
         const float target0Positions[] = {0, 0.5f, 0, 0, 0.5f, 0, 0, 0.5f, 0};
         const float target0Normals[] = {0.1f, 0, 0, 0.2f, 0, 0, 0.3f, 0, 0};
         const uint8_t sparseIndices[] = {2};
@@ -31,15 +32,17 @@ namespace
         const std::string views = addView(buffer, positions, sizeof(positions)) + "," + addView(buffer, target0Positions, sizeof(target0Positions)) + "," +
                                   addView(buffer, target0Normals, sizeof(target0Normals)) + "," + addView(buffer, sparseIndices, sizeof(sparseIndices)) + "," +
                                   addView(buffer, sparseValues, sizeof(sparseValues)) + "," + addView(buffer, times, sizeof(times)) + "," +
-                                  addView(buffer, weights, sizeof(weights));
+                                  addView(buffer, weights, sizeof(weights)) + "," + addView(buffer, normals, sizeof(normals));
         return importGltf(buffer, views, R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
                                                       {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
                                                       {"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"},
                                                       {"componentType":5126,"count":3,"type":"VEC3",
                                                        "sparse":{"count":1,"indices":{"bufferView":3,"componentType":5121},"values":{"bufferView":4}}},
                                                       {"bufferView":5,"componentType":5126,"count":2,"type":"SCALAR"},
-                                                      {"bufferView":6,"componentType":5126,"count":12,"type":"SCALAR"}],
-            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":1,"NORMAL":2},{"POSITION":3}]}],"weights":[0.25,0.75])" +
+                                                      {"bufferView":6,"componentType":5126,"count":12,"type":"SCALAR"},
+                                                      {"bufferView":7,"componentType":5126,"count":3,"type":"VEC3"}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0)" +
+                                             std::string(withNormals ? R"(,"NORMAL":6)" : "") + R"(},"targets":[{"POSITION":1,"NORMAL":2},{"POSITION":3}]}],"weights":[0.25,0.75])" +
                                              meshExtras + R"(}],
             "nodes":[{"mesh":0,"translation":[1,2,3])" +
                                              nodeWeights + R"(}],
@@ -122,6 +125,17 @@ TEST_CASE("glTF morph targets import target-major, with sparse deltas, the node'
     CHECK(blink.values[2].x == 2.0f);
     CHECK(blink.values[4].x == 0.4f);
     CHECK(blink.values[5].x == 6.0f);
+}
+
+TEST_CASE("a morphed primitive without normals keeps them 0 and drops its targets' normal deltas")
+{
+    const rasm::GLTFRaw raw = importMorphedTriangle("", "", true, false);
+    REQUIRE(raw.subGltfRaws.size() == 1);
+    const rasm::ObjRaw &obj = raw.subGltfRaws[0].objRaw;
+    REQUIRE(obj.morphs.size() == 6);
+    CHECK(obj.vertices[2].normal == glm::vec3(0.0f));
+    CHECK(obj.morphs[2].position == glm::vec3(0.0f, 0.5f, 0.0f));
+    CHECK(rasm::getMorphNormal(obj.morphs[2]) == glm::vec3(0.0f));
 }
 
 TEST_CASE("without node weights or names, a morphed mesh rests at its mesh's weights, its targets named by index")

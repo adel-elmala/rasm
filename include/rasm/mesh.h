@@ -21,7 +21,7 @@ namespace rasm
     struct Vertex
     {
         glm::vec3 pos;
-        glm::vec3 normal;
+        glm::vec3 normal;       // 0 at a triangle's three corners: the triangle is lit flat, by its own plane
         glm::vec2 uv[MAX_VERTEX_UV_SETS];
         glm::vec4 tangent;      // glTF TANGENT: xyz tangent, w = bitangent sign (±1). w = 0 means none; the shader reconstructs one.
     };

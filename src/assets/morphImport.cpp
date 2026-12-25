@@ -77,9 +77,9 @@ namespace rasm
     }
 
     // The primitive's morph targets, target-major (ObjRaw::morphs), with sparse accessors already applied. A missing or
-    // malformed attribute of a target moves nothing. Returns the target count, 0 when no target moves any vertex.
-    uint32_t readMorphTargets(const tinygltf::Model &model, const tinygltf::Primitive &primitive, size_t vertexCount, const std::string &primitiveName,
-                              std::vector<MorphDelta> &out)
+    // malformed attribute of a target moves nothing, and nor do normal deltas without normals. Returns the target count, 0 when no target moves any vertex.
+    uint32_t readMorphTargets(const tinygltf::Model &model, const tinygltf::Primitive &primitive, size_t vertexCount, bool hasNormals,
+                              const std::string &primitiveName, std::vector<MorphDelta> &out)
     {
         out.clear();
         if (primitive.targets.empty())
@@ -94,7 +94,8 @@ namespace rasm
         {
             std::vector<glm::vec3> attributes[3];
             for (size_t a = 0; a < 3; ++a)
-                readTargetAttribute(model, primitive.targets[t], MORPH_ATTRIBUTES[a], vertexCount, primitiveName, t, attributes[a]);
+                if (a == 0 || hasNormals)
+                    readTargetAttribute(model, primitive.targets[t], MORPH_ATTRIBUTES[a], vertexCount, primitiveName, t, attributes[a]);
             for (size_t v = 0; v < vertexCount; ++v)
             {
                 glm::vec3 delta[3] = {glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f)};

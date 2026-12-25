@@ -87,6 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A mesh without normals is lit flat, by its triangles' own planes: a glTF primitive without `NORMAL`, as the specification asks (`B26`), one whose morph targets or skin bend it (`B32`), an OBJ file without `vn` lines, and a `createMesh` with zero normals. The last two were lit as if every triangle faced +Z. A model cooked before this keeps its smooth normals until it is cooked again.
 - On Vulkan, a run whose pipelines were all in the pipeline cache no longer rewrites the cache file at exit. Some drivers (KosmicKrisp on macOS) give the same data back in another order, so every run rewrote the whole file.
 - A Vulkan device with a window, made after a headless one in the same process, crashed in vk-bootstrap's surface query: a headless instance now takes the surface extensions too where the loader has them (`B41`).
 - On WARP with GPU-based validation, the animation blend pass ended the process (WARP's shader compiler ran out of stack on its patched loops, `B45`).

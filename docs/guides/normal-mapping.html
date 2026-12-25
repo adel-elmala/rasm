@@ -900,14 +900,14 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
 <p>RASM does tangent-space normal mapping in the fragment shader, in <code>getNormalFromMap</code> (<code>shaders/lib/pbr.slang</code>), which <code>shadePBR</code> calls when the material has a normal texture. It supports both kinds of frame from this page: the stored tangent with its sign (sections 5 to 7), and the frame from derivatives (section 8) when the mesh has no tangents.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 360" role="img" aria-label="At import, glTF TANGENT goes into Vertex.tangent with w snapped to ±1; without it, or with generated normals, w is 0. vertMain moves the normal with normalMatrix, made on the CPU or, for an animated sub-mesh, by the Animate pass, and the tangent with the model matrix, and multiplies w by the handedness. getNormalFromMap decodes the texel and scales x and y; if the absolute value of w is above 0.5 it uses the authored frame after Gram–Schmidt; otherwise it builds a frame from derivatives; if that fails it returns N.">
+  <svg viewBox="0 0 760 360" role="img" aria-label="At import, glTF TANGENT goes into Vertex.tangent with w snapped to ±1; without it, or without NORMAL, w is 0. vertMain moves the normal with normalMatrix, made on the CPU or, for an animated sub-mesh, by the Animate pass, and the tangent with the model matrix, and multiplies w by the handedness. getNormalFromMap decodes the texel and scales x and y; if the absolute value of w is above 0.5 it uses the authored frame after Gram–Schmidt; otherwise it builds a frame from derivatives; if that fails it returns N.">
     <text x="20" y="24" class="title t-cpu">CPU · at load</text>
     <rect x="20" y="34" width="200" height="74" rx="6" class="cpu"/>
     <text x="120" y="56" class="mid title">glTF import</text>
     <text x="120" y="74" class="mid small">TANGENT read only with NORMAL</text>
     <text x="120" y="90" class="mid small">w snapped to −1 or +1</text>
     <rect x="20" y="118" width="200" height="56" rx="6" class="cpu"/>
-    <text x="120" y="140" class="mid small">no TANGENT, generated normals,</text>
+    <text x="120" y="140" class="mid small">no TANGENT, or no NORMAL,</text>
     <text x="120" y="158" class="mid small">or an OBJ file: w = 0</text>
     <line x1="220" y1="71" x2="248" y2="96" class="arrow mem" marker-end="url(#ah-mem)"/>
     <line x1="220" y1="146" x2="248" y2="122" class="arrow mem" marker-end="url(#ah-mem)"/>
@@ -956,15 +956,43 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   <tr><td>"No tangent" marker</td><td>—</td><td><code>tangent.w</code> = 0. Import snaps a stored <var>w</var> to ±1, so 0 is free for this.</td></tr>
   <tr><td>Bitangent</td><td><var>w</var> · cross(<var>N</var>, <var>T</var>)</td><td>The same, with the sign of <var>w</var>.</td></tr>
   <tr><td>Gram–Schmidt</td><td>yes</td><td>Yes, in the fragment shader. A tangent that becomes 0 falls back to the derivative frame.</td></tr>
-  <tr><td>Normal transform</td><td>inverse-transpose</td><td><code>normalMatrix</code> = transpose(inverse(mat3(model))), computed per instance on the CPU in <code>writeInstanceRows</code>. A sub-mesh that a clip moves gets it from the <code>Animate</code> pass instead, in its <code>InstanceTransform</code> row; <code>getNormalMatrix</code> picks the one to read. A normal of length 0 becomes (0, 0, 1).</td></tr>
+  <tr><td>Normal transform</td><td>inverse-transpose</td><td><code>normalMatrix</code> = transpose(inverse(mat3(model))), computed per instance on the CPU in <code>writeInstanceRows</code>. A sub-mesh that a clip moves gets it from the <code>Animate</code> pass instead, in its <code>InstanceTransform</code> row; <code>getNormalMatrix</code> picks the one to read. A normal of length 0 stays 0: the mesh has none.</td></tr>
   <tr><td>Skinned and morphed vertices</td><td>—</td><td>The <code>Skin</code> pass poses them before any view draws (<a href="skinning.html#in-rasm">skinning</a>): it adds the <a href="morph-targets.html#in-rasm">morph</a> deltas to the normal and the tangent and renormalizes them, then moves the normal with the normal matrix of the mixed joint matrix and the tangent with the mix itself, and flips <var>w</var> when the mix mirrors. A tangent with <var>w</var> = 0 stays "no tangent".</td></tr>
   <tr><td>Tangent transform</td><td><var>M</var>, and <var>w</var> · sign(det <var>M</var>)</td><td>The same, in <code>vertMain</code>; the sign is the <code>handedness</code> output.</td></tr>
   <tr><td>Derivative frame</td><td>section 8</td><td>The same idea. The bitangent's sign is chosen against d<var>P</var>/d<var>v</var>, so <var>B</var> points toward decreasing <var>v</var> and matches the authored frame (fixed in <code>B19</code>).</td></tr>
   <tr><td>Mipmap filtering</td><td>renormalize, Toksvig</td><td>The mip levels are made on the CPU at load by averaging the stored values, like any UNORM texture. The shader renormalizes the final normal. No roughness adjustment.</td></tr>
-  <tr><td>No normal map</td><td>—</td><td>The interpolated vertex normal, normalized; no frame is built.</td></tr>
-  <tr><td>Missing normals</td><td>—</td><td>A glTF primitive without <samp>NORMAL</samp> gets smooth normals, averaged from its triangles on import, and its tangents are dropped. (The glTF specification asks for flat normals in that case.)</td></tr>
+  <tr><td>No normal map</td><td>—</td><td>The surface normal, normalized; no frame is built.</td></tr>
+  <tr><td>Missing normals</td><td>—</td><td>A mesh without normals (a glTF primitive without <samp>NORMAL</samp>, an OBJ file without <samp>vn</samp> lines) keeps 0 in its vertices, and its tangents are dropped. <code>getSurfaceNormal</code> gives each triangle its plane's normal, so it is lit flat, as the glTF specification asks.</td></tr>
 </table>
 </div>
+
+<h3>A mesh without normals is flat</h3>
+
+<p>Two steps to the right and down on the screen are two steps on the triangle. Their cross product is square to it: that is the normal, and it needs no data in the vertices. The rasterizer shades pixels in blocks of 2 × 2, so <code class="lang-text">ddx</code> and <code class="lang-text">ddy</code> of the position give both steps.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Left: a triangle on the screen with a block of 2 by 2 pixels; ddx of the position goes one pixel right, ddy one pixel down. Right: the same two steps on the triangle in the world, and the normal, cross of ddy and ddx, square to both and facing the camera.">
+    <text x="20" y="24" class="title t-gpu">On the screen: a 2 × 2 block</text>
+    <path d="M50,180 L190,50 L330,180 z" class="surface"/>
+    <rect x="150" y="100" width="40" height="40" class="gpu"/>
+    <rect x="190" y="100" width="40" height="40" class="gpu"/>
+    <rect x="150" y="140" width="40" height="40" class="gpu"/>
+    <rect x="190" y="140" width="40" height="40" class="gpu"/>
+    <line x1="170" y1="120" x2="208" y2="120" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="170" y1="120" x2="170" y2="158" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="190" y="92" class="mid small">ddx(P)</text>
+    <text x="144" y="164" class="end small">ddy(P)</text>
+    <text x="400" y="24" class="title t-gpu">On the triangle: two steps, one normal</text>
+    <path d="M400,196 L556,84 L740,196 z" class="surface"/>
+    <line x1="556" y1="146" x2="612" y2="146" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="556" y1="146" x2="528" y2="174" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="556" y1="146" x2="556" y2="50" class="arrow ok" marker-end="url(#ah-ok)"/>
+    <text x="584" y="164" class="small">ddx(P)</text>
+    <text x="520" y="178" class="end small">ddy(P)</text>
+    <text x="566" y="60" class="small t-ok">N = normalize(cross(ddy(P), ddx(P)))</text>
+  </svg>
+  <figcaption>The position is the posed one, so the normal follows a skin or a morph target by itself. On a back face <code>getSurfaceNormal</code> negates it, because the shading negates it again.</figcaption>
+</figure>
 
 <h3>Where it lives in code</h3>
 
@@ -972,6 +1000,7 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Tangents on import</td><td><code>extractGLTFRaws</code> in <code>src/assets/meshImport.cpp</code></td></tr>
+  <tr><td>A flat triangle's normal</td><td><code>getSurfaceNormal</code> in <code>shaders/lib/pbr.slang</code></td></tr>
   <tr><td>Vertex layout</td><td><code>Vertex</code> in <code>include/rasm/mesh.h</code>; <code>VertexFull</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>Normal matrix</td><td><code>Renderer::writeInstanceRows</code> in <code>src/renderer/gpuScene.cpp</code>; for animated sub-meshes <code>animateMain</code> in <code>shaders/passes/animate.slang</code>; read through <code>getNormalMatrix</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>Posed normals and tangents</td><td><code>skinMain</code> in <code>shaders/passes/skin.slang</code></td></tr>

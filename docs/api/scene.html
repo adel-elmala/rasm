@@ -355,7 +355,7 @@ engine.destroyTexture(tile.texture);</code></pre>
   </div>
   <div>
     <h4>glTF / GLB (<code>loadMesh</code>, <code>loadGLTF</code>)</h4>
-    <p>One sub-mesh per triangle primitive of each mesh node of the default scene, with the node's world matrix. Up to 3 UV sets and tangents are read; missing normals are computed. Each glTF material becomes a <code>Material</code> with its textures (see <a href="materials.html#gltf">materials.html</a>).</p>
+    <p>One sub-mesh per triangle primitive of each mesh node of the default scene, with the node's world matrix. Up to 3 UV sets and tangents are read. A primitive without normals is lit flat. Each glTF material becomes a <code>Material</code> with its textures (see <a href="materials.html#gltf">materials.html</a>).</p>
   </div>
 </div>
 
@@ -541,7 +541,7 @@ constexpr uint32_t MAX_MORPH_TARGETS = 256;</pre>
   <div class="body">
     <dl>
       <dt>pos</dt><dd>Position in mesh space.</dd>
-      <dt>normal</dt><dd>Unit normal, used for lighting.</dd>
+      <dt>normal</dt><dd>Unit normal, used for lighting. 0 at a triangle's three corners: the triangle is lit flat, by its own plane.</dd>
       <dt>uv</dt><dd>Up to <code>MAX_VERTEX_UV_SETS</code> (3) texture coordinate sets. A material picks a set per texture. (0, 0) when unused.</dd>
       <dt>tangent</dt><dd>glTF tangent: xyz is the tangent, w is the bitangent sign (±1). w = 0 means "no tangent": the shader builds one from the UVs for normal mapping.</dd>
     </dl>

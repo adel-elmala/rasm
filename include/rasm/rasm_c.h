@@ -358,7 +358,7 @@ typedef struct rasm_engine_config
 typedef struct rasm_vertex
 {
     rasm_vec3                       position;
-    rasm_vec3                       normal;
+    rasm_vec3                       normal;                                    /* 0 at a triangle's three corners: lit flat, by its own plane */
     rasm_vec2                       uv[RASM_MAX_VERTEX_UV_SETS];
     rasm_vec4                       tangent;
 } rasm_vertex;

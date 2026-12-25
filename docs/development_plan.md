@@ -53,7 +53,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
 - [x] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py --on metal` compares revisions on Metal, and judges the CPU by its instructions per frame, which do not depend on the core macOS picks (`P52`). The Mac's baseline is in the [build guide](build_guide.md#on-a-mac).
 - [ ] glTF import:
-  - [ ] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
+  - [x] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
   - [ ] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
   - [ ] 16-bit images (`D36`).
 - [ ] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).
@@ -153,6 +153,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [ ] Feature edges, and drawings with hidden lines removed or dashed.
 - [ ] Assemblies of many repeated parts: one copy of a glTF mesh that many nodes use (`P17`).
 - [ ] Prints: an export with the view's shadows (`D58`).
+- [ ] Flat normals that stay clean in a deep orthographic zoom (`D88`): CAD exports often have no normals.
 - [ ] A CAD example on a real assembly, in orthographic views with dimensions, sections and a part list.
 
 RASM draws triangles and does not read STEP or other CAD formats: the application converts them.
