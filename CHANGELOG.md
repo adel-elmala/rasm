@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Debug builds optimize the third-party code that loads assets (stb, tinygltf, tinyobjloader, and meshoptimizer outside Windows), so examples start faster in Debug: `02_gltf` in 1.2 s instead of 2.2 s, `18_meshlets` in 3.5 s instead of 7.6 s (M4 Pro).
 - TAA's push constants hold the whole bindless index of the history it samples, with its sampler's bits on D3D12, and only the slots of the textures it loads texels from (`TaaPushConstants::depthAndTarget`, `history`).
 - The animation blend kernel samples a node's three paths in one loop, which WARP's shader compiler takes under GPU-based validation (`B45`); the same samples and images.
 - CI: a third job, `d3d12-warp`, builds the image tests and example 34's DXIL pack (in place of the step that ran `tools/dxil_check.py`) and runs the image tests on D3D12 on WARP beside the Windows job: `--suite pr` (26 tests, one or two per feature) on a pull request, all 103 on a push to `main`, a manual run and weekly; the Windows job builds no DXIL pack (`RASM_EXAMPLE_DXIL_PACK=OFF`). Example 34's SPIR-V pack is `cooked/shaders.spirv.rpak` (was `cooked/shaders.rpak`).

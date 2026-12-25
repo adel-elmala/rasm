@@ -67,6 +67,8 @@ Examples executables can be found in `/build` folder under the `x64-debug` prese
 .\build\x64-debug\examples\02_gltf.exe
 ```
 
+A Debug build starts an example more slowly than a Release one (`02_gltf`: 1.2 s against 0.4 s on an M4 Pro), because RASM's own code is not optimized. The third-party code that decodes images, parses glTF and builds meshlets and LODs is optimized in Debug too (`src/CMakeLists.txt`; meshoptimizer not on Windows), so stepping into it in a debugger is less exact.
+
 Every example takes the run flags of `examples/exampleArgs.h`: `--headless --frames N --out <file.png>` renders N frames offscreen and writes the last, `--fixed-step`, `--wait-for-loads`, `--no-cache`, and `--backend vulkan|d3d12|metal|webgpu` for `EngineConfig::preferredBackend`. Vulkan runs every example, and so does D3D12 (`--backend d3d12`, a build with `RASM_D3D12`): every example draws Vulkan's frame on it up to texture filtering ([Direct3D 12](guides/d3d12.html#in-rasm) lists the differences). WebGPU (`--backend webgpu`, a build with `RASM_WEBGPU`) and Metal (`--backend metal`, a build with `RASM_METAL`) run every example too ([WebGPU](guides/webgpu.html#in-rasm), [Metal](guides/metal.html#in-rasm)); both draw the scene by draw slots, as neither has a draw count.
 
 ## macOS (Apple Silicon or Intel)
