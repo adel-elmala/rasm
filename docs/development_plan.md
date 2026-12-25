@@ -11,7 +11,7 @@ What RASM builds next. IDs such as `B26` and `D44` refer to the [code review](co
 | Embedding | `Engine` or `Renderer` alone, several windows and views, headless, a stable C API |
 | Backends | Vulkan, Direct3D 12, Metal 4 and WebGPU (Dawn, on Windows) run every example and every image test |
 | Tested on | Windows with an NVIDIA GPU, macOS on Apple silicon, and software GPUs in CI. **Linux only in CI, and never on AMD or Intel GPUs** |
-| Released | 0.1.0 (2026-12-02), Vulkan only. The other three backends are on `main`, not in a release |
+| Released | 0.2.0 (2026-12-25), with all four backends. 0.1.0 (2026-12-02) had Vulkan only |
 
 ## The target
 
@@ -52,7 +52,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 **Goal:** a stranger can install RASM on Windows, macOS or Linux, and the first model they load looks right.
 
 - [x] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py --on metal` compares revisions on Metal, and judges the CPU by its instructions per frame, which do not depend on the core macOS picks (`P52`). The Mac's baseline is in the [build guide](build_guide.md#on-a-mac).
-- [ ] glTF import:
+- [x] glTF import:
   - [x] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
   - [x] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
   - [x] 16-bit images (`D36`).

@@ -13,7 +13,7 @@ else()
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
 endif()
 
-find_package(rasm 0.1 CONFIG REQUIRED COMPONENTS ${RASM_CONSUMER})
+find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS ${RASM_CONSUMER})
 
 if (RASM_CONSUMER STREQUAL "c")
     add_executable(consumer_c "main.c")

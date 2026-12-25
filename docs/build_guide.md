@@ -320,14 +320,14 @@ The presets build with the Tracy profiler, which a shipped program must not have
 Then point the other project's `CMAKE_PREFIX_PATH` at that prefix:
 
 ```cmake
-find_package(rasm 0.1 CONFIG REQUIRED)
+find_package(rasm 0.2 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE rasm::rasm)
 ```
 
 An application that uses only the renderer (`rasm::Renderer`, no `Engine`, no `AssetLoader`) asks for that component and links that library, and needs none of SDL3, tinyobjloader and libktx:
 
 ```cmake
-find_package(rasm 0.1 CONFIG REQUIRED COMPONENTS renderer)
+find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS renderer)
 target_link_libraries(my_app PRIVATE rasm::renderer)
 ```
 
@@ -412,7 +412,7 @@ vcpkg builds RASM with the system's own compiler: MSVC on Windows, GCC on Linux 
 `RASM_C_API` (on by default, off when RASM is added with `add_subdirectory`) also builds the C API (`include/rasm/rasm_c.h`, [docs/api/c-api.html](api/c-api.html)) as two shared libraries: `rasm_c`, with the `Engine` and the `AssetLoader`, and `rasm_c_renderer`, the renderer alone. With the examples or the tests, it also enables C for the C example and the header checks, and the presets set `CMAKE_C_COMPILER` to `clang`. `cmake --install` puts them in `bin/` (Windows) or `lib/`, with the shaders beside them in `shaders/` and, on Windows, the DLLs they load. A C project needs nothing else, not even vcpkg:
 
 ```cmake
-find_package(rasm 0.1 CONFIG REQUIRED COMPONENTS c)
+find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS c)
 target_link_libraries(my_app PRIVATE rasm::c)   # or rasm::c_renderer; never both
 ```
 

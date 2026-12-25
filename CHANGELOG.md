@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+Four backends in one release: Vulkan, Direct3D 12, Metal 4 and WebGPU. Linux builds, glTF models load as the specification asks, and RASM comes as a vcpkg port and as prebuilt examples.
+
+### Upgrading from 0.1.0
+
+- **The Tracy profiler is off** unless you configure with `-DRASM_TRACY=ON` or use a preset. A program built with it opens a network port.
+- **`getMaterial` returns a copy.** Code that kept the reference to see later changes must call it again.
+- **`updateBindlessDescriptorSet`, `addBindlessTexture` and `getBindlessTextureIndex` return a bindless index, no longer a slot.** The two are the same number on Vulkan only. Pass the index to shaders as it is. To ask for any free slot, pass `ANY_BINDLESS_SLOT` (the default), not `MAX_BINDLESS_TEXTURES`.
+- **Your own shaders** that include `core.slang` or `gpuPtr.slang`: write `(*p).field` in place of `p->field`, read textures with `getTexture(index)`, and declare no bindless array yourself. The library functions no longer take the texture arrays, and `getInstanceIndex` takes the entry point's `SV_InstanceID`.
+- **Cook again.** Shader packs of 0.1.0 are refused with a message. Cooked models still load, but keep the old smooth normals and samplers until you cook them again.
+- **Models can look different, and right:** a mesh without normals is lit flat, `wrapT` and `minFilter` are followed, and 16-bit normal maps keep their bits.
+- `find_package(rasm 0.1)` does not accept 0.2: write `0.2`.
+- The C API is 1.33. A program written for 1.27 runs with it unchanged.
+
 ### Added
 
 - `FrameStats::cpuWorkMs` (C API 1.28 `cpu_work_ms`): the frame's CPU time without its waits for the GPU and the swapchain, which `RenderContext::takeCpuWaitMs` sums. A frame bound by the GPU waits most of `cpuFrameMs`, which hid the CPU's own work.
@@ -261,5 +276,6 @@ These change behaviour or break code for anyone who built against `main` before 
 - Root motion moves entities by translation only (`D64`), and particle collision sees one view's depth of two frames before (`D67`).
 - See the [code review of that time](docs/log/code_review_2026.md) for the full list.
 
-[Unreleased]: https://github.com/adel-elmala/rasm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/adel-elmala/rasm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/adel-elmala/rasm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/adel-elmala/rasm/releases/tag/v0.1.0
