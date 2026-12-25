@@ -35,7 +35,7 @@ In scalar layout, every type aligns to its largest scalar.
 |---|---|---|---|
 | `float` / `uint32_t` / `int32_t` | `float` / `uint32_t` / `int32_t` | 4 | 4 |
 | `glm::vec2` / `vec3` / `vec4` | `float2` / `float3` / `float4` | 8 / 12 / 16 | 4 |
-| `glm::mat3` / `mat4` | `float3x3` / `float4x4` | 36 / 64 | 4 |
+| `glm::mat3` / `mat4` | `float3x3` / `float4x4` (a `mat4` in `SceneData` or a struct in it: `SceneMatrix`, or WGSL reads it transposed; no `mat3` there) | 36 / 64 | 4 |
 | `uint64_t` (device address) | `uint64_t` or `T*` | 8 | **8** |
 | `enum class E : uint32_t` | `enum class E : uint32_t` | 4 | 4 |
 | `T a[N]` | `T a[N]` or `T[N] a` | N × size | align of T |

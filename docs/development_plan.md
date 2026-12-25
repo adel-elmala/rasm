@@ -74,7 +74,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 **Goal:** a link opens a RASM scene, with nothing to install. This is the riskiest phase, so it does only what a test needs, then the test, then a decision.
 
 - [x] WebGPU on macOS: Dawn's Metal backend, a surface from a `CAMetalLayer`, and the image tests.
-- [ ] A faster first start on WebGPU: about 65 s for `02_gltf` on the Mac with no cache, which is every visitor's first start in a browser (`P54`).
+- [x] A faster first start on WebGPU, with no cache, as every visitor's first start in a browser: `02_gltf` on the Mac from 61 to 12 s (`P54`). Slang takes about half of the 12, which a WGSL shader pack saves (next item).
 - [ ] A WGSL shader pack, because a page cannot carry the Slang compiler (`D81`).
 - [ ] A build without the Vulkan backend, which is always built today, and a canvas as a window type.
 - [ ] **The test:** one simple scene through `rasm::renderer` and Emscripten, in Chrome and Safari. The owner sets the limits for frame time and download size before it runs. The answers are written here:
@@ -85,7 +85,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   | Do the worker threads run? | Threads need a cross-origin isolated page. GitHub Pages cannot send those headers, so it needs a service worker or another host |
   | Which limits and features do the browsers give? | RASM needs 38 sampled textures per stage (`D79`) and storage images of tier 2 (`D76`) |
   | How big is the download? | Nothing is known yet |
-  | How fast is a frame, next to the Metal backend on the same Mac? | In a browser nothing is known yet. Without one, through Dawn, a frame takes about 1.8 times as long as on Metal ([build guide](build_guide.md)) |
+  | How fast is a frame, next to the Metal backend on the same Mac? | In a browser nothing is known yet. Without one, through Dawn, a frame takes about 1.7 times as long as on Metal ([build guide](build_guide.md)) |
 
 - [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.
 - [ ] Binding counts that follow the adapter (`D79`), and storage images without the tier 2 feature (`D76`).

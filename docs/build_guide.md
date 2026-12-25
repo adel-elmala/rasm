@@ -216,9 +216,9 @@ Slang loads DXC from beside its own library to compile to DXIL, shader model 6.6
 
 On a Mac (`cmake --preset macOS-release -DRASM_WEBGPU=ON`, with or without `RASM_METAL`) Dawn is a static library and takes 2.2 minutes to build on an M4 Pro. Three things differ there:
 
-- **The first start with no cache is slow:** about 65 s for `02_gltf`, against 0.4 s on later starts. Slang takes about 5 s of it, the rest is Apple's compiler: Dawn's Metal code for a shader that reads the view's scene data is very long (`P54`).
+- **The first start with no cache takes a while:** about 12 s for `02_gltf`, against 0.4 s on later starts. Slang takes about half of it, Tint and Apple's compiler the rest (`P54`).
 - **There are no GPU timers** (`D82`): `FrameStats::gpuFrameMs` is 0, so `perf_compare.py` compares the time from frame to frame.
-- **A frame takes about 1.8 times as long as on RASM's Metal backend**, with Tint's checks on, as in a browser (1920 x 1080, M4 Pro: `05_city` 2.84 against 1.56 ms, `09_gltf_materials` 3.86 against 2.00, `11_many_lights` 7.36 against 4.17).
+- **A frame takes about 1.7 times as long as on RASM's Metal backend**, with Tint's checks on, as in a browser (1920 x 1080, M4 Pro: `05_city` 2.62 against 1.55 ms, `09_gltf_materials` 3.45 against 1.99, `11_many_lights` 6.80 against 4.15).
 
 `ports/dawn` is vcpkg's `dawn` port at `VCPKG_COMMIT` with one change, marked `RASM` in its `portfile.cmake`: it builds Tint's SPIR-V writer with the `vulkan` feature. vcpkg's port turns it off, and Dawn's Vulkan backend needs it to turn WGSL into SPIR-V: without it every pipeline fails on Vulkan with `TINT_BUILD_SPV_WRITER is not defined`. Delete the overlay when vcpkg's port builds the writer.
 

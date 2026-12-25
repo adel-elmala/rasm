@@ -100,10 +100,41 @@ struct Decal
     uint32_t    flags;          // DECAL_*
 };
 
+// A matrix of SceneData, and of the structs in it. On WGSL (*scene) reads it with bit_cast, which takes a float4x4's
+// words in rows, and the buffer has them in columns: a float4x4 there would be read transposed. So it is its columns,
+// and a float4x4 where it is used. mul with a vector, m[row] and (float3x3) work on it as it is; for anything else put
+// it in a float4x4 first.
+#if defined(RASM_WGSL)
+struct SceneMatrix
+{
+    float4      x;
+    float4      y;
+    float4      z;
+    float4      w;
+
+    __subscript(int row) -> float4  { [ForceInline] get { return float4(x[row], y[row], z[row], w[row]); } }
+};
+
+extension float4x4
+{
+    __implicit_conversion(100)
+    [ForceInline] __init(SceneMatrix m) { this = transpose(float4x4(m.x, m.y, m.z, m.w)); }
+}
+extension float3x3
+{
+    [ForceInline] __init(SceneMatrix m) { this = transpose(float3x3(m.x.xyz, m.y.xyz, m.z.xyz)); }
+}
+
+[ForceInline] float4 mul(SceneMatrix m, float4 v)           { return mul(float4x4(m), v); }
+[ForceInline] float4x4 mul(SceneMatrix a, SceneMatrix b)    { return mul(float4x4(a), float4x4(b)); }
+#else
+typealias SceneMatrix = float4x4;
+#endif
+
 // Must match rasm::gfx::ShadowMap.
 struct ShadowMap
 {
-    float4x4    matrix;         // render space to clip: a cascade's or a spot's projection * view; a point light's face projection
+    SceneMatrix matrix;         // render space to clip: a cascade's or a spot's projection * view; a point light's face projection
     uint32_t    texture;        // bindless index of the depth; a point light's is a cube (gCubeTextures)
     float       split;          // a cascade's: the view depth where it ends
 };
@@ -322,8 +353,8 @@ struct InstanceData
 
 struct SceneData
 {
-    float4x4                   projection;
-    float4x4                   view;
+    SceneMatrix                projection;
+    SceneMatrix                view;
     float3                     originHigh;                        // the view's origin, its camera: render space = world - origin (toRenderSpace)
     uint32_t                   shadowedLightCount;                // shadowedLights in use
     GpuPtr<VertexFull>         vertsPtr;
@@ -372,7 +403,7 @@ struct SceneData
     uint32_t                   localLightCount;                   // lights with a range, sorted into clusters
     float                      nearZ;                             // the camera's near plane, where the clusters start
     uint32_t                   depthSamples;                      // samples per pixel of depthTexture; the Hi-Z build reads each one
-    float4x4                   previousViewProjection;            // the frame before's, without jitter, for motion
+    SceneMatrix                previousViewProjection;            // the frame before's, without jitter, for motion
     float2                     jitter;                            // NDC offset added to clip x and y (times w): TAA's sub-pixel jitter
     float                      textureLodBias;                    // added to the material textures' mip level: -1 while jittered, sharper
     uint32_t                   debugView;                         // rasm::DebugView: what a RASM_DEBUG_VIEW pipeline shows (debugViews.slang); also keeps animatedTransformsPtr 8-byte aligned
@@ -486,7 +517,7 @@ ConstantBuffer<PushConstants> pc;
 // which the constant cache serves (D3D12CommandBuffer::pushConstants binds it at b2; P39). WGSL reads it as a uniform
 // too: WebGPUCommandBuffer::pushConstants binds the uniform pool's copy of the buffer pc.scene names (P44), one load
 // per field where a pool's Load<T> loads the whole struct. Its words are uint4 rows, which a constant buffer lays out
-// as the buffer holds them, and reinterpret puts them in SceneData's fields. So on DXIL and WGSL (*p) of any
+// as the buffer holds them, and reinterpret or bit_cast puts them in SceneData's fields. So on DXIL and WGSL (*p) of any
 // GpuPtr<SceneData> reads pc.scene's: a shader that reads another view's scene data uses p[0], or, as particles.slang
 // and inspect.slang do, push constants of its own (RASM_OWN_PUSH_CONSTANTS), which leave this out.
 struct SceneDataRows
@@ -502,8 +533,14 @@ ConstantBuffer<SceneDataRows> gSceneData : register(b2);
 
 [ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
 {
+    // On WGSL reinterpret unpacks every field for each one read (P54); with bit_cast each read takes the field's words.
+    // It needs the copy in rows: Slang 2026.7 leaves a bit_cast of the uniform itself as it is, which is no WGSL.
     SceneDataRows rows = gSceneData;
+#if defined(RASM_DXIL)
     return reinterpret<SceneData>(rows);
+#else
+    return bit_cast<SceneData>(rows);
+#endif
 }
 #endif
 
