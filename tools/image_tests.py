@@ -228,6 +228,8 @@ def fetch_warp():
 # The same list, seconds and count deal the same shards, on any machine.
 def make_shards(exe, selected, count, seconds):
     listed = subprocess.run([str(exe), "--list"], capture_output=True, text=True, check=True).stdout.split()
+    if not listed:
+        sys.exit(f"{exe} --list printed no test, with exit code 0 (C27).")
     groups = {}
     for name, group in zip(listed[0::2], listed[1::2]):
         if selected is None or name in selected:

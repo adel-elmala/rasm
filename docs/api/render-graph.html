@@ -462,7 +462,7 @@ struct Access
   <pre class="sig">void compile();</pre>
   <div class="body">
     <p>Builds the edges, then sorts the passes (Kahn's algorithm). Passes that write one resource (texture, buffer, render target or the swapchain) get an edge from each to the next one added. A pass that reads the resource gets an edge from the last writer added before it, and one to the next writer. A reader added before every writer gets an edge from the last writer, unless it writes the resource too. <code>readPrevious(buffer)</code> adds an edge to the buffer's first writer instead, and a depth read orders like a read of the target. Does nothing if the graph is already compiled. <code>execute</code> calls it when a pass was added since the last compile, so calling it yourself only moves the work (and its log line) to start-up.</p>
-    <p><span class="tag">errors</span> A cycle (A reads what B writes and B reads what A writes) logs <code>Frame Graph contains a cycle!</code> and leaves no pass to run. The graph stays uncompiled, so each <code>execute</code> tries again and logs again. Frames still run and present a cleared image, so the window keeps responding.</p>
+    <p><span class="tag">errors</span> A cycle (A reads what B writes and B reads what A writes) logs <code>Frame Graph contains a cycle!</code> and leaves no pass to run. The graph stays uncompiled and is not tried again until a pass is added, so the error is logged once. Frames still run and present a cleared image, so the window keeps responding.</p>
   </div>
 </div>
 

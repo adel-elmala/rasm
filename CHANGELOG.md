@@ -57,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Debug builds optimize the third-party code that loads assets (stb, tinygltf, tinyobjloader, and meshoptimizer outside Windows), so examples start faster in Debug: `02_gltf` in 1.2 s instead of 2.2 s, `18_meshlets` in 3.5 s instead of 7.6 s (M4 Pro).
+- `getMaterial` returns a copy, no longer a reference that `createMaterial` or a load could leave dangling (`B31`). Code that copied it (`auto values = engine.getMaterial(m)`) is unchanged; `const Material &m = engine.getMaterial(...)` still compiles and now stays valid, but no longer follows later changes.
 - TAA's push constants hold the whole bindless index of the history it samples, with its sampler's bits on D3D12, and only the slots of the textures it loads texels from (`TaaPushConstants::depthAndTarget`, `history`).
 - The animation blend kernel samples a node's three paths in one loop, which WARP's shader compiler takes under GPU-based validation (`B45`); the same samples and images.
 - CI: a third job, `d3d12-warp`, builds the image tests and example 34's DXIL pack (in place of the step that ran `tools/dxil_check.py`) and runs the image tests on D3D12 on WARP beside the Windows job: `--suite pr` (26 tests, one or two per feature) on a pull request, all 103 on a push to `main`, a manual run and weekly; the Windows job builds no DXIL pack (`RASM_EXAMPLE_DXIL_PACK=OFF`). Example 34's SPIR-V pack is `cooked/shaders.spirv.rpak` (was `cooked/shaders.rpak`).
@@ -89,6 +90,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A pick of a point whose chunk was destroyed meanwhile no longer says it has a feature, which was always point 0 (`B37`).
+- A render graph that fails to compile logs its error once, not every frame (`B28`). The C API's `rasm_render_graph_compile` and `rasm_render_graph_execute` still return `RASM_ERROR_FAILED` on every call.
+- On Vulkan, a large `exportView` tile's sum buffer no longer asks for more memory than the driver allocates at once; the tile gets smaller (`B54`). A large tile with MSAA can still ask for too much for its color target.
 - A 16-bit PNG in a data slot (a normal map, metallic-roughness, occlusion) keeps its 16 bits, from a glTF and from `loadTexture`; it was cut to 8 (`D36`). WebGPU, which does not filter 16-bit textures, still loads it with 8, and `rasm-cook` still encodes from 8.
 - A glTF texture keeps the wrap mode of each direction (`wrapS` and `wrapT`; both took `wrapS`), and one that gives only `minFilter` takes its filter from it (`B29`). A model cooked before this keeps the old sampler until it is cooked again.
 - A normal map under a rotated or mirrored `KHR_texture_transform`, on a mesh with tangents, was lit from the wrong side (`D26`).

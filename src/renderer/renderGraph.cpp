@@ -309,6 +309,7 @@ namespace rasm
         inspectPass = std::exchange(other.inspectPass, UINT32_MAX);
         renderer = other.renderer;
         compiled = other.compiled;
+        compileFailed = other.compileFailed;
         return *this;
     }
 
@@ -343,6 +344,7 @@ namespace rasm
         PassBuilder builder(*this, passIdx);
         setup(builder);
         compiled = false; // Mark graph as dirty
+        compileFailed = false;
     }
 
     // A compute pass runs outside any render pass, so it has no attachments to draw: the render target it writes is a
@@ -389,12 +391,14 @@ namespace rasm
         else if (inspectPass != UINT32_MAX && inspectPass > passIdx)
             --inspectPass;
         compiled = false;
+        compileFailed = false;
     }
 
     void RenderGraph::compile()
     {
-        if (compiled)
+        if (compiled || compileFailed)
             return;
+        compileFailed = true; // until the end is reached
 
         // 0. Barriers come only from what the passes declare, so reject what they can't have declared right.
         // Both fail the compile like a cycle does, so the frames draw no passes.
@@ -534,7 +538,6 @@ namespace rasm
             spdlog::error("Frame Graph contains a cycle!");
             // execute() keeps running frames so the window stays responsive, but they draw no passes.
             executionOrder.clear();
-            compiled = false;
             return;
         }
 
@@ -569,6 +572,7 @@ namespace rasm
         // 6. Store the final execution order.
         executionOrder = std::move(sortedIndices);
         compiled = true;
+        compileFailed = false;
         spdlog::info("Successfully compiled {} passes.", executionOrder.size());
     }
 

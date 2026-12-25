@@ -62,7 +62,7 @@ namespace rasm::rhi
         uint32_t                            copyOffsetAlignment   = 16;            // a buffer-to-texture copy's rows start at a multiple of it (and of the format's block); D3D12: 512
         uint32_t                            copyRowAlignment      = 1;             // the bytes from one row of the copy to the next are a multiple of it; 1: rows packed. D3D12: 256
         uint32_t                            indirectDrawStride    = 20;            // an indexed indirect draw's record, its 5 words last; D3D12: the same 20 (ExecuteIndirect counts the draw index itself)
-        uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize, D3D12: 512 MiB (a raw view's 2^27 words, D72), WebGPU: the largest storage binding
+        uint64_t                            maxStorageBufferBytes = UINT64_MAX;    // the largest buffer shaders reach; Vulkan: maxBufferSize or maxMemoryAllocationSize, D3D12: 512 MiB (a raw view's 2^27 words, D72), WebGPU: the largest storage binding
         bool                                passTextures          = false;         // tier B: shaders sample only the textures the pass names (CommandBuffer::setPassTextures); WebGPU
         bool                                indirectDrawCount     = true;          // drawIndexedIndirectCount; WebGPU, Metal: none, so the scene culls into draw slots, a record each
         bool                                placedTextures        = true;          // textures in a heap (createPlacedTexture), so transient render targets share memory; WebGPU: none

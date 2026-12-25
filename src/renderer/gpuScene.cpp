@@ -340,28 +340,6 @@ namespace rasm
             }
         }
 
-        // Primitives without a material use the entity's; getMaterial resolves an invalid one to the default material.
-        const Material &getSubMeshMaterial(Renderer &engine, const Entity &entity, const SubMesh &subMesh)
-        {
-            return engine.getMaterial(subMesh.material.isValid() ? subMesh.material : entity.material);
-        }
-
-        bool texturesLoaded(Renderer &engine, const Entity &entity, const Mesh &mesh)
-        {
-            for (const auto &subMesh : mesh.subMeshes)
-            {
-                const Material &material = getSubMeshMaterial(engine, entity, subMesh);
-                for (auto texture : material.textures)
-                {
-                    if (texture.isValid() && !engine.isLoaded(texture))
-                        return false;
-                }
-                if (material.terrain.heights.isValid() && !engine.isLoaded(material.terrain.heights))
-                    return false;
-            }
-            return true;
-        }
-
         gfx::MaterialId getGfxMaterialId(MaterialType type)
         {
             switch (type)
@@ -769,9 +747,9 @@ namespace rasm
                         if ((subMesh.geometry.vertexCount == 0 && subMesh.geometry.pointCount == 0 && subMesh.geometry.glyphCount == 0) || subMesh.geometry.indexCount == 0)
                             spdlog::warn("Skipping a mesh of entity {}: it has {} vertices and {} indices, and drawing needs both.",
                                          entity.index, subMesh.geometry.vertexCount, subMesh.geometry.indexCount);
-                        if (subMesh.geometry.pointCount > 0 && getSubMeshMaterial(*this, entityRef, subMesh).type != MaterialType::POINTS)
+                        if (subMesh.geometry.pointCount > 0 && getSubMeshMaterial(entityRef, subMesh).type != MaterialType::POINTS)
                             spdlog::warn("Entity {} draws a point cloud chunk without a POINTS material: its points are not drawn.", entity.index);
-                        if (subMesh.geometry.glyphCount > 0 && getSubMeshMaterial(*this, entityRef, subMesh).type != MaterialType::GLYPHS)
+                        if (subMesh.geometry.glyphCount > 0 && getSubMeshMaterial(entityRef, subMesh).type != MaterialType::GLYPHS)
                             spdlog::warn("Entity {} draws a glyph chunk without a GLYPHS material: its glyphs are not drawn.", entity.index);
                     }
 
@@ -782,7 +760,7 @@ namespace rasm
                     state.firstInstance = static_cast<uint32_t>(firstRow);
                     state.instanceCount = rowCount;
                     picks->owners.assign(state.firstInstance, rowCount, entity, entityRef.mesh);
-                    state.waitingForTextures = !texturesLoaded(*this, entityRef, mesh);
+                    state.waitingForTextures = !texturesLoaded(entityRef, mesh);
                     for (uint32_t r = 0; r < rowCount; ++r)
                     {
                         gpuScene->instanceCullModes[firstRow + r] = CullMode::NONE;
@@ -854,7 +832,7 @@ namespace rasm
                     waitingForTextures.pop_back();
                     continue;
                 }
-                if (!texturesLoaded(*this, entityRef, registry.meshes[entityRef.mesh.index]))
+                if (!texturesLoaded(entityRef, registry.meshes[entityRef.mesh.index]))
                 {
                     ++i;
                     continue;
@@ -920,7 +898,7 @@ namespace rasm
             const glm::dmat4 model = entityMatrix * glm::dmat4(subMesh.transform);
             gfx::InstanceData row{.normalMatrix = glm::transpose(glm::inverse(glm::mat3(glm::dmat3(model)))),
                                   .geometryIndex = subMesh.geometry.geometryIndex,
-                                  .materialIndex = static_cast<uint32_t>(getSubMeshMaterial(*this, entityRef, subMesh).handle.index),
+                                  .materialIndex = static_cast<uint32_t>(getSubMeshMaterial(entityRef, subMesh).handle.index),
                                   .animationRow = getAnimationRow(entity, i),
                                   .meshletVisibility = gpuScene->instanceMeshletWords[state.firstInstance + i],
                                   .flags = decals ? 0u : gfx::INSTANCE_NO_DECALS};
@@ -955,7 +933,7 @@ namespace rasm
         for (uint32_t i = 0; i < state.instanceCount; ++i)
         {
             const SubMesh &subMesh = mesh.subMeshes[i];
-            const Material &material = getSubMeshMaterial(*this, entityRef, subMesh);
+            const Material &material = getSubMeshMaterial(entityRef, subMesh);
             const CullMode cullMode = getCullMode(material, entityRef.transform, subMesh.transform, animationCanMirror(entityRef.mesh, i) || attachmentCanMirror(entity));
             CullMode &storedCullMode = gpuScene->instanceCullModes[state.firstInstance + i];
             AlphaMode &storedAlphaMode = gpuScene->instanceAlphaModes[state.firstInstance + i];
@@ -987,6 +965,28 @@ namespace rasm
             markDrawListsDirty(entity);
     }
 
+    // Primitives without a material use the entity's; findMaterial resolves an invalid one to the default material.
+    const Material &Renderer::getSubMeshMaterial(const Entity &entity, const SubMesh &subMesh) const
+    {
+        return findMaterial(subMesh.material.isValid() ? subMesh.material : entity.material);
+    }
+
+    bool Renderer::texturesLoaded(const Entity &entity, const Mesh &mesh) const
+    {
+        for (const auto &subMesh : mesh.subMeshes)
+        {
+            const Material &material = getSubMeshMaterial(entity, subMesh);
+            for (auto texture : material.textures)
+            {
+                if (texture.isValid() && !isLoaded(texture))
+                    return false;
+            }
+            if (material.terrain.heights.isValid() && !isLoaded(material.terrain.heights))
+                return false;
+        }
+        return true;
+    }
+
     // updateMaterial keeps the material's row index, so no instance row changes. Its instances may change cull mode,
     // and an entity that got a texture that still loads leaves the draw lists until the texture finishes.
     // rebuildDrawLists: the material's textures changed, which tier B's draw lists name for the pass group.
@@ -1002,7 +1002,7 @@ namespace rasm
 
             const Entity &entityRef = registry.entities[i];
             updateDrawModes(entityRef.handle);
-            if (!state.waitingForTextures && !texturesLoaded(*this, entityRef, registry.meshes[entityRef.mesh.index]))
+            if (!state.waitingForTextures && !texturesLoaded(entityRef, registry.meshes[entityRef.mesh.index]))
             {
                 state.waitingForTextures = true;
                 gpuScene->entitiesWaitingForTextures.push_back(entityRef.handle);
@@ -1138,7 +1138,7 @@ namespace rasm
                 // there.
                 if (ctx.bindsPassTextures())
                 {
-                    const Material &material = getSubMeshMaterial(*this, registry.entities[entity.index], mesh.subMeshes[i]);
+                    const Material &material = getSubMeshMaterial(registry.entities[entity.index], mesh.subMeshes[i]);
                     if ((material.alphaMode == AlphaMode::BLEND && gpuScene->instanceBlendMethods[state.firstInstance + i] == BlendMethod::SORTED) ||
                         gpuScene->instancePoints[state.firstInstance + i] != POINT_RUN_NONE)
                     {
@@ -2654,7 +2654,7 @@ namespace rasm
             if (state.labelCount == 0 || !isLive(entityRef.mesh))
                 continue;
             const Mesh &mesh = registry.meshes[entityRef.mesh.index];
-            const Material &material = getMaterial(entityRef.material);
+            const Material &material = findMaterial(entityRef.material);
             const VectorMaterial &style = material.vector;
             // Labels that draw nothing (no VECTOR material, no live font) take no room.
             if (material.type != MaterialType::VECTOR || !isLive(style.font))

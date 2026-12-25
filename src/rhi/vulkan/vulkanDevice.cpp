@@ -614,12 +614,14 @@ namespace rasm::rhi
         // A copy's buffer offset only needs the format's block and 4 bytes; 16 keeps every row aligned for the copy
         // engine. Rows are packed (bufferRowLength 0), and an indirect draw is a VkDrawIndexedIndirectCommand.
         facts = {.copyOffsetAlignment = 16, .copyRowAlignment = 1, .indirectDrawStride = sizeof(VkDrawIndexedIndirectCommand)};
-        VkPhysicalDeviceVulkan12Properties vulkan12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+        VkPhysicalDeviceVulkan11Properties vulkan11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
+        VkPhysicalDeviceVulkan12Properties vulkan12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES, &vulkan11};
         VkPhysicalDeviceMaintenance4Properties maintenance4 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES, &vulkan12};
         VkPhysicalDeviceProperties2 properties2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &maintenance4};
         vkGetPhysicalDeviceProperties2(physicalDevice.physical_device, &properties2);
         maxBufferSize = maintenance4.maxBufferSize;
-        facts.maxStorageBufferBytes = maxBufferSize;
+        // One buffer is one allocation at most, and maxBufferSize can be far more than a driver allocates at once (B54).
+        facts.maxStorageBufferBytes = std::min<uint64_t>(maxBufferSize, vulkan11.maxMemoryAllocationSize);
         maxStorageImages = std::min(vulkan12.maxDescriptorSetUpdateAfterBindStorageImages, vulkan12.maxPerStageDescriptorUpdateAfterBindStorageImages);
         // A combined image sampler counts as a sampled image and as a sampler, and with the storage images of binding 1
         // against a stage's resources.

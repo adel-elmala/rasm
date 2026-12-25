@@ -49,6 +49,7 @@ ERROR_INVALID_ARGUMENT = -1
 ERROR_FAILED = -2
 # The frames scene_file draws of the loaded scene.
 SCENE_FILE_FRAMES = 3
+BROKEN_GRAPH_FRAMES = 2     # a graph that cannot compile still runs its frames, without passes
 INVALID_INDEX = 0xFFFFFFFF
 FORMAT_R8G8B8A8_SRGB = 2
 FORMAT_R16G16B16A16_SFLOAT = 6
@@ -555,6 +556,20 @@ def draw_graph(lib, renderer, scene, camera, frames, errors, slangc):
     swap_pass.execute = callback
     check(lib.rasm_render_graph_add_pass(graph, byref(swap_pass)) == OK, "the Swap pass with a Python callback", lib)
     check(lib.rasm_render_graph_compile(graph) == OK, "rasm_render_graph_compile", lib)
+
+    # A graph that cannot compile (its pass reads what it draws to) logs that once, and every call on it says it failed.
+    broken = c_void_p()
+    check(lib.rasm_render_graph_create(renderer, byref(broken)) == OK, "a second graph", lib)
+    broken_resources = (PassResource * 2)(PassResource(PASS_ACCESS_READ_RENDER_TARGET, 0, trail.id), resources[2])
+    trail_pass.resources = broken_resources
+    check(lib.rasm_render_graph_add_pass(broken, byref(trail_pass)) == OK, "a pass that reads its own target", lib)
+    before = len(errors)
+    for attempt in range(1, BROKEN_GRAPH_FRAMES + 1):
+        check(lib.rasm_render_graph_compile(broken) == ERROR_FAILED, f"a broken graph's compile fails, call {attempt}", lib)
+        check(lib.rasm_render_graph_execute(broken, camera) == ERROR_FAILED, f"a broken graph's execute fails, call {attempt}", lib)
+    check(len(errors) == before + 1, "a broken graph logs its error once", lib)
+    del errors[before:]
+    lib.rasm_render_graph_destroy(broken)
 
     readback = Handle()
     for frame in range(1, frames + 1):
@@ -1116,10 +1131,10 @@ def main():
     check(swapped[2] > swapped[1] + 50 and swapped[2] > swapped[0] + 50, f"the Python pass swapped red and blue, got {swapped}", lib)
     check(graph_checks["frames"] >= 2 and graph_checks["history"] == 0 and graph_checks["commands"] == 0, f"the pass callback's checks: {graph_checks['history']} history, {graph_checks['commands']} command errors", lib)
     check(graph_checks["refused"] == 3, f"a call that starts a frame, and commands that do not fit, are refused in a pass callback: {graph_checks['refused']} of 3", lib)
-    # Every frame ran the UI callback: the frames above, the loaded scene's and the graph's.
+    # Every frame ran the UI callback: the frames above, the loaded scene's and the graphs'.
     if ui_checks is not None:
         print(f"{ui_checks['frames']} Python UI callbacks" + (" drawing with cimgui" if imgui else ""))
-        ui_frames = 2 * args.frames + SCENE_FILE_FRAMES
+        ui_frames = 2 * args.frames + SCENE_FILE_FRAMES + BROKEN_GRAPH_FRAMES
         check(ui_checks["frames"] == ui_frames, f"the UI callback ran {ui_checks['frames']} times in {ui_frames} frames", lib)
         check(ui_checks["refused"] == 2, f"a call that starts a frame, and rasm_set_ui_callback, are refused in the UI callback: {ui_checks['refused']} of 2", lib)
     if imgui:

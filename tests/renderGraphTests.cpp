@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -99,12 +100,15 @@ namespace
             inspectPass = static_cast<uint32_t>(passes.size() - 1);
         }
         void remove(uint32_t passIdx) { removePass(passIdx); }
+        // Takes the last pass out without telling the graph, so a compile that runs again can be seen.
+        void dropLastPassUnseen() { passes.pop_back(); }
         uint32_t inspect() const { return inspectPass; }
         size_t passCount() const { return passes.size(); }
 
         const std::vector<uint32_t> &order() const { return executionOrder; }
         const rasm::Pass &pass(uint32_t passIdx) const { return passes[passIdx]; }
         bool isCompiled() const { return compiled; }
+        bool hasFailed() const { return compileFailed; }
     };
 
     size_t positionOf(const TestGraph &graph, uint32_t passIdx)
@@ -233,6 +237,44 @@ TEST_CASE("a cycle fails to compile")
 
     CHECK_FALSE(graph.isCompiled());
     CHECK(graph.order().empty());
+}
+
+TEST_CASE("a graph that failed to compile is not tried again until its passes change")
+{
+    TestGraph graph;
+    graph.addTexturePass({TEXTURE_B}, {TEXTURE_A});
+    graph.addTexturePass({TEXTURE_A}, {TEXTURE_B});
+    graph.compile();
+    CHECK(graph.hasFailed());
+
+    // One pass alone has no cycle, so a second try would succeed.
+    graph.dropLastPassUnseen();
+    graph.compile();
+    CHECK(graph.hasFailed());
+    CHECK_FALSE(graph.isCompiled());
+
+    // Taking out a pass of the cycle is a new graph, and so are a new pass and a graph moved into the failed one's place.
+    graph.addTexturePass({TEXTURE_A}, {TEXTURE_B});
+    graph.compile();
+    CHECK(graph.hasFailed());
+    graph.remove(1);
+    graph.compile();
+    CHECK(graph.isCompiled());
+    CHECK_FALSE(graph.hasFailed());
+    graph.addTexturePass({TEXTURE_A}, {TEXTURE_B});
+    graph.compile();
+    CHECK(graph.hasFailed());
+    graph.addTexturePass({}, {TEXTURE_C});
+    CHECK_FALSE(graph.hasFailed());
+    graph.compile();
+    CHECK(graph.hasFailed());
+    TestGraph good;
+    good.addTexturePass({}, {TEXTURE_A});
+    good.compile();
+    CHECK_FALSE(good.hasFailed());
+    graph = std::move(good);
+    CHECK(graph.isCompiled());
+    CHECK_FALSE(graph.hasFailed());
 }
 
 TEST_CASE("a cycle added after compiling drops the old order")

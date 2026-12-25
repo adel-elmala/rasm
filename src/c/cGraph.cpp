@@ -12,9 +12,21 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace rasm;
+
+namespace
+{
+    // The graph logs a failed compile once, so the calls after it look here to report the failure again.
+    class CallerGraph : public RenderGraph
+    {
+    public:
+        explicit CallerGraph(RenderGraph &&graph) : RenderGraph(std::move(graph)) {}
+        bool hasFailed() const { return compileFailed; }
+    };
+}
 
 // What a pass callback records with: one per graph, made with it, so a frame allocates nothing. It is active only while
 // a callback of the graph runs; every rasm_cmd_ call checks that first.
@@ -38,7 +50,7 @@ struct rasm_commands
 struct rasm_render_graph
 {
     rasm_renderer *owner = nullptr; // null once its renderer is gone
-    std::unique_ptr<RenderGraph> graph;
+    std::unique_ptr<CallerGraph> graph;
     rasm_commands commands;
     std::vector<SceneShadow> shadows; // a rasm_shadow's index + 1, in its low 32 bits
     uint64_t serial = 0;              // in a rasm_shadow's high 32 bits
@@ -340,7 +352,7 @@ try
         return RASM_ERROR_FAILED;
     auto created = std::make_unique<rasm_render_graph>();
     created->owner = renderer;
-    created->graph = std::make_unique<RenderGraph>(r->createRenderGraph());
+    created->graph = std::make_unique<CallerGraph>(r->createRenderGraph());
     created->commands.renderer = r;
     created->commands.owner = renderer;
     created->serial = nextGraphSerial.fetch_add(1) & UINT32_MAX;
@@ -568,7 +580,7 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     g->graph->compile();
-    return errors.result();
+    return g->graph->hasFailed() ? RASM_ERROR_FAILED : errors.result();
 }
 RASM_C_CATCH_RESULT
 
@@ -585,7 +597,7 @@ try
         const c::Recording recording(*g->owner);
         g->graph->execute(c::toCpp(camera));
     }
-    return errors.result();
+    return g->graph->hasFailed() ? RASM_ERROR_FAILED : errors.result();
 }
 RASM_C_CATCH_RESULT
 

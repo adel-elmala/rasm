@@ -746,16 +746,16 @@ namespace rasm
                 PickHit &hit = request.hits[i];
                 hit.entity = {owner.entityIndex, owner.entityGeneration};
                 hit.subMesh = owner.subMesh;
-                hit.feature = (group.nearest.flags & PICK_HIT_FEATURE) != 0 ? group.nearest.feature : 0;
+                hit.flags = group.nearest.flags;
+                hit.feature = (hit.flags & PICK_HIT_FEATURE) != 0 ? group.nearest.feature : 0;
                 // A point's index in its chunk's drawn order goes back to the application's (Mesh::pointOrder), through the
                 // mesh the rows were given for. Once that mesh is destroyed the index cannot be mapped: no feature then.
-                if ((group.nearest.flags & PICK_HIT_POINT) != 0)
+                if ((hit.flags & PICK_HIT_POINT) != 0)
                 {
                     const bool mapped = isLive(owner.mesh) && hit.feature < registry.meshes[owner.mesh.index].pointOrder.size();
                     hit.feature = mapped ? registry.meshes[owner.mesh.index].pointOrder[hit.feature] : 0;
                     hit.flags = mapped ? hit.flags : hit.flags & ~PICK_HIT_FEATURE;
                 }
-                hit.flags = group.nearest.flags;
                 hit.pixels = group.pixels;
                 hit.x = group.nearest.x;
                 hit.y = group.nearest.y;

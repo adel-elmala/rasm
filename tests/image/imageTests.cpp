@@ -2970,6 +2970,7 @@ int main(int argc, char **argv)
     {
         for (const ImageTest &test : TESTS)
             std::printf("%s %s\n", test.name, getProcessGroup(test));
+        std::fflush(stdout); // not left to the process's exit: CI saw this list come out empty (C27)
         return 0;
     }
 

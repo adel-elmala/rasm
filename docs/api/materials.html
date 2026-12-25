@@ -442,7 +442,7 @@ engine.updateMaterial(floor, values);</code></pre>
 <h2 id="change"><span class="n">3</span>Read and change a material</h2>
 
 <ol class="steps">
-  <li><b>Copy it.</b> <code>getMaterial</code> returns a reference into the engine's list. Copy it into a local variable (<code>auto values = ...</code>): the reference can move when another material is created.</li>
+  <li><b>Copy it.</b> <code>getMaterial</code> returns the material's values as a copy of your own (<code>auto values = ...</code>).</li>
   <li><b>Edit the copy.</b> Change factors, textures, the type or <code>doubleSided</code>.</li>
   <li><b>Call <code>updateMaterial</code>.</b> It replaces the whole record. New textures get bindless slots now, and the row is rewritten in CPU memory.</li>
   <li><b>Next <code>beginFrame</code>.</b> The row is uploaded, so every entity that uses the material shows the change in that frame. It costs one row, however many entities use it.</li>
@@ -459,9 +459,9 @@ values.params[albedo + 2] = 0.5f + 0.5f * std::sin(t + 4.2f);
 engine.updateMaterial(pulse, values);</code></pre>
 
 <div class="api" id="getMaterial">
-  <pre class="sig">const Material&amp; getMaterial(const MaterialHandle&amp; handle);</pre>
+  <pre class="sig">Material getMaterial(const MaterialHandle&amp; handle) const;</pre>
   <div class="body">
-    <p>The material's current values. An invalid handle returns the default material. A handle that looks valid but is unknown logs an error and also returns the default material.</p>
+    <p>A copy of the material's current values. An invalid handle returns the default material. A handle that looks valid but is unknown logs an error and also returns the default material.</p>
   </div>
 </div>
 

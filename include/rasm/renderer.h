@@ -264,7 +264,8 @@ namespace rasm
         // its descriptorSetLayout getRenderContext().getBindlessDescriptorSetLayout()): blend, depth and topology as you
         // choose. Returns invalid on failure.
         ShaderHandle                createShader(const std::string& name, const std::string& shaderSource, ShaderType type, const std::string& entryPoint);
-        const Material&             getMaterial(const MaterialHandle& handle);
+        // A copy: change it and give it to updateMaterial. An invalid handle gives the default material's.
+        Material                    getMaterial(const MaterialHandle& handle) const;
         Transform                   getTransform(EntityHandle entity);
         // False for an entity that was destroyed (a pick may name one) or never made.
         bool                        isAlive(EntityHandle entity) const;
@@ -598,6 +599,9 @@ namespace rasm
         void                        writeInstanceRows(EntityHandle entity, bool moved = true);
         void                        updateDrawModes(EntityHandle entity);
         void                        refreshEntitiesAfterMaterialChange(bool rebuildDrawLists);
+        const Material&             findMaterial(const MaterialHandle& handle) const;  // valid until the next createMaterial or load
+        const Material&             getSubMeshMaterial(const Entity& entity, const SubMesh& subMesh) const;
+        bool                        texturesLoaded(const Entity& entity, const Mesh& mesh) const;
         void                        writeMaterialRow(MaterialHandle material);
         bool                        addEntityToDrawList(SceneHandle scene, EntityHandle entity);
         void                        markDrawListsDirty(EntityHandle entity);
