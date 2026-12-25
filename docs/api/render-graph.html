@@ -1009,7 +1009,7 @@ graph.addPass(
 trailPipeline = engine.createPipeline("trail", fullScreenTriangle + trailFragment, trailHandle);
 
 // Transient. It starts after offscreen_rt's last pass, so the two share memory.
-// Two color attachments: the trail's color, and a mask of where the bunny is.
+// Two color attachments: the trail's color, and a mask of where the duck is.
 rasm::RenderTargetHandle compositeHandle{};
 rasm::PipelineHandle backgroundPipeline{};
 graph.addPass(

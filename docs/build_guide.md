@@ -505,7 +505,7 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `.github/workflows/package.yml` makes the Windows and macOS zips for a tag `v*`, or by hand, as artifacts of its run. It publishes nothing, and its runners have no GPU, so run the zips on a real machine before you attach them to a release. The macOS programs are not signed by a registered developer: the README in the zip says how to allow them.
 
-`cartoon-character` stays out of the package, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. The bunny's license is not known either, but eight examples load it, so that has to be settled before a release. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
+`cartoon-character` stays out of the package, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
 
 ## Making a release
 

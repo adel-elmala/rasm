@@ -194,14 +194,14 @@ int main()
     rasm::SceneHandle scene = engine.createScene();
 
     // Both return at once. The files are read on a worker thread.
-    rasm::MeshHandle mesh = engine.loadMesh("models/obj/bunny/bunny.obj");
-    rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
+    rasm::MeshHandle mesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    rasm::TextureHandle albedo = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
     if (!mesh.isValid() || !albedo.isValid())
         return 1; // unknown format or missing file
 
     rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::PBR, {albedo});
-    rasm::EntityHandle bunny = engine.createEntity("bunny", mesh, material,
-                                                   rasm::Transform{.position = glm::vec3(0.0f, 0.0f, -10.0f), .scale = glm::vec3(0.005f)});
+    rasm::EntityHandle duck = engine.createEntity("duck", mesh, material,
+                                                  rasm::Transform{.position = glm::vec3(0.0f, 0.0f, -10.0f), .scale = glm::vec3(1.25f)});
 
     rasm::CameraHandle camera = engine.createCamera(
         rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
@@ -212,19 +212,19 @@ int main()
     rasm::LightHandle sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f),
                                                glm::vec3(0.0f), sunDirection, 3.0f);
 
-    engine.addEntityToScene(scene, bunny);
+    engine.addEntityToScene(scene, duck);
     engine.addCameraToScene(scene, camera);
     engine.addLightToScene(scene, sun);
 
     while (engine.running())
-        engine.render(scene, camera); // the bunny appears once its files are loaded
+        engine.render(scene, camera); // the duck appears once its files are loaded
     return 0;
 }</code></pre>
 
 <div class="split">
   <div>
     <h4>What you see</h4>
-    <p>The first frames are empty (dark gray). The bunny appears when its mesh and its texture are both loaded. Drag with the mouse to orbit the camera, scroll to zoom. <kbd>F1</kbd> shows the stats overlay.</p>
+    <p>The first frames are empty (dark gray). The duck appears when its mesh and its texture are both loaded. Drag with the mouse to orbit the camera, scroll to zoom. <kbd>F1</kbd> shows the stats overlay.</p>
   </div>
   <div>
     <h4>What to check when it fails</h4>

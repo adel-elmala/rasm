@@ -136,7 +136,7 @@ namespace rasm
         }
 
         // tinyobj leaves this to the reader: a corner without the attribute has index -1, and a face can name
-        // elements the file never defines (bunny.obj has "f 1/1/1" and no vn lines).
+        // elements the file never defines ("f 1/1/1" without any vn lines).
         bool hasObjAttribute(const std::vector<tinyobj::real_t> &values, int index, size_t components)
         {
             return index >= 0 && (static_cast<size_t>(index) + 1) * components <= values.size();

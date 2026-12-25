@@ -180,12 +180,12 @@ int main()
     rasm::SceneHandle scene = engine.createScene();
 
     // Files load on a worker thread. The handles are usable at once.
-    rasm::MeshHandle mesh = engine.loadMesh("models/obj/bunny/bunny.obj");
-    rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
+    rasm::MeshHandle mesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    rasm::TextureHandle albedo = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
     rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::PBR, {albedo});
 
-    rasm::EntityHandle bunny = engine.createEntity("bunny", mesh, material,
-                                                   rasm::Transform{.position = glm::dvec3(0.0, 0.0, -10.0), .scale = glm::vec3(0.005f)});
+    rasm::EntityHandle duck = engine.createEntity("duck", mesh, material,
+                                                  rasm::Transform{.position = glm::dvec3(0.0, 0.0, -10.0), .scale = glm::vec3(1.25f)});
     rasm::CameraHandle camera = engine.createCamera(
         rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                .perspective{.fovY = 45.0f, .aspect = 1280.0f / 720.0f, .nearZ = 0.1f}},
@@ -193,7 +193,7 @@ int main()
     rasm::LightHandle sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f), glm::vec3(0.0f),
                                                glm::normalize(glm::vec3(-0.5f, -0.8f, -1.0f)), 3.0f);
 
-    engine.addEntityToScene(scene, bunny);
+    engine.addEntityToScene(scene, duck);
     engine.addCameraToScene(scene, camera);
     engine.addLightToScene(scene, sun);
 

@@ -103,7 +103,7 @@
 <p>A cook reads a list of inputs and writes a <b>package</b>: one file per model, one per lone texture, and a <b>manifest</b>. The manifest maps each source path to its cooked file, so the game's code keeps asking for <samp>helmet.gltf</samp> and gets the cooked file.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="On the left, the source folder: helmet.gltf, helmet.bin, five JPEG images, bunny.obj and bunny-atlas.jpg. In the middle, the cook: import, LODs and meshlets, mips, encode the textures, write the files. On the right, the package: one cooked file for the helmet with its five textures inside, one for the bunny, one texture file for the atlas, and the manifest, which maps each source path to its cooked file and its hash. Below, the game asks for helmet.gltf; the manifest sends the load to the cooked file.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="On the left, the source folder: helmet.gltf, helmet.bin, five JPEG images, rubber_duck.obj and rubber_duck.jpg. In the middle, the cook: import, LODs and meshlets, mips, encode the textures, write the files. On the right, the package: one cooked file for the helmet with its five textures inside, one for the duck, one texture file for rubber_duck.jpg, and the manifest, which maps each source path to its cooked file and its hash. Below, the game asks for helmet.gltf; the manifest sends the load to the cooked file.">
     <rect x="20" y="20" width="200" height="176" rx="8" class="zone"/>
     <text x="36" y="42" class="title">sources</text>
     <text x="36" y="66"  class="mono small">helmet.gltf</text>
@@ -111,8 +111,8 @@
     <text x="36" y="102" class="mono small">albedo.jpg  normal.jpg</text>
     <text x="36" y="120" class="mono small">metalRough.jpg  ao.jpg</text>
     <text x="36" y="138" class="mono small">emissive.jpg</text>
-    <text x="36" y="160" class="mono small">bunny.obj</text>
-    <text x="36" y="182" class="mono small">bunny-atlas.jpg</text>
+    <text x="36" y="160" class="mono small">rubber_duck.obj</text>
+    <text x="36" y="182" class="mono small">rubber_duck.jpg</text>
 
     <line x1="220" y1="108" x2="276" y2="108" class="arrow cpu flowing" marker-end="url(#ah-cpu)"/>
     <rect x="278" y="40" width="190" height="136" rx="8" class="cpu"/>
@@ -127,8 +127,8 @@
     <rect x="518" y="20" width="222" height="176" rx="8" class="zone"/>
     <text x="534" y="42" class="title">package</text>
     <rect x="534" y="52" width="190" height="26" rx="4" class="mem"/><text x="544" y="69" class="small">helmet: 1 file, 5 textures in it</text>
-    <rect x="534" y="84" width="190" height="26" rx="4" class="mem"/><text x="544" y="101" class="small">bunny: 1 file</text>
-    <rect x="534" y="116" width="190" height="26" rx="4" class="mem"/><text x="544" y="133" class="small">bunny-atlas: 1 texture file</text>
+    <rect x="534" y="84" width="190" height="26" rx="4" class="mem"/><text x="544" y="101" class="small">rubber_duck.rmesh: 1 file</text>
+    <rect x="534" y="116" width="190" height="26" rx="4" class="mem"/><text x="544" y="133" class="small">rubber_duck.ktx2: 1 texture file</text>
     <rect x="534" y="152" width="190" height="34" rx="4" class="accent"/><text x="544" y="166" class="small title">manifest</text><text x="544" y="180" class="small">source path → file, hash</text>
 
     <rect x="20" y="210" width="200" height="30" rx="6" class="cpu"/>
@@ -287,7 +287,7 @@
 </div>
 
 <figure class="lab" data-lab="cook-incremental" data-title="Which outputs cook again">
-  <figcaption>Edit <samp>helmet.bin</samp>: the helmet cooks again, but its five textures come from the cache, since no image changed. Edit one JPEG: only that texture is encoded. Switch the texture target: every key changes. Take <samp>bunny.obj</samp> off the list: its output goes at the next cook.</figcaption>
+  <figcaption>Edit <samp>helmet.bin</samp>: the helmet cooks again, but its five textures come from the cache, since no image changed. Edit one JPEG: only that texture is encoded. Switch the texture target: every key changes. Take <samp>rubber_duck.obj</samp> off the list: its output goes at the next cook.</figcaption>
 </figure>
 
 <div class="callout">
@@ -516,7 +516,7 @@
   assets/models/helmet/helmet.gltf \
   assets/models/helmet/helmet.bin \
   assets/models/helmet/albedo.jpg \
-  assets/models/bunny/bunny.obj</code></pre>
+  assets/models/obj/rubber_duck/rubber_duck.obj</code></pre>
 
 <p>The syntax is Make's: the output, a colon, then each input. Ninja, Make and CMake's custom commands read it. Spaces and <samp>#</samp> in a path are escaped with a backslash, and <samp>$</samp> is doubled.</p>
 
@@ -920,7 +920,7 @@
 
 <h3>Measured</h3>
 
-<p>Release unless said, RTX 3060, 23 load workers. The example's package is 6 inputs with 7 textures, cooked at <samp>--quality fast</samp>.</p>
+<p>Release unless said, RTX 3060, 23 load workers. The example's package is 6 inputs with 7 textures, cooked at <samp>--quality fast</samp>. The numbers of <code>34_cooked_assets</code> are from an earlier OBJ model with 30 338 triangles; today's duck has 4 288.</p>
 
 <div class="stats">
   <div><b>4.9 s</b><span>cook of the example's package, Release</span><small>18.8 s with a Debug <samp>rasm-cook</samp></small></div>

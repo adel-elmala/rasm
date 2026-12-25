@@ -90,15 +90,15 @@ int main(int argc, char **argv)
     const rasm::MeshHandle flightHelmet = engine.loadGLTF("models/gltf/FlightHelmet/FlightHelmet.gltf");
     const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
     const rasm::MeshHandle morphCube = engine.loadGLTF("models/gltf/AnimatedMorphCube/AnimatedMorphCube.glb");
-    const rasm::MeshHandle bunny = engine.loadMesh("models/obj/bunny/bunny.obj");
-    const rasm::TextureHandle bunnyColor = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg", rasm::Format::R8G8B8A8_SRGB);
-    const rasm::MeshHandle meshes[] = {damagedHelmet, flightHelmet, fox, morphCube, bunny};
+    const rasm::MeshHandle duck = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    const rasm::TextureHandle duckColor = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg", rasm::Format::R8G8B8A8_SRGB);
+    const rasm::MeshHandle meshes[] = {damagedHelmet, flightHelmet, fox, morphCube, duck};
     for (rasm::MeshHandle mesh : meshes)
     {
         if (!mesh.isValid())
             return 1;
     }
-    if (!bunnyColor.isValid())
+    if (!duckColor.isValid())
         return 1;
 
     const rasm::EntityHandle foxEntity = engine.createEntity("fox", fox, {}, makeTransform(glm::vec3(1.45f, 0.0f, 0.0f), 0.009f, -0.9f));
@@ -107,8 +107,8 @@ int main(int argc, char **argv)
     engine.addEntityToScene(scene, engine.createEntity("flight helmet", flightHelmet, {}, makeTransform(glm::vec3(-0.55f, 0.0f, 0.0f), 1.4f, 0.4f)));
     engine.addEntityToScene(scene, foxEntity);
     engine.addEntityToScene(scene, cubeEntity);
-    const rasm::MaterialHandle bunnyMaterial = engine.createMaterial(rasm::MaterialType::PBR, {bunnyColor});
-    engine.addEntityToScene(scene, engine.createEntity("bunny", bunny, bunnyMaterial, makeTransform(glm::vec3(0.0f, -0.03f, 0.8f), 0.0008f, 0.3f)));
+    const rasm::MaterialHandle duckMaterial = engine.createMaterial(rasm::MaterialType::PBR, {duckColor});
+    engine.addEntityToScene(scene, engine.createEntity("duck", duck, duckMaterial, makeTransform(glm::vec3(0.0f, -0.03f, 0.8f), 0.2f, 0.3f)));
 
     rasm::CameraHandle camera = engine.createCamera(rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                                                            .perspective{.fovY = 40.0f,
@@ -151,7 +151,7 @@ int main(int argc, char **argv)
             continue;
         longestFrameMs = std::max(longestFrameMs, std::chrono::duration<double, std::milli>(frameEnd - frameStart).count());
         ++loadFrames;
-        bool all = engine.isLoaded(bunnyColor);
+        bool all = engine.isLoaded(duckColor);
         for (rasm::MeshHandle mesh : meshes)
             all = all && engine.isLoaded(mesh);
         if (!all)

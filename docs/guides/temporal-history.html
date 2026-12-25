@@ -764,7 +764,7 @@ const uint32_t readIndex = (frameIndex + 1) % 2;</code></pre>
   <figcaption>The clear runs only for new copies: once after creation, and again after each resize that rebuilds the target. After that, every copy is either drawn by a frame or left as it was, and a drawn copy always ends the frame <code>SAMPLED</code>. A storage history target, which a compute pass writes (TAA's), ends it <code>STORAGE</code>.</figcaption>
 </figure>
 
-<p><code>examples/01_render_graph</code> draws a fading trail of the bunny this way. The Trail pass creates <code>trail_rt</code> with history, declares that it reads the previous copy, and draws the current one:</p>
+<p><code>examples/01_render_graph</code> draws a fading trail of the duck this way. The Trail pass creates <code>trail_rt</code> with history, declares that it reads the previous copy, and draws the current one:</p>
 
 <pre><code>graph.addPass(
     "Trail",

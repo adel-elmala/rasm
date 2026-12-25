@@ -695,7 +695,7 @@ graph.compile();
 
 engine.setCameraExposure(camera, 2.0f);</code></pre>
 
-<p><code>2.0f</code> is one stop brighter. In <code>examples/06_shadows</code> the Post pass (a vignette) reads <samp>scene_rt</samp> and writes <samp>post_rt</samp>, also <code>SCENE_COLOR_FORMAT</code>, and the tone map reads <samp>post_rt</samp>. Its Inset pass then draws the shadow map's raw depths in a corner of the swapchain, after the tone map, so the curve does not change them, and <code>Renderer::addUiPass</code> comes last. <code>examples/01_render_graph</code> draws an unlit bunny into an HDR target and has no tone-map pass: its unlit colors are already in display range.</p>
+<p><code>2.0f</code> is one stop brighter. In <code>examples/06_shadows</code> the Post pass (a vignette) reads <samp>scene_rt</samp> and writes <samp>post_rt</samp>, also <code>SCENE_COLOR_FORMAT</code>, and the tone map reads <samp>post_rt</samp>. Its Inset pass then draws the shadow map's raw depths in a corner of the swapchain, after the tone map, so the curve does not change them, and <code>Renderer::addUiPass</code> comes last. <code>examples/01_render_graph</code> draws an unlit duck into an HDR target and has no tone-map pass: its unlit colors are already in display range.</p>
 
 <h3>Where RASM follows the textbook, and where it differs</h3>
 

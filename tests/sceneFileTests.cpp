@@ -51,7 +51,7 @@ namespace
         data.environment.sky = false;
         data.environment.orientation = glm::quat(0.9f, 0.1f, 0.3f, -0.2f);
         data.meshes = {"models/gltf/Fox/Fox.glb", "levels/ground.rmesh"};
-        data.textures = {{.path = "models/obj/bunny/bunny-atlas.jpg", .format = Format::R8G8B8A8_SRGB}, {.path = "textures/n.png", .format = Format::R8G8B8A8_UNORM}};
+        data.textures = {{.path = "models/obj/rubber_duck/rubber_duck.jpg", .format = Format::R8G8B8A8_SRGB}, {.path = "textures/n.png", .format = Format::R8G8B8A8_UNORM}};
 
         ImportMaterial material;
         material.material.type = MaterialType::PBR;

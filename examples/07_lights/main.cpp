@@ -80,8 +80,8 @@ int main(int argc, char **argv)
     rasm::SceneHandle scene = engine.createScene();
 
     rasm::MeshHandle cube = createCube(engine);
-    rasm::MeshHandle bunnyMesh = engine.loadMesh("models/obj/bunny/bunny.obj");
-    if (!cube.isValid() || !bunnyMesh.isValid())
+    rasm::MeshHandle duckMesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    if (!cube.isValid() || !duckMesh.isValid())
         return 1;
 
     const rasm::MaterialHandle ground = createColorMaterial(engine, glm::vec3(0.7f), 0.9f);
@@ -92,8 +92,8 @@ int main(int argc, char **argv)
 
     engine.addEntityToScene(scene, engine.createEntity("ground", cube, ground, makeTransform(glm::vec3(0.0f, -0.25f, 0.0f), glm::vec3(60.0f, 0.5f, 60.0f))));
     engine.addEntityToScene(scene, engine.createEntity("wall", cube, wall, makeTransform(glm::vec3(0.0f, 3.0f, -6.0f), glm::vec3(24.0f, 6.0f, 0.5f))));
-    // The bunny's vertices are centered on its origin and reach 247.6 below it, so it is lifted to stand on the ground.
-    engine.addEntityToScene(scene, engine.createEntity("bunny", bunnyMesh, warm, makeTransform(glm::vec3(-1.0f, 247.6f * 0.01f, -1.0f), glm::vec3(0.01f))));
+    // The duck's vertices are centered on its origin and reach 1 below it, so it is lifted to stand on the ground.
+    engine.addEntityToScene(scene, engine.createEntity("duck", duckMesh, warm, makeTransform(glm::vec3(-1.0f, 2.5f, -1.0f), glm::vec3(2.5f))));
     for (int i = 0; i < 3; ++i)
     {
         const glm::vec3 position(-6.0f + 6.0f * static_cast<float>(i), 1.0f, 2.5f - 1.5f * static_cast<float>(i));

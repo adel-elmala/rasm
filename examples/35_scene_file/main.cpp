@@ -107,9 +107,9 @@ namespace
         const rasm::MeshHandle helmet = engine.loadGLTF("models/gltf/DamagedHelmet/DamagedHelmet.gltf");
         const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
         const rasm::MeshHandle morphCube = engine.loadGLTF("models/gltf/AnimatedMorphCube/AnimatedMorphCube.glb");
-        const rasm::MeshHandle bunny = engine.loadMesh("models/obj/bunny/bunny.obj");
-        const rasm::TextureHandle bunnyColor = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg", rasm::Format::R8G8B8A8_SRGB);
-        if (!sunset.isValid() || !helmet.isValid() || !fox.isValid() || !morphCube.isValid() || !bunny.isValid() || !bunnyColor.isValid())
+        const rasm::MeshHandle duck = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+        const rasm::TextureHandle duckColor = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg", rasm::Format::R8G8B8A8_SRGB);
+        if (!sunset.isValid() || !helmet.isValid() || !fox.isValid() || !morphCube.isValid() || !duck.isValid() || !duckColor.isValid())
             return false;
 
         rasm::MeshBuild groundBuild = makeGround();
@@ -123,7 +123,7 @@ namespace
         groundValues.params[static_cast<uint32_t>(rasm::PbrParam::ALBEDO) + 2] = 0.17f;
         groundValues.params[static_cast<uint32_t>(rasm::PbrParam::ROUGHNESS)] = 0.85f;
         engine.updateMaterial(groundMaterial, groundValues);
-        const rasm::MaterialHandle bunnyMaterial = engine.createMaterial(rasm::MaterialType::PBR, {bunnyColor});
+        const rasm::MaterialHandle duckMaterial = engine.createMaterial(rasm::MaterialType::PBR, {duckColor});
 
         engine.setSceneEnvironment(level.scene, rasm::SceneEnvironment{.environment = sunset, .intensity = 0.8f, .rotation = 1.15f});
         engine.addEntityToScene(level.scene, engine.createEntity("ground", ground, groundMaterial, makeTransform(glm::vec3(0.0f, -0.05f, 0.0f), 1.0f)));
@@ -132,7 +132,7 @@ namespace
         engine.addEntityToScene(level.scene, foxEntity);
         const rasm::EntityHandle cubeEntity = engine.createEntity("morph cube", morphCube, {}, makeTransform(glm::vec3(-0.6f, 0.25f, 0.6f), 0.18f, 0.6f));
         engine.addEntityToScene(level.scene, cubeEntity);
-        engine.addEntityToScene(level.scene, engine.createEntity("bunny", bunny, bunnyMaterial, makeTransform(glm::vec3(0.0f, -0.03f, 0.8f), 0.0008f, 0.3f)));
+        engine.addEntityToScene(level.scene, engine.createEntity("duck", duck, duckMaterial, makeTransform(glm::vec3(0.0f, 0.15f, 0.8f), 0.2f, 0.3f)));
 
         rasm::CameraHandle camera = engine.createCamera(rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                                                                .perspective{.fovY = 40.0f, .aspect = 1280.0f / 720.0f, .nearZ = 0.05f}},

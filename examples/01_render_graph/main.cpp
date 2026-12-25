@@ -43,11 +43,11 @@ int main(int argc, char **argv)
                                                          .orbitSensitivity = 1.0f},
                                            .easingSpeed = 6.0f});
     // Load resources
-    rasm::MeshHandle bunnyMesh = engine.loadMesh("models/obj/bunny/bunny.obj");
+    rasm::MeshHandle duckMesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
 
-    rasm::TextureHandle albedoTexture = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
+    rasm::TextureHandle albedoTexture = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
 
-    if (!bunnyMesh.isValid() || !albedoTexture.isValid())
+    if (!duckMesh.isValid() || !albedoTexture.isValid())
     {
         return 1;
     }
@@ -57,13 +57,13 @@ int main(int argc, char **argv)
     rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::UNLIT, textures);
 
     // Create entities in the scene
-    rasm::EntityHandle bunny = engine.createEntity("bunny", bunnyMesh, material, rasm::Transform{
-                                                                                     glm::vec3(0.0f, 0.0f, -10.0f),     // position
-                                                                                     glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
-                                                                                     glm::vec3(0.005f)                  // scale
-                                                                                 });
+    rasm::EntityHandle duck = engine.createEntity("duck", duckMesh, material, rasm::Transform{
+                                                                                  glm::vec3(0.0f, 0.0f, -10.0f),     // position
+                                                                                  glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
+                                                                                  glm::vec3(1.25f)                   // scale
+                                                                              });
 
-    engine.addEntityToScene(scene, bunny);
+    engine.addEntityToScene(scene, duck);
     engine.addCameraToScene(scene, camera);
 
     rasm::RenderGraph graph = engine.createRenderGraph();
@@ -71,7 +71,7 @@ int main(int argc, char **argv)
 
     // Targets made through the graph belong to it. Without history they are transient: each lives only from the
     // first pass that uses it to the last, so the graph lets offscreen_rt and composite_rt share memory.
-    // The scene passes draw into an HDR target. The bunny is unlit and its colors are already in display range, so
+    // The scene passes draw into an HDR target. The duck is unlit and its colors are already in display range, so
     // this graph shows them as they are, with no tone-map pass. Engine::render tone maps unlit colors like the rest.
     const rasm::RenderTargetHandle rtHandle = graph.createRenderTarget({
         .name = "offscreen_rt",
@@ -174,7 +174,7 @@ int main(int argc, char **argv)
                            engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(trailHandle)));
         });
 
-    // Blends the forward image over last frame's trail, so a moving bunny leaves a fading ghost.
+    // Blends the forward image over last frame's trail, so a moving duck leaves a fading ghost.
     trailPipeline = engine.createPipeline("trail", fullScreenTriangle + R"(
         [shader("fragment")]
         float4 fragMain(VSOutput input) : SV_TARGET
@@ -190,7 +190,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // Two color attachments: the trail's color, and a mask that is 1 where the bunny writes alpha 1 over the clear
+    // Two color attachments: the trail's color, and a mask that is 1 where the duck writes alpha 1 over the clear
     // color's 0. The pipeline takes its formats from the target it draws into.
     rasm::RenderTargetHandle compositeHandle{};
     rasm::PipelineHandle backgroundPipeline{};

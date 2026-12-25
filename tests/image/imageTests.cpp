@@ -1810,15 +1810,15 @@ namespace
         }
     }
 
-    // Example 01's scene: its bunny, unlit, seen from its camera.
+    // Example 01's scene: its duck, unlit, seen from its camera.
     bool buildRenderGraph(rasm::Engine &engine, const Assets & /*assets*/, Content &content)
     {
-        const rasm::MeshHandle bunny = engine.loadMesh("models/obj/bunny/bunny.obj");
-        const rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
-        if (!bunny.isValid() || !albedo.isValid())
+        const rasm::MeshHandle duck = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+        const rasm::TextureHandle albedo = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
+        if (!duck.isValid() || !albedo.isValid())
             return false;
         std::vector<rasm::TextureHandle> textures = {albedo};
-        addEntity(engine, content, "bunny", bunny, engine.createMaterial(rasm::MaterialType::UNLIT, textures), makeTransform(glm::vec3(0.0f, 0.0f, -10.0f), 0.005f));
+        addEntity(engine, content, "duck", duck, engine.createMaterial(rasm::MaterialType::UNLIT, textures), makeTransform(glm::vec3(0.0f, 0.0f, -10.0f), 1.25f));
         content.eye = glm::vec3(0.0f, 0.0f, -1.0f);
         content.center = glm::vec3(0.0f, 0.0f, -10.0f);
         content.fovY = 45.0f;
@@ -2106,16 +2106,17 @@ namespace
         {.name = "backend_present_immediate", .build = nullptr, .threshold = 0, .fraction = 0.0, .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true, .presentMode = rasm::PresentMode::IMMEDIATE},
         {.name = "backend_texture",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::TEXTURE},
         {.name = "backend_storage",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::STORAGE},
-        // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit bunny, a history target and
+        // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit duck, a history target and
         // two color attachments sampled by later passes; a compute pass that writes a storage buffer a draw then reads.
-        // Each GPU filters the bunny's minified texture anisotropically its own way: against lavapipe, 0.25 % of the
+        // Each GPU filters the duck's minified texture anisotropically its own way: against lavapipe, 0.25 % of the
         // pixels are more than 16 off on WARP, 0.31 % with D3D12 and 0.24 % with Vulkan on an RTX 3060, whose two APIs
         // match pixel for pixel with anisotropy off. The particles are triangles of 1 to 2 pixels whose corners come from
         // sin and cos, which each compiler rounds its own way, so whole pixels flip: 0.22 % on WARP, 0.40 % and 0.33 %
         // with D3D12 and Vulkan on the RTX 3060.
-        // WebGPU (phase 6 PR 10) draws the same bunny: 0.40 % of the pixels more than 16 off with Dawn on D3D12 on the RTX
+        // WebGPU (phase 6 PR 10) draws the same duck: 0.40 % of the pixels more than 16 off with Dawn on D3D12 on the RTX
         // 3060, 0.30 % with Dawn on Vulkan there (the same anisotropic filtering as D3D12 and Vulkan), 0.09 % with Dawn on
-        // lavapipe, whose Tint-made code rounds the minified texture's mip a little apart from Slang's.
+        // lavapipe, whose Tint-made code rounds the minified texture's mip a little apart from Slang's. These shares were
+        // measured with the model before the duck, whose texture had more detail.
         {.name = "render_graph",  .build = buildRenderGraph,   .threshold = 16, .fraction = 0.004, .passes = buildRenderGraphPasses, .webgpuThreshold = 16,
          .webgpuFraction = 0.005},
         {.name = "compute",       .build = buildNothing,       .threshold = 3, .fraction = 0.005, .passes = buildComputePasses},

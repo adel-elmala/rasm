@@ -91,8 +91,8 @@ int main(int argc, char **argv)
     rasm::SceneHandle scene = engine.createScene();
 
     rasm::MeshHandle cube = createCube(engine);
-    rasm::MeshHandle bunnyMesh = engine.loadMesh("models/obj/bunny/bunny.obj");
-    if (!cube.isValid() || !bunnyMesh.isValid())
+    rasm::MeshHandle duckMesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    if (!cube.isValid() || !duckMesh.isValid())
         return 1;
 
     const rasm::MaterialHandle ground = createColorMaterial(engine, glm::vec3(0.75f), 0.9f);
@@ -100,8 +100,8 @@ int main(int argc, char **argv)
     const rasm::MaterialHandle cool = createColorMaterial(engine, glm::vec3(0.25f, 0.5f, 0.9f), 0.4f);
 
     engine.addEntityToScene(scene, engine.createEntity("ground", cube, ground, makeTransform(glm::vec3(0.0f, -0.25f, 0.0f), glm::vec3(120.0f, 0.5f, 120.0f))));
-    // The bunny's vertices are centered on its origin and reach 247.6 below it, so it is lifted to stand on the ground.
-    engine.addEntityToScene(scene, engine.createEntity("bunny", bunnyMesh, warm, makeTransform(glm::vec3(0.0f, 247.6f * 0.01f, 0.0f), glm::vec3(0.01f))));
+    // The duck's vertices are centered on its origin and reach 1 below it, so it is lifted to stand on the ground.
+    engine.addEntityToScene(scene, engine.createEntity("duck", duckMesh, warm, makeTransform(glm::vec3(0.0f, 2.5f, 0.0f), glm::vec3(2.5f))));
     for (int i = 0; i < 4; ++i)
     {
         const float angle = glm::radians(45.0f + 90.0f * static_cast<float>(i));
@@ -109,7 +109,7 @@ int main(int argc, char **argv)
         const glm::vec3 position(std::cos(angle) * 6.0f, height * 0.5f, std::sin(angle) * 6.0f);
         engine.addEntityToScene(scene, engine.createEntity("pillar", cube, cool, makeTransform(position, glm::vec3(1.0f, height, 1.0f))));
     }
-    // Rows of pillars far behind the bunny, so the far cascades have shadows to show.
+    // Rows of pillars far behind the duck, so the far cascades have shadows to show.
     for (int row = 0; row < 4; ++row)
     {
         for (int column = -3; column <= 3; ++column)

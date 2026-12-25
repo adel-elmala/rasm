@@ -120,7 +120,7 @@
     </dl>
     <p>Returns an invalid handle and logs an error when <code>EngineConfig::maxMaterials</code> materials are alive (the default material is one of them); the error names the field. <a href="#destroyMaterial"><code>destroyMaterial</code></a> gives a row back.</p>
     <pre><code>// examples/00_hello_scene
-rasm::TextureHandle albedo = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
+rasm::TextureHandle albedo = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
 rasm::MaterialHandle material =
     engine.createMaterial(rasm::MaterialType::PBR, {albedo});
 
