@@ -1,4 +1,5 @@
 #include "rhi/mipChain.h"
+#include "rhi/device.h"
 
 #include "stb_image_resize2.h"
 #include "tracy/Tracy.hpp"
@@ -11,11 +12,11 @@ namespace rasm::rhi
 {
     namespace
     {
-        uint64_t getChainBytes(uint32_t width, uint32_t height, uint32_t firstLevel, uint32_t levelCount)
+        uint64_t getChainBytes(Format format, uint32_t width, uint32_t height, uint32_t firstLevel, uint32_t levelCount)
         {
             uint64_t total = 0;
             for (uint32_t level = firstLevel; level < levelCount; ++level)
-                total += static_cast<uint64_t>(std::max(1u, width >> level)) * std::max(1u, height >> level) * 4;
+                total += getTextureLevelSize(format, std::max(1u, width >> level), std::max(1u, height >> level));
             return total;
         }
 
@@ -43,23 +44,56 @@ namespace rasm::rhi
             }
         }
 
+        void renormalize16(uint16_t *rgba, uint64_t texels)
+        {
+            for (uint64_t i = 0; i < texels; ++i)
+            {
+                uint16_t *texel = rgba + i * 4;
+                const float x = static_cast<float>(texel[0]) / 32767.5f - 1.0f;
+                const float y = static_cast<float>(texel[1]) / 32767.5f - 1.0f;
+                const float z = static_cast<float>(texel[2]) / 32767.5f - 1.0f;
+                const float lengthSquared = x * x + y * y + z * z;
+                if (lengthSquared < 1e-8f)
+                    continue;
+                const float scale = 32767.5f / std::sqrt(lengthSquared);
+                texel[0] = static_cast<uint16_t>(x * scale + 32768.0f);
+                texel[1] = static_cast<uint16_t>(y * scale + 32768.0f);
+                texel[2] = static_cast<uint16_t>(z * scale + 32768.0f);
+            }
+        }
+
+        // One level from the one before, by the format's kind of texel.
+        bool resizeLevel(const unsigned char *source, uint32_t width, uint32_t height, Format format, unsigned char *next, uint32_t nextWidth, uint32_t nextHeight)
+        {
+            const int w = static_cast<int>(width);
+            const int h = static_cast<int>(height);
+            const int nextW = static_cast<int>(nextWidth);
+            const int nextH = static_cast<int>(nextHeight);
+            if (format == Format::R16G16B16A16_UNORM)
+                return stbir_resize(source, w, h, 0, next, nextW, nextH, 0, STBIR_4CHANNEL, STBIR_TYPE_UINT16, STBIR_EDGE_CLAMP, STBIR_FILTER_DEFAULT) != nullptr;
+            if (format == Format::R8G8B8A8_SRGB)
+                return stbir_resize_uint8_srgb(source, w, h, 0, next, nextW, nextH, 0, STBIR_RGBA) != nullptr;
+            return stbir_resize_uint8_linear(source, w, h, 0, next, nextW, nextH, 0, STBIR_4CHANNEL) != nullptr;
+        }
+
         // Each level is made from the one before, into next. sRGB color is filtered in linear light and weighted by
         // alpha, so a transparent texel adds no color; data is averaged as it is.
-        bool resizeChain(const unsigned char *rgba, uint32_t width, uint32_t height, bool srgb, bool normals, uint32_t levelCount, unsigned char *next, TextureLevel *levels)
+        bool resizeChain(const unsigned char *rgba, uint32_t width, uint32_t height, Format format, bool normals, uint32_t levelCount, unsigned char *next, TextureLevel *levels)
         {
-            levels[0] = {.data = rgba, .size = static_cast<uint64_t>(width) * height * 4};
+            levels[0] = {.data = rgba, .size = getTextureLevelSize(format, width, height)};
             const unsigned char *source = rgba;
             for (uint32_t level = 1; level < levelCount; ++level)
             {
                 const uint32_t nextWidth = std::max(1u, width / 2);
                 const uint32_t nextHeight = std::max(1u, height / 2);
-                const unsigned char *resized = srgb ? stbir_resize_uint8_srgb(source, static_cast<int>(width), static_cast<int>(height), 0, next, static_cast<int>(nextWidth), static_cast<int>(nextHeight), 0, STBIR_RGBA)
-                                                    : stbir_resize_uint8_linear(source, static_cast<int>(width), static_cast<int>(height), 0, next, static_cast<int>(nextWidth), static_cast<int>(nextHeight), 0, STBIR_4CHANNEL);
-                if (!resized)
+                if (!resizeLevel(source, width, height, format, next, nextWidth, nextHeight))
                     return false;
-                levels[level] = {.data = next, .size = static_cast<uint64_t>(nextWidth) * nextHeight * 4};
-                if (normals)
-                    renormalize(next, static_cast<uint64_t>(nextWidth) * nextHeight);
+                levels[level] = {.data = next, .size = getTextureLevelSize(format, nextWidth, nextHeight)};
+                const uint64_t texels = static_cast<uint64_t>(nextWidth) * nextHeight;
+                if (normals && format == Format::R16G16B16A16_UNORM)
+                    renormalize16(reinterpret_cast<uint16_t *>(next), texels);
+                else if (normals)
+                    renormalize(next, texels);
                 source = next;
                 next += levels[level].size;
                 width = nextWidth;
@@ -80,21 +114,23 @@ namespace rasm::rhi
     bool buildMipChain(const unsigned char *rgba, uint32_t width, uint32_t height, bool srgb, uint32_t levelCount, std::vector<unsigned char> &storage, TextureLevel *levels)
     {
         // Sized once, so the level pointers stay valid.
-        storage.resize(getChainBytes(width, height, 1, levelCount));
-        return resizeChain(rgba, width, height, srgb, false, levelCount, storage.data(), levels);
+        const Format format = srgb ? Format::R8G8B8A8_SRGB : Format::R8G8B8A8_UNORM;
+        storage.resize(getChainBytes(format, width, height, 1, levelCount));
+        return resizeChain(rgba, width, height, format, false, levelCount, storage.data(), levels);
     }
 
     // The whole chain in one block, level 0 first, as fillTexture takes it: a worker makes it, so the main thread only
     // copies (P2).
-    bool buildTextureLevels(const unsigned char *rgba, uint32_t width, uint32_t height, Format format, bool normals, uint32_t levelCount, TextureRaw &raw)
+    bool buildTextureLevels(const void *pixels, uint32_t width, uint32_t height, Format format, bool normals, uint32_t levelCount, TextureRaw &raw)
     {
         ZoneScoped;
 
         raw = {.width = width, .height = height, .format = format};
-        raw.levels.resize(getChainBytes(width, height, 0, levelCount));
-        std::memcpy(raw.levels.data(), rgba, static_cast<size_t>(width) * height * 4);
+        raw.levels.resize(getChainBytes(format, width, height, 0, levelCount));
+        const uint64_t firstBytes = getTextureLevelSize(format, width, height);
+        std::memcpy(raw.levels.data(), pixels, firstBytes);
         std::vector<TextureLevel> levels(levelCount);
-        if (!resizeChain(raw.levels.data(), width, height, format == Format::R8G8B8A8_SRGB, normals, levelCount, raw.levels.data() + static_cast<size_t>(width) * height * 4, levels.data()))
+        if (!resizeChain(raw.levels.data(), width, height, format, normals, levelCount, raw.levels.data() + firstBytes, levels.data()))
         {
             raw = {};
             return false;

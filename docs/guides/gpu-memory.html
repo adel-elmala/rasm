@@ -941,7 +941,7 @@
     <li>Read only <code>hostReadable</code> buffers, and only after a barrier to the host stage and a fence wait.</li>
     <li><code>createBuffer</code> always makes a new buffer (B1). Destroy the one you replace, and only when no frame in flight uses it.</li>
     <li>Keep <code>MAX_CHUNK_SIZE</code> at most a quarter of <code>RING_SIZE</code>, so a skipped end plus a chunk always fit in an empty ring.</li>
-    <li>Normal, metallic-roughness and AO textures are <code>R8G8B8A8_UNORM</code>; color and emissive are <code>R8G8B8A8_SRGB</code>.</li>
+    <li>Normal, metallic-roughness and AO textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image; color and emissive are <code>R8G8B8A8_SRGB</code>.</li>
   </ul>
 </div>
 

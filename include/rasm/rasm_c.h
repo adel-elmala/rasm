@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    31
+#define RASM_C_API_VERSION_MINOR    32
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -134,6 +134,7 @@ enum
     RASM_FORMAT_R32_SFLOAT          = 27,       /* 1.4: a terrain tile's heights */
     RASM_FORMAT_R8_UNORM            = 28,       /* 1.6: a font's distance atlas */
     RASM_FORMAT_R32G32B32A32_UINT   = 29,       /* 1.7: the pick pass's ids and positions */
+    RASM_FORMAT_R16G16B16A16_UNORM  = 30,       /* 1.32: a 16-bit image in a data slot */
 };
 
 typedef uint32_t                    rasm_anti_aliasing;

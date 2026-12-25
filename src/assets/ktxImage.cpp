@@ -192,7 +192,7 @@ namespace rasm
         uint64_t formats = 0;
         for (const Format format : {Format::R8G8B8A8_UNORM, Format::R8G8B8A8_SRGB, Format::BC4_UNORM, Format::BC5_UNORM, Format::BC7_UNORM, Format::BC7_SRGB,
                                     Format::ASTC_4x4_UNORM, Format::ASTC_4x4_SRGB, Format::ETC2_R8G8B8A8_UNORM, Format::ETC2_R8G8B8A8_SRGB,
-                                    Format::EAC_R11_UNORM, Format::EAC_R11G11_UNORM})
+                                    Format::EAC_R11_UNORM, Format::EAC_R11G11_UNORM, Format::R16G16B16A16_UNORM})
         {
             if (ctx.supportsTextureFormat(format))
                 formats |= formatBit(format);
@@ -282,7 +282,7 @@ namespace rasm
         const unsigned char etc2White[16] = {0xFF, 0x10, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0xFF, 0xFF, 0xFF};
         // EAC with base 128: about 0.5 for x and y.
         const unsigned char eacRgFlat[16] = {0x80, 0x10, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x80, 0x10, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24};
-        const unsigned char rgbaWhite[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+        const unsigned char rgbaWhite[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}; // of 8 or 16 bits per channel
 
         const unsigned char *block = rgbaWhite;
         switch (format)

@@ -14,13 +14,14 @@ def to_uri(mime, data):
     return f'data:{mime};base64,' + base64.b64encode(data).decode()
 
 
-def make_png(size, get_pixel):
-    """An RGB image: get_pixel(x, y) gives three values of 0 to 255, y down."""
-    rows = b''.join(b'\0' + b''.join(bytes(get_pixel(x, y)) for x in range(size)) for y in range(size))
+def make_png(size, bits, get_pixel):
+    """An RGB image of 8 or 16 bits per channel: get_pixel(x, y) gives its three integers, y down."""
+    texel = '>HHH' if bits == 16 else '>BBB'
+    rows = b''.join(b'\0' + b''.join(struct.pack(texel, *get_pixel(x, y)) for x in range(size)) for y in range(size))
 
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b'')
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, bits, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b'')
 
 
 def get_flag(x, y):
@@ -39,12 +40,12 @@ def get_flag(x, y):
 
 
 def get_dome(x, y):
-    """A normal map of one dome, up and left of the middle. Its y points up in the image."""
+    """A 16-bit normal map of one dome, up and left of the middle. Its y points up in the image."""
     dx, dy = (x + 0.5) / 64 - 0.38, (y + 0.5) / 64 - 0.38
     distance = math.hypot(dx, dy)
     slope = 0.75 * math.sin(math.pi * distance / 0.3) if distance < 0.3 else 0.0
     nx, ny = (dx / distance * slope, -dy / distance * slope) if distance > 0 else (0.0, 0.0)
-    return tuple(round(127.5 + 127.5 * n) for n in (nx, ny, math.sqrt(1 - nx * nx - ny * ny)))
+    return tuple(round(32767.5 + 32767.5 * n) for n in (nx, ny, math.sqrt(1 - nx * nx - ny * ny)))
 
 
 def main():
@@ -121,7 +122,7 @@ def main():
         'materials': materials,
         'textures': textures,
         'samplers': samplers,
-        'images': [{'name': 'flag', 'uri': to_uri('image/png', make_png(16, get_flag))}, {'name': 'dome', 'uri': to_uri('image/png', make_png(64, get_dome))}],
+        'images': [{'name': 'flag', 'uri': to_uri('image/png', make_png(16, 8, get_flag))}, {'name': 'dome', 'uri': to_uri('image/png', make_png(64, 16, get_dome))}],
         'accessors': accessors,
         'bufferViews': views,
         'buffers': [{'byteLength': len(buffer), 'uri': to_uri('application/octet-stream', buffer)}],

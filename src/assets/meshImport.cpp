@@ -518,19 +518,25 @@ namespace rasm
                         spdlog::error("Unsupported glTF image '{}': it is not an image RASM can read.", name);
                         continue;
                     }
-                    const bool firstUse = std::none_of(images.begin(), images.end(), [source](const GltfImageWork &work)
-                                                       { return work.source == source && !work.ktx; });
-                    if (firstUse && stbi_is_16_bit_from_memory(bytes, size))
-                        spdlog::info("glTF image '{}' has 16 bits per channel; it is loaded with 8.", name);
-
                     const auto w = static_cast<uint32_t>(width);
                     const auto h = static_cast<uint32_t>(height);
-                    const Format format = uses[i].slot == KtxSlot::COLOR ? Format::R8G8B8A8_SRGB : Format::R8G8B8A8_UNORM;
+                    Format format = uses[i].slot == KtxSlot::COLOR ? Format::R8G8B8A8_SRGB : Format::R8G8B8A8_UNORM;
+                    // A 16-bit image keeps its bits as data (D36). Color has no 16-bit sRGB format, and 8 bits of sRGB hold it.
+                    if (format == Format::R8G8B8A8_UNORM && stbi_is_16_bit_from_memory(bytes, size))
+                    {
+                        if ((raw.supportedTextureFormats & formatBit(Format::R16G16B16A16_UNORM)) != 0)
+                            format = Format::R16G16B16A16_UNORM;
+                        else
+                            spdlog::info("glTF image '{}' has 16 bits per channel; it is loaded with 8.", name);
+                    }
                     auto levels = std::make_shared<TextureRaw>();
                     GltfImageWork &work = findImageWork(images, source, false, name, image.image.size());
+                    // The decoded pixels, one set of 8 bits and one of 16, live in the job while it makes the levels.
+                    const bool wide = format == Format::R16G16B16A16_UNORM;
+                    const bool firstOfKind = std::none_of(work.targets.begin(), work.targets.end(), [wide](const GltfImageTarget &target)
+                                                          { return (target.format == Format::R16G16B16A16_UNORM) == wide; });
                     work.targets.push_back({.format = format, .normals = uses[i].slot == KtxSlot::NORMAL, .levels = levels});
-                    // The decoded pixels live in the job while it makes the levels.
-                    work.bytes += getLevelBytes(format, w, h, rhi::getFullMipCount(w, h)) + (firstUse ? static_cast<uint64_t>(w) * h * 4 : 0);
+                    work.bytes += getLevelBytes(format, w, h, rhi::getFullMipCount(w, h)) + (firstOfKind ? rhi::getTextureLevelSize(format, w, h) : 0);
                     raw.imageLevels[key] = std::move(levels);
                 }
             }
@@ -600,6 +606,7 @@ namespace rasm
             }
             // Every accessor has been read. Materials need only the decoded images, so the raw buffers go now (P6).
             model->buffers.clear();
+            raw.supportedTextureFormats = supportedTextureFormats;
             planKtxImages(*model, supportedTextureFormats, raw, images);
             planImageLevels(*model, raw, images, nullptr);
             raw.model = std::move(model);
@@ -708,25 +715,36 @@ namespace rasm
             return;
         }
 
-        // Always 4 channels: gray becomes (g, g, g, 255), gray and alpha (g, g, g, a), RGB gets alpha 255.
+        // Always 4 channels: gray becomes (g, g, g, 1), gray and alpha (g, g, g, a), RGB gets alpha 1. The targets share one
+        // decode for each kind of texel, 8 or 16 bits.
+        const unsigned char *bytes = image.image.data();
+        const int size = static_cast<int>(image.image.size());
         int width = 0, height = 0, channels = 0;
-        unsigned char *rgba = stbi_load_from_memory(image.image.data(), static_cast<int>(image.image.size()), &width, &height, &channels, 4);
-        if (!rgba)
-        {
-            spdlog::error("Failed to decode glTF image '{}'.", work.name);
-            return;
-        }
-        const auto w = static_cast<uint32_t>(width);
-        const auto h = static_cast<uint32_t>(height);
+        void *rgba8 = nullptr;
+        void *rgba16 = nullptr;
         for (GltfImageTarget &target : work.targets)
         {
-            if (!rhi::buildTextureLevels(rgba, w, h, target.format, target.normals, rhi::getFullMipCount(w, h), *target.levels))
+            const bool wide = target.format == Format::R16G16B16A16_UNORM;
+            if (wide && !rgba16)
+                rgba16 = stbi_load_16_from_memory(bytes, size, &width, &height, &channels, 4);
+            else if (!wide && !rgba8)
+                rgba8 = stbi_load_from_memory(bytes, size, &width, &height, &channels, 4);
+            const void *pixels = wide ? rgba16 : rgba8;
+            if (!pixels)
+            {
+                spdlog::error("Failed to decode glTF image '{}'.", work.name);
+                continue;
+            }
+            const auto w = static_cast<uint32_t>(width);
+            const auto h = static_cast<uint32_t>(height);
+            if (!rhi::buildTextureLevels(pixels, w, h, target.format, target.normals, rhi::getFullMipCount(w, h), *target.levels))
             {
                 spdlog::error("Failed to make the mips of glTF image '{}'.", work.name);
                 *target.levels = {};
             }
         }
-        stbi_image_free(rgba);
+        stbi_image_free(rgba8);
+        stbi_image_free(rgba16);
     }
 
     // Runs once every image job of the model is done. A KTX2 image that failed gives its slots back to the texture's own

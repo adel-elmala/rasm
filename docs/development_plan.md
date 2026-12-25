@@ -55,7 +55,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [ ] glTF import:
   - [x] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
   - [x] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
-  - [ ] 16-bit images (`D36`).
+  - [x] 16-bit images (`D36`).
 - [ ] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).
 - [ ] Starting on more machines: the swapchain format check (`B27`), and no unused device feature that keeps a GPU out (`C13`).
 - [ ] A font file is checked before it is parsed (`B34`).

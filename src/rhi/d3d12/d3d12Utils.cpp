@@ -54,6 +54,8 @@ namespace rasm::rhi
             return DXGI_FORMAT_R8_UNORM;
         case Format::R32G32B32A32_UINT:
             return DXGI_FORMAT_R32G32B32A32_UINT;
+        case Format::R16G16B16A16_UNORM:
+            return DXGI_FORMAT_R16G16B16A16_UNORM;
         // D3D12 has no 3-byte texel, ASTC, ETC2 or EAC.
         default:
             return DXGI_FORMAT_UNKNOWN;

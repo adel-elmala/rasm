@@ -76,6 +76,7 @@ namespace rasm
         std::unordered_map<uint64_t, Format>                            ktxFormats;     // KHR_texture_basisu: getKtxSlotKey(image, slot) → format
         std::unordered_map<uint64_t, std::shared_ptr<const TextureRaw>> ktxImages;      // getKtxImageKey(image, format) → the transcoded levels
         std::unordered_map<uint64_t, std::shared_ptr<const TextureRaw>> imageLevels;    // PNG, JPEG: getImageLevelsKey(image, slot) → levels with mips
+        uint64_t                                                        supportedTextureFormats = 0;    // formatBit per format the device samples
         AnimationRaw                                                    animation;
         std::shared_ptr<CookedModel>                                    cooked;         // a cooked model (.rmesh): its materials and textures, in place of model
         bool                                                            loaded          = false;

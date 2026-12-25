@@ -949,7 +949,7 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Texture format</td><td>UNORM, maybe two channels</td><td>An image is <code>R8G8B8A8_UNORM</code>, all three channels read. A two-channel KTX2 normal map is <code>BC5_UNORM</code> or <code>EAC_R11G11_UNORM</code>: the material row gets <code>MATERIAL_NORMAL_XY</code> and <code>getNormalFromMap</code> rebuilds <var>z</var> = √(1 − <var>x</var>² − <var>y</var>²) before the scale. Its RGBA8 fallback gets <var>z</var> on the CPU (<a href="texture-compression.html#normals">texture compression</a>).</td></tr>
+  <tr><td>Texture format</td><td>UNORM, maybe two channels</td><td>An image is <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit PNG, all three channels read. A two-channel KTX2 normal map is <code>BC5_UNORM</code> or <code>EAC_R11G11_UNORM</code>: the material row gets <code>MATERIAL_NORMAL_XY</code> and <code>getNormalFromMap</code> rebuilds <var>z</var> = √(1 − <var>x</var>² − <var>y</var>²) before the scale. Its RGBA8 fallback gets <var>z</var> on the CPU (<a href="texture-compression.html#normals">texture compression</a>).</td></tr>
   <tr><td>Green convention</td><td>+<var>y</var> up or down</td><td>+<var>y</var> up, as glTF defines it.</td></tr>
   <tr><td>Strength</td><td>multiply <var>x</var>, <var>y</var></td><td>The same, with the glTF <code>scale</code> (default 1).</td></tr>
   <tr><td>Where tangents come from</td><td>Lengyel or MikkTSpace on load</td><td>Only from the file: glTF <samp>TANGENT</samp>, used only when the primitive has <samp>NORMAL</samp> too (the glTF rule). RASM computes no tangents: no MikkTSpace. Meshes without them use the derivative frame.</td></tr>
@@ -1015,7 +1015,7 @@ B  ∝ (dp/dy · du/dx − dp/dx · du/dy) · sign(det)</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li><code>tangent.w</code> is +1, −1 or 0, and 0 means "no tangent". A new importer must snap <var>w</var> or leave it 0.</li>
-    <li>Normal maps are UNORM: <code>R8G8B8A8_UNORM</code>, or a KTX2 format picked for a data slot. A two-channel format must set <code>MATERIAL_NORMAL_XY</code>, which <code>writeMaterialRow</code> does from the texture's format.</li>
+    <li>Normal maps are UNORM: <code>R8G8B8A8_UNORM</code>, <code>R16G16B16A16_UNORM</code> from a 16-bit image, or a KTX2 format picked for a data slot. A two-channel format must set <code>MATERIAL_NORMAL_XY</code>, which <code>writeMaterialRow</code> does from the texture's format.</li>
     <li>The authored frame and the derivative frame must agree: <var>B</var> points toward decreasing <var>v</var> in both (<code>B19</code>).</li>
     <li>Tangents move with the model matrix, normals with <code>normalMatrix</code>, and the sign with the determinant: in <code>vertMain</code>, in the <code>Animate</code> pass and in the <code>Skin</code> pass alike.</li>
   </ul>
