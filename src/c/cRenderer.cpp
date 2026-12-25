@@ -30,8 +30,8 @@ try
     const rasm_result version = c::checkVersion(api_version, __func__);
     if (version != RASM_OK)
         return version;
-    rasm_renderer_config values = c::toC(RendererConfig{});
-    if (!c::readSized(config, c::RENDERER_CONFIG_SIZE_1_0, &values, sizeof(values), __func__, "config") || !c::checkRendererConfig(values, __func__))
+    rasm_renderer_config values;
+    if (!c::readRendererConfig(config, api_version, values, __func__, "config"))
         return RASM_ERROR_INVALID_ARGUMENT;
 
     auto created = std::make_unique<rasm_renderer>();

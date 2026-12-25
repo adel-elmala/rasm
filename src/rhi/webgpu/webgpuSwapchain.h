@@ -10,7 +10,7 @@ namespace rasm::rhi
 
     // A surface of sRGB images, or UNORM ones drawn through an sRGB view (and the UNORM one the UI draws through), so it
     // looks like Vulkan's B8G8R8A8_SRGB swapchain to the code above. WebGPU hands out one texture per frame; the swapchain puts it
-    // into the next of its image slots, which RenderContext knows as textures. Presents wait for vertical blank (FIFO).
+    // into the next of its image slots, which RenderContext knows as textures. Presents as SwapchainDesc::presentMode says.
     class WebGPUSwapchain final : public Swapchain
     {
     public:
@@ -38,6 +38,7 @@ namespace rasm::rhi
         WGPUSurface                 surface                     = nullptr;
         WGPUTextureFormat           format                      = WGPUTextureFormat_Undefined;
         WGPUTextureUsage            usage                       = WGPUTextureUsage_None;
+        WGPUPresentMode             presentMode                 = WGPUPresentMode_Fifo;
         WebGPUTexture               images[IMAGE_COUNT];
         glm::uvec2                  extent                      = glm::uvec2(0);
         uint32_t                    imageIndex                  = 0;

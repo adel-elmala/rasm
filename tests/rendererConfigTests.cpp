@@ -64,6 +64,7 @@ TEST_CASE("The config conversions copy every field")
         .bloom = true,
         .ui = true,
         .antiAliasing = rasm::AntiAliasing::TAA,
+        .presentMode = rasm::PresentMode::IMMEDIATE,
         .computePoints = false,
     };
     const rasm::RendererConfig defaults = {};
@@ -118,6 +119,7 @@ TEST_CASE("The config conversions copy every field")
     CHECK(renderer.hostImageCopy != defaults.hostImageCopy);
     CHECK(renderer.bloom != defaults.bloom);
     CHECK(renderer.ui != defaults.ui);
+    CHECK(renderer.presentMode == rasm::PresentMode::IMMEDIATE);
     CHECK(renderer.antiAliasing == rasm::AntiAliasing::TAA);
     CHECK(renderer.computePoints != defaults.computePoints);
     CHECK(renderer.shaderThreads == 30);

@@ -190,6 +190,7 @@ namespace
         uint32_t metalThreshold = 0;     // on Metal, against the same golden: 0 keeps D3D12's, or threshold and fraction
         double metalFraction = 0.0;
         bool window = false; // a backend test that presents through a hidden window's swapchain (Windows; macOS: a layer in no window)
+        rasm::PresentMode presentMode = rasm::PresentMode::FIFO; // the window test's
     };
 
     struct Comparison
@@ -2101,6 +2102,8 @@ namespace
         {.name = "backend_clear",       .build = nullptr, .threshold = 1, .fraction = 0.0,   .scene = BackendScene::CLEAR},
         {.name = "backend_fullscreen",  .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::FULLSCREEN},
         {.name = "backend_present",     .build = nullptr, .threshold = 0, .fraction = 0.0,   .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true},
+        {.name = "backend_present_mailbox", .build = nullptr, .threshold = 0, .fraction = 0.0, .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true, .presentMode = rasm::PresentMode::MAILBOX},
+        {.name = "backend_present_immediate", .build = nullptr, .threshold = 0, .fraction = 0.0, .sameAs = "backend_fullscreen", .scene = BackendScene::FULLSCREEN, .window = true, .presentMode = rasm::PresentMode::IMMEDIATE},
         {.name = "backend_texture",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::TEXTURE},
         {.name = "backend_storage",     .build = nullptr, .threshold = 3, .fraction = 0.0,   .scene = BackendScene::STORAGE},
         // The graphs of examples 01 and 04, with their shaders: the scene passes of an unlit bunny, a history target and
@@ -2811,6 +2814,7 @@ namespace
         const BackendRun run = {.backend = options.backend,
                                 .scene = test.scene,
                                 .window = test.window,
+                                .presentMode = test.presentMode,
                                 .width = WIDTH,
                                 .height = HEIGHT,
                                 .frames = test.frames,
@@ -2832,6 +2836,7 @@ namespace
             BackendRun otherRun = run;
             otherRun.scene = other->scene;
             otherRun.window = other->window;
+            otherRun.presentMode = other->presentMode;
             if (found != rendered.end())
                 expected = found->image;
             else if (renderBackendTest(otherRun, expected, nullptr))
@@ -2855,6 +2860,7 @@ namespace
         const BackendRun run = {.backend = options.backend,
                                 .scene = test.scene,
                                 .window = test.window,
+                                .presentMode = test.presentMode,
                                 .validation = false,
                                 .width = 1920,
                                 .height = 1080,

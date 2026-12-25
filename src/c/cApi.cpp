@@ -72,6 +72,7 @@ namespace rasm::c
         constexpr uint32_t asNumber(ParticleCollision value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(NativeWindowType value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(Backend value) { return static_cast<uint32_t>(value); }
+        constexpr uint32_t asNumber(PresentMode value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(AntiAliasing value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(MeshletPath value) { return static_cast<uint32_t>(value); }
         constexpr uint32_t asNumber(DebugView value) { return static_cast<uint32_t>(value); }
@@ -174,6 +175,9 @@ namespace rasm::c
         static_assert(RASM_ANTI_ALIASING_MSAA_8X == asNumber(AntiAliasing::MSAA_8X));
         static_assert(RASM_ANTI_ALIASING_TAA == asNumber(AntiAliasing::TAA));
         static_assert(RASM_ANTI_ALIASING_DEFAULT == asNumber(AntiAliasing::DEFAULT));
+        static_assert(RASM_PRESENT_MODE_FIFO == asNumber(PresentMode::FIFO));
+        static_assert(RASM_PRESENT_MODE_MAILBOX == asNumber(PresentMode::MAILBOX));
+        static_assert(RASM_PRESENT_MODE_IMMEDIATE == asNumber(PresentMode::IMMEDIATE));
         static_assert(RASM_MESHLET_PATH_OFF == asNumber(MeshletPath::OFF));
         static_assert(RASM_MESHLET_PATH_VERTEX_PULLING == asNumber(MeshletPath::VERTEX_PULLING));
         static_assert(RASM_MESHLET_PATH_MESH_SHADERS == asNumber(MeshletPath::MESH_SHADERS));
@@ -540,11 +544,18 @@ namespace rasm::c
         return false;
     }
 
-    bool checkRendererConfig(const rasm_renderer_config &config, const char *function)
+    bool readRendererConfig(const rasm_renderer_config *source, uint32_t apiVersion, rasm_renderer_config &config, const char *function, const char *name)
     {
+        config = toC(RendererConfig{});
+        if (!readSized(source, RENDERER_CONFIG_SIZE_1_0, &config, sizeof(config), function, name))
+            return false;
+        // The struct's padding before 1.33, so an older caller's size counts it and its value is not set.
+        if ((apiVersion & 0xFFFFu) < 33)
+            config.present_mode = RASM_PRESENT_MODE_FIFO;
         return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_METAL + 1, function, "config->native_window.type") &&
                checkEnum(config.preferred_backend, RASM_BACKEND_WEBGPU + 1, function, "config->preferred_backend") &&
                checkEnum(config.meshlet_path, RASM_MESHLET_PATH_AUTO + 1, function, "config->meshlet_path") &&
+               checkEnum(config.present_mode, RASM_PRESENT_MODE_IMMEDIATE + 1, function, "config->present_mode") &&
                checkEnum(config.anti_aliasing, RASM_ANTI_ALIASING_DEFAULT + 1, function, "config->anti_aliasing");
     }
 
@@ -705,6 +716,7 @@ namespace rasm::c
             .bloom = config.bloom != 0,
             .ui = config.ui != 0,
             .antiAliasing = static_cast<AntiAliasing>(config.anti_aliasing),
+            .presentMode = static_cast<PresentMode>(config.present_mode),
             .computePoints = config.compute_points != 0,
         };
     }
@@ -761,6 +773,7 @@ namespace rasm::c
             .shader_pack_only = config.shaderPackOnly ? RASM_TRUE : RASM_FALSE,
             .shader_record = nullptr,
             .max_particles = config.maxParticles,
+            .present_mode = asNumber(config.presentMode),
         };
     }
 

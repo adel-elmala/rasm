@@ -888,7 +888,7 @@
 <div class="callout warn">
   <strong>Known issues</strong>
   <p><b>D31</b>: the UI draws only into the main window, and the engine's own camera takes only that window's input.</p>
-  <p><b>B21</b>: the swapchain always uses <code>VK_PRESENT_MODE_FIFO_KHR</code>, so the frame rate is capped at the display refresh rate.</p>
+  <p>By default the swapchain presents with FIFO (vsync), so the frame rate is capped at the display refresh rate. <code>EngineConfig::presentMode</code> turns that off (<a href="swapchain.html#present-modes">present modes</a>).</p>
   <p><b>P11</b>: async compute does not pay off for the scene passes yet, so it is off by default.</p>
 </div>
 

@@ -351,6 +351,7 @@ namespace rasm
         WindowSwapchain                                                                                                         windows[MAX_WINDOWS];
         rhi::Sampler*                                                                                                           samplers[static_cast<size_t>(SamplerType::COUNT)] = {};
         bool                                                                                                                    headless        = false;    // windows get offscreen swapchains
+        PresentMode                                                                                                             presentMode     = PresentMode::FIFO;
         bool                                                                                                                    sampledDepth    = true;     // RenderContextDesc::sampledDepth
         DescriptorSetLayoutHandle                                                                                               bindlessLayout  = {};
         DescriptorPoolHandle                                                                                                    bindlessPool    = {};
@@ -691,6 +692,7 @@ namespace rasm
         }
         const Window &window = *desc.window;
         impl->headless = desc.headless;
+        impl->presentMode = desc.presentMode;
         impl->sampledDepth = desc.sampledDepth;
         impl->device = rhi::createDevice(desc.backend, {.appName = desc.appName,
                                                         .window = desc.headless ? nullptr : &window.native,
@@ -1609,7 +1611,7 @@ namespace rasm
         }
         else
         {
-            target.swapchain = impl->device->createSwapchain({.width = data.pixelWidth, .height = data.pixelHeight, .window = main ? nullptr : &data.native});
+            target.swapchain = impl->device->createSwapchain({.width = data.pixelWidth, .height = data.pixelHeight, .presentMode = impl->presentMode, .window = main ? nullptr : &data.native});
         }
         if (!target.swapchain)
         {

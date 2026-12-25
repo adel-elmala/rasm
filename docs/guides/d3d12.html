@@ -588,7 +588,7 @@
   <li class="cpu"><b>Wait</b> on the frame-latency waitable object (<code>GetFrameLatencyWaitableObject</code>; <code>SetMaximumFrameLatency</code> sets how many frames may queue). It stops the CPU from running ahead of the screen.</li>
   <li class="cpu"><b>Pick</b> the buffer: <code>GetCurrentBackBufferIndex</code>. There is no acquire call and no semaphore: DXGI orders the buffers on the queue it was made with.</li>
   <li class="gpu"><b>Draw</b>: a barrier from <samp>PRESENT</samp> to <samp>RENDER_TARGET</samp>, the passes, a barrier back to <samp>PRESENT</samp>; <code>ExecuteCommandLists</code>.</li>
-  <li class="gpu"><b>Present</b>: <code>Present</code> with sync interval 1 waits for the screen's vertical blank, like Vulkan's FIFO.</li>
+  <li class="gpu"><b>Present</b>: <code>Present</code> with sync interval 1 waits for the screen's vertical blank, like Vulkan's FIFO. With interval 0 a newer frame replaces the one that waits (MAILBOX), and with <samp>DXGI_PRESENT_ALLOW_TEARING</samp> too it is shown at once (IMMEDIATE). <code>EngineConfig::presentMode</code> picks one.</li>
   <li><b>Resize</b>: <code>ResizeBuffers</code> only after the GPU is idle and every reference to the old buffers is gone.</li>
 </ol>
 

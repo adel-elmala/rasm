@@ -35,6 +35,7 @@ namespace rasm
         bool                                sampledDepth            = true;     // render target depths are SAMPLED and bindless, for Hi-Z culling
         uint32_t                            bindlessTextures        = 1u << 14; // slots of binding 0, at most MAX_BINDLESS_TEXTURES and the device's limit
         std::string                         cacheDir                = {};       // the pipeline cache's folder; "": none
+        PresentMode                         presentMode             = PresentMode::FIFO; // every window's
     };
 
     struct FenceValue

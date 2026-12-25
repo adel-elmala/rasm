@@ -205,9 +205,9 @@ try
         c::reportError(__func__, "config->renderer is NULL: fill one with rasm_renderer_config_init.");
         return RASM_ERROR_INVALID_ARGUMENT;
     }
-    rasm_renderer_config rendererValues = c::toC(RendererConfig{});
+    rasm_renderer_config rendererValues;
     rasm_asset_loader_config loaderValues = getLoaderDefaults();
-    if (!c::readSized(values.renderer, c::RENDERER_CONFIG_SIZE_1_0, &rendererValues, sizeof(rendererValues), __func__, "config->renderer") || !c::checkRendererConfig(rendererValues, __func__) ||
+    if (!c::readRendererConfig(values.renderer, api_version, rendererValues, __func__, "config->renderer") ||
         (values.loader != nullptr && !c::readSized(values.loader, c::ASSET_LOADER_CONFIG_SIZE_1_0, &loaderValues, sizeof(loaderValues), __func__, "config->loader")))
         return RASM_ERROR_INVALID_ARGUMENT;
 

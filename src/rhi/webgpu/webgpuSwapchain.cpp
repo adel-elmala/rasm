@@ -68,6 +68,16 @@ namespace rasm::rhi
         }
         // Copies out of the images read the frame back (RenderContext::copyTextureToBuffer).
         usage = WGPUTextureUsage_RenderAttachment | (capabilities.usages & WGPUTextureUsage_CopySrc);
+        bool hasMailbox = false;
+        bool hasImmediate = false;
+        for (size_t i = 0; i < capabilities.presentModeCount; ++i)
+        {
+            hasMailbox = hasMailbox || capabilities.presentModes[i] == WGPUPresentMode_Mailbox;
+            hasImmediate = hasImmediate || capabilities.presentModes[i] == WGPUPresentMode_Immediate;
+        }
+        const PresentMode mode = choosePresentMode(desc.presentMode, hasMailbox, hasImmediate);
+        if (mode != PresentMode::FIFO)
+            presentMode = mode == PresentMode::MAILBOX ? WGPUPresentMode_Mailbox : WGPUPresentMode_Immediate;
         wgpuSurfaceCapabilitiesFreeMembers(capabilities);
         if (format == WGPUTextureFormat_Undefined)
         {
@@ -103,7 +113,7 @@ namespace rasm::rhi
                                                  .viewFormatCount = encoded ? 1u : 0u,
                                                  .viewFormats = viewFormats,
                                                  .alphaMode = WGPUCompositeAlphaMode_Opaque,
-                                                 .presentMode = WGPUPresentMode_Fifo};
+                                                 .presentMode = presentMode};
         wgpuSurfaceConfigure(surface, &config);
         extent = {width, height};
         for (WebGPUTexture &image : images)

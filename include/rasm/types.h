@@ -175,6 +175,15 @@ namespace rasm
         DEFAULT,    // View::antiAliasing: the EngineConfig value; in EngineConfig, NONE
     };
 
+    // When a window shows a finished frame. Where a window lacks a mode, IMMEDIATE becomes MAILBOX and MAILBOX
+    // becomes FIFO, which every window has, with a warning in the log. A headless run shows no frame, so it has no effect there.
+    enum class PresentMode
+    {
+        FIFO,       // vsync: a frame waits for the screen's refresh, so the frame rate is at most the refresh rate
+        MAILBOX,    // at a refresh the screen takes the newest frame, and older ones are dropped: no cap and no tearing
+        IMMEDIATE,  // vsync off: the screen takes a frame at once, so the image can tear
+    };
+
     enum class DebugView
     {
         NONE,
@@ -282,6 +291,7 @@ namespace rasm
         bool         bloom                   = false;    // Renderer::render adds the bloom passes (Camera::bloomStrength)
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
+        PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
         bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics; false: by triangles
     };
 
@@ -341,6 +351,7 @@ namespace rasm
         bool         bloom                   = false;    // Renderer::render adds the bloom passes (Camera::bloomStrength)
         bool         ui                      = false;    // Dear ImGui (CMake RASM_IMGUI): the RASM window on F1 and Renderer::setUiCallback
         AntiAliasing antiAliasing            = AntiAliasing::NONE; // Renderer::render's scene target: MSAA draws it with several samples per pixel
+        PresentMode  presentMode             = PresentMode::FIFO; // when a window shows a frame: MAILBOX or IMMEDIATE turn vsync off
         bool         computePoints           = true;     // Renderer::setComputePoints: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics; false: by triangles
         bool         operator==(const EngineConfig&) const = default;
     };
@@ -395,6 +406,7 @@ namespace rasm
             .bloom                   = config.bloom,
             .ui                      = config.ui,
             .antiAliasing            = config.antiAliasing,
+            .presentMode             = config.presentMode,
             .computePoints           = config.computePoints,
         };
     }
@@ -455,6 +467,7 @@ namespace rasm
             .bloom                   = config.bloom,
             .ui                      = config.ui,
             .antiAliasing            = config.antiAliasing,
+            .presentMode             = config.presentMode,
             .computePoints           = config.computePoints,
         };
     }

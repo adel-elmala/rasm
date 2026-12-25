@@ -40,6 +40,35 @@ namespace rasm::rhi
                                { return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; });
         }
 
+        PresentMode chooseSurfacePresentMode(const vkb::Device &device, PresentMode asked)
+        {
+            if (asked == PresentMode::FIFO)
+                return asked;
+            uint32_t count = 0;
+            std::vector<VkPresentModeKHR> modes;
+            if (vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical_device.physical_device, device.surface, &count, nullptr) == VK_SUCCESS)
+            {
+                modes.resize(count);
+                if (vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical_device.physical_device, device.surface, &count, modes.data()) != VK_SUCCESS)
+                    modes.clear();
+            }
+            return choosePresentMode(asked, std::count(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) > 0,
+                                     std::count(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) > 0);
+        }
+
+        VkPresentModeKHR toVkPresentMode(PresentMode mode)
+        {
+            switch (mode)
+            {
+            case PresentMode::MAILBOX:
+                return VK_PRESENT_MODE_MAILBOX_KHR;
+            case PresentMode::IMMEDIATE:
+                return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            default:
+                return VK_PRESENT_MODE_FIFO_KHR;
+            }
+        }
+
         bool surfaceAllowsCopies(const vkb::Device &device)
         {
             VkSurfaceCapabilitiesKHR capabilities = {};
@@ -48,19 +77,19 @@ namespace rasm::rhi
             return (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         }
 
-        // FIFO, because with NVIDIA's overlay on, the other present modes crash vkDestroyDevice when the window fills the screen (B21).
+        // With NVIDIA's overlay on, the present modes other than FIFO crashed vkDestroyDevice when the window filled the screen (B21).
         // The extent is only used when the surface leaves it to the swapchain (currentExtent == 0xFFFFFFFF, e.g. Wayland).
         // With mutable formats the images can also be viewed as UNORM, which the UI draws through. The format list must
         // hold the swapchain's format, so only a surface that has B8G8R8A8_SRGB gets them; mutableFormat says whether it did.
         // The images are copy sources for Renderer::readFrame when the surface allows it.
-        vkb::Result<vkb::Swapchain> buildSwapchain(const vkb::Device &device, uint32_t width, uint32_t height, const vkb::Swapchain *oldSwapchain, bool &mutableFormat, bool &readable)
+        vkb::Result<vkb::Swapchain> buildSwapchain(const vkb::Device &device, uint32_t width, uint32_t height, PresentMode presentMode, const vkb::Swapchain *oldSwapchain, bool &mutableFormat, bool &readable)
         {
             vkb::SwapchainBuilder swapchainBuilder{device};
             swapchainBuilder.set_desired_format({VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
                 .add_fallback_format({VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
                 .add_fallback_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
                 .add_fallback_format({VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
-                .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
+                .set_desired_present_mode(toVkPresentMode(presentMode))
                 .set_desired_extent(width, height);
             if (oldSwapchain != nullptr)
                 swapchainBuilder.set_old_swapchain(*oldSwapchain);
@@ -137,7 +166,8 @@ namespace rasm::rhi
             return false;
 
         mutableFormat = device.hasMutableSwapchainFormat();
-        auto swapRet = buildSwapchain(getSurfaceDevice(), desc.width, desc.height, nullptr, mutableFormat, readable);
+        presentMode = chooseSurfacePresentMode(getSurfaceDevice(), desc.presentMode);
+        auto swapRet = buildSwapchain(getSurfaceDevice(), desc.width, desc.height, presentMode, nullptr, mutableFormat, readable);
         if (!swapRet)
             return false;
 
@@ -419,7 +449,7 @@ namespace rasm::rhi
 
         destroyImages();
         mutableFormat = device.hasMutableSwapchainFormat();
-        auto swapRet = buildSwapchain(getSurfaceDevice(), width, height, swapchain.swapchain != VK_NULL_HANDLE ? &swapchain : nullptr, mutableFormat, readable);
+        auto swapRet = buildSwapchain(getSurfaceDevice(), width, height, presentMode, swapchain.swapchain != VK_NULL_HANDLE ? &swapchain : nullptr, mutableFormat, readable);
 
         // Passing it as oldSwapchain retired the old swapchain, even if creation failed, so it is destroyed
         // either way. Without a swapchain, acquire reports OUT_OF_DATE so the caller keeps trying to recreate it.

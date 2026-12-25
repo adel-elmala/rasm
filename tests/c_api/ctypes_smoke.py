@@ -130,7 +130,7 @@ class RendererConfig(Structure):
                 ("ui", c_uint32), ("anti_aliasing", c_uint32), ("max_bindless_textures", c_uint32),
                 ("geometry_pool_points", c_uint32), ("compute_points", c_uint32), ("shader_threads", c_uint32),
                 ("shader_pack", c_char_p), ("shader_pack_only", c_uint32), ("shader_record", c_char_p),
-                ("max_particles", c_uint32)]
+                ("max_particles", c_uint32), ("present_mode", c_uint32)]
 
 
 class Vertex(Structure):

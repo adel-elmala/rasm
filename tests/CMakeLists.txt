@@ -41,6 +41,7 @@ add_executable(rasm_tests
             "pathTests.cpp"
             "pickingTests.cpp"
             "gridTests.cpp"
+            "presentModeTests.cpp"
             "rangeAllocatorTests.cpp"
             "threadClockTests.cpp"
             "readbackTests.cpp"
