@@ -58,7 +58,7 @@ namespace rasm
 
     // A TrueType or OpenType font's signed distance field atlas, with stb_truetype: each codepoint's glyph, its metrics
     // and the kerning between every pair the atlas holds. Safe on any thread. Complex scripts (shaping, right-to-left)
-    // are not laid out. stb_truetype trusts the font's tables: load only font files you trust.
+    // are not laid out. A file cut short is refused, but stb_truetype trusts what the tables hold: load only font files you trust.
     bool                            buildFontAtlas(const uint8_t* data, size_t size, const FontLoadOptions& options, FontAtlas& atlas);
 
     // Loads files into a Renderer on worker threads: glTF and OBJ meshes with their materials and textures, PNG, JPEG

@@ -222,6 +222,30 @@ TEST_CASE("buildFontAtlas: refuses what is no font and bad options")
     CHECK_FALSE(rasm::buildFontAtlas(file.data(), file.size(), {.distanceRange = 0.0f}, atlas));
 }
 
+TEST_CASE("buildFontAtlas: refuses a font whose tables reach past its data")
+{
+    const std::vector<uint8_t> file = readFontFile();
+    REQUIRE(file.size() > 1000);
+    rasm::FontAtlas atlas;
+    // Cut short in the header, in the directory and in the tables. Each copy is its own allocation, so a sanitizer sees a read past it.
+    for (const size_t size : {size_t{12}, size_t{16}, size_t{100}, size_t{1000}, file.size() / 2, file.size() - 100})
+    {
+        CAPTURE(size);
+        const std::vector<uint8_t> cut(file.begin(), file.begin() + static_cast<ptrdiff_t>(size));
+        CHECK_FALSE(rasm::buildFontAtlas(cut.data(), cut.size(), {}, atlas));
+    }
+    // The first table's offset, then its length, past the end: the highest bytes of both.
+    for (const size_t byte : {size_t{12 + 8}, size_t{12 + 12}})
+    {
+        std::vector<uint8_t> damaged = file;
+        damaged[byte] = 0xFF;
+        CHECK_FALSE(rasm::buildFontAtlas(damaged.data(), damaged.size(), {}, atlas));
+    }
+    // A collection whose first font is past the end.
+    const uint8_t collection[16] = {'t', 't', 'c', 'f', 0, 1, 0, 0, 0, 0, 0, 1, 0x7F, 0, 0, 0};
+    CHECK_FALSE(rasm::buildFontAtlas(collection, sizeof(collection), {}, atlas));
+}
+
 TEST_CASE("addVectorLabels: control characters are not drawn, and a priority that is not finite sorts last")
 {
     const rasm::FontAtlas font = makeFont();

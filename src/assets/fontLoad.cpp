@@ -33,6 +33,32 @@ namespace rasm
 
     namespace
     {
+        uint32_t readBigEndian32(const uint8_t *data)
+        {
+            return static_cast<uint32_t>(data[0]) << 24 | static_cast<uint32_t>(data[1]) << 16 | static_cast<uint32_t>(data[2]) << 8 | data[3];
+        }
+
+        // Whether the font at start has its table directory and every table of it inside the data, which stb_truetype
+        // never asks: it knows no size. The directory is a header of 12 bytes, the table count at its byte 4, then 16
+        // bytes a table: tag, checksum, offset from the data's start, length.
+        bool hasWholeTables(const uint8_t *data, size_t size, size_t start)
+        {
+            if (start > size || size - start < 12)
+                return false;
+            const size_t tableCount = static_cast<size_t>(data[start + 4]) << 8 | data[start + 5];
+            if ((size - start - 12) / 16 < tableCount)
+                return false;
+            for (size_t i = 0; i < tableCount; ++i)
+            {
+                const uint8_t *entry = data + start + 12 + 16 * i;
+                const size_t offset = readBigEndian32(entry + 8);
+                const size_t length = readBigEndian32(entry + 12);
+                if (offset > size || size - offset < length)
+                    return false;
+            }
+            return true;
+        }
+
         // A row of glyphs after another, each row as tall as its tallest glyph, in an atlas of the given width: its height,
         // a power of two, or 0 when a glyph is wider than the atlas.
         uint32_t packRows(std::vector<GlyphImage> &images, uint32_t width)
@@ -71,8 +97,13 @@ namespace rasm
     bool buildFontAtlas(const uint8_t *data, size_t size, const FontLoadOptions &options, FontAtlas &atlas)
     {
         stbtt_fontinfo info;
-        // A font starts with a table directory of 12 bytes; the offset is -1 when its tag is no font's.
-        const int offset = data != nullptr && size >= 12 ? stbtt_GetFontOffsetForIndex(data, 0) : -1;
+        // 16 bytes reach a collection's first font offset; it is -1 when the tag is no font's.
+        const int offset = data != nullptr && size >= 16 ? stbtt_GetFontOffsetForIndex(data, 0) : -1;
+        if (offset >= 0 && !hasWholeTables(data, size, static_cast<size_t>(offset)))
+        {
+            spdlog::error("buildFontAtlas: the font's tables reach past its {} bytes: the file is cut short or damaged.", size);
+            return false;
+        }
         if (offset < 0 || !stbtt_InitFont(&info, data, offset))
         {
             spdlog::error("buildFontAtlas: the data is not a TrueType or OpenType font.");

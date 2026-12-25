@@ -58,7 +58,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   - [x] 16-bit images (`D36`).
 - [x] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).
 - [x] Starting on more machines: the swapchain format check (`B27`), and no unused device feature that keeps a GPU out (`C13`).
-- [ ] A font file is checked before it is parsed (`B34`).
+- [x] A font file's table directory is checked before the font is parsed (`B34`).
 - [ ] Linux: a preset, a CI job, and the image tests on lavapipe. **[CI]**
 - [ ] A present mode in the config, so vsync can be turned off, with FIFO as the default (`B21`). D3D12 and Dawn on Windows: **[CI]**. The crash behind `B21` was seen only with NVIDIA's overlay on, and its cause is not known: the docs say so until someone can test again **[hardware]**.
 - [ ] Tracy off in a shipped build (first part of `D16`).
