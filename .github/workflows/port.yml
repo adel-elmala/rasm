@@ -1,0 +1,92 @@
+name: Port
+
+# The vcpkg port (ports/rasm), built from this commit on each system, with programs built against it
+# (tools/check_port.py). vcpkg picks the compiler: MSVC on Windows, GCC on Linux, Apple Clang on macOS.
+on:
+  pull_request:
+    paths: ["ports/**", "vcpkg.json", "CMakeLists.txt", "src/CMakeLists.txt", "cmake/**", "tests/consumer/**", "tools/check_port.py", ".github/workflows/port.yml"]
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The same as in ci.yml, so the dependencies' versions are the ones CI tests.
+  VCPKG_COMMIT: 4b77da7fed37817f124936239197833469f1b9a8
+  LLVM_VERSION: 22.1.8
+
+jobs:
+  port:
+    name: port-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, features: "d3d12,webgpu" }
+          - { os: ubuntu-26.04, features: "" }
+          - { os: macos-latest, features: metal }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: lukka/get-cmake@v4.4.5
+
+      - name: Install LLVM ${{ env.LLVM_VERSION }}
+        if: runner.os == 'Windows'
+        run: choco upgrade llvm --version "$LLVM_VERSION" -y --no-progress
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # What the build guide lists for Linux, for vcpkg's SDL3 port.
+      - name: Install packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang autoconf autoconf-archive automake libtool pkg-config \
+            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev
+
+      # ci.yml saves it.
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
+
+      - name: Set up vcpkg
+        run: |
+          root="$HOME/vcpkg"
+          cache="$HOME/vcpkg-cache"
+          git init "$root"
+          git -C "$root" fetch --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C "$root" checkout FETCH_HEAD
+          mkdir -p "$cache"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$root/bootstrap-vcpkg.bat" -disableMetrics
+            root=$(cygpath -m "$root")
+            cache=$(cygpath -m "$cache")
+          else
+            "$root/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> "$GITHUB_ENV"
+
+      - name: Check the port
+        run: |
+          py=python; command -v python > /dev/null || py=python3
+          $py tools/check_port.py --features "${{ matrix.features }}"
+
+      - name: Show the port's build logs
+        if: failure()
+        run: |
+          for f in $(find "$HOME/vcpkg/buildtrees/rasm" -maxdepth 1 -name '*.log' 2>/dev/null); do
+            echo "=== $f"; grep -nE 'error|Error|FAILED' "$f" | head -60 || true; done

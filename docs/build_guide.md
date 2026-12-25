@@ -90,7 +90,7 @@ brew install cmake ninja git
 ```bash
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 
-$Home/vcpkg/bootstrap-vcpkg.sh"
+"$HOME/vcpkg/bootstrap-vcpkg.sh"
 ```
 
 Update enviroment variables:
@@ -344,6 +344,69 @@ target_link_libraries(my_app PRIVATE rasm::renderer)
 - To use a build tree without installing, set `rasm_DIR` to it, for example `-Drasm_DIR=<repo>/build/x64-debug`.
 - Pass `-DRASM_INSTALL=OFF` to skip the install rules, which is the default when RASM is added with `add_subdirectory`.
 
+### With vcpkg
+
+From release 0.2.0 on, a project that takes its dependencies from vcpkg can take RASM from there too, with no RASM build of its own. This repository is a vcpkg registry: `ports/rasm` is the port, and `versions/` names each release of it. Add a `vcpkg-configuration.json` beside your `vcpkg.json`:
+
+```json
+{
+  "default-registry": {
+    "kind": "builtin",
+    "baseline": "4b77da7fed37817f124936239197833469f1b9a8"
+  },
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/adel-elmala/rasm",
+      "baseline": "<a commit of RASM's main branch, from the release notes>",
+      "packages": ["rasm", "dawn", "imgui", "metal-cpp", "tinygltf"]
+    }
+  ],
+  "overlay-triplets": ["./triplets"]
+}
+```
+
+- The first baseline is the vcpkg commit RASM's CI builds with (`VCPKG_COMMIT`). Another one gives other versions of the dependencies, which nobody has tested with RASM.
+- `packages` also lists four ports that RASM changes, or that vcpkg does not have. vcpkg's own `imgui`, for example, has another layout (see [Continuous integration](#continuous-integration)).
+- `triplets/` is a copy of RASM's `cmake/triplets/`, which leaves out libktx's ETC decoder and its license. On Ubuntu 26.04 it is needed: libktx does not build with vcpkg's own `x64-linux`. Elsewhere you can leave the line out.
+
+Then add `rasm` to the dependencies in `vcpkg.json`, and use `find_package(rasm CONFIG REQUIRED)` and copy the shaders as above:
+
+```json
+"dependencies": [
+  { "name": "rasm", "features": [ { "name": "metal", "platform": "osx" }, { "name": "d3d12", "platform": "windows" } ] },
+  { "name": "dbus", "default-features": false, "platform": "linux" }
+]
+```
+
+The second line is for Linux: SDL uses D-Bus, whose vcpkg port builds systemd by default, which fails on Ubuntu 26.04. Only an application's own `vcpkg.json` can turn a default feature off, so the port cannot do it for you.
+
+| Feature | What it adds |
+|---|---|
+| `imgui`, `slang` | On by default: Dear ImGui, and compiling shaders at run time |
+| `d3d12` | The D3D12 backend (Windows) |
+| `metal` | The Metal backend (macOS) |
+| `webgpu` | The WebGPU backend (Windows). It builds Dawn, which takes long |
+
+**On Windows**, copy some DLLs beside the program yourself. RASM and Slang load them by name, so vcpkg does not see that they are needed:
+
+```cmake
+if (WIN32)
+    set(dlls "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
+    add_custom_command(TARGET my_app POST_BUILD
+        # Slang's SPIR-V optimizer: without it the log shows errors.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:slang::slang-glslang> $<TARGET_FILE_DIR:my_app>
+        # For the d3d12 feature: the shader compiler, and the Agility SDK, which must be in a folder named D3D12.
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dlls}/dxcompiler.dll" "${dlls}/dxil.dll" $<TARGET_FILE_DIR:my_app>
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:my_app>/D3D12
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dlls}/D3D12Core.dll" $<TARGET_FILE_DIR:my_app>/D3D12)
+endif()
+```
+
+vcpkg builds RASM with the system's own compiler: MSVC on Windows, GCC on Linux and Apple Clang on macOS. The port has no Tracy profiler, no `rasm-cook` and no C API: build RASM itself for those.
+
+`python3 tools/check_port.py [--features metal]` checks the port before a release: it builds it from the last commit of this checkout and runs `tests/consumer` against it. `.github/workflows/port.yml` does it on Windows, Linux and macOS, each week and for a pull request that changes the port or the dependencies. It builds the programs and does not draw with them. A new dependency of RASM goes into `ports/rasm/vcpkg.json` too.
+
 ### The C API
 
 `RASM_C_API` (on by default, off when RASM is added with `add_subdirectory`) also builds the C API (`include/rasm/rasm_c.h`, [docs/api/c-api.html](api/c-api.html)) as two shared libraries: `rasm_c`, with the `Engine` and the `AssetLoader`, and `rasm_c_renderer`, the renderer alone. With the examples or the tests, it also enables C for the C example and the header checks, and the presets set `CMAKE_C_COMPILER` to `clang`. `cmake --install` puts them in `bin/` (Windows) or `lib/`, with the shaders beside them in `shaders/` and, on Windows, the DLLs they load. A C project needs nothing else, not even vcpkg:
@@ -443,6 +506,20 @@ Background work moves them more than one would think. The frame's thread sleeps 
 `.github/workflows/package.yml` makes the Windows and macOS zips for a tag `v*`, or by hand, as artifacts of its run. It publishes nothing, and its runners have no GPU, so run the zips on a real machine before you attach them to a release. The macOS programs are not signed by a registered developer: the README in the zip says how to allow them.
 
 `cartoon-character` stays out of the package, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. The bunny's license is not known either, but eight examples load it, so that has to be settled before a release. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
+
+## Making a release
+
+1. Set the version in `CMakeLists.txt`, `vcpkg.json` and `ports/rasm/vcpkg.json`, and in every `find_package(rasm 0.x ...)` (`tests/consumer/CMakeLists.txt`, the README, this guide, `docs/api/index.html` and `docs/api/c-api.html`), because a package of another minor version is refused. Turn the changelog's `[Unreleased]` into the version. Run `tools/check_port.py`, and merge that.
+2. Every model in the prebuilt examples needs a known license. Then tag the commit `v<version>`. `package.yml` makes the prebuilt examples: run them on real machines, then attach them to the release.
+3. The port downloads the tag's archive and checks its hash, which exists only now. Put `curl -sL https://github.com/adel-elmala/rasm/archive/v<version>.tar.gz | shasum -a 512` into `SHA512` in `ports/rasm/portfile.cmake` and commit it. Then write the port into `versions/`, and commit and merge that too:
+
+   ```bash
+   mkdir -p versions && [ -f versions/baseline.json ] || echo '{"default":{}}' > versions/baseline.json
+   $VCPKG_ROOT/vcpkg x-add-version --all --x-builtin-ports-root=./ports --x-builtin-registry-versions-dir=./versions
+   ```
+
+   `versions/` names each port by the git hash of its folder, so the port's files must be committed first, and never change for a version that is out: a fix raises `port-version`.
+4. Put the hash of the merged commit in the release notes, as the baseline for `vcpkg-configuration.json`, and try it in an empty project.
 
 ## Profiling with Tracy
 

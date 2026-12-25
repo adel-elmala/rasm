@@ -159,6 +159,8 @@ target_link_libraries(my_app PRIVATE rasm::rasm)   # or: rasm::renderer
 | `rasm::renderer` | The `Renderer` alone, for your own window and assets, with no SDL or loader libraries |
 | `rasm::c` | The C API as a shared library (`rasm::c_renderer` for the renderer alone) |
 
+From release 0.2.0 on, vcpkg can build RASM for you, with this repository as a registry: see [With vcpkg](docs/build_guide.md#with-vcpkg).
+
 Shaders are compiled at run time, so copy RASM's `shaders/` folder next to your executable. The [getting started page](docs/api/index.html) covers this, the dependencies your project needs, and `add_subdirectory` as another way to add RASM.
 
 A minimal program:

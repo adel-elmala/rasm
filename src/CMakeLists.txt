@@ -343,7 +343,7 @@ set_source_files_properties("thirdparty_impl.cpp" "thirdparty_loaders_impl.cpp" 
 # A Debug build optimizes them: image decoding, mip chains and glTF parsing are most of a Debug start without it, and
 # RASM's own code stays as easy to debug. meshoptimizer the same way, by its Release library; on Windows a Debug build
 # cannot link that one (another C++ runtime).
-set_property(SOURCE "thirdparty_impl.cpp" "thirdparty_loaders_impl.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+set_property(SOURCE "thirdparty_impl.cpp" "thirdparty_loaders_impl.cpp" APPEND PROPERTY COMPILE_OPTIONS "$<$<AND:$<CONFIG:Debug>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-O2>")
 if (NOT WIN32)
     set_target_properties(meshoptimizer::meshoptimizer PROPERTIES MAP_IMPORTED_CONFIG_DEBUG Release)
 endif()
