@@ -1318,7 +1318,7 @@ void destroySwapchain(const WindowHandle&amp; window);</pre>
 Format                     getSwapchainImageFormat(const WindowHandle&amp; window = {});
 glm::uvec2                 getSwapchainExtent(const WindowHandle&amp; window = {});</pre>
   <div class="body">
-    <p>A window's swapchain (an invalid handle: the main window's): its image handles (they change when it is re-created), its color format (RASM asks for <code>B8G8R8A8_SRGB</code>), and its size in pixels. Use the format for render targets and pipelines that should match the swapchain.</p>
+    <p>A window's swapchain (an invalid handle: the main window's): its image handles (they change when it is re-created), its color format (RASM asks for <code>B8G8R8A8_SRGB</code>, then <code>R8G8B8A8_SRGB</code>, then their UNORM formats with a warning, whose image is too dark), and its size in pixels. Use the format for render targets and pipelines that should match the swapchain.</p>
   </div>
 </div>
 

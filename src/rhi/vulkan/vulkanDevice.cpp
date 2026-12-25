@@ -180,14 +180,12 @@ namespace rasm::rhi
                 .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
                 .pNext = &enabledVk11Features,
                 .drawIndirectCount = VK_TRUE,
-                .storagePushConstant8 = VK_TRUE,
                 .shaderInt8 = VK_TRUE,
                 .descriptorIndexing = VK_TRUE,
                 .shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
                 .descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
                 .descriptorBindingStorageImageUpdateAfterBind = VK_TRUE,
                 .descriptorBindingPartiallyBound = VK_TRUE,
-                .descriptorBindingVariableDescriptorCount = VK_TRUE,
                 .runtimeDescriptorArray = VK_TRUE,
                 .scalarBlockLayout = VK_TRUE,
                 .hostQueryReset = VK_TRUE,
@@ -577,6 +575,9 @@ namespace rasm::rhi
         // mobile GPUs) every point is drawn by triangles.
         bufferInt64Atomics = physicalDevice.enable_extension_features_if_present(VkPhysicalDeviceVulkan12Features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .shaderBufferInt64Atomics = VK_TRUE});
         spdlog::info("64-bit buffer atomics: {}.", bufferInt64Atomics ? "yes" : "no");
+        // RASM's shaders use no 8-bit push constant; an application's may, where the GPU has them.
+        const bool pushConstant8 = physicalDevice.enable_extension_features_if_present(VkPhysicalDeviceVulkan12Features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .storagePushConstant8 = VK_TRUE});
+        spdlog::info("8-bit push constants: {}.", pushConstant8 ? "yes" : "no");
         // Weighted blended transparency blends its targets differently (independentBlend), and its composite runs once
         // per sample of a multisampled target (sampleRateShading). Without the first, those materials are sorted; without
         // the second, the composite takes each pixel's mean.
@@ -1300,16 +1301,9 @@ namespace rasm::rhi
     DescriptorSet *VulkanDevice::allocateDescriptorSet(const std::string &name, DescriptorPool *pool, DescriptorSetLayout *layout)
     {
         auto *vkLayout = static_cast<VulkanDescriptorSetLayout *>(layout);
-        uint32_t variableDescCount = vkLayout->desc.count;
-
-        VkDescriptorSetVariableDescriptorCountAllocateInfo variableDescCountAI{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO,
-            .descriptorSetCount = 1,
-            .pDescriptorCounts = &variableDescCount};
 
         VkDescriptorSetAllocateInfo allocInfo{
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-            .pNext = &variableDescCountAI,
             .descriptorPool = static_cast<VulkanDescriptorPool *>(pool)->pool,
             .descriptorSetCount = 1,
             .pSetLayouts = &vkLayout->layout};
