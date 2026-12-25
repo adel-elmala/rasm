@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shader warm-up · RASM</title>
 <meta name="description" content="Compile every shader a frame can need before a frame asks for it: the finite set of variants, a queue for worker threads in the order of need, what a frame does when it asks first, one compiler session per thread and its memory, one parse per source, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/pipelineWarmup.h src/renderer/pipelineWarmup.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/picking.cpp src/core/workerPool.h src/core/workerPool.cpp include/rasm/types.h include/rasm/threadPriority.h src/core/threadPriority.cpp">
+<meta name="rasm-sources" content="src/renderer/pipelineWarmup.h src/renderer/pipelineWarmup.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/renderer/slangCompiler.h src/renderer/slangCompiler.cpp src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/picking.cpp src/core/workerPool.h src/core/workerPool.cpp include/rasm/types.h include/rasm/threadPriority.h src/core/threadPriority.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -33,42 +33,52 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Shader warm-up</h1>
-<p class="lead">A pipeline needs compiled shaders, and a shader compiler can take 100 ms for one. If the first frame that needs a pipeline also compiles it, that frame takes 100 ms: a hitch the user sees. This page shows how to compile every shader a frame can need on worker threads, before a frame asks for it, and what to do when a frame asks first. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A graphics pipeline needs compiled shaders, and a shader compiler can take 100 ms for one of them. If the first frame that needs a pipeline also compiles it, that frame takes 100 ms: a hitch, a stop that the user sees. This page shows how to compile every shader a frame can need on worker threads, before a frame asks for it, and what to do when a frame asks first. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Why does a program stop for a moment when something new appears on screen, and how can it compile its shaders without that stop?</p>
+  <p><b>Read first</b> <a href="shader-caching.html">Shader and pipeline caches</a> (what a compile makes, and how a disk keeps it for the next run) and <a href="job-system.html">Job systems and worker pools</a> (threads that take work from a queue).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>A shader compiled <b>in the frame that first needs it</b> stalls that frame for the whole compile. A cache on disk helps only the next run.</li>
     <li>The set of shaders an engine can need is <b>finite</b>: its passes, times their variants (alpha modes, kinds of target). List it, and queue it for <b>worker threads</b> at startup, <b>in the order the frames will ask</b>.</li>
-    <li>A frame that asks first: <b>ready</b>, it draws; <b>being compiled</b>, it waits for that one shader; <b>still queued</b>, it takes it off the queue and compiles it itself. An optional draw (a debug view) can skip frames instead.</li>
+    <li>A frame that asks first: <b>ready</b>, it draws; <b>being compiled</b>, it waits for that shader only; <b>still queued</b>, it takes it off the queue and compiles it itself. An optional draw (a debug view) can skip frames instead.</li>
     <li>A compiler that is not thread-safe needs <b>one session per thread</b>. Each costs memory, so free them when the queue is empty.</li>
-    <li>Several entry points of one source share one <b>parse</b>: compile them together on one thread.</li>
+    <li>Several entry points (the functions a pipeline starts at) of one source share one <b>parse</b>: compile them together on one thread.</li>
   </ul>
 </div>
 
 <h2 id="hitch"><span class="n">1</span>A frame that compiles</h2>
-<p>Frames take 1 ms. Then a new kind of object arrives, its pipeline is made in that frame, and the compile takes 95 ms.</p>
+<p>A display that shows 60 frames per second gives each frame 16 ms. Most frames below need far less. Then something new arrives, its pipeline is made in that frame, and the frame also pays for the compile.</p>
+<div class="legend">
+  <span><i class="gpu"></i>a normal frame</span>
+  <span><i class="bad"></i>a frame that compiles</span>
+</div>
 <figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="Frame times over a run. Most frames are 1 ms tall. Three frames are tall: the first frame, the first see-through draw and the first animated model, each with a compile inside.">
-    <rect x="60" y="20" width="680" height="140" class="zone"/>
-    <line x1="60" y1="140" x2="740" y2="140" class="arrow"/>
-    <text x="52" y="144" class="end small">0</text>
-    <line x1="60" y1="117" x2="740" y2="117" class="grid"/>
-    <text x="52" y="121" class="end small">16 ms</text>
-    <path d="M70,139V138M80,139V138M90,139V138M100,139V138M110,139V138M120,139V138M140,139V138M150,139V138M160,139V138M170,139V138M180,139V138M190,139V138M200,139V138M220,139V138M240,139V138M260,139V138M280,139V138M300,139V138M320,139V138M340,139V138M360,139V138M380,139V138M400,139V138M420,139V138M440,139V138M460,139V138M480,139V138M500,139V138M540,139V138M560,139V138M580,139V138M600,139V138M620,139V138M640,139V138M660,139V138M680,139V138M700,139V138M720,139V138" class="arrow gpu"/>
-    <rect x="64" y="30" width="10" height="110" class="bad"/>
-    <text x="80" y="40" class="small t-bad">first frame: 6 compiles</text>
-    <rect x="206" y="82" width="10" height="58" class="bad"/>
-    <text x="222" y="92" class="small t-bad">first see-through draw: 70 ms</text>
-    <rect x="516" y="68" width="10" height="72" class="bad"/>
-    <text x="532" y="78" class="small t-bad">first animated model: 95 ms</text>
-    <text x="400" y="182" class="mid small">time →</text>
+  <svg viewBox="0 0 760 190" role="img" aria-label="Frame times over a run, one bar per frame. Most frames are far below the 16 ms line. Four frames are tall: the first frame with 320 ms, the first shadow with 60 ms, the first see-through draw with 150 ms and the first animated model with 140 ms, each with compiles inside.">
+    <rect x="60" y="20" width="690" height="130" class="zone"/>
+    <line x1="60" y1="140" x2="750" y2="140" class="arrow"/>
+    <line x1="60" y1="134.7" x2="750" y2="134.7" class="grid"/>
+    <text x="52" y="138" class="end small">16 ms</text>
+    <path d="M90,139V137M110,139V137M130,139V137M150,139V137M170,139V137M190,139V137M210,139V137M230,139V137M270,139V137M290,139V137M310,139V137M330,139V137M350,139V137M370,139V137M390,139V137M430,139V137M450,139V137M470,139V137M490,139V137M510,139V137M530,139V137M550,139V137M570,139V137M610,139V137M630,139V137M650,139V137M670,139V137M690,139V137M710,139V137M730,139V137" class="arrow gpu"/>
+    <rect x="65" y="34.4" width="10" height="105.6" class="bad"/>
+    <text x="82" y="46" class="small t-bad">first frame: 320 ms</text>
+    <rect x="245" y="120.2" width="10" height="19.8" class="bad"/>
+    <text x="250" y="110" class="mid small t-bad">first shadow: 60 ms</text>
+    <rect x="405" y="90.5" width="10" height="49.5" class="bad"/>
+    <text x="410" y="80" class="mid small t-bad">first see-through draw: 150 ms</text>
+    <rect x="585" y="93.8" width="10" height="46.2" class="bad"/>
+    <text x="590" y="83" class="mid small t-bad">first animated model: 140 ms</text>
+    <text x="405" y="174" class="mid small">frame after frame →</text>
   </svg>
-  <figcaption>The cost comes at first use, which can be minutes into a run. The disk cache removes it on the next run only.</figcaption>
+  <figcaption>The four stops are the ones of <a href="#queue">the lab</a> below without workers. The cost comes at first use, which can be minutes into a run. A cache on disk removes it on the next run only.</figcaption>
 </figure>
 
 <h2 id="finite"><span class="n">2</span>The set is finite</h2>
-<p>An engine does not compile arbitrary shaders. It compiles its own passes, each in a few variants. Count them, and the list fits in a table.</p>
+<p>To compile a shader early, the program must know it early. That is possible, because an engine does not compile arbitrary shaders. It compiles its own passes, each in a few <b>variants</b>: copies of one source with other options. Four kinds of choice make the whole list:</p>
 <div class="vgrid two">
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A row of passes: culling, opaque, sky, tone map, each a box.">
@@ -78,7 +88,7 @@
       <rect x="178" y="44" width="50" height="40" rx="4" class="shader"/><text x="203" y="68" class="mid small">tone</text>
     </svg>
     <h4>Passes</h4>
-    <p>Each pass has one shader, or one per stage: compute, or vertex and fragment.</p>
+    <p>Each pass has one compute shader, or one shader per stage: vertex and fragment.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="One shader in three variants: opaque, cut-out and see-through.">
@@ -96,7 +106,7 @@
       <rect x="170" y="40" width="56" height="44" class="mem"/><text x="198" y="66" class="mid small">+ motion</text><text x="198" y="104" class="mid small">TAA</text>
     </svg>
     <h4>Variants by target</h4>
-    <p>Each kind of target the scene draws into needs its own output code: one shader per kind.</p>
+    <p>The image the scene is drawn into can have several samples (MSAA) or a second image for motion (TAA). Each kind needs its own output code.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A debug view and a pick: rare variants.">
@@ -107,18 +117,78 @@
     <p>Debug views, picking: known, but a run may never need them. Queue them last, or only when asked.</p>
   </div>
 </div>
-<div class="callout"><strong>Formats do not count.</strong> A pipeline depends on the target's formats, but its shader code does not. Warm the shaders; the pipeline objects themselves are then quick to make from the driver's cache.</div>
+<div class="callout">
+  <strong>Formats rarely count</strong>
+  <p>A pipeline depends on the exact formats of its target. Its shader code usually does not. So warm the shaders. A pipeline object is made later, when a draw needs it. That is quick when the driver's own cache has it. On a first run the driver still does its own part of the compile there.</p>
+</div>
 
 <h2 id="queue"><span class="n">3</span>A queue for worker threads</h2>
-<p>At startup the program puts the whole list in a queue, in the order the frames will ask: first what the first frame draws, then what a scene adds later, rare variants last. Worker threads take shaders from the front. The main thread starts its frames at once.</p>
+<p>At startup the program puts the whole list in a queue and starts its frames at once. Worker threads take shaders from the front of the queue.</p>
 <ol class="flow">
-  <li class="cpu">startup: list every shader, in the order of need</li>
-  <li class="shader">workers take the front of the queue and compile</li>
-  <li class="mem">each result goes to memory and to the disk cache</li>
-  <li class="cpu">a frame makes its pipeline from the result: no compile</li>
+  <li class="cpu"><b>List</b><span>every shader, at startup</span></li>
+  <li class="shader"><b>Compile</b><span>a free worker takes the front of the queue</span></li>
+  <li class="mem"><b>Keep</b><span>in memory, and in the cache on disk</span></li>
+  <li class="cpu"><b>Use</b><span>a frame makes its pipeline from the result</span></li>
 </ol>
+<p>The order of the queue matters. Below, two workers compile the same list in two orders. The first frame needs the tone map, the culling and the opaque shaders.</p>
+<div class="legend">
+  <span><i class="mem"></i>a thread makes its compiler session</span>
+  <span><i class="shader"></i>it compiles (the paler part: it reads the source)</span>
+  <span><i class="bad"></i>the frame waits</span>
+</div>
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="In the order of need: the two workers start with the tone map and culling, then opaque. The first frame waits 250 ms. See-through, shadow, animate, skin and picking follow while frames run.">
+      <text x="46" y="31" class="end small">frame</text><text x="46" y="75" class="end small">w 1</text><text x="46" y="115" class="end small">w 2</text>
+      <rect x="52" y="60" width="30" height="22" class="mem"/>
+      <rect x="82" y="60" width="10" height="22" class="shader o-50"/><rect x="92" y="60" width="10" height="22" class="shader"/>
+      <rect x="52" y="100" width="30" height="22" class="mem"/>
+      <rect x="82" y="100" width="15" height="22" class="shader o-50"/><rect x="97" y="100" width="20" height="22" class="shader"/><text x="99.5" y="96" class="mid small">culling</text>
+      <rect x="52" y="16" width="50" height="22" class="bad"/><text x="77" y="31" class="mid small">waits</text>
+      <rect x="102" y="60" width="30" height="22" class="shader o-50"/><rect x="132" y="60" width="45" height="22" class="shader"/><text x="139.5" y="56" class="mid small">opaque</text>
+      <rect x="102" y="16" width="15" height="22" class="bad"/>
+      <rect x="117" y="100" width="30" height="22" class="shader o-50"/><rect x="147" y="100" width="45" height="22" class="shader"/><text x="154.5" y="96" class="mid small">see-through</text>
+      <rect x="117" y="16" width="60" height="22" class="bad"/><text x="147" y="31" class="mid small">waits</text>
+      <rect x="177" y="60" width="10" height="22" class="shader o-50"/><rect x="187" y="60" width="20" height="22" class="shader"/><text x="192" y="56" class="mid small">shadow</text>
+      <rect x="192" y="100" width="20" height="22" class="shader o-50"/><rect x="212" y="100" width="15" height="22" class="shader"/><text x="209.5" y="96" class="mid small">animate</text>
+      <rect x="207" y="60" width="20" height="22" class="shader o-50"/><rect x="227" y="60" width="15" height="22" class="shader"/><text x="224.5" y="56" class="mid small">skin</text>
+      <rect x="227" y="100" width="30" height="22" class="shader o-50"/><rect x="257" y="100" width="45" height="22" class="shader"/><text x="264.5" y="96" class="mid small">picking</text>
+      <text x="184" y="31" class="small t-ok">250 ms, then smooth</text>
+    </svg>
+    <h4>In the order of need</h4>
+    <p>First what the first frame draws, then what a scene adds later. What a run may never ask for (picking) comes last.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Reversed: the two workers start with picking, skin, animate and shadow. The first frame has to make its own session and compile the tone map, culling and part of opaque by itself. It takes 370 ms.">
+      <text x="46" y="31" class="end small">frame</text><text x="46" y="75" class="end small">w 1</text><text x="46" y="115" class="end small">w 2</text>
+      <rect x="52" y="60" width="30" height="22" class="mem"/>
+      <rect x="82" y="60" width="30" height="22" class="shader o-50"/><rect x="112" y="60" width="45" height="22" class="shader"/><text x="119.5" y="56" class="mid small">picking</text>
+      <rect x="52" y="100" width="30" height="22" class="mem"/>
+      <rect x="82" y="100" width="20" height="22" class="shader o-50"/><rect x="102" y="100" width="15" height="22" class="shader"/><text x="99.5" y="96" class="mid small">skin</text>
+      <rect x="52" y="16" width="30" height="22" class="mem"/>
+      <rect x="82" y="16" width="10" height="22" class="shader o-50"/><rect x="92" y="16" width="10" height="22" class="shader"/>
+      <rect x="102" y="16" width="15" height="22" class="shader o-50"/><rect x="117" y="16" width="20" height="22" class="shader"/><text x="119.5" y="12" class="mid small">culling</text>
+      <rect x="117" y="100" width="20" height="22" class="shader o-50"/><rect x="137" y="100" width="15" height="22" class="shader"/>
+      <rect x="137" y="16" width="30" height="22" class="shader o-50"/><rect x="167" y="16" width="20" height="22" class="shader"/><text x="162" y="12" class="mid small">opaque</text>
+      <rect x="152" y="100" width="10" height="22" class="shader o-50"/><rect x="162" y="100" width="20" height="22" class="shader"/><text x="167" y="96" class="mid small">shadow</text>
+      <rect x="157" y="60" width="30" height="22" class="shader o-50"/><rect x="187" y="60" width="45" height="22" class="shader"/><text x="194.5" y="56" class="mid small">see-through</text>
+      <rect x="182" y="100" width="30" height="22" class="shader o-50"/><rect x="212" y="100" width="25" height="22" class="shader"/><text x="209.5" y="96" class="mid small">opaque</text>
+      <rect x="187" y="16" width="50" height="22" class="bad"/><text x="212" y="31" class="mid small">waits</text>
+      <text x="244" y="31" class="small t-bad">370 ms</text>
+    </svg>
+    <h4>Reversed</h4>
+    <p>The workers are busy with shaders nobody needs yet. The first frame compiles most of its own.</p>
+  </div>
+</div>
+<p>Now try it. The lab runs the same rules for a run of one second. A shadow arrives after 300 ms, a see-through object after 400 ms and an animated model after 600 ms.</p>
+<div class="legend">
+  <span><i class="mem"></i>makes a compiler session</span>
+  <span><i class="shader"></i>compiles</span>
+  <span><i class="bad"></i>a frame waits for a worker</span>
+  <span><i class="cpu"></i>a frame starts</span>
+</div>
 <figure class="lab" data-lab="warmup-queue" data-title="Warm up the shaders">
-  <figcaption>Set the workers to 0 to see compiles at first use. Then add workers, and reverse the queue to see why its order matters. Purple bars are compiles, amber ones a worker making its compiler session; red marks are frames that waited.</figcaption>
+  <figcaption>Set the workers to 0 to see compiles at first use. Then add workers, and do the three tasks above. The start values, one worker and the order of need, are the ones the <a href="#example">worked example</a> goes through by hand.</figcaption>
 </figure>
 
 <h2 id="asks-first"><span class="n">4</span>When a frame asks first</h2>
@@ -127,11 +197,11 @@
   <div class="vcard good">
     <svg viewBox="0 0 240 130" role="img" aria-label="The shader is ready in memory; the frame draws at once.">
       <rect x="20" y="50" width="80" height="30" rx="4" class="shader"/><text x="60" y="70" class="mid small">ready</text>
-      <line x1="104" y1="65" x2="150" y2="65" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="100" y1="65" x2="156" y2="65" class="arrow ok" marker-end="url(#ah-ok)"/>
       <rect x="156" y="52" width="64" height="26" rx="4" class="cpu"/><text x="188" y="69" class="mid small">draw</text>
     </svg>
     <h4>Ready</h4>
-    <p>The frame takes the code from memory and makes the pipeline: well under a millisecond.</p>
+    <p>The frame takes the code from memory and makes the pipeline. No compile runs in this frame.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A worker compiles the shader; the frame waits for that one shader only.">
@@ -140,12 +210,12 @@
       <rect x="164" y="76" width="56" height="22" rx="4" class="cpu"/><text x="192" y="91" class="mid small">draw</text>
     </svg>
     <h4>Being compiled</h4>
-    <p>The frame waits for that one shader. The others go on in parallel, so the wait is at most one compile.</p>
+    <p>The frame waits for that shader only. The worker does the shaders of one source in a row (section 6), so the wait is at most the work on that source, plus the worker's session if it still has to make one.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The shader is still in the queue; the main thread takes it out and compiles it itself.">
       <rect x="20" y="30" width="30" height="22" class="shader o-50"/><rect x="54" y="30" width="30" height="22" class="shader o-50"/><rect x="88" y="30" width="30" height="22" class="hot"/>
-      <path d="M103,54 C103,74 80,74 80,86" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M103,54 C103,74 80,74 80,88" class="arrow hot" marker-end="url(#ah-hot)"/>
       <rect x="20" y="88" width="120" height="22" rx="4" class="shader"/><text x="80" y="103" class="mid small">main compiles it</text>
     </svg>
     <h4>Still queued</h4>
@@ -153,18 +223,21 @@
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A debug view not ready: the frame draws the normal image instead and asks again next frame.">
-      <rect x="20" y="36" width="80" height="56" rx="4" class="solid"/><text x="60" y="68" class="mid small">shaded</text>
-      <line x1="104" y1="64" x2="136" y2="64" class="arrow dashed" marker-end="url(#ah)"/>
-      <rect x="140" y="36" width="80" height="56" rx="4" class="zone"/><text x="180" y="68" class="mid small">debug</text>
+      <rect x="20" y="36" width="80" height="56" rx="4" class="solid"/><text x="60" y="110" class="mid small">shaded</text>
+      <line x1="100" y1="64" x2="140" y2="64" class="arrow dashed" marker-end="url(#ah)"/>
+      <rect x="140" y="36" width="80" height="56" rx="4" class="zone"/><text x="180" y="110" class="mid small">debug</text>
     </svg>
     <h4>Optional: skip a frame</h4>
     <p>A debug view or an overlay keeps its old picture until its shaders are ready. A scene draw never does: an object would be missing.</p>
   </div>
 </div>
-<div class="callout rule"><strong>Never drop a scene draw.</strong> A missing object for one frame is a visible pop. A frame that cannot draw an object without a shader waits for it.</div>
+<div class="callout rule">
+  <strong>Never drop a scene draw</strong>
+  <p>An object that is missing for one frame is a flicker that the user sees. So a frame that needs a shader for an object waits for it.</p>
+</div>
 
 <h2 id="sessions"><span class="n">5</span>One compiler session per thread</h2>
-<p>Many shader compilers keep their state in a session that only one thread may use at a time. Workers cannot share it. Each worker makes its own, the first time it compiles. A session holds the compiler's built-in modules, which are large.</p>
+<p>Many shader compilers keep their state in a <b>session</b>: an object that only one thread may use at a time. Workers that compile at the same time cannot share one, so each has its own, made at its first compile. A session holds the compiler's built-in modules, which are large.</p>
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="Four worker threads, each with its own compiler session of about 100 MB. The sessions live while the queue has work, then go.">
     <text x="20" y="24" class="title">While the queue has work</text>
@@ -179,11 +252,11 @@
     <text x="20" y="128" class="title">Queue empty</text>
     <rect x="20" y="136" width="700" height="22" rx="4" class="zone"/><text x="370" y="151" class="mid small">sessions freed: the workers keep only their threads</text>
   </svg>
-  <figcaption>More workers finish sooner and cost more memory for that time. A warm cache needs no compile, so it makes no session at all.</figcaption>
+  <figcaption>More workers finish sooner and cost more memory for that time. When every shader is already in the cache on disk, nothing is compiled, so no session is made at all.</figcaption>
 </figure>
 
 <h2 id="one-parse"><span class="n">6</span>One parse per source</h2>
-<p>Most of a compile is reading the source: parse it and check its types. The vertex and fragment stages of one pipeline, or the entry points of one compute file, share that source. Compiled apart, each stage parses it again.</p>
+<p>A large part of a compile is reading the source: the compiler <b>parses</b> it (turns the text into a tree) and checks its types. The vertex and fragment stages of one pipeline, or the entry points of one compute file, share that source. Compiled apart, each stage pays for the parse again.</p>
 <div class="split">
   <div class="bad">
     <h4>Each entry point alone</h4>
@@ -203,19 +276,156 @@
     </svg>
   </div>
 </div>
-<p>So a worker that takes a shader also takes the other queued shaders of the same source and compiles them in its session one after the other. The code it makes is the same as from a lone compile.</p>
+<p>So a worker that takes a shader also takes the other queued shaders of the same source, and compiles them in its session one after the other. Note that a variant with another <code class="lang-text">#define</code> line is another source: its text is different, so it has its own parse.</p>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
-<dl class="pitfalls">
-  <div><dt>A warmed shader is compiled again at first use</dt><dd>The warm-up asked for it under another key: other <code class="lang-text">#define</code> lines, another order, another name. Build the source in one function that both sides call.</dd></div>
-  <div><dt>The first frames still wait</dt><dd>The queue is not in the order of need, or a new kind of target appears. Put what the first frame draws first, and move a new target's shaders to the front when it appears.</dd></div>
-  <div><dt>Memory jumps at the first start after an update</dt><dd>One compiler session per worker. Fewer workers cap it; free the sessions once the queue is empty.</dd></div>
-  <div><dt>The main thread stalls while waking workers</dt><dd>A woken worker at the main thread's priority can take its core (<a href="job-system.html#priority">Job systems</a>). Run the workers one level below.</dd></div>
-  <div><dt>Closing the program during the warm-up hangs or crashes</dt><dd>Drop the queued compiles, let the running ones end, join the threads, then free the sessions they used.</dd></div>
-</dl>
+<h2 id="example"><span class="n">7</span>Worked example: one worker, by hand</h2>
+<p>These are the start values of <a href="#queue">the lab</a>: one worker, and the queue in the order of need. The times are round example values, about as large as those of a real compiler. A session takes 60 ms to make.</p>
+<div class="table-wrap">
+<table>
+  <tr><th>Source, in queue order</th><th>Parse</th><th>Code per entry point</th><th>Total</th><th>A frame needs it</th></tr>
+  <tr><td>tone map</td><td>20</td><td>10 + 10</td><td>40 ms</td><td>at 0 ms</td></tr>
+  <tr><td>culling</td><td>30</td><td>20 + 20</td><td>70 ms</td><td>at 0 ms</td></tr>
+  <tr><td>opaque</td><td>60</td><td>40 + 50</td><td>150 ms</td><td>at 0 ms</td></tr>
+  <tr><td>see-through</td><td>60</td><td>40 + 50</td><td>150 ms</td><td>from 400 ms</td></tr>
+  <tr><td>shadow</td><td>20</td><td>20 + 20</td><td>60 ms</td><td>from 300 ms</td></tr>
+  <tr><td>animate</td><td>40</td><td>30</td><td>70 ms</td><td>from 600 ms</td></tr>
+  <tr><td>skin</td><td>40</td><td>30</td><td>70 ms</td><td>from 600 ms</td></tr>
+  <tr><td>picking</td><td>60</td><td>40 + 50</td><td>150 ms</td><td>never in this run</td></tr>
+</table>
+</div>
+<p>The worker's lane is a sum. The session ends at 60, the tone map at 60 + 40 = 100, culling at 100 + 70 = 170, opaque at 170 + 150 = 320, see-through at 320 + 150 = 470. The next frame starts 16 ms after the one before is done.</p>
+<div class="legend">
+  <span><i class="mem"></i>makes a session</span>
+  <span><i class="shader"></i>compiles (paler: parses)</span>
+  <span><i class="bad"></i>waits for the worker</span>
+</div>
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="Two lanes over time. The worker makes a session until 60 ms, then compiles the tone map until 100, culling until 170, opaque until 320, see-through until 470, animate until 540, skin until 610 and picking until 760. The main thread waits until 320, compiles the shadow shaders itself from 336 to 456, and waits again from 600 to 610.">
+    <text x="72" y="62" class="end small">main</text>
+    <text x="72" y="148" class="end small">worker</text>
+    <rect x="80" y="126" width="51" height="36" class="mem"/><text x="105.5" y="148" class="mid small">session</text>
+    <rect x="131" y="126" width="17" height="36" class="shader o-50"/><rect x="148" y="126" width="17" height="36" class="shader"/><text x="148" y="122" class="mid small">tone map</text>
+    <rect x="80" y="40" width="85" height="36" class="bad"/><text x="122.5" y="62" class="mid small">waits</text>
+    <rect x="165" y="126" width="25.5" height="36" class="shader o-50"/><rect x="190.5" y="126" width="34" height="36" class="shader"/><text x="194.8" y="122" class="mid small">culling</text>
+    <rect x="165" y="40" width="59.5" height="36" class="bad"/><text x="194.8" y="62" class="mid small">waits</text>
+    <rect x="224.5" y="126" width="51" height="36" class="shader o-50"/><rect x="275.5" y="126" width="76.5" height="36" class="shader"/><text x="288.3" y="122" class="mid small">opaque</text>
+    <rect x="224.5" y="40" width="127.5" height="36" class="bad"/><text x="288.3" y="62" class="mid small">waits</text>
+    <rect x="352" y="126" width="51" height="36" class="shader o-50"/><rect x="403" y="126" width="76.5" height="36" class="shader"/><text x="415.8" y="122" class="mid small">see-through</text>
+    <rect x="365.6" y="40" width="51" height="36" class="mem"/><text x="391.1" y="62" class="mid small">session</text>
+    <rect x="416.6" y="40" width="17" height="36" class="shader o-50"/><rect x="433.6" y="40" width="34" height="36" class="shader"/><text x="442.1" y="36" class="mid small">shadow</text>
+    <rect x="479.5" y="126" width="34" height="36" class="shader o-50"/><rect x="513.5" y="126" width="25.5" height="36" class="shader"/><text x="509.3" y="122" class="mid small">animate</text>
+    <rect x="539" y="126" width="34" height="36" class="shader o-50"/><rect x="573" y="126" width="25.5" height="36" class="shader"/><text x="568.8" y="122" class="mid small">skin</text>
+    <rect x="590" y="40" width="8.5" height="36" class="bad"/>
+    <rect x="598.5" y="126" width="51" height="36" class="shader o-50"/><rect x="649.5" y="126" width="76.5" height="36" class="shader"/><text x="662.3" y="122" class="mid small">picking</text>
+    <circle cx="96" cy="26" r="10" class="badge"/><text x="96" y="30" class="badge-n">1</text>
+    <circle cx="378" cy="26" r="10" class="badge"/><text x="378" y="30" class="badge-n">2</text>
+    <circle cx="481.2" cy="26" r="10" class="badge"/><text x="481.2" y="30" class="badge-n">3</text>
+    <circle cx="594" cy="26" r="10" class="badge"/><text x="594" y="30" class="badge-n">4</text>
+    <line x1="481.2" y1="38" x2="481.2" y2="76" class="arrow cpu"/>
+    <text x="352" y="92" class="mid small">320</text>
+    <text x="467.6" y="92" class="mid small">456</text>
+    <text x="598.5" y="92" class="mid small">610</text>
+    <path d="M80,164V172M165,164V172M224.5,164V172M352,164V172M479.5,164V172M539,164V172M598.5,164V172M726,164V172" class="grid"/>
+    <text x="80" y="188" class="mid small">0</text><text x="165" y="188" class="mid small">100</text><text x="224.5" y="188" class="mid small">170</text><text x="352" y="188" class="mid small">320</text><text x="479.5" y="188" class="mid small">470</text><text x="539" y="188" class="mid small">540</text><text x="598.5" y="188" class="mid small">610</text><text x="726" y="188" class="mid small">760 ms</text>
+    <text x="403" y="208" class="mid small t-faint">time</text>
+  </svg>
+  <figcaption>Four frames that ask for a shader. The other frames are left out: they need nothing new.</figcaption>
+</figure>
+<div class="table-wrap">
+<table>
+  <tr><th>Frame</th><th>It asks for</th><th>State</th><th>It does</th><th>Lost</th></tr>
+  <tr><td>1,&nbsp;at&nbsp;0&nbsp;ms</td><td>tone map, culling, opaque</td><td>each is being compiled when the frame gets to it</td><td>waits until 100, 170 and 320</td><td><b class="c-bad">320&nbsp;ms</b></td></tr>
+  <tr><td>2,&nbsp;at&nbsp;336&nbsp;ms</td><td>shadow</td><td>still queued: the worker is at see-through</td><td>takes it off the queue: session 60 + parse 20 + code 20 + 20</td><td><b class="c-bad">120&nbsp;ms</b></td></tr>
+  <tr><td>3,&nbsp;at&nbsp;472&nbsp;ms</td><td>see-through</td><td>ready since 470</td><td>draws</td><td><b class="c-ok">0 ms</b></td></tr>
+  <tr><td>4,&nbsp;at&nbsp;600&nbsp;ms</td><td>animate, skin</td><td>animate ready since 540, skin being compiled</td><td>waits for skin until 610</td><td><b>10 ms</b></td></tr>
+</table>
+</div>
+<p>One worker gives the first frame nothing: it does the same work in the same order, 60 + 40 + 70 + 150 = 320 ms. More workers do the three sources at the same time. But each source stays on one thread, after that thread's session. So the first frame can never be shorter than</p>
+<pre><code class="lang-text">session + its longest source = 60 + 150 = 210 ms</code></pre>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
-<p>The <code>ShaderCompiler</code> has a pool of shader workers (<code>WorkerPool</code>, named <samp>RASM shaders</samp>). At startup <code>Renderer::warmPipelines</code> queues every shader a frame can need; the pipelines are still made where a pass first needs them, and find their code ready. The list is a pure function, <code>listWarmupShaders</code>, of the config and the device's features (<code>ShaderCaps</code>), so <samp>rasm-cook shaders</samp> runs it too, over every variant, to cook a shader pack (<a href="asset-cooking.html#shader-pack">Asset cooking</a>).</p>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The warm-up asks with the lines A then B, the pass asks with B then A. The two texts are different, so the two keys are different.">
+      <rect x="14" y="26" width="92" height="50" rx="4" class="shader"/><text x="60" y="46" class="mid mono small">#define A</text><text x="60" y="64" class="mid mono small">#define B</text>
+      <rect x="134" y="26" width="92" height="50" rx="4" class="bad"/><text x="180" y="46" class="mid mono small">#define B</text><text x="180" y="64" class="mid mono small">#define A</text>
+      <text x="120" y="57" class="mid big t-bad">≠</text>
+      <text x="60" y="98" class="mid small">warmed</text><text x="180" y="98" class="mid small">asked for</text>
+      <text x="120" y="120" class="mid small t-bad">compiled a second time, in a frame</text>
+    </svg>
+    <h4>A warmed shader still stops a frame</h4>
+    <p>The pass asks for it under another key: other option lines, another order, another name.</p>
+    <p class="cost"><b>Fix:</b> build the source in one function that both sides call, and log every compile on the main thread.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A queue of six shaders. The one the frame asks for is the last.">
+      <text x="14" y="30" class="small">front</text>
+      <rect x="14"  y="40" width="30" height="30" class="shader o-50"/><rect x="50"  y="40" width="30" height="30" class="shader o-50"/><rect x="86"  y="40" width="30" height="30" class="shader o-50"/><rect x="122" y="40" width="30" height="30" class="shader o-50"/><rect x="158" y="40" width="30" height="30" class="shader o-50"/><rect x="194" y="40" width="30" height="30" class="bad"/>
+      <line x1="209" y1="104" x2="209" y2="74" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="198" y="100" class="end small t-bad">the frame needs this one now</text>
+    </svg>
+    <h4>The first frames still wait</h4>
+    <p>The queue is not in the order of need, or a new kind of target appears in the middle of a run.</p>
+    <p class="cost"><b>Fix:</b> queue what the first frame draws first; move a new target's shaders to the front.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Memory over time: low, then a block of eight sessions, then low again.">
+      <line x1="20" y1="106" x2="228" y2="106" class="arrow" marker-end="url(#ah)"/>
+      <rect x="22" y="84" width="196" height="22" class="zone"/>
+      <path d="M50,24h70v7.5h-70zM50,31.5h70v7.5h-70zM50,39h70v7.5h-70zM50,46.5h70v7.5h-70zM50,54h70v7.5h-70zM50,61.5h70v7.5h-70zM50,69h70v7.5h-70zM50,76.5h70v7.5h-70z" class="mem"/>
+      <text x="128" y="48" class="small t-mem">8 sessions,</text><text x="128" y="64" class="small t-mem">~100 MB each</text>
+      <text x="220" y="124" class="end small">time</text>
+    </svg>
+    <h4>Memory jumps after an update</h4>
+    <p>The update changed the shaders, so the cache on disk misses and every worker makes a session.</p>
+    <p class="cost"><b>Fix:</b> cap the workers, and free the sessions once the queue is empty.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One processor core over time: the main thread runs, a woken worker takes the core, the main thread runs again later.">
+      <text x="14" y="34" class="small">one core</text>
+      <rect x="14" y="44" width="60" height="30" class="cpu"/><text x="44" y="63" class="mid small">main</text>
+      <rect x="74" y="44" width="92" height="30" class="shader"/><text x="120" y="63" class="mid small">worker</text>
+      <rect x="166" y="44" width="60" height="30" class="cpu"/><text x="196" y="63" class="mid small">main</text>
+      <line x1="76" y1="90" x2="164" y2="90" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+      <text x="120" y="110" class="mid small t-bad">the frame stands still</text>
+    </svg>
+    <h4>Waking a worker stops the frame</h4>
+    <p>A worker with the main thread's priority can take the core the main thread runs on.</p>
+    <p class="cost"><b>Fix:</b> run the workers one priority level lower (<a href="job-system.html#priority">Job systems</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program ends and frees the session while a worker still compiles in it.">
+      <text x="14" y="28" class="small">worker</text>
+      <rect x="14" y="36" width="196" height="24" class="shader"/><text x="66" y="52" class="mid small">compiling</text>
+      <text x="14" y="82" class="small">session</text>
+      <rect x="14" y="90" width="106" height="24" class="mem"/>
+      <rect x="120" y="90" width="90" height="24" class="bad"/><text x="165" y="106" class="mid small">freed</text>
+      <line x1="120" y1="14" x2="120" y2="122" class="arrow bad dashed"/>
+      <text x="128" y="24" class="small t-bad">the user quits</text>
+    </svg>
+    <h4>A crash or a hang at exit</h4>
+    <p>The program frees what a running compile still uses, or waits for a queue that nobody empties.</p>
+    <p class="cost"><b>Fix:</b> drop the queued compiles, let the running ones end, join the threads, then free the sessions.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+<p>Answer first, then open.</p>
+<details class="quiz">
+  <summary>In the worked example the first frame can never be shorter than 210 ms. You may now compile the opaque vertex and fragment shaders on two different workers. How short can it get, and what does it cost?</summary>
+  <p>170 ms. The slower half is the fragment shader: session 60 + parse 60 + code 50 = 170. The vertex shader takes 60 + 60 + 40 = 160 beside it. The cost is one more parse of 60 ms and a session for one more worker. It helps only while a worker has nothing else to do.</p>
+</details>
+<details class="quiz">
+  <summary>One worker did not make the first frame shorter. Is a warm-up with one worker of any use?</summary>
+  <p>Yes. Without workers the later frames lose 60, 150 and 140 ms (set the lab to 0). With one worker they lose 120, 0 and 10: the worker goes on while frames run. The big loss is only at the shadow, which is still queued when its frame asks. The more time passes before something new arrives, the more a slow warm-up is as good as a fast one.</p>
+</details>
+<details class="quiz">
+  <summary>The program starts a second time and every shader is in the cache on disk. How much memory do the compiler sessions of 8 workers take?</summary>
+  <p>None. A session is made for the first miss, not for the first shader. All 8 workers only read files, so no session exists. If you make the sessions when the threads start, every run pays about 800 MB for nothing.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<p>The <code>ShaderCompiler</code> has a pool of shader workers (<code>WorkerPool</code>, named <samp>RASM shaders</samp>). At startup <code>Renderer::warmPipelines</code> queues every shader a frame can need. The pipelines are still made where a pass first needs them, and find their code ready.</p>
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="At startup warmPipelines queues the shaders for the shader workers. createSceneView queues a new kind of target's shaders first. A pass calls compileFromString, which takes the code from memory, waits for a running compile, or takes a queued one off the queue and compiles it on the main thread.">
     <rect x="20" y="20" width="200" height="56" rx="6" class="cpu"/><text x="120" y="42" class="mid small">Renderer constructor</text><text x="120" y="62" class="mid small mono">warmPipelines()</text>
@@ -223,48 +433,75 @@
     <rect x="280" y="40" width="200" height="90" rx="6" class="zone"/><text x="380" y="60" class="mid small title">queue</text>
     <rect x="296" y="72" width="24" height="18" class="shader"/><rect x="324" y="72" width="24" height="18" class="shader"/><rect x="352" y="72" width="24" height="18" class="shader"/><rect x="380" y="72" width="24" height="18" class="shader o-50"/><rect x="408" y="72" width="24" height="18" class="shader o-50"/><rect x="436" y="72" width="24" height="18" class="shader o-25"/>
     <text x="380" y="112" class="mid small">front: needed first</text>
-    <line x1="220" y1="48" x2="276" y2="70" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="220" y1="124" x2="276" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="220" y1="48" x2="280" y2="70" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="220" y1="124" x2="280" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="540" y="20" width="200" height="110" rx="6" class="shader o-25"/><text x="640" y="40" class="mid small title">RASM shaders workers</text>
     <text x="640" y="62" class="mid small">a Slang session each,</text><text x="640" y="78" class="mid small">made on a miss</text><text x="640" y="100" class="mid small">pack or disk cache → memory</text>
-    <line x1="480" y1="85" x2="536" y2="85" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <line x1="480" y1="85" x2="540" y2="85" class="arrow shader" marker-end="url(#ah-shader)"/>
     <rect x="280" y="180" width="460" height="56" rx="6" class="cpu"/><text x="510" y="200" class="mid small">a pass: <tspan class="mono">createScenePipeline</tspan> → <tspan class="mono">compileFromString</tspan></text><text x="510" y="222" class="mid small">ready: take it · running: wait for it · queued: compile it here</text>
-    <line x1="640" y1="130" x2="640" y2="176" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <line x1="640" y1="130" x2="640" y2="180" class="arrow shader" marker-end="url(#ah-shader)"/>
   </svg>
   <figcaption>Nothing new happens inside a frame on a warm run: every shader comes from the shader pack or the disk cache, read on a worker.</figcaption>
 </figure>
 
+<h3>What RASM chose</h3>
 <div class="table-wrap">
 <table>
-  <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>The list of shaders</td><td><samp>src/renderer/pipelineWarmup.cpp</samp>: <code>listWarmupShaders</code> (the computes, the shaded variants of the configured anti-aliasing from <code>listSceneShaders</code>, shadows, tone map, environment bake, blend sort, animation, labels, bloom, points; last the debug display, Inspect, the picks, the Export pass, the stats overlay and the UI), <code>listSceneShaders</code> for one kind of target and <code>listDebugShaders</code> for a debug view. <code>warmPipelines</code>, <code>warmScenePipelines</code> and <code>warmDebugPipelines</code> queue them for this device; a view on a new kind of target (TAA, MSAA) queues its variants first, from <code>createSceneView</code>. <code>listPackShaders</code> lists them all for every device, for the pack. They read the pass files through <code>readShaderFile</code>, which gives empty text under <code>RendererConfig::shaderPackOnly</code>: the requests then carry only their <code class="lang-text">#define</code> lines, which is what the pack's second key is made of.</td></tr>
-  <tr><td>Same key on both sides</td><td><code>getShaderVariant</code> builds a variant's source for the warm-up and for <code>createScenePipeline</code>, <code>createMeshScenePipeline</code> and the picks. A shader compiled on the main thread is counted in the shutdown line (<samp>Shaders: ... (N on the main thread)</samp>) and logged at debug level.</td></tr>
-  <tr><td>When a frame asks first</td><td><code>ShaderCompiler::compileFromString</code>: ready, waited for, or taken off the queue and compiled on the main thread. With <code>wait</code> false it returns <code>pending</code>: the debug views' pipelines do, and the view draws shaded until all of them are ready. <code>setDebugView</code> queues their shaders first (<code>warmDebugPipelines</code>). <code>Renderer::waitForLoads</code> also waits for the queue (<code>waitForPrefetches</code>).</td></tr>
-  <tr><td>Session per thread</td><td><code>SlangContext</code> (<samp>src/renderer/slangCompiler.h</samp>): a Slang global session and session per worker (slang.h: a global session is not thread-safe), made on the first miss of the pack and the cache, freed once no prefetch is open. The main thread has its own, made on its first compile.</td></tr>
-  <tr><td>One parse per source</td><td>A context keeps each module it loaded, named by the source's hash; <code>runPrefetch</code> takes the queued shaders of the same source with the one it takes. The SPIR-V is byte for byte the same.</td></tr>
-  <tr><td>Worker count</td><td><code>RendererConfig::shaderThreads</code> (and <code>EngineConfig</code>, <code class="lang-text">shader_threads</code> in the C API): 0 takes half the hardware threads, at most 8.</td></tr>
-  <tr><td>Thread priority</td><td><code>WorkerPool</code> threads call <code>lowerThreadPriority</code> (<a href="job-system.html#priority">Job systems</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>The list</td><td><code>listWarmupShaders</code>, a pure function of the config and the device's features (<code>ShaderCaps</code>). The order: the BRDF table, tone map, culling and lights; the shaded variants of the chosen anti-aliasing (<code>listSceneShaders</code>); shadows, environment, sort, animation, labels, bloom, points, glyphs, particles; last the debug display, the picks, the export, the stats overlay and the UI.</td></tr>
+  <tr><td>A new kind of target</td><td>A view with TAA, MSAA or an export queues its variants at the front, from <code>createSceneView</code>.</td></tr>
+  <tr><td>Debug views</td><td>Not in the startup list. <code>setDebugView</code> queues their shaders at the front, and the view draws shaded until all of them are ready (<code>pending</code>).</td></tr>
+  <tr><td>Workers</td><td><code>RendererConfig::shaderThreads</code>: 0 takes half the hardware threads, at most 8. They run at a lower priority (<code>lowerThreadPriority</code>).</td></tr>
+  <tr><td>Sessions</td><td>A <code>SlangContext</code>: a Slang global session and a session. A worker takes an idle one or makes one, only when the shader pack and the disk cache both miss. All are freed once no queued shader is open. The main thread has its own, made at its first compile and kept.</td></tr>
+  <tr><td>One parse</td><td><code>runPrefetch</code> takes the front of the queue and every queued shader of the same source. A context keeps each module it loaded, found by the source's hash.</td></tr>
+  <tr><td>Waiting for all</td><td><code>Renderer::waitForLoads</code> also waits for the queue (<code>waitForPrefetches</code>).</td></tr>
 </table>
 </div>
 
-<p>What the warm-up costs and saves, on the first start after a shader change (<samp>24_map_tiles --no-cache</samp>, Release, RTX 3060, 24 hardware threads; the memory falls back once the queue is empty, after about 1 s):</p>
+<h3>What it costs and saves</h3>
+<p>The first start after a shader change, measured with <samp>24_map_tiles --no-cache</samp>, a Release build, an RTX 3060 and 24 hardware threads. The memory falls back after about 1 s, once the queue is empty:</p>
 <div class="table-wrap">
 <table>
-  <tr><th>Shader threads</th><th>First frame</th><th>Longest later frame</th><th>Peak working set</th></tr>
-  <tr><td>none (before the warm-up: compiled at first use)</td><td>759 ms</td><td>451 ms, and more at each first use</td><td>510 MB</td></tr>
+  <tr><th>Shader threads</th><th>First frame</th><th>Longest later frame</th><th>Peak memory</th></tr>
+  <tr><td>no warm-up (compiled at first use)</td><td>759 ms</td><td>451 ms</td><td>510 MB</td></tr>
   <tr><td>2</td><td>323 ms</td><td>380 ms</td><td>808 MB</td></tr>
   <tr><td>4</td><td>302 ms</td><td>226 ms</td><td>1004 MB</td></tr>
   <tr><td>8 (the default here)</td><td>280 ms</td><td>84 ms</td><td>1381 MB</td></tr>
 </table>
 </div>
-<p>A warm run makes no session: same frames and startup as without the warm-up, and about 10 MB more memory.</p>
+<p>The table has the shape of the lab: after a few workers the first frame stops getting shorter, while the later frames and the memory still change. In the same scene, one parse per source took the compile time of all threads together from 8.3 s to 5.0 s. A run with a full disk cache makes no session: its frames and its start are as without the warm-up, with about 10 MB more memory.</p>
 
-<div class="callout rule"><strong>Rules to keep.</strong> A new pipeline gets its shaders in <code>listWarmupShaders</code>, <code>listSceneShaders</code> or <code>listDebugShaders</code>, with the name, entry points and <code class="lang-text">#define</code> lines its pass uses, and a new device feature or option that changes a shader's source gets its case in <code>listPackShaders</code>: a shader the lists miss is compiled at run time, and is missing from the pack, so a RASM built without Slang cannot draw it. A variant's <code class="lang-text">#define</code> lines go before the file (<code>getShaderVariant</code>), so a pack-only renderer, which reads no file, still asks for the right variant. A pipeline whose draw is optional may pass <code class="lang-text">pending</code> and draw without it; a scene draw waits. Only the shader workers and <code>compileFromString</code>'s thread use a <code>SlangContext</code>, never two at once. Pipelines, the pipeline cache and the descriptor layouts stay on the main thread.</div>
+<h3>Where it lives in code</h3>
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The lists</td><td><code>listWarmupShaders</code>, <code>listSceneShaders</code>, <code>listDebugShaders</code> and, for a shader pack, <code>listPackShaders</code> in <code>src/renderer/pipelineWarmup.cpp</code></td></tr>
+  <tr><td>One key on both sides</td><td><code>getShaderVariant</code> there, called by the lists and by <code>createScenePipeline</code>, <code>createMeshScenePipeline</code> and the picks</td></tr>
+  <tr><td>The queue and the workers' job</td><td><code>ShaderCompiler::prefetch</code>, <code>runPrefetch</code>, <code>endPrefetch</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
+  <tr><td>When a frame asks</td><td><code>ShaderCompiler::compileFromString</code>, with <code>wait</code> false for a draw that may skip frames</td></tr>
+  <tr><td>The compiler session</td><td><code>SlangContext</code> in <code>src/renderer/slangCompiler.h</code></td></tr>
+  <tr><td>The threads</td><td><code>WorkerPool</code> in <code>src/core/workerPool.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A new pipeline gets its shaders in <code>listWarmupShaders</code>, <code>listSceneShaders</code> or <code>listDebugShaders</code>, with the name, entry points and <code class="lang-text">#define</code> lines its pass uses. One the lists miss is compiled in a frame and is missing from the shader pack (<a href="asset-cooking.html#shader-pack">Asset cooking</a>), so a RASM built without Slang cannot draw it.</li>
+    <li>A device feature or option that changes a shader's source gets its case in <code>listPackShaders</code>.</li>
+    <li>A variant's <code class="lang-text">#define</code> lines go before the file (<code>getShaderVariant</code>). A renderer with only a pack reads no file and finds a shader by those lines.</li>
+    <li>A draw that is optional may pass <code>pending</code> and draw without its pipeline. A scene draw waits.</li>
+    <li>No two threads use one <code>SlangContext</code> at the same time.</li>
+    <li>Pipelines, the pipeline cache and the descriptor layouts stay on the main thread.</li>
+    <li>At exit the log says how many shaders were compiled on the main thread (<samp>Shaders: ... (N on the main thread)</samp>). In a run with a cold cache, a larger number than before means that a list misses one.</li>
+  </ul>
+</div>
 
 <h3>Further reading</h3>
 <ul>
-  <li><a href="shader-caching.html">Shader and pipeline caches</a>: the disk cache the workers read and write.</li>
-  <li><a href="job-system.html">Job systems and worker pools</a>: the pool and its thread priority.</li>
+  <li>Slang, <a href="https://docs.shader-slang.org/en/latest/compilation-api.html">Using the compilation API</a>: global sessions, sessions, modules and entry points.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/pipeline_cache.html">Pipeline cache</a> in the Vulkan Guide: the driver's half of the work.</li>
+  <li>Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/pso-precaching-for-unreal-engine">PSO precaching</a>: the same idea in Unreal Engine, for whole pipelines, and what it does when a draw comes before its pipeline.</li>
   <li><a href="uber-shaders.html">Uber-shaders</a>: where the variants come from.</li>
   <li><a href="debug-views.html">Debug views</a>: the view that draws shaded until its shaders are ready.</li>
 </ul>

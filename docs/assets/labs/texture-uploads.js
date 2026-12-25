@@ -67,6 +67,10 @@ RasmLab.register("host-copy-rule", function (lab) {
         },
     };
 
+    const taskSafe = lab.task("Find a GPU with memory of its own (a discrete one) where host copy is safe.");
+    const taskLayout = lab.task("Stay on that GPU and make the answer staging again.");
+    const taskWindow = lab.task("Find the GPU where host-copied images could reach only 256 MiB of video memory.");
+
     const svg = lab.svg(760, 250, "The device's memory types, grouped by heap. Green bars mark the types an image filled by a copy may use, red bars the types an image made for host copy may use. A type in both, in video memory, can hold a host-copied texture.");
     const layer = lab.el(svg, "g", {});
 
@@ -117,6 +121,9 @@ RasmLab.register("host-copy-rule", function (lab) {
         lab.el(layer, "text", { x: 20, y: 236, class: "small t-faint", text: "outlined: a type that can hold a host-copied texture" });
 
         const host = d.feature && layout.value && shared.length > 0;
+        taskSafe.reach(device.value === "same" && host);
+        taskLayout.reach(device.value === "same" && !host);
+        taskWindow.reach(device.value === "smallBar");
         pathOut.set(host ? "host copy" : "staging", host ? "gpu" : "cpu");
         typesOut.set(host ? shared.join(", ") : "none", host ? "ok" : "bad");
 
@@ -127,8 +134,125 @@ RasmLab.register("host-copy-rule", function (lab) {
         else if (host)
             note.set("Host copy: type " + shared.join(" and ") + " is video memory that ordinary textures use too, so the texture is no different once it is filled.", "ok");
         else if (d.hostCopy.some(function (t) { return d.types[t].local; }))
-            note.set("Staging: host-copied images could only go to memory ordinary textures never use (the BAR window). On a real GPU of this kind that stalled the GPU while textures loaded.", "bad");
+            note.set("Staging: host-copied images could only go to memory ordinary textures never use (the BAR window). On a real GPU with resizable BAR that stalled the GPU while textures loaded.", "bad");
         else
             note.set("Staging: host-copied images could only live in system RAM, so every read would cross the bus.", "bad");
+    });
+});
+
+// Loads filled under a budget per frame. Each frame copies parts of the waiting textures, one texture after the
+// other, until its time is used. The part's rows are counted as RASM's UploadManager::uploadTexture counts them, and
+// the time is checked between parts, never inside one, as finishReadyLoads does. 4 MiB take 0.6 ms.
+RasmLab.register("fill-budget", function (lab) {
+    const MIB = 1024 * 1024;
+    const MS_PER_BYTE = 0.6 / (4 * MIB);
+    const TEXTURES = 3;
+    const TOP = 14; // ms
+
+    const taskSpike = lab.task("Make one frame copy for more than 12 ms. Keep the budget at 4 ms.");
+    const taskFit = lab.task("Now load the 4096² textures in 7 frames or fewer, with no frame above 7 ms.");
+
+    const svg = lab.svg(760, 270, "One bar per frame. Its height is the time the frame spends copying textures. Each block is one part. The dashed line is the budget.");
+    const layer = lab.el(svg, "g", {});
+
+    const size = lab.choice({
+        label: "three textures of",
+        options: [1024, 2048, 4096].map(function (n) { return { value: n, label: n + "²" }; }),
+        value: 2048,
+    });
+    const part = lab.choice({
+        label: "part",
+        options: [{ value: "4", label: "4 MiB" }, { value: "all", label: "a whole texture" }],
+        value: "4",
+    });
+    const budget = lab.slider({ label: "budget per frame", min: 0, max: 8, step: 1, value: 4, format: function (v) { return v + " ms"; } });
+    const longOut = lab.readout("longest frame");
+    const framesOut = lab.readout("frames");
+    const note = lab.note();
+
+    // The bytes one part copies, from where the last one stopped. progress moves on.
+    function fillPart(side, progress, maxBytes) {
+        let left = maxBytes;
+        let copied = 0;
+        for (; side >> progress.mip > 0; ++progress.mip, progress.row = 0) {
+            const rows = side >> progress.mip;
+            const rowBytes = rows * 4;
+            while (progress.row < rows) {
+                if (left < rowBytes && left !== maxBytes)
+                    return copied;
+                const count = Math.min(rows - progress.row, Math.max(1, Math.floor(left / rowBytes)));
+                progress.row += count;
+                copied += count * rowBytes;
+                left -= Math.min(left, count * rowBytes);
+            }
+        }
+        progress.done = true;
+        return copied;
+    }
+
+    lab.draw(function () {
+        lab.clear(layer);
+        const side = Number(size.value);
+        const maxBytes = part.value === "all" ? 1e12 : 4 * MIB;
+        const frames = [];
+        let texture = 0;
+        let progress = { mip: 0, row: 0, done: false };
+        while (texture < TEXTURES) {
+            const parts = [];
+            let time = 0;
+            while (texture < TEXTURES && (parts.length === 0 || time < budget.value - 1e-9)) {
+                const ms = fillPart(side, progress, maxBytes) * MS_PER_BYTE;
+                parts.push({ texture: texture, start: time, ms: ms });
+                time += ms;
+                if (progress.done) {
+                    ++texture;
+                    progress = { mip: 0, row: 0, done: false };
+                }
+            }
+            frames.push({ parts: parts, time: time });
+        }
+
+        const bottom = 220;
+        const y = function (ms) { return bottom - ms / TOP * 190; };
+        [0, 4, 8, 12].forEach(function (ms) {
+            lab.el(layer, "line", { x1: 60, y1: y(ms), x2: 740, y2: y(ms), class: "grid" });
+            lab.el(layer, "text", { x: 52, y: y(ms) + 4, class: "small end", text: ms + " ms" });
+        });
+        const step = Math.min(80, 680 / frames.length);
+        const width = step * 0.75;
+        const classes = ["cpu", "mem", "shader"];
+        frames.forEach(function (frame, f) {
+            const x = 60 + step * (f + 0.125);
+            frame.parts.forEach(function (p) {
+                lab.el(layer, "rect", { x: x, y: y(p.start + p.ms), width: width, height: Math.max(1, y(p.start) - y(p.start + p.ms)), class: classes[p.texture] });
+            });
+            if (step >= 40) {
+                lab.el(layer, "text", { x: x + width / 2, y: y(frame.time) - 6, class: "mid small", text: frame.time.toFixed(1) });
+                lab.el(layer, "text", { x: x + width / 2, y: 238, class: "mid small", text: "frame " + (f + 1) });
+            }
+        });
+        lab.el(layer, "line", { x1: 60, y1: y(budget.value), x2: 740, y2: y(budget.value), class: "arrow hot dashed" });
+        classes.forEach(function (cls, t) {
+            lab.el(layer, "rect", { x: 60 + t * 110, y: 252, width: 14, height: 10, class: cls });
+            lab.el(layer, "text", { x: 80 + t * 110, y: 261, class: "small", text: "texture " + (t + 1) });
+        });
+        lab.el(layer, "line", { x1: 400, y1: 257, x2: 430, y2: 257, class: "arrow hot dashed" });
+        lab.el(layer, "text", { x: 438, y: 261, class: "small", text: "budget" });
+
+        const longest = frames.reduce(function (most, frame) { return Math.max(most, frame.time); }, 0);
+        const over = longest - budget.value;
+        longOut.set(longest.toFixed(1) + " ms", longest <= budget.value + 0.6 ? "ok" : "bad");
+        framesOut.set(String(frames.length));
+        taskSpike.reach(budget.value === 4 && longest > 12);
+        taskFit.reach(side === 4096 && frames.length <= 7 && longest <= 7);
+
+        if (budget.value === 0)
+            note.set("No time at all, and still every frame copies one part. So a load always ends, also when other work uses up the budget.", "ok");
+        else if (over <= 0)
+            note.set("Everything fits in the budget.", "ok");
+        else if (part.value === "all")
+            note.set("The clock is checked only between textures, so a frame can pass its budget by almost a whole texture: here by " + over.toFixed(1) + " ms.", over > 0.6 ? "bad" : "ok");
+        else
+            note.set("The clock is checked after each part, so a frame passes its budget by less than one part (0.6 ms): here by " + over.toFixed(1) + " ms.", "ok");
     });
 });

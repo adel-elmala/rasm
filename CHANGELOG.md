@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Linux x64: the presets `linux` and `linux-release`, and a CI job on Ubuntu 26.04 that builds everything and runs the unit tests, the image tests on lavapipe and the install check. Vulkan only, and not tried in a window yet.
 - `EngineConfig::presentMode` and `RendererConfig::presentMode` (C API 1.33 `present_mode`): `PresentMode::FIFO` (vsync, the default), `MAILBOX` or `IMMEDIATE`, on every backend, with a fallback and a warning where a window lacks the mode. Examples take `--present-mode fifo|mailbox|immediate`.
 - `tools/test_report.py`: runs every example without a window and packs the images, messages and GPU facts into a zip for a [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml).
+- `tools/package_examples.py`: packs the prebuilt examples into a zip that runs without a build, and `.github/workflows/package.yml` makes the Windows and macOS ones (CMake option `RASM_EXAMPLE_PORTABLE`).
 
 ### Changed
 

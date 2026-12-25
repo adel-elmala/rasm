@@ -2,107 +2,137 @@
 
 // Two copies of Dear ImGui 1.92.6 (64-bit) and one context, made by copy A. Each copy places the context's members by
 // its own headers: ImGuiIO is 3000 bytes, or 3032 with the old fields (IMGUI_DISABLE_OBSOLETE_FUNCTIONS off), and
-// every member after it moves with it. Copy B reads one member at the offset its headers give; the picture shows what
-// copy A keeps there, and what the version and size check says.
+// every member after it moves with it. IMGUI_USE_WCHAR32 makes ImWchar 4 bytes and changes none of the sizes the
+// check compares. Offsets and sizes were read with offsetof and sizeof from the library's headers.
+// The check is RASM's findUiLayoutMismatch: the version, then six sizes, in this order.
 RasmLab.register("copy-layout", function (lab) {
-    const svg = lab.svg(760, 250, "Two bars: the start of the context as copy A lays it out, and as copy B does. An arrow goes from the member copy B reads down to what copy A keeps at that offset.");
-    const oldA = lab.toggle({ label: "copy A: old fields", value: true });
-    const oldB = lab.toggle({ label: "copy B: old fields", value: false });
-    const field = lab.choice({ label: "B reads", options: ["IO.DisplaySize", "PlatformIO", "Style", "Windows"], value: "Style" });
+    const taskPass = lab.task("Make the check pass. Do not change copy B.");
+    const taskLucky = lab.task("Give copy A its old fields again, and find a field that B still reads right.");
+    const taskFooled = lab.task("Make the check pass while B still reads something wrong.");
+
+    const svg = lab.svg(760, 250, "Two bars: bytes 3000 to 3560 of the context as copy A lays it out, and as copy B does. An arrow goes from the field copy B reads to what copy A keeps at that byte.");
+    const oldA = lab.toggle({ label: "copy A has the old fields", value: true });
+    const buildB = lab.choice({
+        label: "copy B",
+        options: [{ value: "old", label: "old fields" }, { value: "new", label: "no old fields" }, { value: "wide", label: "no old fields, 4-byte characters" }],
+        value: "new",
+    });
+    const field = lab.choice({ label: "B reads", options: ["typed characters", "texture list", "font size", "window color"], value: "window color" });
     const readOut = lab.readout("B reads at byte");
     const keptOut = lab.readout("A keeps there");
     const checkOut = lab.readout("the check");
     const note = lab.note();
 
-    const X0 = 100;
-    const SCALE = 640 / 5400;
-    const HEADER = 40;
+    const X0 = 90;
+    const FIRST = 3000;
+    const LAST = 3560;
+    const SCALE = 650 / (LAST - FIRST);
+    const IO_START = 40;
     const PLATFORM_IO = 96;
-    const STYLE = 1296;
-    const FONTS_AND_MORE = 680;
-    const WINDOWS = 16;
+    const COLORS = 308; // in ImGuiStyle
+    const COLOR_NAMES = ["text color", "disabled text color", "window color", "child color", "popup color"];
 
-    // The members of the context from byte 0, as one copy's headers place them.
-    function layout(oldFields) {
+    // Members of ImGuiPlatformIO and the first ones of ImGuiStyle: [offset, name].
+    const PLATFORM_FIELDS = [[0, "clipboard callbacks"], [24, "open-link callback"], [40, "input method callback"], [48, "input method pointer"], [56, "decimal point"], [60, "largest texture width"], [64, "largest texture height"], [72, "render state pointer"], [80, "texture list"]];
+    const STYLE_FIELDS = [[0, "font size"], [4, "font scales"], [12, "alpha"], [16, "alpha of disabled items"], [20, "window padding"], [28, "window rounding"], [32, "window border size"], [36, "more sizes"]];
+
+    // One copy's idea of the context, from what it was compiled with.
+    function build(oldFields, wide) {
         const io = 3000 + (oldFields ? 32 : 0);
-        const members = [
-            { name: "start", size: HEADER, cls: "paper" },
-            { name: "IO", size: io, cls: "cpu" },
-            { name: "PlatformIO", size: PLATFORM_IO, cls: "mem" },
-            { name: "Style", size: STYLE, cls: "gpu" },
-            { name: "fonts, …", size: FONTS_AND_MORE, cls: "paper" },
-            { name: "Windows", size: WINDOWS, cls: "accent" },
-        ];
-        let offset = 0;
-        for (const m of members) {
-            m.offset = offset;
-            offset += m.size;
+        const platform = IO_START + io;
+        const style = platform + PLATFORM_IO;
+        return {
+            old: oldFields,
+            wchar: wide ? 4 : 2,
+            platform: platform,
+            style: style,
+            at: { "typed characters": IO_START + 2984, "texture list": platform + 80, "font size": style, "window color": style + COLORS + 2 * 16 },
+            sizes: [["ImGuiIO", io], ["ImGuiStyle", 1296], ["ImVec2", 8], ["ImVec4", 16], ["ImDrawVert", 20], ["ImDrawIdx", 2]],
+        };
+    }
+
+    function lastBefore(fields, offset) {
+        let name = "";
+        for (const f of fields) {
+            if (offset >= f[0]) name = f[1];
         }
-        return { io: io, members: members };
+        return name;
     }
 
-    function find(l, name) {
-        return l.members.find(function (m) { return m.name === name; });
+    // What copy keeps at a byte of the context.
+    function keptAt(copy, offset) {
+        if (offset >= copy.style + COLORS) return COLOR_NAMES[Math.floor((offset - copy.style - COLORS) / 16)];
+        if (offset >= copy.style) return lastBefore(STYLE_FIELDS, offset - copy.style);
+        if (offset >= copy.platform) return lastBefore(PLATFORM_FIELDS, offset - copy.platform);
+        return offset >= 3040 ? "old fields" : "typed characters";
     }
 
-    // The offset of what B reads: DisplaySize is 8 bytes into ImGuiIO, the others are whole members.
-    function offsetOf(l, name) {
-        if (name === "IO.DisplaySize") return find(l, "IO").offset + 8;
-        return find(l, name).offset;
-    }
-
-    function memberAt(l, offset) {
-        for (const m of l.members) {
-            if (offset >= m.offset && offset < m.offset + m.size) return { member: m, inside: offset - m.offset };
-        }
-        return null;
-    }
-
-    lab.el(svg, "text", { x: 10, y: 20, class: "small t-faint", text: "bytes from the start of the context →" });
-    lab.el(svg, "text", { x: 10, y: 62, class: "title", text: "copy A" });
-    lab.el(svg, "text", { x: 10, y: 176, class: "title", text: "copy B" });
+    lab.el(svg, "text", { x: 10, y: 18, class: "small t-faint", text: "bytes 3000 to 3560 of the context, to scale →" });
+    lab.el(svg, "text", { x: 10, y: 60, class: "title", text: "copy A" });
+    lab.el(svg, "text", { x: 10, y: 194, class: "title", text: "copy B" });
     const barA = lab.el(svg, "g");
     const barB = lab.el(svg, "g");
     const arrow = lab.el(svg, "path", { d: "", class: "arrow", "marker-end": "url(#ah)" });
-    const label = lab.el(svg, "text", { x: 0, y: 122, class: "small", text: "" });
-    const label2 = lab.el(svg, "text", { x: 0, y: 136, class: "small", text: "" });
-    const scaleText = lab.el(svg, "text", { x: 745, y: 240, class: "end small t-faint", text: "the first 5400 of the context's bytes" });
+    const label = lab.el(svg, "text", { x: 0, y: 130, class: "small", text: "" });
+    const label2 = lab.el(svg, "text", { x: 0, y: 146, class: "small", text: "" });
 
-    function drawBar(group, l, y) {
+    function x(offset) {
+        return X0 + (offset - FIRST) * SCALE;
+    }
+
+    function drawBar(group, copy, y, namesY) {
         lab.clear(group);
-        for (const m of l.members) {
-            const x = X0 + m.offset * SCALE;
-            const w = Math.max(m.size * SCALE, 2);
-            lab.el(group, "rect", { x: x, y: y, width: w, height: 34, class: m.cls });
-            if (m.name.length * 5.5 + 8 <= w) lab.el(group, "text", { x: x + w / 2, y: y + 21, class: "mid small", text: m.name === "start" ? "" : m.name });
+        const colors = copy.style + COLORS;
+        const parts = [[FIRST, 3040, "cpu", "IO"], [copy.platform, copy.style, "mem", "PlatformIO"], [copy.style, colors, "gpu", "Style: sizes"]];
+        if (copy.old) parts.push([3040, copy.platform, "accent", ""]);
+        for (let c = 0; colors + c * 16 < LAST; ++c)
+            parts.push([colors + c * 16, Math.min(LAST, colors + (c + 1) * 16), c === 2 ? "shader" : "gpu", ""]);
+        for (const p of parts) {
+            lab.el(group, "rect", { x: x(p[0]), y: y, width: (p[1] - p[0]) * SCALE, height: 34, class: p[2] });
+            if (p[3] !== "") lab.el(group, "text", { x: (x(p[0]) + x(p[1])) / 2, y: y + 21, class: "mid small", text: p[3] });
         }
-        lab.el(group, "text", { x: X0, y: y + 50, class: "small t-faint", text: `ImGuiIO ${l.io} B, PlatformIO at ${find(l, "PlatformIO").offset}, Style at ${find(l, "Style").offset}` });
+        if (copy.old) lab.el(group, "text", { x: (x(3040) + x(copy.platform)) / 2, y: namesY, class: "mid small", text: "old fields" });
+        lab.el(group, "text", { x: x(copy.style), y: namesY, class: "mid small t-faint", text: `Style at ${copy.style}` });
+        lab.el(group, "text", { x: x(colors) - 6, y: namesY, class: "end small t-faint", text: "colors" });
+        lab.el(group, "text", { x: x(colors + 40), y: namesY, class: "mid small", text: "window" });
     }
 
     lab.draw(function () {
-        const a = layout(oldA.value);
-        const b = layout(oldB.value);
-        drawBar(barA, a, 44);
-        drawBar(barB, b, 158);
-        lab.set(scaleText, { text: "the first 5400 of the context's bytes" });
+        const a = build(oldA.value, false);
+        const b = build(buildB.value === "old", buildB.value === "wide");
+        drawBar(barA, a, 40, 34);
+        drawBar(barB, b, 174, 224);
 
-        const offset = offsetOf(b, field.value);
-        const at = memberAt(a, offset);
-        const right = offset === offsetOf(a, field.value);
-        const x = X0 + offset * SCALE;
-        lab.set(arrow, { d: `M${x},156 V82`, class: right ? "arrow ok" : "arrow bad", "marker-end": right ? "url(#ah-ok)" : "url(#ah-bad)" });
-        const textX = x > 520 ? x - 8 : x + 8;
-        const anchor = x > 520 ? "end small" : "small";
-        const kept = at ? (at.inside === 0 ? `${at.member.name}` : `${at.member.name} + ${at.inside} B`) : "past the end";
-        lab.set(label, { x: textX, class: anchor + (right ? " t-ok" : " t-bad"), text: `B reads ${field.value} at ${offset}` });
-        lab.set(label2, { x: textX, class: anchor + (right ? " t-ok" : " t-bad"), text: right ? "A keeps it there" : `A keeps ${kept} there` });
+        const offset = b.at[field.value];
+        const samePlace = offset === a.at[field.value];
+        const narrow = field.value === "typed characters" && a.wchar !== b.wchar;
+        const right = samePlace && !narrow;
+        const kept = keptAt(a, offset);
+        const px = x(offset) + 3;
+        const left = px > 420;
+        const cls = (left ? "end small" : "small") + (right ? " t-ok" : " t-bad");
+        lab.set(arrow, { d: `M${px},174 V74`, class: right ? "arrow ok" : "arrow bad", "marker-end": right ? "url(#ah-ok)" : "url(#ah-bad)" });
+        lab.set(label, { x: left ? px - 8 : px + 8, class: cls, text: `B reads its ${field.value} at byte ${offset}` });
+        lab.set(label2, { x: left ? px - 8 : px + 8, class: cls, text: narrow ? `A wrote ${a.wchar} bytes per character, B reads ${b.wchar}` : right ? "A keeps it there" : `A keeps its ${kept} there` });
 
-        readOut.set(`${offset}`);
-        keptOut.set(kept, right ? "ok" : "bad");
-        const same = a.io === b.io;
-        checkOut.set(same ? "passes" : `ImGuiIO ${b.io} ≠ ${a.io}`, same ? "ok" : "bad");
-        if (same) note.set("Both copies place every member at the same byte: copy B may use copy A's context.", "ok");
-        else if (right) note.set(`${field.value} sits before the old fields, so this read is right, but every member after ImGuiIO is 32 bytes off. The check refuses the pair.`, "bad");
-        else note.set(`Copy B reads ${kept} of copy A's context as its ${field.value}. The check stops this before the first call: ImGuiIO is ${b.io} bytes in B and ${a.io} in A.`, "bad");
+        const mismatch = a.sizes.findIndex(function (s, i) { return s[1] !== b.sizes[i][1]; });
+        const passes = mismatch < 0;
+        readOut.set(String(offset));
+        keptOut.set(narrow ? `${kept}, ${a.wchar} B each` : kept, right ? "ok" : "bad");
+        checkOut.set(passes ? "passes" : `${b.sizes[mismatch][0]}: ${b.sizes[mismatch][1]} ≠ ${a.sizes[mismatch][1]}`, passes ? "ok" : "bad");
+        taskPass.reach(passes && buildB.value === "new");
+        taskLucky.reach(oldA.value && buildB.value === "new" && right);
+        taskFooled.reach(passes && !right);
+
+        if (passes && !right)
+            note.set(`The version and all six sizes are equal, so the check passes. But a character is ${b.wchar} bytes in B and ${a.wchar} in A: two typed letters become one wrong one. No size in the list shows it.`, "bad");
+        else if (passes && b.wchar !== a.wchar)
+            note.set("This read is right, and the check passes. But the copies were not built the same way: look at the typed characters.", "bad");
+        else if (passes)
+            note.set("Both copies place every field at the same byte: copy B may use copy A's context.", "ok");
+        else if (right)
+            note.set("This field sits before the old fields, so it is at the same byte in both copies. Everything after ImGuiIO is 32 bytes off. The check refuses the pair, and it is right to do so.", "bad");
+        else
+            note.set(`B takes A's ${kept} for its own ${field.value}. The check stops the pair before the first call: ImGuiIO is ${b.sizes[0][1]} bytes in B and ${a.sizes[0][1]} in A.`, "bad");
     });
 });

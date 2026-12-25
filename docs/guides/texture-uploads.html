@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Texture uploads · RASM</title>
 <meta name="description" content="How a texture gets from a file into video memory: decode, mips, the GPU's tiled layout, a staging copy or host image copy, the memory types each may use, where to make the mips (offline, a CPU worker, GPU blits or compute), filtering color, data and normal maps, and sub-allocating textures.">
-<meta name="rasm-sources" content="src/rhi/mipChain.h src/rhi/mipChain.cpp src/rhi/vulkan/vulkanUtils.h src/rhi/vulkan/vulkanUtils.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/uploadManager.cpp src/rhi/renderContext.cpp src/assets/texture.cpp src/assets/material.cpp src/assets/meshImport.cpp src/assets/meshImport.h src/assets/mesh.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/mesh.h include/rasm/renderer.h include/rasm/render/resource.h examples/10_ktx2_textures/main.cpp tests/textureUploadTests.cpp">
+<meta name="rasm-sources" content="src/rhi/mipChain.h src/rhi/mipChain.cpp src/rhi/vulkan/vulkanUtils.h src/rhi/vulkan/vulkanUtils.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/uploadManager.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/textureLoad.cpp src/assets/materialImport.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshData.h src/assets/meshImport.cpp src/assets/meshImport.h src/assets/meshLoad.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/render/resource.h examples/10_ktx2_textures/main.cpp tests/textureUploadTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -33,32 +33,37 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Texture uploads</h1>
-<p class="lead">A PNG on disk is a few megabytes. In video memory the same texture is a chain of mip levels, in a tiled order only the GPU knows. This page follows a texture through the four steps that get it there: decode, make the mips, reorder the texels, place them in memory. It compares the two ways to do the copy (a staging buffer, or host image copy), the places a program can make the mips, and how many textures share memory. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A PNG on disk is a few megabytes. In video memory the same texture is a chain of smaller and smaller copies (<b>mip levels</b>), stored in an order that only the GPU knows. This page follows a texture through the four steps that get it there: decode, make the mips, reorder the texels, place them in memory. Then it shows how to load many textures without a long frame. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> What happens between a PNG file and a texture that a shader can read, and how do you load many of them while the program keeps drawing?</p>
+  <p><b>Read first</b> <a href="mipmaps-sampling.html">Mipmaps and texture sampling</a> (why a texture needs smaller copies) and <a href="gpu-memory.html">GPU memory and uploads</a> (memory types, and what a staging buffer is).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Four steps: <b>decode</b> the file, make the <b>mips</b>, <b>reorder</b> the texels into the GPU's tiling, put them in <b>video memory</b>. Only the last two need the GPU or its driver.</li>
+    <li>Four steps: <b>decode</b> the file, make the <b>mips</b>, <b>reorder</b> the texels the way the GPU stores them (<b>tiles</b>), put them in <b>video memory</b>. Only the last two need the GPU or its driver.</li>
     <li><b>Staging</b>: the CPU writes rows into a buffer, and a GPU copy command tiles them into the image. It works everywhere.</li>
-    <li><b>Host image copy</b> (Vulkan 1.4): the driver tiles on the CPU, with no command buffer. It is good only where the image can live in the same memory as any other texture, and keeps the GPU's best layout. Ask the device both.</li>
+    <li><b>Host image copy</b> (Vulkan 1.4): the driver tiles on the CPU, with no command buffer. Use it only where the image can live in the same memory as any other texture and keeps the GPU's best layout. Ask the device about both.</li>
     <li>Mips can come from the file, a CPU worker, GPU blits or a GPU compute pass. Filter color in <b>linear light</b>, weight it by <b>alpha</b>, and make <b>normals</b> unit length again.</li>
     <li>Thousands of textures should share a few large memory blocks (<b>sub-allocation</b>): a separate allocation per texture is slow to make and slow to free.</li>
-    <li>A model's textures are many megabytes: copy them <b>a few per frame</b>, not all in one frame.</li>
+    <li>A model's textures are many megabytes. Give each frame a <b>time budget</b> for copies, and cut big textures into <b>parts</b>, so no frame gets long.</li>
   </ul>
 </div>
 
 <h2 id="steps"><span class="n">1</span>Four steps from file to GPU</h2>
 
-<p>Follow one 2048 × 2048 color texture. Two steps are plain CPU work on bytes; two need to know the GPU.</p>
+<p>Follow one color texture of 2048 × 2048 texels, 4 bytes each (red, green, blue, alpha). Two steps are plain CPU work on bytes. The other two need the GPU or its driver.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 240" role="img" aria-label="A 3 MB PNG is decoded into 16 MiB of RGBA8 rows. Making the mips adds a third: 21.3 MiB. Then the rows are reordered into the GPU's tiled layout and placed in video memory. The first two steps are plain CPU work any thread can do; the last two need the GPU or its driver.">
+  <svg viewBox="0 0 760 240" role="img" aria-label="A PNG of a few MB is decoded into 16 MiB of RGBA8 rows. Making the mips adds a third: 21.3 MiB. Then the rows are reordered into the GPU's tiled layout and placed in video memory. The first two steps are plain CPU work any thread can do; the last two need the GPU or its driver.">
     <text x="20" y="22" class="title t-cpu">plain CPU work · any thread</text>
     <text x="440" y="22" class="title t-gpu">needs the GPU or its driver</text>
     <rect x="20" y="40" width="120" height="90" rx="6" class="paper"/>
     <text x="80" y="66" class="mid title">file</text>
     <text x="80" y="88" class="mid small">PNG, JPEG</text>
-    <text x="80" y="106" class="mid small">3 MB</text>
+    <text x="80" y="106" class="mid small">a few MB</text>
     <line x1="140" y1="85" x2="168" y2="85" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <text x="154" y="150" class="mid small t-cpu">1 decode</text>
 
@@ -93,9 +98,11 @@
   <figcaption>Steps 1 and 2 need no GPU, so a worker thread can do them. Steps 3 and 4 are the upload: a copy command, or the driver on the CPU. A block-compressed file (KTX2) skips step 2: it stores its mips.</figcaption>
 </figure>
 
+<p>Why tiles? A shader reads texels that are neighbors in both directions. In rows, the texel below is a whole row away: 8192 bytes here. In tiles, a small square of texels lies together, so one read from memory brings all of it.</p>
+
 <h2 id="two-paths"><span class="n">2</span>Two ways to reorder and place</h2>
 
-<p>The CPU cannot write the tiled order itself: it is the vendor's secret. Two paths hand the rows to someone who knows it.</p>
+<p>A program does not know the tiled order: it differs from GPU to GPU, and the APIs do not describe it. So the program hands the rows to someone who knows it: the GPU itself, or the driver.</p>
 
 <div class="split">
   <div class="good">
@@ -116,7 +123,7 @@
       <text x="160" y="124" class="mid small">barrier, copy, barrier: in a command buffer</text>
       <text x="160" y="140" class="mid small">the buffer is reused once the GPU is done</text>
     </svg>
-    <p>Works on every GPU and every format. Costs a command buffer, barriers, a fence before the buffer is reused, and a little GPU copy time.</p>
+    <p>Works on every GPU and every format. It costs a command buffer, two barriers, a wait before the buffer is used again, and a little GPU time.</p>
   </div>
   <div class="good">
     <h4>Host image copy</h4>
@@ -138,7 +145,7 @@
 
 <h2 id="memory"><span class="n">3</span>Where a host-copied image may live</h2>
 
-<p>The CPU writes a host-copied image directly. So the driver may allow such an image only in memory the CPU can reach. Each image asks for a set of <b>memory types</b> (a bit mask). Compare the set of an image filled by a copy with the set of the same image made for host copy. This is a real discrete GPU with resizable BAR:</p>
+<p>The CPU writes a host-copied image directly. So the driver may allow such an image only in memory the CPU can reach. A device lists its memory as numbered <b>memory types</b>, and for each image the driver says which types it may use. Compare two answers for the same image: filled by a copy, and made for host copy. This is a real discrete GPU. It has <b>resizable BAR</b>: the CPU can reach all of its video memory.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Six memory types in two heaps. Video memory heap: type 1 and 2 device-local, type 5 device-local and host-visible through resizable BAR. System RAM heap: types 0, 3 and 4. An image filled by a copy may use types 1 and 2. The same image made for host copy may use only types 3, 4 and 5. The two sets share no type.">
@@ -156,7 +163,7 @@
     <rect x="284" y="56" width="110" height="56" rx="5" class="gpu"/>
     <rect x="284" y="56" width="110" height="56" rx="5" class="hot"/>
     <text x="339" y="78" class="mid title">type 5</text>
-    <text x="339" y="96" class="mid small">+ host-visible (BAR)</text>
+    <text x="339" y="96" class="mid small">host-visible (BAR)</text>
 
     <rect x="456" y="56" width="80" height="56" rx="5" class="paper"/>
     <text x="496" y="78" class="mid title">type 0</text>
@@ -192,15 +199,15 @@
   <li class="mem"><b>Memory</b><span>a device-local type both sets share</span></li>
 </ol>
 
-<p>If any answer is no, the format uses staging. A device without the feature then still starts and draws: it only loses a shortcut. In Vulkan the checks are the <samp>hostImageCopy</samp> feature, the format's host-image-transfer feature bit, <samp>optimalDeviceAccess</samp> in <code>VkHostImageCopyDevicePerformanceQuery</code>, <samp>pCopyDstLayouts</samp>, and the memory type bits.</p>
+<p>If any answer is no, the format uses staging. The feature must be optional: a device without it still starts and draws, and only loses a shortcut. And if the shared types are full when an image is made, make it for staging instead. In Vulkan the checks are the <samp>hostImageCopy</samp> feature, the format's host-image-transfer feature bit, <samp>optimalDeviceAccess</samp> in <code>VkHostImageCopyDevicePerformanceQuery</code>, <samp>pCopyDstLayouts</samp>, and the memory type bits.</p>
 
 <figure class="lab" data-lab="host-copy-rule" data-title="Host copy or staging?">
-  <figcaption>Pick a kind of GPU and see which memory types each image may use. Turn off "keeps its best layout" to see the second check. Find a device where host copy is safe, and one where it would cost the GPU.</figcaption>
+  <figcaption>Pick a kind of GPU and see which memory types each image may use. Host copy needs a type with a green bar and a red bar, in video memory. The first GPU has the memory types of the picture above; the others are typical examples.</figcaption>
 </figure>
 
 <h2 id="mips"><span class="n">4</span>Where to make the mips</h2>
 
-<p>A full mip chain adds a third to the texture. Each level is the one above, half the size, filtered. Four places can make it:</p>
+<p>Each mip level is the one above at half the width and height, so a quarter of the bytes. A full chain adds 1/4 + 1/16 + 1/64 + …, which is a third. Four places can make it:</p>
 
 <div class="vgrid two">
   <div class="vcard good">
@@ -229,14 +236,14 @@
     </svg>
     <h4>A CPU worker</h4>
     <p>Same code on every GPU and API. Any filter: linear light, alpha weighting, renormalized normals.</p>
-    <p class="cost">About 10 ms of CPU per 2048² texture; a third more bytes to copy.</p>
+    <p class="cost">Costs CPU time, and a third more bytes to copy.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Blit commands copy level 0 to level 1 with a linear filter, then level 1 to level 2, inside the image.">
       <rect x="20" y="20" width="60" height="60" rx="3" class="gpu"/>
       <rect x="110" y="20" width="30" height="30" rx="2" class="gpu"/>
       <rect x="170" y="20" width="15" height="15" rx="1" class="gpu"/>
-      <path d="M80,40 H108 M140,30 H168" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <line x1="80" y1="35" x2="110" y2="35" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="140" y1="27" x2="170" y2="27" class="arrow gpu" marker-end="url(#ah-gpu)"/>
       <text x="120" y="100" class="mid small">blit, linear filter</text>
       <text x="120" y="116" class="mid small">a 2 × 2 box per level</text>
     </svg>
@@ -250,14 +257,14 @@
       <rect x="170" y="20" width="30" height="30" rx="2" class="gpu"/>
       <rect x="92" y="26" width="62" height="28" rx="4" class="shader"/>
       <text x="123" y="44" class="mid small">compute</text>
-      <path d="M80,40 H90" class="arrow shader"/>
-      <path d="M154,40 H168" class="arrow shader" marker-end="url(#ah-shader)"/>
+      <path d="M80,40 H92" class="arrow shader"/>
+      <path d="M154,40 H170" class="arrow shader" marker-end="url(#ah-shader)"/>
       <text x="120" y="100" class="mid small">any filter, on the GPU</text>
       <text x="120" y="116" class="mid small">needs a storage view</text>
     </svg>
     <h4>GPU compute</h4>
     <p>Fast and any filter. The image needs storage usage, and an sRGB image a second, UNORM view.</p>
-    <p class="cost">Storage usage can turn off the GPU's texture compression (AFBC, DCC): slower reads for the texture's life.</p>
+    <p class="cost">On some GPUs storage usage turns off the hidden compression of textures: slower reads for the texture's whole life.</p>
   </div>
 </div>
 
@@ -279,7 +286,7 @@
       <text x="120" y="112" class="mid small">decode, average, encode</text>
     </svg>
     <h4>Color: linear light</h4>
-    <p>Decode sRGB to light, average, encode again. Averaging the stored numbers darkens every edge.</p>
+    <p>A color texture stores <b>sRGB</b> numbers, which do not grow evenly with light (<a href="color-spaces.html">Color spaces</a>). Turn them into light, average, turn back. Black (0) and white (255) give 188, not 128.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A leaf texel next to a transparent texel whose hidden color is black. A plain average makes a dark half-transparent texel; weighting by alpha keeps the leaf's color.">
@@ -309,18 +316,56 @@
       <text x="150" y="112" class="small">0..255 → −1..1</text>
     </svg>
     <h4>Normal maps: renormalize</h4>
-    <p>Average the directions, then make each unit length again, so every level stores a direction. A two-channel map (z rebuilt from x and y) needs it most.</p>
+    <p>Average the directions, then make each one length 1 again. A map that stores only x and y needs it most: the shader computes z from them and expects length 1.</p>
   </div>
 </div>
 
-<h2 id="suballocation"><span class="n">5</span>Many textures, few allocations</h2>
+<h2 id="budget"><span class="n">5</span>Many textures, no long frame</h2>
 
-<p>A scene has hundreds of textures; a streaming map has thousands over its life. Giving each its own device allocation is simple, but each allocation is an OS call, drivers limit how many exist, and freeing one can take milliseconds.</p>
+<p>The worker made every level. What is left for the main thread is to copy bytes, and a model can bring hundreds of megabytes. So each frame gets a <b>budget</b>: a time after which it starts no new copy. The rest waits for the next frame. The program can look at the clock only between two copies, so the size of one copy matters. The blocks are single copies, three colors for three textures:</p>
+
+<div class="split">
+  <div class="bad">
+    <h4>One copy = a whole texture</h4>
+    <svg viewBox="0 0 320 140" role="img" aria-label="Two frames. The first copies two whole textures of 3.2 ms each and takes 6.4 ms, over the budget of 4 ms. The second copies one, 3.2 ms.">
+      <line x1="40" y1="112" x2="310" y2="112" class="grid"/>
+      <rect x="60" y="67.2" width="54" height="44.8" class="cpu"/><rect x="60" y="22.4" width="54" height="44.8" class="mem"/><text x="87" y="16.4" class="mid small">6.4</text><text x="87" y="128" class="mid small">frame 1</text><rect x="134" y="67.2" width="54" height="44.8" class="shader"/><text x="161" y="81.2" class="mid small">3.2</text><text x="161" y="128" class="mid small">frame 2</text>
+      <line x1="40" y1="56" x2="310" y2="56" class="arrow hot dashed"/>
+      <text x="310" y="51" class="small end t-hot">budget 4 ms</text>
+    </svg>
+    <p>After 3.2 ms there is still time, so the second texture starts. The frame ends at 6.4 ms. A bigger texture makes it worse.</p>
+  </div>
+  <div class="good">
+    <h4>One copy = a part of 4 MiB</h4>
+    <svg viewBox="0 0 320 140" role="img" aria-label="Three frames of 4.4, 4.4 and 0.8 ms. Each frame is made of small parts, and a texture can continue in the next frame.">
+      <line x1="40" y1="112" x2="310" y2="112" class="grid"/>
+      <rect x="60" y="103.6" width="54" height="8.4" class="cpu"/><rect x="60" y="95.2" width="54" height="8.4" class="cpu"/><rect x="60" y="86.8" width="54" height="8.4" class="cpu"/><rect x="60" y="78.4" width="54" height="8.4" class="cpu"/><rect x="60" y="70.0" width="54" height="8.4" class="cpu"/><rect x="60" y="67.2" width="54" height="2.8" class="cpu"/><rect x="60" y="58.8" width="54" height="8.4" class="mem"/><rect x="60" y="50.4" width="54" height="8.4" class="mem"/><text x="87" y="44.4" class="mid small">4.4</text><text x="87" y="128" class="mid small">frame 1</text><rect x="134" y="103.6" width="54" height="8.4" class="mem"/><rect x="134" y="95.2" width="54" height="8.4" class="mem"/><rect x="134" y="86.8" width="54" height="8.4" class="mem"/><rect x="134" y="84.0" width="54" height="2.8" class="mem"/><rect x="134" y="75.6" width="54" height="8.4" class="shader"/><rect x="134" y="67.2" width="54" height="8.4" class="shader"/><rect x="134" y="58.8" width="54" height="8.4" class="shader"/><rect x="134" y="50.4" width="54" height="8.4" class="shader"/><text x="161" y="44.4" class="mid small">4.4</text><text x="161" y="128" class="mid small">frame 2</text><rect x="208" y="103.6" width="54" height="8.4" class="shader"/><rect x="208" y="100.8" width="54" height="2.8" class="shader"/><text x="235" y="94.8" class="mid small">0.8</text><text x="235" y="128" class="mid small">frame 3</text>
+      <line x1="40" y1="56" x2="310" y2="56" class="arrow hot dashed"/>
+      <text x="310" y="51" class="small end t-hot">budget 4 ms</text>
+    </svg>
+    <p>The clock is read after every part. A frame passes its budget by less than one part. A texture may continue in the next frame.</p>
+  </div>
+</div>
+
+<p>Three rules make this safe:</p>
+<ul>
+  <li><b>At least one part per frame</b>, also when other work already used the budget. Otherwise the textures could wait forever.</li>
+  <li><b>Finish a texture that is begun before you start another one.</b> A half-filled texture is of no use to anybody.</li>
+  <li><b>Nobody samples a texture before its last part has arrived.</b></li>
+</ul>
+
+<figure class="lab" data-lab="fill-budget" data-title="Three textures, one budget">
+  <figcaption>Change the size of the textures, the size of one part and the budget. The lab counts 0.6 ms for 4 MiB, and assumes that the staging buffer always has room.</figcaption>
+</figure>
+
+<h2 id="suballocation"><span class="n">6</span>Many textures, few allocations</h2>
+
+<p>A scene has hundreds of textures. A map that streams its tiles makes and frees thousands. To give each one its own allocation is simple, but each allocation is a call to the driver, the driver limits how many may exist, and freeing one can take milliseconds. <b>Sub-allocation</b> takes one large block and places many textures in it:</p>
 
 <div class="split">
   <div class="bad">
     <h4>One allocation per texture</h4>
-    <svg viewBox="0 0 320 140" role="img" aria-label="Each texture has its own allocation from the driver: many separate blocks, each made and freed with an OS call.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Each texture has its own allocation from the driver: many separate blocks, each made and freed with a driver call.">
       <rect x="10" y="20" width="60" height="40" rx="4" class="mem"/>
       <rect x="80" y="20" width="30" height="40" rx="4" class="mem"/>
       <rect x="120" y="20" width="80" height="40" rx="4" class="mem"/>
@@ -345,31 +390,155 @@
   </div>
 </div>
 
-<p>Keep a dedicated allocation for the few large render targets that a driver asks to have one. The block size also changes what "memory in use" means: the OS counts whole blocks, so count the bytes of the textures inside them too.</p>
+<p>The few large render targets may keep an allocation of their own. Note what "memory in use" means with shared blocks: the system counts whole blocks, also the free space in them. Count the bytes of the textures too.</p>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="example"><span class="n">7</span>Worked example</h2>
 
-<dl class="pitfalls">
-  <div><dt>Far textures look too dark, edges have dark lines</dt><dd>The mips averaged sRGB numbers, not light. Filter sRGB textures in linear light.</dd></div>
-  <div><dt>Leaves and fences get dark or bright rims in the distance</dt><dd>The mips averaged the hidden color of transparent texels. Weight color by alpha.</dd></div>
-  <div><dt>Bumps look flat or bright far away</dt><dd>Averaged normals are shorter than 1; a two-channel map rebuilds a wrong z from them. Renormalize each mip.</dd></div>
-  <div><dt>Loading a level freezes one frame for 200 ms</dt><dd>Mips are made on the main thread, or all of a model's textures are copied in one frame. Make mips on a worker, and copy a few textures per frame.</dd></div>
-  <div><dt>Frames drop while textures load, the CPU is idle</dt><dd>The GPU stalls on host-copied images in special memory. Use host copy only where the image can use the same memory types as a copied one.</dd></div>
-  <div><dt>A GPU without host image copy cannot start the program</dt><dd>The feature was required. Make it optional: the staging path serves every device.</dd></div>
-  <div><dt>Destroying a big model makes one long frame</dt><dd>Each texture had its own allocation, and each free is an OS call. Sub-allocate.</dd></div>
-</dl>
+<p>Three color textures of 2048² arrive in the same frame. One part is 4 MiB, the budget is 4 ms, and copying 4 MiB takes 0.6 ms. These are the start values of the <a href="#budget">lab above</a>.</p>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
-
-<p>The worker decodes and makes every level; the main thread only creates the texture and copies the levels, in parts of 4 MiB under a budget per frame; the device copies through the staging ring, on the transfer queue where there is one, unless host copy is safe for the format. The texture counts as loaded once its copies are done (<a href="transfer-queue.html">transfer queues</a>).</p>
+<h3>One texture in parts</h3>
+<p>A row of level 0 has 2048 × 4 = 8192 bytes, so a part of 4 MiB is 4 194 304 / 8192 = 512 rows. Level 0 has 2048 rows: four parts.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="Worker: loadTexture's decodeTexture, or a glTF image's job, runImageWork, decodes and calls buildTextureLevels, which makes every mip in linear light for sRGB, weighted by alpha, and renormalized for normal maps. It returns a TextureRaw with all levels. Main thread: the texture is created and waits in pendingTextures. finishLoads fills them in parts of 4 MiB until the 4 ms LOAD_BUDGET is used. fillTexturePart copies through the staging ring on the transfer queue, or by host copy where queryFormatSupport allowed it. The texture lives in a VMA block shared with other textures.">
+  <svg viewBox="0 0 760 200" role="img" aria-label="Level 0 is cut into four parts of 512 rows. Level 1 is part 5. Levels 2 to 11 together are part 6.">
+    <rect x="60" y="20" width="160" height="40" class="cpu"/><rect x="60" y="60" width="160" height="40" class="cpu"/><rect x="60" y="100" width="160" height="40" class="cpu"/><rect x="60" y="140" width="160" height="40" class="cpu"/>
+    <text x="140" y="45" class="mid small">part 1 · 512 rows</text><text x="140" y="85" class="mid small">part 2</text><text x="140" y="125" class="mid small">part 3</text><text x="140" y="165" class="mid small">part 4</text>
+    <text x="140" y="195" class="mid small">level 0 · 16 MiB</text>
+    <rect x="280" y="20" width="80" height="80" class="cpu"/><text x="320" y="64" class="mid small">part 5</text>
+    <text x="320" y="118" class="mid small">level 1 · 4 MiB</text>
+    <rect x="420" y="20" width="40" height="40" class="cpu"/><rect x="466" y="20" width="20" height="20" class="cpu"/><rect x="492" y="20" width="10" height="10" class="cpu"/><rect x="508" y="20" width="5" height="5" class="cpu"/>
+    <text x="526" y="36" class="small">part 6</text>
+    <text x="420" y="78" class="small">levels 2 to 11 · 1.33 MiB together</text>
+    <text x="280" y="160" class="small">A part ends when 4 MiB are copied. It may hold several small levels,</text>
+    <text x="280" y="176" class="small">but always whole rows.</text>
+  </svg>
+  <figcaption>The levels are drawn to scale.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Size</th><th>Bytes</th><th>Parts</th><th>Time</th></tr>
+  <tr><td>0</td><td>2048 × 2048</td><td>16 777 216</td><td>4 parts of 512 rows</td><td>2.4 ms</td></tr>
+  <tr><td>1</td><td>1024 × 1024</td><td>4 194 304</td><td>1 part of 1024 rows</td><td>0.6 ms</td></tr>
+  <tr><td>2 to 11</td><td>512² to 1²</td><td>1 398 100</td><td>1 part for all ten</td><td>0.2 ms</td></tr>
+  <tr><td><b>all 12</b></td><td></td><td><b>22 369 620</b> (21.3 MiB)</td><td><b>6 parts</b></td><td><b>3.2 ms</b></td></tr>
+</table>
+</div>
+
+<h3>Three textures in frames</h3>
+<div class="table-wrap">
+<table>
+  <tr><th>Frame</th><th>What it copies</th><th>The clock after each part</th><th>Ends at</th></tr>
+  <tr><td>1</td><td>texture 1 (6 parts), texture 2 (parts 1, 2)</td><td>0.6, 1.2, 1.8, 2.4, 3.0, 3.2, 3.8, <b>4.4</b></td><td>4.4 ms</td></tr>
+  <tr><td>2</td><td>texture 2 (parts 3 to 6), texture 3 (parts 1 to 4)</td><td>0.6, 1.2, 1.8, 2.0, 2.6, 3.2, 3.8, <b>4.4</b></td><td>4.4 ms</td></tr>
+  <tr><td>3</td><td>texture 3 (parts 5, 6)</td><td>0.6, 0.8</td><td>0.8 ms</td></tr>
+</table>
+</div>
+<p>At 3.8 ms the budget is not used up, so one more part starts. That is why the frame ends at 4.4 ms. With whole textures the first frame would take 3.2 + 3.2 = 6.4 ms. The work is the same: 9.6 ms in both cases.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A black and white checkerboard turns into a gray that is too dark in the next level. The right gray is lighter.">
+      <rect x="20" y="24" width="60" height="60" class="paper"/><rect x="20" y="24" width="30" height="30" class="solid"/><rect x="50" y="54" width="30" height="30" class="solid"/>
+      <line x1="84" y1="54" x2="118" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="120" y="39" width="30" height="30" class="bad"/><text x="135" y="88" class="mid small t-bad">128</text>
+      <rect x="180" y="39" width="30" height="30" class="ok"/><text x="195" y="88" class="mid small t-ok">188</text>
+      <text x="120" y="116" class="mid small">same light only with 188</text>
+    </svg>
+    <h4>Far textures look too dark</h4>
+    <p>The mips averaged the stored sRGB numbers, not the light.</p>
+    <p class="cost"><b>Fix:</b> filter sRGB textures in linear light.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A leaf shape with a dark rim around it.">
+      <ellipse cx="70" cy="56" rx="42" ry="30" class="solid"/><ellipse cx="70" cy="56" rx="32" ry="21" class="ok"/>
+      <text x="70" y="108" class="mid small t-bad">dark rim</text>
+      <ellipse cx="172" cy="56" rx="36" ry="25" class="ok"/>
+      <text x="172" y="108" class="mid small t-ok">weighted by alpha</text>
+    </svg>
+    <h4>Leaves get rims in the distance</h4>
+    <p>The mips averaged the hidden color of transparent texels, often black or white.</p>
+    <p class="cost"><b>Fix:</b> weight the color by alpha.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A row of surface normals. In the far level they are shorter than one.">
+      <line x1="16" y1="90" x2="110" y2="90" class="surface"/>
+      <line x1="36" y1="88" x2="22" y2="48" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="64" y1="88" x2="64" y2="46" class="arrow gpu" marker-end="url(#ah-gpu)"/><line x1="92" y1="88" x2="106" y2="48" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="64" y="112" class="mid small">level 0: length 1</text>
+      <line x1="140" y1="90" x2="226" y2="90" class="surface"/>
+      <path d="M183,88 V58" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="183" y="112" class="mid small t-bad">mean: shorter</text>
+    </svg>
+    <h4>Bumps change far away</h4>
+    <p>The mean of directions is shorter than 1. A shader that computes z from x and y then gets a wrong z.</p>
+    <p class="cost"><b>Fix:</b> make each texel of a normal map length 1 again, in every level.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Frame bars: short, short, then one very long bar, then short.">
+      <line x1="16" y1="100" x2="226" y2="100" class="grid"/>
+      <rect x="24" y="80" width="26" height="20" class="cpu"/><rect x="62" y="80" width="26" height="20" class="cpu"/><rect x="100" y="16" width="26" height="84" class="bad"/><rect x="138" y="80" width="26" height="20" class="cpu"/><rect x="176" y="80" width="26" height="20" class="cpu"/>
+      <text x="134" y="34" class="small t-bad">a model loads</text>
+      <text x="120" y="120" class="mid small">frames</text>
+    </svg>
+    <h4>One long frame when a model arrives</h4>
+    <p>The main thread makes the mips, or it copies all textures of the model at once.</p>
+    <p class="cost"><b>Fix:</b> make mips on workers. Copy in parts, under a budget.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU track is nearly empty while the GPU track has a long stall.">
+      <text x="14" y="40" class="small t-cpu">CPU</text><rect x="54" y="26" width="26" height="22" class="cpu"/><rect x="160" y="26" width="26" height="22" class="cpu"/>
+      <text x="14" y="82" class="small t-gpu">GPU</text><rect x="54" y="68" width="26" height="22" class="gpu"/><rect x="80" y="68" width="80" height="22" class="bad"/><rect x="160" y="68" width="26" height="22" class="gpu"/>
+      <text x="120" y="83" class="mid small">stall</text>
+      <text x="120" y="116" class="mid small">while host copies write</text>
+    </svg>
+    <h4>Frames drop, but the CPU is idle</h4>
+    <p>Host-copied images live in memory that other textures never use, and the GPU waits.</p>
+    <p class="cost"><b>Fix:</b> use host copy only when both kinds of image share a type in video memory.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Many separate blocks are each given back to the driver with a call of their own.">
+      <rect x="20" y="20" width="36" height="26" class="mem"/><rect x="66" y="20" width="36" height="26" class="mem"/><rect x="112" y="20" width="36" height="26" class="mem"/><rect x="158" y="20" width="36" height="26" class="mem"/>
+      <line x1="38" y1="46" x2="38" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="84" y1="46" x2="84" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="130" y1="46" x2="130" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="176" y1="46" x2="176" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="20" y="82" width="174" height="24" class="paper"/><text x="107" y="99" class="mid small">driver: 4 slow frees</text>
+    </svg>
+    <h4>Deleting a big model is slow</h4>
+    <p>Each texture had an allocation of its own, and each free is a call to the driver.</p>
+    <p class="cost"><b>Fix:</b> sub-allocate. A free only gives a range back to its block.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+<p>Answer first, then open.</p>
+<details class="quiz">
+  <summary>A 1024² texture of 4 bytes per texel: how many bytes is it with all its mips, and into how many parts of 4 MiB is it cut?</summary>
+  <p>Level 0 has 1024 × 1024 × 4 = 4 MiB, and the mips add a third: 5.33 MiB. That makes two parts. The first is level 0, the second holds levels 1 to 10. It takes 0.6 + 0.2 = 0.8 ms at the speed of the example.</p>
+</details>
+<details class="quiz">
+  <summary>You make the budget 3 ms instead of 4 ms. Does the last of the three textures arrive later, and does the program do less work?</summary>
+  <p>It arrives later: after 4 frames, not 3. The work is the same 9.6 ms, only spread over more frames. The longest frame falls from 4.4 to 3.2 ms. A budget trades loading time for even frames.</p>
+</details>
+<details class="quiz">
+  <summary>A GPU allows host-copied images in one type that is video memory, but an ordinary image may not use that type. Host copy would save the staging buffer. Why not use it?</summary>
+  <p>The copy happens once, but shaders read the texture in every frame. An ordinary image is never placed in that type, so nothing promises that the GPU works well with it. On the GPU in the picture it stalled for 50 to 185 ms while textures loaded. Staging costs a little once and gives the texture its normal place.</p>
+</details>
+<details class="quiz">
+  <summary>A color texture, a roughness texture and a normal map all have texels 0 and 255 side by side in the red channel. Which value does the next level store?</summary>
+  <p>Color: 188, the mean of the light. Roughness: 128 (127.5 rounded), because its numbers are plain data. Normal map: the mean gives x = 0 there, then y and z are scaled until the length is 1 again. So the loader must know what a texture means before it makes the mips.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>A worker decodes the file and makes every level. The main thread creates the texture and copies the levels in parts of 4 MiB (a host copy fills the whole texture in one step), with a budget of 4 ms per frame. The copies go through a <b>staging ring</b>, a staging buffer of 64 MiB that is used again and again, unless host copy is safe for the format. The texture counts as loaded once its copies are done (<a href="transfer-queue.html">Transfer queues</a>).</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Worker: loadTexture's decodeTexture, or a glTF image's job, runImageWork, decodes and calls buildTextureLevels, which makes every mip in linear light for sRGB, weighted by alpha, and renormalized for normal maps. It returns a TextureRaw with all levels. Main thread: the texture is created and waits in pendingTextures. finishLoads fills them in parts of 4 MiB until the 4 ms LOAD_BUDGET is used. fillTexturePart copies through the staging ring on the transfer queue, or by host copy, whole in one step, where queryFormatSupport allowed it. The texture lives in a VMA block shared with other textures.">
     <text x="20" y="22" class="title t-cpu">worker thread</text>
     <rect x="20" y="32" width="220" height="60" rx="6" class="cpu"/>
     <text x="130" y="50" class="mid small mono">decodeTexture</text>
     <text x="130" y="66" class="mid small mono">or runImageWork</text>
-    <text x="130" y="84" class="mid small">PNG, JPEG → RGBA8 rows</text>
+    <text x="130" y="84" class="mid small">PNG, JPEG → rows of texels</text>
     <line x1="240" y1="62" x2="268" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="270" y="32" width="230" height="60" rx="6" class="cpu"/>
     <text x="385" y="54" class="mid small mono">buildTextureLevels</text>
@@ -378,14 +547,14 @@
     <rect x="530" y="32" width="210" height="60" rx="6" class="mem"/>
     <text x="635" y="54" class="mid small mono">TextureRaw</text>
     <text x="635" y="74" class="mid small">every level in one block</text>
-    <line x1="635" y1="92" x2="635" y2="128" class="arrow" marker-end="url(#ah)"/>
+    <line x1="635" y1="92" x2="635" y2="132" class="arrow" marker-end="url(#ah)"/>
 
     <text x="20" y="124" class="title t-cpu">main thread · finishLoads, every frame</text>
     <rect x="20" y="132" width="720" height="70" rx="8" class="zone"/>
     <text x="34" y="152" class="small">pendingTextures, filled in 4 MiB parts until LOAD_BUDGET (4 ms):</text>
     <rect x="34" y="162" width="70" height="28" rx="4" class="cpu"/><text x="69" y="181" class="mid small">tex 1</text>
     <rect x="108" y="162" width="70" height="28" rx="4" class="cpu"/><text x="143" y="181" class="mid small">tex 2</text>
-    <line x1="186" y1="156" x2="186" y2="198" class="arrow hot dashed"/>
+    <line x1="186" y1="160" x2="186" y2="198" class="arrow hot dashed"/>
     <text x="192" y="181" class="small t-hot">4 ms: next frame</text>
     <rect x="300" y="162" width="70" height="28" rx="4" class="cpu o-50"/><text x="335" y="181" class="mid small">tex 3</text>
     <rect x="374" y="162" width="70" height="28" rx="4" class="cpu o-50"/><text x="409" y="181" class="mid small">tex 4</text>
@@ -404,34 +573,34 @@
   <figcaption>A glTF's textures are created with its mesh in <code>finishMeshLoad</code> and wait in <code>pendingTextures</code> with their levels; <code>loadTexture</code>'s wait for their worker. <code>finishLoads</code> fills both kinds after the meshes, under the same budget.</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Decode</td><td>a worker</td><td><code>decodeTexture</code> (stb_image) for <code>loadTexture</code>; <code>runImageWork</code> for a glTF's images, one job per image, so a model's images decode and get their mips on several workers at once (<a href="job-system.html#in-rasm">job systems</a>). Every job runs on the engine's <code>WorkerPool</code>.</td></tr>
-  <tr><td>Mips</td><td>file, CPU worker, GPU blits or compute</td><td>KTX2: from the file (or made on the worker for a Basis file without them). PNG and JPEG: <code>buildTextureLevels</code> on the worker, with stb_image_resize2's default filter (Mitchell), each level from the one above. GPU mip generation is not used: it would need storage usage on every texture, and blits have no alpha weighting.</td></tr>
-  <tr><td>Filtering</td><td>linear light, alpha, renormalize</td><td><code>R8G8B8A8_SRGB</code>: linear light, alpha-weighted. <code>R8G8B8A8_UNORM</code>: the stored numbers. A glTF normal texture (<code>KtxSlot::NORMAL</code>): renormalized; <code>loadTexture</code> does not know the slot, so it does not renormalize.</td></tr>
-  <tr><td>Copy</td><td>staging or host copy</td><td>Host copy only for a format where <code>VulkanDevice::queryFormatSupport</code> found the feature, host transfer, <code>optimalDeviceAccess</code>, <code>SHADER_READ_ONLY_OPTIMAL</code> among the copy layouts, and a device-local type in both sets (<code>getHostCopyMemoryTypes</code>); the image is then made with only those types. Every other format, and every format with <code>EngineConfig::hostImageCopy</code> false, goes through the staging ring. The log says which: <samp>Host image copy: off</samp> on the RTX 3060, and on for 13 formats on lavapipe.</td></tr>
-  <tr><td>Rows in the ring</td><td>the API's copy rules</td><td>Each part starts at a multiple of the device's copy offset alignment and of the format's block (<code>rhi::DeviceFacts::copyOffsetAlignment</code>: 16 on Vulkan, so 16 or 48 bytes), and its rows of blocks lie <code>TextureCopy::rowPitch</code> bytes apart, rounded up to <code>copyRowAlignment</code>. Vulkan's is 1, so the rows are packed; Direct3D 12 will ask for 256 bytes. The device gives both once, when it is made.</td></tr>
-  <tr><td>Per frame</td><td>a few textures per frame</td><td>Each texture is its own entry in <code>pendingTextures</code>, filled after the meshes inside <code>LOAD_BUDGET</code>, in parts of 4 MiB (<code>RenderContext::fillTexturePart</code>, <code>TextureFillProgress</code>), at least one part per frame, the textures begun first; a part stops at a full staging ring instead of waiting. The longest frame while the PNG Flight Helmet loads is 5 ms (9 ms with a texture in one go). A glTF texture whose fill fails is taken out of its materials, which then read their defaults. A texture is loaded once its last part's copies are done; <code>isLoaded(mesh)</code> is true once its glTF's textures are (<a href="transfer-queue.html">transfer queues</a>).</td></tr>
-  <tr><td>Memory</td><td>sub-allocate, dedicated for big targets</td><td>Sampled textures are sub-allocated by VMA, with no host-access flags. Attachments and storage textures keep a dedicated allocation. <code>VRAMStats::vramAllocated</code> counts the bytes of the allocations, <code>vramUsage</code> the whole blocks.</td></tr>
-  <tr><td>App-filled textures</td><td>—</td><td><code>RenderContext::fillTexture(texture, data)</code> with one RGBA8 level still makes the mips in the caller's thread (<code>buildMipChain</code>), as the application asked for.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Decode</td><td>stb_image on a worker: <code>decodeTexture</code> for <code>loadTexture</code>, <code>runImageWork</code> for a glTF's images, one job per image (<a href="job-system.html#in-rasm">Job systems</a>). A texel becomes 4 × 8 bits. A 16-bit image in a data slot keeps its bits (<code>R16G16B16A16_UNORM</code>) where the device can filter that format.</td></tr>
+  <tr><td>Mips</td><td>KTX2: from the file (a Basis file without mips gets them on the worker). PNG and JPEG: <code>buildTextureLevels</code> on the worker, with the default filter of stb_image_resize2, each level from the one above. No GPU mips: compute would need storage usage on every texture, and blits have no alpha weights.</td></tr>
+  <tr><td>Filtering</td><td>An sRGB texture: linear light, weighted by alpha. A data texture: the stored numbers. A glTF normal texture (<code>KtxSlot::NORMAL</code>): length 1 again. <code>loadTexture</code> does not know that an image is a normal map, so it does not do that last step.</td></tr>
+  <tr><td>Host copy</td><td><code>VulkanDevice::queryFormatSupport</code> asks the five questions once per format, when the device is made. <code>EngineConfig::hostImageCopy</code> = false turns it off. If the shared memory types are full, the image is made for staging. The log says what was found: <samp>Host image copy: off</samp> on the RTX 3060.</td></tr>
+  <tr><td>Rows in the ring</td><td>Each API has its own rule for where a copy may start and how far apart its rows are (<code>rhi::DeviceFacts</code>). Vulkan: multiples of 16 bytes, rows packed. Direct3D 12: 512 and 256 bytes.</td></tr>
+  <tr><td>Per frame</td><td><code>finishLoads</code> fills textures after meshes and environments, in parts of <code>TEXTURE_FILL_PART</code> (4 MiB), until <code>LOAD_BUDGET</code> (4 ms): at least one part, the textures already begun first. A host copy is not cut: it fills the whole texture in one step. A part also stops where the ring is full; it does not wait for the GPU. <code>waitForLoads</code> has no budget.</td></tr>
+  <tr><td>A load that fails</td><td>A texture from <code>loadTexture</code> stays plain white. A glTF's texture that cannot be filled is taken out of its materials.</td></tr>
+  <tr><td>Memory</td><td>VMA places sampled textures in shared blocks. The render graph's transient targets share heaps (<a href="memory-aliasing.html">Transient memory</a>). Other render targets and storage textures get an allocation of their own. <code>VRAMStats::vramAllocated</code> counts the bytes in use, <code>vramUsage</code> the whole blocks.</td></tr>
 </table>
 </div>
 
 <h3>Measured</h3>
 
-<p><samp>examples/10_ktx2_textures --measure --model &lt;file&gt;</samp>, Release, headless, RTX 3060, the median of three runs. "Longest frame" is the longest frame while the model loads.</p>
+<p>While a model loads, with <samp>examples/10_ktx2_textures --measure</samp>: a Release build, no window, an RTX 3060, 23 workers, the median of five runs. The longest frame of Sponza is not a texture: it is the step that copies the model's geometry, which is not cut into parts.</p>
 
-<div class="stats">
-  <div><b>206 → 10 ms</b><span>Flight Helmet PNG, longest frame</span><small>15 textures; mips on the worker, fills spread over frames</small></div>
-  <div><b>280 → 6 ms</b><span>Sponza, longest frame</span><small>69 JPEG and PNG textures</small></div>
-  <div><b>28 → 5 ms</b><span>Flight Helmet KTX2, longest frame</span><small>no mips to make; the copy is spread</small></div>
-  <div><b>0.61 → 0.02 ms</b><span>17_streaming, freeing per frame</span><small>mean of collectReleases; the max 1.42 → 0.15 ms</small></div>
+<div class="table-wrap">
+<table>
+  <tr><th>Model</th><th>Whole load</th><th>Longest frame meanwhile</th></tr>
+  <tr><td>Flight Helmet, 15 PNG textures</td><td>190 ms</td><td>5 ms</td></tr>
+  <tr><td>Flight Helmet, KTX2 (no mips to make)</td><td>109 ms</td><td>5 ms</td></tr>
+  <tr><td>Sponza, 69 JPEG and PNG textures</td><td>201 ms</td><td>8 ms</td></tr>
+</table>
 </div>
-
-<p>Each image of a model is a job of its own, so its decode and its mips run on every free worker at once: the whole PNG helmet loads in 191 ms and Sponza in 200 ms (23 workers; <a href="job-system.html#in-rasm">job systems</a>).</p>
 
 <h3>Where it lives in code</h3>
 
@@ -439,9 +608,9 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Mips</td><td><code>buildTextureLevels</code>, <code>buildMipChain</code>, <code>getFullMipCount</code> in <code>src/rhi/mipChain.cpp</code></td></tr>
-  <tr><td>Worker: textures</td><td><code>decodeTexture</code>, <code>AssetLoader::loadTexture</code>, <code>finishTextureLoad</code> in <code>src/assets/texture.cpp</code></td></tr>
-  <tr><td>Worker: glTF images</td><td><code>planImageLevels</code>, <code>runImageWork</code>, <code>getImageLevelsKey</code> in <code>src/assets/meshImport.cpp</code>; <code>GLTFRaw::imageLevels</code> in <code>include/rasm/mesh.h</code></td></tr>
-  <tr><td>Queued fills</td><td><code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code>; <code>PendingTextureLoad</code> in <code>src/assets/assetLoaderImpl.h</code>; <code>finishLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
+  <tr><td>Worker: textures</td><td><code>decodeTexture</code>, <code>AssetLoader::Impl::loadTexture</code>, <code>finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code></td></tr>
+  <tr><td>Worker: glTF images</td><td><code>planImageLevels</code>, <code>runImageWork</code>, <code>getImageLevelsKey</code> in <code>src/assets/meshImport.cpp</code>; <code>GLTFRaw::imageLevels</code> in <code>src/assets/meshData.h</code></td></tr>
+  <tr><td>Queued fills</td><td><code>AssetLoader::Impl::createImportTexture</code> in <code>src/assets/materialImport.cpp</code>; <code>PendingTextureLoad</code> in <code>src/assets/assetLoaderImpl.h</code>; <code>finishLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
   <tr><td>Host copy or staging</td><td><code>VulkanDevice::queryFormatSupport</code>, <code>createTexture</code>, <code>fillTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>getHostCopyMemoryTypes</code> in <code>src/rhi/vulkan/vulkanUtils.cpp</code>; <code>UploadManager::uploadTexture</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
   <tr><td>Measure</td><td><samp>examples/10_ktx2_textures</samp> (<samp>--measure</samp>, <samp>--staging</samp>, <samp>--model</samp>)</td></tr>
   <tr><td>Tests</td><td><samp>tests/textureUploadTests.cpp</samp></td></tr>
@@ -449,10 +618,10 @@
 </div>
 
 <div class="callout rule">
-  <strong>Rules to keep</strong>
+  <strong>Keep these true</strong>
   <ul>
     <li>No image asks VMA for host access: a host-copied image uses only the memory types <code>queryFormatSupport</code> found.</li>
-    <li>The main thread never makes mips for a load. A worker hands over every level.</li>
+    <li>The main thread never makes mips for a load: a worker hands over every level. (Only <code>fillTexture</code> with the pixels of level 0 makes them in the calling thread.)</li>
     <li>Every texture fill of a load goes through <code>pendingTextures</code>, so the budget sees it.</li>
     <li>The worker's level count is the texture's mip count (<code>getFullMipCount</code>), or <code>fillTexture</code> refuses the levels.</li>
   </ul>
@@ -460,9 +629,12 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Khronos, the Vulkan specification, "Host Image Copies" (<code>vkCopyMemoryToImage</code>, <code>VkHostImageCopyDevicePerformanceQuery</code>, <samp>identicalMemoryTypeRequirements</samp>).</li>
-  <li>AMD GPUOpen, "Vulkan Memory Allocator" documentation: choosing memory types, dedicated allocations.</li>
-  <li><a href="gpu-memory.html">GPU memory and uploads</a>, <a href="mipmaps-sampling.html">Mipmaps and texture sampling</a>, <a href="color-spaces.html">Color spaces</a>, <a href="asset-streaming.html">Streaming assets in the background</a>, <a href="texture-compression.html">Texture compression</a>.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/copies.html">Vulkan specification: Copy Commands</a>: buffer to image copies and host image copies.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/refpages/latest/refpages/source/VkHostImageCopyDevicePerformanceQuery.html">VkHostImageCopyDevicePerformanceQuery</a>: does a host-copied image keep the best layout?</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data">Uploading texture data</a>: the staging copy in Direct3D 12.</li>
+  <li>AMD, <a href="https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/choosing_memory_type.html">Vulkan Memory Allocator: choosing memory type</a>.</li>
+  <li>The <a href="https://github.com/nothings/stb">stb libraries</a>: stb_image decodes, stb_image_resize2 makes the mips.</li>
+  <li>Guides: <a href="gpu-memory.html">GPU memory and uploads</a>, <a href="mipmaps-sampling.html">Mipmaps and texture sampling</a>, <a href="color-spaces.html">Color spaces</a>, <a href="asset-streaming.html">Streaming assets in the background</a>, <a href="texture-compression.html">Texture compression</a>.</li>
 </ul>
 
 </main>

@@ -21,6 +21,8 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -31,6 +33,11 @@
 <p class="eyebrow">Drawing</p>
 <h1>Attachments and root motion</h1>
 <p class="lead">A character holds a sword in its hand. A gun fires from the tip of its barrel. A walk clip moves the character forward by the length of its steps. All three need to know where a <b>node</b> of the animated pose is: to hang an object on it, to start a shot there, or to move the whole character with it. This page explains <b>attachments</b> (sockets), <b>pose queries</b> and <b>root motion</b>. The <a href="#in-rasm">last part</a> shows how RASM does them with the pose on the GPU.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a sword stay in a moving hand, how does the game find that hand, and how can a walk clip move the character without a jump at each loop?</p>
+  <p><b>Read first</b> <a href="keyframe-animation.html">Keyframe animation</a> (clips, keys and the node tree) and <a href="animation-blending.html">Animation blending</a> (tracks, weights and layers).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -45,7 +52,7 @@
 
 <h2 id="sockets"><span class="n">1</span>Sockets: an object on a node</h2>
 
-<p>A skeleton is a tree of nodes. Each frame the clips give every node a local matrix, and the pose walks up the tree to give each node its matrix in the model's space. A sword in the hand is not part of the model. It is its own object, and its transform is given <b>in the hand node's space</b>: a small offset and turn that put the grip in the palm.</p>
+<p>A skeleton is a tree of nodes. The <b>pose</b> is the place of every node at one moment. Each frame the clips give every node a local matrix, and the pose walks up the tree to give each node its matrix in the model's space. A sword in the hand is not part of the model. It is its own object, and its transform is given <b>in the hand node's space</b>: a small offset and turn that put the grip in the palm.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="The chain of matrices of an attached sword: the world from the character's entity matrix, times the hand node's matrix in the model's space, from the pose, times the sword's local matrix in the hand's space. The pose changes the middle matrix every frame; the other two change only when the game moves the character or the sword.">
@@ -54,7 +61,7 @@
     <text x="115" y="140" class="mid small">character</text>
     <path d="M150,110 L230,80 L300,96" class="arrow gpu thick"/>
     <circle cx="300" cy="96" r="6" class="gpu"/>
-    <text x="300" y="80" class="mid small t-gpu">hand node</text>
+    <text x="300" y="122" class="mid small t-gpu">hand node</text>
     <path d="M300,96 L380,40" class="arrow hot thick"/>
     <path d="M290,104 L310,88" class="arrow hot"/>
     <text x="388" y="40" class="small t-hot">sword</text>
@@ -84,7 +91,7 @@
       <circle cx="220" cy="60" r="5" class="gpu"/>
       <path d="M190,74 L250,20" class="arrow bad thick"/>
       <line x1="196" y1="70" x2="216" y2="62" class="arrow hot dashed"/>
-      <text x="160" y="104" class="mid small">a gap of one frame's motion</text>
+      <text x="216" y="104" class="mid small">a gap of one frame's motion</text>
     </svg>
     <p><b>A frame late.</b> The pose of frame <i>n</i>, read back, places the sword in frame <i>n</i> + 1.</p>
   </div>
@@ -101,8 +108,16 @@
 </div>
 
 <figure class="lab" data-lab="socket" data-title="Hold a sword in a swinging hand">
-  <figcaption>Move the clock, then place the sword from the frame before: the grip leaves the hand. Raise the swing speed and watch the gap grow.</figcaption>
+  <figcaption>Each bone is 40 cm long, and a frame is 1/60 s. Move the clock, then place the sword from the frame before: the grip leaves the hand. Raise the swing speed and watch the gap.</figcaption>
 </figure>
+
+<div class="formula">
+  <p class="eq">gap = speed of the hand · time it is late</p>
+  <dl>
+    <dt>speed</dt><dd>of the node in the world, so the character's own run counts too</dd>
+    <dt>time</dt><dd>one frame, or two when the pose is read back from the GPU two frames later</dd>
+  </dl>
+</div>
 
 <p>Motion blur and TAA need one more thing: the matrix the object had in the frame before. For an attached object it is last frame's parent · node · local, so it is kept from the step that placed it then, like the pose's own nodes.</p>
 
@@ -110,11 +125,33 @@
 
 <p>Gameplay asks too: spawn a spark at the sword's tip, aim a shot from the hand, check whether a foot touches the ground. A query does not need every node of every character every frame. It needs one node of one character, now. So the CPU samples the same clips with the same rules: the clip time from the clock, the keys around it, the blend of the tracks and layers, then the walk up the node's parents.</p>
 
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="A skeleton drawn as a tree of fourteen nodes. To find the right hand, the query samples only six of them: the hips, the spine, the chest, the right arm, the right forearm and the right hand. The other eight are faint.">
+    <path d="M200,110L110,70L40,70M200,110L110,150L40,150M400,110L490,60L580,60L670,60" class="arrow o-50"/>
+    <path d="M200,110H300H400L490,160H580H670" class="arrow cpu thick"/>
+    <circle cx="110" cy="70" r="8" class="paper"/><circle cx="40" cy="70" r="8" class="paper"/>
+    <circle cx="110" cy="150" r="8" class="paper"/><circle cx="40" cy="150" r="8" class="paper"/>
+    <text x="75" y="50" class="mid small t-faint">left leg</text>
+    <text x="75" y="176" class="mid small t-faint">right leg</text>
+    <circle cx="490" cy="60" r="8" class="paper"/><circle cx="580" cy="60" r="8" class="paper"/><circle cx="670" cy="60" r="8" class="paper"/>
+    <text x="580" y="40" class="mid small t-faint">left arm, forearm, hand</text>
+    <circle cx="400" cy="50" r="8" class="paper"/>
+    <line x1="400" y1="102" x2="400" y2="58" class="arrow o-50"/>
+    <text x="400" y="32" class="mid small t-faint">head</text>
+    <circle cx="200" cy="110" r="10" class="cpu"/><circle cx="300" cy="110" r="10" class="cpu"/><circle cx="400" cy="110" r="10" class="cpu"/>
+    <circle cx="490" cy="160" r="10" class="cpu"/><circle cx="580" cy="160" r="10" class="cpu"/><circle cx="670" cy="160" r="10" class="accent"/>
+    <text x="200" y="138" class="mid small">hips</text><text x="300" y="138" class="mid small">spine</text><text x="392" y="138" class="mid small">chest</text>
+    <text x="490" y="188" class="mid small">right arm</text><text x="580" y="188" class="mid small">forearm</text><text x="670" y="188" class="mid small t-hot">hand: the question</text>
+    <text x="300" y="212" class="mid small">6 of 14 nodes are sampled</text>
+  </svg>
+  <figcaption>A node's place depends only on itself and its parents, so the query walks from the hand up to the hips and leaves the rest.</figcaption>
+</figure>
+
 <ol class="flow">
-  <li class="cpu">the clock → each track's clip time and weight</li>
-  <li class="cpu">sample the node and its parents only (not the whole skeleton)</li>
-  <li class="cpu">blend layer over layer, as the pose does</li>
-  <li class="cpu">parents' locals · the node's local → node world; entity · node world → world</li>
+  <li class="cpu"><b>Clock</b><span>each track's clip time and weight</span></li>
+  <li class="cpu"><b>Sample</b><span>the node and its parents only</span></li>
+  <li class="cpu"><b>Blend</b><span>layer over layer, as the pose does</span></li>
+  <li class="cpu"><b>Multiply</b><span>entity · parents' locals · the node's local</span></li>
 </ol>
 
 <div class="callout rule">
@@ -134,7 +171,7 @@
       <rect x="54" y="60" width="16" height="44" rx="3" class="cpu o-25"/>
       <rect x="114" y="60" width="16" height="44" rx="3" class="cpu o-50"/>
       <rect x="174" y="60" width="16" height="44" rx="3" class="cpu"/>
-      <path d="M182,50 C150,20 90,20 62,50" class="arrow bad dashed" marker-end="url(#ah-hot)"/>
+      <path d="M182,50 C150,20 90,20 62,50" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
       <text x="160" y="134" class="mid small">the body jumps back each loop</text>
     </svg>
     <p><b>In place.</b> The character stays at its position; the body runs ahead of it.</p>
@@ -148,14 +185,35 @@
       <rect x="52" y="60" width="16" height="44" rx="3" class="cpu o-25"/>
       <rect x="142" y="60" width="16" height="44" rx="3" class="cpu o-50"/>
       <rect x="232" y="60" width="16" height="44" rx="3" class="cpu"/>
-      <line x1="70" y1="40" x2="226" y2="40" class="arrow ok" marker-end="url(#ah)"/>
+      <line x1="70" y1="40" x2="226" y2="40" class="arrow ok" marker-end="url(#ah-ok)"/>
       <text x="160" y="134" class="mid small">the character moves by the travel</text>
     </svg>
     <p><b>Root motion.</b> The pose keeps the root over the character, which moves.</p>
   </div>
 </div>
 
-<p>A clip has one node, the <b>root</b>, whose translation is the travel. Each step of the clock, the game gets how far the root went, in the root's parent space, turned into world space by the character's transform:</p>
+<p>A clip has one node, the <b>root</b>, whose translation is the travel. Each step of the clock, the game gets how far the root went, in the root's parent space, turned into world space by the character's transform.</p>
+
+<p>The hard case is the end of the clip. There the clip time jumps back to 0, and so does the root. The game needs the green line of this picture, not the red one:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The root's place against time over three loops of a walk that goes 1.2 m per loop. The clip's own sample rises from 0 to 1.2 m and drops back to 0 at each loop, a saw. With 1.2 m added per whole loop it is one straight line to 3.6 m.">
+    <path d="M60,156H396M60,102H396M60,48H396M170,40V210M280,40V210M390,40V210" class="grid"/>
+    <path d="M60,36V210H410" class="arrow"/>
+    <text x="52" y="214" class="end small">0</text><text x="52" y="160" class="end small">1.2 m</text><text x="52" y="106" class="end small">2.4 m</text><text x="52" y="52" class="end small">3.6 m</text>
+    <text x="60" y="228" class="mid small">0 s</text><text x="170" y="228" class="mid small">1 s</text><text x="280" y="228" class="mid small">2 s</text><text x="390" y="228" class="mid small">3 s</text>
+    <path d="M60,210L170,156V210L280,156V210L390,156V210" class="arrow bad thick"/>
+    <path d="M60,210L390,48" class="arrow ok thick"/>
+    <text x="115" y="246" class="mid small">k = 0</text><text x="225" y="246" class="mid small">k = 1</text><text x="335" y="246" class="mid small">k = 2</text>
+    <rect x="440" y="50" width="300" height="56" rx="6" class="ok"/>
+    <text x="454" y="73" class="title">root(u): goes on across loops</text>
+    <text x="454" y="93" class="small">the sample plus 1.2 m for each whole loop before it</text>
+    <rect x="440" y="126" width="300" height="56" rx="6" class="bad"/>
+    <text x="454" y="149" class="title">sample: what the clip says</text>
+    <text x="454" y="169" class="small">at each end of a loop it falls back to its first key</text>
+  </svg>
+  <figcaption>A walk clip of 1 s whose root goes 1.2 m. The slope of the green line is the walker's speed, 1.2 m/s, and it has no jumps.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">travel = root(u₁) − root(u₀)</p>
@@ -170,8 +228,8 @@
 
 <p>In the pose, the root's translation stays at the clip's first key. When clips blend, the travel blends the same way as the pose: by the tracks' weights in a layer, then layer over layer. A clip that does not move the root (an idle) holds it still, so a cross-fade from walk to idle slows the character down smoothly.</p>
 
-<figure class="lab" data-lab="root-motion" data-title="Walk with and without root motion">
-  <figcaption>Turn root motion off: the root runs ahead and jumps back at each loop. Turn it on and lower the walk's weight: the walker slows down, as a blend with an idle does.</figcaption>
+<figure class="lab" data-lab="root-motion" data-title="Who moves the walker?">
+  <figcaption>The clip is 1 s long and its root goes 1.2 m. Choose what moves the character: nothing, the difference of the wrapped clip time, or the travel of the formula. Then mix the walk with an idle clip.</figcaption>
 </figure>
 
 <div class="callout warn">
@@ -179,18 +237,159 @@
   A clip whose root also turns (a turn in place, a walk on a curve) has a second part, the turn about the up axis. Without it the body turns but the character does not, and after a loop it faces where the clip ends while the character faces where it began. Games take that yaw out too, with the same loop and blend rules.
 </div>
 
-<h2 id="pitfalls"><span class="n">5</span>Pitfalls</h2>
+<h2 id="example"><span class="n">5</span>Worked example: a sword and a step by hand</h2>
 
-<dl class="pitfalls">
-  <div><dt>The sword lags behind the hand when the character runs</dt><dd>It is placed from the pose of an earlier frame. Place it in the same frame, after the pose.</dd></div>
-  <div><dt>The sword is tiny, huge, or far away</dt><dd>The local transform is in the node's space, which has the model's scale and the node's turn. Solve it from the node's world matrix at rest.</dd></div>
-  <div><dt>The sword smears under TAA for one frame</dt><dd>Its previous matrix is missing or wrong in its first frame: an attachment that just started has no motion, not the motion from where it was before.</dd></div>
-  <div><dt>A spark spawns next to the tip, not on it</dt><dd>The pose query uses other rules than the GPU (another interpolation, no blend, the clock of another frame).</dd></div>
-  <div><dt>The character jumps back once a loop</dt><dd>The travel was taken as the clip time's change, which wraps. Add a loop's travel per wrap.</dd></div>
-  <div><dt>The character slides when the clips cross-fade</dt><dd>The travel and the pose blend by different weights.</dd></div>
-</dl>
+<h3>Where the sword goes</h3>
 
-<h2 id="in-rasm"><span class="n">6</span>In RASM</h2>
+<p>This is the start state of <a href="#when">the sword lab</a>: clock 0.55 s, speed 1.5×. The shoulder is the origin, and both bones are 40 cm. Angles count from straight up, positive to the right. The character does not move, so its own matrix changes nothing.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Angle</th><th>Place, in cm</th></tr>
+  <tr><td>1. The shoulder turns −70.64°: the elbow</td><td>−70.64°</td><td>40 · (sin, cos) = (−37.7, 13.3)</td></tr>
+  <tr><td>2. The elbow turns 33.06° more: <b>the hand</b></td><td>−70.64 + 33.06 = −37.58°</td><td>elbow + 40 · (sin, cos) = <b>(−62.13,&nbsp;44.96)</b></td></tr>
+  <tr><td>3. The sword's local turn is 70°, its blade 45 cm: the tip</td><td>−37.58 + 70 = 32.42°</td><td>hand + 45 · (sin, cos) = (−38.0,&nbsp;82.9)</td></tr>
+  <tr><td>4. The hand one frame (1/60 s) before</td><td>−45.26°</td><td><b>(−66.67,&nbsp;39.82)</b></td></tr>
+</table>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="The arm at the clock 0.55 seconds and, faint, one frame before. The sword of this frame starts in the hand. The late sword starts at the old place of the hand, 6.9 centimetres away.">
+    <line x1="300" y1="270" x2="480" y2="270" class="surface"/>
+    <path d="M400,270L285,235L200,151" class="arrow cpu thick o-25"/>
+    <path d="M400,270L287,230L214,135" class="arrow cpu thick"/>
+    <path d="M200,151L256,28" class="arrow bad thick dashed"/>
+    <path d="M214,135L286,21" class="arrow ok thick"/>
+    <circle cx="200" cy="151" r="5" class="bad"/>
+    <circle cx="214" cy="135" r="5" class="gpu"/>
+    <circle cx="400" cy="270" r="5" class="box"/>
+    <text x="410" y="260" class="small">shoulder (0, 0)</text>
+    <text x="298" y="222" class="small">elbow (−37.7, 13.3)</text>
+    <text x="230" y="140" class="small t-ok">hand now (−62.1, 45.0)</text>
+    <text x="186" y="164" class="end small t-bad">hand before (−66.7, 39.8)</text>
+    <text x="296" y="28" class="small t-ok">tip (−38.0, 82.9)</text>
+    <rect x="500" y="70" width="240" height="96" rx="8" class="paper"/>
+    <text x="516" y="94" class="title">gap = √(4.54² + 5.14²) = 6.86 cm</text>
+    <text x="516" y="118" class="small">in 1/60 s: 6.86 · 60 ≈ 412 cm/s,</text>
+    <text x="516" y="134" class="small">so the hand goes 4.1 m/s</text>
+    <text x="516" y="154" class="small t-bad">the grip is 6.9 cm outside the hand</text>
+  </svg>
+  <figcaption>Turn on "Place it from the frame before" in the lab: it shows the same gap, 6.9 cm.</figcaption>
+</figure>
+
+<h3>A step across the end of the clip</h3>
+
+<p>Now the walk of <a href="#root-motion">the second lab</a>: 1 s long, 1.2 m per loop. A frame of 0.02 s begins at 0.99 s and ends at 1.01 s, so the clip wraps inside it.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>u₀ = 0.99</th><th>u₁ = 1.01</th><th>Difference</th></tr>
+  <tr><td>Whole loops before it, k</td><td>⌊0.99⌋ = 0</td><td>⌊1.01⌋ = 1</td><td></td></tr>
+  <tr><td>Sample at u − k · 1 s</td><td>0.99 · 1.2 = 1.188&nbsp;m</td><td>0.01 · 1.2 = 0.012&nbsp;m</td><td><b class="c-bad">−1.176 m</b>: the jump back</td></tr>
+  <tr><td>Plus k · 1.2 m</td><td>1.188 m</td><td>1.212 m</td><td><b class="c-ok">0.024 m</b> = 1.2 m/s · 0.02 s</td></tr>
+  <tr><td>Blended: walk 0.25, idle 0.75</td><td></td><td></td><td>0.25 · 0.024 + 0.75 · 0 = 0.006&nbsp;m</td></tr>
+</table>
+</div>
+
+<h2 id="pitfalls"><span class="n">6</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A hand moves to the right. The sword is some distance behind it.">
+      <line x1="60" y1="96" x2="200" y2="96" class="arrow" marker-end="url(#ah)"/>
+      <circle cx="160" cy="70" r="8" class="gpu"/>
+      <path d="M108,70L122,18M100,66L118,72" class="arrow hot thick"/>
+      <line x1="112" y1="70" x2="150" y2="70" class="arrow bad dashed"/>
+      <text x="130" y="116" class="mid small">the character runs</text>
+    </svg>
+    <h4>The sword lags behind the hand</h4>
+    <p>It is placed from the pose of an earlier frame.</p>
+    <p class="cost"><b>Fix:</b> place it in the same frame, after the pose.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A character of normal size holds a sword that is only a dot.">
+      <rect x="60" y="30" width="44" height="80" rx="6" class="cpu"/>
+      <path d="M100,60L140,52" class="arrow cpu thick"/>
+      <circle cx="140" cy="52" r="6" class="gpu"/>
+      <path d="M146,50L152,44" class="arrow bad thick"/>
+      <text x="158" y="40" class="small t-bad">the sword</text>
+      <line x1="30" y1="112" x2="210" y2="112" class="surface"/>
+    </svg>
+    <h4>It is tiny, huge or far away</h4>
+    <p>The local transform is in the node's space, which has the model's scale and the node's turn.</p>
+    <p class="cost"><b>Fix:</b> solve it from the node's world matrix at rest.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A sword with a long smear between the place it lay on the ground and the hand that just took it.">
+      <polygon points="30,104 60,104 186,20 172,14" class="bad o-50"/>
+      <path d="M26,106L66,106" class="arrow hot thick o-50"/>
+      <circle cx="176" cy="48" r="7" class="gpu"/>
+      <path d="M176,48L184,8" class="arrow hot thick"/>
+      <text x="150" y="98" class="mid small t-bad">a smear, one frame long</text>
+    </svg>
+    <h4>It smears when it is picked up</h4>
+    <p>In its first frame on the hand, its matrix of the frame before is the old place on the ground. TAA and motion blur see a jump.</p>
+    <p class="cost"><b>Fix:</b> give a new attachment no motion in its first frame.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A spark hangs in the air beside the tip of the sword.">
+      <circle cx="70" cy="104" r="7" class="gpu"/>
+      <path d="M70,104L130,34" class="arrow hot thick"/>
+      <circle cx="172" cy="46" r="7" class="light"/>
+      <line x1="136" y1="35" x2="162" y2="43" class="arrow bad dashed"/>
+      <text x="130" y="22" class="mid small">tip</text><text x="172" y="70" class="mid small t-bad">spark</text>
+    </svg>
+    <h4>A spark starts next to the tip</h4>
+    <p>The pose query uses other rules than the drawn pose: another interpolation, no blend, or the clock of another frame.</p>
+    <p class="cost"><b>Fix:</b> one set of rules, and a test that compares both.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The character walks to the right and jumps back to where the loop began.">
+      <line x1="20" y1="100" x2="220" y2="100" class="surface"/>
+      <rect x="40" y="52" width="20" height="44" rx="4" class="cpu o-50"/>
+      <rect x="170" y="52" width="20" height="44" rx="4" class="cpu"/>
+      <path d="M178,46C150,14 90,14 56,44" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="120" class="mid small">once a loop</text>
+    </svg>
+    <h4>The character jumps back once a loop</h4>
+    <p>The travel is the difference of two wrapped clip times.</p>
+    <p class="cost"><b>Fix:</b> add a loop's travel for each wrap.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two curves over a cross-fade from walk to idle. The legs stop early, and the character's speed stops late. Between them the feet slide.">
+      <path d="M24,16V104H226" class="arrow"/>
+      <path d="M24,30H60L130,100H220" class="arrow cpu thick"/>
+      <path d="M24,30H110L190,100H220" class="arrow bad thick"/>
+      <text x="66" y="84" class="mid small t-cpu">the legs</text>
+      <text x="186" y="50" class="mid small t-bad">the travel</text>
+      <text x="125" y="122" class="mid small">time, during a cross-fade</text>
+    </svg>
+    <h4>The feet slide in a cross-fade</h4>
+    <p>The travel and the pose blend by different weights, so the character still moves while its legs stand.</p>
+    <p class="cost"><b>Fix:</b> one set of weights for both.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">7</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A sword is placed one frame late. Your fast computer runs the game at 120 frames per second instead of 60. What happens to the gap of 6.9 cm, and is the bug gone?</summary>
+  <p>The gap is about half, 3.4 cm: the hand has almost the same speed and half the time. The bug is not gone. It is only smaller on your computer, and at that speed a player at 30 frames per second sees about 14 cm. Only placing the sword after the pose of the same frame gives 0 at every frame rate.</p>
+</details>
+
+<details class="quiz">
+  <summary>The walk clip (1 s, 1.2 m) is at 0.5 s. The game stops for 2.5 s while it loads, and then takes one step of 2.5 s. How far does the character go? What would the difference of the wrapped times give?</summary>
+  <p>From u₀ = 0.5 to u₁ = 3.0. root(3.0) = 0 + 3 · 1.2 = 3.6 m, and root(0.5) = 0.6 m, so it goes 3.0 m, the 2.5 loops it missed. The wrapped times give 0 − 0.6 = −0.6 m: a step backward. The formula works for a step of any size.</p>
+</details>
+
+<details class="quiz">
+  <summary>Sparks from a pose query start exactly at the sword's tip while the character walks and while it runs. Only in the half second from walk to run do they start beside it. Where do you look?</summary>
+  <p>At the blend. With one clip playing, the query and the drawn pose agree, so the keys, the clock and the sword's local transform are right. During the cross-fade two clips play, and the query must mix them with the same weights at the same clock. A query that samples only the newer clip gives this picture.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
 
 <p>The pose lives on the GPU (<a href="keyframe-animation.html#in-rasm">Keyframe animation</a>, <a href="animation-blending.html#in-rasm">Animation blending</a>). <code>attachEntity</code> makes an entity's <code>Transform</code> local to a node of another entity. Each attached sub-mesh takes a transform row, as an animated sub-mesh does, and a row of the attachment table. In the <code>Animate</code> pass, after <code>animateMain</code> and <code>blendMain</code> posed every parent, a barrier and a third dispatch, <code>attachMain</code>, run one thread per attached sub-mesh: parent entity · node world · local, split in a high and a low part like the pose, and <code>previousWorld</code> from the other frame slot. Every view of the frame reads it, so the sword is culled, shadowed and drawn where the hand is, in the same frame. The CPU does nothing per frame: it writes a row when the child or its local transform changes, and the parent's row when the parent moves.</p>
 
@@ -210,7 +409,7 @@
     <text x="570" y="52" class="mid small">animateMain, blendMain: every parent's pose</text>
     <text x="570" y="68" class="mid small">→ each node's world matrix in the pose buffer</text>
     <line x1="400" y1="94" x2="740" y2="94" class="arrow hot dashed"/>
-    <text x="570" y="90" class="mid small t-hot halo">barrier</text>
+    <text x="570" y="98" class="mid small t-hot halo">barrier</text>
     <rect x="400" y="104" width="340" height="64" rx="6" class="gpu"/>
     <text x="570" y="124" class="mid small">attachMain, a thread per attachment row</text>
     <text x="570" y="142" class="mid small">parent entity · node world · local</text>
@@ -222,7 +421,7 @@
     <line x1="400" y1="228" x2="352" y2="228" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="20" y="208" width="330" height="40" rx="6" class="gpu o-50"/>
     <text x="185" y="232" class="mid small">every view: cull, shadows, draw, picks</text>
-    <text x="20" y="284" class="small t-faint">No attachment: no dispatch and no barrier, so the pass costs what it did.</text>
+    <text x="20" y="284" class="small t-faint">With no attachment there is no dispatch and no barrier.</text>
   </svg>
   <figcaption>A parent that plays nothing is posed at rest (it takes a row, as a skinned mesh does), so its nodes are always in the pose buffer.</figcaption>
 </figure>
@@ -246,12 +445,12 @@ rasm::Transform transform = engine.getTransform(walker);
 transform.position += engine.takeRootMotion(walker);
 engine.updateTransform(walker, transform);</code></pre>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Sockets</td><td>parent · node · local</td><td><code>attachEntity(child, parent, node)</code>; the node is an index from <code>findAnimationNode</code>. Only nodes a clip can move, their parents, skin joints and morphed nodes are kept by the import, so a socket node that no clip moves and that holds no mesh has no index: attach to its parent with an offset. The parent entity's scale applies to the child.</td></tr>
+  <tr><td>Sockets</td><td>parent · node · local</td><td><code>attachEntity(child, parent, node)</code>; the node is an index from <code>findAnimationNode</code>. The import keeps a skin's joints, the nodes with a mesh that a clip moves, the nodes of morphed meshes, and the moved nodes above any of these. So an empty socket node that is not a joint has no index, even under a moving hand: attach to its parent with an offset. The parent entity's scale applies to the child.</td></tr>
   <tr><td>Who can be attached</td><td>anything</td><td>An entity that plays no animation and whose mesh is not skinned or morphed. Attachments do not chain: a parent is not attached itself, and a child has no children. A child cannot play a clip until <code>detachEntity</code>.</td></tr>
   <tr><td>When</td><td>after the pose, same frame</td><td><code>attachMain</code> in the <code>Animate</code> pass, after a compute barrier. An attachment waits for both entities' meshes and instance rows, not drawn meanwhile, then starts with no motion from the frame before. A parent whose mesh fails, or lacks the node, detaches it with an error.</td></tr>
   <tr><td>Detach</td><td>—</td><td><code>detachEntity</code>, a destroyed parent or a destroyed mesh leave the child where it is now: its transform becomes the world matrix of the CPU sampler at the clock now (position, rotation, scale; no shear), with no motion for that frame.</td></tr>
@@ -265,7 +464,7 @@ engine.updateTransform(walker, transform);</code></pre>
 <div class="stats">
   <div><b>64 B</b><span>a row of the attachment table, per attached sub-mesh</span><small>3 local rows + 4 numbers</small></div>
   <div><b>0</b><span>CPU work per frame per attachment</span><small>rows change only when the child moves</small></div>
-  <div><b>0</b><span>dispatches and barriers without an attachment</span><small>the pass is what it was</small></div>
+  <div><b>0</b><span>dispatches and barriers without an attachment</span><small>nothing to place, nothing recorded</small></div>
 </div>
 
 <h3>Where it lives in code</h3>
@@ -285,7 +484,7 @@ engine.updateTransform(walker, transform);</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li><code>animationPose.cpp</code> samples and blends as <code>animate.slang</code> does. A change to one changes the other, and the tests.</li>
-    <li>An application with no attachment runs no <code>attachMain</code> and no barrier, and one with no root motion keeps every one-clip entity on <code>animateMain</code>: <code>animateMain</code> is not touched.</li>
+    <li>An application with no attachment runs no <code>attachMain</code> and no barrier. Root motion sends only the entities that have a root motion node to <code>blendMain</code>; the others take the path they would take without it.</li>
     <li>The CPU writes attachment rows only on a change, through <code>GpuTable::setRow</code>; nothing runs per frame per child.</li>
   </ul>
 </div>
@@ -293,7 +492,9 @@ engine.updateTransform(walker, transform);</code></pre>
 <h3>Further reading</h3>
 <ul>
   <li>Jason Gregory, <i>Game Engine Architecture</i>, chapter "Animation Systems": attachments, extracting root motion.</li>
-  <li>Unreal Engine documentation, <i>Sockets</i> and <i>Root Motion</i>.</li>
+  <li>Unreal Engine documentation, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletal-mesh-sockets-in-unreal-engine">Skeletal Mesh Sockets</a> and <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine">Root Motion</a>: the same two ideas from a user's side.</li>
+  <li>Unity manual, <a href="https://docs.unity3d.com/Manual/RootMotion.html">Root Motion</a>: which part of the root's move goes to the character, and which stays in the pose.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations">glTF 2.0, Animations</a>: how keys are sampled, the rules both the pose and the query follow.</li>
   <li><a href="animation-blending.html">Animation blending</a>, <a href="keyframe-animation.html">Keyframe animation</a>, <a href="skinning.html">Skinning</a>, <a href="large-world-precision.html">Large-world precision</a>, <a href="taa.html">TAA</a>.</li>
 </ul>
 

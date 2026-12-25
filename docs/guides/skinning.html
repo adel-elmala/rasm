@@ -35,6 +35,11 @@
 <h1>Skinning: a mesh that bends with its skeleton</h1>
 <p class="lead">A character is one mesh, its skin, over a tree of <b>joints</b>, its skeleton. Node animation moves joints; skinning moves each vertex of the skin with the joints near it, so knees and elbows bend smoothly. This page explains the bind pose, the joint matrices, the weights and the blend, where in the frame to do the work, how to cull a mesh whose shape changes every frame, and its motion vectors. The <a href="#in-rasm">last part</a> shows how RASM skins once per frame on the GPU.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can one mesh bend at the elbow without a crack, and how do you draw it in many views without doing the work many times?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (what a matrix does to a point) and <a href="keyframe-animation.html">Keyframe animation</a> (a clip that moves a tree of nodes).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -68,7 +73,7 @@
     <text x="290" y="68" class="mid small t-hot">inverseBind</text>
 
     <text x="330" y="22" class="title">elbow's space</text>
-    <path d="M350,90 H500 M420,20 V160" class="grid"/>
+    <path d="M350,90 H500 M420,34 V160" class="grid"/>
     <rect x="420" y="70" width="110" height="40" rx="6" class="ghost"/>
     <circle cx="420" cy="90" r="6" class="mem"/>
     <circle cx="490" cy="70" r="6" class="hot"/>
@@ -88,7 +93,8 @@
     <text x="676" y="126" class="small t-hot">60°</text>
 
     <rect x="30" y="176" width="700" height="32" rx="6" class="paper"/>
-    <text x="380" y="197" class="mid mono">J = world(elbow now) · inverseBind(elbow)        v′ = J · v</text>
+    <text x="300" y="197" class="mid mono">J = world(elbow now) · inverseBind(elbow)</text>
+    <text x="620" y="197" class="mid mono">v′ = J · v</text>
   </svg>
   <figcaption>The inverse bind matrix is stored once per joint. In the bind pose <code class="lang-text">world · inverseBind</code> is the identity, so the skin stays as modelled.</figcaption>
 </figure>
@@ -102,27 +108,70 @@
 
 <h2 id="weights"><span class="n">2</span>Weights: a vertex follows several joints</h2>
 
-<p>A vertex near the elbow should move partly with the upper arm and partly with the forearm. Each vertex stores up to 4 joints and 4 weights. Its posed place is the weighted mix of the places its joints put it:</p>
+<p>A vertex near the elbow should move partly with the upper arm and partly with the forearm. So ask each joint where it would put the vertex, and take a place between the answers. How near to each answer is the vertex's <b>weight</b> for that joint:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="An elbow bent 60 degrees. The top vertex of the elbow has two answers: the upper arm keeps it at the end of its own edge, the forearm turns it to the left. The skinned vertex is half way on the line between the two. On the right, a line from the first answer to the second shows where the vertex goes for the forearm weights 0, 0.21, 0.5, 0.79 and 1.">
+    <text x="20" y="22" class="title">Each joint puts v somewhere</text>
+    <path d="M60,102 H260 V258 H60 Z" class="cpu o-50"/>
+    <path d="M192.5,141 L327.5,219 L377.5,132.4 L242.5,54.4 Z" class="shader o-50"/>
+    <circle cx="260" cy="180" r="6" class="mem"/>
+    <text x="268" y="216" class="small">elbow</text>
+    <text x="72" y="248" class="small">upper arm, joint 0</text>
+    <text x="316" y="154" class="mid small">forearm, joint 1</text>
+    <line x1="260" y1="102" x2="192.5" y2="141" class="arrow hot dashed"/>
+    <circle cx="260" cy="102" r="6" class="cpu"/>
+    <circle cx="192.5" cy="141" r="6" class="shader"/>
+    <circle cx="226.2" cy="121.5" r="6" class="hot"/>
+    <text x="272" y="98" class="small">J₀·v</text>
+    <text x="182" y="146" class="end small">J₁·v</text>
+    <text x="234" y="140" class="small t-hot">v′</text>
+
+    <text x="430" y="22" class="title">The weight picks the place between them</text>
+    <line x1="450" y1="112" x2="720" y2="112" class="arrow hot"/>
+    <circle cx="450" cy="112" r="6" class="cpu"/>
+    <circle cx="507" cy="112" r="5" class="hot"/>
+    <circle cx="585" cy="112" r="6" class="hot"/>
+    <circle cx="663" cy="112" r="5" class="hot"/>
+    <circle cx="720" cy="112" r="6" class="shader"/>
+    <text x="450" y="94" class="mid small">J₀·v</text>
+    <text x="585" y="94" class="mid small t-hot">v′</text>
+    <text x="720" y="94" class="mid small">J₁·v</text>
+    <text x="450" y="136" class="mid small">0</text>
+    <text x="507" y="136" class="mid small">0.21</text>
+    <text x="585" y="136" class="mid small">0.5</text>
+    <text x="663" y="136" class="mid small">0.79</text>
+    <text x="720" y="136" class="mid small">1</text>
+    <text x="585" y="160" class="mid small t-faint">the forearm's weight; the upper arm has the rest</text>
+    <text x="430" y="206" class="small">weight 0: the vertex goes with the upper arm only</text>
+    <text x="430" y="226" class="small">weight 0.5: half way</text>
+    <text x="430" y="246" class="small">weight 1: the vertex goes with the forearm only</text>
+  </svg>
+  <figcaption>The top vertex at the elbow, with the joint bent by 60°. J₀ and J₁ are the two joint matrices. The upper arm has not moved since the bind pose, so J₀·v is the bind pose's place.</figcaption>
+</figure>
+
+<p>A vertex stores up to 4 joints and their 4 weights. The rule is the same with 4 answers as with 2:</p>
 
 <div class="formula">
   <p class="eq">v′ = w₀·J₀·v + w₁·J₁·v + w₂·J₂·v + w₃·J₃·v</p>
   <p class="eq">w₀ + w₁ + w₂ + w₃ = 1</p>
   <dl>
-    <dt>Jᵢ</dt><dd>the joint matrix of the vertex's joint <var>i</var></dd>
+    <dt>Jᵢ</dt><dd>the joint matrix of the vertex's joint number <var>i</var>, from section 1</dd>
     <dt>wᵢ</dt><dd>its weight; weights that do not add up to 1 shrink or grow the vertex, so scale them to 1</dd>
+    <dt>v, v′</dt><dd>the vertex in the bind pose, and its posed place</dd>
   </dl>
 </div>
 
-<p>The sum of matrices <code class="lang-text">Σ wᵢ·Jᵢ</code> can be built first and applied once, to the position and, as a normal matrix, to the normal. This is <b>linear blend skinning</b>. It is cheap and it is what glTF asks for. Its known faults:</p>
+<p>The sum of matrices <code class="lang-text">Σ wᵢ·Jᵢ</code> can be built first and applied once, to the position and, as a normal matrix, to the normal. This is <b>linear blend skinning</b>, the skinning that glTF files are made for. It is cheap, but it has a fault. Compare three ways to bend and turn:</p>
 
 <div class="vgrid">
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="An arm bent 90 degrees where each vertex follows one joint: the two halves overlap inside the bend and a gap opens outside.">
-      <rect x="20" y="60" width="110" height="34" class="gpu o-50"/>
-      <rect x="96" y="10" width="34" height="84" class="shader o-50"/>
-      <path d="M130,60 L130,94" class="arrow bad thick"/>
+      <rect x="20" y="60" width="93" height="34" class="gpu o-50"/>
+      <rect x="96" y="10" width="34" height="67" class="shader o-50"/>
+      <path d="M113,94 V77 H130" class="arrow bad thick"/>
       <circle cx="113" cy="77" r="5" class="mem"/>
-      <text x="138" y="70" class="small t-bad">crack</text>
+      <text x="138" y="92" class="small t-bad">crack</text>
     </svg>
     <h4>One joint per vertex</h4>
     <p>Rigid parts: the skin tears open outside the joint and folds into itself inside.</p>
@@ -143,14 +192,14 @@
       <text x="120" y="112" class="mid small t-bad">collapses</text>
     </svg>
     <h4>Twist: the candy wrapper</h4>
-    <p>Mixing two matrices turned far apart shortens the vertices: a twisted wrist or a bent elbow loses volume.</p>
+    <p>The two answers lie far apart, on two sides of the bone. The place half way is near the bone, so a twisted wrist or a sharp elbow gets thin.</p>
   </div>
 </div>
 
 <p>A vertex may name more than 4 joints (glTF allows more sets of 4). Keep the 4 largest weights and scale them to add up to 1 again: the lost weights are small, and 4 fit one vector.</p>
 
 <figure class="lab" data-lab="bend-arm" data-title="Bend an arm">
-  <figcaption>Bend the elbow, then shrink the blend band to 0 to see the rigid crack. Widen it again and bend past 90°: the elbow gets thin, the loss of volume of linear blend skinning.</figcaption>
+  <figcaption>The upper arm and the forearm are 200 mm long, and the arm is 52 mm thick. The <b>blend band</b> is the part of the arm around the elbow where the weight goes from 0 to 1. Blue dots follow only the upper arm, purple ones only the forearm, and orange ones mix both.</figcaption>
 </figure>
 
 <h2 id="where"><span class="n">3</span>Where to skin: once per frame, for every view</h2>
@@ -195,7 +244,7 @@
   </div>
 </div>
 
-<p>The posed copy has a cost in memory. It holds the whole vertex (position, normal, tangent and UVs), and with two frames in flight there is one copy per frame slot, so the frame that draws never reads a buffer the next frame writes:</p>
+<p>The posed copy has a cost in memory. It holds the whole vertex: position, normal, tangent and UVs. Also, the CPU prepares one frame while the GPU still draws the one before (two <b>frames in flight</b>). Each of the two has its own copy, its <b>frame slot</b>, so a frame never writes a buffer that the other one still reads:</p>
 
 <div class="stats">
   <div><b>64 B</b><span>a posed vertex in one frame slot, the base vertex's layout</span></div>
@@ -235,40 +284,73 @@
 
 <h2 id="bounds"><span class="n">4</span>Bounds of a mesh that changes shape</h2>
 
-<p>Culling needs a sphere that holds the mesh. A rigid mesh has one sphere, computed once, moved by its matrix. A skinned mesh changes shape every frame: an arm reaches out past the bind-pose sphere. Computing a new sphere from all the posed vertices would cost a pass over the vertices before culling. A cheaper bound that is still safe:</p>
+<p><a href="frustum-culling.html">Culling</a> skips a mesh that is off the screen. It tests a sphere that must hold the whole mesh. A rigid mesh has one sphere, made once and moved by its matrix. A skinned mesh changes its shape every frame:</p>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A circle around an arm that lies flat in the bind pose. The arm is now raised by 60 degrees, and half of it is outside the circle.">
+      <circle cx="106" cy="80" r="44" class="arrow dashed nofill"/>
+      <rect x="62" y="74" width="88" height="12" class="ghost"/>
+      <line x1="62" y1="80" x2="106" y2="4" class="arrow bad thick"/>
+      <circle cx="62" cy="80" r="5" class="mem"/>
+      <text x="120" y="22" class="small t-bad">outside</text>
+      <text x="160" y="84" class="small">bind pose</text>
+    </svg>
+    <h4>One sphere from the bind pose</h4>
+    <p>The arm goes up and leaves the sphere. If the sphere is off the screen, the arm is not drawn, though you should see it.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The raised arm with two small circles on it, one per joint, and a larger circle around both that holds the whole arm.">
+      <circle cx="112" cy="80" r="44.6" class="arrow ok thick nofill"/>
+      <circle cx="102.8" cy="95.8" r="26.3" class="arrow cpu dashed nofill"/>
+      <circle cx="121.2" cy="64" r="26.3" class="arrow shader dashed nofill"/>
+      <line x1="90" y1="118" x2="112" y2="79.9" class="arrow cpu thick"/>
+      <line x1="112" y1="79.9" x2="134" y2="41.8" class="arrow shader thick"/>
+      <circle cx="90" cy="118" r="5" class="mem"/>
+      <circle cx="112" cy="79.9" r="5" class="mem"/>
+      <text x="166" y="84" class="small t-ok">holds both</text>
+    </svg>
+    <h4>A sphere per joint, moved with it</h4>
+    <p>Each joint's sphere follows its part of the arm. One larger sphere around them holds the arm in every pose.</p>
+  </div>
+</div>
+
+<p>A new sphere from all the posed vertices would be exact, but it needs a pass over the vertices. The spheres of the joints are enough, and there are far fewer joints than vertices:</p>
 
 <ol class="flow">
   <li class="cpu"><b>At import</b> Per joint: a sphere around the bind-pose vertices that joint moves (weight above 0).</li>
-  <li class="gpu"><b>Each frame</b> Per joint: move its sphere by its joint matrix. The center is <code class="lang-text">J · c</code>; the radius is <code class="lang-text">r</code> times the matrix's largest stretch.</li>
+  <li class="gpu"><b>Each frame</b> Per joint: move its sphere by its joint matrix. The center is <code class="lang-text">J · c</code>; the radius is <code class="lang-text">r</code> times the most that the matrix can stretch a length (1 for a turn and a move).</li>
   <li class="gpu"><b>Then</b> The sphere around all moved spheres: the center of their box, the radius to the farthest edge.</li>
 </ol>
 
+<p>Why does the large sphere hold a vertex that follows two joints? Look at the two answers for such a vertex:</p>
+
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="A bent arm. A dashed blue circle around the upper arm's vertices and a dashed purple circle around the forearm's, moved with the forearm. A big green circle surrounds both. A vertex near the elbow is a weighted mix of two points, one in each small circle; it lies on the line between them, which is inside the big circle.">
-    <text x="20" y="22" class="title">A skinned vertex is a mix of points inside the joints' spheres</text>
-    <circle cx="330" cy="140" r="104" class="zone"/>
-    <circle cx="330" cy="140" r="104" class="arrow ok thick nofill"/>
-    <path d="M250,170 H360 Q392,170 392,138 V60 H360 V138 Q360,140 358,140 H250 Z" class="gpu o-50"/>
-    <circle cx="300" cy="155" r="58" class="arrow cpu dashed nofill"/>
-    <circle cx="376" cy="110" r="66" class="arrow shader dashed nofill"/>
-    <circle cx="300" cy="155" r="4" class="cpu"/>
-    <circle cx="376" cy="110" r="4" class="shader"/>
-    <circle cx="338" cy="168" r="5" class="cpu"/>
-    <circle cx="380" cy="150" r="5" class="shader"/>
-    <line x1="338" y1="168" x2="380" y2="150" class="arrow hot dashed"/>
-    <circle cx="359" cy="159" r="6" class="hot"/>
-    <text x="470" y="80" class="small">J₀·v: inside the upper arm's sphere</text>
-    <text x="470" y="100" class="small">J₁·v: inside the forearm's sphere</text>
-    <text x="470" y="128" class="small t-hot">v′ = w₀·J₀·v + w₁·J₁·v: on the line</text>
-    <text x="470" y="146" class="small t-hot">between them</text>
-    <text x="470" y="180" class="small t-ok">the big sphere holds both points</text>
-    <text x="470" y="198" class="small t-ok">and, being round, every point between</text>
+  <svg viewBox="0 0 760 262" role="img" aria-label="A bent arm. A dashed blue circle around the upper arm's vertices and a dashed purple circle around the forearm's, moved with the forearm. A big green circle surrounds both. A vertex near the elbow is a weighted mix of two points, one in each small circle; it lies on the line between them, which is inside the big circle.">
+    <text x="20" y="22" class="title">A mix of two points in the spheres</text>
+    <circle cx="342" cy="146.5" r="107.7" class="zone"/>
+    <circle cx="342" cy="146.5" r="107.7" class="arrow ok thick nofill"/>
+    <path d="M250,188 H360 Q392,188 392,156 V78 H360 V156 Q360,158 358,158 H250 Z" class="gpu o-50"/>
+    <circle cx="300" cy="173" r="58" class="arrow cpu dashed nofill"/>
+    <circle cx="376" cy="128" r="66" class="arrow shader dashed nofill"/>
+    <circle cx="300" cy="173" r="4" class="cpu"/>
+    <circle cx="376" cy="128" r="4" class="shader"/>
+    <line x1="338" y1="186" x2="380" y2="168" class="arrow hot dashed"/>
+    <circle cx="338" cy="186" r="5" class="cpu"/>
+    <circle cx="380" cy="168" r="5" class="shader"/>
+    <circle cx="359" cy="177" r="6" class="hot"/>
+    <text x="480" y="98" class="small">J₀·v: inside the upper arm's sphere</text>
+    <text x="480" y="118" class="small">J₁·v: inside the forearm's sphere</text>
+    <text x="480" y="146" class="small t-hot">v′ = w₀·J₀·v + w₁·J₁·v:</text>
+    <text x="480" y="164" class="small t-hot">on the line between them</text>
+    <text x="480" y="192" class="small t-ok">the large sphere holds both points,</text>
+    <text x="480" y="210" class="small t-ok">so it holds the line between them</text>
   </svg>
-  <figcaption>The vertex is not always inside one of the small spheres, but a sphere is convex: it holds every mix of points it holds. So the big sphere holds every skinned vertex.</figcaption>
+  <figcaption>A sphere is <b>convex</b>: when it holds two points, it holds the whole line between them. The vertex may lie outside both small spheres, but never outside the large one.</figcaption>
 </figure>
 
 <figure class="lab" data-lab="skinned-bounds" data-title="Bound a bending arm">
-  <figcaption>Bend the arm and change the band. The dots turn red if a skinned vertex leaves the big circle; they never do. The big circle grows with the bend, but needs no pass over the vertices.</figcaption>
+  <figcaption>The same arm, in 2D, so a sphere is a circle. Turn the shoulder and the elbow. Green vertices are inside the thick circle, red ones are outside. A wider band gives each joint more vertices, so its circle gets larger.</figcaption>
 </figure>
 
 <h2 id="motion"><span class="n">5</span>Motion vectors of skinned vertices</h2>
@@ -298,19 +380,138 @@
   <figcaption>The vertex's index is the same in both slots, so the shader needs no search: it reads the same index from the other buffer.</figcaption>
 </figure>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="example"><span class="n">6</span>Worked example: one vertex, one bound</h2>
 
-<dl class="pitfalls">
-  <div><dt>The character lies on its back, or stands far from its place</dt><dd>The mesh node's matrix was applied on top of the joints'. A skinned mesh ignores its own node's matrix.</dd></div>
-  <div><dt>The skin explodes into spikes</dt><dd>Joint indices read with the wrong type (glTF stores them as 8 or 16-bit integers), or matrices in the wrong order: <code class="lang-text">world · inverseBind</code>, not the other way round.</dd></div>
-  <div><dt>Parts of the skin grow or shrink as they move</dt><dd>The weights do not add up to 1. Scale them to 1 at import, after keeping the 4 largest.</dd></div>
-  <div><dt>Elbows and wrists get thin when they bend or twist</dt><dd>Linear blend skinning loses volume. Add helper joints, or use dual quaternion skinning.</dd></div>
-  <div><dt>An arm disappears at the edge of the screen</dt><dd>The mesh was culled with its bind-pose sphere. Use bounds that follow the joints.</dd></div>
-  <div><dt>Shadow maps cost much more with a character in them</dt><dd>Each shadow view skins the mesh again in its vertex shader. Skin once per frame and let every view read the result.</dd></div>
-  <div><dt>A walking character smears under TAA</dt><dd>Its motion vectors use this frame's posed vertex for both frames. Keep the frame before's posed vertices.</dd></div>
-</dl>
+<h3>A vertex at the elbow</h3>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
+<p>This is the start state of <a href="#weights">the first lab</a>. The shoulder is at (0, 0), and the elbow is at (200, 0), all in millimeters. The elbow is bent by 60°. The vertex is on the top edge, over the elbow: v = (200, 26). It is in the middle of the blend band, so both weights are 0.5.</p>
+
+<pre><code class="lang-text">upper arm    it has not moved:        J₀·v = (200, 26)
+
+forearm      in the elbow's space:    (200, 26) − (200, 0) = (0, 26)
+             turned by 60°:           (−26 · sin 60°, 26 · cos 60°) = (−22.5, 13)
+             back in the scene:       J₁·v = (−22.5, 13) + (200, 0) = (177.5, 13)
+
+mix          v′ = 0.5 · (200, 26) + 0.5 · (177.5, 13) = (188.7, 19.5)</code></pre>
+
+<p>The vertex on the bottom edge, (200, −26), goes to (211.3, −19.5) in the same way. The two were 52 mm apart. Now they are √(22.5² + 39²) = 45 mm apart: the elbow has 87 % of its thickness. That number is cos(60° / 2), and it depends only on the angle:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Elbow angle</th><td>0°</td><td>60°</td><td>90°</td><td>120°</td><td>150°</td></tr>
+  <tr><th>Thickness, cos(angle / 2)</th><td>100 %</td><td>87 %</td><td>71 %</td><td>50 %</td><td>26 %</td></tr>
+</table>
+</div>
+
+<h3>The bound of the bent arm</h3>
+
+<p>This is the start state of <a href="#bounds">the second lab</a>: the elbow at 110°, the band ±40 mm.</p>
+
+<pre><code class="lang-text">at import    the upper arm moves x = 0 to 233.3:      center (116.7, 0), radius 119.5
+             the forearm moves x = 166.7 to 400:      center (283.3, 0), radius 119.5
+
+this frame   the forearm's center, turned by 110°:    (171.5, 78.3)
+
+around both  center = middle of the two centers = (144.1, 39.2)
+             radius = 47.8 to each center + 119.5 = 167.3 mm</code></pre>
+
+<p>The rule read the two spheres and two matrices, and none of the 50 vertices. The straight arm needs 203 mm, so here the bound gets smaller as the arm folds.</p>
+
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A faint figure stands on the ground. The figure that is drawn lies on its back beside it.">
+      <line x1="16" y1="108" x2="224" y2="108" class="grid"/>
+      <g class="ghost"><circle cx="54" cy="36" r="9"/><path d="M54,45V78M54,56L38,68M54,56L70,68M54,78L44,106M54,78L64,106"/></g>
+      <circle cx="122" cy="96" r="9" class="bad"/>
+      <path d="M131,96H164M142,96L154,82M164,96L192,90M164,96L192,103" class="arrow bad"/>
+    </svg>
+    <h4>The character lies on its back</h4>
+    <p>The matrix of the mesh's own node is applied on top of the joints'.</p>
+    <p class="cost"><b>Fix:</b> ignore that node's matrix for a skinned mesh.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A body with long thin spikes that shoot out of it in every direction.">
+      <path d="M100,70 L18,18 L108,56 L128,8 L128,56 L222,30 L138,70 L214,118 L126,84 L90,122 L106,80 L20,96 Z" class="bad o-50"/>
+      <rect x="100" y="54" width="38" height="32" rx="6" class="solid"/>
+    </svg>
+    <h4>The skin explodes into spikes</h4>
+    <p>The joint numbers are read with the wrong type (glTF has 8-bit and 16-bit ones), or the matrices are multiplied in the wrong order.</p>
+    <p class="cost"><b>Fix:</b> read the accessor's type, and use world · inverseBind.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An arm's outline. One vertex of the top edge is pulled toward the origin below, and leaves a dent.">
+      <path d="M30,34 H100 L112,66 L124,34 H210 V74 H30 Z" class="gpu o-50"/>
+      <circle cx="112" cy="34" r="5" class="ghost"/>
+      <line x1="112" y1="40" x2="112" y2="59" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <circle cx="112" cy="66" r="5" class="bad"/>
+      <circle cx="112" cy="110" r="5" class="mem"/>
+      <text x="122" y="114" class="small">origin</text>
+      <text x="124" y="24" class="small t-bad">weights add up to 0.6</text>
+    </svg>
+    <h4>Dents and bumps in the skin</h4>
+    <p>The weights do not add up to 1. A sum below 1 pulls the vertex to the origin, a larger one pushes it away.</p>
+    <p class="cost"><b>Fix:</b> scale them to 1 at import, after you keep the 4 largest.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A figure with its arms down. Its shadow on the ground has its arms out, as in the bind pose.">
+      <circle cx="70" cy="22" r="9" class="solid"/>
+      <path d="M70,31V66M70,40L56,64M70,40L84,64M70,66L60,98M70,66L80,98" class="arrow"/>
+      <g class="arrow bad"><circle cx="196" cy="76" r="7" class="arrow bad nofill"/><path d="M188,79L150,92M174,64L182,98M150,92L112,92M150,92L116,104" class="arrow bad"/></g>
+      <text x="164" y="122" class="mid small t-bad">shadow in the bind pose</text>
+    </svg>
+    <h4>The shadow has another pose</h4>
+    <p>The shadow's shader reads the base vertices, not the posed ones.</p>
+    <p class="cost"><b>Fix:</b> every shader gets a vertex through one function that picks the right buffer.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A screen. A figure at its edge reaches a hand into the screen, but the hand is only a dashed outline: it was not drawn.">
+      <rect x="84" y="16" width="140" height="98" class="zone"/>
+      <circle cx="46" cy="66" r="30" class="arrow dashed nofill"/>
+      <circle cx="46" cy="50" r="8" class="solid"/>
+      <path d="M46,58V86" class="arrow"/>
+      <path d="M46,64H140" class="ghost"/>
+      <circle cx="146" cy="64" r="6" class="ghost"/>
+      <text x="154" y="100" class="mid small t-bad">the hand is missing</text>
+    </svg>
+    <h4>An arm disappears at the screen's edge</h4>
+    <p>The mesh is culled with its bind pose's sphere, and the arm reaches out of it.</p>
+    <p class="cost"><b>Fix:</b> bounds that follow the joints.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A leg that swings, with several faint copies of it behind: a smear.">
+      <path d="M120,18L60,104" class="arrow bad thick o-50"/>
+      <path d="M120,18L84,112" class="arrow bad thick o-50"/>
+      <path d="M120,18L110,116" class="arrow bad thick o-50"/>
+      <path d="M120,18L150,112" class="arrow thick"/>
+      <circle cx="120" cy="18" r="5" class="mem"/>
+      <text x="164" y="66" class="small t-bad">smear</text>
+    </svg>
+    <h4>A walking character smears under TAA</h4>
+    <p>The motion uses this frame's posed vertex for both frames, so it says that the leg stands still in the body.</p>
+    <p class="cost"><b>Fix:</b> keep the posed vertices of the frame before.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>By mistake, all weights are random numbers, but each vertex's weights add up to 1. The character stands in its bind pose. What do you see? And when it starts to walk?</summary>
+  <p>In the bind pose nothing is wrong. Every joint matrix is the identity, so every joint gives the same answer, v, and any mix of equal answers is v. When it walks, the joints give different answers, and the skin tears into spikes. So a test of skinning needs a pose that is not the bind pose.</p>
+</details>
+
+<details class="quiz">
+  <summary>An elbow bent by 120° keeps half its thickness. Which helps: a wider blend band, or a second joint at the elbow so that each of the two bends by 60°?</summary>
+  <p>The second joint. A wider band spreads the change over more vertices, but the vertex in the middle still mixes two matrices that are 120° apart, half and half: cos 60° = 50 %. With two joints, no vertex has to mix matrices more than 60° apart, if each blend band lies between two neighbors: cos 30° = 87 %.</p>
+</details>
+
+<details class="quiz">
+  <summary>To save memory, someone keeps one buffer of posed vertices in place of two. Name the two things that break.</summary>
+  <p>First, this frame's compute pass writes the buffer while the GPU may still draw the frame before from it, so that frame can show a mix of two poses. Second, the vertex's place in the frame before is gone, so there are no right motion vectors, and TAA smears the character.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
 <p>RASM skins on the GPU, once per frame. The import puts each skinned vertex's joints and weights into a stream of the geometry pool, beside the 64-byte vertex. The <code>Animate</code> pass (<a href="keyframe-animation.html#in-rasm">node animation</a>) also writes the joint matrices and each posed sub-mesh's bounds. The <code>Skin</code> pass then writes the posed vertices, which the culling and draws of every view read. The same pass first adds a mesh's <a href="morph-targets.html">morph targets</a>, so a morphed mesh with no skin goes through it too.</p>
 
@@ -371,10 +572,10 @@
     <text x="34" y="402" class="small">every view: camera, cascades, spot maps, cube faces</text>
     <text x="34" y="420" class="mono small">getVertex · getPreviousObjectPosition · getWorldSphere</text>
   </svg>
-  <figcaption>A row whose <code>InstanceTransform</code> has <code>skinnedVertex</code> = −1 reads the geometry pool, so static and rigid meshes run the same code as before. Each posed sub-mesh starts at a multiple of 64 among its entity's skinned vertices, so a group never holds two sub-meshes.</figcaption>
+  <figcaption>A row whose <code>InstanceTransform</code> has <code>skinnedVertex</code> = −1 reads the geometry pool, so the views draw static and posed meshes with the same code. Each posed sub-mesh starts at a multiple of 64 among its entity's skinned vertices, so a group never holds two sub-meshes.</figcaption>
 </figure>
 
-<p>Nothing new in the API: an entity with a skinned mesh plays a clip like any animated entity.</p>
+<p>An entity with a skinned mesh plays a clip like any animated entity:</p>
 
 <pre><code>const rasm::MeshHandle fox = engine.loadGLTF("models/gltf/Fox/Fox.glb");
 engine.waitForLoads();
@@ -382,21 +583,21 @@ const int32_t run = engine.findAnimation(fox, "Run");
 if (run >= 0)
     engine.playAnimation(entity, {.clip = static_cast&lt;uint32_t&gt;(run)});</code></pre>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Joints and weights</td><td>up to 4 per vertex, adding up to 1</td><td><code>readSkinVertices</code> reads every pair of <code>JOINTS_n</code> / <code>WEIGHTS_n</code>, adds up the weights of a joint named in two sets, drops a weight whose joint is past the skin's joints, keeps the 4 largest (one warning per primitive that has more) and scales them to 1. A <code>SkinVertex</code> stores 4 16-bit joints and 4 UNORM16 weights that add up to 65535 exactly: the rounding's rest goes to the largest. A vertex with no weight follows joint 0.</td></tr>
+  <tr><td>Joints and weights</td><td>up to 4 per vertex, adding up to 1</td><td><code>readSkinVertices</code> reads every pair of <code>JOINTS_n</code> / <code>WEIGHTS_n</code>, adds up the weights of a joint named in two sets, drops a weight whose joint is past the skin's joints, keeps the 4 largest (one warning per primitive that has more) and scales them to 1. A <code>SkinVertex</code> stores 4 16-bit joints and 4 UNORM16 weights that add up to 65535 exactly: the rounding's rest goes to the largest. So a file's weights 0.5 and 0.25 become 43 690 and 21 845. A vertex with no weight follows joint 0.</td></tr>
   <tr><td>Skins</td><td>joints and inverse bind matrices</td><td><code>importSkinJoints</code> puts each skin a sub-mesh uses once in <code>AnimationRaw::joints</code>: its kept node and its inverse bind matrix (the identity without the accessor). A skin's joints are always kept nodes, moved by a clip or not. A skin with a joint outside the scene leaves its sub-meshes unskinned.</td></tr>
   <tr><td>The mesh's node</td><td>ignored</td><td>A skinned primitive's <code>SubGLTFRaw::transform</code> is the identity. The entity's matrix places the posed skin.</td></tr>
-  <tr><td>Where it skins</td><td>once per frame</td><td>The <code>Skin</code> pass (<code>skinMain</code>), an async compute pass right after <code>Animate</code>, writes 64-byte vertices to <code>GpuAnimation::skinnedVertices</code> of the slot. A group is a row of the animated entity table (x) and 64 of its skinned vertices (y), all of one sub-mesh: each posed sub-mesh starts at a multiple of 64 (<code>AnimationSubMeshData::firstSkinnedVertex</code>). An entity may have up to 65 535 · 64 of them. A thread first adds its vertex's <a href="morph-targets.html#in-rasm">morph target</a> deltas, then mixes the joints when the sub-mesh has some, so a morphed mesh with no skin is posed by the same pass. A stopped row returns at once.</td></tr>
+  <tr><td>Where it skins</td><td>once per frame</td><td>The <code>Skin</code> pass (<code>skinMain</code>), an async compute pass right after <code>Animate</code>, writes 64-byte vertices to <code>GpuAnimation::skinnedVertices</code> of the slot. A group is a row of the animated entity table (x) and 64 of its skinned vertices (y), all of one sub-mesh: each posed sub-mesh starts at a multiple of 64 (<code>AnimationSubMeshData::firstSkinnedVertex</code>). An entity may have up to 65 535 · 64 of them.</td></tr>
   <tr><td>Memory</td><td>a copy per slot</td><td>128 B per skinned vertex of each playing entity. The buffers grow on demand by doubling, with no config, and log their size; a growth restarts every entity's motion for one frame. The joint matrices take 48 B per joint per entity, per slot.</td></tr>
   <tr><td>Bounds</td><td>a sphere per joint, the sphere around them</td><td><code>getJointSpheres</code> at import; <code>getSkinnedBounds</code> in <code>animate.slang</code> each frame, with <code>getStretch</code>, the same stretch bound as culling. A morphed sub-mesh first grows each joint sphere's radius by <code class="lang-text">Σ |wₜ| · rₜ</code> (<code>getMorphGrowth</code>), before the stretch. The result goes to <code>InstanceTransform::boundsCenter</code> and <code>boundsRadius</code>, and <code>getWorldSphere</code> uses it in every view's culling, LOD choice and blend sort.</td></tr>
   <tr><td>Motion vectors</td><td>the same vertex in the other slot</td><td><code>getPreviousObjectPosition</code> reads <code>SceneData::previousSkinnedVertsPtr</code> when <code>InstanceTransform::skinnedMotion</code> is 1. It is 0 in the frame an entity starts, a play jumps its clip, the first <code>setMorphWeights</code> after none, a <code>clearMorphWeights</code>, or the buffers grow (the rule of <code>AnimatedEntity::resetSync</code>), and then before = now.</td></tr>
-  <tr><td>LODs</td><td>—</td><td>The LODs share the sub-mesh's vertices, so every LOD draws the posed ones. They are simplified in the bind pose without looking at the weights, which can collapse an edge across a bending joint (<code>D29</code>).</td></tr>
-  <tr><td>Not playing</td><td>the skeleton's rest pose</td><td>An entity of a skinned mesh takes its animation row when it gets its instance rows (<code>poseAtRest</code>), and with no clip its row names the channel row after <code>ALL_ANIMATION_CLIPS</code>'s, which has no channel: the <code>Animate</code> pass computes every node at its rest TRS, so the joint matrices are <code class="lang-text">restWorld · inverseBind</code> and the mesh is skinned at rest, with its rest morph weights. A file without clips is posed the same way. <code>stopAnimation</code> goes back to it, a jump with no motion from the frame before. Such an entity is posed and skinned every frame (<code>P18</code>).</td></tr>
-  <tr><td>Paused or off screen</td><td>skip the work</td><td>Every playing entity is skinned every frame, still or not, seen or not: <code>P18</code>.</td></tr>
+  <tr><td>LODs</td><td>—</td><td>The LODs share the sub-mesh's vertices, so every LOD draws the posed ones. They are simplified in the bind pose without looking at the weights, which can collapse an edge across a bending joint (<code>D29</code>). A skinned mesh has no meshlets, so it is culled and drawn whole (<code>D37</code>).</td></tr>
+  <tr><td>Not playing</td><td>the skeleton's rest pose</td><td>An entity with no clip, or after <code>stopAnimation</code>, is posed with every node at its rest place (<code>poseAtRest</code>), so its joint matrices are <code class="lang-text">restWorld · inverseBind</code>. The rest pose is the pose of the file's nodes; it need not be the bind pose.</td></tr>
+  <tr><td>Paused or off screen</td><td>—</td><td>Every entity of a skinned mesh is posed and skinned every frame, also when it stands still or no view sees it (<code>P18</code>).</td></tr>
   <tr><td>Mirroring</td><td>—</td><td>A skinned sub-mesh is drawn without face culling when a clip can take one of its joints' scale to 0 or below (<code>animationCanMirror</code>).</td></tr>
 </table>
 </div>
@@ -434,8 +635,8 @@ if (run >= 0)
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>glTF 2.0 Specification</i>, section 3.7.3 "Skins" and 3.7.2.1 "Joints and weights".</li>
-  <li>Ladislav Kavan, Steven Collins, Jiří Žára and Carol O'Sullivan, <i>Skinning with Dual Quaternions</i>, I3D 2007: a fix for the candy wrapper.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#skins">glTF 2.0, section 3.7.3 "Skins"</a>: the joints, the inverse bind matrices, the weights, and the rule that the mesh's own node is ignored.</li>
+  <li>Ladislav Kavan, Steven Collins, Jiří Žára and Carol O'Sullivan, <a href="https://users.cs.utah.edu/~ladislav/kavan07skinning/kavan07skinning.html">Skinning with Dual Quaternions</a>, I3D 2007: a way to blend that keeps the volume of a twisted joint.</li>
   <li>Jason Gregory, <i>Game Engine Architecture</i>, chapter "Animation Systems", section on skinning.</li>
   <li><a href="keyframe-animation.html">Keyframe animation</a>, <a href="morph-targets.html">Morph targets</a>, <a href="taa.html">Temporal anti-aliasing</a>, <a href="lod-selection.html">LOD selection</a>.</li>
 </ul>
