@@ -60,9 +60,9 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] Starting on more machines: the swapchain format check (`B27`), and no unused device feature that keeps a GPU out (`C13`).
 - [x] A font file's table directory is checked before the font is parsed (`B34`).
 - [x] Linux: a preset, a CI job, and the image tests on lavapipe. **[CI]**
-- [ ] A present mode in the config, so vsync can be turned off, with FIFO as the default (`B21`). D3D12 and Dawn on Windows: **[CI]**. The crash behind `B21` was seen only with NVIDIA's overlay on, and its cause is not known: the docs say so until someone can test again **[hardware]**.
-- [ ] Tracy off in a shipped build (first part of `D16`).
-- [ ] A test report anyone can send: one script that runs every example headless and packs images, messages and GPU facts, and the platform report form takes its file. This is how RASM reaches AMD, Intel and Linux desktops.
+- [x] A present mode in the config, so vsync can be turned off, with FIFO as the default (`B21`). D3D12 and Dawn on Windows: **[CI]**. The crash behind `B21` was seen only with NVIDIA's overlay on, and its cause is not known: the docs say so until someone can test again **[hardware]**.
+- [x] Tracy off in a shipped build (first part of `D16`): the CMake option `RASM_TRACY`, on only in the presets.
+- [x] A test report anyone can send: one script (`tools/test_report.py`) that runs every example headless and packs images, messages and GPU facts, and the platform report form takes its file. This is how RASM reaches AMD, Intel and Linux desktops.
 - [ ] Prebuilt examples on the release page, so RASM can be tried without a build: macOS, and Windows from CI **[CI]**.
 - [ ] A vcpkg port in a registry of RASM's own. The official registry cannot take it yet, because RASM changes four other ports (Dawn, Dear ImGui, metal-cpp, tinygltf).
 - [ ] Release 0.2.0 with all four backends and upgrade notes, which say on which real GPUs each backend last ran.

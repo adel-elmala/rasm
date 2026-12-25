@@ -54,10 +54,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `SamplerType`: twelve more, for a texture that wraps differently in u and in v, such as `LINEAR_REPEAT_CLAMP` (u's mode, then v's). C API 1.31: `RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR` to `RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR`.
 - `Format::R16G16B16A16_UNORM` (C API 1.32: `RASM_FORMAT_R16G16B16A16_UNORM`), for 16-bit images.
 - Linux x64: the presets `linux` and `linux-release`, and a CI job on Ubuntu 26.04 that builds everything and runs the unit tests, the image tests on lavapipe and the install check. Vulkan only, and not tried in a window yet.
+- `EngineConfig::presentMode` and `RendererConfig::presentMode` (C API 1.33 `present_mode`): `PresentMode::FIFO` (vsync, the default), `MAILBOX` or `IMMEDIATE`, on every backend, with a fallback and a warning where a window lacks the mode. Examples take `--present-mode fifo|mailbox|immediate`.
+- `tools/test_report.py`: runs every example without a window and packs the images, messages and GPU facts into a zip for a [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml).
 
 ### Changed
 
 - Debug builds optimize the third-party code that loads assets (stb, tinygltf, tinyobjloader, and meshoptimizer outside Windows), so examples start faster in Debug: `02_gltf` in 1.2 s instead of 2.2 s, `18_meshlets` in 3.5 s instead of 7.6 s (M4 Pro).
+- The Tracy profiler is in a build only with the new CMake option `RASM_TRACY` (`D16`), off by default and on in the presets: its client listens on a TCP port while a program runs. `cmake --install` warns when it is on; configure with `-DRASM_TRACY=OFF` for a program you ship.
 - `getMaterial` returns a copy, no longer a reference that `createMaterial` or a load could leave dangling (`B31`). Code that copied it (`auto values = engine.getMaterial(m)`) is unchanged; `const Material &m = engine.getMaterial(...)` still compiles and now stays valid, but no longer follows later changes.
 - TAA's push constants hold the whole bindless index of the history it samples, with its sampler's bits on D3D12, and only the slots of the textures it loads texels from (`TaaPushConstants::depthAndTarget`, `history`).
 - The animation blend kernel samples a node's three paths in one loop, which WARP's shader compiler takes under GPU-based validation (`B45`); the same samples and images.
