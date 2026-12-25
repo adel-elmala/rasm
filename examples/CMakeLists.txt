@@ -52,21 +52,28 @@ if (TARGET rasm::cook)
         set(cooked "cooked")
     endif()
     target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${cooked}")
-    # The shader packs, cooked by a rasm-cook with Slang, one per backend: cooked/shaders.spirv.rpak, and with
-    # RASM_D3D12 cooked/shaders.dxil.rpak, in a process per hardware thread. The example names them
-    # shaders.{target}.rpak, so the renderer reads the one of the backend that runs. Any example also loads one with
-    # --shader-pack <file>, which a RASM built without Slang needs.
+    # The shader packs, cooked by a rasm-cook with Slang, one per backend of this build: cooked/shaders.spirv.rpak, .dxil
+    # and .wgsl. The example names them shaders.{target}.rpak, so the renderer reads the one of the backend that runs.
+    # Without its pack (RASM_EXAMPLE_DXIL_PACK or RASM_EXAMPLE_WGSL_PACK off) D3D12 or WebGPU logs an error and compiles.
+    # Metal has none: 300 MB. DXC gets faster with processes, so the DXIL pack takes one per hardware thread. Any example
+    # also loads a pack with --shader-pack <file>, which a RASM built without Slang needs.
     if (RASM_SLANG)
-        rasm_cook_shaders(34_cooked_assets_shaders SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.spirv.rpak)
-        add_dependencies(34_cooked_assets 34_cooked_assets_shaders)
-        # Without a DXIL pack the example names the SPIR-V one, which D3D12 refuses with an error and compiles instead.
-        set(pack "${cooked}/shaders.spirv.rpak")
+        set(packs spirv)
         if (RASM_D3D12 AND RASM_EXAMPLE_DXIL_PACK)
-            cmake_host_system_information(RESULT cores QUERY NUMBER_OF_LOGICAL_CORES)
-            rasm_cook_shaders(34_cooked_assets_shaders_dxil SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.dxil.rpak TARGET dxil JOBS ${cores})
-            add_dependencies(34_cooked_assets 34_cooked_assets_shaders_dxil)
-            set(pack "${cooked}/shaders.{target}.rpak")
+            list(APPEND packs dxil)
         endif()
+        if (RASM_WEBGPU AND RASM_EXAMPLE_WGSL_PACK)
+            list(APPEND packs wgsl)
+        endif()
+        foreach (target IN LISTS packs)
+            set(jobs 1)
+            if (target STREQUAL dxil)
+                cmake_host_system_information(RESULT jobs QUERY NUMBER_OF_LOGICAL_CORES)
+            endif()
+            rasm_cook_shaders(34_cooked_assets_shaders_${target} SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.${target}.rpak TARGET ${target} JOBS ${jobs})
+            add_dependencies(34_cooked_assets 34_cooked_assets_shaders_${target})
+        endforeach()
+        set(pack "${cooked}/shaders.{target}.rpak")
         target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_SHADER_PACK="${pack}")
     endif()
 endif()

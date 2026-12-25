@@ -494,7 +494,7 @@
     <rect x="480" y="300" width="260" height="106" rx="6" class="box"/>
     <text x="496" y="320" class="small">points by triangles (no 64-bit atomics)</text>
     <text x="496" y="338" class="small">meshlet runs drawn whole (D80)</text>
-    <text x="496" y="356" class="small">no WGSL shader pack (D81)</text>
+    <text x="496" y="356" class="small">a WGSL shader pack (rasm-cook)</text>
     <text x="496" y="378" class="small">none: placed textures, mesh shaders,</text>
     <text x="496" y="396" class="small">64-bit atomics, MultiDrawIndirect</text>
   </svg>
@@ -803,9 +803,8 @@
 <p><code>tools/wgsl_check.py</code> compiles every shader of the warm-up list to WGSL and gives each to Tint, with the structs checked against C++'s in the scalar layout <code>GpuPtr</code> reads (<code>collectScalarStructLayouts</code>), not WGSL's own:</p>
 
 <div class="stats">
-  <div><b>244</b><span>WGSL shaders</span><small>of 292 (with <code>slotMain</code>): 48 task and mesh ones left out</small></div>
-  <div><b>235</b><span>pass all three</span><small>Slang, the structs, Tint (PR 11: 220; PR 10: 216 of 243; PR 9: 10)</small></div>
-  <div><b>9</b><span>still fail</span><small>the compute points' shaders: 64-bit atomics, a tier A part WebGPU never runs</small></div>
+  <div><b>211</b><span>WGSL shaders</span><small>the mesh shaders and the compute points (64-bit atomics) are left out: WebGPU never runs them</small></div>
+  <div><b>211</b><span>pass all three</span><small>Slang, the structs, Tint (the first try, phase 6 PR 9: 10)</small></div>
   <div><b>17 s</b><span>the whole check</span><small>on 24 threads, with a warm cache; 92 s before the scene data became a uniform (<code>P44</code>)</small></div>
 </div>
 
@@ -865,7 +864,7 @@
   <tr><th>Feature</th><th>Vulkan, D3D12 (tier A)</th><th>WebGPU (tier B)</th><th>Shows in</th></tr>
   <tr><td>Points</td><td>a compute raster with 64-bit atomics</td><td>triangles, the depth written by the pixel shader (<samp>SV_Depth</samp>)</td><td>28, 29: single pixels of tiny points, 1.4 % of the frame</td></tr>
   <tr><td>Meshlets</td><td>mesh shaders, or vertex pulling with a draw count</td><td>the run drawn whole, one warning when asked (<code>D80</code>)</td><td>18: the same frame</td></tr>
-  <tr><td>Shader pack</td><td>SPIR-V and DXIL packs</td><td>none: Slang compiles WGSL at run time (<code>D81</code>)</td><td>34 leaves its pack out</td></tr>
+  <tr><td>Shader pack</td><td>SPIR-V and DXIL packs</td><td>a WGSL pack (<samp>rasm-cook shaders --target wgsl</samp>): a first start needs no Slang</td><td>34 reads its WGSL pack</td></tr>
   <tr><td>A draw's index in its indirect call</td><td><code>getCallDrawIndex</code> counts the records of a call</td><td>0 for every record, so a call can be one MultiDrawIndirect: shaders find a draw by its instance index (<code>getIndirectInstanceIndex</code>, <code>D83</code>)</td><td>none of RASM's passes</td></tr>
   <tr><td>GPU timers inside a pass</td><td>yes</td><td>with Dawn's experimental timestamps inside passes (a native Dawn), yes; in core WebGPU they read 0: timestamps at pass boundaries only; none on a Mac (<code>D82</code>)</td><td>the stats of 30 and 38 with <samp>RASM_WEBGPU_CORE=1</samp></td></tr>
   <tr><td>UI on a window, see-through parts</td><td>blended in sRGB values</td><td>Dawn on Vulkan: in linear light, its surface has no UNORM view (<code>D73</code>)</td><td>19: the UI window's background is lighter</td></tr>
@@ -920,7 +919,7 @@
   <tr><td>Render passes</td><td>Vulkan's load and store ops, depth cleared to 0; a cube's face through its own 2D view. A viewport or scissor set outside a pass applies to the next one.</td></tr>
   <tr><td>Barriers</td><td><code>transitionTexture</code>, <code>memoryBarrier</code> and <code>aliasingBarrier</code> record nothing: WebGPU places them.</td></tr>
   <tr><td>Timestamps</td><td>Where they are written, with Dawn's timestamps inside passes (native, experimental); in core WebGPU at pass boundaries, an empty compute pass each, and one inside a render pass is left out, so the glyphs' and the particles' timers read 0. On a Mac there are no GPU timers, as an Apple GPU skips the empty passes (<code>D82</code>).</td></tr>
-  <tr><td>What draws another way</td><td>Points by triangles (no 64-bit atomics; their depth is <samp>SV_Depth</samp> on WGSL, which has no conservative depth); meshlet runs whole, with one warning when <code>RendererConfig::meshletPath</code> asks for them (<code>D80</code>). No WGSL shader pack (<code>D81</code>): example 34 compiles its shaders on WebGPU.</td></tr>
+  <tr><td>What draws another way</td><td>Points by triangles (no 64-bit atomics; their depth is <samp>SV_Depth</samp> on WGSL, which has no conservative depth); meshlet runs whole, with one warning when <code>RendererConfig::meshletPath</code> asks for them (<code>D80</code>).</td></tr>
 </table>
 </div>
 
@@ -943,7 +942,7 @@
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createWebGPUDevice</code> in a <code>RASM_WEBGPU</code> build</td></tr>
   <tr><td>The WGSL target: push constants, the finishing steps, the scalar struct check</td><td><code>bindPushConstants</code>, <code>finishWgsl</code>, <code>collectScalarStructLayouts</code> in <code>src/renderer/slangCompiler.cpp</code>; <code>pruneWgsl</code> in <code>src/renderer/wgslPrune.cpp</code></td></tr>
   <tr><td>Tier B in the shaders</td><td>the <code>RASM_WGSL</code> branch of <code>shaders/lib/gpuPtr.slang</code>: <code>GpuPtr</code>, the atomics, <code>GroupAtomic</code>, <code>GROUP_UNIFORM</code>, the pass's and the material's textures, <code>getIndexValue</code></td></tr>
-  <tr><td>The WGSL check</td><td><code>checkTextShaders</code> in <code>tools/cook/cookShaders.cpp</code> (<samp>rasm-cook shaders --target wgsl</samp>), <code>tools/wgsl_check.py</code></td></tr>
+  <tr><td>The WGSL check</td><td><code>checkTextShaders</code> in <code>tools/cook/cookShaders.cpp</code> (<samp>rasm-cook shaders --check --target wgsl</samp>), <code>tools/wgsl_check.py</code></td></tr>
   <tr><td>Build</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>cmake/RasmRuntimeDlls.cmake</code>, <code>cmake/rasmConfig.cmake.in</code>, <code>vcpkg.json</code> (feature <samp>webgpu</samp>), <code>ports/dawn/portfile.cmake</code></td></tr>
   <tr><td>The glyph cull's atomics</td><td><code>prepareGlyphCull</code>, <code>recordGlyphReset</code>, <code>drawGlyphs</code> in <code>src/renderer/glyphCull.cpp</code>; <code>getGlyphCounts</code>, <code>loadGlyphCount</code> in <code>shaders/lib/glyphs.slang</code>; <code>resetMain</code> in <code>shaders/passes/glyphCull.slang</code></td></tr>
   <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code>, every test of <code>tests/image/imageTests.cpp</code> but those with a <code>webgpuSkip</code> reason; <code>tools/image_tests.py</code> <samp>--backend webgpu</samp>; <code>tests/wgslPruneTests.cpp</code></td></tr>
@@ -969,7 +968,7 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>The timestamps and the readbacks of a pool's range map and unmap a buffer per read, a wait each (<code>P43</code>; picks and texture readbacks no longer copy first). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). On a Mac the first start with no cache takes about 12 s for <samp>02_gltf</samp>, and a frame takes about 1.7 times as long as on RASM's own Metal backend. CI builds WebGPU on a Mac but cannot run it there. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), there is no WGSL shader pack (<code>D81</code>), and in core WebGPU timers inside render passes read 0 (<code>D82</code>). A texture read through its slot's switch is the largest gap left to Vulkan (the speed table above).</p>
+  <p>The timestamps and the readbacks of a pool's range map and unmap a buffer per read, a wait each (<code>P43</code>; picks and texture readbacks no longer copy first). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). On a Mac the first start with no cache takes about 12 s for <samp>02_gltf</samp>, and a frame takes about 1.7 times as long as on RASM's own Metal backend. CI builds WebGPU on a Mac but cannot run it there. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), and in core WebGPU timers inside render passes read 0 (<code>D82</code>). A texture read through its slot's switch is the largest gap left to Vulkan (the speed table above).</p>
 </div>
 
 <h3>Further reading</h3>

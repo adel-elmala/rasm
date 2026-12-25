@@ -24,7 +24,7 @@ RASM_D3D12_WARP names its d3d10warp.dll, which the D3D12 device loads before it 
 the GPU. D3D12 runs every test against the same goldens, with D3D12 tolerances written beside each test. It reads the
 renderer's shaders from a DXIL pack newer than shaders/ and rasm-cook: example 34's
 (build/<preset>/examples/cooked/shaders.dxil.rpak, which the build cooks with RASM_D3D12) or tools/dxil_check.py's
-(build/dxil/shaders.rpak), so DXC compiles none of them.
+(build/dxil/shaders.rpak), so DXC compiles none of them. WebGPU reads example 34's WGSL pack (shaders.wgsl.rpak) if it is as new.
 
 --backend webgpu runs every test through Dawn but the ones WebGPU cannot draw, each listed with its reason (skip), with
 WebGPU tolerances written beside the tests that need them, on the Dawn backend --dawn names (RASM_WEBGPU_BACKEND): vulkan
@@ -390,16 +390,20 @@ def main():
     # 34's, which the build cooks (RASM_EXAMPLE_DXIL_PACK), or the one tools/dxil_check.py made. A shader the pack lacks (an
     # example's own) is compiled. A pack's key leaves out the compiler, so a pack older than the shaders or this build's
     # rasm-cook (a new Slang or DXC) is not used.
-    if args.backend == "d3d12":
+    # WebGPU reads example 34's WGSL pack the same way, where the build cooked one (RASM_WEBGPU).
+    if args.backend in ("d3d12", "webgpu"):
         cook = ROOT / "build" / args.preset / "tools" / "cook" / ("rasm-cook.exe" if os.name == "nt" else "rasm-cook")
-        sources = [f for f in [cook, *(ROOT / "shaders").rglob("*")] if f.is_file()]
-        packs = [ROOT / "build" / args.preset / "examples" / "cooked" / "shaders.dxil.rpak", DXIL_PACK]
+        # --build builds no rasm-cook, so the files that make a pack's code count too.
+        compiler = [ROOT / "src" / "renderer" / name for name in ("shaderCompiler.cpp", "slangCompiler.cpp", "wgslPrune.cpp")]
+        sources = [f for f in [cook, *compiler, *(ROOT / "shaders").rglob("*")] if f.is_file()]
+        name = "wgsl" if webgpu else "dxil"
+        packs = [ROOT / "build" / args.preset / "examples" / "cooked" / f"shaders.{name}.rpak"] + ([] if webgpu else [DXIL_PACK])
         fresh = [pack for pack in packs if pack.exists() and all(f.stat().st_mtime <= pack.stat().st_mtime for f in sources)]
         if fresh:
             command += ["--shader-pack", str(fresh[0])]
             print(f"shaders from {fresh[0].relative_to(ROOT)}")
         else:
-            print(f"no DXIL pack newer than shaders/ and rasm-cook ({', '.join(str(p.relative_to(ROOT)) for p in packs)}): every shader is compiled")
+            print(f"no {name.upper()} pack newer than shaders/, the shader compiler's sources and rasm-cook ({', '.join(str(p.relative_to(ROOT)) for p in packs)}): every shader is compiled")
     # Dawn compiles each pipeline's WGSL when it is made (P46): WebGPU runs get a cache folder, where Dawn's blob cache keeps
     # what Tint and the backend's compiler made (a folder per adapter) for the next pipeline and the next run.
     if webgpu:

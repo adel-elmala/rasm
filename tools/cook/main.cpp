@@ -28,14 +28,15 @@ namespace
         "options are unchanged since the last cook is skipped.\n"
         "\n"
         "  rasm-cook shaders --shaders <dir> --out <file.rpak> [--target spirv|dxil|wgsl|msl] [--list <file>] [--record <file>] [--depfile <file>]\n"
-        "                    [--threads <n>] [--shard <i>/<n>] [--from <file.rpak>]...\n"
+        "                    [--threads <n>] [--shard <i>/<n>] [--from <file.rpak>]... [--check]\n"
         "\n"
         "  --shaders <dir>          the shader folder the game ships (RendererConfig::shaderDir)\n"
-        "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the SPIR-V of every shader the renderer can\n"
+        "  --out <file.rpak>        the shader pack (RendererConfig::shaderPack): the code of every shader the renderer can\n"
         "                           ask for, so a game starts without compiling and can ship a RASM built without Slang\n"
         "  --target <name>          spirv (default): Vulkan's code; dxil: D3D12's, shader model 6.6, which needs DXC beside\n"
-        "                           Slang (a build with RASM_D3D12); wgsl or msl: a check only, --out gets a report of every\n"
-        "                           shader through Slang and the backend's compiler (a build with RASM_WEBGPU or RASM_METAL)\n"
+        "                           Slang (a build with RASM_D3D12); wgsl: WebGPU's; msl: Metal's\n"
+        "  --check                  with wgsl or msl: no pack, --out gets a report of every shader through Slang and the\n"
+        "                           backend's compiler (a build with RASM_WEBGPU or RASM_METAL)\n"
         "  --shard <i>/<n>          only every n-th shader, from the i-th (0 to n - 1), so n processes share a cook\n"
         "  --from <file.rpak>       a pack whose shaders are kept like the --out pack's (dxil_check.py merges its shards)\n"
         "  --list <file>            the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh> <entry point>\n"
@@ -105,6 +106,8 @@ namespace
                 options.from.emplace_back(argv[++i]);
             else if (std::strcmp(arg, "--threads") == 0 && hasValue)
                 options.threads = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+            else if (std::strcmp(arg, "--check") == 0)
+                options.check = true;
             else if (std::strcmp(arg, "--shard") == 0 && hasValue)
             {
                 if (!parseShard(argv[++i], options.shardIndex, options.shardCount))
@@ -138,7 +141,17 @@ namespace
             return 2;
         }
         rasm::ShaderCookStats stats;
-        if (options.target == rasm::ShaderCompiler::Target::WGSL || options.target == rasm::ShaderCompiler::Target::MSL)
+        if (options.check && options.target != rasm::ShaderCompiler::Target::WGSL && options.target != rasm::ShaderCompiler::Target::MSL)
+        {
+            spdlog::error("rasm-cook shaders: --check needs --target wgsl or msl.");
+            return 2;
+        }
+        if (options.check && (!options.list.empty() || !options.record.empty() || !options.depfile.empty() || !options.from.empty()))
+        {
+            spdlog::error("rasm-cook shaders: --check reads the renderer's own shaders only: leave out --list, --record, --depfile and --from.");
+            return 2;
+        }
+        if (options.check)
             return rasm::checkTextShaders(options, stats) ? 0 : 1;
         return rasm::cookShaders(options, stats) ? 0 : 1;
     }

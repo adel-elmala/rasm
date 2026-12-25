@@ -170,23 +170,24 @@ namespace rasm
 #endif
     }
 
-    // Every shader the renderer can ask for, on any device: the warm-up's with each capability that changes a shader's
-    // source, every kind of scene target and every debug variant. rasm-cook writes them into a shader pack; a request
-    // listed twice is one shader there. drawSlots adds tier B's (the WGSL and MSL checks' list).
-    void listPackShaders(const std::string &shaderDir, bool drawSlots, std::vector<ShaderCompiler::Request> &requests)
+    // Every shader the renderer can ask for, on any device of the target: the warm-up's with each capability that changes a
+    // shader's source, every kind of scene target and every debug variant. rasm-cook writes them into a shader pack; a
+    // request listed twice is one shader there. WebGPU has no mesh shaders and no 64-bit atomics (points by compute).
+    void listPackShaders(const std::string &shaderDir, ShaderCompiler::Target target, std::vector<ShaderCompiler::Request> &requests)
     {
         RendererConfig config;
         config.shaderDir = shaderDir;
         config.occlusionCulling = true;
         config.ui = true;
+        const bool wgsl = target == ShaderCompiler::Target::WGSL;
         for (uint32_t variant = 0; variant < 4; ++variant)
         {
-            const ShaderCaps caps = {.meshShaders = true,
-                                     .bufferInt64Atomics = true,
+            const ShaderCaps caps = {.meshShaders = !wgsl,
+                                     .bufferInt64Atomics = !wgsl,
                                      .independentBlend = true,
                                      .sampleRateShading = (variant & 1u) != 0,
                                      .encodedSwapchain = (variant & 2u) != 0,
-                                     .drawSlots = drawSlots};
+                                     .drawSlots = wgsl || target == ShaderCompiler::Target::MSL};
             listWarmupShaders(config, caps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);

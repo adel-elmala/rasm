@@ -191,7 +191,7 @@ TEST_CASE("an application's shader list names a shader per line")
 TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasing and device")
 {
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, false, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, packRequests);
     std::set<std::string> packed;
     for (const rasm::ShaderCompiler::Request &request : packRequests)
         packed.insert(request.outputPath + "|" + request.entryPoint + "|" + request.source);
@@ -216,6 +216,41 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
+}
+
+TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, and none WebGPU has no use for")
+{
+    for (rasm::ShaderCompiler::Target target : {rasm::ShaderCompiler::Target::WGSL, rasm::ShaderCompiler::Target::MSL})
+    {
+        const bool wgsl = target == rasm::ShaderCompiler::Target::WGSL;
+        std::vector<rasm::ShaderCompiler::Request> packRequests;
+        rasm::listPackShaders(RASM_TEST_SHADER_DIR, target, packRequests);
+        std::set<std::string> packed;
+        for (const rasm::ShaderCompiler::Request &request : packRequests)
+        {
+            packed.insert(request.outputPath + "|" + request.entryPoint + "|" + request.source);
+            if (wgsl)
+                CHECK(request.outputPath.find(".mesh.") == std::string::npos);
+        }
+        for (uint32_t caps = 0; caps < 8; ++caps)
+        {
+            rasm::RendererConfig config;
+            config.shaderDir = RASM_TEST_SHADER_DIR;
+            config.ui = true;
+            const rasm::ShaderCaps shaderCaps = {.meshShaders = !wgsl,
+                                                 .bufferInt64Atomics = !wgsl,
+                                                 .independentBlend = (caps & 1u) != 0,
+                                                 .sampleRateShading = (caps & 2u) != 0,
+                                                 .encodedSwapchain = (caps & 4u) != 0,
+                                                 .drawSlots = true};
+            std::vector<rasm::ShaderCompiler::Request> requests;
+            rasm::listWarmupShaders(config, shaderCaps, requests);
+            for (bool motion : {false, true})
+                rasm::listDebugShaders(config, motion, shaderCaps, requests);
+            for (const rasm::ShaderCompiler::Request &request : requests)
+                CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
+        }
+    }
 }
 
 TEST_CASE("a shader's key does not depend on line ends, in its source or in lib/")
@@ -287,7 +322,7 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
 {
     const rasm::ShaderCompiler compiler;
     std::vector<rasm::ShaderCompiler::Request> packRequests;
-    rasm::listPackShaders(RASM_TEST_SHADER_DIR, false, packRequests);
+    rasm::listPackShaders(RASM_TEST_SHADER_DIR, rasm::ShaderCompiler::Target::SPIRV, packRequests);
     std::map<std::string, std::string> sources;
     std::set<std::string> variants;
     for (const rasm::ShaderCompiler::Request &request : packRequests)
