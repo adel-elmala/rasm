@@ -4,7 +4,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO adel-elmala/rasm
     REF "v${VERSION}"
-    SHA512 0 # of the release's source archive: known once the tag exists
+    SHA512 cbb4e31db3d5e8362e5ecc5f06ec6a2a27d9187d33f3927b3676d5b99923271ee87a830c8a7932726f93198af0fe8d53b5ca836a69aa600bd15aa4685445f61d
     HEAD_REF main
 )
 
