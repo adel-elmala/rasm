@@ -16,7 +16,18 @@ function(rasm_add_example name)
     target_link_libraries(${name} PRIVATE ${library})
     # exampleArgs.h, the run-control flags every example takes.
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_definitions(${name} PRIVATE RASM_EXAMPLE_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
-                                               RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
+    if (RASM_EXAMPLE_PORTABLE)
+        # Relative folders start at the executable's (EngineConfig::assetRoot, shaderDir).
+        target_compile_definitions(${name} PRIVATE RASM_EXAMPLE_PORTABLE RASM_EXAMPLE_ASSET_ROOT="assets" RASM_EXAMPLE_SHADER_DIR="shaders")
+        if (APPLE AND RASM_METAL)
+            target_compile_definitions(${name} PRIVATE RASM_EXAMPLE_BACKEND=2) # rasm::Backend::METAL
+        endif()
+        if (UNIX)
+            set_target_properties(${name} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>")
+        endif()
+    else()
+        target_compile_definitions(${name} PRIVATE RASM_EXAMPLE_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
+                                                   RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
+    endif()
     rasm_copy_runtime_dlls(${name})
 endfunction()

@@ -42,6 +42,10 @@
 
 #define BENCH_WARMUP 120u
 
+#if !defined(RASM_EXAMPLE_BACKEND)
+#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a macOS package's examples start on Metal */
+#endif
+
 typedef struct ExampleArgs
 {
     int headless;
@@ -58,7 +62,7 @@ typedef struct ExampleArgs
 
 static ExampleArgs parseArgs(int argc, char **argv)
 {
-    ExampleArgs args = {0, 0, 0, 0, 0, -1, 1, -1, 60, "frame.png"};
+    ExampleArgs args = {0, 0, 0, 0, 0, -1, 1, RASM_EXAMPLE_BACKEND, 60, "frame.png"};
     int i;
     for (i = 1; i < argc; ++i)
     {

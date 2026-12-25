@@ -202,7 +202,7 @@ def write_report(results, facts, args, folder):
     failed = [r for r in results if r["problem"] or r["errors"]]
     lines = ["# RASM test report", ""]
     lines += ["- **%s:** %s" % fact for fact in facts]
-    lines += ["- **Backend:** %s" % (args.backend or "the default, vulkan"),
+    lines += ["- **Backend:** %s" % (args.backend or "the examples' own (Vulkan; Metal in a macOS package)"),
               "- **Result:** %d of %d examples ran without an error" % (len(results) - len(failed), len(results)), ""]
     lines += ["| Example | Result | Errors | Warnings | Seconds |", "|---|---|---|---|---|"]
     for r in results:
@@ -221,12 +221,14 @@ def write_report(results, facts, args, folder):
 def main():
     parser = argparse.ArgumentParser(description="Run every RASM example and pack the results for a platform report.")
     parser.add_argument("--examples", help="the folder with the examples (default: this system's Release build, else its Debug build)")
-    parser.add_argument("--backend", choices=["vulkan", "d3d12", "metal", "webgpu"], help="the graphics API (default: Vulkan)")
+    parser.add_argument("--backend", choices=["vulkan", "d3d12", "metal", "webgpu"], help="the graphics API (default: Vulkan, or Metal in a macOS package)")
     parser.add_argument("--only", help="examples to run, by name, with commas between them")
     parser.add_argument("--out", default="rasm-report.zip", help="the zip file to write (rasm-report.zip)")
     args = parser.parse_args()
 
     folder = args.examples
+    if not folder and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION.txt")):
+        folder = os.path.dirname(os.path.abspath(__file__))     # a downloaded release: the script lies beside its examples
     if not folder:
         release = PRESETS.get(platform.system(), "linux-release")
         builds = [os.path.join(ROOT, "build", preset, "examples") for preset in (release, release.replace("-release", ""), "x64-debug")]

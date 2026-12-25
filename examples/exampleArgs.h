@@ -42,6 +42,9 @@
 //                      was built without, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with one error)
 //   --present-mode fifo|mailbox|immediate  EngineConfig::presentMode: vsync, or its two ways off
 // main returns exampleExit(args): a headless run that did not write its frame fails.
+#if !defined(RASM_EXAMPLE_BACKEND)
+#define RASM_EXAMPLE_BACKEND -1 // cmake/RasmExample.cmake: a macOS package's examples start on Metal
+#endif
 struct ExampleArgs
 {
     bool                    fixedStep       = false;
@@ -53,7 +56,7 @@ struct ExampleArgs
     const char*             shaderPack      = nullptr;
     bool                    shaderPackOnly  = false;
     const char*             shaderRecord    = nullptr;
-    int                     backend         = -1;       // a rasm::Backend, -1 the example's own
+    int                     backend         = RASM_EXAMPLE_BACKEND; // a rasm::Backend, -1 the example's own
     int                     presentMode     = -1;       // a rasm::PresentMode, -1 the example's own
     const char*             stats           = nullptr;
     uint32_t                statsWarmup     = 200;
