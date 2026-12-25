@@ -38,7 +38,7 @@
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li><b>Metal 4</b> needs macOS 26 and an Apple GPU (Apple silicon). Older Macs run Vulkan through <b>MoltenVK</b>, which turns Vulkan calls into Metal calls.</li>
+    <li><b>Metal 4</b> needs macOS 26 and an Apple GPU (Apple silicon). A Mac has no Vulkan driver of its own: <b>MoltenVK</b> and <b>KosmicKrisp</b> turn Vulkan calls into Metal calls.</li>
     <li>Metal is an Objective-C API. <b>metal-cpp</b> is Apple's header-only C++ interface to it: the same objects, with reference counts the program keeps itself (<var>retain</var>, <var>release</var>, autorelease pools).</li>
     <li>A <b>command allocator</b> owns the memory of a command buffer, like a Vulkan command pool. A command buffer records <b>encoders</b>: a render encoder per render pass, a compute encoder for dispatches and copies.</li>
     <li>Metal 4 tracks <b>no hazards</b>. The program places barriers: after earlier encoders of the queue, or after earlier work of the same encoder.</li>
@@ -57,7 +57,7 @@
 <p>A Mac program calls Metal through Apple's frameworks. Metal 4 is a new set of objects beside the older ones, with names that start with <var>MTL4</var>. A C++ program reaches them through metal-cpp: each C++ call is a small inline function that sends the Objective-C message.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="A C++ program includes the metal-cpp headers. Each call becomes an Objective-C message to Metal.framework, Foundation and QuartzCore. Metal 4 runs on Apple silicon with macOS 26. On an older Mac, the program can use Vulkan through MoltenVK, which also calls Metal.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A C++ program includes the metal-cpp headers. Each call becomes an Objective-C message to Metal.framework, Foundation and QuartzCore. Metal 4 runs on Apple silicon with macOS 26. A Vulkan program goes through a driver such as MoltenVK or KosmicKrisp, which also calls Metal.">
     <rect x="20" y="20" width="200" height="56" rx="6" class="cpu"/>
     <text x="120" y="44" class="mid title">C++ program</text>
     <text x="120" y="62" class="mid small">MTL4::CommandQueue* queue</text>
@@ -75,13 +75,13 @@
     <text x="640" y="174" class="mid small">Metal 4: macOS 26</text>
     <rect x="20" y="132" width="200" height="56" rx="6" class="ghost"/>
     <text x="120" y="156" class="mid title">Vulkan program</text>
-    <text x="120" y="174" class="mid small">any Mac</text>
+    <text x="120" y="174" class="mid small">vkCmdDraw(...)</text>
     <line x1="222" y1="160" x2="286" y2="160" class="arrow" marker-end="url(#ah)"/>
     <rect x="290" y="132" width="200" height="56" rx="6" class="ghost"/>
-    <text x="390" y="156" class="mid title">MoltenVK</text>
+    <text x="390" y="156" class="mid title">MoltenVK, KosmicKrisp</text>
     <text x="390" y="174" class="mid small">Vulkan calls to Metal calls</text>
     <line x1="492" y1="160" x2="536" y2="160" class="arrow" marker-end="url(#ah)"/>
-    <text x="380" y="226" class="mid small t-faint">MoltenVK lacks some of Vulkan (mesh shaders, some atomics); a native backend has all of Metal.</text>
+    <text x="380" y="226" class="mid small t-faint">MoltenVK lacks some of Vulkan (mesh shaders, draw counts); a native backend has all of Metal.</text>
   </svg>
   <figcaption>Two ways to the same GPU. The native way has no translation layer, and reaches Metal 4's features directly.</figcaption>
 </figure>
@@ -638,7 +638,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Metal 4 family</td><td><code>MetalDevice</code> refuses a device without it, with one error; Vulkan through MoltenVK runs there.</td></tr>
+  <tr><td>Metal 4 family</td><td><code>MetalDevice</code> refuses a device without it, with one error. RASM's Vulkan backend does not run there either: it needs KosmicKrisp, which needs macOS 26 too, and MoltenVK has no draw counts (<code>D89</code>).</td></tr>
   <tr><td>Reference counts</td><td>Each RASM object retains the native objects it keeps and releases them when it is destroyed. <code>AutoreleaseScope</code> wraps each call that makes autoreleased objects (names, errors, drawables, the timestamps' data).</td></tr>
   <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp> and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp> before the device is made, unless the environment already sets them.</td></tr>
   <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage; each copy or dispatch in the compute encoder waits for the earlier ones (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. Safe, but no overlap; narrower barriers gained nothing (<code>P48</code>). After an <code>aliasingBarrier</code>, the next encoder's barrier also carries <samp>VisibilityOptionResourceAlias</samp>, for textures that share memory.</td></tr>

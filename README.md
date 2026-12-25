@@ -92,7 +92,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 | Platform | Compiler | Graphics APIs | Status |
 |---|---|---|---|
 | Windows x64 | Clang 22 or newer | Vulkan 1.4, Direct3D 12, WebGPU (Dawn) | Supported, built and image-tested in CI |
-| macOS (Apple Silicon, Intel) | Apple Clang | Vulkan 1.4 through MoltenVK, Metal 4 | Supported, built and unit-tested in CI |
+| macOS 26 on Apple silicon | Apple Clang | Vulkan 1.4 through KosmicKrisp, Metal 4 | Supported, built and unit-tested in CI |
 | Linux x64 | Clang | Vulkan 1.4 | Built and image-tested in CI on a software GPU (Ubuntu 26.04). Not tried on a real GPU or in a window yet |
 
 Vulkan is the default backend and is always built. The others are build options, picked at run time with `EngineConfig::preferredBackend` (the examples take `--backend`):
@@ -103,6 +103,8 @@ Vulkan is the default backend and is always built. The others are build options,
 | Direct3D 12 | `-DRASM_D3D12=ON` | Windows, and a GPU with shader model 6.6, resource binding tier 3 and enhanced barriers |
 | Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
 | WebGPU | `-DRASM_WEBGPU=ON` | Windows, through [Dawn](https://dawn.googlesource.com/dawn). It does not run in a browser yet |
+
+On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal. RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
 Direct3D 12, Metal and WebGPU are newer than version 0.1.0: build from `main` to use them. RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 

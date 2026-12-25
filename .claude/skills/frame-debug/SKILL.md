@@ -13,7 +13,7 @@ buffers, render targets as PNG (open them with Read), pixel history.
 | Need | Tool | Platforms |
 |---|---|---|
 | Pipeline state, any buffer by name or GPU address, pixel history, shader disassembly | **RenderDoc** → [renderdoc.md](renderdoc.md) | Windows, Linux |
-| Render targets before/after each draw, bound textures, frame as JSON, replay screenshot | **GFXReconstruct** → [gfxr.md](gfxr.md) | Windows, Linux, macOS (MoltenVK) |
+| Render targets before/after each draw, bound textures, frame as JSON, replay screenshot | **GFXReconstruct** → [gfxr.md](gfxr.md) | Windows, Linux, macOS (Vulkan) |
 | Metal (future backend) | Xcode GPU capture: the user opens it, scripts can't read it | macOS |
 
 Default: RenderDoc on Windows/Linux, GFXR on macOS or when RenderDoc can't capture.

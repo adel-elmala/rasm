@@ -71,7 +71,7 @@ A Debug build starts an example more slowly than a Release one (`02_gltf`: 1.2 s
 
 Every example takes the run flags of `examples/exampleArgs.h`: `--headless --frames N --out <file.png>` renders N frames offscreen and writes the last, `--fixed-step`, `--wait-for-loads`, `--no-cache`, `--present-mode fifo|mailbox|immediate` for `EngineConfig::presentMode` (vsync on or off, in a window), and `--backend vulkan|d3d12|metal|webgpu` for `EngineConfig::preferredBackend`. Vulkan runs every example, and so does D3D12 (`--backend d3d12`, a build with `RASM_D3D12`): every example draws Vulkan's frame on it up to texture filtering ([Direct3D 12](guides/d3d12.html#in-rasm) lists the differences). WebGPU (`--backend webgpu`, a build with `RASM_WEBGPU`) and Metal (`--backend metal`, a build with `RASM_METAL`) run every example too ([WebGPU](guides/webgpu.html#in-rasm), [Metal](guides/metal.html#in-rasm)); both draw the scene by draw slots, as neither has a draw count.
 
-## macOS (Apple Silicon or Intel)
+## macOS (Apple silicon, macOS 26 or newer)
 
 
 ### 1. Install tools and dependencies
@@ -104,9 +104,9 @@ sudo nano /etc/zshrc
 export VCPKG_ROOT="$HOME/vcpkg"
 ```
 
-#### Install `Vulkan` and `MoltenVK`:
+#### Install the Vulkan SDK (`KosmicKrisp`):
 
-Download [LunarG's Vulkan SDK](https://vulkan.lunarg.com/sdk/home), and let it install the system-global files: the loader in `/usr/local/lib` and MoltenVK's driver manifest. RASM loads the loader at run time; without the global install, run `source setup-env.sh` from the SDK first.
+Download [LunarG's Vulkan SDK](https://vulkan.lunarg.com/sdk/home), and let it install the system-global files: the loader in `/usr/local/lib` and the driver manifests. A Mac has no Vulkan driver of its own. The SDK brings two, which both run on top of Metal: RASM needs **KosmicKrisp** (Apple silicon, macOS 26). It does not start on MoltenVK, which lacks `drawIndirectCount` (`D89`). When the log says `Missing feature ... drawIndirectCount`, the loader gave RASM MoltenVK: name the other one, as in `export VK_DRIVER_FILES=/usr/local/share/vulkan/icd.d/libkosmickrisp_icd.json`. To use Metal instead, see [`RASM_METAL`](#dear-imgui) below; it needs no SDK. RASM loads the loader at run time; without the global install, run `source setup-env.sh` from the SDK first.
 
 And update you graphics drivers to be the latest.
 
@@ -117,8 +117,8 @@ And update you graphics drivers to be the latest.
 from the engine repo. root:
 
 ```bash
-cmake --preset macOs
-cmake --build --preset macOs
+cmake --preset macOS
+cmake --build --preset macOS
 ```
 other presets are also available, check `cmakepresets.json`.
 
@@ -220,7 +220,7 @@ Slang loads DXC from beside its own library to compile to DXIL, shader model 6.6
 
 `python tools/wgsl_check.py` compiles every shader of the warm-up list to WGSL and gives it to Dawn's Tint, a `rasm-cook shaders --target wgsl` process per hardware thread (`--shard i/n`) on Dawn's Null backend: 17 s here on 24 threads with a warm cache (92 s before the scene data became a uniform on WGSL, `P44`). It leaves out the 48 task and mesh shaders (WebGPU has none), writes `build/wgsl/report.txt`, a line per shader (Slang, the structs against C++'s in the scalar layout `GpuPtr` reads, Tint, the first error), and prints how many pass each step and the causes of the failures: 235 of 244 pass (phase 6 PR 12a); the other 9 are the compute points' shaders, which need 64-bit atomics (tier A). It is not a check that must pass; CI does not run it.
 
-`RASM_METAL` (off by default, macOS only) builds the Metal backend (`src/rhi/metal/`), which `EngineConfig::preferredBackend` (`--backend metal`) picks at run time. It is Metal 4, through Apple's [metal-cpp](https://developer.apple.com/metal/cpp/): the option adds the `metal` feature of `vcpkg.json`, which installs the header-only `metal-cpp` port (`ports/metal-cpp`, Apple's macOS 26 release), and links the Foundation, Metal and QuartzCore frameworks. The device needs macOS 26 and a GPU of the Metal 4 family (Apple silicon); elsewhere it logs one error, and `--backend vulkan` runs through MoltenVK as before. It runs every example and every image test. `enableValidation` turns on Metal's API validation (`MTL_DEBUG_LAYER`) and `enableGpuValidation` its shader validation (`MTL_SHADER_VALIDATION`), unless the environment already sets them.
+`RASM_METAL` (off by default, macOS only) builds the Metal backend (`src/rhi/metal/`), which `EngineConfig::preferredBackend` (`--backend metal`) picks at run time. It is Metal 4, through Apple's [metal-cpp](https://developer.apple.com/metal/cpp/): the option adds the `metal` feature of `vcpkg.json`, which installs the header-only `metal-cpp` port (`ports/metal-cpp`, Apple's macOS 26 release), and links the Foundation, Metal and QuartzCore frameworks. The device needs macOS 26 and a GPU of the Metal 4 family (Apple silicon); elsewhere it logs one error, and there RASM does not run on a Mac at all today (`D89`). It runs every example and every image test. `enableValidation` turns on Metal's API validation (`MTL_DEBUG_LAYER`) and `enableGpuValidation` its shader validation (`MTL_SHADER_VALIDATION`), unless the environment already sets them.
 
 ```bash
 cmake --preset macOS-release -DRASM_METAL=ON

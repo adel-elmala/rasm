@@ -46,7 +46,7 @@ The backend_* tests write no cpuFrameMs, so they have no instruction count.
 
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
-    python tools/perf_compare.py --backend metal          # on a Mac: Vulkan (MoltenVK) and Metal 4
+    python tools/perf_compare.py --backend metal          # on a Mac: Vulkan (KosmicKrisp) and Metal 4
 
 --backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
 backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, -DRASM_METAL=ON, and the tests) into build/perf/<sha>-<backends>. Metal runs
