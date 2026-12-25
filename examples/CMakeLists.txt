@@ -58,7 +58,10 @@ if (TARGET rasm::cook)
     # Metal has none: 300 MB. DXC gets faster with processes, so the DXIL pack takes one per hardware thread. Any example
     # also loads a pack with --shader-pack <file>, which a RASM built without Slang needs.
     if (RASM_SLANG)
-        set(packs spirv)
+        set(packs)
+        if (RASM_VULKAN)
+            list(APPEND packs spirv)
+        endif()
         if (RASM_D3D12 AND RASM_EXAMPLE_DXIL_PACK)
             list(APPEND packs dxil)
         endif()

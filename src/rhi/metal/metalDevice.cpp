@@ -265,7 +265,7 @@ namespace rasm::rhi
         }
         if (!device->supportsFamily(MTL::GPUFamilyMetal4))
         {
-            spdlog::error("Metal: the GPU '{}' has no Metal 4, which RASM's Metal backend needs (Apple silicon on macOS 26 or later). Vulkan runs on it.",
+            spdlog::error("Metal: the GPU '{}' has no Metal 4, which RASM's Metal backend needs (Apple silicon on macOS 26 or later). Use another backend, such as Vulkan.",
                           device->name()->utf8String());
             return false;
         }

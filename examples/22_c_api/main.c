@@ -43,7 +43,7 @@
 #define BENCH_WARMUP 120u
 
 #if !defined(RASM_EXAMPLE_BACKEND)
-#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a macOS package's examples start on Metal */
+#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a build without Vulkan and a macOS package start on another */
 #endif
 
 typedef struct ExampleArgs

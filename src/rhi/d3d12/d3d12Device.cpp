@@ -368,7 +368,7 @@ namespace rasm::rhi
             }
             if (!device)
             {
-                spdlog::error("D3D12: no GPU can run RASM's D3D12 backend.{} Update the driver, use --backend vulkan, or set RASM_D3D12_WARP to run on WARP.",
+                spdlog::error("D3D12: no GPU can run RASM's D3D12 backend.{} Update the driver, use another backend, such as Vulkan, or set RASM_D3D12_WARP to run on WARP.",
                               reasons.empty() ? std::string(" There is none.") : reasons);
                 return false;
             }

@@ -9,6 +9,12 @@ option(RASM_SLANG "Build with Slang, which compiles the shaders at run time; OFF
 if (RASM_SLANG)
     list(APPEND VCPKG_MANIFEST_FEATURES "slang")
 endif()
+# The Vulkan backend (src/rhi/vulkan/), EngineConfig::preferredBackend's default. OFF leaves out volk, vk-bootstrap and
+# VMA, for a RASM that runs on another backend only, as in a browser.
+option(RASM_VULKAN "Build the Vulkan backend; OFF needs another backend (RASM_D3D12, RASM_METAL or RASM_WEBGPU)" ON)
+if (RASM_VULKAN)
+    list(APPEND VCPKG_MANIFEST_FEATURES "vulkan")
+endif()
 # The D3D12 backend (src/rhi/d3d12/, development plan phase 6), chosen at run time with EngineConfig::preferredBackend.
 # The option also brings DXC, which Slang needs to compile the shaders to DXIL (rasm-cook shaders --target dxil), and
 # puts its DLLs and the Agility SDK's next to each executable.
@@ -92,6 +98,9 @@ if (RASM_D3D12)
     set(rasm_agility_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
     find_file(RASM_D3D12_CORE_DLL D3D12Core.dll PATHS "${rasm_agility_dir}/bin" NO_DEFAULT_PATH REQUIRED)
     find_file(RASM_D3D12_LAYERS_DLL d3d12SDKLayers.dll PATHS "${rasm_agility_dir}/debug/bin" NO_DEFAULT_PATH REQUIRED)
+endif()
+if (NOT (RASM_VULKAN OR RASM_D3D12 OR RASM_METAL OR RASM_WEBGPU))
+    message(FATAL_ERROR "RASM_VULKAN=OFF needs another backend: RASM_D3D12, RASM_METAL or RASM_WEBGPU")
 endif()
 if (RASM_WEBGPU AND NOT (WIN32 OR APPLE))
     message(FATAL_ERROR "RASM_WEBGPU is for Windows and macOS")

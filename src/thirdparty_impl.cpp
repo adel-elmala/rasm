@@ -1,5 +1,5 @@
 // The renderer's translation unit for the implementations of header-only third-party libraries: stb (images for
-// readPng, writePng and the mip chains), VMA, and with RASM_METAL Apple's metal-cpp (its selectors and classes). Every other file includes these headers without the *_IMPLEMENTATION
+// readPng, writePng and the mip chains), with RASM_VULKAN VMA, and with RASM_METAL Apple's metal-cpp (its selectors and classes). Every other file includes these headers without the *_IMPLEMENTATION
 // macro. thirdparty_loaders_impl.cpp holds the loaders' (tinygltf, tinyobjloader), in the rasm library.
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -11,6 +11,7 @@
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include "stb_image_resize2.h"
 
+#if defined(RASM_VULKAN)
 // Before VMA: vk_mem_alloc.h declares vmaImportVulkanFunctionsFromVolk only after volk.h.
 #include "volk.h"
 
@@ -18,6 +19,7 @@
 // matches every other translation unit that includes vk_mem_alloc.h.
 #define VMA_IMPLEMENTATION
 #include "vk_mem_alloc.h"
+#endif
 
 #if defined(RASM_METAL)
 #define NS_PRIVATE_IMPLEMENTATION

@@ -19,14 +19,17 @@ endif()
 if ("renderer" IN_LIST _rasm_components OR "rasm" IN_LIST _rasm_components)
     # rasm is a static library, so its PRIVATE dependencies are link requirements for consumers too.
     # Stb, tinygltf and earcut-hpp are absent because rasm only uses their headers.
-    find_dependency(VulkanHeaders CONFIG)
-    # As in RASM's own build: otherwise volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
-    if (NOT DEFINED VOLK_PULL_IN_VULKAN)
-        set(VOLK_PULL_IN_VULKAN OFF)
+    # Only a rasm built with RASM_VULKAN links volk, vk-bootstrap and VMA.
+    if (@RASM_VULKAN@)
+        find_dependency(VulkanHeaders CONFIG)
+        # As in RASM's own build: otherwise volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
+        if (NOT DEFINED VOLK_PULL_IN_VULKAN)
+            set(VOLK_PULL_IN_VULKAN OFF)
+        endif()
+        find_dependency(volk CONFIG)
+        find_dependency(vk-bootstrap CONFIG)
+        find_dependency(VulkanMemoryAllocator CONFIG)
     endif()
-    find_dependency(volk CONFIG)
-    find_dependency(vk-bootstrap CONFIG)
-    find_dependency(VulkanMemoryAllocator CONFIG)
     find_dependency(glm CONFIG)
     # Only a rasm built with RASM_TRACY links the profiler's client.
     if (@RASM_TRACY@)
@@ -58,6 +61,7 @@ if ("renderer" IN_LIST _rasm_components OR "rasm" IN_LIST _rasm_components)
 endif()
 
 if ("rasm" IN_LIST _rasm_components)
+    find_dependency(VulkanHeaders CONFIG)
     find_dependency(SDL3 CONFIG)
     find_dependency(tinyobjloader CONFIG)
     find_dependency(Ktx CONFIG)

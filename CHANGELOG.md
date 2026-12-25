@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
 
+- `-DRASM_VULKAN=OFF` builds RASM without the Vulkan backend and its libraries (volk, vk-bootstrap, VMA), for a program that runs on another backend only.
+
 ### Changed
 
 - `rasm-cook shaders --target wgsl|msl` writes a pack. The report it wrote before needs `--check`.

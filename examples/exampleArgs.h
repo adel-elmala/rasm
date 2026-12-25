@@ -39,11 +39,12 @@
 //   --record-shaders <file>  EngineConfig::shaderRecord: the shaders compiled from source (the example's own, made in
 //                      code) are added to <file>, for rasm-cook shaders --record
 //   --backend vulkan|d3d12|metal|webgpu  EngineConfig::preferredBackend (each runs every example; a backend this RASM
-//                      was built without, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with one error)
+//                      was built without, RASM_VULKAN, RASM_D3D12, RASM_METAL or RASM_WEBGPU off, stops the run with
+//                      one error)
 //   --present-mode fifo|mailbox|immediate  EngineConfig::presentMode: vsync, or its two ways off
 // main returns exampleExit(args): a headless run that did not write its frame fails.
 #if !defined(RASM_EXAMPLE_BACKEND)
-#define RASM_EXAMPLE_BACKEND -1 // cmake/RasmExample.cmake: a macOS package's examples start on Metal
+#define RASM_EXAMPLE_BACKEND -1 // cmake/RasmExample.cmake: a build without Vulkan and a macOS package start on another
 #endif
 struct ExampleArgs
 {
