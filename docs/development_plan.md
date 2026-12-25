@@ -9,7 +9,7 @@ What RASM builds next. IDs such as `B26` and `D44` refer to the [code review](co
 | Renderer | GPU-driven scene, render graph, PBR and IBL, shadows, clustered lights, TAA, bloom, particles, decals, animation |
 | Maps and visualization | Double-precision world, terrain, vectors, labels, picking, streamed point clouds, glyphs, export at any size |
 | Embedding | `Engine` or `Renderer` alone, several windows and views, headless, a stable C API |
-| Backends | Vulkan, Direct3D 12, Metal 4 and WebGPU (Dawn, on Windows) run every example and every image test |
+| Backends | Vulkan, Direct3D 12, Metal 4 and WebGPU (Dawn, on Windows and macOS) run every example and every image test |
 | Tested on | Windows with an NVIDIA GPU, macOS on Apple silicon, and software GPUs in CI. **Linux only in CI, and never on AMD or Intel GPUs** |
 | Released | 0.2.0 (2026-12-25), with all four backends. 0.1.0 (2026-12-02) had Vulkan only |
 
@@ -41,7 +41,7 @@ The owner has one machine, a Mac (Apple M4 Pro). Items carry a mark when that is
 
 | Mark | Meaning |
 |---|---|
-| (none) | Built and checked on the Mac: Metal, Vulkan (through KosmicKrisp; RASM does not start on MoltenVK, `D89`), and WebGPU once phase 8's first item is done |
+| (none) | Built and checked on the Mac: Metal, Vulkan (through KosmicKrisp; RASM does not start on MoltenVK, `D89`), and WebGPU (Dawn on Metal) |
 | **[CI]** | Checked in CI only, on software GPUs: Linux, Windows, D3D12 on WARP |
 | **[hardware]** | Needs a machine the owner does not have: a Windows PC, or an NVIDIA, AMD or Intel GPU. It waits for a tester and blocks no phase |
 
@@ -73,7 +73,8 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
 **Goal:** a link opens a RASM scene, with nothing to install. This is the riskiest phase, so it does only what a test needs, then the test, then a decision.
 
-- [ ] WebGPU on macOS: Dawn's Metal backend, a surface from a `CAMetalLayer`, and the image tests. Today `RASM_WEBGPU` builds on Windows only, so this makes all later WebGPU work possible on the Mac.
+- [x] WebGPU on macOS: Dawn's Metal backend, a surface from a `CAMetalLayer`, and the image tests.
+- [ ] A faster first start on WebGPU: about 65 s for `02_gltf` on the Mac with no cache, which is every visitor's first start in a browser (`P54`).
 - [ ] A WGSL shader pack, because a page cannot carry the Slang compiler (`D81`).
 - [ ] A build without the Vulkan backend, which is always built today, and a canvas as a window type.
 - [ ] **The test:** one simple scene through `rasm::renderer` and Emscripten, in Chrome and Safari. The owner sets the limits for frame time and download size before it runs. The answers are written here:
@@ -84,7 +85,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   | Do the worker threads run? | Threads need a cross-origin isolated page. GitHub Pages cannot send those headers, so it needs a service worker or another host |
   | Which limits and features do the browsers give? | RASM needs 38 sampled textures per stage (`D79`) and storage images of tier 2 (`D76`) |
   | How big is the download? | Nothing is known yet |
-  | How fast is a frame, next to the Metal backend on the same Mac? | Nothing is known yet |
+  | How fast is a frame, next to the Metal backend on the same Mac? | In a browser nothing is known yet. Without one, through Dawn, a frame takes about 1.8 times as long as on Metal ([build guide](build_guide.md)) |
 
 - [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.
 - [ ] Binding counts that follow the adapter (`D79`), and storage images without the tier 2 feature (`D76`).

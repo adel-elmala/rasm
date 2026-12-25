@@ -646,11 +646,11 @@ static int toSrgbByte(float linear)
 }
 
 /* The headless run's checks of the last frame. */
-static int checkFrame(const App *app, const rasm_image *image, unsigned frames)
+static int checkFrame(const App *app, const rasm_image *image, unsigned frames, int backend)
 {
     const rasm_image_data data = rasm_image_get(image);
     const uint8_t *pixel;
-    uint32_t bins[BINS], i, timers, found = 0;
+    uint32_t bins[BINS], i, timers, found = 0, expected = 4;
     uint64_t sum = 0;
     int ok = 1;
     if (rasm_read_buffer(app->renderer, app->bins, bins, sizeof(bins), 0) != RASM_OK)
@@ -684,9 +684,15 @@ static int checkFrame(const App *app, const rasm_image *image, unsigned frames)
         if (strcmp(name, "Histogram") == 0 || strcmp(name, "Adapt") == 0 || strcmp(name, "Grade") == 0 || strcmp(name, "Histogram clear") == 0)
             ++found;
     }
-    if (found != 4)
+#if defined(__APPLE__)
+    if (backend == RASM_BACKEND_WEBGPU)
+        expected = 0; /* WebGPU has no GPU timers on a Mac */
+#else
+    (void)backend;
+#endif
+    if (found != expected)
     {
-        fprintf(stderr, "error: %u of the 4 timers of the C passes were measured.\n", found);
+        fprintf(stderr, "error: %u of the %u timers of the C passes were measured.\n", found, expected);
         ok = 0;
     }
 #if defined(RASM_C_IMGUI_EXAMPLE)
@@ -867,7 +873,7 @@ int main(int argc, char **argv)
             {
                 const rasm_image_data data = rasm_image_get(image);
                 printf("Wrote frame %u to %s (%u x %u).\n", args.frames, args.out, data.width, data.height);
-                checked = checkFrame(&app, image, frame);
+                checked = checkFrame(&app, image, frame, args.backend);
             }
             break;
         }

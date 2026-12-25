@@ -64,7 +64,7 @@
             ]
         },
         "webgpu": {
-            "description": "WebGPU through Dawn (CMake option RASM_WEBGPU, Windows for now): Dawn's D3D12 and Vulkan backends, and DXC, which Dawn's D3D12 backend compiles with",
+            "description": "WebGPU through Dawn (CMake option RASM_WEBGPU, Windows and macOS): Dawn's D3D12 and Vulkan backends, and DXC, which its D3D12 backend compiles with, or its Metal backend",
             "dependencies": [
                 {
                     "name": "directx-dxc",
@@ -74,10 +74,20 @@
                     "name": "dawn",
                     "default-features": false,
                     "features": [
-                        "d3d12",
-                        "vulkan"
+                        {
+                            "name": "d3d12",
+                            "platform": "windows"
+                        },
+                        {
+                            "name": "vulkan",
+                            "platform": "windows"
+                        },
+                        {
+                            "name": "metal",
+                            "platform": "osx"
+                        }
                     ],
-                    "platform": "windows"
+                    "platform": "windows | osx"
                 }
             ]
         },

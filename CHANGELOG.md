@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`), and the first start with no cache is slow (`P54`). `RASM_WEBGPU_BACKEND` also takes `metal`.
+
 ## [0.2.0] - 2026-12-25
 
 Four backends in one release: Vulkan, Direct3D 12, Metal 4 and WebGPU. Linux builds, glTF models load as the specification asks, and RASM comes as a vcpkg port and as prebuilt examples.

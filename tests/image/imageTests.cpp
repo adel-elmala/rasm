@@ -2740,13 +2740,19 @@ namespace
         }
         // WebGPU draws on the GPU as D3D12 does there (the same filtering, the same coverage), so it takes D3D12's
         // tolerance where a test has none of its own. Metal's GPU filters and covers as the other GPUs do, apart from
-        // lavapipe: D3D12's tolerance fits it too, but for the few tests with their own.
-        if (options.backend == rasm::Backend::WEBGPU && (test.webgpuThreshold > 0 || test.d3d12Threshold > 0))
+        // lavapipe: D3D12's tolerance fits it too, but for the few tests with their own. On a Mac WebGPU draws through
+        // Metal and its images are Metal's (12 tests compared: at most 4 levels apart), so it takes Metal's tolerances.
+#if defined(__APPLE__)
+        const bool onMetal = options.backend == rasm::Backend::METAL || options.backend == rasm::Backend::WEBGPU;
+#else
+        const bool onMetal = options.backend == rasm::Backend::METAL;
+#endif
+        if (!onMetal && options.backend == rasm::Backend::WEBGPU && (test.webgpuThreshold > 0 || test.d3d12Threshold > 0))
         {
             threshold = test.webgpuThreshold > 0 ? test.webgpuThreshold : test.d3d12Threshold;
             fraction = test.webgpuThreshold > 0 ? test.webgpuFraction : test.d3d12Fraction;
         }
-        if (options.backend == rasm::Backend::METAL && (test.metalThreshold > 0 || test.d3d12Threshold > 0))
+        if (onMetal && (test.metalThreshold > 0 || test.d3d12Threshold > 0))
         {
             threshold = test.metalThreshold > 0 ? test.metalThreshold : test.d3d12Threshold;
             fraction = test.metalThreshold > 0 ? test.metalFraction : test.d3d12Fraction;

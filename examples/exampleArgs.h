@@ -202,10 +202,17 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     if (args.stats != nullptr && args.headless)
     {
         const rasm::FrameStats& stats = engine.getFrameStats();
-        // Frame 0 and the frames before the first readback have no times yet.
-        if (args.frame >= args.statsWarmup && stats.gpuFrameMs > 0.0f)
+        // Frame 0 and the frames before the first readback have no times yet. WebGPU on a Mac has no GPU timers (D82), so
+        // there the list of GPU times stays empty.
+#if defined(__APPLE__)
+        const bool hasGpuTimers = args.backend != static_cast<int>(rasm::Backend::WEBGPU);
+#else
+        const bool hasGpuTimers = true;
+#endif
+        if (args.frame >= args.statsWarmup && (stats.gpuFrameMs > 0.0f || !hasGpuTimers))
         {
-            args.gpuFrameMs.push_back(stats.gpuFrameMs);
+            if (hasGpuTimers)
+                args.gpuFrameMs.push_back(stats.gpuFrameMs);
             args.cpuFrameMs.push_back(stats.cpuFrameMs);
             args.cpuWorkMs.push_back(stats.cpuWorkMs);
             args.cpuThreadMs.push_back(stats.cpuThreadMs);
@@ -216,7 +223,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
                 if (found == args.timers.end())
                     found = args.timers.insert(args.timers.end(), {timer.name, {}});
                 // Seen before in this frame (another view's): its times add up.
-                if (found->second.size() == args.gpuFrameMs.size())
+                if (found->second.size() == args.cpuFrameMs.size())
                     found->second.back() += timer.milliseconds;
                 else
                     found->second.push_back(timer.milliseconds);
@@ -286,7 +293,7 @@ inline int exampleExit(const ExampleArgs& args)
         std::fprintf(stderr, "error: --stats needs --headless; nothing was measured.\n");
         return 1;
     }
-    if (args.stats != nullptr && args.gpuFrameMs.empty())
+    if (args.stats != nullptr && args.cpuFrameMs.empty())
     {
         std::fprintf(stderr, "error: no frame was measured for --stats (--frames must be more than --stats-warmup).\n");
         return 1;
