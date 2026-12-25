@@ -14,8 +14,8 @@ backend against the same goldens.
 
 --lavapipe downloads (once) and runs a third-party Mesa build: lavapipe, Mesa's CPU Vulkan driver, from
 mesa-dist-win 26.3.0, pinned by its SHA-256. Nothing is downloaded or run without that flag. It works on Windows
-(mesa-dist-win is a Windows build), and needs 7-Zip (7z) or a tar that reads .7z archives on the PATH. The Vulkan
-backend runs only on it.
+(mesa-dist-win is a Windows build), and needs 7-Zip (7z) or a tar that reads .7z archives on the PATH. On Linux it downloads
+no driver and runs the lavapipe of the system's Mesa. The Vulkan backend runs only on it.
 
 --warp (with --backend d3d12) downloads (once) and runs WARP, Microsoft's CPU D3D12 rasterizer, from the
 Microsoft.Direct3D.WARP NuGet package 1.0.22, pinned by its SHA-256, for testing only (it is not shipped with RASM):
@@ -183,7 +183,17 @@ def extract_7z(archive, folder):
     sys.exit(f"Can't extract {archive}: install 7-Zip (7z on the PATH).")
 
 
+# lavapipe's manifest of the Linux system's own Mesa (Ubuntu's mesa-vulkan-drivers): no pinned version, unlike Windows'.
+def find_system_lavapipe():
+    icds = [icd for folder in ("/usr/share", "/usr/local/share", "/etc") for icd in sorted(Path(folder, "vulkan", "icd.d").glob("lvp_icd*.json"))]
+    if not icds:
+        sys.exit("No lavapipe on this system: install Mesa's Vulkan drivers (Ubuntu: mesa-vulkan-drivers).")
+    return icds[0]
+
+
 def fetch_lavapipe():
+    if sys.platform.startswith("linux"):
+        return find_system_lavapipe()
     if os.name != "nt":
         sys.exit("--lavapipe uses mesa-dist-win, a Windows build. On another OS, point VK_DRIVER_FILES at a lavapipe of Mesa "
                  f"{MESA_VERSION} yourself and run the rasm_image_tests executable.")
@@ -286,9 +296,9 @@ def run_shards(command, env, shards, jobs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--lavapipe", action="store_true", help="download (once) and run a third-party Mesa build, lavapipe, pinned by SHA-256")
-    parser.add_argument("--preset", default="macOS-release" if sys.platform == "darwin" else "x64-release",
-                        help="the build preset whose rasm_image_tests runs (default x64-release, macOS-release on macOS)")
+    parser.add_argument("--lavapipe", action="store_true", help="download (once) and run a third-party Mesa build, lavapipe, pinned by SHA-256; on Linux: run the system's own")
+    parser.add_argument("--preset", default={"darwin": "macOS-release", "linux": "linux-release"}.get(sys.platform, "x64-release"),
+                        help="the build preset whose rasm_image_tests runs (default x64-release, macOS-release on macOS, linux-release on Linux)")
     parser.add_argument("--build", action="store_true", help="build rasm_image_tests first")
     parser.add_argument("--update", action="store_true", help="write the rendered images as the new goldens")
     parser.add_argument("--scenes", help="only these tests, comma-separated (rasm_image_tests --list names them)")
@@ -326,6 +336,8 @@ def main():
         sys.exit("--warp is for --backend d3d12.")
     if args.update and not vulkan:
         sys.exit("The goldens are lavapipe's: --update runs on --lavapipe, with the Vulkan backend.")
+    if args.update and sys.platform.startswith("linux"):
+        sys.exit("The goldens come from mesa-dist-win's lavapipe: --update runs on Windows. This system's Mesa draws other pixels.")
 
     if args.fetch_only:
         if args.warp:

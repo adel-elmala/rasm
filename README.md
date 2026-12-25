@@ -93,7 +93,7 @@ It offers a high-level API that puts a scene on screen in a few lines, a low-lev
 |---|---|---|---|
 | Windows x64 | Clang 22 or newer | Vulkan 1.4, Direct3D 12, WebGPU (Dawn) | Supported, built and image-tested in CI |
 | macOS (Apple Silicon, Intel) | Apple Clang | Vulkan 1.4 through MoltenVK, Metal 4 | Supported, built and unit-tested in CI |
-| Linux | Clang | Vulkan 1.4 | Not tested yet |
+| Linux x64 | Clang | Vulkan 1.4 | Built and image-tested in CI on a software GPU (Ubuntu 26.04). Not tried on a real GPU or in a window yet |
 
 Vulkan is the default backend and is always built. The others are build options, picked at run time with `EngineConfig::preferredBackend` (the examples take `--backend`):
 
@@ -121,7 +121,7 @@ The [build guide](docs/build_guide.md) walks through the setup on each platform.
 ```sh
 git clone https://github.com/adel-elmala/rasm.git
 cd rasm
-cmake --preset x64-debug           # on macOS: --preset macOS
+cmake --preset x64-debug           # on macOS: --preset macOS, on Linux: --preset linux
 cmake --build --preset x64-debug
 ctest --preset x64-debug           # unit tests
 ```
@@ -251,14 +251,14 @@ Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_
 
 ## Contributing
 
-Contributions are welcome, and so are test reports from Linux, AMD and Intel GPUs. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to help, and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Questions go to [GitHub Discussions](https://github.com/adel-elmala/rasm/discussions). Before you open a pull request:
+Contributions are welcome, and so are test reports from Linux desktops, AMD and Intel GPUs. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to help, and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Questions go to [GitHub Discussions](https://github.com/adel-elmala/rasm/discussions). Before you open a pull request:
 
 1. Read [`docs/coding_style.md`](docs/coding_style.md) and the code rules in [`CLAUDE.md`](CLAUDE.md), and check [`docs/code_review.md`](docs/code_review.md) for known issues.
 2. Keep the build warning-free, and run `clang-format` on the files you change.
 3. Run the unit tests (`ctest`) and the examples with validation on. A change must not add validation messages.
 4. Update the documentation pages that describe the code you changed.
 
-CI builds and tests every pull request on Windows and macOS. On Windows it also renders a set of scenes on software GPUs, through Vulkan, Direct3D 12 and WebGPU, and compares them with reference images.
+CI builds and tests every pull request on Windows, macOS and Linux. On Windows and Linux it also renders a set of scenes on software GPUs (Vulkan on both, Direct3D 12 and WebGPU on Windows) and compares them with reference images.
 
 **Support RASM:** if RASM is useful to you, you can sponsor its development through [GitHub Sponsors](https://github.com/sponsors/adel-elmala).
 

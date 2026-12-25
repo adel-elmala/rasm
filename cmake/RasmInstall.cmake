@@ -84,6 +84,17 @@ if (RASM_C_API)
     endif()
 endif()
 
+# Slang loads its SPIR-V optimizer at run time, so RUNTIME_DEPENDENCIES does not see it: it goes beside Slang's library.
+# Without it the installed libraries and rasm-cook log "failed to load downstream compiler 'spirv-opt'".
+if (RASM_SLANG AND (RASM_BUILD_TOOLS OR RASM_C_API))
+    find_package(slang CONFIG REQUIRED)
+    if (WIN32)
+        install(FILES $<TARGET_FILE:slang::slang-glslang> DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    else()
+        install(FILES $<TARGET_FILE:slang::slang-glslang> DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+endif()
+
 # The install prefix and the build tree each get a config, because their shaders are in different places.
 set(RASM_PACKAGE_SHADER_DIR "${RASM_INSTALL_SHADER_DIR}")
 configure_package_config_file("${PROJECT_SOURCE_DIR}/cmake/rasmConfig.cmake.in" "${PROJECT_BINARY_DIR}/install/rasmConfig.cmake"

@@ -9,6 +9,11 @@
         "glm",
         "sdl3",
         {
+            "name": "dbus",
+            "default-features": false,
+            "platform": "linux"
+        },
+        {
             "name": "tracy",
             "features": ["on-demand"]
         },

@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        RASM runs on Windows with an NVIDIA GPU and on macOS with Apple silicon. Nothing has been tested on Linux, and nothing on AMD or Intel GPUs. A short report helps a lot, even if everything worked.
+        RASM runs on Windows with an NVIDIA GPU and on macOS with Apple silicon. On Linux only CI has run it, on a software GPU, and nothing has been tested on AMD or Intel GPUs. A short report helps a lot, even if everything worked.
 
-        A quick test, after building with the steps in the [README](https://github.com/adel-elmala/rasm#getting-started) (use the `macOS` preset on macOS; Linux has no preset yet, see [CONTRIBUTING.md](https://github.com/adel-elmala/rasm/blob/main/CONTRIBUTING.md#building)):
+        A quick test, after building with the steps in the [README](https://github.com/adel-elmala/rasm#getting-started) (use the `macOS` preset on macOS and `linux` on Linux):
 
         ```sh
         ctest --preset x64-debug
