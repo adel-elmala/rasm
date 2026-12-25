@@ -47,9 +47,9 @@ jobs:
         # tests: the image tests the job runs (vulkan, webgpu or warp). A job with no targets builds the whole preset and
         # runs ctest and the install consumers. save: the job saves the vcpkg cache (with a release preset) and the ccache.
         include:
-          - { name: windows-debug, os: windows-latest, debug: x64-debug, release: "", options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: "", shard: "", save: true }
+          - { name: windows-debug, os: windows-latest, debug: x64-debug, release: "", options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF -DRASM_EXAMPLE_WGSL_PACK=OFF, targets: "", tests: "", shard: "", save: true }
           - { name: windows-release, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: "", tests: vulkan, shard: "", save: true }
-          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: -DRASM_METAL=ON -DRASM_WEBGPU=ON, targets: "", tests: "", shard: "", save: true }
+          - { name: macos-latest, os: macos-latest, debug: macOS, release: macOS-release, options: -DRASM_METAL=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_WGSL_PACK=OFF, targets: "", tests: "", shard: "", save: true }
           - { name: webgpu-1, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 1/8, save: false }
           - { name: webgpu-2, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 2/8, save: false }
           - { name: webgpu-3, os: windows-latest, debug: "", release: x64-release, options: -DRASM_D3D12=ON -DRASM_WEBGPU=ON -DRASM_EXAMPLE_DXIL_PACK=OFF, targets: --target rasm_image_tests, tests: webgpu, shard: 3/8, save: false }
@@ -429,6 +429,15 @@ jobs:
           test -n "$files"
           for f in $files; do readelf -d "$f" | grep NEEDED | sed "s|^|$f: |"; done > needed.txt
           if grep -i vulkan needed.txt; then exit 1; fi
+
+      # Sponza, as in the Windows jobs: a fresh download of its 70 files fails when GitHub's file server is busy.
+      - name: Restore the image test assets
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache@v4
+        with:
+          path: build/test-assets
+          key: image-test-assets-linux-${{ hashFiles('tools/image_tests.py') }}
+          restore-keys: image-test-assets-linux-
 
       - name: Image tests
         id: image-tests

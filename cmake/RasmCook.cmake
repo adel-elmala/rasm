@@ -65,15 +65,15 @@ endfunction()
 # (RASM_SLANG off) needs. The step runs again when a shader file, the list, a file it names or the tool changed, and
 # rasm-cook keeps each shader the pack already holds (docs/guides/asset-cooking.html).
 #
-#   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [RECORD <file>] [TARGET spirv|dxil]
+#   rasm_cook_shaders(<target> OUTPUT <file.rpak> [SHADER_DIR <dir>] [LIST <file>] [RECORD <file>] [TARGET spirv|dxil|wgsl|msl]
 #                     [JOBS <n>] [ALL])
 #
 # OUTPUT is the pack (relative: to the build folder), SHADER_DIR the shaders the game ships (default: the installed
 # package's, rasm_SHADER_DIR), LIST the application's own shaders, a line each: <name> <vert|frag|comp|task|mesh>
 # <entry point> <file> (relative: to this CMakeLists.txt's folder; the files in it relative to the list's), RECORD the
 # application's shaders made in code, as a run with RendererConfig::shaderRecord wrote them (relative: to this
-# CMakeLists.txt's folder). TARGET is the backend's code: spirv (Vulkan, the default) or dxil (D3D12, from a rasm-cook
-# built with RASM_D3D12); a game that ships both cooks a pack of each and names them shaders.{target}.rpak in
+# CMakeLists.txt's folder). TARGET is the backend's code: spirv (Vulkan, the default), dxil (D3D12, from a rasm-cook
+# built with RASM_D3D12), wgsl (WebGPU) or msl (Metal); a game that ships several cooks a pack of each and names them shaders.{target}.rpak in
 # RendererConfig::shaderPack. JOBS cooks in that many rasm-cook processes, each a share of the shaders, merged into the
 # pack: DXC, which compiles DXIL, gets faster with processes and not with threads (tools/dxil_check.py). ALL adds the
 # target to the default build.
@@ -97,8 +97,8 @@ function(rasm_cook_shaders target)
     if (NOT arg_TARGET)
         set(arg_TARGET spirv)
     endif()
-    if (NOT arg_TARGET MATCHES "^(spirv|dxil)$")
-        message(FATAL_ERROR "rasm_cook_shaders(${target}) TARGET ${arg_TARGET}: expected spirv or dxil")
+    if (NOT arg_TARGET MATCHES "^(spirv|dxil|wgsl|msl)$")
+        message(FATAL_ERROR "rasm_cook_shaders(${target}) TARGET ${arg_TARGET}: expected spirv, dxil, wgsl or msl")
     endif()
     if (NOT arg_JOBS OR arg_JOBS LESS 1)
         set(arg_JOBS 1)

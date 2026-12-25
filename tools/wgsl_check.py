@@ -1,12 +1,10 @@
-"""Every shader of the warm-up list compiled to WGSL and checked by Dawn's Tint: the WebGPU spike's measure of how far
-the shaders are from WebGPU (development plan, phase 6, PR 9 and 10). Not a must-pass: the shaders that still fail use a
-part tier B lacks (64-bit atomics, conservative depth) or wait for the PR of their feature (the plan's PR 10 entry).
+"""Every shader of WebGPU's pack compiled to WGSL and checked by Dawn's Tint. All must pass.
 With --target msl, the same for Metal (PR 13): MSL, checked by Metal's own compiler through a headless Metal device
 (rasm-cook built with -DRASM_METAL=ON, on a Mac with Metal 4); task and mesh shaders are checked too.
 
     python tools/wgsl_check.py [--target wgsl|msl] [--cook <rasm-cook>] [--shaders shaders] [--jobs N]
 
-It runs rasm-cook shaders --target wgsl in N processes, each with --shard i/N: each shader is compiled by Slang, its
+It runs rasm-cook shaders --check --target wgsl in N processes, each with --shard i/N: each shader is compiled by Slang, its
 structs are compared with the C++ ones (the scalar layout GpuPtr reads on WGSL), and its WGSL is given to Tint through a headless WebGPU
 device on Dawn's Null backend, which needs no GPU (rasm-cook built with -DRASM_WEBGPU=ON). Each shard writes a line per shader to build/<target>/report-<i>.txt; this
 script merges them into build/<target>/report.txt and prints how many pass each step and the causes of the failures,
@@ -68,7 +66,7 @@ def main():
     def run(index):
         report = OUT / f"report-{index}.txt"
         report.unlink(missing_ok=True)
-        command = [str(cook), "shaders", "--shaders", args.shaders, "--out", str(report), "--target", args.target, "--shard", f"{index}/{jobs}"]
+        command = [str(cook), "shaders", "--shaders", args.shaders, "--out", str(report), "--target", args.target, "--check", "--shard", f"{index}/{jobs}"]
         return subprocess.run(command, capture_output=True, text=True, errors="replace", env={**os.environ, "RASM_WEBGPU_BACKEND": "null"})
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -85,16 +83,13 @@ def main():
     rows.sort(key=lambda row: (row[0], row[1], row[2]))
     (OUT / "report.txt").write_text("".join("\t".join(row) + "\n" for row in rows), encoding="utf-8")
 
-    skipped = [row for row in rows if row[3] == "skipped"]
-    rows = [row for row in rows if row[3] != "skipped"]
     total = len(rows)
     slang = sum(row[3] == "ok" for row in rows)
     structs = sum(row[4] == "ok" for row in rows)
     backend = sum(row[5] == "ok" for row in rows)
     passed = sum(row[3] == "ok" and row[4] == "ok" and row[5] == "ok" for row in rows)
     compiler = "Metal" if msl else "Tint"
-    left_out = "" if msl else f" ({len(skipped)} task and mesh shaders left out: WebGPU has none)"
-    print(f"{total} shaders of the warm-up list, {'MSL' if msl else 'WGSL'} (Slang, then {compiler}), {time.monotonic() - start:.0f} s{left_out}:")
+    print(f"{total} shaders of the warm-up list, {'MSL' if msl else 'WGSL'} (Slang, then {compiler}), {time.monotonic() - start:.0f} s:")
     print(f"  Slang compiles {slang}, structs match C++ {structs}, {compiler} takes {backend}, all three {passed}")
     causes = Counter()
     examples = defaultdict(list)
@@ -108,7 +103,7 @@ def main():
     for key, count in causes.most_common():
         print(f"  {count:4d}  {key}\n        e.g. {examples[key][0]}")
     print(f"report: {(OUT / 'report.txt').relative_to(ROOT)}")
-    return 1 if failed else 0
+    return 1 if failed or passed < total else 0
 
 
 if __name__ == "__main__":

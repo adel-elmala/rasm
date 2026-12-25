@@ -37,7 +37,7 @@ namespace rasm
         constexpr const char *MSL_ARRAY_LOAD_END = ")>>2])";
         constexpr const char *MSL_USER_NAME = "[[user("; // a varying's name, which joins two stages
         constexpr const char *MSL_THREADGROUP = "// rasm threadgroup ";
-        constexpr const char *MSL_FINISH_VERSION = "finishMsl 5"; // a change to the MSL finishing rules below changes it, so cached MSL is made again
+        constexpr const char *MSL_FINISH_VERSION = "finishMsl 5"; // a change to the MSL finishing rules below changes it, so cached MSL is made again; see WGSL_PRUNE_VERSION for packs
         // WGSL has no push constants: Slang 2026.2 lowers [[vk::push_constant]] to a uniform with no binding, which Tint
         // refuses, so the compiler gives it the one the WebGPU device binds the push constants' uniform ring at.
         constexpr const char *WGSL_UNIFORM = "var<uniform>";
@@ -49,7 +49,10 @@ namespace rasm
         constexpr const char *WGSL_READ_WRITE_POOL = "var<storage, read_write> gPool";
         constexpr const char *WGSL_READ_ONLY_POOL = "var<storage, read> gPool";
         constexpr const char *WGSL_INTERPOLATE = "@interpolate(";
-        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 3"; // a change to pruneWgsl's rules changes it, so cached WGSL is made again
+        // A change to pruneWgsl's rules changes it, so cached WGSL is made again. A pack's key leaves the compiler out: a
+        // change here, in finishWgsl, finishMsl or bindPushConstants that old code cannot run with also raises
+        // SHADER_CACHE_KEY_VERSION (shaderCompiler.cpp), so packs already shipped are refused.
+        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 3";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }

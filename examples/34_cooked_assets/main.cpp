@@ -19,11 +19,11 @@
 // a shipped game that has no sources. So a load reads one file and inflates its textures, with no PNG or JPEG decode,
 // no mip building and no meshoptimizer work.
 //
-// Its build cooks the shader packs too (rasm_cook_shaders), one per backend: shaders.spirv.rpak, and with RASM_D3D12
-// shaders.dxil.rpak. EngineConfig::shaderPack names shaders.{target}.rpak, so the renderer reads every shader's code from
+// Its build cooks the shader packs too (rasm_cook_shaders), one per backend of the build: shaders.spirv.rpak, .dxil
+// and .wgsl. EngineConfig::shaderPack names shaders.{target}.rpak, so the renderer reads every shader's code from
 // the pack of the backend that runs and compiles none, even on a first start with an empty shader cache. A RASM built
-// without Slang (-DRASM_SLANG=OFF) draws only from such a pack. WebGPU and Metal have no pack yet: their shaders compile
-// from source, as the device compiles WGSL and MSL text at run time.
+// without Slang (-DRASM_SLANG=OFF) draws only from such a pack. Metal's shaders compile from source: its pack (--target msl) would
+// be 300 MB.
 //
 // --source loads the sources instead (no cookedRoot), to compare the frames and the times; --no-pack compiles the shaders
 // (or reads them from the disk cache). --measure prints the time the engine took to start and to its first frame, the
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
         .showStats = true,
         .ui = true};
 #if defined(RASM_EXAMPLE_SHADER_PACK)
-    if (!noPack && args.backend != static_cast<int>(rasm::Backend::WEBGPU) && args.backend != static_cast<int>(rasm::Backend::METAL))
+    if (!noPack && args.backend != static_cast<int>(rasm::Backend::METAL))
         config.shaderPack = RASM_EXAMPLE_SHADER_PACK;
 #endif
 

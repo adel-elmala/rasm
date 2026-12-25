@@ -52,6 +52,8 @@ option(RASM_C_API "Build the C API's shared libraries, rasm_c and rasm_c_rendere
 # minutes of CPU on a first build (in a process per hardware thread). CI's Windows job leaves it out, and its
 # d3d12-warp job cooks it for the D3D12 image tests.
 option(RASM_EXAMPLE_DXIL_PACK "With RASM_D3D12: cook example 34's DXIL shader pack in the build" ON)
+# The WGSL one takes 16 s of an M4 Pro in Release. CI cooks it in windows-release only.
+option(RASM_EXAMPLE_WGSL_PACK "With RASM_WEBGPU: cook example 34's WGSL shader pack in the build" ON)
 # For tools/package_examples.py: the examples look for assets/, shaders/ and their libraries beside themselves, not in this
 # repository, and start on Metal on macOS, where most machines have no Vulkan driver.
 option(RASM_EXAMPLE_PORTABLE "Build the examples to run from a folder of their own (tools/package_examples.py)" OFF)
