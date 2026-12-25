@@ -26,6 +26,16 @@ elseif (RASM_CONSUMER STREQUAL "renderer")
 else()
     add_executable(consumer_rasm "engine.cpp")
     target_link_libraries(consumer_rasm PRIVATE rasm::rasm)
+    # With vcpkg's toolchain (tools/check_port.py, which asks for d3d12 on Windows): the DLLs the build guide's
+    # "With vcpkg" tells a Windows program to copy.
+    if (WIN32 AND DEFINED VCPKG_INSTALLED_DIR)
+        set(dlls "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
+        add_custom_command(TARGET consumer_rasm POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:slang::slang-glslang> $<TARGET_FILE_DIR:consumer_rasm>
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dlls}/dxcompiler.dll" "${dlls}/dxil.dll" $<TARGET_FILE_DIR:consumer_rasm>
+            COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:consumer_rasm>/D3D12
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dlls}/D3D12Core.dll" $<TARGET_FILE_DIR:consumer_rasm>/D3D12)
+    endif()
     # The installed rasm-cook (rasm::cook) cooks a model in this build, as a game's build does, with its libraries.
     if (TARGET rasm::cook)
         rasm_cook_assets(consumer_package SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../assets" OUTPUT_DIR cooked QUALITY fast

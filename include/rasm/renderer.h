@@ -508,17 +508,17 @@ namespace rasm
         bool                                                        recordingFrame                          = false; // between a beginFrame that returned true and its endFrame
         bool                                                        asyncCompute                            = false;
         uint64_t                                                    readbackComputeWait                     = 0;  // graphics value of the last frame with readback copies, which compute batches wait for
-        std::unique_ptr<GeometryPool>                               geometryPool                            = {};
-        std::unique_ptr<GpuScene>                                   gpuScene                                = {};
-        std::unique_ptr<GpuLights>                                  gpuLights                               = {};
-        std::unique_ptr<GpuAnimation>                               gpuAnimation                            = {};
-        std::unique_ptr<GpuParticles>                               gpuParticles                            = {};
-        std::unique_ptr<GpuDecals>                                  gpuDecals                               = {};
-        std::unique_ptr<Environments>                               environments                            = {};
-        std::unique_ptr<FrameStatsCollector>                        frameStats                              = {};
-        std::unique_ptr<StatsOverlay>                               statsOverlay                            = {};
-        std::unique_ptr<Ui>                                         ui                                      = {};
-        std::unique_ptr<ViewGraph>                                  viewGraph                               = {};
+        std::unique_ptr<GeometryPool>                               geometryPool;
+        std::unique_ptr<GpuScene>                                   gpuScene;
+        std::unique_ptr<GpuLights>                                  gpuLights;
+        std::unique_ptr<GpuAnimation>                               gpuAnimation;
+        std::unique_ptr<GpuParticles>                               gpuParticles;
+        std::unique_ptr<GpuDecals>                                  gpuDecals;
+        std::unique_ptr<Environments>                               environments;
+        std::unique_ptr<FrameStatsCollector>                        frameStats;
+        std::unique_ptr<StatsOverlay>                               statsOverlay;
+        std::unique_ptr<Ui>                                         ui;
+        std::unique_ptr<ViewGraph>                                  viewGraph;
         struct ToneMapPipelines
         {
             Format                                                  format                                  = Format::UNKNOWN;
@@ -533,13 +533,13 @@ namespace rasm
         PipelineHandle                                              bloomDownPipeline                       = {};
         PipelineHandle                                              bloomUpPipeline                         = {};
         RenderContext                                               ctx;
-        std::unique_ptr<ShaderCompiler>                             shaderCompiler                          = {};
-        std::unique_ptr<Platform>                                   platform                                = {}; // its windows and events: SDL, the application's windows, or none
+        std::unique_ptr<ShaderCompiler>                             shaderCompiler;
+        std::unique_ptr<Platform>                                   platform; // its windows and events: SDL, the application's windows, or none
         Window                                                      windows[MAX_WINDOWS]                    = {}; // by handle index; MAIN_WINDOW_INDEX is the main window
         WindowFrame                                                 windowFrames[MAX_WINDOWS]               = {};
         HandlePool                                                  windowHandles                           = HandlePool(MAX_WINDOWS);
         WindowHandle                                                currentWindow                           = {}; // the window a swapchain pass draws, set like currentRenderTarget
-        std::unique_ptr<InputState>                                 inputState                              = {};
+        std::unique_ptr<InputState>                                 inputState;
         std::vector<InputEvent>                                     inputEvents                             = {}; // the last pollEvents', until the next one; keeps its capacity
         std::vector<InputEvent>                                     pendingInputEvents                      = {}; // added since the last pollEvents; keeps its capacity
         CameraInput                                                 cameraInput                             = {}; // the main window's, from the last pollEvents
@@ -563,10 +563,10 @@ namespace rasm
         DebugView                                                   debugView                               = DebugView::NONE;
         bool                                                        cullingFrozen                           = false;
         Inspection                                                  inspection                              = {};
-        std::unique_ptr<Inspector>                                  inspector                               = {};
-        std::unique_ptr<Readbacks>                                  readbacks                               = {};
-        std::unique_ptr<Picks>                                      picks                                   = {};
-        std::unique_ptr<Exports>                                    exports                                 = {};
+        std::unique_ptr<Inspector>                                  inspector;
+        std::unique_ptr<Readbacks>                                  readbacks;
+        std::unique_ptr<Picks>                                      picks;
+        std::unique_ptr<Exports>                                    exports;
         uint32_t                                                    warmedSceneVariants                     = 0;
         uint32_t                                                    warmedDebugVariants                     = 0;
 

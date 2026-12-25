@@ -1,0 +1,13 @@
+rasm provides CMake targets:
+
+  find_package(rasm CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE rasm::rasm)      # or rasm::renderer: no window and no file loaders
+
+The program reads RASM's shaders from a shaders/ folder beside it (EngineConfig::shaderDir). rasm_SHADER_DIR is where
+they are installed:
+
+  add_custom_command(TARGET main POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory ${rasm_SHADER_DIR} $<TARGET_FILE_DIR:main>/shaders)
+
+On Windows some DLLs are loaded by name, so vcpkg does not copy them. Copy them beside the program too; the build guide has
+the lines (docs/build_guide.md, "With vcpkg"). Without them the D3D12 backend does not start.
