@@ -57,6 +57,7 @@ namespace rasm
         XCB,
         WAYLAND,
         METAL,
+        CANVAS,
     };
 
     // Windows an engine draws into at once, the main one included; a handle index of 0 is never used, so 7 fit.
@@ -70,7 +71,7 @@ namespace rasm
     {
         NativeWindowType type                = NativeWindowType::NONE;
         void*            display             = nullptr;  // WINDOWS: HINSTANCE (nullptr: the executable's); X11: Display*; XCB: xcb_connection_t*; WAYLAND: wl_display*
-        void*            window              = nullptr;  // WINDOWS: HWND; X11: Window; XCB: xcb_window_t; WAYLAND: wl_surface*; METAL: CAMetalLayer*
+        void*            window              = nullptr;  // WINDOWS: HWND; X11: Window; XCB: xcb_window_t; WAYLAND: wl_surface*; METAL: CAMetalLayer*; CANVAS: const char*, a page's canvas as a CSS selector ("#canvas")
         uint32_t         pixelWidth          = 0;        // the drawable's size in pixels; 0: the config's windowWidth x windowHeight
         uint32_t         pixelHeight         = 0;
         float            contentScale        = 1.0f;     // the display's scale setting (1.5 at 150 %), which sizes the UI

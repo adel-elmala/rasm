@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    33
+#define RASM_C_API_VERSION_MINOR    34
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -90,6 +90,7 @@ enum
     RASM_NATIVE_WINDOW_TYPE_XCB     = 3,
     RASM_NATIVE_WINDOW_TYPE_WAYLAND = 4,
     RASM_NATIVE_WINDOW_TYPE_METAL   = 5,
+    RASM_NATIVE_WINDOW_TYPE_CANVAS  = 6,                                       /* 1.34: a web page's canvas; the window is its CSS selector, a const char* */
 };
 
 typedef uint32_t                    rasm_backend;

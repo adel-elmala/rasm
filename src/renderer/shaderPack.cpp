@@ -94,7 +94,7 @@ namespace rasm
         }
 
         const uint64_t shadersStart = PACK_HEADER_BYTES + indexSize + sizeof(uint64_t);
-        reader = {.data = index.data(), .size = indexSize};
+        reader = {.data = index.data(), .size = static_cast<size_t>(indexSize)};
         compiler = reader.getString();
         engine = reader.getString();
         layouts.resize(reader.getCount(12));

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RASM in the browser</title>
+<style>
+  body { margin: 0; background: #14161a; color: #d8dce2; font: 15px system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; aspect-ratio: 16 / 9; }
+  p { margin: 12px 16px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<p id="status">Loading the shaders...</p>
+<script>
+const statusLine = document.getElementById("status");
+let missing = navigator.gpu ? "" : "WebGPU";
+#if ASYNCIFY == 2
+if (!("Suspending" in WebAssembly)) missing = "JSPI (WebAssembly.Suspending)"; // built with RASM_WEB_SUSPEND=JSPI
+#endif
+const stopped = (why) => { if (!missing) statusLine.textContent = "The program stopped: " + why; };
+if (missing) statusLine.textContent = "This browser has no " + missing + ".";
+addEventListener("error", (event) => stopped(event.message));
+addEventListener("unhandledrejection", (event) => stopped(event.reason?.message ?? event.reason));
+var Module = {
+    print: (text) => console.log(text),
+    printErr: (text) => console.warn(text),
+    onAbort: stopped,
+    onExit: () => stopped("the console says why."),
+    preRun: [() => {
+        if (missing) {
+            Module.addRunDependency("gpu"); // never removed: the program does not start
+            return;
+        }
+        // The shaders, cooked by rasm-cook shaders --target wgsl.
+        Module.addRunDependency("shaders");
+        fetch("shaders.wgsl.rpak").then((response) => {
+            if (!response.ok) throw new Error("shaders.wgsl.rpak: HTTP " + response.status);
+            return response.arrayBuffer();
+        }).then((bytes) => {
+            Module.FS.writeFile("/shaders.wgsl.rpak", new Uint8Array(bytes));
+            statusLine.textContent = "Starting the renderer...";
+            Module.removeRunDependency("shaders");
+        }).catch((error) => { statusLine.textContent = "Failed to load the shaders: " + error.message; });
+    }],
+};
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

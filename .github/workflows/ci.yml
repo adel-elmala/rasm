@@ -23,6 +23,8 @@ env:
   VCPKG_COMMIT: 4b77da7fed37817f124936239197833469f1b9a8
   # Windows only. The MSVC STL of Visual Studio 18 needs Clang 22 or newer.
   LLVM_VERSION: 22.1.8
+  # Emscripten, for the web job.
+  EMSDK_VERSION: 7.0.5
 
 jobs:
   # The jobs run side by side, so a run takes as long as its slowest job, not the sum of them:
@@ -36,6 +38,8 @@ jobs:
   #   d3d12-warp-N      the D3D12 image tests on WARP, half each (--shard N/2), from example 34's DXIL shader pack.
   #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
   #                     install consumers. A job of its own below: it shares few steps with the others.
+  #   web               the web preset: the renderer without Vulkan and example 21 as a page, once per way to wait (JSPI and
+  #                     Asyncify). It only builds: no browser runs it.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:
@@ -471,3 +475,39 @@ jobs:
         with:
           path: ~/vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+  web:
+    name: web
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: lukka/get-cmake@v4.4.5
+
+      - name: Set up Emscripten
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$HOME/emsdk/emsdk" activate "$EMSDK_VERSION"
+
+      # Not cached: the renderer needs only a few small packages here.
+      - name: Set up vcpkg
+        run: |
+          root="$HOME/vcpkg"
+          git init "$root"
+          git -C "$root" fetch --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C "$root" checkout FETCH_HEAD
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Build the page with JSPI
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          cmake --preset web
+          cmake --build --preset web
+
+      - name: Build the page with Asyncify
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          cmake --preset web -DRASM_WEB_SUSPEND=ASYNCIFY
+          cmake --build --preset web

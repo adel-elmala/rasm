@@ -10,6 +10,10 @@ if (RASM_WARNINGS)
         # Initializers leave fields out on purpose, e.g. {VK_STRUCTURE_TYPE_...} or designated ones: the rest is zero or the default.
         # Sign conversions are left out: nearly all are tinygltf's int indices, and -Wsign-compare still catches the comparisons.
         add_compile_options(-Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wno-missing-field-initializers)
+        # RASM counts in uint64_t and a page's size_t has 32 bits: hundreds of indices into vectors, which never hold 4 GB there.
+        if (EMSCRIPTEN)
+            add_compile_options(-Wno-shorten-64-to-32)
+        endif()
     endif()
 endif()
 

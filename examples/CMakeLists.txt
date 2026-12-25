@@ -1,5 +1,22 @@
 include(RasmExample)
 
+# The web preset has the renderer alone, so one example: a page (21_renderer.html) that fetches the WGSL shader pack
+# beside it. The program waits for the GPU and for the next frame, so the browser must be able to suspend it: JSPI, or
+# ASYNCIFY for a browser without it, which makes the program larger.
+if (EMSCRIPTEN)
+    set(RASM_WEB_SUSPEND JSPI CACHE STRING "How a page's program waits: JSPI or ASYNCIFY")
+    rasm_add_example(21_renderer rasm::renderer)
+    set_target_properties(21_renderer PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/21_renderer/page.html")
+    # EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
+    # suspended calls in a stack of its own, 4 KB by default.
+    if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
+        target_link_options(21_renderer PRIVATE -sASYNCIFY_STACK_SIZE=65536)
+    endif()
+    target_link_options(21_renderer PRIVATE -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
+                                            -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/21_renderer/page.html")
+    return()
+endif()
+
 rasm_add_example(00_hello_scene)
 rasm_add_example(01_render_graph)
 rasm_add_example(02_gltf)

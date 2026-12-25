@@ -77,15 +77,15 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A faster first start on WebGPU, with no cache, as every visitor's first start in a browser: `02_gltf` on the Mac from 61 to 12 s (`P54`). Slang takes about half of the 12, which a WGSL shader pack saves (next item).
 - [x] A WGSL shader pack, because a page cannot carry the Slang compiler (`D81`): the first start takes 4 s with it.
 - [x] A build without the Vulkan backend (`RASM_VULKAN`).
-- [ ] A canvas as a window type, with the library built by Emscripten.
+- [x] A canvas as a window type, with the library built by Emscripten (the `web` preset).
 - [ ] **The test:** one simple scene through `rasm::renderer` and Emscripten, in Chrome and Safari. The owner sets the limits for frame time and download size before it runs. The answers are written here:
 
   | Question | Why it is open |
   |---|---|
-  | Can the renderer wait for the GPU? | It blocks in `wgpuInstanceWaitAny`, in a frame and when it makes the device, and a page must not block. Emscripten's JSPI or Asyncify can turn the wait into a pause |
+  | Can the renderer wait for the GPU? | It blocks in `wgpuInstanceWaitAny`, in a frame and when it makes the device, and a page must not block. Emscripten's JSPI or Asyncify can turn the wait into a pause. A canvas's texture is lost in a pause, so the swapchain draws into images of its own and copies |
   | Do the worker threads run? | Threads need a cross-origin isolated page. GitHub Pages cannot send those headers, so it needs a service worker or another host |
   | Which limits and features do the browsers give? | RASM needs 38 sampled textures per stage (`D79`) and storage images of tier 2 (`D76`) |
-  | How big is the download? | The shader pack is 3.4 MB with brotli (85 MB without), with every variant and debug view. The program's own size is not known yet |
+  | How big is the download? | 3.9 MB with brotli, for example 21: the program 0.44 MB, and the shader pack 3.4 MB (85 MB without), with every variant and debug view |
   | How fast is a frame, next to the Metal backend on the same Mac? | In a browser nothing is known yet. Without one, through Dawn, a frame takes about 1.7 times as long as on Metal ([build guide](build_guide.md)) |
 
 - [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.

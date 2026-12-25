@@ -441,9 +441,10 @@ inline EngineConfig      toEngineConfig(const RendererConfig&amp; config, Platfo
     XCB,
     WAYLAND,
     METAL,
+    CANVAS,
 };</pre>
   <div class="body">
-    <p>Which window system a <a href="#NativeWindow"><code>NativeWindow</code></a> comes from. <code>WINDOWS</code> on Windows, <code>METAL</code> (a <code>CAMetalLayer</code>) on macOS, <code>X11</code>, <code>XCB</code> or <code>WAYLAND</code> on Linux. A type another operating system's build has no surface for makes the engine fail to start, with an error.</p>
+    <p>Which window system a <a href="#NativeWindow"><code>NativeWindow</code></a> comes from. <code>WINDOWS</code> on Windows, <code>METAL</code> (a <code>CAMetalLayer</code>) on macOS, <code>X11</code>, <code>XCB</code> or <code>WAYLAND</code> on Linux, <code>CANVAS</code> in a web page. A type another operating system's build has no surface for makes the engine fail to start, with an error.</p>
   </div>
 </div>
 
@@ -662,6 +663,7 @@ struct RenderTarget
       <tr><td><code>XCB</code></td><td><samp>xcb_connection_t*</samp></td><td>the <samp>xcb_window_t</samp>, cast to a pointer</td></tr>
       <tr><td><code>WAYLAND</code></td><td><samp>wl_display*</samp></td><td><samp>wl_surface*</samp></td></tr>
       <tr><td><code>METAL</code></td><td>unused</td><td><samp>CAMetalLayer*</samp> (from an <samp>NSView</samp> with a Metal layer, or <samp>SDL_Metal_GetLayer</samp>)</td></tr>
+      <tr><td><code>CANVAS</code></td><td>unused</td><td>a web page's canvas: its CSS selector, a <samp>const char*</samp> such as <samp>"#canvas"</samp> (a build with Emscripten, on WebGPU)</td></tr>
     </table>
     </div>
     <dl>

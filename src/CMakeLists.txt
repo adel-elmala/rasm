@@ -1,8 +1,10 @@
 # required external libs
 # The Vulkan headers come from vcpkg, at the version volk is generated for, so volk, VMA, vk-bootstrap and RASM see one
 # header version. Nothing links the Vulkan loader: volk loads it at run time (D24), so the SDK is not needed to build.
-# ktxImage.cpp names Vulkan formats, so every build needs the headers.
-find_package(VulkanHeaders CONFIG REQUIRED)
+# ktxImage.cpp names Vulkan formats, so every build with the loaders needs the headers.
+if (NOT EMSCRIPTEN)
+    find_package(VulkanHeaders CONFIG REQUIRED)
+endif()
 if (RASM_VULKAN)
     # Without this, volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
     set(VOLK_PULL_IN_VULKAN OFF)
@@ -11,21 +13,24 @@ if (RASM_VULKAN)
     find_package(VulkanMemoryAllocator CONFIG REQUIRED)
 endif()
 find_package(glm CONFIG REQUIRED)
-find_package(SDL3 CONFIG REQUIRED)
 find_package(Tracy CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
-find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
 find_path(EARCUT_HPP_INCLUDE_DIRS "mapbox/earcut.hpp" REQUIRED)
-find_package(tinyobjloader CONFIG REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
 if (RASM_SLANG)
     find_package(slang CONFIG REQUIRED)
 endif()
-find_package(Ktx CONFIG REQUIRED)
-find_package(laszip REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(nlohmann_json CONFIG REQUIRED)
+# rasm::rasm's: the SDL platform and the file loaders.
+if (NOT EMSCRIPTEN)
+    find_package(SDL3 CONFIG REQUIRED)
+    find_package(tinyobjloader CONFIG REQUIRED)
+    find_package(Ktx CONFIG REQUIRED)
+    find_package(laszip REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
+endif()
 if (RASM_IMGUI)
     find_package(imgui CONFIG REQUIRED)
 endif()
@@ -34,8 +39,9 @@ if (RASM_D3D12)
     find_package(directx-headers CONFIG REQUIRED)
     find_package(D3D12MemoryAllocator CONFIG REQUIRED)
 endif()
-# The WebGPU backend (src/rhi/webgpu/, Windows and macOS): Dawn's webgpu_dawn library.
-if (RASM_WEBGPU)
+# The WebGPU backend (src/rhi/webgpu/): Dawn's webgpu_dawn library on Windows and macOS. In a page it is the browser's,
+# through Dawn's port for Emscripten.
+if (RASM_WEBGPU AND NOT EMSCRIPTEN)
     find_package(Dawn CONFIG REQUIRED)
 endif()
 # The Metal backend (src/rhi/metal/, macOS): Apple's metal-cpp headers, which have no CMake package.
@@ -49,8 +55,13 @@ endif()
 add_library(rasm_renderer STATIC)
 add_library(rasm::renderer ALIAS rasm_renderer)
 set_target_properties(rasm_renderer PROPERTIES EXPORT_NAME renderer)
-add_library(rasm STATIC)
-add_library(rasm::rasm ALIAS rasm)
+set(rasm_targets rasm_renderer)
+# Emscripten builds the renderer alone.
+if (NOT EMSCRIPTEN)
+    add_library(rasm STATIC)
+    add_library(rasm::rasm ALIAS rasm)
+    list(APPEND rasm_targets rasm)
+endif()
 
 # Every header in include/ is public and installed, so a new one needs no list entry. The C API's header belongs to its
 # shared libraries.
@@ -189,7 +200,12 @@ if (RASM_WEBGPU)
         "rhi/webgpu/webgpuSwapchain.cpp"
         "rhi/webgpu/webgpuUtils.cpp"
     )
-    target_link_libraries(rasm_renderer PRIVATE dawn::webgpu_dawn)
+    if (EMSCRIPTEN)
+        target_compile_options(rasm_renderer PRIVATE --use-port=emdawnwebgpu)
+        target_link_options(rasm_renderer INTERFACE --use-port=emdawnwebgpu)
+    else()
+        target_link_libraries(rasm_renderer PRIVATE dawn::webgpu_dawn)
+    endif()
     target_compile_definitions(rasm_renderer PRIVATE RASM_WEBGPU=1)
 endif()
 # Chosen at run time like D3D12; built only with RASM_METAL. metal-cpp is header-only (its implementation is in
@@ -207,29 +223,31 @@ if (RASM_METAL)
     target_compile_definitions(rasm_renderer PRIVATE RASM_METAL=1)
 endif()
 
-target_sources(rasm PRIVATE
-    "engine.cpp"
-    "thirdparty_loaders_impl.cpp"
-    "platform/sdlPlatform.cpp"
-    "assets/assetLoader.cpp"
-    "assets/fontLoad.cpp"
-    "assets/pointCloudLoad.cpp"
-    "assets/meshLoad.cpp"
-    "assets/materialImport.cpp"
-    "assets/textureLoad.cpp"
-    "assets/environmentLoad.cpp"
-    "assets/environmentImage.cpp"
-    "assets/meshImport.cpp"
-    "assets/gltfAccessor.cpp"
-    "assets/animationImport.cpp"
-    "assets/morphImport.cpp"
-    "assets/skinImport.cpp"
-    "assets/ktxImage.cpp"
-    "assets/cookedMesh.cpp"
-    "assets/cookedAssets.cpp"
-    "assets/sceneFile.cpp"
-    "assets/sceneFormat.cpp"
-)
+if (NOT EMSCRIPTEN)
+    target_sources(rasm PRIVATE
+        "engine.cpp"
+        "thirdparty_loaders_impl.cpp"
+        "platform/sdlPlatform.cpp"
+        "assets/assetLoader.cpp"
+        "assets/fontLoad.cpp"
+        "assets/pointCloudLoad.cpp"
+        "assets/meshLoad.cpp"
+        "assets/materialImport.cpp"
+        "assets/textureLoad.cpp"
+        "assets/environmentLoad.cpp"
+        "assets/environmentImage.cpp"
+        "assets/meshImport.cpp"
+        "assets/gltfAccessor.cpp"
+        "assets/animationImport.cpp"
+        "assets/morphImport.cpp"
+        "assets/skinImport.cpp"
+        "assets/ktxImage.cpp"
+        "assets/cookedMesh.cpp"
+        "assets/cookedAssets.cpp"
+        "assets/sceneFile.cpp"
+        "assets/sceneFormat.cpp"
+    )
+endif()
 
 # Dear ImGui: the UI renderer, the RASM window and its input from RASM's InputEvents. PUBLIC, so the application's ImGui calls use the same
 # static library and context as RASM's, and RASM_IMGUI tells its code that the UI exists.
@@ -245,7 +263,7 @@ if (RASM_IMGUI)
 endif()
 
 # Debug and Release share one install prefix, and their libraries can't be swapped: the Windows runtimes differ.
-set_target_properties(rasm_renderer rasm PROPERTIES DEBUG_POSTFIX "d")
+set_target_properties(${rasm_targets} PROPERTIES DEBUG_POSTFIX "d")
 
 target_compile_features(rasm_renderer PUBLIC cxx_std_20)
 
@@ -263,14 +281,16 @@ target_link_libraries(rasm_renderer PRIVATE meshoptimizer::meshoptimizer)
 # The export writes PNG and EXR files a band at a time through deflate (src/renderer/imageWriter.cpp).
 target_link_libraries(rasm_renderer PRIVATE ZLIB::ZLIB)
 
-target_link_libraries(rasm PUBLIC rasm_renderer)
-# ktxImage.cpp names Vulkan formats (vulkan_core.h); rasm_renderer's PRIVATE Vulkan::Headers does not reach rasm.
-target_link_libraries(rasm PRIVATE Vulkan::Headers)
-target_link_libraries(rasm PRIVATE tinyobjloader::tinyobjloader)
-target_link_libraries(rasm PRIVATE SDL3::SDL3)
-target_link_libraries(rasm PRIVATE KTX::ktx)
-target_link_libraries(rasm PRIVATE laszip::laszip)
-target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
+if (NOT EMSCRIPTEN)
+    target_link_libraries(rasm PUBLIC rasm_renderer)
+    # ktxImage.cpp names Vulkan formats (vulkan_core.h); rasm_renderer's PRIVATE Vulkan::Headers does not reach rasm.
+    target_link_libraries(rasm PRIVATE Vulkan::Headers)
+    target_link_libraries(rasm PRIVATE tinyobjloader::tinyobjloader)
+    target_link_libraries(rasm PRIVATE SDL3::SDL3)
+    target_link_libraries(rasm PRIVATE KTX::ktx)
+    target_link_libraries(rasm PRIVATE laszip::laszip)
+    target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
+endif()
 
 # Library configuration macros live here, never in a .cpp (B2). PUBLIC so every consumer that
 # includes glm sees the same definitions (ODR) and gets a Vulkan [0, 1] clip-space depth range.
@@ -280,7 +300,7 @@ target_compile_definitions(rasm_renderer PRIVATE RASM_SHADER_DIR="${RASM_SHADER_
 # What both libraries share: the private headers under src/, stb, tinygltf and earcut (header-only: the renderer
 # compiles stb_image, stb_image_write and stb_image_resize2 and the vector builders' earcut, rasm tinygltf, which calls
 # stb_image), spdlog, Tracy, the flags.
-foreach (rasm_target rasm_renderer rasm)
+foreach (rasm_target ${rasm_targets})
     target_link_libraries(${rasm_target} PRIVATE spdlog::spdlog)
     # Without RASM_TRACY only its headers are used, whose zone macros are then empty.
     if (RASM_TRACY)

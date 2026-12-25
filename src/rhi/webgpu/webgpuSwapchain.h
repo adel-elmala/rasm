@@ -11,6 +11,7 @@ namespace rasm::rhi
     // A surface of sRGB images, or UNORM ones drawn through an sRGB view (and the UNORM one the UI draws through), so it
     // looks like Vulkan's B8G8R8A8_SRGB swapchain to the code above. WebGPU hands out one texture per frame; the swapchain puts it
     // into the next of its image slots, which RenderContext knows as textures. Presents as SwapchainDesc::presentMode says.
+    // In a page the images are the swapchain's own, and present copies one into the canvas (OWN_IMAGES).
     class WebGPUSwapchain final : public Swapchain
     {
     public:
@@ -28,9 +29,19 @@ namespace rasm::rhi
         bool                        isAcquired() const;
 
         static constexpr uint32_t   IMAGE_COUNT                 = MAX_FRAMES_IN_FLIGHT + 1;
+        // A canvas's texture dies when the program is suspended, which a frame that makes a pipeline or a texture does
+        // between its acquire and its submit. So only present takes it.
+#if defined(__EMSCRIPTEN__)
+        static constexpr bool       OWN_IMAGES                  = true;
+#else
+        static constexpr bool       OWN_IMAGES                  = false;
+#endif
 
     private:
         bool                        configure(uint32_t width, uint32_t height);
+        bool                        createImages();
+        bool                        copyToSurface();
+        void                        createViews(WebGPUTexture& image);
         void                        releaseImage(WebGPUTexture& image);
 
         WebGPUDevice&               device;

@@ -137,6 +137,10 @@ namespace rasm
         format = fileFormat;
         width = imageWidth;
         height = imageHeight;
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        spdlog::error("Export: a page without threads writes no files: export without a path, and read the pixels.");
+        return false;
+#endif
         file.open(pathFromUtf8(path), std::ios::binary | std::ios::trunc);
         if (!file.is_open())
         {
