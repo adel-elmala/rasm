@@ -57,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `EngineConfig::presentMode` and `RendererConfig::presentMode` (C API 1.33 `present_mode`): `PresentMode::FIFO` (vsync, the default), `MAILBOX` or `IMMEDIATE`, on every backend, with a fallback and a warning where a window lacks the mode. Examples take `--present-mode fifo|mailbox|immediate`.
 - `tools/test_report.py`: runs every example without a window and packs the images, messages and GPU facts into a zip for a [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml).
 - `tools/package_examples.py`: packs the prebuilt examples into a zip that runs without a build, and `.github/workflows/package.yml` makes the Windows and macOS ones (CMake option `RASM_EXAMPLE_PORTABLE`).
+- A vcpkg port, `ports/rasm`, with the features `imgui`, `slang`, `d3d12`, `metal` and `webgpu`; from release 0.2.0 on, this repository is a vcpkg registry (build guide, "With vcpkg"). `tools/check_port.py` checks it.
 
 ### Changed
 
@@ -95,6 +96,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- GCC refused `rasm/renderer.h` (and `rasm/rasm.h`), and MSVC a Debug build of RASM since the third-party code is optimized there. Both build now.
 - `cmake --install` left out `slang-glslang`, the SPIR-V optimizer Slang loads at run time, so an installed `rasm_c`, `rasm_c_renderer` or `rasm-cook` could log `failed to load downstream compiler 'spirv-opt'`. It now goes beside Slang's library.
 - `buildFontAtlas` and `loadFont` refuse a font file that is cut short, or whose table directory points past its end; it could make them read past the data (`B34`).
 - On Vulkan, a window without `B8G8R8A8_SRGB` gets `R8G8B8A8_SRGB`, and one with neither logs a warning that its image will be too dark, or an error when RASM cannot draw to it at all. Both went without a message (`B27`).

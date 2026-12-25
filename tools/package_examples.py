@@ -39,8 +39,8 @@ If Windows says that VCRUNTIME140_1.dll or MSVCP140.dll was not found, install M
 https://aka.ms/vc14/vc_redist.x64.exe""",
     "linux-x64": "A GPU driver with Vulkan 1.4.",
 }
-MAC_NEEDS = """macOS 26 on Apple silicon: the examples run on Metal 4. --backend vulkan runs one on Vulkan, with MoltenVK or another
-driver installed.
+MAC_NEEDS = """macOS 26 on Apple silicon: the examples run on Metal 4. --backend vulkan runs one on Vulkan, with the Vulkan SDK's
+KosmicKrisp driver installed.
 
 The programs are not signed by a registered developer, so macOS blocks them after a download. If you trust this
 download, allow them once, in the Terminal, from this folder:
