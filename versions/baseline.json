@@ -1,0 +1,24 @@
+{
+  "default": {
+    "dawn": {
+      "baseline": "20260219.200501",
+      "port-version": 0
+    },
+    "imgui": {
+      "baseline": "1.92.6",
+      "port-version": 0
+    },
+    "metal-cpp": {
+      "baseline": "26.0",
+      "port-version": 0
+    },
+    "rasm": {
+      "baseline": "0.2.0",
+      "port-version": 0
+    },
+    "tinygltf": {
+      "baseline": "2.9.7",
+      "port-version": 0
+    }
+  }
+}
