@@ -1,0 +1,5 @@
+# What librasm_c.so and librasm_c_renderer.so export (GNU ld's version script).
+{
+    global: rasm_*;
+    local: *;
+};

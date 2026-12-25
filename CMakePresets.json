@@ -67,6 +67,35 @@
             }
         },
         {
+            "name": "linux-base",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": {
+                "VCPKG_TARGET_TRIPLET": "x64-linux"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            }
+        },
+        {
+            "name": "linux",
+            "displayName": "Linux x64 Debug",
+            "inherits": "linux-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux x64 Release",
+            "inherits": "linux",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
             "name": "macOS-base",
             "hidden": true,
             "inherits": "base",
@@ -141,6 +170,14 @@
             "configurePreset": "x64-tidy"
         },
         {
+            "name": "linux",
+            "configurePreset": "linux"
+        },
+        {
+            "name": "linux-release",
+            "configurePreset": "linux-release"
+        },
+        {
             "name": "macOS",
             "configurePreset": "macOS"
         },
@@ -199,6 +236,16 @@
             "environment": {
                 "UBSAN_OPTIONS": "print_stacktrace=1"
             }
+        },
+        {
+            "name": "linux",
+            "inherits": "test-base",
+            "configurePreset": "linux"
+        },
+        {
+            "name": "linux-release",
+            "inherits": "test-base",
+            "configurePreset": "linux-release"
         },
         {
             "name": "macOS",

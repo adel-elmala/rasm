@@ -6,7 +6,7 @@ the RHI or the shaders runs (docs/development_plan.md, "Rules for every PR"), so
                                  [--out table.md]
 
 Each revision is checked out into build/perf/src/<sha> (a git worktree) and built clean, once, with the x64-release preset
-(macOS-release on a Mac) into build/perf/<sha>: only the examples, with the vcpkg packages shared in build/perf/vcpkg_installed. A folder with a
+(macOS-release on a Mac; linux-release on Linux, with --reference none: the reference is older than that preset) into build/perf/<sha>: only the examples, with the vcpkg packages shared in build/perf/vcpkg_installed. A folder with a
 finished build is used again; one without is made again from nothing. Only committed code is measured.
 
 Then, round after round, each example runs headless on each revision in a rotated order (A B R, B R A, R A B, ...), so
@@ -81,7 +81,7 @@ BACKEND_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "
 WEBGPU_WORKLOADS = ["backend_clear", "backend_fullscreen", "01_render_graph", "04_compute"]
 # Metal runs every example since phase 6 PR 15, the GPU-driven scene by draw slots.
 METAL_WORKLOADS = BACKEND_WORKLOADS
-PRESET = "macOS-release" if sys.platform == "darwin" else "x64-release"
+PRESET = {"darwin": "macOS-release", "linux": "linux-release"}.get(sys.platform, "x64-release")
 METRICS = [("gpuFrameMs", "GPU frame"), ("cpuWorkMs", "CPU work"), ("cpuThreadMs", "CPU thread")]
 NOT_FLAGGED = set()
 if sys.platform == "darwin":

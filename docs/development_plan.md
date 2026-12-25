@@ -10,7 +10,7 @@ What RASM builds next. IDs such as `B26` and `D44` refer to the [code review](co
 | Maps and visualization | Double-precision world, terrain, vectors, labels, picking, streamed point clouds, glyphs, export at any size |
 | Embedding | `Engine` or `Renderer` alone, several windows and views, headless, a stable C API |
 | Backends | Vulkan, Direct3D 12, Metal 4 and WebGPU (Dawn, on Windows) run every example and every image test |
-| Tested on | Windows with an NVIDIA GPU, macOS on Apple silicon, and software GPUs in CI. **Not on Linux, and not on AMD or Intel GPUs** |
+| Tested on | Windows with an NVIDIA GPU, macOS on Apple silicon, and software GPUs in CI. **Linux only in CI, and never on AMD or Intel GPUs** |
 | Released | 0.1.0 (2026-12-02), Vulkan only. The other three backends are on `main`, not in a release |
 
 ## The target
@@ -59,7 +59,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).
 - [x] Starting on more machines: the swapchain format check (`B27`), and no unused device feature that keeps a GPU out (`C13`).
 - [x] A font file's table directory is checked before the font is parsed (`B34`).
-- [ ] Linux: a preset, a CI job, and the image tests on lavapipe. **[CI]**
+- [x] Linux: a preset, a CI job, and the image tests on lavapipe. **[CI]**
 - [ ] A present mode in the config, so vsync can be turned off, with FIFO as the default (`B21`). D3D12 and Dawn on Windows: **[CI]**. The crash behind `B21` was seen only with NVIDIA's overlay on, and its cause is not known: the docs say so until someone can test again **[hardware]**.
 - [ ] Tracy off in a shipped build (first part of `D16`).
 - [ ] A test report anyone can send: one script that runs every example headless and packs images, messages and GPU facts, and the platform report form takes its file. This is how RASM reaches AMD, Intel and Linux desktops.
@@ -238,7 +238,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 - [ ] A first run in a window on Linux, on X11 and Wayland. A virtual machine on the Mac may do for a software GPU; a real one needs a tester **[hardware]**.
 - [ ] WebGPU, smaller: meshlets (`D80`), a draw's index in its call (`D83`), Dawn's port (`C22`). GPU timers inside a pass wait for the API (`D82`).
 - [ ] Dawn's Vulkan and D3D12 backends: the UI's blending (`D73`), Dawn's own bugs (`B55`, `B56`). **[hardware]**
-- [ ] Metal in CI (`D85`), Slang's MSL fixes sent upstream (`D84`), a tighter `points_adaptive` test (`C23`).
+- [ ] Metal in CI (`D85`), Slang's MSL fixes sent upstream (`D84`).
 
 ### API and engine structure
 - [ ] GPU zones in Tracy (the rest of `D16`).

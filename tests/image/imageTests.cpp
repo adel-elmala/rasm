@@ -1443,7 +1443,13 @@ namespace
         {
             std::vector<glm::vec3> sheet;
             for (uint32_t i = 0; i < count; ++i)
-                sheet.emplace_back(x0 + (x1 - x0) * next(), y + 0.02f * next(), z0 + (z1 - z0) * next());
+            {
+                // One draw a statement: compilers evaluate a call's arguments in different orders.
+                const float z = z0 + (z1 - z0) * next();
+                const float height = y + 0.02f * next();
+                const float x = x0 + (x1 - x0) * next();
+                sheet.emplace_back(x, height, z);
+            }
             return sheet;
         };
         const rasm::PointMaterial adaptive{.size = 2.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 40.0f};
@@ -2232,8 +2238,7 @@ namespace
         // No light and no environment: the light loops run for no light (B38).
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
-        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16,
-         .metalFraction = 0.079}, // The Apple GPU sizes the half faded-in sheet's points a little otherwise than lavapipe, through Vulkan (MoltenVK) the same (C23)
+        {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16, .metalFraction = 0.0037},
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
         {.name = "points_large_triangles", .build = buildPointsLarge, .computePoints = false, .sameAs = "points_large"},

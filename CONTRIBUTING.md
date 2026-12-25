@@ -8,7 +8,7 @@ Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md). For questions,
 
 You do not need to write engine code to help.
 
-- **Run the examples on your machine and tell us how it went.** RASM is built and tested on Windows with an NVIDIA GPU, and on macOS with Apple silicon. Linux has never been tested, and neither have AMD or Intel GPUs. A report that says "it works on my Radeon on Fedora" is just as useful as one that says "it crashes". Use the [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml) form.
+- **Run the examples on your machine and tell us how it went.** RASM is built and tested on Windows with an NVIDIA GPU, and on macOS with Apple silicon. On Linux only CI has run it, on a software GPU and without a window, and nobody has tested AMD or Intel GPUs. A report that says "it works on my Radeon on Fedora" is just as useful as one that says "it crashes". Use the [platform report](https://github.com/adel-elmala/rasm/issues/new?template=platform_report.yml) form.
 - **Report bugs** with the [bug report](https://github.com/adel-elmala/rasm/issues/new?template=bug_report.yml) form. The validation layer output is the most useful part.
 - **Improve the docs.** The guides and the API reference in [`docs/`](docs) are plain HTML. If something was hard to follow, a fix or an issue that says where you got lost helps the next reader.
 - **Write bindings.** The C API ([`include/rasm/rasm_c.h`](include/rasm/rasm_c.h)) is a stable ABI made for other languages. [`tests/c_api/ctypes_smoke.py`](tests/c_api/ctypes_smoke.py) drives it from Python with no compiler, and is a good starting point for Python, C#, Rust or Zig bindings.
@@ -16,7 +16,7 @@ You do not need to write engine code to help.
 
 ## Building
 
-The short version, on Windows (use the `macOS` preset on macOS):
+The short version, on Windows (use the `macOS` preset on macOS and `linux` on Linux):
 
 ```sh
 cmake --preset x64-debug
@@ -26,7 +26,7 @@ ctest --preset x64-debug
 
 You need CMake 3.23 or newer, Ninja, Clang, [vcpkg](https://github.com/microsoft/vcpkg) with `VCPKG_ROOT` set, and a Vulkan 1.4 driver. The [build guide](docs/build_guide.md) covers each platform, the build options, and the analysis builds (clang-tidy, sanitizers).
 
-There is no Linux preset yet. If you want to try Linux, configure by hand with Ninja, `clang`/`clang++` and the vcpkg toolchain file, and please report what happened.
+On Linux, only CI builds RASM so far (Ubuntu 26.04). If you try another distribution, a real GPU or a window on X11 or Wayland, please report what happened.
 
 ## Before you change code
 
@@ -56,7 +56,7 @@ Open an issue or a discussion before you start on a new feature, a new abstracti
 - [ ] The documentation pages that describe the code you changed are updated, and `python .claude/skills/sync-docs/scripts/docsync.py check` passes. A new public function or type gets its entry in the API reference (`docs/api/`).
 - [ ] If your change fixes or touches an item of `docs/code_review.md`, the item is updated and its ID is in the commit message.
 
-CI builds and tests every pull request on Windows and macOS, and on Windows it also renders a set of scenes on software GPUs (lavapipe for Vulkan and WebGPU, WARP for Direct3D 12) and compares them with reference images. If your change alters one of those images on purpose, say why in the pull request and show the image before and after.
+CI builds and tests every pull request on Windows, macOS and Linux. On Windows and Linux it also renders a set of scenes on software GPUs (lavapipe for Vulkan, and on Windows for WebGPU too; WARP for Direct3D 12) and compares them with reference images. If your change alters one of those images on purpose, say why in the pull request and show the image before and after.
 
 ### If you use Claude Code
 

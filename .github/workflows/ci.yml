@@ -34,6 +34,8 @@ jobs:
   #   webgpu-N          the WebGPU image tests on lavapipe, an eighth each (--shard N/8) in one process: lavapipe
   #                     compiles Dawn's uber shaders in LLVM on one thread per process (P46), 48 to 145 minutes in one.
   #   d3d12-warp-N      the D3D12 image tests on WARP, half each (--shard N/2), from example 34's DXIL shader pack.
+  #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
+  #                     install consumers. A job of its own below: it shares few steps with the others.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:
@@ -105,7 +107,7 @@ jobs:
           max-size: 1G
           save: ${{ matrix.save && github.event_name != 'pull_request' }}
 
-      # One cache per OS: every job of an OS restores the newest, and only windows-release and macos-latest save a new
+      # One cache per OS: every job of an OS restores the newest, and only windows-release, macos-latest and linux save a new
       # one, when they built packages (the Windows jobs' options need the same packages).
       - name: Restore vcpkg cache
         id: vcpkg-cache
@@ -348,6 +350,110 @@ jobs:
         if: ${{ !cancelled() && matrix.save && matrix.release != '' }}
         run: |
           count=$(find "$HOME/vcpkg-cache" -type f | wc -l | tr -d ' ')
+          if [ "$count" != "$VCPKG_CACHE_FILES" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save vcpkg cache
+        if: ${{ !cancelled() && steps.vcpkg-packages.outputs.changed == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/vcpkg-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+  linux:
+    name: linux
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: lukka/get-cmake@v4.4.5
+
+      # The validation layer. The driver is Ubuntu's Mesa, whose lavapipe draws the goldens' images within the tests' tolerances.
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          cache: true
+          stripdown: true
+
+      # What the build guide lists for Linux: the compiler, lavapipe and what vcpkg's SDL3 port builds with.
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang mesa-vulkan-drivers vulkan-tools autoconf autoconf-archive automake libtool pkg-config \
+            libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev
+
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
+
+      - name: Set up vcpkg
+        run: |
+          root="$HOME/vcpkg"
+          cache="$HOME/vcpkg-cache"
+          git init "$root"
+          git -C "$root" fetch --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C "$root" checkout FETCH_HEAD
+          mkdir -p "$cache"
+          echo "VCPKG_CACHE_FILES=$(find "$cache" -type f | wc -l)" >> "$GITHUB_ENV"
+          "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> "$GITHUB_ENV"
+
+      - name: Configure linux
+        run: cmake --preset linux
+
+      - name: Build linux
+        run: cmake --build --preset linux
+
+      - name: Test linux
+        run: ctest --preset linux
+
+      - name: Configure linux-release
+        run: cmake --preset linux-release -DRASM_C_IMGUI_EXAMPLE=ON
+
+      - name: Build linux-release
+        id: build
+        run: cmake --build --preset linux-release
+
+      - name: Test linux-release
+        run: ctest --preset linux-release
+
+      - name: Check that nothing links the Vulkan loader
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          dir=build/linux-release
+          files=$(find $dir/tests $dir/examples -maxdepth 1 -type f -perm -u+x)
+          test -n "$files"
+          for f in $files; do readelf -d "$f" | grep NEEDED | sed "s|^|$f: |"; done > needed.txt
+          if grep -i vulkan needed.txt; then exit 1; fi
+
+      - name: Image tests
+        id: image-tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          vulkaninfo --summary | grep -E 'deviceName|driverInfo|apiVersion'
+          python3 tools/image_tests.py --lavapipe --preset linux-release
+
+      - name: Install consumers and the C API
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 tools/check_install.py --preset linux-release --ctypes --validation
+
+      - name: Upload the image test failures
+        if: ${{ failure() && steps.image-tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-test-failures-linux
+          path: build/linux-release/image-tests/
+          if-no-files-found: ignore
+
+      - name: Check for new vcpkg packages
+        id: vcpkg-packages
+        if: ${{ !cancelled() }}
+        run: |
+          count=$(find "$HOME/vcpkg-cache" -type f | wc -l)
           if [ "$count" != "$VCPKG_CACHE_FILES" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Save vcpkg cache

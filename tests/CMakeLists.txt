@@ -1,6 +1,10 @@
 include(RasmRuntimeDlls)
 
 find_package(doctest CONFIG REQUIRED)
+# doctest includes <ciso646>, which is not in C++20: libstdc++'s has a #warning, shown although doctest is a system header.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_options("-Wno-#warnings")
+endif()
 find_package(glm CONFIG REQUIRED)
 find_package(Ktx CONFIG REQUIRED)
 

@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tools/perf_compare.py --on metal` compares revisions on Metal on a Mac. There the CPU is judged by its instructions per frame, because macOS moves a run between fast and slow cores and the CPU times follow (`P52`).
 - `SamplerType`: twelve more, for a texture that wraps differently in u and in v, such as `LINEAR_REPEAT_CLAMP` (u's mode, then v's). C API 1.31: `RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR` to `RASM_SAMPLER_TYPE_NEAREST_CLAMP_MIRROR`.
 - `Format::R16G16B16A16_UNORM` (C API 1.32: `RASM_FORMAT_R16G16B16A16_UNORM`), for 16-bit images.
+- Linux x64: the presets `linux` and `linux-release`, and a CI job on Ubuntu 26.04 that builds everything and runs the unit tests, the image tests on lavapipe and the install check. Vulkan only, and not tried in a window yet.
 
 ### Changed
 
@@ -90,6 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `cmake --install` left out `slang-glslang`, the SPIR-V optimizer Slang loads at run time, so an installed `rasm_c`, `rasm_c_renderer` or `rasm-cook` could log `failed to load downstream compiler 'spirv-opt'`. It now goes beside Slang's library.
 - `buildFontAtlas` and `loadFont` refuse a font file that is cut short, or whose table directory points past its end; it could make them read past the data (`B34`).
 - On Vulkan, a window without `B8G8R8A8_SRGB` gets `R8G8B8A8_SRGB`, and one with neither logs a warning that its image will be too dark, or an error when RASM cannot draw to it at all. Both went without a message (`B27`).
 - RASM no longer refuses a Vulkan GPU for `descriptorBindingVariableDescriptorCount` or `storagePushConstant8`, which it does not use (`C13`). The second is still on where the GPU has it.
@@ -122,6 +124,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `RenderContext::hasConservativeDepth` and `DeviceFacts::conservativeDepth` are gone: the points' shaders write `SV_Depth` on WGSL and run on every backend.
 - Decal textures are read with `getTextureNonUniform` (new in `shaders/lib/gpuPtr.slang`): neighbouring pixels sample different decals, which D3D12's GPU-based validation stopped on, and `NonUniformResourceIndex` around a whole index did not reach DXIL's texture and sampler heap indices.
 - WebGPU's texture lookup read its slots' words at a variable index, which made every pass that samples a texture 0.2 to 0.3 ms slower on Dawn's Vulkan backend, and PR 12a's larger pass group slower still (`P45`, `P47`): example 09's GPU frame there 6.6 → 2.6 ms.
+- `librasm_c.so` and `librasm_c_renderer.so` export only the `rasm_*` functions; a few templates of the C++ standard library left them too.
 
 ## [0.1.0] - 2026-12-02
 

@@ -348,7 +348,7 @@
 
 <h2 id="symbols"><span class="n">9</span>One library, one set of names</h2>
 
-<p>A shared library for bindings is usually built from static libraries, so it holds the whole C++ engine and every dependency. Only the C functions should leave it: everything else is hidden. Windows exports only what is marked <code>__declspec(dllexport)</code>; on macOS a linker list (<code>-exported_symbol,_mylib_*</code>) and on Linux <code>--exclude-libs,ALL</code> with hidden visibility do the same. Hidden symbols cannot clash with another copy of the same third-party library in the host process.</p>
+<p>A shared library for bindings is usually built from static libraries, so it holds the whole C++ engine and every dependency. Only the C functions should leave it: everything else is hidden. Windows exports only what is marked <code>__declspec(dllexport)</code>; on macOS a linker list (<code>-exported_symbol,_mylib_*</code>) and on Linux a version script (<code>global: mylib_*; local: *;</code>) do the same. Hidden visibility alone is not enough there: the C++ standard library's headers make their templates visible in your object files too. Hidden symbols cannot clash with another copy of the same third-party library in the host process.</p>
 
 <p>The library must also find its own files. A relative path resolved against the <i>executable</i> points beside <samp>python.exe</samp> under Python. So the library resolves relative paths against <b>its own folder</b> (the module that holds the code: <code>GetModuleHandleExW</code> with an address on Windows, <code>dladdr</code> on POSIX), and its data, such as shaders, is installed beside it.</p>
 
