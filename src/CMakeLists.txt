@@ -31,7 +31,7 @@ if (RASM_D3D12)
     find_package(directx-headers CONFIG REQUIRED)
     find_package(D3D12MemoryAllocator CONFIG REQUIRED)
 endif()
-# The WebGPU backend (src/rhi/webgpu/, Windows): Dawn's webgpu_dawn library.
+# The WebGPU backend (src/rhi/webgpu/, Windows and macOS): Dawn's webgpu_dawn library.
 if (RASM_WEBGPU)
     find_package(Dawn CONFIG REQUIRED)
 endif()
@@ -164,8 +164,8 @@ if (RASM_D3D12)
     target_link_libraries(rasm_renderer PRIVATE Microsoft::DirectX-Headers Microsoft::DirectX-Guids GPUOpen::D3D12MemoryAllocator)
     target_compile_definitions(rasm_renderer PRIVATE RASM_D3D12=1)
 endif()
-# Chosen at run time like D3D12; built only with RASM_WEBGPU. Dawn picks its own D3D12 or Vulkan underneath
-# (RASM_WEBGPU_BACKEND), and loads the Vulkan loader itself when it runs on Vulkan.
+# Chosen at run time like D3D12; built only with RASM_WEBGPU. Dawn picks its own D3D12, Vulkan or Metal
+# underneath (RASM_WEBGPU_BACKEND), and loads the Vulkan loader itself when it runs on Vulkan.
 if (RASM_WEBGPU)
     target_sources(rasm_renderer PRIVATE
         "rhi/webgpu/webgpuBindings.cpp"

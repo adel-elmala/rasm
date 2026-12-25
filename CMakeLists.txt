@@ -16,10 +16,9 @@ option(RASM_D3D12 "Build the D3D12 backend (Windows), with DXC for the DXIL shad
 if (RASM_D3D12)
     list(APPEND VCPKG_MANIFEST_FEATURES "d3d12")
 endif()
-# The WebGPU backend (src/rhi/webgpu/, development plan phase 6) through Dawn, chosen at run time like D3D12. Windows only
-# for now: Dawn's D3D12 and Vulkan backends are the ones tested; macOS (Dawn on Metal) needs a CAMetalLayer surface and a
-# Dawn build in its CI job first.
-option(RASM_WEBGPU "Build the WebGPU backend through Dawn (Windows), with the WGSL shader target" OFF)
+# The WebGPU backend (src/rhi/webgpu/, development plan phase 6) through Dawn, chosen at run time like D3D12. On Windows
+# Dawn has its D3D12 and Vulkan backends, on macOS its Metal one.
+option(RASM_WEBGPU "Build the WebGPU backend through Dawn (Windows, macOS), with the WGSL shader target" OFF)
 if (RASM_WEBGPU)
     list(APPEND VCPKG_MANIFEST_FEATURES "webgpu")
 endif()
@@ -92,15 +91,15 @@ if (RASM_D3D12)
     find_file(RASM_D3D12_CORE_DLL D3D12Core.dll PATHS "${rasm_agility_dir}/bin" NO_DEFAULT_PATH REQUIRED)
     find_file(RASM_D3D12_LAYERS_DLL d3d12SDKLayers.dll PATHS "${rasm_agility_dir}/debug/bin" NO_DEFAULT_PATH REQUIRED)
 endif()
-if (RASM_WEBGPU AND NOT WIN32)
-    message(FATAL_ERROR "RASM_WEBGPU is for Windows so far (development plan, phase 6)")
+if (RASM_WEBGPU AND NOT (WIN32 OR APPLE))
+    message(FATAL_ERROR "RASM_WEBGPU is for Windows and macOS")
 endif()
 if (RASM_METAL AND NOT APPLE)
     message(FATAL_ERROR "RASM_METAL is for macOS")
 endif()
 # Slang loads dxcompiler.dll, which loads dxil.dll, to compile to DXIL, and Dawn's D3D12 backend to compile its HLSL;
 # nothing links them. The port names dxil.dll's Release path wrong, so both are found beside dxcompiler.dll.
-if (RASM_D3D12 OR RASM_WEBGPU)
+if (RASM_D3D12 OR (RASM_WEBGPU AND WIN32))
     find_package(directx-dxc CONFIG REQUIRED)
 endif()
 

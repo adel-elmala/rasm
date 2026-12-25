@@ -30,9 +30,9 @@ namespace rasm::rhi
 {
     namespace
     {
-        // The environment variable that picks Dawn's backend: d3d12 or vulkan (Dawn on lavapipe: vulkan, with the Vulkan
-        // loader's VK_DRIVER_FILES naming lavapipe), or null, which draws nothing and checks shaders with no GPU
-        // (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows.
+        // The environment variable that picks Dawn's backend: d3d12 or vulkan on Windows (Dawn on lavapipe: vulkan, with the
+        // Vulkan loader's VK_DRIVER_FILES naming lavapipe), metal on macOS, or null, which draws nothing and checks shaders
+        // with no GPU (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows and Metal on macOS.
         constexpr const char *BACKEND_VARIABLE = "RASM_WEBGPU_BACKEND";
         // Set to 1: WebGPU as a browser has it: Tint's robustness on, and none of Dawn's experimental features
         // (MultiDrawIndirect, timestamps inside passes), which a native device otherwise takes where the adapter has them.
@@ -174,9 +174,11 @@ namespace rasm::rhi
                 return WGPUBackendType_D3D12;
             if (value == "vulkan")
                 return WGPUBackendType_Vulkan;
+            if (value == "metal")
+                return WGPUBackendType_Metal;
             if (value == "null")
                 return WGPUBackendType_Null;
-            spdlog::warn("{}={}: expected d3d12, vulkan or null; Dawn picks its backend.", BACKEND_VARIABLE, value);
+            spdlog::warn("{}={}: expected d3d12, vulkan, metal or null; Dawn picks its backend.", BACKEND_VARIABLE, value);
             return WGPUBackendType_Undefined;
         }
 
@@ -256,7 +258,7 @@ namespace rasm::rhi
         {
             WGPUAdapterInfo info = {};
             wgpuAdapterGetInfo(adapter, &info);
-            spdlog::info("WebGPU adapter: {} (Dawn on {}, {}), timestamp-query {}, indirect-first-instance {}, MultiDrawIndirect {} (Dawn, experimental)",
+            spdlog::info("WebGPU adapter: {} (Dawn on {}, {}), GPU timers {}, indirect-first-instance {}, MultiDrawIndirect {} (Dawn, experimental)",
                          fromStringView(info.device), getBackendName(info.backendType), fromStringView(info.description), timestamps ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_IndirectFirstInstance) ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_MultiDrawIndirect) ? "yes" : "no");
@@ -396,9 +398,6 @@ namespace rasm::rhi
     {
         WGPULimits adapterLimits = WGPU_LIMITS_INIT;
         wgpuAdapterGetLimits(adapter, &adapterLimits);
-        timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery);
-        logAdapter(adapter, adapterLimits, timestamps);
-
         std::vector<WGPUFeatureName> features;
         const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
                                             WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
@@ -410,6 +409,10 @@ namespace rasm::rhi
         const uint32_t vendorID = info.vendorID;
         const uint32_t deviceID = info.deviceID;
         wgpuAdapterInfoFreeMembers(info);
+        // No GPU timers on Metal: an Apple GPU skips the empty passes that write the timestamps (D82).
+        timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery) && backendType != WGPUBackendType_Metal;
+        surfaceViewFormats = backendType != WGPUBackendType_Vulkan;
+        logAdapter(adapter, adapterLimits, timestamps);
         // MultiDrawIndirect only on Dawn's Vulkan backend: on its D3D12 backend Dawn checks each multi-draw's records in a
         // compute pass first, which cost 09's GPU frame 0.2 ms (every scene and shadow pass longer) for 0.5 ms less CPU work.
         for (WGPUFeatureName feature : optional)
@@ -434,7 +437,7 @@ namespace rasm::rhi
         WGPUDawnCacheDeviceDescriptor cacheDesc = {.chain = {.sType = WGPUSType_DawnCacheDeviceDescriptor}, .loadDataFunction = loadBlob, .storeDataFunction = storeBlob, .functionUserdata = &blobFolder};
         if (!cacheDir.empty())
         {
-            blobFolder = pathFromUtf8(cacheDir) / fmt::format("webgpu-{}-{:04x}-{:04x}", backendType == WGPUBackendType_D3D12 ? "d3d12" : "vulkan", vendorID, deviceID);
+            blobFolder = pathFromUtf8(cacheDir) / fmt::format("webgpu-{}-{:04x}-{:04x}", backendType == WGPUBackendType_D3D12 ? "d3d12" : backendType == WGPUBackendType_Metal ? "metal" : "vulkan", vendorID, deviceID);
             std::error_code error;
             std::filesystem::create_directories(blobFolder, error);
             if (error)
@@ -827,12 +830,12 @@ namespace rasm::rhi
         return swapchain;
     }
 
-    // Without timestamp-query there is no pool, as on Vulkan (hasTimestamps is false).
+    // Without GPU timers there is no pool, as on Vulkan (hasTimestamps is false), and the stats only lack the GPU's times.
     QueryPool *WebGPUDevice::createTimestampQueryPool(uint32_t count, const std::string &name)
     {
         if (!timestamps)
         {
-            spdlog::error("WebGPU: the timer '{}' needs timestamp-query, which the adapter lacks.", name);
+            spdlog::info("WebGPU: no GPU timers on this adapter ('{}').", name);
             return nullptr;
         }
         auto *pool = new WebGPUQueryPool();
@@ -1313,6 +1316,11 @@ namespace rasm::rhi
     bool WebGPUDevice::hasTimestampsInPasses() const
     {
         return timestampsInPasses;
+    }
+
+    bool WebGPUDevice::hasSurfaceViewFormats() const
+    {
+        return surfaceViewFormats;
     }
 
     uint32_t WebGPUDevice::getUniformAlignment() const

@@ -100,7 +100,7 @@
     <text x="350" y="260" class="mid small">lavapipe</text>
     <text x="350" y="276" class="mid small">a CPU driver</text>
   </svg>
-  <figcaption>One API, several systems under it. Dawn picks a backend unless the program names one; on Windows it prefers D3D12.</figcaption>
+  <figcaption>One API, several systems under it. Dawn picks a backend unless the program names one; on Windows it prefers D3D12, and on a Mac it uses Metal.</figcaption>
 </figure>
 
 <p>The program first makes an <b>instance</b>, then asks it for an <b>adapter</b>: a GPU on one backend. It may name the backend and say "high performance". An adapter that runs on the CPU, such as lavapipe, is a <b>fallback adapter</b>: an implementation may give it only when the program asks for one (<samp>forceFallbackAdapter</samp>). The adapter then makes a <b>device</b> with the optional <b>features</b> and the <b>limits</b> the program asks for. Without asking, a device has WebGPU's default limits, which are small (128 MiB per storage binding, 8 storage buffers per stage).</p>
@@ -326,7 +326,7 @@
 
 <h2 id="timestamps"><span class="n">7</span>Timestamps at pass boundaries</h2>
 
-<p>With the feature <samp>timestamp-query</samp>, a <b>query set</b> of timestamps is written only at the start and the end of a pass (<samp>timestampWrites</samp> in the pass descriptor). A timestamp between passes is an <b>empty compute pass</b> whose end writes it: the end of a pass comes after the work before it. The queries are <samp>resolveQuerySet</samp> into a buffer, in nanoseconds, then copied to a <samp>MapRead</samp> buffer. Dawn rounds timestamps unless the device turns the toggle <samp>timestamp_quantization</samp> off.</p>
+<p>With the feature <samp>timestamp-query</samp>, a <b>query set</b> of timestamps is written only at the start and the end of a pass (<samp>timestampWrites</samp> in the pass descriptor). A timestamp between passes is an <b>empty compute pass</b> whose end writes it: the end of a pass comes after the work before it. (An Apple GPU skips an empty pass, so the trick writes nothing there.) The queries are <samp>resolveQuerySet</samp> into a buffer, in nanoseconds, then copied to a <samp>MapRead</samp> buffer. Dawn rounds timestamps unless the device turns the toggle <samp>timestamp_quantization</samp> off.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="A command buffer on a time line: an empty compute pass whose end writes query 0, then a render pass that draws, then another empty compute pass whose end writes query 1. Query 1 minus query 0 is the time of the render pass. A timestamp inside the render pass is not allowed in core WebGPU.">
@@ -434,7 +434,7 @@
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows for now) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>, a <b>bind group per material</b>, and the view's scene data as a <b>uniform</b>. The scene is culled into <b>draw slots</b>, as core WebGPU has no indirect draw count. Every example runs on Dawn's D3D12 and Vulkan backends and on lavapipe, and draws what it draws on Vulkan and D3D12; meshlet runs draw whole (below).</p>
+<p>RASM's WebGPU backend is <code>WebGPUDevice</code> and its parts under <code>src/rhi/webgpu/</code>, built with the CMake option <code>RASM_WEBGPU</code> (Windows and macOS) through Dawn, and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::WEBGPU</code>; the examples' <samp>--backend webgpu</samp>). It binds what the renderer's shaders read the <b>tier B</b> way: buffers in a few <b>storage pools</b>, atomics in an <b>atomic pool</b>, each pass's textures as a <b>bind group of slots</b>, a <b>bind group per material</b>, and the view's scene data as a <b>uniform</b>. The scene is culled into <b>draw slots</b>, as core WebGPU has no indirect draw count. Every example runs on Dawn's D3D12, Vulkan and Metal backends and on lavapipe, and draws what it draws on Vulkan and D3D12; meshlet runs draw whole (below).</p>
 
 <div class="legend">
   <span><i class="cpu"></i>made once, with the device</span>
@@ -855,7 +855,7 @@
 
 <h3>Image tests</h3>
 
-<p>Since PR 12a every image test runs on WebGPU (<code>ImageTest::webgpuSkip</code> names none), against the lavapipe goldens: 103 of 103 pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe. A test takes its WebGPU tolerance where it has one, else its D3D12 one: WebGPU on a GPU filters and covers pixels as D3D12 does there. <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default, <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does (<samp>--suite pr</samp> for a pull request, every test on <code>main</code>).</p>
+<p>Since PR 12a every image test runs on WebGPU (<code>ImageTest::webgpuSkip</code> names none), against the lavapipe goldens: 103 of 103 pass on Dawn's D3D12 and Vulkan backends on an RTX 3060 and on Dawn on lavapipe. A test takes its WebGPU tolerance where it has one, else its D3D12 one: WebGPU on a GPU filters and covers pixels as D3D12 does there. On a Mac it takes Metal's. <code>tools/image_tests.py</code> <samp>--backend webgpu</samp> runs them: on D3D12 by default (on a Mac on Metal, where all 109 pass on an M4 Pro), <samp>--dawn vulkan</samp> on Vulkan, <samp>--lavapipe</samp> on lavapipe as CI does (<samp>--suite pr</samp> for a pull request, every test on <code>main</code>).</p>
 
 <h3>What tier B draws another way</h3>
 
@@ -867,7 +867,7 @@
   <tr><td>Meshlets</td><td>mesh shaders, or vertex pulling with a draw count</td><td>the run drawn whole, one warning when asked (<code>D80</code>)</td><td>18: the same frame</td></tr>
   <tr><td>Shader pack</td><td>SPIR-V and DXIL packs</td><td>none: Slang compiles WGSL at run time (<code>D81</code>)</td><td>34 leaves its pack out</td></tr>
   <tr><td>A draw's index in its indirect call</td><td><code>getCallDrawIndex</code> counts the records of a call</td><td>0 for every record, so a call can be one MultiDrawIndirect: shaders find a draw by its instance index (<code>getIndirectInstanceIndex</code>, <code>D83</code>)</td><td>none of RASM's passes</td></tr>
-  <tr><td>GPU timers inside a pass</td><td>yes</td><td>with Dawn's experimental timestamps inside passes (a native Dawn), yes; in core WebGPU they read 0: timestamps at pass boundaries only (<code>D82</code>)</td><td>the stats of 30 and 38 with <samp>RASM_WEBGPU_CORE=1</samp></td></tr>
+  <tr><td>GPU timers inside a pass</td><td>yes</td><td>with Dawn's experimental timestamps inside passes (a native Dawn), yes; in core WebGPU they read 0: timestamps at pass boundaries only; none on a Mac (<code>D82</code>)</td><td>the stats of 30 and 38 with <samp>RASM_WEBGPU_CORE=1</samp></td></tr>
   <tr><td>UI on a window, see-through parts</td><td>blended in sRGB values</td><td>Dawn on Vulkan: in linear light, its surface has no UNORM view (<code>D73</code>)</td><td>19: the UI window's background is lighter</td></tr>
   <tr><td>First frame</td><td>seconds</td><td>Dawn on D3D12 makes each big pipeline with DXC the first time: 1.5 to 2 minutes, then seconds from Dawn's blob cache (<code>P46</code>)</td><td>31, 30, 26 take longest</td></tr>
 </table>
@@ -911,7 +911,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Dawn and its backends</td><td>The vcpkg port <samp>dawn</samp> (feature <samp>webgpu</samp>, D3D12 and Vulkan, its own <samp>webgpu_dawn.dll</samp>), with the overlay <code>ports/dawn</code> that builds Tint's SPIR-V writer. <code>RASM_WEBGPU_BACKEND</code> = <samp>d3d12</samp>, <samp>vulkan</samp> or <samp>null</samp> picks Dawn's backend (<code>getRequestedBackend</code>); unset, Dawn picks (D3D12 on Windows). The log's <samp>WebGPU adapter:</samp> line names the adapter, the backend, and the features tier B uses; the next line the limits.</td></tr>
+  <tr><td>Dawn and its backends</td><td>The vcpkg port <samp>dawn</samp> (feature <samp>webgpu</samp>: D3D12 and Vulkan with its own <samp>webgpu_dawn.dll</samp> on Windows, Metal in a static library on macOS), with the overlay <code>ports/dawn</code> that builds Tint's SPIR-V writer. <code>RASM_WEBGPU_BACKEND</code> = <samp>d3d12</samp>, <samp>vulkan</samp>, <samp>metal</samp> or <samp>null</samp> picks Dawn's backend (<code>getRequestedBackend</code>); unset, Dawn picks (D3D12 on Windows, Metal on macOS). The log's <samp>WebGPU adapter:</samp> line names the adapter, the backend, and the features tier B uses; the next line the limits.</td></tr>
   <tr><td>Adapters</td><td><code>requestAdapter</code> asks for high performance, then for a fallback adapter, so lavapipe is found. The instance searches the system folder too, for <samp>vulkan-1.dll</samp> (<code>getSystemFolder</code>). <code>use_dxc</code> is on: <code>rasm_copy_runtime_dlls</code> puts DXC beside each executable.</td></tr>
   <tr><td>Features and limits</td><td><code>requestDevice</code> asks for the adapter's own limits and for timestamps, indirect first instance, depth32float-stencil8, BC, ETC2 and ASTC, float32-filterable and texture-formats-tier1 and tier2 (read-write <samp>rgba16float</samp> storage images) where the adapter has them. <code>DeviceFacts</code>: copy rows at 256 bytes, the 20-byte indirect record, <code>maxStorageBufferBytes</code> the largest storage binding, and what tier B lacks: <code>indirectDrawCount</code> and <code>placedTextures</code> false, <code>passTextures</code> true. <code>hasSampleRateShading</code> is true: a fragment shader that reads <samp>@builtin(sample_index)</samp> runs per sample (the weighted composite under MSAA).</td></tr>
   <tr><td>Futures</td><td>Callbacks in <samp>WaitAnyOnly</samp> mode, waited for with <code>wait</code>; the instance has <samp>TimedWaitAny</samp>, so fence waits take timeouts.</td></tr>
@@ -919,7 +919,7 @@
   <tr><td>Pipelines</td><td><code>WebGPUPipeline</code> holds a render pipeline per <code>CullMode</code>, or a compute pipeline, made in an error scope with the render or compute layout; counter-clockwise front faces, reversed depth (<samp>GreaterEqual</samp>), the blend modes of D3D12's <code>toBlendDesc</code>. No mesh pipelines.</td></tr>
   <tr><td>Render passes</td><td>Vulkan's load and store ops, depth cleared to 0; a cube's face through its own 2D view. A viewport or scissor set outside a pass applies to the next one.</td></tr>
   <tr><td>Barriers</td><td><code>transitionTexture</code>, <code>memoryBarrier</code> and <code>aliasingBarrier</code> record nothing: WebGPU places them.</td></tr>
-  <tr><td>Timestamps</td><td>Where they are written, with Dawn's timestamps inside passes (native, experimental); in core WebGPU at pass boundaries, an empty compute pass each, and one inside a render pass is left out, so the glyphs' and the particles' timers read 0 (<code>D82</code>).</td></tr>
+  <tr><td>Timestamps</td><td>Where they are written, with Dawn's timestamps inside passes (native, experimental); in core WebGPU at pass boundaries, an empty compute pass each, and one inside a render pass is left out, so the glyphs' and the particles' timers read 0. On a Mac there are no GPU timers, as an Apple GPU skips the empty passes (<code>D82</code>).</td></tr>
   <tr><td>What draws another way</td><td>Points by triangles (no 64-bit atomics; their depth is <samp>SV_Depth</samp> on WGSL, which has no conservative depth); meshlet runs whole, with one warning when <code>RendererConfig::meshletPath</code> asks for them (<code>D80</code>). No WGSL shader pack (<code>D81</code>): example 34 compiles its shaders on WebGPU.</td></tr>
 </table>
 </div>
@@ -963,13 +963,13 @@
     <li>A buffer the GPU's atomics write is <code>gpuAtomics</code>, so it is in the atomic pool; its words are reached only through the atomic functions, and read with <code>atomicLoad</code>.</li>
     <li>A scene vertex shader finds its <code>DrawInfo</code> with <code>getSceneDrawIndex(instanceId)</code>, never <code>getDrawIndex()</code> alone: on WGSL a record's instances are its slot's visible draws.</li>
     <li>A barrier after a branch on a buffer's value needs that value through <code>GROUP_UNIFORM</code> on WGSL, or no branch.</li>
-    <li>Test on Dawn's D3D12 and Vulkan backends and on lavapipe. A change that adds <samp>[WebGPU validation]</samp> messages is not done.</li>
+    <li>Test on Dawn's D3D12 and Vulkan backends and on lavapipe, or on a Mac on its Metal backend. A change that adds <samp>[WebGPU validation]</samp> messages is not done.</li>
   </ul>
 </div>
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>The timestamps and the readbacks of a pool's range map and unmap a buffer per read, a wait each (<code>P43</code>; picks and texture readbacks no longer copy first). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). macOS (Dawn on Metal) waits for a Metal surface and a CI job. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), there is no WGSL shader pack (<code>D81</code>), and in core WebGPU timers inside render passes read 0 (<code>D82</code>). A texture read through its slot's switch is the largest gap left to Vulkan (the speed table above).</p>
+  <p>The timestamps and the readbacks of a pool's range map and unmap a buffer per read, a wait each (<code>P43</code>; picks and texture readbacks no longer copy first). On Dawn's Vulkan backend the surface has no UNORM view, so the UI blends in linear there (<code>D73</code>). The <code>ports/dawn</code> overlay stays until vcpkg's port builds Tint's SPIR-V writer (<code>C22</code>). On a Mac the first start with no cache takes about a minute, as Apple's compiler gets very long code for every shader that reads the scene data (<code>P54</code>), and a frame takes about 1.8 times as long as on RASM's own Metal backend. CI builds WebGPU on a Mac but cannot run it there. Tier B's layouts need 38 sampled textures per stage, more than WebGPU's default 16 (<code>D79</code>). Meshlet runs draw whole (<code>D80</code>), there is no WGSL shader pack (<code>D81</code>), and in core WebGPU timers inside render passes read 0 (<code>D82</code>). A texture read through its slot's switch is the largest gap left to Vulkan (the speed table above).</p>
 </div>
 
 <h3>Further reading</h3>

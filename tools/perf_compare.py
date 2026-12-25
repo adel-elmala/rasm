@@ -47,6 +47,7 @@ The backend_* tests write no cpuFrameMs, so they have no instruction count.
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
     python tools/perf_compare.py --backend metal          # on a Mac: Vulkan (KosmicKrisp) and Metal 4
+    python tools/perf_compare.py --backend metal,webgpu   # on a Mac: also WebGPU, on Dawn's Metal backend
 
 --backend measures one revision (--head) on Vulkan and on other backends, interleaved the same way, built with those
 backends (-DRASM_D3D12=ON, -DRASM_WEBGPU=ON, -DRASM_METAL=ON, and the tests) into build/perf/<sha>-<backends>. Metal runs
@@ -232,10 +233,15 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     if proc.returncode != 0:
         sys.exit(f"{example} ({sha[:12]}) failed with exit code {proc.returncode}:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
     frames = json.loads(stats.read_text(encoding="utf-8"))
-    missing = [key for key, _ in METRICS if key != "cpuInstructions" and not frames.get(key) and key not in OPTIONAL_METRICS]
+    optional = {*OPTIONAL_METRICS, "cpuInstructions", "frameMs"}
+    if backend == "webgpu" and sys.platform == "darwin":
+        optional.add("gpuFrameMs")  # no GPU timers there (D82)
+    missing = [key for key, _ in METRICS if not frames.get(key) and key not in optional]
     if missing:
         sys.exit(f"{example} ({sha[:12]}) wrote no {', '.join(missing)} values")
     values = {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
+    if frames.get("cpuFrameMs"):
+        values["frameMs"] = statistics.mean(frames["cpuFrameMs"])
     for name, times in frames.get("timers", {}).items():
         values["timer:" + name] = statistics.median(times)
     if samples and frames.get("cpuFrameMs"):
@@ -289,7 +295,7 @@ def timers_table(arms, examples, results):
 # An arm's column title: D3D12, Metal, or WebGPU (Dawn on D3D12).
 def label(name):
     if name.startswith("webgpu-"):
-        return f"WebGPU (Dawn on {name[len('webgpu-'):].replace('d3d12', 'D3D12').replace('vulkan', 'Vulkan')})"
+        return f"WebGPU (Dawn on {name[len('webgpu-'):].replace('d3d12', 'D3D12').replace('vulkan', 'Vulkan').replace('metal', 'Metal')})"
     return "Metal" if name == "metal" else name.upper()
 
 
@@ -300,6 +306,12 @@ def compare_backends(args):
     backends = [b for b in args.backend.split(",") if b]
     default_workloads = METAL_WORKLOADS if "metal" in backends else BACKEND_WORKLOADS if "d3d12" in backends and "webgpu" not in backends else WEBGPU_WORKLOADS
     examples = [e for e in (args.examples or ",".join(default_workloads)).split(",") if e]
+    metrics = METRICS
+    if "webgpu" in backends and sys.platform == "darwin":
+        # WebGPU has no GPU timers on a Mac (D82): the mean frame time compares the backends there, as these scenes are
+        # bound by the GPU. The backend_* tests write none.
+        metrics = METRICS + [("frameMs", "Frame, mean")]
+        examples = [e for e in examples if not e.startswith("backend_")]
     if git("status", "--porcelain", "--untracked-files=no"):
         print("note: the working tree has changes; only committed code is measured.")
     print(f"head       {head[:12]}  {git('log', '-1', '--format=%s', head)}")
@@ -321,7 +333,7 @@ def compare_backends(args):
     if "webgpu" in backends:
         for dawn in [d for d in args.dawn.split(",") if d]:
             arms.append((f"webgpu-{dawn}", {**env, "RASM_WEBGPU_BACKEND": dawn}, "webgpu"))
-    results = {(name, example): {key: [] for key, _ in METRICS} for name, _, _ in arms for example in examples}
+    results = {(name, example): {key: [] for key, _ in metrics} for name, _, _ in arms for example in examples}
     for round_index in range(args.rounds):
         shift = round_index % len(arms)
         order = arms[shift:] + arms[:shift]
@@ -335,7 +347,7 @@ def compare_backends(args):
     header = "| Workload | Time | Vulkan (IQR) | " + " | ".join(f"{label(name)} (IQR) | {label(name)} vs Vulkan" for name, _, _ in others) + " |"
     lines = [header, "|" + "---|" * (header.count("|") - 1)]
     for example in examples:
-        for key, metric in METRICS:
+        for key, metric in metrics:
             vulkan, vulkan_iqr = summary(results[("vulkan", example)][key])
             cells = [cell(vulkan, vulkan_iqr)]
             for name, _, _ in others:
@@ -364,9 +376,10 @@ def main():
     parser.add_argument("--frames", type=int, default=1000)
     parser.add_argument("--warmup", type=int, default=200)
     parser.add_argument("--out", help="also write the table as Markdown to this file")
-    parser.add_argument("--backend", help="d3d12, webgpu, d3d12,webgpu or metal: compare the head on Vulkan and on these backends instead of revisions")
+    parser.add_argument("--backend", help="d3d12, webgpu, metal or a list of them (d3d12,webgpu): compare the head on Vulkan and on these backends instead of revisions")
     parser.add_argument("--on", choices=["metal"], help="compare the revisions on this backend instead of Vulkan (a Mac)")
-    parser.add_argument("--dawn", default="d3d12,vulkan", help="with --backend webgpu: Dawn's backends, an arm each (default d3d12,vulkan)")
+    parser.add_argument("--dawn", default="metal" if sys.platform == "darwin" else "d3d12,vulkan",
+                        help="with --backend webgpu: Dawn's backends, an arm each (default d3d12,vulkan; metal on macOS)")
     parser.add_argument("--warp", action="store_true", help="with --backend d3d12: run D3D12 on WARP")
     parser.add_argument("--timers", action="store_true", help="with --backend: also a table of the examples' GPU timers")
     args = parser.parse_args()
@@ -375,11 +388,11 @@ def main():
     if args.rounds < 1:
         sys.exit("--rounds must be 1 or more")
     if args.backend and not set(args.backend.split(",")) <= {"d3d12", "webgpu", "metal"}:
-        sys.exit("--backend takes d3d12, webgpu or both (d3d12,webgpu), or metal")
+        sys.exit("--backend takes d3d12, webgpu, metal or a list of them (d3d12,webgpu)")
     if args.warp and "d3d12" not in (args.backend or ""):
         sys.exit("--warp is for --backend d3d12")
-    if not set(args.dawn.split(",")) <= {"d3d12", "vulkan"}:
-        sys.exit("--dawn takes d3d12, vulkan or both")
+    if not set(args.dawn.split(",")) <= {"d3d12", "vulkan", "metal"}:
+        sys.exit("--dawn takes d3d12, vulkan or both, or metal on macOS")
     if args.on and args.backend:
         sys.exit("--on compares revisions on one backend, --backend compares backends: take one")
     if args.on and sys.platform != "darwin":

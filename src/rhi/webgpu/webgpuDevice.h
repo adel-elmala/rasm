@@ -13,8 +13,8 @@
 
 namespace rasm::rhi
 {
-    // The WebGPU device through Dawn (development plan, phase 6, "WebGPU (tier B)"): Dawn's D3D12 or Vulkan backend
-    // underneath (RASM_WEBGPU_BACKEND), one queue, futures for the fences, a uniform ring for the push constants, and tier
+    // The WebGPU device through Dawn (development plan, phase 6, "WebGPU (tier B)"): Dawn's D3D12, Vulkan or Metal
+    // backend underneath (RASM_WEBGPU_BACKEND), one queue, futures for the fences, a uniform ring for the push constants, and tier
     // B's bindings (WebGPUBindings): storage pools for the buffers shaders reach, a bind group of each pass's textures.
     // Placed textures and indirect draws with a count fail with an error that names the PR that brings them.
     class WebGPUDevice final : public Device
@@ -84,6 +84,7 @@ namespace rasm::rhi
         uint32_t                    getUniformAlignment() const;
         bool                        hasMultiDraw() const;
         bool                        hasTimestampsInPasses() const;
+        bool                        hasSurfaceViewFormats() const;                                  // not on Dawn's Vulkan backend (D73)
         bool                        wait(WGPUFuture future, uint64_t timeout);
         void                        pushErrorScope();
         bool                        popErrorScope(const char* what, const std::string& name);
@@ -111,6 +112,7 @@ namespace rasm::rhi
         bool                            float32Filterable       = false;
         bool                            multiDraw               = false;    // Dawn's MultiDrawIndirect (experimental; not with RASM_WEBGPU_CORE=1)
         bool                            timestampsInPasses      = false;    // Dawn's timestamps inside passes (experimental, D82)
+        bool                            surfaceViewFormats      = false;    // the surface's images can have views of another format
         bool                            lost                    = false;
         std::filesystem::path           blobFolder;                         // Dawn's blob cache (loadBlob, storeBlob); empty: none
     };

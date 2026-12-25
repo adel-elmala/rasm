@@ -140,7 +140,7 @@ namespace rasm::rhi
 #if defined(RASM_WEBGPU)
             return createWebGPUDevice(desc);
 #else
-            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_WEBGPU=ON (Windows).");
+            spdlog::error("The backend is WEBGPU (EngineConfig::preferredBackend): this RASM was built without it. Build with -DRASM_WEBGPU=ON (Windows, macOS).");
             return nullptr;
 #endif
         default:

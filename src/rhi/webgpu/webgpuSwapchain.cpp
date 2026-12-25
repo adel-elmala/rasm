@@ -6,6 +6,7 @@
 
 #include <string>
 
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -13,9 +14,41 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#endif
 
 namespace rasm::rhi
 {
+    namespace
+    {
+        // The window's surface: a HWND on Windows, a CAMetalLayer on macOS, as D3D12's and Metal's swapchains take them.
+        WGPUSurface createSurface(WGPUInstance instance, const NativeWindow &window)
+        {
+            WGPUSurfaceDescriptor surfaceDesc = {.label = toStringView("RASM Surface")};
+#if defined(_WIN32)
+            if (window.type != NativeWindowType::WINDOWS || window.window == nullptr)
+            {
+                spdlog::error("WebGPU: a surface needs a Windows window (NativeWindowType::WINDOWS).");
+                return nullptr;
+            }
+            // A null display is the executable's own instance (NativeWindow), as the Vulkan surface takes it.
+            void *module = window.display != nullptr ? window.display : static_cast<void *>(GetModuleHandleW(nullptr));
+            WGPUSurfaceSourceWindowsHWND source = {.chain = {.sType = WGPUSType_SurfaceSourceWindowsHWND}, .hinstance = module, .hwnd = window.window};
+#else
+            if (window.type != NativeWindowType::METAL || window.window == nullptr)
+            {
+                spdlog::error("WebGPU: a surface needs a window's CAMetalLayer (NativeWindowType::METAL).");
+                return nullptr;
+            }
+            WGPUSurfaceSourceMetalLayer source = {.chain = {.sType = WGPUSType_SurfaceSourceMetalLayer}, .layer = window.window};
+#endif
+            surfaceDesc.nextInChain = &source.chain;
+            WGPUSurface surface = wgpuInstanceCreateSurface(instance, &surfaceDesc);
+            if (surface == nullptr)
+                spdlog::error("WebGPU: failed to create the window's surface.");
+            return surface;
+        }
+    }
+
     WebGPUSwapchain::WebGPUSwapchain(WebGPUDevice &device, const NativeWindow &window) : device(device), window(window) {}
 
     WebGPUSwapchain::~WebGPUSwapchain()
@@ -29,36 +62,23 @@ namespace rasm::rhi
         }
     }
 
-    // Windows only so far (development plan, phase 6): a window's HWND, as D3D12's swapchain takes it.
     bool WebGPUSwapchain::initialize(const SwapchainDesc &desc)
     {
-        if (window.type != NativeWindowType::WINDOWS || window.window == nullptr)
-        {
-            spdlog::error("WebGPU: a surface needs a Windows window (NativeWindowType::WINDOWS) so far.");
-            return false;
-        }
-        // A null display is the executable's own instance (NativeWindow), as the Vulkan surface takes it.
-        void *instance = window.display != nullptr ? window.display : static_cast<void *>(GetModuleHandleW(nullptr));
-        WGPUSurfaceSourceWindowsHWND source = {.chain = {.sType = WGPUSType_SurfaceSourceWindowsHWND}, .hinstance = instance, .hwnd = window.window};
-        const WGPUSurfaceDescriptor surfaceDesc = {.nextInChain = &source.chain, .label = toStringView("RASM Surface")};
-        surface = wgpuInstanceCreateSurface(device.getInstance(), &surfaceDesc);
+        surface = createSurface(device.getInstance(), window);
         if (surface == nullptr)
-        {
-            spdlog::error("WebGPU: failed to create the window's surface.");
             return false;
-        }
 
-        // sRGB images where the surface has them (Dawn on Vulkan), with no UNORM view: Dawn 20260219's Vulkan swapchain
-        // drops the configuration's view formats. Otherwise (Dawn on D3D12, whose flip model has no sRGB buffers) UNORM
-        // images drawn through an sRGB view, as on D3D12. BGRA first, which every Dawn backend offers.
+        // UNORM images drawn through an sRGB view, as on D3D12, so a pass can also write encoded colors (the UI's). Dawn
+        // 20260219's Vulkan swapchain drops the configuration's view formats: sRGB images there, with no UNORM view (D73).
         WGPUSurfaceCapabilities capabilities = {};
         if (wgpuSurfaceGetCapabilities(surface, device.getAdapter(), &capabilities) != WGPUStatus_Success)
         {
             spdlog::error("WebGPU: the adapter can't present to the window's surface.");
             return false;
         }
-        const WGPUTextureFormat preferred[] = {WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm};
-        for (WGPUTextureFormat candidate : preferred)
+        const WGPUTextureFormat unormFirst[] = {WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm, WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb};
+        const WGPUTextureFormat srgbFirst[] = {WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm};
+        for (WGPUTextureFormat candidate : device.hasSurfaceViewFormats() ? unormFirst : srgbFirst)
         {
             for (size_t i = 0; i < capabilities.formatCount && format == WGPUTextureFormat_Undefined; ++i)
             {
