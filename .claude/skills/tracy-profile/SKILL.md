@@ -5,7 +5,7 @@ description: Profile RASM's CPU side with Tracy from the command line. Capture a
 
 # Tracy profile
 
-RASM is built with the Tracy client (vcpkg port, **on-demand** mode): it records nothing until
+RASM's presets build with the Tracy client (`RASM_TRACY`; vcpkg port, **on-demand** mode): it records nothing until
 a profiler connects, so `capture` starts `tracy-capture` first and then launches the app.
 `scripts/tracy.py` wraps everything and prints text tables.
 
@@ -17,7 +17,8 @@ python $T setup     # vcpkg builds tracy[cli-tools] into build/tracy-tools (giti
 ```
 
 It uses the same vcpkg checkout as the engine, so the tools always match the client version
-(a mismatched version refuses to connect). Works on Windows, Linux and macOS.
+(a mismatched version refuses to connect). No connection at all: the build folder may be older than `RASM_TRACY`,
+so configure it again with its preset. Works on Windows, Linux and macOS.
 
 ## Commands
 

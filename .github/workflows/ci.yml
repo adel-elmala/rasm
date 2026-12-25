@@ -293,14 +293,14 @@ jobs:
           test "${PIPESTATUS[0]}" = 0
           if grep -E "\[(ERROR|WARNING): Validation\]" $dir/c_ui.log; then exit 1; fi
 
-      # A renderer built without Slang (-DRASM_SLANG=OFF) draws from the shader pack the release build cooked
+      # A renderer built without Slang (-DRASM_SLANG=OFF), and without Tracy, as a shipped one, draws from the shader pack the release build cooked
       # (examples/cooked/shaders.spirv.rpak): no shader is compiled, and its frames are the release build's own, byte for byte.
       # Then from the pack alone (--shader-pack-only), with the shaders/ folder gone, as a game that ships no .slang file:
       # 04_compute's shaders made in code come into its pack through a recorded run (--record-shaders, rasm-cook --record).
       - name: Renderer without Slang on lavapipe
         if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && matrix.tests == 'vulkan' }}
         run: |
-          cmake --preset ${{ matrix.release }} -B build/no-slang -DRASM_SLANG=OFF -DRASM_C_API=OFF -DRASM_BUILD_TESTS=OFF -DRASM_BUILD_TOOLS=OFF -DRASM_INSTALL=OFF $LAUNCHER
+          cmake --preset ${{ matrix.release }} -B build/no-slang -DRASM_SLANG=OFF -DRASM_TRACY=OFF -DRASM_C_API=OFF -DRASM_BUILD_TESTS=OFF -DRASM_BUILD_TOOLS=OFF -DRASM_INSTALL=OFF $LAUNCHER
           cmake --build build/no-slang --target 21_renderer 09_gltf_materials 04_compute
           release=build/${{ matrix.release }}
           pack=$PWD/$release/examples/cooked/shaders.spirv.rpak

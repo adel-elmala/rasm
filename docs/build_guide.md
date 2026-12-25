@@ -315,6 +315,8 @@ cmake --install build/x64-debug
 cmake --install build/x64-release
 ```
 
+The presets build with the Tracy profiler, which a shipped program must not have: configure with `-DRASM_TRACY=OFF` first (see [Profiling with Tracy](#profiling-with-tracy)).
+
 Then point the other project's `CMAKE_PREFIX_PATH` at that prefix:
 
 ```cmake
@@ -329,7 +331,7 @@ find_package(rasm 0.1 CONFIG REQUIRED COMPONENTS renderer)
 target_link_libraries(my_app PRIVATE rasm::renderer)
 ```
 
-- RASM is two static libraries, so the project also needs their link dependencies: for `rasm::renderer` volk, the Vulkan headers, vk-bootstrap, VulkanMemoryAllocator, glm, Tracy, spdlog, meshoptimizer, Slang (with `RASM_SLANG`, the default) and, with `RASM_IMGUI`, Dear ImGui; `rasm::rasm` adds SDL3, tinyobjloader and libktx. With vcpkg, add `volk`, `vulkan-headers`, `vk-bootstrap`, `vulkan-memory-allocator`, `glm`, `sdl3`, `tracy` with the `on-demand` feature, `spdlog`, `tinyobjloader`, `meshoptimizer`, `shader-slang` (for a RASM built with `RASM_SLANG`) and `ktx` to its manifest (and `imgui` for a RASM built with `RASM_IMGUI`, the default; `find_package(rasm)` then finds it with `find_dependency`), and copy the `ktx` block of `cmake/triplets/` into its own triplets to leave out the ETC decoder.
+- RASM is two static libraries, so the project also needs their link dependencies: for `rasm::renderer` volk, the Vulkan headers, vk-bootstrap, VulkanMemoryAllocator, glm, spdlog, meshoptimizer, Slang (with `RASM_SLANG`, the default), Dear ImGui (with `RASM_IMGUI`, the default) and Tracy (with `RASM_TRACY`); `rasm::rasm` adds SDL3, tinyobjloader and libktx. With vcpkg, add `volk`, `vulkan-headers`, `vk-bootstrap`, `vulkan-memory-allocator`, `glm`, `sdl3`, `spdlog`, `tracy` with the `on-demand` feature (for a RASM built with `RASM_TRACY`), `tinyobjloader`, `meshoptimizer`, `shader-slang` (for a RASM built with `RASM_SLANG`) and `ktx` to its manifest (and `imgui` for a RASM built with `RASM_IMGUI`, the default; `find_package(rasm)` then finds it with `find_dependency`), and copy the `ktx` block of `cmake/triplets/` into its own triplets to leave out the ETC decoder.
 - Shaders are compiled at runtime, so the application needs them when it ships. By default the engine looks in a `shaders/` folder next to the executable. `find_package(rasm)` sets `rasm_SHADER_DIR` to the folder holding them, so a build step can copy them there:
 
   ```cmake
@@ -430,7 +432,9 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 ## Profiling with Tracy
 
-Every build is instrumented with [Tracy](https://github.com/wolfpld/tracy) in on-demand mode: nothing is recorded until a profiler connects, so an unprofiled run does not buffer events. The client listens on `127.0.0.1` only (`TRACY_ONLY_LOCALHOST`, set for the `tracy` port in the overlay triplets in `cmake/triplets/`), so running an example does not make the firewall ask for network access. Connect from the same machine; to profile from another one, remove that option and rebuild. Zones from before the connection are lost, so start the profiler first to see startup work such as `createPipeline`, `fillTexture` and the first `syncGpuScene`.
+A build with the CMake option `RASM_TRACY` is instrumented with [Tracy](https://github.com/wolfpld/tracy). The presets turn it on; everywhere else it is off (`add_subdirectory`, or a configure without a preset). **Do not ship a program with it:** the client listens on TCP port 8086 while the program runs. Before you install RASM for a program you ship, configure with `-DRASM_TRACY=OFF`; `cmake --install` warns when it is on. Without it the zones compile to nothing and no Tracy library is linked; building RASM still needs the `tracy` port, for its headers.
+
+Tracy runs in on-demand mode: nothing is recorded until a profiler connects, so an unprofiled run does not buffer events. The client listens on `127.0.0.1` only (`TRACY_ONLY_LOCALHOST`, set for the `tracy` port in the overlay triplets in `cmake/triplets/`), so running an example does not make the firewall ask for network access. Connect from the same machine; to profile from another one, remove that option and rebuild. Zones from before the connection are lost, so start the profiler first to see startup work such as `createPipeline`, `fillTexture` and the first `syncGpuScene`.
 
 The profiler must be the same version as the client that vcpkg installed (0.13.1 today), or it refuses the connection. Use the matching Tracy release, or build it from the port's `gui-tools` feature. For a capture without the GUI, the `cli-tools` feature builds `tracy-capture` and `tracy-csvexport`:
 
@@ -440,5 +444,3 @@ tracy-csvexport trace.tracy
 ```
 
 `python .claude/skills/tracy-profile/scripts/tracy.py setup` builds both into `build/tracy-tools/` from the same vcpkg checkout, so their version always matches the client. The same script also captures an example and summarizes the trace.
-
-While an engine process runs, Tracy listens on TCP port 8086 on all network interfaces and announces itself by UDP broadcast, in Release builds too. Windows may ask for a firewall exception the first time.

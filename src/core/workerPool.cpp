@@ -148,10 +148,12 @@ namespace rasm
         }
     }
 
-    void WorkerPool::work(uint32_t index)
+    void WorkerPool::work([[maybe_unused]] uint32_t index) // only Tracy shows it
     {
+#if defined(TRACY_ENABLE)
         const std::string threadName = name + " " + std::to_string(index);
         tracy::SetThreadName(threadName.c_str());
+#endif
         lowerThreadPriority();
 
         for (;;)
