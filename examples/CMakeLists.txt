@@ -47,7 +47,11 @@ if (TARGET rasm::cook)
                      COLOR_TEXTURES models/obj/bunny/bunny-atlas.jpg
                      ENVIRONMENTS environments/venice_sunset_2k.hdr)
     add_dependencies(34_cooked_assets 34_cooked_assets_package)
-    target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${CMAKE_CURRENT_BINARY_DIR}/cooked")
+    set(cooked "${CMAKE_CURRENT_BINARY_DIR}/cooked")
+    if (RASM_EXAMPLE_PORTABLE)
+        set(cooked "cooked")
+    endif()
+    target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_COOKED_DIR="${cooked}")
     # The shader packs, cooked by a rasm-cook with Slang, one per backend: cooked/shaders.spirv.rpak, and with
     # RASM_D3D12 cooked/shaders.dxil.rpak, in a process per hardware thread. The example names them
     # shaders.{target}.rpak, so the renderer reads the one of the backend that runs. Any example also loads one with
@@ -56,12 +60,12 @@ if (TARGET rasm::cook)
         rasm_cook_shaders(34_cooked_assets_shaders SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.spirv.rpak)
         add_dependencies(34_cooked_assets 34_cooked_assets_shaders)
         # Without a DXIL pack the example names the SPIR-V one, which D3D12 refuses with an error and compiles instead.
-        set(pack "${CMAKE_CURRENT_BINARY_DIR}/cooked/shaders.spirv.rpak")
+        set(pack "${cooked}/shaders.spirv.rpak")
         if (RASM_D3D12 AND RASM_EXAMPLE_DXIL_PACK)
             cmake_host_system_information(RESULT cores QUERY NUMBER_OF_LOGICAL_CORES)
             rasm_cook_shaders(34_cooked_assets_shaders_dxil SHADER_DIR "${PROJECT_SOURCE_DIR}/shaders" OUTPUT cooked/shaders.dxil.rpak TARGET dxil JOBS ${cores})
             add_dependencies(34_cooked_assets 34_cooked_assets_shaders_dxil)
-            set(pack "${CMAKE_CURRENT_BINARY_DIR}/cooked/shaders.{target}.rpak")
+            set(pack "${cooked}/shaders.{target}.rpak")
         endif()
         target_compile_definitions(34_cooked_assets PRIVATE RASM_EXAMPLE_SHADER_PACK="${pack}")
     endif()

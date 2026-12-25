@@ -48,7 +48,12 @@ int main(int argc, char **argv)
 
     // Load resources
     rasm::MeshHandle potteryGLTF = engine.loadGLTF("models/gltf/ancient_egyptian_pottery/scene.gltf");
-    rasm::MeshHandle characterGLTF = engine.loadGLTF("models/gltf/cartoon-character/source/model.glb");
+#if defined(RASM_EXAMPLE_PORTABLE)
+    const char *characterFile = "models/gltf/CesiumMan/CesiumMan.glb"; // a package holds only models whose license is known
+#else
+    const char *characterFile = "models/gltf/cartoon-character/source/model.glb";
+#endif
+    rasm::MeshHandle characterGLTF = engine.loadGLTF(characterFile);
     rasm::MeshHandle roomGLTF = engine.loadGLTF("models/gltf/coffee-room/scene.gltf");
 
     if (!potteryGLTF.isValid() || !characterGLTF.isValid() || !roomGLTF.isValid())

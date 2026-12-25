@@ -1,0 +1,85 @@
+name: Package examples
+
+# The prebuilt examples for the release page (tools/package_examples.py), for a tag or by hand. It publishes nothing: the
+# zips are the run's artifacts, which the owner looks at and attaches to the release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in the names, such as 0.2.0
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # The same as in ci.yml, so the dependencies' versions are the ones CI tests.
+  VCPKG_COMMIT: 4b77da7fed37817f124936239197833469f1b9a8
+  LLVM_VERSION: 22.1.8
+
+jobs:
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: lukka/get-cmake@v4.4.5
+
+      - name: Install LLVM ${{ env.LLVM_VERSION }}
+        if: runner.os == 'Windows'
+        run: choco upgrade llvm --version "$LLVM_VERSION" -y --no-progress
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # ci.yml saves it.
+      - name: Restore vcpkg cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ env.VCPKG_COMMIT }}-
+
+      - name: Set up vcpkg
+        run: |
+          root="$HOME/vcpkg"
+          cache="$HOME/vcpkg-cache"
+          git init "$root"
+          git -C "$root" fetch --depth 1 https://github.com/microsoft/vcpkg.git "$VCPKG_COMMIT"
+          git -C "$root" checkout FETCH_HEAD
+          mkdir -p "$cache"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$root/bootstrap-vcpkg.bat" -disableMetrics
+            root=$(cygpath -m "$root")
+            cache=$(cygpath -m "$cache")
+          else
+            "$root/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> "$GITHUB_ENV"
+
+      # The runners have no GPU, so the package is not run here (--no-test): the owner runs the macOS one on a Mac.
+      - name: Package the examples
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          py=python; command -v python > /dev/null || py=python3
+          $py tools/package_examples.py --version "${VERSION#v}" --no-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rasm-examples-${{ runner.os }}
+          path: build/rasm-examples-*.zip
+          compression-level: 0

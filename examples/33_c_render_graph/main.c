@@ -49,6 +49,10 @@
 #define PANEL_HEIGHT 96
 #define PANEL_GRAY 0.05f
 
+#if !defined(RASM_EXAMPLE_BACKEND)
+#define RASM_EXAMPLE_BACKEND (-1) /* cmake/RasmExample.cmake: a macOS package's examples start on Metal */
+#endif
+
 typedef struct ExampleArgs
 {
     int headless;
@@ -105,7 +109,7 @@ static ExampleArgs parseArgs(int argc, char **argv)
 {
     /* --debug-view's names, in the order of the rasm_debug_view constants. */
     static const char *const debugViews[] = {"none", "normals", "uvs", "overdraw", "lods", "culling", "light-count", "meshlets"};
-    ExampleArgs args = {0, 0, 0, 0, 0, -1, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
+    ExampleArgs args = {0, 0, 0, 0, 0, RASM_EXAMPLE_BACKEND, RASM_DEBUG_VIEW_NONE, 60, "frame.png"};
     int i;
     rasm_debug_view view;
     for (i = 1; i < argc; ++i)

@@ -436,6 +436,14 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `--examples <folder>` runs the examples of another folder, `--backend vulkan|d3d12|metal|webgpu` picks the backend, and `--only 02_gltf,05_city` runs some of them. The script needs Python 3.8 and nothing else, and sends nothing. It replaces your home folder, user name and computer name in the report and the logs, because a GitHub issue is public. Look through the zip all the same.
 
+## Prebuilt examples
+
+`python3 tools/package_examples.py --version 0.2.0` builds the examples as a folder that runs on its own and packs it into `build/rasm-examples-0.2.0-<system>.zip`, for the release page. It configures the Release preset in `build/<preset>-package` with `RASM_EXAMPLE_PORTABLE=ON` (the examples look for `assets/`, `shaders/` and their libraries beside themselves, and start on Metal on macOS), every backend of this system and `RASM_TRACY=OFF`. On Windows the zip leaves out D3D12's debug layer, so the examples run there without validation on D3D12. The zip also holds the licenses of the libraries, a README and `test_report.py`. Then the script unpacks the zip into a temporary folder and runs `test_report.py` there, so a file that is missing from the package shows.
+
+`.github/workflows/package.yml` makes the Windows and macOS zips for a tag `v*`, or by hand, as artifacts of its run. It publishes nothing, and its runners have no GPU, so run the zips on a real machine before you attach them to a release. The macOS programs are not signed by a registered developer: the README in the zip says how to allow them.
+
+`cartoon-character` stays out of the package, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. The bunny's license is not known either, but eight examples load it, so that has to be settled before a release. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
+
 ## Profiling with Tracy
 
 A build with the CMake option `RASM_TRACY` is instrumented with [Tracy](https://github.com/wolfpld/tracy). The presets turn it on; everywhere else it is off (`add_subdirectory`, or a configure without a preset). **Do not ship a program with it:** the client listens on TCP port 8086 while the program runs. Before you install RASM for a program you ship, configure with `-DRASM_TRACY=OFF`; `cmake --install` warns when it is on. Without it the zones compile to nothing and no Tracy library is linked; building RASM still needs the `tracy` port, for its headers.
