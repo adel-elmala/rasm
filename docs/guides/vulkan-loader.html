@@ -34,6 +34,11 @@
 <h1>The Vulkan loader</h1>
 <p class="lead">A program never calls the GPU driver by name. Each Vulkan call goes through a small library, the <b>loader</b>, which finds the driver, puts optional <b>layers</b> such as validation in between, and passes the call on. This page explains that path, the two ways a program can get the functions, and why the version of the loader and the version of the GPU are two different numbers. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> What stands between a Vulkan call and the GPU's driver, and why does one program start on a machine where another stops before <code>main</code>?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a> (what an instance, a device, a queue and a command buffer are).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -47,7 +52,7 @@
 
 <h2 id="path"><span class="n">1</span>From a call to the driver</h2>
 
-<p>Follow one draw call. It leaves the program, passes the loader and maybe some layers, and ends in the driver of the GPU that owns the command buffer.</p>
+<p>A <b>driver</b> is the GPU maker's code that turns API calls into work for the GPU. Vulkan calls it an ICD (installable client driver), and one machine can have several. Follow one draw call. It leaves the program, passes the loader and maybe some layers, and ends in the driver of the GPU that owns the command buffer.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Top row: the program calls vkCmdDraw. The call goes to the loader, then through optional layers, then to the driver. Bottom: a command buffer handle points to a dispatch table; the loader's trampoline reads that table and jumps to the entry for vkCmdDraw, which points into a layer or the driver.">
@@ -75,9 +80,9 @@
     <line x1="220" y1="215" x2="276" y2="215" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="280" y="160" width="250" height="110" rx="6" class="paper"/>
     <text x="405" y="182" class="mid small t-faint">the device's dispatch table</text>
-    <text x="296" y="206" class="small mono">vkCmdDraw      → layer or driver</text>
-    <text x="296" y="228" class="small mono">vkCmdDispatch  → layer or driver</text>
-    <text x="296" y="250" class="small mono">vkQueueSubmit2 → layer or driver</text>
+    <text x="287" y="206" class="small mono">vkCmdDraw      → layer or driver</text>
+    <text x="287" y="228" class="small mono">vkCmdDispatch  → layer or driver</text>
+    <text x="287" y="250" class="small mono">vkQueueSubmit2 → layer or driver</text>
     <path d="M530,205 C620,205 660,170 668,126" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <path d="M280,130 C280,145 285,150 300,156" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
     <text x="300" y="146" class="small t-hot">trampoline reads it</text>
@@ -107,7 +112,7 @@
       <line x1="140" y1="92" x2="186" y2="100" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
     </svg>
     <h4>Linked: the OS checks first</h4>
-    <p>The import table names each function. One missing name, and the OS stops the program before <code>main</code>, with a system error. The program never gets to explain.</p>
+    <p>The import table names each function. One missing name, and the OS stops the program before <code>main</code>, with a system error. The program never gets to explain. (On Linux, a program can be built to look names up late. Then it stops at the first call instead.)</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="A program that loads the loader at run time opens the library in main, reads its version, and asks for each function by name. It can stop with its own clear message.">
@@ -221,7 +226,7 @@
   </div>
 </div>
 
-<p>How much does the jump cost? A few nanoseconds: a load, an indirect jump, and a cache line that is usually warm. A frame that records ten thousand commands pays tens of microseconds. A GPU-driven renderer records few commands per frame (one indirect draw draws thousands of objects), so there the saving is small. The table is worth having mostly for correctness with several devices.</p>
+<p>How much does the jump cost? volk's documentation says that this overhead can be as high as 7%, depending on the driver and the program. It is small when a program makes few calls. A GPU-driven renderer is such a program: one indirect draw can draw thousands of objects. There the table is worth having mostly because it is right with several devices.</p>
 
 <div class="callout rule">
   <strong>Make the wrong call impossible</strong>
@@ -230,7 +235,41 @@
 
 <h2 id="versions"><span class="n">5</span>Whose version?</h2>
 
-<p>"Vulkan 1.4" can mean two things. The <b>loader's version</b> (<code>vkEnumerateInstanceVersion</code>) says which instance-level features the instance has. The <b>GPU's version</b> (<code>VkPhysicalDeviceProperties::apiVersion</code>) says which device features and commands its driver has.</p>
+<p>"Vulkan 1.4" can mean two things. The <b>loader's version</b> (<code>vkEnumerateInstanceVersion</code>) says which instance-level features the instance has. The <b>GPU's version</b> (<code>VkPhysicalDeviceProperties::apiVersion</code>) says which device features and commands its driver has. The program has a number too: the highest version it asks for. Each pair is limited by its lower number:</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>what the program asks for</span>
+  <span><i class="mem"></i>the loader</span>
+  <span><i class="gpu"></i>the GPU's driver</span>
+  <span><i class="ok"></i>what the program can use</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 252" role="img" aria-label="Bars on a scale of versions from 1.0 to 1.4. Top pair: the program asks for 1.4 and the loader has 1.3, so instance features end at 1.3. Bottom pair: the program asks for 1.4 and the GPU has 1.4, so device features end at 1.4.">
+    <path d="M200,26V216M300,26V216M400,26V216M500,26V216M600,26V216" class="grid"/>
+    <text x="200" y="18" class="mid small">1.0</text><text x="300" y="18" class="mid small">1.1</text><text x="400" y="18" class="mid small">1.2</text><text x="500" y="18" class="mid small">1.3</text><text x="600" y="18" class="mid small">1.4</text>
+
+    <text x="186" y="47" class="end small">the program asks for</text>
+    <rect x="200" y="34" width="400" height="18" class="cpu"/>
+    <text x="186" y="71" class="end small">the loader has</text>
+    <rect x="200" y="58" width="300" height="18" class="mem"/>
+    <text x="186" y="95" class="end title">instance features</text>
+    <rect x="200" y="82" width="300" height="18" class="ok"/>
+    <text x="612" y="95" class="small t-ok">the shorter bar: 1.3</text>
+    <line x1="500" y1="52" x2="500" y2="106" class="arrow hot dashed"/>
+
+    <text x="186" y="149" class="end small">the program asks for</text>
+    <rect x="200" y="136" width="400" height="18" class="cpu"/>
+    <text x="186" y="173" class="end small">the GPU's driver has</text>
+    <rect x="200" y="160" width="400" height="18" class="gpu"/>
+    <text x="186" y="197" class="end title">device features</text>
+    <rect x="200" y="184" width="400" height="18" class="ok"/>
+    <text x="612" y="197" class="small t-ok">both reach 1.4</text>
+    <line x1="600" y1="154" x2="600" y2="208" class="arrow hot dashed"/>
+    <text x="400" y="240" class="mid small">The loader's bar is not in the lower group: it does not limit device features.</text>
+  </svg>
+  <figcaption>One machine, two answers. "This machine has Vulkan 1.3" and "this machine has Vulkan 1.4" are both true here: the first is about the loader, the second about the GPU.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">instance features  ≤  min(loader version, apiVersion)</p>
@@ -242,10 +281,10 @@
   </dl>
 </div>
 
-<p>Vulkan 1.4 added only device commands (host image copy, push descriptors, <samp>vkCmdBindIndexBuffer2</samp>, ...), and no new instance or physical-device commands. A device command from <samp>vkGetDeviceProcAddr</samp> comes from the driver, which knows it, even when the loader is older. So a program that loads its functions needs only the loader version of its <b>instance</b> features, and a 1.4 <b>GPU</b>. A linked program needs every name in the loader. Try both:</p>
+<p>Vulkan 1.4 added 19 commands to the core. All 19 are device commands (host image copy, push descriptors, <samp>vkCmdBindIndexBuffer2</samp>, ...); none belongs to an instance or a physical device. A device command from <samp>vkGetDeviceProcAddr</samp> comes from the driver, which knows it, even when the loader is older. So a program that loads its functions needs only the loader version of its <b>instance</b> features, and a 1.4 <b>GPU</b>. A linked program needs every name in the loader. Try both:</p>
 
 <figure class="lab" data-lab="vulkan-start" data-title="Will the program start?">
-  <figcaption>The program uses one 1.4 command, needs a 1.3 loader for its instance features, and needs a 1.4 GPU. Link it, and pick a 1.3 loader: it stops before <code>main</code>. Load it instead: it runs. Then pick a 1.3 GPU or a 1.2 loader and read what it says.</figcaption>
+  <figcaption>The program uses one 1.4 command, needs a 1.3 loader for its instance features, and needs a 1.4 GPU. Change one thing at a time, and read where the start-up stops and what the user sees.</figcaption>
 </figure>
 
 <div class="callout warn">
@@ -253,18 +292,163 @@
   <p>Windows looks for a DLL in the program's own folder before the system folder. A browser, a game launcher or a tool may ship its own <samp>vulkan-1.dll</samp> next to its executable, and an old one there wins for that program. The system's loader comes with the GPU driver and is usually new.</p>
 </div>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="example"><span class="n">6</span>Worked example: one start-up by hand</h2>
 
-<dl class="pitfalls">
-  <div><dt>The program does not start, with a system error about an entry point</dt><dd>It is linked against the loader and uses a function this loader does not have. Load the functions at run time instead, and check the version yourself.</dd></div>
-  <div><dt>A link error for every <code>vk...</code> function</dt><dd>The header declared prototypes (no <code class="lang-text">VK_NO_PROTOTYPES</code>) and the code called them, but nothing links the loader. Call through the loaded pointers or the device table.</dd></div>
-  <div><dt>A function pointer is null</dt><dd>Its extension or version was not enabled when the instance or device was made, or the loader or driver does not have it. Enable it first, and check for null.</dd></div>
-  <div><dt>The window's surface belongs to another loader</dt><dd>A windowing library (SDL, GLFW) may open the loader itself. If the program opens another copy, by another name or path, the surface and the instance come from two libraries. Take the windowing library's <code>vkGetInstanceProcAddr</code>, or give it yours.</dd></div>
-  <div><dt>The loader is not found on macOS</dt><dd><samp>libvulkan.dylib</samp> lives in <samp>/usr/local/lib</samp> after the SDK's system install, and the dynamic linker may not search there for a plain name. Try that path too, or set <samp>DYLD_LIBRARY_PATH</samp>.</dd></div>
-  <div><dt>Calls are slow only with validation</dt><dd>With layers on, a device pointer leads to the first layer, which checks the call. That is expected; the table still skips the loader's trampoline.</dd></div>
-</dl>
+<p>This is the start state of <a href="#versions">the lab</a>: a 1.3 loader and a 1.4 GPU. Let their full versions be 1.3.275 and 1.4.303. The program uses the 1.4 command <code>vkCopyMemoryToImage</code>.</p>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
+<p>Vulkan packs a version into one 32-bit number, so a program can compare two versions with one comparison:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="A 32-bit number split into four fields: variant, 3 bits, value 0; major, 7 bits, value 1; minor, 10 bits, value 3; patch, 12 bits, value 275.">
+    <rect x="28"  y="34" width="66"  height="44" class="box"/>
+    <rect x="94"  y="34" width="154" height="44" class="mem"/>
+    <rect x="248" y="34" width="220" height="44" class="mem"/>
+    <rect x="468" y="34" width="264" height="44" class="mem"/>
+    <text x="61"  y="61" class="mid big">0</text>
+    <text x="171" y="61" class="mid big">1</text>
+    <text x="358" y="61" class="mid big">3</text>
+    <text x="600" y="61" class="mid big">275</text>
+    <text x="61"  y="24" class="mid small">variant</text>
+    <text x="171" y="24" class="mid small">major</text>
+    <text x="358" y="24" class="mid small">minor</text>
+    <text x="600" y="24" class="mid small">patch</text>
+    <text x="61"  y="96" class="mid small">3 bits</text>
+    <text x="171" y="96" class="mid small">7 bits</text>
+    <text x="358" y="96" class="mid small">10 bits</text>
+    <text x="600" y="96" class="mid small">12 bits</text>
+    <text x="171" y="114" class="mid small mono">1 · 2²²</text>
+    <text x="358" y="114" class="mid small mono">3 · 2¹²</text>
+    <text x="600" y="114" class="mid small mono">275</text>
+    <text x="380" y="142" class="mid mono">4,194,304 + 12,288 + 275 = 4,206,867</text>
+  </svg>
+  <figcaption>Version 1.3.275 as the loader returns it. The larger field stands to the left, so a newer version is always a larger number. (The variant is 0 for Vulkan itself.)</figcaption>
+</figure>
+
+<p>Now the same program starts twice on this machine, once linked and once loaded:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Linked</th><th>Loaded</th></tr>
+  <tr><td>1. The OS reads the import table</td><td>It asks the 1.3 loader for <code>vkCopyMemoryToImage</code>. The loader has no such name. <b class="c-bad">The program stops here</b></td><td>The table names nothing from the loader. <b class="c-ok">Go on</b></td></tr>
+  <tr><td>2. The loader's version against 1.3.0</td><td>–</td><td>4,206,867 ≥ 4,206,592. <b class="c-ok">Go on</b></td></tr>
+  <tr><td>3. Create an instance, asking for 1.4</td><td>–</td><td>Instance features: min(1.3, 1.4) = 1.3, which is all it needs. <b class="c-ok">Go on</b></td></tr>
+  <tr><td>4. The GPU's version against 1.4.0</td><td>–</td><td>4,210,991 ≥ 4,210,688. <b class="c-ok">Go on</b></td></tr>
+  <tr><td>5. Ask for <code>vkCopyMemoryToImage</code></td><td>–</td><td><samp>vkGetDeviceProcAddr</samp> gets it from the 1.4 driver: a valid pointer. <b class="c-ok">It runs</b></td></tr>
+</table>
+</div>
+
+<p>Nothing was missing on this machine. The linked program stopped because it asked the wrong library for a function it could have had.</p>
+
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A system error window: entry point not found. The program's main function was never reached.">
+      <rect x="30" y="16" width="180" height="62" rx="6" class="paper"/>
+      <rect x="30" y="16" width="180" height="18" rx="6" class="bad"/>
+      <text x="120" y="29" class="mid small">system error</text>
+      <text x="120" y="60" class="mid small">entry point not found</text>
+      <rect x="80" y="92" width="80" height="26" rx="5" class="ghost"/>
+      <text x="120" y="109" class="mid small t-faint">main()</text>
+    </svg>
+    <h4>The program does not start</h4>
+    <p>It is linked against the loader and uses a function this loader does not have.</p>
+    <p class="cost"><b>Fix:</b> load the functions at run time, and check the version yourself.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The linker looks for the body of vkCmdDraw and finds none.">
+      <rect x="14" y="40" width="92" height="44" rx="6" class="cpu"/>
+      <text x="60" y="58" class="mid small">your code</text>
+      <text x="60" y="75" class="mid small mono">vkCmdDraw</text>
+      <line x1="106" y1="62" x2="146" y2="62" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <rect x="150" y="40" width="76" height="44" rx="6" class="ghost"/>
+      <text x="188" y="66" class="mid small t-bad">no body</text>
+      <text x="120" y="112" class="mid small">unresolved symbol</text>
+    </svg>
+    <h4>A link error for every <code>vk...</code> function</h4>
+    <p>The header declared the functions, the code called them, and nothing links the loader.</p>
+    <p class="cost"><b>Fix:</b> define <code class="lang-text">VK_NO_PROTOTYPES</code>, and call through the loaded pointers or the device table.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A table of functions: two entries hold a pointer, the third one is null.">
+      <rect x="30" y="16" width="180" height="30" class="gpu"/>
+      <rect x="30" y="46" width="180" height="30" class="gpu"/>
+      <rect x="30" y="76" width="180" height="30" class="bad"/>
+      <text x="40" y="35" class="small mono">vkCmdDraw</text><text x="200" y="35" class="end small">→ driver</text>
+      <text x="40" y="65" class="small mono">vkQueueSubmit2</text><text x="200" y="65" class="end small">→ driver</text>
+      <text x="40" y="95" class="small mono">vkCmdXyzEXT</text><text x="200" y="95" class="end small t-bad">null</text>
+    </svg>
+    <h4>A function pointer is null</h4>
+    <p>Its extension or version was not enabled when the instance or device was made, or the driver does not have it.</p>
+    <p class="cost"><b>Fix:</b> enable it first, and test for null before the first call.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The windowing library opened one copy of the loader and the program opened another. The surface comes from the first, the instance from the second.">
+      <rect x="12" y="14" width="96" height="32" rx="5" class="box"/><text x="60" y="34" class="mid small">loader, copy 1</text>
+      <rect x="132" y="14" width="96" height="32" rx="5" class="box"/><text x="180" y="34" class="mid small">loader, copy 2</text>
+      <line x1="60" y1="46" x2="60" y2="78" class="arrow" marker-end="url(#ah)"/>
+      <line x1="180" y1="46" x2="180" y2="78" class="arrow" marker-end="url(#ah)"/>
+      <rect x="12" y="82" width="96" height="32" rx="5" class="mem"/><text x="60" y="102" class="mid small">surface</text>
+      <rect x="132" y="82" width="96" height="32" rx="5" class="cpu"/><text x="180" y="102" class="mid small">instance</text>
+      <text x="120" y="102" class="mid title t-bad">≠</text>
+    </svg>
+    <h4>The surface belongs to another loader</h4>
+    <p>A windowing library (SDL, GLFW) may open the loader itself. A second copy, by another name or path, makes a surface your instance does not know.</p>
+    <p class="cost"><b>Fix:</b> use one <code>vkGetInstanceProcAddr</code>: take the library's, or give it yours.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program asks for libvulkan.dylib. The dynamic linker looks in its own folders, and the file lies in /usr/local/lib.">
+      <text x="120" y="20" class="mid small mono">libvulkan.dylib ?</text>
+      <line x1="90" y1="28" x2="62" y2="54" class="arrow" marker-end="url(#ah)"/>
+      <line x1="150" y1="28" x2="178" y2="54" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <rect x="10" y="58" width="92" height="44" rx="5" class="ghost"/>
+      <text x="56" y="78" class="mid small">searched:</text><text x="56" y="94" class="mid small">not there</text>
+      <rect x="112" y="58" width="120" height="44" rx="5" class="mem"/>
+      <text x="172" y="78" class="mid small mono">/usr/local/lib</text><text x="172" y="94" class="mid small">not searched</text>
+    </svg>
+    <h4>The loader is not found on macOS</h4>
+    <p>The SDK's system install puts <samp>libvulkan.dylib</samp> in <samp>/usr/local/lib</samp>, and the dynamic linker may not look there for a plain name.</p>
+    <p class="cost"><b>Fix:</b> try the full path too.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two paths to the driver. With layers off the call goes straight to it. With validation on it goes through the layer, which checks each call.">
+      <text x="14" y="22" class="small">layers off</text>
+      <rect x="14" y="30" width="56" height="26" rx="5" class="cpu"/><text x="42" y="47" class="mid small">call</text>
+      <line x1="70" y1="43" x2="162" y2="43" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <rect x="166" y="30" width="60" height="26" rx="5" class="gpu"/><text x="196" y="47" class="mid small">driver</text>
+      <text x="14" y="82" class="small">validation on</text>
+      <rect x="14" y="90" width="56" height="26" rx="5" class="cpu"/><text x="42" y="107" class="mid small">call</text>
+      <line x1="70" y1="103" x2="84" y2="103" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="88" y="90" width="58" height="26" rx="5" class="bad"/><text x="117" y="107" class="mid small">checks</text>
+      <line x1="146" y1="103" x2="162" y2="103" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="166" y="90" width="60" height="26" rx="5" class="gpu"/><text x="196" y="107" class="mid small">driver</text>
+    </svg>
+    <h4>The calls measure slow</h4>
+    <p>With validation on, a device pointer leads to the layer, which checks every call. That is its job.</p>
+    <p class="cost"><b>Fix:</b> turn the layers off before you measure time.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A user's machine has a 1.3 loader and a 1.4 GPU. Your linked program does not start there. The user updates only the loader, to 1.4. Does the program start? And would a loaded program need the update?</summary>
+  <p>Yes, it starts: the missing name is now in the loader. The loaded program needs no update. The missing function is a device command, and it gets that one from the driver, which has had it all along. Set both machines in <a href="#versions">the lab</a>.</p>
+</details>
+
+<details class="quiz">
+  <summary>A program makes two devices, A and then B, and loads the global function pointers from each with <samp>vkGetDeviceProcAddr</samp>. It works on a machine with one GPU. Why does that prove nothing?</summary>
+  <p>The second load overwrites the first, so A's command buffers go to B's functions. With one GPU, both devices have the same driver, and the wrong pointers are the right ones by luck. With two drivers, one driver gets a command buffer that the other one made. A table per device is right on every machine.</p>
+</details>
+
+<details class="quiz">
+  <summary>A future Vulkan version adds a new function that takes a physical device. Can a loaded program use it with an older loader, as it can use <code>vkCopyMemoryToImage</code>?</summary>
+  <p>Not by its version alone. A function on a physical device is an instance function: it goes through the loader, and the instance's features end at the loader's version. The trick with the older loader works only for device functions, which the driver answers for.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
 
 <p>Nothing in RASM links the loader. volk opens it when the device starts, with a window or without one, and each <code>VulkanDevice</code> keeps its own table of device functions. SDL never opens a loader: a window reaches the device as native handles, and RASM makes the surface itself with its own instance.</p>
 
@@ -315,7 +499,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Link or load</td><td>Load, with volk (vcpkg port <samp>volk</samp>). No executable imports <samp>vulkan-1.dll</samp> or <samp>libvulkan</samp>; CI checks every executable and DLL of the build with <samp>llvm-objdump</samp> and <samp>otool</samp>.</td></tr>
+  <tr><td>Link or load</td><td>Load, with volk (vcpkg port <samp>volk</samp>). No executable imports <samp>vulkan-1.dll</samp> or <samp>libvulkan</samp>; CI checks the executables and DLLs of the tests and the examples with <samp>llvm-objdump</samp> and <samp>otool</samp>.</td></tr>
   <tr><td>Which loader</td><td><code>volkInitialize</code>, with a window or headless; on macOS it tries <samp>/usr/local/lib/libvulkan.dylib</samp> too. The surface comes from the window's <code>NativeWindow</code> through that loader (<code>createVulkanSurface</code>), so no windowing library opens a second copy.</td></tr>
   <tr><td>Versions</td><td>The loader must be 1.3 or newer and the GPU 1.4. Each check logs the version it found. A 1.3 loader runs RASM, as the image tests show on CI's runner.</td></tr>
   <tr><td>Global and instance functions</td><td>volk's globals, one set per process, loaded with <code>volkLoadInstanceOnly</code>. They are trampolines, so a second instance does not break them.</td></tr>
@@ -325,13 +509,15 @@
 </table>
 </div>
 
-<p>In <code>examples/05_city</code> (headless, Release, RTX 3060), the CPU time to record a frame's commands (the self time of <code>RenderGraph::execute</code>) went down a little when the device calls left the trampoline, within the run-to-run noise of 5 to 8%:</p>
+<p>What does the table save? This is the CPU time to record one frame of <code>examples/05_city</code> (the self time of <code>RenderGraph::execute</code>; headless, Release, RTX 3060), with the calls going each way:</p>
 
 <div class="stats">
   <div><b>0.204 ms</b><span>recording, through the trampoline</span><small>mean of two 9.5 s captures: 0.208 and 0.199</small></div>
   <div><b>0.194 ms</b><span>recording, through the device table</span><small>mean of two captures: 0.195 and 0.193</small></div>
   <div><b>1.32 ms</b><span>frame time, both ways</span><small>the frame is bound by the GPU wait, not by the calls</small></div>
 </div>
+
+<p>The difference is 0.010 ms, or 5%. Two runs of the same build differ by 5 to 8%, so this scene cannot show a gain. RASM keeps the table because it is right with several devices.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -354,9 +540,11 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Khronos, "Architecture of the Vulkan Loader Interfaces" (LoaderInterfaceArchitecture.md in the Vulkan-Loader repository).</li>
-  <li>volk, "Meta loader for Vulkan API" (its README: tables, <code class="lang-text">VOLK_NO_DEVICE_PROTOTYPES</code>).</li>
-  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="headless-readback.html">Headless rendering and readback</a>, <a href="image-tests.html">Image tests</a>.</li>
+  <li>Khronos, <a href="https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderInterfaceArchitecture.md">Architecture of the Vulkan Loader Interfaces</a>: dispatch tables, trampolines and call chains, by the loader's authors.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/initialization.html">Initialization</a>: which function returns which pointer, and what <code>apiVersion</code> means.</li>
+  <li><a href="https://github.com/zeux/volk">volk</a>, "Meta loader for Vulkan API": tables, <code class="lang-text">VOLK_NO_DEVICE_PROTOTYPES</code>, and the 7%.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order">Dynamic-link library search order</a>: why a loader beside the executable wins.</li>
+  <li><a href="platform-layer.html">The platform layer</a>, <a href="headless-readback.html">Headless rendering and readback</a>, <a href="image-tests.html">Image tests</a>.</li>
 </ul>
 
 </main>

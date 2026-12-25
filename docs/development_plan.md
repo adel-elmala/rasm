@@ -63,9 +63,9 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A present mode in the config, so vsync can be turned off, with FIFO as the default (`B21`). D3D12 and Dawn on Windows: **[CI]**. The crash behind `B21` was seen only with NVIDIA's overlay on, and its cause is not known: the docs say so until someone can test again **[hardware]**.
 - [x] Tracy off in a shipped build (first part of `D16`): the CMake option `RASM_TRACY`, on only in the presets.
 - [x] A test report anyone can send: one script (`tools/test_report.py`) that runs every example headless and packs images, messages and GPU facts, and the platform report form takes its file. This is how RASM reaches AMD, Intel and Linux desktops.
-- [ ] Prebuilt examples on the release page, so RASM can be tried without a build: macOS, and Windows from CI **[CI]**.
+- [x] Prebuilt examples for the release page, so RASM can be tried without a build: `tools/package_examples.py`, and a workflow that makes the macOS and Windows zips **[CI]**. They go up with release 0.2.0.
 - [ ] A vcpkg port in a registry of RASM's own. The official registry cannot take it yet, because RASM changes four other ports (Dawn, Dear ImGui, metal-cpp, tinygltf).
-- [ ] Release 0.2.0 with all four backends and upgrade notes, which say on which real GPUs each backend last ran.
+- [ ] Release 0.2.0 with all four backends and upgrade notes, which say on which real GPUs each backend last ran. First settle the bunny model's license, which is not known: find it, or replace the model.
 
 **Done when:** CI is green on Windows, macOS and Linux; 0.2.0 is out; and a small project outside the repo builds against the port on all three systems (Windows and Linux in CI).
 
@@ -179,8 +179,8 @@ RASM draws triangles and does not read STEP or other CAD formats: the applicatio
 
 A "G" item is taken after the items of the phase it names, and before the next phase. One PR changes one page, or a few short ones.
 
-- [ ] **G1, with phase 7.** The bar goes into the `sync-docs` skill, and `docsync.py check` tests what a script can (1, 3, 4, 6), only on pages that `SECTIONS` marks as meeting the bar. `shadow-mapping`, the model page, meets it first, and the owner approves it before any other page changes.
-- [ ] **G2, with phase 7.** The thinnest pages, one by one: `shader-warmup`, `gpu-sorting`, `texture-uploads`, `library-copies`, `vulkan-loader`, `attachments-root-motion`, `reference-grid`, `skinning`, `texture-compression`, `terrain`, `taa`.
+- [x] **G1, with phase 7.** The bar goes into the `sync-docs` skill, and `docsync.py check` tests what a script can (1, 3, 4, 6), only on pages that `SECTIONS` marks as meeting the bar. `shadow-mapping`, the model page, meets it first, and the owner approved it on 2026-12-25.
+- [x] **G2, with phase 7.** The thinnest pages, one by one: `shader-warmup`, `gpu-sorting`, `texture-uploads`, `library-copies`, `vulkan-loader`, `attachments-root-motion`, `reference-grid`, `skinning`, `texture-compression`, `terrain`, `taa`.
 - [ ] **G3, with phase 8.** Three groups:
   - [ ] The engine tour (3 pages).
   - [ ] The foundations (18 pages, less those done in G2). Phase and PR history is removed from `graphics-apis-rhi`, `webgpu` and `d3d12`, and the long "In RASM" parts of the last two get shorter.

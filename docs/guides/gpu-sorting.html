@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sorting on the GPU · RASM</title>
 <meta name="description" content="How thousands of GPU threads sort a list together: sort keys and ties, the bitonic sorting network, its steps as compute dispatches, blocks in shared memory, padding to a power of two when only the GPU knows the count, radix sort, and how RASM sorts its see-through draws.">
-<meta name="rasm-sources" content="shaders/passes/sort.slang src/renderer/blendSort.cpp src/renderer/blendSort.h src/renderer/gpuScene.cpp src/renderer/gpuScene.h shaders/lib/core.slang src/renderer/uberMaterialTypes.h">
+<meta name="rasm-sources" content="shaders/passes/sort.slang src/renderer/blendSort.cpp src/renderer/blendSort.h shaders/passes/particles.slang src/renderer/particles.cpp src/renderer/picking.cpp shaders/lib/vector.slang src/renderer/gpuScene.cpp src/renderer/gpuScene.h shaders/lib/core.slang src/renderer/uberMaterialTypes.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -20,6 +20,7 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -29,7 +30,12 @@
 
 <p class="eyebrow">Culling and the frame</p>
 <h1>Sorting on the GPU</h1>
-<p class="lead">A GPU-driven renderer decides on the GPU what to draw, so when the draws must be in an order (see-through surfaces back to front, for example), the GPU has to sort them too. A CPU sort compares and moves one pair at a time. A GPU sort needs a plan where thousands of threads each compare one pair, all at the same time, with no thread waiting for another. This page explains the <b>bitonic sort</b>, the classic such plan, and how it maps to compute dispatches. The <a href="#in-rasm">last part</a> shows how RASM sorts its see-through draws.</p>
+<p class="lead">A GPU-driven renderer decides on the GPU what to draw. Some draws must come in an order: see-through surfaces, for example, are drawn from back to front. So the GPU has to sort them too. A CPU sort compares and moves one pair at a time. A GPU sort needs a plan where thousands of threads each compare one pair at the same time. This page explains the <b>bitonic sort</b>, the classic such plan, and how it becomes compute dispatches. The <a href="#in-rasm">last part</a> shows how RASM sorts its see-through draws.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can thousands of threads sort one list together, when no thread knows what the others find?</p>
+  <p><b>Read first</b> <a href="gpu-sync.html">GPU synchronization</a> (why a dispatch must wait for the one before it) and <a href="stream-compaction.html">Stream compaction</a> (how the GPU makes a list whose length only it knows).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -38,7 +44,7 @@
     <li>A <b>sorting network</b> is a fixed list of compare-and-swap steps. It does not depend on the data, so every step can run one thread per pair.</li>
     <li>The <b>bitonic</b> network sorts <var>n</var> = 2<sup>m</sup> keys in <var>m</var>(<var>m</var> + 1) / 2 steps of <var>n</var> / 2 compares each.</li>
     <li>Steps that compare keys close together run inside one workgroup, in <b>shared memory</b>; steps with a long distance need a dispatch of their own and a barrier.</li>
-    <li>When only the GPU knows how many items there are, sort a fixed <b>power of two</b> and give the missing items the largest key: they end up last.</li>
+    <li>When only the GPU knows how many items there are, sort a fixed <b>power of two</b> of keys. The places without an item get the largest key, so they end up last.</li>
     <li>For very many keys a <b>radix sort</b> does less work; for a few thousand, bitonic is simple and fast.</li>
   </ul>
 </div>
@@ -74,16 +80,101 @@
   <figcaption>A key is (order, index). The index breaks ties, so two runs with the same input give the same output, which matters for blending: a different order of equal-depth panes would flicker.</figcaption>
 </figure>
 
+<p>The order here is a depth, a floating-point number, and the largest must come first. One integer can say both. Read the float's 32 bits as an integer, then flip every bit:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 178" role="img" aria-label="Three depths, 2, 5 and 9. Read as integers their bits are 40000000, 40A00000 and 41100000 in hexadecimal, which grow with the depth. With every bit flipped they are BFFFFFFF, BF5FFFFF and BEEFFFFF, which fall with the depth, so 9 has the smallest key and comes first.">
+    <text x="20" y="46" class="title">depth</text>
+    <text x="20" y="98" class="title">its bits</text>
+    <text x="20" y="150" class="title">bits flipped</text>
+    <rect x="150" y="26" width="150" height="30" rx="4" class="mem"/><text x="225" y="46" class="mid mono">2.0</text>
+    <rect x="330" y="26" width="150" height="30" rx="4" class="mem"/><text x="405" y="46" class="mid mono">5.0</text>
+    <rect x="510" y="26" width="150" height="30" rx="4" class="mem"/><text x="585" y="46" class="mid mono">9.0</text>
+    <rect x="150" y="78" width="150" height="30" rx="4" class="box"/><text x="225" y="98" class="mid mono">0x40000000</text>
+    <rect x="330" y="78" width="150" height="30" rx="4" class="box"/><text x="405" y="98" class="mid mono">0x40A00000</text>
+    <rect x="510" y="78" width="150" height="30" rx="4" class="box"/><text x="585" y="98" class="mid mono">0x41100000</text>
+    <rect x="150" y="130" width="150" height="30" rx="4" class="gpu"/><text x="225" y="150" class="mid mono">0xBFFFFFFF</text>
+    <rect x="330" y="130" width="150" height="30" rx="4" class="gpu"/><text x="405" y="150" class="mid mono">0xBF5FFFFF</text>
+    <rect x="510" y="130" width="150" height="30" rx="4" class="gpu"/><text x="585" y="150" class="mid mono">0xBEEFFFFF</text>
+    <path d="M225,56V78M405,56V78M585,56V78M225,108V130M405,108V130M585,108V130" class="arrow"/>
+    <text x="315" y="98" class="mid big">&lt;</text><text x="495" y="98" class="mid big">&lt;</text>
+    <text x="315" y="150" class="mid big">&gt;</text><text x="495" y="150" class="mid big">&gt;</text>
+    <text x="672" y="146" class="small t-ok">smallest:</text><text x="672" y="160" class="small t-ok">sorts first</text>
+  </svg>
+  <figcaption>The bits of a float hold the exponent before the fraction, so for numbers of 0 and more a larger float is a larger integer.</figcaption>
+</figure>
+
 <div class="callout">
   <strong>A float as a sortable integer</strong>
-  <p>For a float that is 0 or more, its bits read as an unsigned integer grow with the float. So <code>asuint(depth)</code> sorts like the depth. To sort far first with an ascending sort, use the complement, <code>~asuint(depth)</code>.</p>
+  <p>For a float that is 0 or more, <code>asuint(depth)</code> sorts like the depth. To sort far first with an ascending sort, use <code>~asuint(depth)</code>. A negative float breaks the rule: its sign is the highest bit, so it reads as a very large integer.</p>
 </div>
 
 <h2 id="network"><span class="n">2</span>Sorting networks</h2>
 
-<p>A <b>compare-and-swap</b> looks at two places and swaps them if they are out of order. A <b>sorting network</b> is a fixed list of such compares, grouped into <b>steps</b>; the compares of one step touch different places, so they can all run at once. Whatever the input, after the last step the list is sorted.</p>
+<p>The basic move of a sort is a <b>compare-and-swap</b>: look at two places, and swap their keys if they are out of order. A CPU sort does one after another, and what it does next depends on what it just found. Threads cannot work like that. They need compares that do not touch the same place.</p>
 
-<p>The <b>bitonic</b> network builds bigger and bigger sorted pieces. A merge of size <var>k</var> (2, 4, 8, …) takes two sorted halves that run in opposite directions, a <b>bitonic</b> sequence, and turns it into one sorted piece, in steps of distance <var>j</var> = <var>k</var>/2, <var>k</var>/4, …, 1. In each step, place <var>i</var> is compared with place <var>i</var> + <var>j</var>; the piece sorts up when bit <var>k</var> of <var>i</var> is 0 and down when it is 1, so the next merge again gets two halves in opposite directions.</p>
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Eight places. A chain of compares runs along them, each one starting at the place where the last one ended, so they have to run one after another.">
+      <path d="M31,60V36H66V60M72,60V46H104V60M110,60V36H142V60M148,60V46H180V60M186,60V36H218V60M224,60V46H256V60M262,60V36H297V60" class="arrow bad"/>
+      <rect x="16" y="62" width="30" height="26" class="mem"/><rect x="54" y="62" width="30" height="26" class="mem"/><rect x="92" y="62" width="30" height="26" class="mem"/><rect x="130" y="62" width="30" height="26" class="mem"/><rect x="168" y="62" width="30" height="26" class="mem"/><rect x="206" y="62" width="30" height="26" class="mem"/><rect x="244" y="62" width="30" height="26" class="mem"/><rect x="282" y="62" width="30" height="26" class="mem"/>
+      <text x="49" y="26" class="mid small t-bad">1</text><text x="87" y="26" class="mid small t-bad">2</text><text x="125" y="26" class="mid small t-bad">3</text><text x="163" y="26" class="mid small t-bad">4</text><text x="201" y="26" class="mid small t-bad">5</text><text x="239" y="26" class="mid small t-bad">6</text><text x="277" y="26" class="mid small t-bad">7</text>
+      <text x="160" y="116" class="mid small">7 compares, one after another</text>
+    </svg>
+    <h4>A chain</h4>
+    <p>Each compare needs the result of the one before. More threads do not help.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same eight places. Four compares join four separate pairs, so they can run at the same time.">
+      <path d="M31,60V36H69V60M107,60V36H145V60M183,60V36H221V60M259,60V36H297V60" class="arrow gpu"/>
+      <rect x="16" y="62" width="30" height="26" class="mem"/><rect x="54" y="62" width="30" height="26" class="mem"/><rect x="92" y="62" width="30" height="26" class="mem"/><rect x="130" y="62" width="30" height="26" class="mem"/><rect x="168" y="62" width="30" height="26" class="mem"/><rect x="206" y="62" width="30" height="26" class="mem"/><rect x="244" y="62" width="30" height="26" class="mem"/><rect x="282" y="62" width="30" height="26" class="mem"/>
+      <text x="50" y="26" class="mid small t-gpu">thread 0</text><text x="126" y="26" class="mid small t-gpu">thread 1</text><text x="202" y="26" class="mid small t-gpu">thread 2</text><text x="278" y="26" class="mid small t-gpu">thread 3</text>
+      <text x="160" y="116" class="mid small">4 compares, all at once</text>
+    </svg>
+    <h4>One step</h4>
+    <p>Each place belongs to one pair, and each pair to one thread. No thread waits.</p>
+  </div>
+</div>
+
+<p>A <b>sorting network</b> is a fixed list of such <b>steps</b>. After its last step the list is sorted, whatever it was at the start. The compares are chosen before anybody has seen the keys.</p>
+
+<p>The <b>bitonic</b> network is one of them. Its main move is a merge. Take two sorted halves, one that rises and one that falls. Such a list is called <b>bitonic</b>. Look what one step does to it:</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>left half</span>
+  <span><i class="mem"></i>right half</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="Bars of eight keys. Before: 1, 3, 6, 8 rise and 7, 5, 4, 2 fall. Each key of the left half is compared with the key at the same place of the right half, and the smaller one goes left. After: 1, 3, 4, 2 on the left and 7, 5, 6, 8 on the right. Every key on the left is smaller than every key on the right.">
+    <text x="181" y="18" class="mid title">Before: rises, then falls</text>
+    <text x="579" y="18" class="mid title">After one step</text>
+    <rect x="30" y="182" width="30" height="14" class="gpu"/><text x="45" y="177" class="mid mono small">1</text>
+    <rect x="68" y="154" width="30" height="42" class="gpu"/><text x="83" y="149" class="mid mono small">3</text>
+    <rect x="106" y="112" width="30" height="84" class="gpu"/><text x="121" y="107" class="mid mono small">6</text>
+    <rect x="144" y="84" width="30" height="112" class="gpu"/><text x="159" y="79" class="mid mono small">8</text>
+    <rect x="182" y="98" width="30" height="98" class="mem"/><text x="197" y="93" class="mid mono small">7</text>
+    <rect x="220" y="126" width="30" height="70" class="mem"/><text x="235" y="121" class="mid mono small">5</text>
+    <rect x="258" y="140" width="30" height="56" class="mem"/><text x="273" y="135" class="mid mono small">4</text>
+    <rect x="296" y="168" width="30" height="28" class="mem"/><text x="311" y="163" class="mid mono small">2</text>
+    <rect x="428" y="182" width="30" height="14" class="gpu"/><text x="443" y="177" class="mid mono small">1</text>
+    <rect x="466" y="154" width="30" height="42" class="gpu"/><text x="481" y="149" class="mid mono small">3</text>
+    <rect x="504" y="140" width="30" height="56" class="gpu"/><text x="519" y="135" class="mid mono small">4</text>
+    <rect x="542" y="168" width="30" height="28" class="gpu"/><text x="557" y="163" class="mid mono small">2</text>
+    <rect x="580" y="98" width="30" height="98" class="mem"/><text x="595" y="93" class="mid mono small">7</text>
+    <rect x="618" y="126" width="30" height="70" class="mem"/><text x="633" y="121" class="mid mono small">5</text>
+    <rect x="656" y="112" width="30" height="84" class="mem"/><text x="671" y="107" class="mid mono small">6</text>
+    <rect x="694" y="84" width="30" height="112" class="mem"/><text x="709" y="79" class="mid mono small">8</text>
+    <path d="M45,200V212H197V200M83,200V218H235V200M121,200V224H273V200M159,200V230H311V200" class="arrow"/>
+    <line x1="350" y1="130" x2="410" y2="130" class="arrow thick" marker-end="url(#ah)"/>
+    <line x1="576" y1="60" x2="576" y2="206" class="dashed"/>
+    <text x="499" y="222" class="mid small">all 4 or less</text>
+    <text x="651" y="222" class="mid small">all 5 or more</text>
+  </svg>
+  <figcaption>Four compares, one per bracket, sorted out which keys belong left and which belong right. And each half is again a list that rises and then falls, or falls and then rises. So the same step works on each half, with half the distance.</figcaption>
+</figure>
+
+<p>Repeat that until the distance is 1, and the merge is done. Small merges make the sorted halves for larger ones: first pairs, then pieces of 4, then of 8. The whole network for 8 keys:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="The bitonic network for 8 keys: 8 horizontal wires, and 6 steps of vertical compares. Merge 2 has one step of distance 1; merge 4 has steps of distance 2 and 1; merge 8 has steps of distance 4, 2 and 1. Green compares sort up, amber compares sort down.">
@@ -136,24 +227,31 @@
   <figcaption>The bitonic network for 8 keys. Each arrow is one compare: after it, the smaller key is at the arrow's tail and the larger at its head (green: up, amber: down). One step's compares touch different places, so a step is one parallel pass.</figcaption>
 </figure>
 
+<p>Now the rule in numbers. A merge of size <var>k</var> (2, 4, 8, …) runs steps of distance <var>j</var> = <var>k</var>/2, <var>k</var>/4, …, 1. In each step, place <var>i</var> is compared with place <var>i</var> + <var>j</var>. The piece sorts up when bit <var>k</var> of <var>i</var> is 0 and down when it is 1. So the pieces take turns, and the next merge again gets two halves in opposite directions.</p>
+
 <div class="formula">
   <p class="eq">steps = m (m + 1) / 2,  for n = 2<sup>m</sup> keys</p>
   <dl>
     <dt>compares per step</dt><dd><var>n</var> / 2, one per thread.</dd>
     <dt>8 keys</dt><dd>6 steps. 1024 keys: 55 steps. 4096 keys: 78 steps.</dd>
-    <dt>total work</dt><dd>about <var>n</var> log² <var>n</var> / 4 compares: more than a good CPU sort's <var>n</var> log <var>n</var>, but all in parallel.</dd>
+    <dt>total work</dt><dd>about <var>n</var> log² <var>n</var> / 4 compares, with the logarithm to base 2. That is more than the <var>n</var> log <var>n</var> of a good CPU sort, but a whole step runs at once.</dd>
   </dl>
 </div>
 
-<p>Step through it with your own keys:</p>
+<p>Step through it:</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>sorts up: the larger key goes right</span>
+  <span><i class="mem"></i>sorts down: the larger key goes left</span>
+</div>
 
 <figure class="lab" data-lab="bitonic-steps" data-title="Run the bitonic network">
-  <figcaption>Press "Next step" and watch which pairs are compared. Change the step slider to go back. After the last step the keys are sorted, whatever you started with; "Shuffle" starts again.</figcaption>
+  <figcaption>Move the slider one step at a time and guess the bars before they change. Then do the two tasks above. The start keys are the ones the <a href="#example">worked example</a> sorts by hand.</figcaption>
 </figure>
 
 <h2 id="dispatches"><span class="n">3</span>Steps as dispatches</h2>
 
-<p>Every step must see the result of the step before it, everywhere in the list. On a GPU that means a <b>barrier</b> between steps. Inside one workgroup a barrier is cheap: the group's threads sync on shared memory. Across workgroups it means ending the dispatch, a memory barrier, and a new dispatch.</p>
+<p>Every step must see the result of the step before it, everywhere in the list. On a GPU that means a <b>barrier</b> between steps. How expensive it is depends on who has to wait. A <b>workgroup</b> is a set of threads that share a small, fast memory (<b>shared memory</b>), and a barrier among them is cheap. Between workgroups it means: end the dispatch, a memory barrier, a new dispatch.</p>
 
 <div class="vgrid">
   <div class="vcard good">
@@ -179,16 +277,44 @@
     <svg viewBox="0 0 240 130" role="img" aria-label="A list of 2048 keys takes four dispatches: keys and block sorts, one long step, the short steps of the last merge, and the copy.">
       <rect x="20" y="30" width="44" height="40" rx="4" class="gpu"/><rect x="70" y="30" width="44" height="40" rx="4" class="mem"/><rect x="120" y="30" width="44" height="40" rx="4" class="gpu"/><rect x="170" y="30" width="44" height="40" rx="4" class="box"/>
       <text x="120" y="96" class="mid small">2048 keys, blocks of 1024:</text>
-      <text x="120" y="112" class="mid small">4 dispatches instead of 66</text>
+      <text x="120" y="112" class="mid small">4 dispatches for 66 steps</text>
     </svg>
     <h4>The count</h4>
-    <p>With blocks of <var>B</var> keys, the first <var>log B</var> merges are one dispatch. Each larger merge of size <var>k</var> takes log(<var>k</var>/<var>B</var>) long steps and one short-step dispatch.</p>
+    <p>With blocks of <var>B</var> keys, the first log <var>B</var> merges are one dispatch. Each larger merge of size <var>k</var> takes log(<var>k</var>/<var>B</var>) long steps and one dispatch for the short steps.</p>
   </div>
 </div>
 
+<p>Why not one huge block? Shared memory is small. Vulkan promises only 16 KiB per workgroup. A block of 1024 keys of 8 bytes takes 8 KiB of it.</p>
+
 <h3>When only the GPU knows the count</h3>
 
-<p>In a GPU-driven frame the number of items to sort comes from an earlier GPU pass, and the CPU records the dispatches before that pass runs. So the CPU sizes the sort for the most items there can be, rounded up to a power of two, and the threads past the real count write the <b>largest key</b>. Those keys sort to the end, and the copy pass stops at the count.</p>
+<p>In a GPU-driven frame an earlier GPU pass makes the list, and the CPU records the dispatches before that pass runs. So the CPU does not know the count. It sizes the sort for the most items there can be:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="A row of 2048 key places. The first 900 hold the visible items. The rest, up to the 1537 items there can be and on to the power of two 2048, hold the padding key. After the sort the 900 items are in order at the front and the padding is behind them.">
+    <text x="20" y="30" class="title">sorted places</text>
+    <rect x="20" y="42" width="316" height="34" class="gpu"/><text x="178" y="63" class="mid small">900 visible items: real keys</text>
+    <rect x="336" y="42" width="404" height="34" class="zone"/><text x="538" y="63" class="mid small">padding: the largest key, 0xFFFFFFFF</text>
+    <path d="M336,78V104M560.4,78V104M740,78V104" class="grid"/>
+    <text x="336" y="118" class="mid small t-gpu">900: known on the GPU</text>
+    <text x="560" y="118" class="mid small t-cpu">1537: the most there can be</text>
+    <text x="740" y="118" class="end small t-cpu">2048</text>
+    <text x="740" y="136" class="end small">the next power of two</text>
+  </svg>
+  <figcaption>The threads past the real count write the largest key. Those keys sort to the end, and the copy pass stops at the count.</figcaption>
+</figure>
+
+<p>The lab makes the plan for a list. Each box is a dispatch, and the numbers in it are the distances <var>j</var> of the steps it runs.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>all merges inside a block: one dispatch</span>
+  <span><i class="hot"></i>a long step: one dispatch each</span>
+  <span><i class="shader"></i>the short steps of one merge: one dispatch</span>
+</div>
+
+<figure class="lab" data-lab="sort-plan" data-title="Plan the dispatches">
+  <figcaption>The slider is the most items there can be, not the visible ones. Do the three tasks above, and watch how the count of dispatches jumps while the items grow evenly.</figcaption>
+</figure>
 
 <div class="callout warn">
   <strong>Pad with the largest key, index included</strong>
@@ -204,17 +330,17 @@
       <line x1="70" y1="35" x2="70" y2="60" class="arrow gpu thick"/><line x1="120" y1="35" x2="120" y2="85" class="arrow gpu thick"/><line x1="170" y1="60" x2="170" y2="110" class="arrow gpu thick"/>
     </svg>
     <h4>Bitonic</h4>
-    <p>Simple, no atomics, fixed work. Best for up to some tens of thousands of keys.</p>
-    <p class="cost"><var>n</var> log² <var>n</var> compares.</p>
+    <p>Simple, no atomics, always the same work. Good for some thousands of keys.</p>
+    <p class="cost">about <var>n</var> log² <var>n</var> / 4 compares.</p>
   </div>
   <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Keys sorted into 16 buckets by 4 bits at a time, with a prefix sum of the bucket counts.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Bars of different heights: the count of keys in some of the 16 buckets of a 4-bit digit. A prefix sum of the counts gives each bucket its place.">
       <rect x="30" y="30" width="20" height="60" class="mem"/><rect x="55" y="50" width="20" height="40" class="mem"/><rect x="80" y="40" width="20" height="50" class="mem"/><rect x="105" y="70" width="20" height="20" class="mem"/><rect x="130" y="45" width="20" height="45" class="mem"/><rect x="155" y="60" width="20" height="30" class="mem"/><rect x="180" y="35" width="20" height="55" class="mem"/>
       <text x="120" y="112" class="mid small">count, scan, scatter per digit</text>
     </svg>
     <h4>Radix</h4>
-    <p>Sorts by a few bits at a time with histograms and <a href="stream-compaction.html">prefix sums</a>. The fastest for millions of keys.</p>
-    <p class="cost"><var>n</var> × (bits / digit size) passes.</p>
+    <p>Sorts by a few bits (a digit) at a time: count the keys of each digit value, add the counts up (<a href="stream-compaction.html">prefix sums</a>), move the keys. The choice for very many keys.</p>
+    <p class="cost">bits / digit size passes over all <var>n</var> keys: 8 for 32-bit keys and 4-bit digits.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A list split into tiles, each sorted alone; nothing between tiles.">
@@ -222,14 +348,233 @@
       <text x="120" y="105" class="mid small">each tile on its own</text>
     </svg>
     <h4>Sort per tile only</h4>
-    <p>Particles or a tiled renderer may only need each tile in order: one shared-memory sort per group and no global steps.</p>
+    <p>If only the items of one screen tile must be in order, each workgroup sorts its own tile in shared memory. There are no long steps.</p>
     <p class="cost">One dispatch.</p>
   </div>
 </div>
 
-<h2 id="in-rasm"><span class="n">5</span>In RASM</h2>
+<h2 id="example"><span class="n">5</span>Worked example: 8 keys by hand</h2>
 
-<p>RASM sorts the see-through (<code>BLEND</code>) draws of each shaded view back to front, after culling has packed the visible ones (see <a href="transparency.html">transparency</a> and <a href="stream-compaction.html">stream compaction</a>). The plan is made on the CPU from the size of the blend run, which the CPU knows; the count of visible draws is read on the GPU.</p>
+<p>These are the start keys of <a href="#network">the first lab</a>: 6 3 8 1 7 2 5 4. Each column below is the list after one step. An arrow points to the place where the larger key belongs.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>this pair swaps</span>
+  <span><i class="box"></i>already in order</span>
+  <span><i class="ok"></i>sorted</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 296" role="img" aria-label="The bitonic network for 8 keys with the values on its wires. Start 6 3 8 1 7 2 5 4. After step 1: 3 6 8 1 2 7 5 4. After step 2: 3 1 8 6 5 7 2 4. After step 3: 1 3 6 8 7 5 4 2. After step 4: 1 3 4 2 7 5 6 8. After step 5: 1 2 4 3 6 5 7 8. After step 6: 1 2 3 4 5 6 7 8.">
+    <path d="M90,58H684M90,88H684M90,118H684M90,148H684M90,178H684M90,208H684M90,238H684M90,268H684" class="grid"/>
+    <text x="48" y="62" class="end small t-faint">0</text>
+    <text x="48" y="92" class="end small t-faint">1</text>
+    <text x="48" y="122" class="end small t-faint">2</text>
+    <text x="48" y="152" class="end small t-faint">3</text>
+    <text x="48" y="182" class="end small t-faint">4</text>
+    <text x="48" y="212" class="end small t-faint">5</text>
+    <text x="48" y="242" class="end small t-faint">6</text>
+    <text x="48" y="272" class="end small t-faint">7</text>
+    <text x="75" y="24" class="mid small">start</text>
+    <rect x="60" y="47" width="30" height="22" rx="3" class="mem"/><text x="75" y="62" class="mid mono">6</text>
+    <rect x="60" y="77" width="30" height="22" rx="3" class="mem"/><text x="75" y="92" class="mid mono">3</text>
+    <rect x="60" y="107" width="30" height="22" rx="3" class="mem"/><text x="75" y="122" class="mid mono">8</text>
+    <rect x="60" y="137" width="30" height="22" rx="3" class="mem"/><text x="75" y="152" class="mid mono">1</text>
+    <rect x="60" y="167" width="30" height="22" rx="3" class="mem"/><text x="75" y="182" class="mid mono">7</text>
+    <rect x="60" y="197" width="30" height="22" rx="3" class="mem"/><text x="75" y="212" class="mid mono">2</text>
+    <rect x="60" y="227" width="30" height="22" rx="3" class="mem"/><text x="75" y="242" class="mid mono">5</text>
+    <rect x="60" y="257" width="30" height="22" rx="3" class="mem"/><text x="75" y="272" class="mid mono">4</text>
+    <text x="127" y="16" class="mid small">step 1</text><text x="127" y="32" class="mid mono small">k 2, j 1</text>
+    <line x1="127" y1="58" x2="127" y2="88" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="127" y1="118" x2="127" y2="148" class="arrow" marker-start="url(#ah)"/>
+    <line x1="127" y1="178" x2="127" y2="208" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="127" y1="238" x2="127" y2="268" class="arrow" marker-start="url(#ah)"/>
+    <rect x="164" y="47" width="30" height="22" rx="3" class="mem"/><text x="179" y="62" class="mid mono">3</text>
+    <rect x="164" y="77" width="30" height="22" rx="3" class="mem"/><text x="179" y="92" class="mid mono">6</text>
+    <rect x="164" y="107" width="30" height="22" rx="3" class="mem"/><text x="179" y="122" class="mid mono">8</text>
+    <rect x="164" y="137" width="30" height="22" rx="3" class="mem"/><text x="179" y="152" class="mid mono">1</text>
+    <rect x="164" y="167" width="30" height="22" rx="3" class="mem"/><text x="179" y="182" class="mid mono">2</text>
+    <rect x="164" y="197" width="30" height="22" rx="3" class="mem"/><text x="179" y="212" class="mid mono">7</text>
+    <rect x="164" y="227" width="30" height="22" rx="3" class="mem"/><text x="179" y="242" class="mid mono">5</text>
+    <rect x="164" y="257" width="30" height="22" rx="3" class="mem"/><text x="179" y="272" class="mid mono">4</text>
+    <text x="231" y="16" class="mid small">step 2</text><text x="231" y="32" class="mid mono small">k 4, j 2</text>
+    <line x1="224.5" y1="58" x2="224.5" y2="118" class="arrow" marker-end="url(#ah)"/>
+    <line x1="237.5" y1="88" x2="237.5" y2="148" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="224.5" y1="178" x2="224.5" y2="238" class="arrow hot thick" marker-start="url(#ah-hot)"/>
+    <line x1="237.5" y1="208" x2="237.5" y2="268" class="arrow" marker-start="url(#ah)"/>
+    <rect x="268" y="47" width="30" height="22" rx="3" class="mem"/><text x="283" y="62" class="mid mono">3</text>
+    <rect x="268" y="77" width="30" height="22" rx="3" class="mem"/><text x="283" y="92" class="mid mono">1</text>
+    <rect x="268" y="107" width="30" height="22" rx="3" class="mem"/><text x="283" y="122" class="mid mono">8</text>
+    <rect x="268" y="137" width="30" height="22" rx="3" class="mem"/><text x="283" y="152" class="mid mono">6</text>
+    <rect x="268" y="167" width="30" height="22" rx="3" class="mem"/><text x="283" y="182" class="mid mono">5</text>
+    <rect x="268" y="197" width="30" height="22" rx="3" class="mem"/><text x="283" y="212" class="mid mono">7</text>
+    <rect x="268" y="227" width="30" height="22" rx="3" class="mem"/><text x="283" y="242" class="mid mono">2</text>
+    <rect x="268" y="257" width="30" height="22" rx="3" class="mem"/><text x="283" y="272" class="mid mono">4</text>
+    <text x="335" y="16" class="mid small">step 3</text><text x="335" y="32" class="mid mono small">k 4, j 1</text>
+    <line x1="335" y1="58" x2="335" y2="88" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="335" y1="118" x2="335" y2="148" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="335" y1="178" x2="335" y2="208" class="arrow hot thick" marker-start="url(#ah-hot)"/>
+    <line x1="335" y1="238" x2="335" y2="268" class="arrow hot thick" marker-start="url(#ah-hot)"/>
+    <rect x="372" y="47" width="30" height="22" rx="3" class="mem"/><text x="387" y="62" class="mid mono">1</text>
+    <rect x="372" y="77" width="30" height="22" rx="3" class="mem"/><text x="387" y="92" class="mid mono">3</text>
+    <rect x="372" y="107" width="30" height="22" rx="3" class="mem"/><text x="387" y="122" class="mid mono">6</text>
+    <rect x="372" y="137" width="30" height="22" rx="3" class="mem"/><text x="387" y="152" class="mid mono">8</text>
+    <rect x="372" y="167" width="30" height="22" rx="3" class="mem"/><text x="387" y="182" class="mid mono">7</text>
+    <rect x="372" y="197" width="30" height="22" rx="3" class="mem"/><text x="387" y="212" class="mid mono">5</text>
+    <rect x="372" y="227" width="30" height="22" rx="3" class="mem"/><text x="387" y="242" class="mid mono">4</text>
+    <rect x="372" y="257" width="30" height="22" rx="3" class="mem"/><text x="387" y="272" class="mid mono">2</text>
+    <text x="439" y="16" class="mid small">step 4</text><text x="439" y="32" class="mid mono small">k 8, j 4</text>
+    <line x1="419.5" y1="58" x2="419.5" y2="178" class="arrow" marker-end="url(#ah)"/>
+    <line x1="432.5" y1="88" x2="432.5" y2="208" class="arrow" marker-end="url(#ah)"/>
+    <line x1="445.5" y1="118" x2="445.5" y2="238" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="458.5" y1="148" x2="458.5" y2="268" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <rect x="476" y="47" width="30" height="22" rx="3" class="mem"/><text x="491" y="62" class="mid mono">1</text>
+    <rect x="476" y="77" width="30" height="22" rx="3" class="mem"/><text x="491" y="92" class="mid mono">3</text>
+    <rect x="476" y="107" width="30" height="22" rx="3" class="mem"/><text x="491" y="122" class="mid mono">4</text>
+    <rect x="476" y="137" width="30" height="22" rx="3" class="mem"/><text x="491" y="152" class="mid mono">2</text>
+    <rect x="476" y="167" width="30" height="22" rx="3" class="mem"/><text x="491" y="182" class="mid mono">7</text>
+    <rect x="476" y="197" width="30" height="22" rx="3" class="mem"/><text x="491" y="212" class="mid mono">5</text>
+    <rect x="476" y="227" width="30" height="22" rx="3" class="mem"/><text x="491" y="242" class="mid mono">6</text>
+    <rect x="476" y="257" width="30" height="22" rx="3" class="mem"/><text x="491" y="272" class="mid mono">8</text>
+    <text x="543" y="16" class="mid small">step 5</text><text x="543" y="32" class="mid mono small">k 8, j 2</text>
+    <line x1="536.5" y1="58" x2="536.5" y2="118" class="arrow" marker-end="url(#ah)"/>
+    <line x1="549.5" y1="88" x2="549.5" y2="148" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="536.5" y1="178" x2="536.5" y2="238" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="549.5" y1="208" x2="549.5" y2="268" class="arrow" marker-end="url(#ah)"/>
+    <rect x="580" y="47" width="30" height="22" rx="3" class="mem"/><text x="595" y="62" class="mid mono">1</text>
+    <rect x="580" y="77" width="30" height="22" rx="3" class="mem"/><text x="595" y="92" class="mid mono">2</text>
+    <rect x="580" y="107" width="30" height="22" rx="3" class="mem"/><text x="595" y="122" class="mid mono">4</text>
+    <rect x="580" y="137" width="30" height="22" rx="3" class="mem"/><text x="595" y="152" class="mid mono">3</text>
+    <rect x="580" y="167" width="30" height="22" rx="3" class="mem"/><text x="595" y="182" class="mid mono">6</text>
+    <rect x="580" y="197" width="30" height="22" rx="3" class="mem"/><text x="595" y="212" class="mid mono">5</text>
+    <rect x="580" y="227" width="30" height="22" rx="3" class="mem"/><text x="595" y="242" class="mid mono">7</text>
+    <rect x="580" y="257" width="30" height="22" rx="3" class="mem"/><text x="595" y="272" class="mid mono">8</text>
+    <text x="647" y="16" class="mid small">step 6</text><text x="647" y="32" class="mid mono small">k 8, j 1</text>
+    <line x1="647" y1="58" x2="647" y2="88" class="arrow" marker-end="url(#ah)"/>
+    <line x1="647" y1="118" x2="647" y2="148" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="647" y1="178" x2="647" y2="208" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="647" y1="238" x2="647" y2="268" class="arrow" marker-end="url(#ah)"/>
+    <rect x="684" y="47" width="30" height="22" rx="3" class="ok"/><text x="699" y="62" class="mid mono">1</text>
+    <rect x="684" y="77" width="30" height="22" rx="3" class="ok"/><text x="699" y="92" class="mid mono">2</text>
+    <rect x="684" y="107" width="30" height="22" rx="3" class="ok"/><text x="699" y="122" class="mid mono">3</text>
+    <rect x="684" y="137" width="30" height="22" rx="3" class="ok"/><text x="699" y="152" class="mid mono">4</text>
+    <rect x="684" y="167" width="30" height="22" rx="3" class="ok"/><text x="699" y="182" class="mid mono">5</text>
+    <rect x="684" y="197" width="30" height="22" rx="3" class="ok"/><text x="699" y="212" class="mid mono">6</text>
+    <rect x="684" y="227" width="30" height="22" rx="3" class="ok"/><text x="699" y="242" class="mid mono">7</text>
+    <rect x="684" y="257" width="30" height="22" rx="3" class="ok"/><text x="699" y="272" class="mid mono">8</text>
+  </svg>
+  <figcaption>14 of the 24 compares swap. The other 10 run too: a network cannot know that they are not needed.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>What to check</th></tr>
+  <tr><td>1: <var>k</var> 2, <var>j</var> 1</td><td>Place 0: 0 &amp; 2 = 0, so this pair sorts up. 6 and 3 swap. Place 2: 2 &amp; 2 is not 0, so this one sorts down. 8 and 1 are already so.</td></tr>
+  <tr><td>2: <var>k</var> 4, <var>j</var> 2</td><td>Bit 4 is 0 in the numbers 0 to 3 and 1 in 4 to 7. So places 0 to 3 sort up and places 4 to 7 sort down. Place 1 meets place 3: 6 and 1 swap.</td></tr>
+  <tr><td>3: <var>k</var> 4, <var>j</var> 1</td><td>All four pairs swap. The list is 1 3 6 8 | 7 5 4 2: it rises, then falls.</td></tr>
+  <tr><td>4: <var>k</var> 8, <var>j</var> 4</td><td>The step of the picture in section 2. 6 meets 4 and 8 meets 2, and both pairs swap. Now 1 to 4 are left and 5 to 8 are right.</td></tr>
+  <tr><td>5 and 6: <var>j</var> 2, 1</td><td>The same move inside each half, then inside each quarter. Sorted.</td></tr>
+</table>
+</div>
+
+<h3>The same rule at a renderer's scale</h3>
+
+<p>A scene has 1537 see-through draws, and the keys are sorted in blocks of 1024. These are the start values of <a href="#dispatches">the second lab</a>.</p>
+
+<div class="stats">
+  <div><b>2048</b><span>keys to sort</span><small>the next power of two, so <var>m</var> = 11</small></div>
+  <div><b>511</b><span>padding keys, or more when draws are hidden</span><small>2048 − 1537</small></div>
+  <div><b>66</b><span>steps</span><small>11 · 12 / 2</small></div>
+  <div><b>67 584</b><span>compares</span><small>66 · 1024 pairs</small></div>
+  <div><b>4</b><span>dispatches</span><small>block sorts, 1 long step, short steps, copy</small></div>
+  <div><b>16 KiB</b><span>of keys</span><small>2048 · 8 bytes</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">6</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two blocks that both rise. The next merge needs one that rises and one that falls.">
+      <path d="M20,100V84H34V70H48V56H62V42H76V28H90V100Z" class="gpu"/>
+      <path d="M100,100V84H114V70H128V56H142V42H156V28H170V100Z" class="bad"/>
+      <path d="M184,34L222,96" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="55" y="118" class="mid small">block 0: up</text><text x="135" y="118" class="mid small t-bad">block 1: up too</text>
+      <text x="232" y="24" class="end small t-bad">should fall</text>
+    </svg>
+    <h4>Sorted inside blocks, not across</h4>
+    <p>The direction came from the place inside the block, so every block rises.</p>
+    <p class="cost"><b>Fix:</b> take bit <var>k</var> from the place in the whole list.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="After the sort, three padding places are at the front and the real items behind them are cut off at the count.">
+      <rect x="16" y="46" width="28" height="30" class="bad"/><rect x="46" y="46" width="28" height="30" class="bad"/><rect x="76" y="46" width="28" height="30" class="bad"/><rect x="106" y="46" width="28" height="30" class="gpu"/><rect x="136" y="46" width="28" height="30" class="gpu"/><rect x="166" y="46" width="28" height="30" class="gpu o-25"/><rect x="196" y="46" width="28" height="30" class="gpu o-25"/>
+      <text x="60" y="36" class="mid small t-bad">padding</text>
+      <line x1="165" y1="30" x2="165" y2="92" class="arrow bad dashed"/>
+      <text x="165" y="108" class="mid small t-bad">the copy stops here</text>
+    </svg>
+    <h4>Items vanish, others are garbage</h4>
+    <p>The padding key was 0, or left over from the last frame, so padding sorted to the front.</p>
+    <p class="cost"><b>Fix:</b> write the largest key in every place past the count, each time.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two panes at the same depth. In frame 1 pane A is over pane B, in frame 2 B is over A.">
+      <text x="60" y="18" class="mid small">frame 1</text><text x="180" y="18" class="mid small">frame 2</text>
+      <rect x="20" y="32" width="56" height="56" class="cpu"/><rect x="44" y="52" width="56" height="56" class="mem"/>
+      <rect x="164" y="52" width="56" height="56" class="mem"/><rect x="140" y="32" width="56" height="56" class="cpu"/>
+      <text x="42" y="48" class="mid small">A</text><text x="86" y="98" class="mid small">B</text><text x="162" y="48" class="mid small">A</text><text x="206" y="98" class="mid small">B</text>
+    </svg>
+    <h4>Equal depths flicker</h4>
+    <p>Two items have the same order, and the sort leaves them in an order that changes with the rest of the list.</p>
+    <p class="cost"><b>Fix:</b> make the index the second part of the key.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A number line. A negative depth, behind the camera, is flipped to a small key and sorts before the farthest item.">
+      <line x1="20" y1="66" x2="222" y2="66" class="arrow" marker-end="url(#ah)"/>
+      <text x="222" y="86" class="end small">key →</text>
+      <circle cx="46" cy="66" r="6" class="bad"/><text x="46" y="50" class="mid small t-bad">−0.5</text>
+      <circle cx="104" cy="66" r="6" class="gpu"/><text x="104" y="50" class="mid small">9</text>
+      <circle cx="146" cy="66" r="6" class="gpu"/><text x="146" y="50" class="mid small">5</text>
+      <circle cx="188" cy="66" r="6" class="gpu"/><text x="188" y="50" class="mid small">2</text>
+      <text x="46" y="106" class="mid small t-bad">nearest,</text><text x="46" y="120" class="mid small t-bad">drawn first</text>
+    </svg>
+    <h4>The nearest surface is drawn first</h4>
+    <p>Its center is behind the camera, so its depth is negative, and a negative float does not sort like its bits.</p>
+    <p class="cost"><b>Fix:</b> clamp the depth at 0 before you take its bits.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two dispatches overlap in time. The second reads keys that the first has not written yet.">
+      <text x="16" y="28" class="small">step 1</text><rect x="60" y="14" width="120" height="22" class="gpu"/>
+      <text x="16" y="68" class="small">step 2</text><rect x="110" y="54" width="112" height="22" class="bad"/>
+      <line x1="140" y1="36" x2="140" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="106" class="mid small t-bad">reads keys not written yet</text>
+    </svg>
+    <h4>Wrong order, other places each frame</h4>
+    <p>Two steps ran at the same time, because no barrier stands between their dispatches.</p>
+    <p class="cost"><b>Fix:</b> a compute-to-compute <a href="gpu-sync.html">barrier</a> before each dispatch.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">7</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The list handed to the network is already sorted: 1 2 3 4 5 6 7 8. What does it look like after the first step, and what does that tell you about stopping early?</summary>
+  <p>1 2 4 3 5 6 8 7. The pairs that must fall are swapped, so a sorted list gets less sorted first. Only the last step promises an order. A thread sees two keys and cannot know if the whole list is done, so the network always runs to its end.</p>
+</details>
+
+<details class="quiz">
+  <summary>A scene grows from 4096 to 4097 see-through draws. How much more work is the sort?</summary>
+  <p>The size doubles to 8192 keys. The steps go from 78 to 91 and the compares per step from 2048 to 4096, so the work is 91 · 4096 / (78 · 2048) ≈ 2.3 times as much. With blocks of 1024 the dispatches go from 7 to 11. Set the second lab to its first count above 4096 and check.</p>
+</details>
+
+<details class="quiz">
+  <summary>Another network compares only neighbours: pairs (0,1), (2,3), … in one step, pairs (1,2), (3,4), … in the next, again and again. It is simpler. Why does nobody use it for 1024 keys?</summary>
+  <p>A key moves at most one place per step. If the smallest key starts at the far end, it needs 1023 steps to get to the front, so the network needs about 1024 steps. The bitonic network has steps of long distance that carry a key across half the list at once, and needs 55.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+
+<p>RASM sorts the see-through (<code>BLEND</code>) draws of each shaded view back to front, after culling has packed the visible ones into the blend run, a part of the draw list (see <a href="transparency.html">transparency</a>). Draws with a weighted or additive blend method need no order and are not in this run (<a href="weighted-oit.html">weighted blending</a>). The CPU makes the plan from the size of the run, which it knows. The count of visible draws is read on the GPU.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 200" role="img" aria-label="After writeMain, sortKeysMain makes a key per element, copies the blend draws aside and sorts each block of 1024 keys. For more than 1024 keys, each merge takes sortMergeMain dispatches for the long steps and one sortLocalMergeMain. sortWriteMain copies the draws back in sorted order. A barrier separates every dispatch.">
@@ -238,11 +583,11 @@
     <rect x="270" y="40" width="140" height="56" rx="28" class="shader"/><text x="340" y="64" class="mid title">sortMergeMain</text><text x="340" y="82" class="mid small">one long step</text>
     <rect x="425" y="40" width="170" height="56" rx="28" class="shader"/><text x="510" y="64" class="mid title">sortLocalMergeMain</text><text x="510" y="82" class="mid small">short steps of a merge</text>
     <rect x="610" y="40" width="140" height="56" rx="28" class="shader"/><text x="680" y="64" class="mid title">sortWriteMain</text><text x="680" y="82" class="mid small">copies back</text>
-    <line x1="110" y1="68" x2="123" y2="68" class="arrow" marker-end="url(#ah)"/>
-    <line x1="255" y1="68" x2="268" y2="68" class="arrow" marker-end="url(#ah)"/>
-    <line x1="410" y1="68" x2="423" y2="68" class="arrow" marker-end="url(#ah)"/>
-    <line x1="595" y1="68" x2="608" y2="68" class="arrow" marker-end="url(#ah)"/>
-    <path d="M510,98 C510,130 340,130 340,100" class="arrow dashed" marker-end="url(#ah)"/>
+    <line x1="110" y1="68" x2="125" y2="68" class="arrow" marker-end="url(#ah)"/>
+    <line x1="255" y1="68" x2="270" y2="68" class="arrow" marker-end="url(#ah)"/>
+    <line x1="410" y1="68" x2="425" y2="68" class="arrow" marker-end="url(#ah)"/>
+    <line x1="595" y1="68" x2="610" y2="68" class="arrow" marker-end="url(#ah)"/>
+    <path d="M510,96 C510,130 340,130 340,96" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="425" y="140" class="mid small">for each merge of 2048 keys and more</text>
     <rect x="140" y="160" width="490" height="30" rx="4" class="mem"/><text x="385" y="180" class="mid small">sort buffer: keys (uint2 × capacity), then the copied draws (DrawInfo × capacity)</text>
   </svg>
@@ -256,17 +601,20 @@
   <div><b>0.025 ms</b><span>1537 draws, RTX 3060</span><small><code>09_gltf_materials</code>, <code>Blend Sort</code> timer; 0.018 ms for 501</small></div>
 </div>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Key</td><td>(order, index)</td><td>(the draw's order in the top 8 bits, then the top 24 bits of <code>~asuint(view depth)</code>; place in the run): the order is a vector layer's <code>drawOrder</code> around the scene's see-through draws (<a href="vector-rendering.html#order">vector features</a>), the view depth the draw's bounding sphere center, clamped at 0, so within an order the farthest draw comes first.</td></tr>
-  <tr><td>Size</td><td>a power of two, at least a block</td><td><code>getBlendSortCapacity</code>: the blend run's size rounded up to a power of two, at least <code>BLEND_SORT_BLOCK</code> (1024). The visible count is read on the GPU (<code>drawCountsPtr[blendRun]</code>).</td></tr>
-  <tr><td>Block</td><td>a workgroup in shared memory</td><td>1024 keys per group of <code>BLEND_SORT_GROUP_SIZE</code> (256) threads, each doing 2 of the 512 compares per step.</td></tr>
-  <tr><td>Plan</td><td>a list of dispatches</td><td><code>getBlendSortDispatches</code>: keys, then per merge past a block its long steps and one local merge, then write. The step's sizes go in the push constant's <code>argument</code> as log<sub>2</sub> <var>k</var> and log<sub>2</sub> <var>j</var>.</td></tr>
-  <tr><td>Moving the items</td><td>sort keys, copy once</td><td>The draws are copied aside first (<code>sortDrawsPtr</code>), and <code>sortWriteMain</code> writes them back into the visible draw list, so the Transparent pass draws the run as it is.</td></tr>
-  <tr><td>Which views</td><td>—</td><td>Only views that draw the blend run: shaded views (<code>SceneView::sortBlend</code>). Shadow maps need no order. With culling frozen (<a href="debug-views.html"><code>Renderer::setCullingFrozen</code></a>), a view with occlusion culling runs only its early cull pass, which then also culls the blend run, and those draws go unsorted.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Key</td><td>Two 32-bit numbers. The first has the draw's order in the top 8 bits, then the top 24 bits of <code>~asuint(depth)</code>. The second is the draw's place in the run.</td></tr>
+  <tr><td>Order</td><td><code>VECTOR_ORDER_SCENE</code> (128) for a see-through draw of the scene. A vector layer has its <code>drawOrder</code> around that (<a href="vector-rendering.html#order">vector features</a>), so depth counts only within one order.</td></tr>
+  <tr><td>Depth</td><td>The view depth of the center of the draw's bounding sphere, clamped at 0. The 8 bits it loses are small: around a depth of 10, draws nearer than 0.00025 to each other tie, and their place in the run decides.</td></tr>
+  <tr><td>Size</td><td><code>getBlendSortCapacity</code>: the run's size, rounded up to a power of two, at least <code>BLEND_SORT_BLOCK</code> (1024).</td></tr>
+  <tr><td>Block</td><td>1024 keys for a workgroup of <code>BLEND_SORT_GROUP_SIZE</code> (256) threads. Each thread does 2 of the 512 compares of a step.</td></tr>
+  <tr><td>Plan</td><td><code>getBlendSortDispatches</code>. A step's sizes go in the push constant's <code>argument</code> as log<sub>2</sub> <var>k</var> and log<sub>2</sub> <var>j</var>.</td></tr>
+  <tr><td>Moving the draws</td><td>They are copied aside first (<code>sortDrawsPtr</code>). <code>sortWriteMain</code> writes them back in order, so the Transparent pass draws the run as it is.</td></tr>
+  <tr><td>Which views</td><td>Shaded views (<code>SceneView::sortBlend</code>); shadow maps need no order. With culling frozen (<a href="debug-views.html"><code>Renderer::setCullingFrozen</code></a>) and occlusion culling on, the draws stay unsorted.</td></tr>
+  <tr><td>Who else sorts</td><td>Picking sorts the run of its own small view. Sorted <a href="gpu-particles.html">particles</a> use the same plan and the same network, on the particles' own list (<code>shaders/passes/particles.slang</code>).</td></tr>
 </table>
 </div>
 
@@ -285,7 +633,7 @@
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li><code>BLEND_SORT_BLOCK</code> and <code>BLEND_SORT_GROUP_SIZE</code> are in <code>blendSort.h</code> and, as <code>SORT_BLOCK</code> and <code>SORT_GROUP_SIZE</code>, in <code>sort.slang</code>. Change both.</li>
+    <li><code>BLEND_SORT_BLOCK</code> and <code>BLEND_SORT_GROUP_SIZE</code> are in <code>blendSort.h</code> and, as <code>SORT_BLOCK</code> and <code>SORT_GROUP_SIZE</code>, in <code>sort.slang</code> and <code>particles.slang</code>. Change all three.</li>
     <li>The step's direction uses the element's place in the whole list (<code>(i &amp; k) == 0</code>), also inside a block: the blocks must alternate direction for the next merge.</li>
     <li>The sort size covers the whole run, not the visible count, and padding keys are <code>(0xFFFFFFFF, 0xFFFFFFFF)</code>.</li>
   </ul>
@@ -293,9 +641,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Ken Batcher, <i>Sorting Networks and Their Applications</i>, AFIPS 1968.</li>
-  <li>Peter Kipfer and Rüdiger Westermann, <i>Improved GPU Sorting</i>, GPU Gems 2, chapter 46 (2005).</li>
-  <li>Duane Merrill and Andrew Grimshaw, <i>High Performance and Scalable Radix Sorting</i>, Parallel Processing Letters (2011).</li>
+  <li>Ken Batcher, <a href="https://doi.org/10.1145/1468075.1468121">Sorting networks and their applications</a>, AFIPS 1968: the bitonic network, and why its merge works.</li>
+  <li>Peter Kipfer and Rüdiger Westermann, <a href="https://developer.nvidia.com/gpugems/gpugems2/part-vi-simulation-and-numerical-algorithms/chapter-46-improved-gpu-sorting">Improved GPU Sorting</a>, GPU Gems 2, chapter 46 (2005).</li>
+  <li>Duane Merrill and Andrew Grimshaw, <a href="https://doi.org/10.1142/S0129626411000187">High performance and scalable radix sorting</a>, Parallel Processing Letters (2011).</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/limits.html">Limits</a>: how much shared memory a workgroup is sure to get.</li>
 </ul>
 
 </main>

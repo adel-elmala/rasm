@@ -21,6 +21,7 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -31,6 +32,11 @@
 <p class="eyebrow">Drawing</p>
 <h1>Reference grids</h1>
 <p class="lead">A reference grid is the floor of a CAD program or a 3D plot: lines every metre, a heavier line every ten, and the axes in color. It must look clean at any zoom, from a millimetre to a continent, in perspective and orthographic views, and stay in place far from the world's origin. This page explains how to draw one from a single triangle. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How do you draw a grid that has no end, stays sharp at any zoom, and never flickers, with one triangle?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (view space, clip space and pixels) and <a href="projection-depth.html">Projection and depth</a> (what the depth test compares).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -124,10 +130,11 @@
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Orthographic: parallel rays from a segment of the near plane meet the plane evenly spaced.">
       <line x1="10" y1="110" x2="230" y2="110" class="surface"/>
-      <line x1="20" y1="20" x2="80" y2="0" class="arrow o-50"/>
-      <line x1="30" y1="40" x2="100" y2="110" class="arrow gpu"/>
-      <line x1="50" y1="33" x2="127" y2="110" class="arrow gpu"/>
-      <line x1="70" y1="26" x2="154" y2="110" class="arrow gpu"/>
+      <line x1="14" y1="70" x2="74" y2="10" class="arrow o-50"/>
+      <text x="80" y="18" class="small">near plane</text>
+      <line x1="24" y1="60" x2="74" y2="110" class="arrow gpu"/>
+      <line x1="44" y1="40" x2="114" y2="110" class="arrow gpu"/>
+      <line x1="64" y1="20" x2="154" y2="110" class="arrow gpu"/>
     </svg>
     <h4>Orthographic</h4>
     <p>Ray along −Z from <var>((x − P<sub>03</sub>) / P<sub>00</sub>, (y − P<sub>13</sub>) / P<sub>11</sub>, 0)</var>: even spacing everywhere.</p>
@@ -150,6 +157,34 @@
 
 <p>The hit's plane coordinates, counted in cells, are <var>uv</var>. Their change from one pixel to the next, the <b>derivative</b>, says how many cells one pixel covers there. With it, a width in pixels becomes a width in cells.</p>
 
+<p>A pixel is not simply on a line or off it. It gets a <b>coverage</b>, from 0 (no line) to 1 (all line). Look at a line 1 pixel wide in two places:</p>
+
+<div class="legend">
+  <span><i class="hot"></i>the line, 1 pixel wide</span>
+  <span><i class="gpu"></i>each pixel's coverage</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Two rows of seven pixels, with each pixel's coverage as a bar. In the first row the line lies on the centre of a pixel: that pixel gets 0.93 and its two neighbours 0.07 each. In the second row the line lies between two pixels: both get 0.50. The sums are 1.07 and 1.00.">
+    <text x="20" y="58" class="small">the line on a</text><text x="20" y="74" class="small">pixel's centre</text>
+    <path d="M150,100H500M150,30V100M200,30V100M250,30V100M300,30V100M350,30V100M400,30V100M450,30V100M500,30V100" class="grid"/>
+    <rect x="258" y="95.6" width="34" height="4.4" class="gpu"/><rect x="308" y="44.4" width="34" height="55.6" class="gpu"/><rect x="358" y="95.6" width="34" height="4.4" class="gpu"/>
+    <text x="275" y="90" class="mid small">0.07</text><text x="325" y="40" class="mid small halo">0.93</text><text x="375" y="90" class="mid small">0.07</text>
+    <rect x="300" y="106" width="50" height="8" class="accent"/>
+    <text x="524" y="70" class="small">0.07 + 0.93 + 0.07 = 1.07 pixels of ink</text>
+
+    <text x="20" y="168" class="small">the line between</text><text x="20" y="184" class="small">two pixels</text>
+    <path d="M150,210H500M150,140V210M200,140V210M250,140V210M300,140V210M350,140V210M400,140V210M450,140V210M500,140V210" class="grid"/>
+    <rect x="308" y="180" width="34" height="30" class="gpu"/><rect x="358" y="180" width="34" height="30" class="gpu"/>
+    <text x="325" y="174" class="mid small">0.50</text><text x="375" y="174" class="mid small">0.50</text>
+    <rect x="325" y="216" width="50" height="8" class="accent"/>
+    <text x="524" y="180" class="small">0.50 + 0.50 = 1.00 pixels of ink</text>
+  </svg>
+  <figcaption>The ink stays almost the same wherever the line falls between the pixels. So the line does not blink when the camera moves by half a pixel.</figcaption>
+</figure>
+
+<p>This is the rule that gives those numbers:</p>
+
 <div class="formula">
   <p class="eq">d = ( |(∂u/∂x, ∂u/∂y)|, |(∂v/∂x, ∂v/∂y)| )</p>
   <p class="eq">w = widthPixels · d</p>
@@ -162,6 +197,8 @@
     <dt>smoothstep</dt><dd>an edge about a pixel and a half wide: the line is smooth, not stair-stepped</dd>
   </dl>
 </div>
+
+<p>Check the first row. One pixel is <var>d</var> cells, so with a width of 1 pixel <var>w</var> = <var>d</var>. The line's own pixel has distance 0: smoothstep(2.5 d, −0.5 d, 0) = 0.93. Its neighbour is 1 pixel away, and distance counts double: smoothstep(2.5 d, −0.5 d, 2 d) = 0.07.</p>
 
 <p>Two more rules keep thin and dense lines quiet (Ben Golus' "pristine grid"):</p>
 
@@ -184,7 +221,7 @@
       <path d="M20,90 H300" class="arrow o-25"/>
       <text x="160" y="124" class="mid small t-ok">one pixel wide, fainter: steady</text>
     </svg>
-    <p>A thin line is drawn a pixel wide and faded by <var>w</var> / <var>d</var>. When cells get near two pixels wide, the result blends to the line's share of the cell, the average a far grid would have.</p>
+    <p>A thin line is drawn a pixel wide and faded by <var>w</var> / <var>d</var>. When cells get narrower than two pixels, the result blends to the line's share of the cell, the average a far grid would have.</p>
   </div>
 </div>
 
@@ -222,12 +259,45 @@
 <p>In a perspective view, <var>d</var> grows with distance, so near pixels show fine cells and far pixels coarse ones. In an orthographic view, <var>d</var> is the same everywhere, so the whole view shows the same levels.</p>
 
 <figure class="lab" data-lab="grid-levels" data-title="Zoom through the levels">
-  <figcaption>Zoom out slowly and watch a level fade while the next takes its place. Tilt the view to see near and far pixels pick different levels in one picture. Set the subdivisions to 2 for a binary grid.</figcaption>
+  <figcaption>The finest cells are 1 cm. Zoom out slowly, and watch a level fade while the next takes its place. The zoom is the size of a pixel in the top view, and the camera's height in the tilted one.</figcaption>
 </figure>
 
 <h2 id="far"><span class="n">5</span>Far from the origin</h2>
 
 <p>The lines sit at whole cells of the plane's coordinate. Far from the grid's origin, that coordinate is a big number, and a float cannot hold its fraction.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>where the camera is</span>
+  <span><i class="bad"></i>where a float says it is</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="A number line in cells, 6371 kilometres from the origin. Two neighbouring floats are 64 cells apart. The camera, at cell 637 100 078.9, is rounded to the float 637 100 096, 17.1 cells away. Below, the same place in three exact parts: 78 whole cells of its 1 metre cell, a rest of 0.9 and the hit 37 cells from the camera.">
+    <text x="20" y="22" class="title">As one float: 17 cells wrong</text>
+    <line x1="40" y1="70" x2="720" y2="70" class="arrow"/>
+    <path d="M78,58V82M654,58V82" class="arrow thick"/>
+    <text x="78" y="100" class="mid small mono">637 100 032</text><text x="654" y="100" class="mid small mono">637 100 096</text>
+    <text x="78" y="48" class="mid small">a float</text><text x="654" y="48" class="mid small">the next float</text>
+    <line x1="508" y1="70" x2="645" y2="70" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    <circle cx="500" cy="70" r="7" class="gpu"/>
+    <text x="500" y="100" class="mid small mono">637 100 078.9</text>
+    <text x="576" y="56" class="mid small t-bad">17.1 cells</text>
+
+    <text x="20" y="146" class="title">In parts: exact</text>
+    <rect x="40"  y="160" width="190" height="50" rx="6" class="mem"/>
+    <text x="135" y="181" class="mid mono">78</text><text x="135" y="199" class="mid small">n mod 100, an integer</text>
+    <text x="245" y="190" class="mid title">+</text>
+    <rect x="260" y="160" width="120" height="50" rx="6" class="mem"/>
+    <text x="320" y="181" class="mid mono">0.9</text><text x="320" y="199" class="mid small">the rest, f</text>
+    <text x="395" y="190" class="mid title">+</text>
+    <rect x="410" y="160" width="190" height="50" rx="6" class="shader"/>
+    <text x="505" y="181" class="mid mono">37</text><text x="505" y="199" class="mid small">the hit, from the camera</text>
+    <text x="616" y="190" class="title">= 115.9 cells</text>
+    <text x="380" y="240" class="mid small">in cells of 1 m (100 small ones): 115.9 / 100 = 1.159, so this pixel is 0.159 m past a line</text>
+    <text x="380" y="258" class="mid small t-faint">amber: from the CPU, in doubles · purple: from the pixel's ray</text>
+  </svg>
+  <figcaption>The camera is at 6 371 000.789 m with cells of 1 cm. The large number is gone before a float ever sees it: only the place inside a cell is left.</figcaption>
+</figure>
 
 <div class="stats">
   <div><b>6.4 × 10<sup>8</sup></b><span>cells to the camera</span><small>6 371 km from the origin, 1 cm cells</small></div>
@@ -235,7 +305,7 @@
   <div><b>exact</b><span>with whole cells modulo s<sup>J</sup></span><small>computed in doubles on the CPU</small></div>
 </div>
 
-<p>The fix splits the camera's coordinate on the plane, in doubles, into whole cells <var>n</var> and a rest <var>f</var> in [0, 1). Only <var>n</var> modulo a period matters, and the period can be a power of <var>s</var>, because every level's cells divide it.</p>
+<p>So the fix splits the camera's coordinate on the plane, in doubles, into whole cells <var>n</var> and a rest <var>f</var> in [0, 1). Only <var>n</var> modulo a period matters. The period is a power of <var>s</var>, because the cells of every level divide it.</p>
 
 <div class="formula">
   <p class="eq">camera coordinate / cellSize = n + f</p>
@@ -283,18 +353,115 @@
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
+<h2 id="example"><span class="n">7</span>Worked example: which lines does a pixel show?</h2>
 
-<dl class="pitfalls">
-  <div><dt>The grid shows through objects</dt><dd>It was drawn without its own depth. Write the hit's depth and test it against the scene.</dd></div>
-  <div><dt>Lines flicker and crawl in the distance</dt><dd>A fixed width in world units. Use a width in pixels from the derivatives, and fade lines thinner than a pixel.</dd></div>
-  <div><dt>A gray haze of moiré far away</dt><dd>One level of cells for every pixel. Pick levels per pixel from the derivative.</dd></div>
-  <div><dt>A sudden jump while zooming</dt><dd>Levels switch at a threshold. Blend three levels by the fraction of the level of detail.</dd></div>
-  <div><dt>Lines step or wobble far from the origin</dt><dd>The plane coordinate was a float. Split it into whole cells modulo a period and a rest, in doubles on the CPU.</dd></div>
-  <div><dt>Black pixels or lines along the horizon</dt><dd>The derivatives blow up where the ray runs along the plane. Fade by the grazing angle, and take the derivatives before any discard so all four pixels of a quad have them.</dd></div>
-</dl>
+<p>This is the start state of <a href="#levels">the lab</a>, seen from the top: the zoom is −2.6, the finest cells are 1 cm, <var>s</var> = 10 and <var>F</var> = 32. Minor lines are 1 pixel wide with alpha 0.35, major ones 1.5 pixels with alpha 0.7.</p>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+<pre><code class="lang-text">one pixel  = 10^−2.6 m = 2.51 mm        d = 2.51 mm / 10 mm = 0.251 cells per pixel
+lod        = log10(0.251 · 32) = log10(8.04) = 0.905
+A          = 0        blend = 0.905     almost at the change to the next level</code></pre>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Its cells</th><th>On screen</th><th>Alpha of its lines</th><th>What you see</th></tr>
+  <tr><td><b>A</b> (level 0)</td><td>1 cm</td><td>1 / 0.251 = 4 px</td><td>0.35 · (1 − 0.905) = 0.03</td><td>almost gone</td></tr>
+  <tr><td><b>B</b> (level 1)</td><td>10 cm</td><td>40 px</td><td>from 0.7 to 0.35, 0.905 of the way: 0.38</td><td>the minor lines</td></tr>
+  <tr><td><b>C</b> (level 2)</td><td>1 m</td><td>398 px</td><td>0.7 · 0.905 = 0.63</td><td>the major lines</td></tr>
+</table>
+</div>
+
+<p>Now zoom out a little more, until <var>lod</var> is 1. Then A is level 1, and blend is 0. What was B is now A, with alpha 0.35, and what was C is now B, with alpha 0.7. The numbers just before the change were 0.35 and 0.7 too, so nothing jumps.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Grid lines drawn over a box that stands on the grid.">
+      <rect x="80" y="26" width="80" height="70" class="solid"/>
+      <path d="M20,50H220M20,74H220M20,98H220M50,34V116M90,34V116M130,34V116M170,34V116" class="arrow bad"/>
+    </svg>
+    <h4>The grid shows through objects</h4>
+    <p>It was drawn without its own depth, so the depth test has nothing to compare.</p>
+    <p class="cost"><b>Fix:</b> write the hit's depth, and test it against the scene.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Lines near the bottom are solid. Toward the horizon they break into dashes.">
+      <path d="M16,112H224M30,88H210" class="arrow thick"/>
+      <path d="M46,68H90M104,68H150M170,68H194M60,54H76M100,54H118M150,54H160M84,44H92M128,44H134" class="arrow bad"/>
+      <text x="120" y="26" class="mid small t-bad">dashes that crawl</text>
+    </svg>
+    <h4>Far lines flicker and crawl</h4>
+    <p>Their width is fixed in world units, so far away it is less than a pixel.</p>
+    <p class="cost"><b>Fix:</b> a width in pixels, and fade what is thinner than one.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Near cells are clear squares. Far cells are so dense that they are a gray band.">
+      <rect x="20" y="24" width="200" height="34" class="shade"/>
+      <path d="M20,30H220M20,35H220M20,40H220M20,46H220M20,52H220M20,58H220" class="arrow o-50"/>
+      <path d="M20,72H220M20,90H220M20,114H220M60,58L30,114M100,58L88,114M140,58L152,114M180,58L210,114" class="arrow"/>
+      <text x="120" y="18" class="mid small t-bad">gray haze, moiré</text>
+    </svg>
+    <h4>A gray haze far away</h4>
+    <p>Every pixel uses the same cell size, and far cells are smaller than a pixel.</p>
+    <p class="cost"><b>Fix:</b> pick the levels per pixel, from the derivative.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of a zoom. In the first the cells are small, in the next they are suddenly large.">
+      <rect x="16" y="24" width="94" height="80" class="zone"/>
+      <path d="M26,24V104M36,24V104M46,24V104M56,24V104M66,24V104M76,24V104M86,24V104M96,24V104M16,34H110M16,44H110M16,54H110M16,64H110M16,74H110M16,84H110M16,94H110" class="arrow o-50"/>
+      <rect x="130" y="24" width="94" height="80" class="zone"/>
+      <path d="M176,24V104M130,64H224" class="arrow bad"/>
+      <text x="63" y="120" class="mid small">frame 1</text><text x="177" y="120" class="mid small">frame 2</text>
+    </svg>
+    <h4>The grid jumps while you zoom</h4>
+    <p>A level goes off and the next goes on at a fixed zoom.</p>
+    <p class="cost"><b>Fix:</b> draw three levels, and blend by the fraction of <var>lod</var>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An object stands still on the ground. The grid lines beside it are in another place than they should be.">
+      <path d="M30,28V100M90,28V100M150,28V100M210,28V100" class="grid"/>
+      <path d="M52,28V100M112,28V100M172,28V100M232,28V100" class="arrow bad"/>
+      <rect x="60" y="66" width="40" height="34" class="solid"/>
+      <line x1="150" y1="112" x2="172" y2="112" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="18" class="mid small t-bad">the lines step, the object does not</text>
+    </svg>
+    <h4>Lines step far from the origin</h4>
+    <p>The place on the plane was one float, which has large gaps there.</p>
+    <p class="cost"><b>Fix:</b> whole cells and a rest, in doubles on the CPU.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A band of broken black and white pixels along the horizon.">
+      <rect x="10" y="60" width="220" height="60" class="zone"/>
+      <path d="M12,60H20M28,60H34M46,60H60M70,60H74M88,60H104M112,60H118M130,60H134M148,60H166M176,60H180M192,60H206M216,60H226" class="arrow bad thick"/>
+      <text x="120" y="42" class="mid small t-bad">the horizon</text>
+      <path d="M40,120L90,72M120,120V72M200,120L150,72" class="arrow o-50"/>
+    </svg>
+    <h4>Broken pixels at the horizon</h4>
+    <p>Where the ray runs along the plane, the derivatives grow without limit. Or a neighbour was discarded before they were taken.</p>
+    <p class="cost"><b>Fix:</b> fade by the angle, and take the derivatives before any discard.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You zoom out until one pixel covers exactly 10 times more ground, with <var>s</var> = 10. How does the picture of the endless grid change?</summary>
+  <p>The lines you see look the same: the same widths, distances and strengths. <var>d</var> is 10 times larger, so <var>lod</var> grows by log<sub>10</sub> 10 = 1. The level goes up by one and the blend stays. Only the meaning changes: a cell is 10 times larger. That is why a grid needs an axis, a label or an object to show its scale.</p>
+</details>
+
+<details class="quiz">
+  <summary>The camera stays as in the worked example, but the image gets half as many pixels on each side. Does the grid show the same cells?</summary>
+  <p>No. Each pixel now covers twice the ground, so <var>d</var> = 0.502 and <var>lod</var> = log<sub>10</sub>(16.1) = 1.21. The 1 cm lines are gone, and level A is now the 10 cm one. The levels follow the pixels, not the camera's distance.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone keeps the whole cells modulo 2<sup>32</sup>, because that is what an integer does by itself. With <var>s</var> = 2 it works everywhere. With <var>s</var> = 10 the lines jump at one place in the world. Why?</summary>
+  <p>2<sup>32</sup> is a power of 2, so every level's cells divide it when <var>s</var> is 2. But 10 does not divide it: 2<sup>32</sup> = 4 294 967 296 ends in 6. At that cell the counter goes back to 0 while the real place inside a cell of 10 is 6, so the lines move by 6 small cells. With 10<sup>9</sup> as the period, both are 0 at the same place.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
 <p>A grid belongs to a camera: <code>Renderer::setCameraGrid(camera, Grid)</code> draws it in every shaded view of that camera, so each viewport of a CAD layout can have its own plane. A <code>Grid</code> is the plane (<code>origin</code> in doubles, <code>orientation</code>: its local XZ plane), the finest <code>cellSize</code>, <code>subdivisions</code>, an <code>extent</code> (0: endless), colors and widths, the axes, and a <code>fadeDistance</code>.</p>
 
@@ -344,9 +511,10 @@
   <div><b>0 bytes</b><span>per frame on the heap</span><small>the grid is a SceneData row</small></div>
 </div>
 
-<h3>Code map</h3>
+<h3>Where it lives in code</h3>
+
 <div class="table-wrap">
-<table>
+<table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>Grid</code> in <code>include/rasm/grid.h</code>; <code>Renderer::setCameraGrid</code>, <code>Renderer::getCameraGrid</code>; <code>rasm_set_camera_grid</code> in C</td></tr>
   <tr><td>Per-view data</td><td><code>checkGrid</code> and <code>makeGridData</code> in <code>src/renderer/grid.cpp</code>; <code>gfx::GridData</code> in <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
@@ -362,7 +530,7 @@
   <p>Every value that depends on where the camera is on the plane comes from <code>makeGridData</code> in doubles. Keep <code>GridData</code> in step on both sides (<a href="struct-layout.html">struct layout</a>). The grid reads only <code>SceneData</code>: no draw, no culling, no pick.</p>
 </div>
 
-<h3>Not yet</h3>
+<h3>What it does not do</h3>
 <ul>
   <li>An axis out of the plane (a vertical Y axis over an XZ grid): draw it as a <a href="vector-rendering.html">vector line</a> a few pixels wide.</li>
   <li>The grid is not pickable; the ray-plane test of section 2 on the CPU gives its point under the mouse.</li>
@@ -370,7 +538,8 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Ben Golus, "The Best Darn Grid Shader (Yet)", 2023: line coverage with derivatives and the moiré fade.</li>
+  <li>Ben Golus, <a href="https://bgolus.medium.com/the-best-darn-grid-shader-yet-727f9278b9d8">The Best Darn Grid Shader (Yet)</a>, 2023: the line coverage of section 3, built step by step, with a picture of each mistake.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-ddx">ddx</a> in the HLSL reference: the change of a value from one pixel to the next.</li>
   <li><a href="projection-depth.html">Projection and reversed-Z depth</a>, <a href="large-world-precision.html">Large worlds</a>, <a href="transparency.html">Transparency</a>, <a href="camera-controllers.html#pan-zoom">pan and zoom</a>.</li>
 </ul>
 

@@ -32,22 +32,27 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Two copies of one library</h1>
-<p class="lead">A static library is copied into every module that links it: an executable, and each shared library (DLL). Two modules of one process that link the same library hold <b>two copies</b> of its code and of its globals. This page shows what that breaks, and the three things the copies must share to work on one object: its pointer, the allocator, and the struct layout. The <a href="#in-rasm">last part</a> shows how a language binding draws Dear ImGui windows into RASM's frame this way.</p>
+<p class="lead">A <b>static library</b> is copied into every module that links it: into an executable, and into each shared library (DLL). Two modules of one process that link the same library hold <b>two copies</b> of its code and of its global variables. This page shows what that breaks, and the three things the copies must share to work on one object: its pointer, the allocator, and the struct layout. The <a href="#in-rasm">last part</a> shows how a program in another language draws its Dear ImGui windows into RASM's frame this way.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Two parts of my program contain the same library. Why does one part not see what the other one set, and how can both use the same object?</p>
+  <p><b>Read first</b> <a href="struct-layout.html">Struct layout rules</a> (what decides at which byte a field sits). The example is a user interface library: <a href="immediate-mode-ui.html">Immediate-mode UI</a> explains how it draws, but you do not need it to follow this page.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Each copy has its <b>own globals</b>: a "current object" pointer, an allocator, caches. Setting one copy's global does not set the other's.</li>
+    <li>Each copy has its <b>own globals</b>: a pointer to the "current object", an allocator, caches. Setting a global in one copy does not set it in the other.</li>
     <li>The object itself lives on the heap, so both copies can use it once the second copy is <b>given its pointer</b>.</li>
     <li>Memory one copy allocates, the other may free. Both must use the <b>same allocator</b>, or a free goes to the wrong heap.</li>
     <li>Both copies must agree on <b>every struct's layout</b>: the same version and the same compile-time options. A different option moves fields, and the second copy reads the wrong bytes.</li>
-    <li>A <b>version and size check</b> at the start turns a layout mismatch into a clear error instead of memory corruption. It catches only what it measures.</li>
+    <li>A <b>version and size check</b> at the start turns a layout mismatch into a clear error instead of memory corruption. It sees only what it measures.</li>
   </ul>
 </div>
 
 <h2 id="problem"><span class="n">1</span>One library, two copies</h2>
 
-<p>Look at one process. A shared library links a UI library statically and makes the UI's state object. A second module, a language binding, links the same UI library statically too.</p>
+<p>Look at one process. Module A is a shared library. It links a UI library statically and makes the UI's state object. Module B is a <b>binding</b>: it makes the UI library usable from another language, such as C# or Python. It links the same UI library statically too.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="One process with two modules. Module A holds copy A of the library's code and globals: its current-object pointer points to the state object on the heap, and its allocator is malloc of A. Module B holds copy B: its current-object pointer is null and its allocator is malloc of B. The state object on the heap is one.">
@@ -70,31 +75,43 @@
     <rect x="250" y="226" width="260" height="50" rx="6" class="mem"/>
     <text x="380" y="248" class="mid title">the state object</text>
     <text x="380" y="266" class="mid small">on the heap, at 0x5a10</text>
-    <path d="M180,196 C180,224 210,246 246,250" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <path d="M580,196 C580,224 550,246 514,250" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+    <path d="M180,196 C180,224 210,250 250,250" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M580,196 C580,224 550,250 510,250" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
     <text x="592" y="230" class="small t-bad">no pointer to it</text>
   </svg>
   <figcaption>The two copies run the same code on different globals. Module B's calls see no current object: the library stops with an assert, or reads through a null pointer.</figcaption>
 </figure>
 
-<p>Nothing here is wrong in the link step. Each module is complete on its own, and the linker gives each one the library's code it needs. The problem shows only when the two modules work on <b>one</b> object.</p>
+<p>The linker did nothing wrong. It works on one module at a time and gives each one the library code it needs. The problem shows only when the two modules work on <b>one</b> object.</p>
 
 <h2 id="share"><span class="n">2</span>What the copies must share</h2>
 
-<p>The object can be shared, because it is plain memory. What cannot be shared are the globals: each copy reads its own. So module A hands over what copy B needs, and copy B sets its own globals from it, before its first call:</p>
+<p>The object can be shared, because it is plain memory. The globals cannot: each copy reads its own. So module A hands over what copy B needs, and copy B writes it into its own globals before its first call:</p>
 
-<ol class="flow">
-  <li class="cpu"><b>Check</b> that B's copy is the same version and has the same struct sizes as A's.</li>
-  <li class="mem"><b>Allocator</b> B's allocate and free functions become A's.</li>
-  <li class="cpu"><b>Current object</b> B's "current" pointer becomes A's object.</li>
-  <li class="gpu"><b>Call</b> B's code now works on the shared object, and so does A's.</li>
-</ol>
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Module A gives module B three things: its version and sizes, its allocate and free functions, and the pointer to the object. Module B compares the first with its own, and stores the other two in its own globals.">
+    <rect x="20" y="20" width="230" height="170" rx="8" class="cpu"/>
+    <text x="135" y="42" class="mid title">copy A knows</text>
+    <rect x="36" y="54" width="198" height="34" rx="4" class="paper"/><text x="135" y="75" class="mid small">its version and struct sizes</text>
+    <rect x="36" y="98" width="198" height="34" rx="4" class="paper"/><text x="135" y="119" class="mid small">its allocate and free</text>
+    <rect x="36" y="142" width="198" height="34" rx="4" class="paper"/><text x="135" y="163" class="mid small">the object: 0x5a10</text>
+    <rect x="510" y="20" width="230" height="170" rx="8" class="cpu"/>
+    <text x="625" y="42" class="mid title">copy B</text>
+    <rect x="526" y="54" width="198" height="34" rx="4" class="paper"/><text x="625" y="75" class="mid small">equal to mine? if not, stop</text>
+    <rect x="526" y="98" width="198" height="34" rx="4" class="paper"/><text x="625" y="119" class="mid small mono">allocate, free = A's</text>
+    <rect x="526" y="142" width="198" height="34" rx="4" class="paper"/><text x="625" y="163" class="mid small mono">current = 0x5a10</text>
+    <line x1="234" y1="71" x2="526" y2="71" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="380" y="63" class="mid small">1 compare</text>
+    <line x1="234" y1="115" x2="526" y2="115" class="arrow mem" marker-end="url(#ah-mem)"/><text x="380" y="107" class="mid small">2 store in B's globals</text>
+    <line x1="234" y1="159" x2="526" y2="159" class="arrow mem" marker-end="url(#ah-mem)"/><text x="380" y="151" class="mid small">3 store in B's globals</text>
+  </svg>
+  <figcaption>After step 3, B's code works on the shared object, and so does A's.</figcaption>
+</figure>
 
 <p>The order matters. The check comes first, because a copy with another layout must not touch the object at all. The allocator comes before any call that can allocate.</p>
 
 <h2 id="allocator"><span class="n">3</span>One allocator for both</h2>
 
-<p>The object grows while both copies use it: B's call adds a window, A's call later frees it. Each copy allocates with its own global allocator, and on Windows each module can have its own C runtime, with its own heap.</p>
+<p>The object grows while both copies use it: a call in B adds a window, a call in A later frees it. Each copy allocates with its own global allocator. A <b>heap</b> is the store of memory behind <samp>malloc</samp>. On Windows a module can have a C runtime of its own, and then also a heap of its own.</p>
 
 <div class="split">
   <div class="bad">
@@ -103,7 +120,7 @@
       <text x="75" y="40" class="mid small title">heap A</text>
       <rect x="180" y="20" width="130" height="90" rx="6" class="mem"/>
       <text x="245" y="40" class="mid small title">heap B</text>
-      <rect x="214" y="58" width="62" height="24" rx="3" class="solid"/>
+      <rect x="214" y="58" width="62" height="24" rx="3" class="paper"/>
       <text x="245" y="74" class="mid small">block</text>
       <text x="245" y="102" class="mid small">B allocates</text>
       <path d="M214,70 C170,70 150,84 112,84" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
@@ -116,24 +133,24 @@
     <svg viewBox="0 0 320 140" role="img" aria-label="Both copies call A's allocate and free functions, so every block comes from heap A and goes back to heap A.">
       <rect x="95" y="20" width="130" height="90" rx="6" class="mem"/>
       <text x="160" y="40" class="mid small title">heap A</text>
-      <rect x="129" y="58" width="62" height="24" rx="3" class="solid"/>
+      <rect x="129" y="58" width="62" height="24" rx="3" class="paper"/>
       <text x="160" y="74" class="mid small">block</text>
       <text x="40" y="60" class="mid small">copy B</text>
       <text x="280" y="60" class="mid small">copy A</text>
-      <path d="M40,68 C40,80 90,78 126,72" class="arrow ok" marker-end="url(#ah-ok)"/>
-      <path d="M280,68 C280,80 230,78 194,72" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <path d="M40,68 C40,80 90,78 129,72" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <path d="M280,68 C280,80 230,78 191,72" class="arrow ok" marker-end="url(#ah-ok)"/>
       <text x="160" y="102" class="mid small t-ok">A's allocate and free</text>
     </svg>
     <h4>One allocator: every block comes back home</h4>
-    <p>B takes A's functions (and their user data) before its first call. Which copy allocates and which frees no longer matters.</p>
+    <p>B takes A's functions before its first call. It no longer matters which copy allocates and which one frees.</p>
   </div>
 </div>
 
 <h2 id="layout"><span class="n">4</span>The same layout, byte for byte</h2>
 
-<p>Copy B reads the object with its own idea of where each field is. That idea comes from the headers and the options B was compiled with. A compile-time option that adds a field, or changes a type, moves every field after it.</p>
+<p>In compiled code a field has no name, only a distance in bytes from the start of the object. Copy B's distances come from the headers and the options B was compiled with. An option that adds a field, or changes a type, moves every field after it.</p>
 
-<p>A real case, Dear ImGui 1.92.6 on a 64-bit machine. Its option <samp>IMGUI_DISABLE_OBSOLETE_FUNCTIONS</samp> removes four old fields from the end of <samp>ImGuiIO</samp>: a float and three pointers, 32 bytes with padding. The state object (<samp>ImGuiContext</samp>) holds <samp>ImGuiIO</samp> near its start, so everything after it moves by 32 bytes:</p>
+<p>A real case is Dear ImGui 1.92.6, a UI library, on a 64-bit machine. Its state object, the <b>context</b>, starts with a large struct for input and output (<samp>ImGuiIO</samp>). After it come the platform callbacks and the style. The option <samp>IMGUI_DISABLE_OBSOLETE_FUNCTIONS</samp> removes four old fields from the end of <samp>ImGuiIO</samp>: a float and three pointers, 32 bytes with the padding. So everything after them moves by 32 bytes:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 236" role="img" aria-label="Two bars show the start of the context in each copy. Copy A, built with the old fields: IO from byte 40 to 3072, then PlatformIO at 3072, Style at 3168. Copy B, built without them: IO from 40 to 3040, PlatformIO at 3040, Style at 3136. An arrow shows copy B reading Style at 3136, which in copy A's object is the end of PlatformIO.">
@@ -162,7 +179,7 @@
     <rect x="624" y="146" width="121" height="34" class="paper"/>
     <text x="684" y="168" class="mid small t-faint">the rest …</text>
 
-    <path d="M474,144 C474,118 474,100 474,84" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <path d="M474,146 V80" class="arrow bad" marker-end="url(#ah-bad)"/>
     <text x="484" y="124" class="small t-bad">B reads Style at 3136:</text>
     <text x="484" y="138" class="small t-bad">in A's object, PlatformIO's end</text>
     <text x="110" y="214" class="small">PlatformIO (96 B, amber) sits between IO and Style: at 3072 in A, at 3040 in B. Every later field is 32 bytes off.</text>
@@ -170,15 +187,29 @@
   <figcaption>Bytes to scale up to the style; the whole context is 10840 bytes in copy A and 10808 in copy B. Copy B's code is right for copy B's headers. It is wrong for an object copy A made.</figcaption>
 </figure>
 
-<p>Such a mismatch does not crash at once. Copy B writes a style color into the platform callbacks, or reads a window list from the middle of another field. The crash, if one comes, comes later and far away. Try it:</p>
+<p>Such a mismatch rarely crashes at once. Copy B sets its window padding, and in copy A half of a pointer changes. The crash comes later, in a place that has nothing to do with it. The <a href="#example">worked example</a> follows one such write byte by byte.</p>
 
-<figure class="lab" data-lab="copy-layout" data-title="Two copies, one context">
-  <figcaption>Turn the old fields on or off in each copy, and pick the field copy B reads. Find the settings that make B read the right bytes, and see what the check says for the others.</figcaption>
+<h2 id="first-check"><span class="n">5</span>Check before the first call</h2>
+
+<p>So check at the start, before copy B touches the object. Copy B passes the numbers it was compiled with, and module A compares them with its own:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 196" role="img" aria-label="A list of seven values in both copies. The version is equal, the size of ImGuiIO is 3032 in A and 3000 in B, and the five other sizes are equal.">
+    <rect x="40" y="50" width="680" height="22" rx="3" class="bad o-25"/>
+    <text x="60" y="20" class="title">compared</text><text x="330" y="20" class="mid title">copy A</text><text x="470" y="20" class="mid title">copy B</text>
+    <line x1="40" y1="28" x2="720" y2="28" class="grid"/>
+    <text x="60" y="44" class="small mono">version</text><text x="330" y="44" class="mid small mono">1.92.6</text><text x="470" y="44" class="mid small mono">1.92.6</text><text x="560" y="44" class="small t-ok">equal</text>
+    <text x="60" y="66" class="small mono">ImGuiIO</text><text x="330" y="66" class="mid small mono">3032</text><text x="470" y="66" class="mid small mono t-bad">3000</text><text x="560" y="66" class="small t-bad">different: stop here</text>
+    <text x="60" y="88" class="small mono">ImGuiStyle</text><text x="330" y="88" class="mid small mono">1296</text><text x="470" y="88" class="mid small mono">1296</text><text x="560" y="88" class="small t-ok">equal</text>
+    <text x="60" y="110" class="small mono">ImVec2</text><text x="330" y="110" class="mid small mono">8</text><text x="470" y="110" class="mid small mono">8</text><text x="560" y="110" class="small t-ok">equal</text>
+    <text x="60" y="132" class="small mono">ImVec4</text><text x="330" y="132" class="mid small mono">16</text><text x="470" y="132" class="mid small mono">16</text><text x="560" y="132" class="small t-ok">equal</text>
+    <text x="60" y="154" class="small mono">ImDrawVert</text><text x="330" y="154" class="mid small mono">20</text><text x="470" y="154" class="mid small mono">20</text><text x="560" y="154" class="small t-ok">equal</text>
+    <text x="60" y="176" class="small mono">ImDrawIdx</text><text x="330" y="176" class="mid small mono">2</text><text x="470" y="176" class="mid small mono">2</text><text x="560" y="176" class="small t-ok">equal</text>
+  </svg>
+  <figcaption>The two copies of the last section: a version and six struct sizes in bytes. One difference is enough to refuse the pair.</figcaption>
 </figure>
 
-<h2 id="check"><span class="n">5</span>Check before the first call</h2>
-
-<p>The fix is a check at the start, before copy B touches the object. Copy B passes what it was compiled with, and the library compares it with its own numbers:</p>
+<p>As a rule:</p>
 
 <div class="formula">
   <p class="eq">version<sub>B</sub> = version<sub>A</sub></p>
@@ -189,14 +220,18 @@
   </dl>
 </div>
 
-<p>Dear ImGui's own <samp>IMGUI_CHECKVERSION</samp> is this check. It passes the version and six sizes to <samp>DebugCheckVersionAndDataLayout</samp>, which asserts on the first difference. Across a library boundary an assert is the wrong answer: the caller may be another language, and a release build has no asserts. So a check for the other copy <b>returns an error</b> that names the first difference.</p>
+<p>Dear ImGui has this check built in: <samp>IMGUI_CHECKVERSION</samp> compares the version and these six sizes, and stops the program with an <b>assert</b> at the first difference. Between two modules an assert is the wrong answer. The caller may be written in another language, and a release build usually has no asserts. So the check for the other copy <b>returns an error</b> that names the first difference.</p>
 
 <div class="callout warn">
   <strong>A check sees only what it measures</strong>
-  <p>Six sizes do not prove that every struct matches. An option that changes a struct not in the list, with no effect on the sizes in it, passes the check and still breaks. The rule stays: the same version, built with the same configuration file and the same defines. The check catches the common mistakes, such as the old-fields option or a 32-bit index type.</p>
+  <p>Equal sizes do not prove equal structs. The option <samp>IMGUI_USE_WCHAR32</samp> makes a character 4 bytes instead of 2. The version and all six sizes stay the same, so the check passes, and the copies still read each other's text wrong. The rule stays: the same version, built with the same options. The check only catches the common mistakes.</p>
 </div>
 
-<h2 id="variants"><span class="n">6</span>Other ways to avoid two copies</h2>
+<figure class="lab" data-lab="copy-layout" data-title="Two copies, one context">
+  <figcaption>Choose how each copy was built, and the field that copy B reads. The numbers are those of Dear ImGui 1.92.6 on a 64-bit machine.</figcaption>
+</figure>
+
+<h2 id="variants"><span class="n">6</span>The ways to choose from</h2>
 
 <div class="vgrid">
   <div class="vcard">
@@ -204,53 +239,175 @@
       <rect x="20" y="16" width="80" height="34" rx="5" class="cpu"/><text x="60" y="38" class="mid small">module A</text>
       <rect x="140" y="16" width="80" height="34" rx="5" class="cpu"/><text x="180" y="38" class="mid small">module B</text>
       <rect x="60" y="84" width="120" height="34" rx="5" class="ok"/><text x="120" y="106" class="mid small">library.dll</text>
-      <line x1="60" y1="50" x2="100" y2="82" class="arrow" marker-end="url(#ah)"/>
-      <line x1="180" y1="50" x2="140" y2="82" class="arrow" marker-end="url(#ah)"/>
+      <line x1="60" y1="50" x2="100" y2="84" class="arrow" marker-end="url(#ah)"/>
+      <line x1="180" y1="50" x2="140" y2="84" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>One shared copy</h4>
     <p>Build the library as a shared library and link both modules to it. One copy, one set of globals.</p>
-    <p class="cost">Every user must ship the same build of it; a C++ interface across it has no stable ABI.</p>
+    <p class="cost">All modules must use the same build of it, and a C++ interface breaks easily between builds (<a href="stable-c-abi.html">A stable C ABI</a>).</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Module A exports C functions that wrap the library. Module B calls only those functions and links no copy of its own.">
       <rect x="20" y="16" width="200" height="50" rx="5" class="cpu"/><text x="120" y="36" class="mid small">module A: library + C wrapper</text>
       <text x="120" y="54" class="mid small mono">ui_begin(), ui_slider() …</text>
       <rect x="70" y="90" width="100" height="30" rx="5" class="cpu"/><text x="120" y="110" class="mid small">module B</text>
-      <line x1="120" y1="90" x2="120" y2="68" class="arrow" marker-end="url(#ah)"/>
+      <line x1="120" y1="90" x2="120" y2="66" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>A wrapper in the first module</h4>
     <p>Module A exports C functions for the whole library, and B calls those. One copy again.</p>
-    <p class="cost">Hundreds of functions to keep stable, and the binding's own wrapper goes unused.</p>
+    <p class="cost">Hundreds of functions to keep stable, and a ready-made binding cannot be used.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Module A hands module B a pointer to the object, the allocator and its version and sizes. Module B checks them and then uses its own copy on the shared object.">
       <rect x="20" y="16" width="80" height="34" rx="5" class="cpu"/><text x="60" y="38" class="mid small">module A</text>
       <rect x="140" y="16" width="80" height="34" rx="5" class="cpu"/><text x="180" y="38" class="mid small">module B</text>
-      <line x1="100" y1="33" x2="136" y2="33" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="100" y1="33" x2="140" y2="33" class="arrow ok" marker-end="url(#ah-ok)"/>
       <text x="120" y="70" class="mid small">pointer, allocator,</text>
       <text x="120" y="86" class="mid small">version and sizes</text>
       <rect x="70" y="96" width="100" height="26" rx="5" class="mem"/><text x="120" y="114" class="mid small">one object</text>
     </svg>
     <h4>Hand over the state (this page)</h4>
-    <p>Two copies stay, and share the object. Each module keeps the library it was built with.</p>
+    <p>There are still two copies, and they share the object. Each module keeps the library it was built with.</p>
     <p class="cost">Both copies must be the same version and configuration; the check guards it.</p>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
+<h2 id="example"><span class="n">7</span>Worked example</h2>
 
-<dl class="pitfalls">
-  <div><dt>The second module's first call asserts "no current context"</dt><dd>Its copy's current-object global is still null. Set it from the pointer the first module gives, in that copy.</dd></div>
-  <div><dt>A crash in free, in a frame long after the UI call</dt><dd>The copies use different allocators, and one frees what the other allocated. Give the second copy the first one's allocate and free functions before its first call.</dd></div>
-  <div><dt>Strange values in fields that were never written</dt><dd>The copies were built with different options or versions, so a field sits at another offset in each. Build both with the same configuration, and run the check first.</dd></div>
-  <div><dt>It works in Debug and breaks in Release</dt><dd>The library's own check asserts, and the assert is compiled out in Release. Use a check that returns an error.</dd></div>
-  <div><dt>It worked until one dependency update</dt><dd>One copy moved to a new version, the other did not. Pin both to one version, and update them together.</dd></div>
-  <div><dt>A crash after the first module unloads or destroys the object</dt><dd>The second copy still points to it. Clear its current pointer when the owner destroys the object.</dd></div>
-</dl>
+<p>Copy A has the old fields, copy B does not. These are the start values of the <a href="#first-check">lab above</a>. A program forgot the check, and now code in module B makes the background of all windows red. B writes the color number 2, <samp>ImGuiCol_WindowBg</samp>, in the style of the shared context.</p>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+<h3>Where B writes</h3>
+<p>B adds up the sizes from its own headers. A color is four floats, 16 bytes:</p>
+<div class="table-wrap">
+<table>
+  <tr><th>What comes before</th><th>In copy B</th><th>In copy A</th></tr>
+  <tr><td>the first fields of the context</td><td>40</td><td>40</td></tr>
+  <tr><td><samp>ImGuiIO</samp></td><td>+ 3000</td><td>+ 3032</td></tr>
+  <tr><td><samp>ImGuiPlatformIO</samp></td><td>+ 96</td><td>+ 96</td></tr>
+  <tr><td>the style starts at</td><td><b>3136</b></td><td><b>3168</b></td></tr>
+  <tr><td>sizes and distances in the style, before the colors</td><td>+ 308</td><td>+ 308</td></tr>
+  <tr><td>colors 0 and 1</td><td>+ 32</td><td>+ 32</td></tr>
+  <tr><td>the window color is at byte</td><td><b>3476</b></td><td><b>3508</b></td></tr>
+</table>
+</div>
 
-<p>RASM links Dear ImGui statically: into an application with <code>rasm::rasm</code>, and into the C API's shared libraries <code>rasm_c</code> and <code>rasm_c_renderer</code>. A language binding brings its own Dear ImGui: cimgui (C, and the base of ImGui.NET and imgui-rs), or the binding's own build. So a C program or a binding is exactly the two-copies case, and RASM ships no ImGui wrapper of its own. The binding's copy draws into RASM's context through C API 1.19 (<a href="../api/c-api.html#imgui">Dear ImGui from another language</a>):</p>
+<h3>What A keeps there</h3>
+<p>B writes 16 bytes at 3476. In A the colors start at 3168 + 308 = 3476. So the write hits color 0, <samp>ImGuiCol_Text</samp>:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="The colors in both copies. In copy B the colors 0, 1 and 2 are at bytes 3444, 3460 and 3476. In copy A color 0 is at 3476, color 1 at 3492 and color 2 at 3508. B's color 2 lies on A's color 0.">
+    <text x="20" y="46" class="title">copy A</text>
+    <rect x="110" y="24" width="200" height="34" class="gpu o-50"/><text x="210" y="45" class="mid small">sizes and distances</text>
+    <rect x="310" y="24" width="100" height="34" class="bad"/><text x="360" y="45" class="mid small">0 text</text>
+    <rect x="410" y="24" width="100" height="34" class="gpu"/><text x="460" y="45" class="mid small">1 disabled text</text>
+    <rect x="510" y="24" width="100" height="34" class="gpu"/><text x="560" y="45" class="mid small">2 window</text>
+    <rect x="610" y="24" width="100" height="34" class="gpu"/><text x="660" y="45" class="mid small">3 child</text>
+    <text x="310" y="17" class="mid small">3476</text><text x="510" y="17" class="mid small">3508</text>
+    <text x="20" y="136" class="title">copy B</text>
+    <rect x="110" y="114" width="200" height="34" class="gpu"/><line x1="210" y1="114" x2="210" y2="148" class="grid"/>
+    <text x="160" y="135" class="mid small">0 text</text><text x="260" y="135" class="mid small">1 disabled text</text>
+    <rect x="310" y="114" width="100" height="34" class="shader"/><text x="360" y="135" class="mid small">2 window</text>
+    <rect x="410" y="114" width="100" height="34" class="gpu"/><text x="460" y="135" class="mid small">3 child</text>
+    <rect x="510" y="114" width="100" height="34" class="gpu"/><text x="560" y="135" class="mid small">4 popup</text>
+    <rect x="610" y="114" width="100" height="34" class="gpu"/><text x="660" y="135" class="mid small">5 border</text>
+    <text x="110" y="163" class="mid small">3444</text><text x="310" y="163" class="mid small">3476</text>
+    <line x1="360" y1="114" x2="360" y2="58" class="arrow bad" marker-end="url(#ah-bad)"/>
+    <text x="370" y="90" class="small t-bad">B writes red</text>
+  </svg>
+  <figcaption>32 bytes are two colors. Every color that B sets lands two places too early in A.</figcaption>
+</figure>
+
+<p>So the windows that A draws keep their background, and their text turns red. Nothing crashes, and no line of code in A or B is wrong. With the check, B gets the error "<samp>ImGuiIO</samp> is 3000 bytes in B and 3032 in A", and nothing is written.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Module A's current pointer is set to the object. Module B's current pointer is null, and its call fails.">
+      <rect x="16" y="20" width="90" height="36" rx="4" class="cpu"/><text x="61" y="36" class="mid small">copy A</text><text x="61" y="50" class="mid small mono">0x5a10</text>
+      <rect x="134" y="20" width="90" height="36" rx="4" class="bad"/><text x="179" y="36" class="mid small">copy B</text><text x="179" y="50" class="mid small mono">NULL</text>
+      <rect x="16" y="84" width="90" height="28" rx="4" class="mem"/><text x="61" y="102" class="mid small">object</text>
+      <line x1="61" y1="56" x2="61" y2="84" class="arrow mem" marker-end="url(#ah-mem)"/>
+      <text x="179" y="102" class="mid small t-bad">points nowhere</text>
+    </svg>
+    <h4>"No current context" at the first call</h4>
+    <p>You set the current object, but in the other copy. This copy's global is still null.</p>
+    <p class="cost"><b>Fix:</b> set the pointer in each copy that makes calls.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A block comes from heap B and is given back to heap A.">
+      <rect x="16" y="20" width="86" height="80" rx="4" class="mem"/><text x="59" y="38" class="mid small">heap A</text>
+      <rect x="138" y="20" width="86" height="80" rx="4" class="mem"/><text x="181" y="38" class="mid small">heap B</text>
+      <rect x="156" y="56" width="50" height="24" class="paper"/><text x="181" y="72" class="mid small">block</text>
+      <line x1="156" y1="68" x2="102" y2="68" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="120" class="mid small t-bad">freed into the wrong heap</text>
+    </svg>
+    <h4>A crash in free, long after the call</h4>
+    <p>One copy frees what the other allocated, and their allocators differ.</p>
+    <p class="cost"><b>Fix:</b> give B the allocate and free functions of A before B's first call.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two bars with the same fields. In the lower one every field after the first is moved.">
+      <text x="14" y="42" class="small">A</text><rect x="34" y="26" width="90" height="26" class="cpu"/><rect x="124" y="26" width="20" height="26" class="accent"/><rect x="144" y="26" width="40" height="26" class="mem"/><rect x="184" y="26" width="40" height="26" class="gpu"/>
+      <text x="14" y="92" class="small">B</text><rect x="34" y="76" width="90" height="26" class="cpu"/><rect x="124" y="76" width="40" height="26" class="mem"/><rect x="164" y="76" width="40" height="26" class="gpu"/>
+      <line x1="170" y1="76" x2="170" y2="52" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="122" class="mid small t-bad">another field is there</text>
+    </svg>
+    <h4>Fields change that nobody wrote</h4>
+    <p>The copies were built with different options, so the same field is at another byte in each.</p>
+    <p class="cost"><b>Fix:</b> one version and one configuration for both, and the check first.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="In a debug build the check stops the program. In a release build the assert is gone and the wrong layout is used.">
+      <text x="14" y="42" class="small">debug</text><rect x="70" y="24" width="70" height="28" rx="4" class="ok"/><text x="105" y="42" class="mid small">assert</text><text x="152" y="42" class="small t-ok">stops here</text>
+      <text x="14" y="92" class="small">release</text><rect x="70" y="74" width="70" height="28" rx="4" class="paper"/><text x="105" y="92" class="mid small">nothing</text><text x="152" y="92" class="small t-bad">goes on</text>
+    </svg>
+    <h4>Debug stops, Release goes on</h4>
+    <p>The check is an assert, and the compiler leaves asserts out of a release build.</p>
+    <p class="cost"><b>Fix:</b> a check that returns an error, in every build.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Module A moves to version 1.93 while module B stays at 1.92.6.">
+      <rect x="16" y="28" width="90" height="44" rx="4" class="cpu"/><text x="61" y="46" class="mid small">copy A</text><text x="61" y="62" class="mid small t-bad">updated</text>
+      <rect x="134" y="28" width="90" height="44" rx="4" class="cpu"/><text x="179" y="46" class="mid small">copy B</text><text x="179" y="62" class="mid small">old version</text>
+      <text x="120" y="55" class="mid title t-bad">≠</text>
+      <text x="120" y="100" class="mid small">two packages, two updates</text>
+    </svg>
+    <h4>It broke after one update</h4>
+    <p>One copy moved to a new version of the library, the other did not.</p>
+    <p class="cost"><b>Fix:</b> pin both to one version, and update them together.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The owner destroyed the object. Copy B's pointer still points to the freed memory.">
+      <rect x="16" y="20" width="90" height="34" rx="4" class="cpu"/><text x="61" y="41" class="mid small mono">A: NULL</text>
+      <rect x="134" y="20" width="90" height="34" rx="4" class="cpu"/><text x="179" y="41" class="mid small mono">B: 0x5a10</text>
+      <rect x="80" y="86" width="80" height="28" rx="4" class="bad"/><text x="120" y="104" class="mid small">freed</text>
+      <line x1="179" y1="54" x2="140" y2="86" class="arrow bad" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>A crash when the program ends</h4>
+    <p>The owner destroyed the object, and the other copy still points to it.</p>
+    <p class="cost"><b>Fix:</b> set B's pointer to null before the owner destroys the object.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+<p>Answer first, then open.</p>
+<details class="quiz">
+  <summary>You gave copy B the pointer but forgot the allocator. On your Mac everything works for weeks. Why, and where does it break?</summary>
+  <p>Both copies allocate with <samp>malloc</samp>. On your Mac both modules call the <samp>malloc</samp> of the same system library, so there is only one heap and every free finds its block. On Windows, a module built with the static C runtime (<samp>/MT</samp>) has a heap of its own. There the first block that one copy allocates and the other frees goes to the wrong heap. It also breaks anywhere if one copy was given a custom allocator.</p>
+</details>
+<details class="quiz">
+  <summary>Now the other way round: copy A has no old fields, copy B has them. B sets the window color. Which color changes in A?</summary>
+  <p>In B the window color is at byte 3508. In A the style starts at 3136, so its colors start at 3136 + 308 = 3444. 3508 − 3444 = 64 bytes, which is four colors: the write hits color 4, the background of popups. Try it in the lab.</p>
+</details>
+<details class="quiz">
+  <summary>Copy B was built with 4-byte indices (<samp>ImDrawIdx</samp>), copy A with 2-byte ones, and nobody checks. The context has the same layout in both. What do you see on the screen?</summary>
+  <p>Broken triangles where B draws. The draw list only holds a pointer to the indices, so its own layout is the same. B writes the index 7 as four bytes, 07 00 00 00. A reads them as two indices, 7 and 0. So about half of the corners jump to vertex 0. The check finds this one: the last size is 4 in B and 2 in A.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM links Dear ImGui statically: into an application with <code>rasm::rasm</code>, and into the C API's shared libraries <code>rasm_c</code> and <code>rasm_c_renderer</code>. A language binding brings its own Dear ImGui: cimgui (C, and the base of ImGui.NET and imgui-rs), or the binding's own build. So a C program or a binding has two copies. RASM has no ImGui wrapper of its own: the binding's copy draws into RASM's context, through a few functions of the C API (<a href="../api/c-api.html#imgui">Dear ImGui from another language</a>):</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Left: rasm_c holds RASM and its copy of Dear ImGui, whose current context is the renderer's context. Right: the binding, for example cimgui, holds its own copy. The application calls rasm_check_imgui_layout, then sets the binding's allocator from rasm_get_imgui_allocator_functions and its current context from rasm_get_imgui_context. Each frame, RASM calls the UI callback between NewFrame and Render, and the callback's ImGui calls through the binding draw into the shared context, which RASM's UI pass draws.">
@@ -274,31 +431,32 @@
     <text x="450" y="166" class="small mono">GImGui → the same context</text>
     <text x="450" y="186" class="small mono">allocator: RASM's malloc</text>
 
-    <path d="M340,96 H432" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M324,96 H436" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <text x="386" y="88" class="mid small">calls</text>
     <rect x="270" y="238" width="220" height="48" rx="6" class="mem"/>
     <text x="380" y="258" class="mid title">ImGuiContext</text>
     <text x="380" y="276" class="mid small">windows, draw lists, fonts</text>
-    <path d="M180,196 C180,240 220,256 266,260" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <path d="M590,196 C590,240 540,256 494,260" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <text x="604" y="244" class="small">set once, at start:</text>
-    <text x="604" y="262" class="small mono">rasm_get_imgui_context</text>
-    <text x="604" y="280" class="small mono">…_allocator_functions</text>
+    <path d="M180,196 C180,240 220,260 270,260" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M590,196 C590,240 540,260 490,260" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="592" y="244" class="small">set once, at start:</text>
+    <text x="592" y="262" class="small mono">rasm_get_imgui_context</text>
+    <text x="592" y="280" class="small mono">…_allocator_functions</text>
   </svg>
   <figcaption>Two copies of Dear ImGui, one context. <code>rasm_check_imgui_layout</code> runs first; the UI pass then draws what both copies built (<a href="immediate-mode-ui.html#in-rasm">the UI in RASM</a>).</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The object</td><td>a state object on the heap</td><td>The renderer's <code>ImGuiContext</code>: <code>Renderer::getUiContext</code>, from C <code>rasm_get_imgui_context</code> (null while the UI is off).</td></tr>
-  <tr><td>Allocator</td><td>the first copy's</td><td><code>rasm_get_imgui_allocator_functions</code> gives RASM's copy's <code>ImGui::GetAllocatorFunctions</code>; the binding passes them to its own <samp>SetAllocatorFunctions</samp> (cimgui: <samp>igSetAllocatorFunctions</samp>).</td></tr>
-  <tr><td>Check</td><td>version and sizes, an error instead of an assert</td><td><code>rasm_check_imgui_layout(version, io, style, vec2, vec4, drawVert, drawIdx)</code>: the six sizes of <samp>IMGUI_CHECKVERSION</samp>, compared by <code>findUiLayoutMismatch</code>; <code>RASM_ERROR_FAILED</code> names the first difference. <code>rasm_get_imgui_version</code> gives <samp>IMGUI_VERSION</samp> and <samp>IMGUI_VERSION_NUM</samp>.</td></tr>
-  <tr><td>Configuration</td><td>the same options on both sides</td><td>RASM's Dear ImGui is vcpkg's port with one change (<code>ports/imgui</code>): <samp>IMGUI_DISABLE_OBSOLETE_FUNCTIONS</samp> in its <samp>imconfig.h</samp>. cimgui's headers are generated with it, so stock cimgui, ImGui.NET and imgui-rs match. 16-bit <samp>ImDrawIdx</samp>, 16-bit <samp>ImWchar</samp>.</td></tr>
-  <tr><td>Static C++ users</td><td>—</td><td>An application of the installed <code>rasm::rasm</code> links the Dear ImGui of its own vcpkg, which must be built the same way. <code>createUi</code> measures the linked library against RASM's headers: its version, where it puts the context's <samp>IO</samp> and <samp>PlatformIO</samp> (the size of <samp>ImGuiIO</samp>), and how far its own code moves a draw list's write pointers for one rectangle (the sizes of <samp>ImDrawVert</samp> and <samp>ImDrawIdx</samp>). On a difference it logs both sizes and keeps the UI off, with no assert. RASM makes its context current nowhere yet (<code>D59</code>).</td></tr>
-  <tr><td>When the copy draws</td><td>after it is set up</td><td>Only inside the UI callback (<code>rasm_set_ui_callback</code>), between RASM's <samp>NewFrame</samp> and <samp>Render</samp>, on the thread that renders, with the rules of a callback (<a href="stable-c-abi.html#callbacks">Callbacks</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>The object</td><td>The renderer's <code>ImGuiContext</code>: <code>Renderer::getUiContext</code>, from C <code>rasm_get_imgui_context</code>. It is null while the UI is off.</td></tr>
+  <tr><td>Allocator</td><td><code>rasm_get_imgui_allocator_functions</code> gives the functions RASM's copy uses. The binding passes them to its own <samp>SetAllocatorFunctions</samp> (cimgui: <samp>igSetAllocatorFunctions</samp>).</td></tr>
+  <tr><td>Check</td><td><code>rasm_check_imgui_layout</code> takes the version and the six sizes. <code>findUiLayoutMismatch</code> compares them; the call returns <code>RASM_ERROR_FAILED</code>, and the message names the first difference. It cannot see <samp>IMGUI_USE_WCHAR32</samp>.</td></tr>
+  <tr><td>Configuration</td><td>Dear ImGui from vcpkg with one change (<code>ports/imgui</code>): <samp>IMGUI_DISABLE_OBSOLETE_FUNCTIONS</samp>. cimgui's headers are generated with the same option, so an unchanged cimgui, ImGui.NET or imgui-rs of this version fits. An index and a character are 2 bytes.</td></tr>
+  <tr><td>C++ applications</td><td>An application that links <code>rasm::rasm</code> links the Dear ImGui of its own vcpkg. That is one copy, but it can have other options than RASM's headers had. <code>createUi</code> measures the linked library: its version, the size of <samp>ImGuiIO</samp>, and the sizes of a vertex and an index. On a difference it logs both numbers and keeps the UI off.</td></tr>
+  <tr><td>When a binding draws</td><td>Only inside the UI callback (<code>rasm_set_ui_callback</code>), between RASM's <samp>NewFrame</samp> and <samp>Render</samp>, on the thread that renders (<a href="stable-c-abi.html#callbacks">Callbacks</a>).</td></tr>
+  <tr><td>A limit</td><td>RASM uses the context that is current in its copy, and never sets it again. Two renderers with a UI in one process, or a context the application made first in the same copy, do not work.</td></tr>
 </table>
 </div>
 
@@ -314,7 +472,7 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The C calls</td><td><code>src/c/cUi.cpp</code>: <code>rasm_set_ui_callback</code>, <code>rasm_get_ui_texture</code>, <code>rasm_get_imgui_context</code>, <code>rasm_get_imgui_allocator_functions</code>, <code>rasm_get_imgui_version</code>, <code>rasm_check_imgui_layout</code></td></tr>
-  <tr><td>The check</td><td><code>UiLayout</code>, <code>getUiLayout</code>, <code>findUiLayoutMismatch</code> in <code>src/renderer/ui.cpp</code>; the start-up check in <code>Renderer::createUi</code></td></tr>
+  <tr><td>The check</td><td><code>UiLayout</code> in <code>src/renderer/ui.h</code>; <code>getUiLayout</code>, <code>findUiLayoutMismatch</code> and the start-up check in <code>Renderer::createUi</code> in <code>src/renderer/ui.cpp</code></td></tr>
   <tr><td>RASM's Dear ImGui</td><td><code>ports/imgui/portfile.cmake</code></td></tr>
   <tr><td>A binding's copy</td><td><code>cmake/RasmCimgui.cmake</code> (cimgui at its 1.92.6 commit, a shared library of its own, only with <code>RASM_C_IMGUI_EXAMPLE</code>)</td></tr>
   <tr><td>Example</td><td><code>examples/33_c_render_graph/main.c</code> (<code>shareImGui</code>, <code>drawUi</code>); <code>tests/c_api/ctypes_smoke.py</code> does the same from Python</td></tr>
@@ -332,9 +490,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Omar Cornut, <i>Dear ImGui</i>, <samp>docs/FAQ.md</samp> ("How can I use Dear ImGui across DLL boundaries?") and the comments at <samp>SetAllocatorFunctions</samp> in <samp>imgui.h</samp>.</li>
-  <li><i>cimgui</i>, its <samp>README.md</samp> on how its headers are generated.</li>
-  <li><a href="stable-c-abi.html">A stable C ABI</a>, <a href="immediate-mode-ui.html">Immediate-mode UI</a>, <a href="struct-layout.html">Struct layout rules</a>.</li>
+  <li>Omar Cornut, <a href="https://github.com/ocornut/imgui/blob/v1.92.6/imgui.cpp">Dear ImGui, imgui.cpp</a>: the comment "DLL users" in the section "Context and memory allocators".</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries">Potential errors passing CRT objects across DLL boundaries</a>, and <a href="https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library">/MD, /MT, /LD</a>: when a module has a C runtime of its own.</li>
+  <li><a href="https://github.com/cimgui/cimgui">cimgui</a>: the C interface of Dear ImGui, and how its headers are generated.</li>
+  <li>Guides: <a href="stable-c-abi.html">A stable C ABI</a>, <a href="immediate-mode-ui.html">Immediate-mode UI</a>, <a href="struct-layout.html">Struct layout rules</a>.</li>
 </ul>
 
 </main>

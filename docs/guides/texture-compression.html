@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Texture Compression: Blocks, KTX2 and Basis · RASM</title>
 <meta name="description" content="How GPUs keep textures small: 4x4 blocks of a fixed size (BC, ASTC, ETC2), why PNG and JPEG do not help in video memory, Basis Universal files that are transcoded to whatever the GPU reads, the KTX2 container, two-channel normal maps, mips and color spaces of compressed textures, and how RASM loads KTX2 files.">
-<meta name="rasm-sources" content="src/assets/ktxImage.cpp src/assets/ktxImage.h src/assets/texture.cpp src/assets/material.cpp src/assets/meshImport.cpp src/rhi/device.cpp src/rhi/device.h src/rhi/mipChain.cpp src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/renderer/gpuScene.cpp shaders/lib/pbr.slang shaders/lib/core.slang include/rasm/types.h include/rasm/render/resource.h include/rasm/render/renderContext.h examples/10_ktx2_textures/main.cpp tests/ktxImageTests.cpp cmake/triplets/x64-windows.cmake tools/cook/cook.cpp">
+<meta name="rasm-sources" content="src/assets/ktxImage.cpp src/assets/ktxImage.h src/assets/textureLoad.cpp src/assets/materialImport.cpp src/assets/meshImport.cpp src/rhi/device.cpp src/rhi/device.h src/rhi/mipChain.cpp src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/renderer/gpuScene.cpp shaders/lib/pbr.slang shaders/lib/core.slang include/rasm/types.h include/rasm/render/resource.h include/rasm/render/renderContext.h examples/10_ktx2_textures/main.cpp tests/ktxImageTests.cpp cmake/triplets/x64-windows.cmake tools/cook/cook.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,10 +32,15 @@
 <h1>Texture compression: blocks, KTX2 and Basis</h1>
 <p class="lead">Textures take most of a scene's video memory. A GPU can read textures that stay compressed in memory, but only in its own <b>block formats</b>, and each kind of GPU reads different ones. This page explains how block compression works, why a PNG does not save any video memory, and how a <b>Basis Universal</b> file in a <b>KTX2</b> container is turned, at load time, into whatever the GPU reads. The <a href="#in-rasm">last part</a> shows how RASM loads KTX2 files.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can a texture stay small in video memory and still be read by the GPU at any point, and why does one file need a different format on each GPU?</p>
+  <p><b>Read first</b> <a href="mipmaps-sampling.html">Mipmaps and sampling</a> (what a texel and a mip are) and <a href="color-spaces.html">Color spaces</a> (sRGB and linear).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A block format stores each <b>4 × 4 tile</b> of texels in <b>8 or 16 bytes</b>, where plain RGBA8 needs 64. The GPU decodes a block when it samples it, so the texture stays small in video memory.</li>
+    <li>A block format stores each <b>4 × 4 tile</b> of texels (a texel is one pixel of a texture) in <b>8 or 16 bytes</b>, where plain RGBA8 needs 64. The GPU decodes a block when it samples it, so the texture stays small in video memory.</li>
     <li>PNG and JPEG are small on disk only: the GPU can't sample them, so they are decoded to RGBA8 before the upload.</li>
     <li>Desktop GPUs read <b>BC</b> formats, mobile GPUs <b>ASTC</b> and <b>ETC2</b>. A <b>Basis</b> file (ETC1S or UASTC) is none of them, but it <b>transcodes</b> fast to any of them.</li>
     <li>Pick the format per GPU and per use: color in BC7, a two-channel normal map in BC5, one channel in BC4, RGBA8 when the GPU has none of them.</li>
@@ -45,18 +50,30 @@
 
 <h2 id="memory"><span class="n">1</span>Textures are most of the memory</h2>
 
-<p>A 2048 × 2048 color texture in RGBA8 is 16 MiB, and its mips add a third. A model with a base color, a normal map and an occlusion-roughness-metal map per material soon needs hundreds of megabytes.</p>
+<p>Plain <b>RGBA8</b> stores four channels of one byte per texel. The bars show one 2048 × 2048 texture with its mips, in RGBA8 and in two compressed formats.</p>
 
-<div class="stats">
-  <div><b>21.3 MiB</b><span>2048² RGBA8 with mips</span><small>4 bytes × 2048² × 4/3</small></div>
-  <div><b>5.3 MiB</b><span>the same in BC7</span><small>1 byte per texel</small></div>
-  <div><b>2.7 MiB</b><span>one channel in BC4</span><small>half a byte per texel</small></div>
-  <div><b>272 → 69 MiB</b><span>Flight Helmet, 15 textures</span><small>PNG (RGBA8) against KTX2 (BC7), measured</small></div>
-</div>
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="Three bars, to scale: a 2048 by 2048 texture with its mips takes 21.3 MiB in RGBA8, 5.3 MiB in BC7 and 2.7 MiB in BC4.">
+    <text x="130" y="35" class="end">RGBA8</text>
+    <rect x="140" y="16" width="480" height="28" class="mem"/>
+    <text x="630" y="35" class="mono">21.3 MiB</text>
+    <text x="130" y="81" class="end">BC7, RGBA</text>
+    <rect x="140" y="62" width="120" height="28" class="gpu"/>
+    <text x="270" y="81" class="mono">5.3 MiB</text>
+    <text x="350" y="81" class="small">1 byte a texel</text>
+    <text x="130" y="127" class="end">BC4, 1 channel</text>
+    <rect x="140" y="108" width="60" height="28" class="gpu"/>
+    <text x="210" y="127" class="mono">2.7 MiB</text>
+    <text x="290" y="127" class="small">half a byte a texel</text>
+  </svg>
+  <figcaption>The mips add one third: 4 bytes × 2048² × 4/3 = 21.3 MiB.</figcaption>
+</figure>
+
+<p>One material often has three textures: a base color, a normal map, and one image for occlusion, roughness and metal. A model with 12 textures of 2048² and 3 of 1024² needs 12 · 21.33 + 3 · 5.33 = 272 MiB in RGBA8, and 68 MiB at one byte a texel.</p>
 
 <h2 id="blocks"><span class="n">2</span>Blocks of 4 × 4 texels</h2>
 
-<p>Texels next to each other are often close in color. A block format cuts the texture into tiles of 4 × 4 texels. Each tile stores a few <b>endpoint</b> colors and, per texel, a short <b>index</b> that says where between the endpoints the texel lies. Every tile has the same size, so the GPU finds the tile of any texel with one multiply: it can sample at random, which a PNG's variable-length stream can't do.</p>
+<p>Texels next to each other are often close in color. A block format cuts the texture into tiles of 4 × 4 texels. Each tile stores a few <b>endpoint</b> colors and, per texel, a short <b>index</b>, also called a code. The index says where between the endpoints the texel lies. Every tile has the same size in bytes. So the GPU computes where any texel's tile is, and reads only that tile.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Left: a 4 by 4 tile of texels shading from dark blue to light blue. Middle: two endpoint colors with a line between them and four points on it; each texel gets a 2-bit index to one of the points. Right: the tile in RGBA8 is 64 bytes, 16 texels of 4 bytes. In BC7 mode 6 it is 16 bytes: 7 mode bits, 56 bits of endpoints, 2 p-bits and 63 bits of indices.">
@@ -95,19 +112,62 @@
     <text x="590" y="150" class="mid big">4× smaller</text>
     <text x="590" y="256" class="mid big">8× smaller</text>
   </svg>
-  <figcaption>One tile, its endpoints and its bytes, drawn to scale. A texel is decoded from its tile alone, as the GPU samples it; the texture is never expanded in memory.</figcaption>
+  <figcaption>One tile, its endpoints and its bytes. The tile uses 4 indices to keep the picture small; the bars are to scale. BC7 has 8 layouts, its <b>modes</b>, and mode 6 is the simplest. A texel is decoded from its tile alone, as the GPU samples it; the texture is never expanded in memory.</figcaption>
 </figure>
 
-<p>The real formats add tricks on top of this picture: several pairs of endpoints for tiles with two regions, more index bits, a separate line for alpha. The families that matter today:</p>
+<p>The simplest real format is <b>BC4</b>. It holds one channel, for example a height or a mask. A block has two endpoints of 8 bits and an index of 3 bits per texel, so it has 8 values to choose from. The order of the endpoints says which 8:</p>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A line from 0 to 255. The first endpoint, 180, is above the second, 96. Six values lie between them at equal steps. None lies outside.">
+      <line x1="20" y1="70" x2="220" y2="70" class="arrow"/>
+      <circle cx="95.3" cy="70" r="7" class="accent"/><circle cx="161.2" cy="70" r="7" class="accent"/>
+      <circle cx="104.7" cy="70" r="3.5" class="gpu"/><circle cx="114.1" cy="70" r="3.5" class="gpu"/><circle cx="123.5" cy="70" r="3.5" class="gpu"/><circle cx="132.9" cy="70" r="3.5" class="gpu"/><circle cx="142.4" cy="70" r="3.5" class="gpu"/><circle cx="151.8" cy="70" r="3.5" class="gpu"/>
+      <text x="161" y="48" class="mid small t-hot">first</text><text x="95" y="48" class="mid small t-hot">second</text>
+      <text x="20" y="96" class="small">0</text><text x="220" y="96" class="end small">255</text>
+      <text x="120" y="118" class="mid small">6 values between</text>
+    </svg>
+    <h4>First above second</h4>
+    <p>Both endpoints and 6 values between them. Good for a smooth tile.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A line from 0 to 255. The first endpoint, 104, is below the second, 140. Four values lie between them, and the ends of the line, 0 and 255, are values too.">
+      <line x1="20" y1="70" x2="220" y2="70" class="arrow"/>
+      <circle cx="101.6" cy="70" r="7" class="accent"/><circle cx="129.8" cy="70" r="7" class="accent"/>
+      <circle cx="107.2" cy="70" r="3.5" class="gpu"/><circle cx="112.9" cy="70" r="3.5" class="gpu"/><circle cx="118.5" cy="70" r="3.5" class="gpu"/><circle cx="124.2" cy="70" r="3.5" class="gpu"/>
+      <circle cx="20" cy="70" r="6" class="ok"/><circle cx="220" cy="70" r="6" class="ok"/>
+      <text x="94" y="48" class="mid small t-hot">first</text><text x="142" y="48" class="mid small t-hot">second</text>
+      <text x="20" y="96" class="mid small t-ok">0</text><text x="220" y="96" class="mid small t-ok">255</text>
+      <text x="120" y="118" class="mid small">4 values between, and 0 and 255</text>
+    </svg>
+    <h4>First not above second</h4>
+    <p>4 values between them, and exactly 0 and 255. Good for a mask that is mostly off or on.</p>
+  </div>
+</div>
+
+<p>An <b>encoder</b> picks the endpoints. This is the slow part, and it decides the quality. Try it by hand:</p>
+
+<div class="legend">
+  <span><i class="hot"></i>the endpoints</span>
+  <span><i class="gpu"></i>the values between them</span>
+  <span><i class="mem"></i>the texels</span>
+  <span><i class="bad"></i>off by more than 5</span>
+</div>
+
+<figure class="lab" data-lab="bc4-block" data-title="Encode one BC4 block">
+  <figcaption>Each texel takes the nearest of the block's 8 values. Do the two tasks above. The start values, 200 and 80 on the smooth tile, are the ones the <a href="#example">worked example</a> goes through by hand.</figcaption>
+</figure>
+
+<p>The other formats add tricks on top of this: several pairs of endpoints for tiles with two regions, more index bits, a separate line for alpha. The families that matter today:</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Format</th><th>Channels</th><th>Bytes per 4 × 4</th><th>Bits per texel</th><th>Where</th></tr>
-  <tr><td>BC7</td><td>RGBA</td><td>16</td><td>8</td><td>desktop GPUs (D3D11 and later), Apple Silicon Macs</td></tr>
+  <tr><td>BC7</td><td>RGBA</td><td>16</td><td>8</td><td>desktop GPUs (Direct3D 11 and later), Apple silicon Macs</td></tr>
   <tr><td>BC5</td><td>RG (two BC4 halves)</td><td>16</td><td>8</td><td>same; the usual format for normal maps</td></tr>
   <tr><td>BC4</td><td>R</td><td>8</td><td>4</td><td>same; masks, occlusion, height</td></tr>
   <tr><td>ASTC 4 × 4</td><td>RGBA</td><td>16</td><td>8</td><td>mobile GPUs, Apple GPUs (larger blocks trade quality for size)</td></tr>
-  <tr><td>ETC2 RGBA8</td><td>RGBA</td><td>16</td><td>8</td><td>every OpenGL ES 3 and Vulkan mobile GPU</td></tr>
+  <tr><td>ETC2 RGBA8</td><td>RGBA</td><td>16</td><td>8</td><td>mobile GPUs (OpenGL ES 3 requires it), Apple GPUs</td></tr>
   <tr><td>EAC R11 / RG11</td><td>R / RG</td><td>8 / 16</td><td>4 / 8</td><td>same, the mobile BC4 and BC5</td></tr>
   <tr><td>RGBA8</td><td>RGBA</td><td>64</td><td>32</td><td>every GPU; the fallback</td></tr>
 </table>
@@ -115,7 +175,7 @@
 
 <h2 id="files"><span class="n">3</span>Small on disk is not small on the GPU</h2>
 
-<p>A PNG or a JPEG packs the image with a method made for files: a stream that must be decoded from the start. The GPU can't sample that, so the loader decodes it to RGBA8, and that is what reaches video memory. A block-compressed file is already in the shape the GPU reads.</p>
+<p>A PNG or a JPEG packs the image with a method made for files: a stream that must be decoded from the start. The GPU can't sample that, so the loader decodes it to RGBA8, and that is what reaches video memory. A block-compressed file already holds blocks. The picture shows a 2048 × 2048 texture; the disk sizes are examples.</p>
 
 <div class="split">
   <div class="bad">
@@ -138,7 +198,7 @@
       <line x1="144" y1="107" x2="216" y2="107" class="arrow" marker-end="url(#ah)"/><text x="180" y="98" class="mid small">copy</text>
       <rect x="220" y="94" width="40" height="26" class="gpu"/><text x="240" y="134" class="mid small">GPU 5.3 MiB</text>
     </svg>
-    <p>The file brings its mips; loading copies the blocks.</p>
+    <p>The file brings its mips. Loading turns its blocks into the GPU's format (section 4) and copies them.</p>
   </div>
 </div>
 
@@ -160,7 +220,7 @@
     <rect x="434" y="69" width="140" height="32" rx="4" class="gpu"/><text x="504" y="90" class="mid">ASTC 4×4</text>
     <rect x="434" y="124" width="140" height="32" rx="4" class="gpu"/><text x="504" y="145" class="mid">ETC2</text>
     <rect x="434" y="179" width="140" height="32" rx="4" class="box"/><text x="504" y="200" class="mid">RGBA8</text>
-    <text x="590" y="35" class="small">desktop, Apple Silicon</text>
+    <text x="590" y="35" class="small">desktop, Apple silicon</text>
     <text x="590" y="90" class="small">mobile, Apple GPUs</text>
     <text x="590" y="145" class="small">older mobile</text>
     <text x="590" y="200" class="small">none of them: 4× memory</text>
@@ -176,7 +236,7 @@
     </svg>
     <h4>ETC1S</h4>
     <p>Tiles share palettes of endpoints and index patterns, so files are tiny. Quality is lower: fine for base colors seen from afar, weak for normal maps.</p>
-    <p class="cost">About 1 to 2 bits per texel on disk.</p>
+    <p class="cost">About 0.3 to 3 bits per texel on disk.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="UASTC: one 16-byte block per tile, like ASTC, then zstd over the file.">
@@ -184,7 +244,7 @@
       <text x="120" y="104" class="mid small">16 B per tile, then zstd</text>
     </svg>
     <h4>UASTC</h4>
-    <p>One 16-byte block per tile, a subset of ASTC, so it maps almost one to one onto BC7 and ASTC. Near BC7 quality; files are larger, so they are usually zstd-compressed.</p>
+    <p>One 16-byte block per tile, a subset of ASTC, so it maps almost one to one onto BC7 and ASTC. Near BC7 quality; files are larger, so they are usually packed again with zstd, a general file compressor.</p>
     <p class="cost">8 bits per texel before zstd.</p>
   </div>
 </div>
@@ -226,12 +286,32 @@
 </div>
 
 <figure class="lab" data-lab="pick-format" data-title="Pick the GPU format">
-  <figcaption>Choose a GPU and a use. The lab walks the use's list and takes the first format the GPU has, then gives the memory of the texture with its mips against RGBA8. Try the old GPU: everything falls back to RGBA8.</figcaption>
+  <figcaption>Choose a GPU and a use. The lab walks the use's list and takes the first format the GPU has. Then it adds up the texture's memory with its mips. Do the three tasks above.</figcaption>
 </figure>
 
 <h2 id="normals"><span class="n">7</span>Normal maps in two channels</h2>
 
-<p>A tangent-space normal is a unit vector that points out of the surface, so z is never negative and follows from x and y. Storing only x and y lets a two-channel format spend all its bits on them: BC5 keeps each in its own BC4 half, with two 8-bit endpoints and a 3-bit index per texel, where BC7 shares its bits among three or four channels.</p>
+<p>A <b>normal map</b> stores, per texel, the direction the surface faces: a vector (x, y, z) of length 1. It always points out of the surface, so z is never negative. That makes z free, as the picture shows:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="Side view of a surface. All normals end on a half circle of radius 1 above it. For a normal with x = 0.6 only one point of the half circle lies above x = 0.6, at z = 0.8. So x alone gives z.">
+    <path d="M60,180 A150,150 0 0 1 360,180" class="arrow dashed"/>
+    <line x1="40" y1="180" x2="380" y2="180" class="surface"/>
+    <line x1="210" y1="180" x2="298" y2="63" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+    <line x1="300" y1="180" x2="300" y2="68" class="arrow hot dashed"/>
+    <line x1="210" y1="194" x2="300" y2="194" class="arrow mem thick"/>
+    <text x="255" y="212" class="mid small t-mem">x = 0.6, stored</text>
+    <text x="307" y="150" class="small t-hot">z = 0.8</text>
+    <text x="236" y="112" class="end small t-gpu">normal, length 1</text>
+    <text x="440" y="70" class="title">One point above each x</text>
+    <text x="440" y="94" class="small">All normals end on this half circle (with y, a half sphere).</text>
+    <text x="440" y="112" class="small">Above x = 0.6 it has one point: the shader computes z = 0.8.</text>
+    <text x="440" y="130" class="small">The other solution, z = −0.8, points into the surface.</text>
+  </svg>
+  <figcaption>Two stored numbers give the third. The shader computes z after it reads the texture.</figcaption>
+</figure>
+
+<p>Storing only x and y lets a two-channel format spend all its bits on them: BC5 keeps each in its own BC4 half, with two 8-bit endpoints and a 3-bit index per texel, where BC7 shares its bits among three or four channels.</p>
 
 <div class="formula">
   <p class="eq">z = √(1 − x² − y²)</p>
@@ -245,13 +325,13 @@
 <h2 id="mips-color"><span class="n">8</span>Mips and color space</h2>
 
 <div class="vgrid">
-  <div class="vcard warn">
+  <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A mip chain from large to small, each level made by the encoder, stored in the file.">
       <rect x="20" y="30" width="80" height="80" class="mem"/><rect x="110" y="70" width="40" height="40" class="mem o-75"/><rect x="160" y="90" width="20" height="20" class="mem o-50"/><rect x="190" y="100" width="10" height="10" class="mem o-25"/>
       <text x="120" y="24" class="mid small">every level from the encoder</text>
     </svg>
     <h4>Mips come from the file</h4>
-    <p>Making a mip of a block texture means averaging texels and encoding the result again, which takes an encoder and time. So the tool that makes the file makes the mips (<samp>ktx create --generate-mipmap</samp>). Without them, a texture <a href="mipmaps-sampling.html">shimmers</a> when it is minified.</p>
+    <p>Making a mip of a block texture means averaging texels and encoding the result again, which takes an encoder and time. So the tool that makes the file makes the mips (<samp>ktx create --generate-mipmap</samp>). Without them, a texture <a href="mipmaps-sampling.html">shimmers</a> when it is drawn small.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The same blocks read through two views: sRGB decodes the color to linear, UNORM reads it as stored.">
@@ -264,19 +344,165 @@
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="example"><span class="n">9</span>Worked example: one block by hand</h2>
 
-<dl class="pitfalls">
-  <div><dt>Bumps look flat or lit from inside</dt><dd>A two-channel normal map read as three channels: z comes back as 0 (or −1). Rebuild z in the shader, or let the loader do it for an RGBA8 fallback.</dd></div>
-  <div><dt>Normal maps look blocky</dt><dd>ETC1S on a normal map. Use UASTC for normal maps and other data, ETC1S for colors.</dd></div>
-  <div><dt>Distant surfaces sparkle</dt><dd>A block texture without mips. The file needs them.</dd></div>
-  <div><dt>Colors too dark or washed out</dt><dd>A color texture read through a UNORM view, or a data texture through sRGB.</dd></div>
-  <div><dt>Odd sizes break the upload</dt><dd>A 30 × 30 texture still takes 8 × 8 whole blocks. Sizes and copies count blocks, not texels: a level is ⌈w / 4⌉ × ⌈h / 4⌉ × block bytes.</dd></div>
-</dl>
+<p>These are the start values of <a href="#blocks">the first lab</a>, so you can check each number there. The tile holds 16 heights from 96 to 180. The endpoints are 200 and 80.</p>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<p><b>The 8 values.</b> The first endpoint is above the second, so the block has 6 values between them. The step is (200 − 80) / 7 = 17.14:</p>
 
-<p>RASM reads KTX2 files with libktx (the <code>KTX::ktx</code> target of the vcpkg port <samp>ktx</samp>, built without its ETC software decoder: <code>cmake/triplets/x64-windows.cmake</code>). A <samp>.ktx2</samp> passed to <code>loadTexture</code> and the images of glTF's <samp>KHR_texture_basisu</samp> go the same way: the format is picked from the header, the transcode runs on the load's worker thread, and the main thread only copies the levels.</p>
+<pre><code class="lang-text">code    0      1      2       3       4       5       6       7
+value   200    80     182.86  165.71  148.57  131.43  114.29  97.14</code></pre>
+
+<p>Codes 0 and 1 are the endpoints. Codes 2 to 7 go down from the first endpoint to the second. Now follow three texels:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Row 1, texel 1</th><th>Row 1, texel 3</th><th>Row 4, texel 2</th></tr>
+  <tr><td>1. Its value</td><td>96</td><td>122</td><td>142</td></tr>
+  <tr><td>2. The nearest of the 8 values</td><td>97.14</td><td>114.29 (131.43 is 9.43 away)</td><td>148.57 (131.43 is 10.57 away)</td></tr>
+  <tr><td>3. Its code</td><td>7 = 111 in bits</td><td>6 = 110</td><td>4 = 100</td></tr>
+  <tr><td>4. The error after decoding</td><td>+1.14</td><td><b class="c-bad">−7.71</b>, the largest</td><td><b class="c-bad">+6.57</b></td></tr>
+  <tr><td>5. The same with endpoints 180 and 96 (step 12)</td><td>96: exact</td><td>120: <b class="c-ok">−2</b></td><td>144: <b class="c-ok">+2</b></td></tr>
+</table>
+</div>
+
+<p>The endpoints 200 and 80 waste a part of their range: no texel is above 180 or below 96. With 180 and 96 the 8 values are closer to each other, and the largest error of the tile goes from 7.71 to 4.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>endpoints</span>
+  <span><i class="gpu"></i>codes</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="The 8 bytes of the block: C8, 50, B7, 7B, 97, 2E, 57, 4E. The first two are the endpoints 200 and 80. The next six hold the codes. The third byte, B7, is 10110111 in bits: the lowest three bits, 111, are texel 1's code 7, the next three, 110, are texel 2's code 6, and the top two bits are the low bits of texel 3's code.">
+    <rect x="40" y="30" width="78" height="34" class="accent"/><text x="79" y="52" class="mid mono">C8</text>
+    <rect x="126" y="30" width="78" height="34" class="accent"/><text x="165" y="52" class="mid mono">50</text>
+    <rect x="212" y="30" width="78" height="34" class="gpu"/><text x="251" y="52" class="mid mono">B7</text>
+    <rect x="298" y="30" width="78" height="34" class="gpu"/><text x="337" y="52" class="mid mono">7B</text>
+    <rect x="384" y="30" width="78" height="34" class="gpu"/><text x="423" y="52" class="mid mono">97</text>
+    <rect x="470" y="30" width="78" height="34" class="gpu"/><text x="509" y="52" class="mid mono">2E</text>
+    <rect x="556" y="30" width="78" height="34" class="gpu"/><text x="595" y="52" class="mid mono">57</text>
+    <rect x="642" y="30" width="78" height="34" class="gpu"/><text x="681" y="52" class="mid mono">4E</text>
+    <text x="79" y="20" class="mid small t-hot">200</text>
+    <text x="165" y="20" class="mid small t-hot">80</text>
+    <text x="466" y="20" class="mid small t-gpu">16 codes × 3 bits = 48 bits = 6 bytes</text>
+    <path d="M212,64 L212,98 M290,64 L500,98" class="dashed"/>
+    <rect x="212" y="100" width="72" height="34" class="gpu o-25"/>
+    <rect x="284" y="100" width="108" height="34" class="gpu o-50"/>
+    <rect x="392" y="100" width="108" height="34" class="gpu"/>
+    <text x="230" y="122" class="mid mono">1</text><text x="266" y="122" class="mid mono">0</text>
+    <text x="302" y="122" class="mid mono">1</text><text x="338" y="122" class="mid mono">1</text><text x="374" y="122" class="mid mono">0</text>
+    <text x="410" y="122" class="mid mono">1</text><text x="446" y="122" class="mid mono">1</text><text x="482" y="122" class="mid mono">1</text>
+    <text x="446" y="152" class="mid small">texel 1: code 7</text>
+    <text x="338" y="152" class="mid small">texel 2: code 6</text>
+    <text x="248" y="152" class="mid small">texel 3: low bits</text>
+    <text x="40" y="178" class="small">The codes fill the bytes from the lowest bit up. Texel 3's code is 110: its top bit is in the next byte.</text>
+  </svg>
+  <figcaption>The whole tile in 8 bytes. In RGBA8 it takes 64, and as one byte per value 16.</figcaption>
+</figure>
+
+<h3>The same rule for a whole texture</h3>
+
+<p>These are the start values of <a href="#choose">the second lab</a>: a 2048 × 2048 color texture in BC7, 16 bytes a block. Each mip is cut into blocks, and a mip smaller than 4 × 4 still takes one whole block.</p>
+
+<div class="stats">
+  <div><b>262 144</b><span>blocks in mip 0</span><small>512 · 512</small></div>
+  <div><b>349 527</b><span>blocks in all 12 mips</span><small>512² + 256² + … + 1 + 1 + 1</small></div>
+  <div><b>5.33 MiB</b><span>in BC7</span><small>349 527 · 16 bytes</small></div>
+  <div><b>21.33 MiB</b><span>in RGBA8</span><small>5 592 405 texels · 4 bytes</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A normal should point up and to the right. Read with z = −1 it points into the surface.">
+      <line x1="30" y1="65" x2="210" y2="65" class="surface"/>
+      <line x1="120" y1="65" x2="150" y2="22" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="120" y1="65" x2="150" y2="108" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+      <text x="158" y="26" class="small t-gpu">right</text>
+      <text x="150" y="124" class="mid small t-hot">read with z = −1</text>
+    </svg>
+    <h4>Bumps are lit from inside</h4>
+    <p>A two-channel normal map was read as three channels. The missing channel reads as 0, which means z = −1.</p>
+    <p class="cost"><b>Fix:</b> compute z in the shader (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A smooth gradient should be there; squares of 4 by 4 texels are visible instead, each with one flat tone.">
+      <rect x="40" y="10" width="40" height="36" class="gpu o-25"/><rect x="80" y="10" width="40" height="36" class="gpu o-50"/><rect x="120" y="10" width="40" height="36" class="gpu o-25"/><rect x="160" y="10" width="40" height="36" class="gpu o-75"/>
+      <rect x="40" y="46" width="40" height="36" class="gpu o-50"/><rect x="80" y="46" width="40" height="36" class="gpu o-25"/><rect x="120" y="46" width="40" height="36" class="gpu o-75"/><rect x="160" y="46" width="40" height="36" class="gpu o-50"/>
+      <rect x="40" y="82" width="40" height="36" class="gpu o-25"/><rect x="80" y="82" width="40" height="36" class="gpu o-75"/><rect x="120" y="82" width="40" height="36" class="gpu o-50"/><rect x="160" y="82" width="40" height="36" class="gpu"/>
+    </svg>
+    <h4>The light shows squares</h4>
+    <p>A normal map in ETC1S. Its tiles share palettes, and light shows small errors in a normal that a color hides.</p>
+    <p class="cost"><b>Fix:</b> UASTC for normal maps and other data, ETC1S for colors.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A floor in perspective. Close to the camera its pattern is clear; far away it is a noise of single bright and dark pixels.">
+      <polygon points="80,20 160,20 230,120 10,120" class="paper"/>
+      <path d="M68,38H172M52,60H188M32,88H208M120,20V120M100,20L65,120M140,20L175,120" class="grid"/>
+      <path d="M86,24h3M96,27h3M107,23h3M118,28h3M128,24h3M139,27h3M150,23h3M90,32h3M103,34h3M125,33h3M144,34h3M156,31h3" class="arrow bad thick"/>
+    </svg>
+    <h4>Distant surfaces sparkle</h4>
+    <p>The file has one level only. Making the mips of a block format takes an encoder, which is too slow while loading.</p>
+    <p class="cost"><b>Fix:</b> make the mips when you make the file.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One stored value, 128, read in two ways: as sRGB it is 0.22 in linear light, as plain data it is 0.50.">
+      <rect x="20" y="45" width="60" height="40" rx="4" class="mem"/><text x="50" y="70" class="mid mono">128</text>
+      <line x1="82" y1="58" x2="128" y2="38" class="arrow" marker-end="url(#ah)"/><line x1="82" y1="72" x2="128" y2="94" class="arrow" marker-end="url(#ah)"/>
+      <text x="134" y="42" class="small t-ok">sRGB: 0.22</text><text x="134" y="98" class="small t-bad">UNORM: 0.50</text>
+    </svg>
+    <h4>Colors look washed out or too dark</h4>
+    <p>A color was read as data, so it is too bright, or data was read as sRGB. The bytes are the same, so no tool complains.</p>
+    <p class="cost"><b>Fix:</b> choose the sRGB or UNORM format from the texture's use.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A 6 by 6 texture on a grid of 4 by 4 blocks. It covers 2 by 2 blocks, and a part of three of them lies outside the texture.">
+      <rect x="70" y="15" width="100" height="100" class="mem o-50"/>
+      <path d="M120,15V115M70,65H170" class="arrow mem"/>
+      <rect x="70" y="15" width="75" height="75" class="hot"/>
+      <text x="95" y="46" class="mid small">6 × 6</text>
+      <text x="178" y="60" class="small">2 × 2</text><text x="178" y="74" class="small">blocks</text>
+    </svg>
+    <h4>The upload is refused, or shears</h4>
+    <p>Sizes were counted in texels. A 6 × 6 level takes 2 × 2 whole blocks, not 1.5 × 1.5.</p>
+    <p class="cost"><b>Fix:</b> a level is ⌈w / 4⌉ · ⌈h / 4⌉ · block bytes. ⌈ ⌉ means round up.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small file on disk becomes a large block of memory on the GPU.">
+      <rect x="26" y="80" width="20" height="30" class="cpu"/><text x="36" y="124" class="mid small">.png</text>
+      <line x1="52" y1="95" x2="106" y2="95" class="arrow" marker-end="url(#ah)"/>
+      <rect x="112" y="14" width="96" height="96" class="bad"/><text x="160" y="124" class="mid small">video memory</text>
+    </svg>
+    <h4>Small files, full video memory</h4>
+    <p>The textures are PNG or JPEG. They are small on disk only.</p>
+    <p class="cost"><b>Fix:</b> ship block formats, or a Basis file (section 4).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A 4 × 4 tile has one white texel (255) and 15 dark ones from 10 to 20. You encode it in BC4 with the endpoints 255 and 10. What happens to the dark texels, and what is better?</summary>
+  <p>The step is (255 − 10) / 7 = 35, so the dark texels have only the value 10 near them, and their detail is gone. Put the smaller endpoint first: 10, then 20. Now there are 4 values between them, 2 apart, and 255 comes for free. Try such a case in <a href="#blocks">the first lab</a> with the mask tile.</p>
+</details>
+
+<details class="quiz">
+  <summary>You save a texture as a JPEG with lower quality, and the file is half as large. How much video memory do you save?</summary>
+  <p>None. The GPU can't read a JPEG, so the loader decodes it to RGBA8, which has 4 bytes for every texel at any quality. The size of a block format also does not depend on the picture: a plain white BC7 texture takes as much as a detailed one.</p>
+</details>
+
+<details class="quiz">
+  <summary>A roughness map has one channel. Is a one-channel format always right for it?</summary>
+  <p>Only if the shader reads that channel. BC4 gives the value in red, and green and blue read as 0. glTF's materials read roughness from green and metal from blue, so there the map needs a format with all channels, such as BC7.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>RASM reads KTX2 files with libktx (the <code>KTX::ktx</code> target of the vcpkg port <samp>ktx</samp>, built without its ETC software decoder: <code>cmake/triplets/x64-windows.cmake</code>). A <samp>.ktx2</samp> passed to <code>loadTexture</code> and the images of glTF's <samp>KHR_texture_basisu</samp> go the same way: the format is picked from the header, a worker thread transcodes the file, and the main thread only copies the levels.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="loadTexture on the main thread reads the KTX2 header with readKtxInfo, picks the format with chooseKtxFormat from the slot and the formats the device samples, and creates the texture with the file's mip count. A worker reads the file and runs decodeKtx: transcode or copy, and for RGBA8 without mips, makes the mips. finishLoads on the main thread fills the texture: host image copy when the format allows it, otherwise the staging ring.">
@@ -296,27 +522,24 @@
   <figcaption>The texture exists, with its final format and mip count, from the moment <code>loadTexture</code> returns, so a material can use it at once; it draws once <code>isLoaded</code> is true. For glTF, each image is a job of its own, which transcodes it once per format the slots that use it need.</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The slot</td><td>color or data, by use</td><td><code>KtxSlot</code>: what the slot reads. glTF: base color and emissive are <code>COLOR</code>, metallic-roughness <code>DATA</code> (every channel: a one-channel file stays (r, r, r) in BC7), the normal map <code>NORMAL</code> (BC5 for a two-channel file), occlusion <code>OCCLUSION</code> (BC4 for a one-channel file). <code>loadTexture</code>'s <code>format</code>: <code>R8G8B8A8_SRGB</code> is <code>COLOR</code>, <code>R8G8B8A8_UNORM</code> is <code>CHANNELS</code>: one channel is R, two are a normal map's x and y. The file's own transfer function is ignored.</td></tr>
-  <tr><td>Device formats</td><td>what the GPU samples</td><td><code>RenderContext::supportsTextureFormat</code>: the compression feature (<code>textureCompressionBC</code>, <code>textureCompressionASTC_LDR</code>, <code>textureCompressionETC2</code>) is on, and the format can be sampled with linear filtering and filled.</td></tr>
-  <tr><td>Two channels</td><td>BC5 or EAC RG11, z rebuilt</td><td>The material row gets <code>MATERIAL_NORMAL_XY</code> when its normal texture is <code>BC5_UNORM</code> or <code>EAC_R11G11_UNORM</code>; <code>getNormalFromMap</code> rebuilds z. The RGBA8 fallback gets z on the CPU. A UASTC file with y in green (not in alpha) goes to RGBA8, with a warning, since the transcoder reads y from alpha.</td></tr>
-  <tr><td>A Basis file without mips</td><td>the file should have them</td><td>Transcoded to RGBA8, mips made on the worker with the same filter as PNGs, and a warning that names the file and the fix. A file that is not Basis keeps its single level, with a warning.</td></tr>
-  <tr><td>Files that are not Basis</td><td>—</td><td>Loaded as stored (zstd inflated) if their format is one of RASM's (<code>BC4_UNORM</code> … <code>EAC_R11G11_UNORM</code>, RGBA8) and the device samples it; the slot picks the sRGB or UNORM variant.</td></tr>
-  <tr><td>Upload</td><td>copy the blocks</td><td><code>RenderContext::fillTexture</code> with a <code>TextureLevel</code> per mip, from <code>finishLoads</code> under its budget; a glTF's textures are queued in <code>pendingTextures</code> with their levels, so a model's copies spread over frames. The staging ring, or host image copy where it costs the GPU nothing for the format (<a href="texture-uploads.html">texture uploads</a>). <code>EngineConfig::hostImageCopy</code> = false forces the staging path.</td></tr>
-  <tr><td>A file that fails</td><td>—</td><td>The texture already exists, so it is filled with constant blocks (<code>makeBlankKtxLevels</code>): white, or a flat normal for a two-channel format, never ASTC's all-zero error block.</td></tr>
-  <tr><td>Not covered</td><td>—</td><td>BC1 to BC3, BC6H and HDR, ASTC blocks larger than 4 × 4, cube and array KTX2 files, encoding at load time. Encoding is offline: <samp>rasm-cook</samp> encodes PNG and JPEG textures to BC or UASTC (<a href="asset-cooking.html#textures">Asset cooking</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>The use</td><td><code>KtxSlot</code>. In a glTF: base color and emissive are <code>COLOR</code>, metallic-roughness is <code>DATA</code> (every channel), the normal map is <code>NORMAL</code>, occlusion is <code>OCCLUSION</code>. In <code>loadTexture</code>, <code>R8G8B8A8_SRGB</code> means <code>COLOR</code> and <code>R8G8B8A8_UNORM</code> means <code>CHANNELS</code>: one channel is R, two are a normal map's x and y.</td></tr>
+  <tr><td>The format</td><td>The lists of section 6. A one-channel or two-channel format is only for a file that has that many channels, in a slot that reads just those.</td></tr>
+  <tr><td>What the GPU reads</td><td><code>RenderContext::supportsTextureFormat</code>, asked of the device for each format.</td></tr>
+  <tr><td>Two-channel normals</td><td>The material row gets <code>MATERIAL_NORMAL_XY</code>, and <code>getNormalFromMap</code> computes z. In the RGBA8 fallback the CPU computes it. A UASTC file with y in green, not in alpha, goes to RGBA8 with a warning, because the transcoder reads y from alpha.</td></tr>
+  <tr><td>A file without mips</td><td>A Basis file goes to RGBA8, and the worker makes its mips; a warning names the file and the fix. A file that already holds a GPU format keeps its one level.</td></tr>
+  <tr><td>Files that are not Basis</td><td>Loaded as stored, if the format is one of RASM's and the device reads it. The slot picks the sRGB or UNORM form.</td></tr>
+  <tr><td>Upload</td><td><code>finishLoads</code> copies the levels in parts, so a big texture is spread over frames (<a href="texture-uploads.html">texture uploads</a>).</td></tr>
+  <tr><td>A file that fails</td><td>A texture from <code>loadTexture</code> already exists, so <code>makeBlankKtxLevels</code> fills it with constant blocks: white, or a flat normal. A glTF's material goes without the texture.</td></tr>
+  <tr><td>Not covered</td><td>BC1 to BC3, BC6H and HDR, ASTC blocks larger than 4 × 4, cube and array files. RASM does not encode at load time: <samp>rasm-cook</samp> encodes PNG and JPEG files before (<a href="asset-cooking.html#textures">Asset cooking</a>).</td></tr>
 </table>
 </div>
 
-<div class="stats">
-  <div><b>272.6 → 68.6 MiB</b><span>Flight Helmet video memory</span><small>PNG against KTX2, 12 × 2048² + 3 × 1024² textures, RTX 3060</small></div>
-  <div><b>200 → 23 ms</b><span>main-thread time of the load</span><small><code>finishMeshLoad</code>, Release; whole load 870 → 540 ms</small></div>
-  <div><b>4×</b><span>less per texture</span><small>BC7 against RGBA8, mips included</small></div>
-</div>
+<p>Measured on the Flight Helmet of <code>examples/10_ktx2_textures</code> (the 15 textures of section 1): 272.6 MiB of video memory with PNG files, 68.6 MiB with KTX2.</p>
 
 <h3>Where it lives in code</h3>
 
@@ -324,8 +547,8 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Header, format choice, transcode, warnings</td><td><code>readKtxInfo</code>, <code>chooseKtxFormat</code>, <code>getKtxMipCount</code>, <code>decodeKtx</code>, <code>warnAboutKtxFormat</code> in <code>src/assets/ktxImage.cpp</code>; tested by <code>tests/ktxImageTests.cpp</code>, which encodes small Basis files with libktx</td></tr>
-  <tr><td><samp>.ktx2</samp> through <code>loadTexture</code></td><td><code>AssetLoader::loadTexture</code>, <code>AssetLoader::Impl::finishTextureLoad</code> in <code>src/assets/texture.cpp</code></td></tr>
-  <tr><td>glTF <samp>KHR_texture_basisu</samp></td><td><code>getBasisuSource</code> and the worker's transcode in <code>src/assets/meshImport.cpp</code>; <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
+  <tr><td><samp>.ktx2</samp> through <code>loadTexture</code></td><td><code>AssetLoader::loadTexture</code>, <code>AssetLoader::Impl::finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code></td></tr>
+  <tr><td>glTF <samp>KHR_texture_basisu</samp></td><td><code>getBasisuSource</code> and the worker's transcode in <code>src/assets/meshImport.cpp</code>; <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/materialImport.cpp</code></td></tr>
   <tr><td>Block sizes, device formats, upload</td><td><code>getFormatBlock</code>, <code>getTextureLevelSize</code> in <code>src/rhi/device.cpp</code>; <code>VulkanDevice::supportsTextureFormat</code>, <code>VulkanDevice::fillTexture</code>; <code>UploadManager::uploadTexture</code></td></tr>
   <tr><td>Two-channel normals</td><td><code>MATERIAL_NORMAL_XY</code> in <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code>; <code>getNormalFromMap</code> in <code>shaders/lib/pbr.slang</code></td></tr>
   <tr><td>Example</td><td><code>examples/10_ktx2_textures</code>: the Flight Helmet in KTX2 and a <samp>.ktx2</samp> through <code>loadTexture</code>; <samp>--model</samp> and <samp>--measure</samp> compare it with another glTF</td></tr>
@@ -335,7 +558,7 @@
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>A new <code>Format</code> gets its block in <code>getFormatBlock</code>, its Vulkan format in <code>toVkFormat</code>, and, if it is a compressed one, its feature check in <code>VulkanDevice::queryFormatSupport</code>. <code>R16G16_SFLOAT</code> is the last value; the Vulkan format table ends there (<code>VulkanDevice::FORMAT_COUNT</code>).</li>
+    <li>A new <code>Format</code> gets its block in <code>getFormatBlock</code>, its Vulkan format in <code>toVkFormat</code>, and, if it is a compressed one, its feature check in <code>VulkanDevice::queryFormatSupport</code>. The other backends have a format table and a <code>supportsTextureFormat</code> too. The Vulkan format table ends at the last value, <code>R16G16B16A16_UNORM</code> (<code>VulkanDevice::FORMAT_COUNT</code>), so a value after it moves that end.</li>
     <li>The format lists in <code>ktxImage.cpp</code> and the lab of this page are the same lists.</li>
     <li>Color slots are sRGB and data slots UNORM, for KTX2 files too: the slot decides, not the file.</li>
   </ul>
@@ -343,10 +566,11 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Khronos, <i>KTX File Format Specification</i>, version 2.0, and the <i>KHR_texture_basisu</i> glTF extension.</li>
-  <li>Binomial, <i>Basis Universal</i> (GitHub wiki): ETC1S, UASTC and the transcoder's targets.</li>
-  <li>Nathan Reed, <i>Understanding BCn Texture Compression Formats</i> (2012).</li>
-  <li>Microsoft, <i>BC7 Format</i> (Direct3D 11 documentation): the modes and their bit layouts.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/uwp/graphics-concepts/block-compression">Block compression</a>: the layouts of BC1 to BC5, with BC4's two rules as code. <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference">BC7 format mode reference</a>: the 8 modes.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/DataFormat/specs/1.3/dataformat.1.3.html">Data Format Specification</a>: the exact bits of BC, ETC2, EAC and ASTC.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html">KTX File Format Specification 2.0</a> and the glTF extension <a href="https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_texture_basisu/README.md">KHR_texture_basisu</a>.</li>
+  <li>Binomial, <a href="https://github.com/BinomialLLC/basis_universal">Basis Universal</a>: ETC1S, UASTC and the formats they turn into.</li>
+  <li>Nathan Reed, <a href="https://www.reedbeta.com/blog/understanding-bcn-texture-compression-formats/">Understanding BCn texture compression formats</a>: which one to use for what.</li>
 </ul>
 
 </main>

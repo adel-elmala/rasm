@@ -20,6 +20,7 @@
     <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
   </defs>
 </svg>
@@ -31,6 +32,11 @@
 <p class="eyebrow">Drawing</p>
 <h1>Terrain from height maps</h1>
 <p class="lead">A map engine's ground comes as tiles of heights: a small grid of numbers per tile, at every level of a quadtree. This page shows how to turn them into terrain on the GPU: one shared grid that each tile lifts with its own heights, a box that culling can trust, skirts that hide the cracks between levels, normals that match across tiles, imagery on top, and a flat tile bent onto a planet. The <a href="#in-rasm">last part</a> shows how RASM does it. Which tiles to load is in <a href="tile-streaming.html">Tile streaming under a memory budget</a>.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a map engine draw hills from a small grid of numbers per tile, with no gaps, no seams and no mesh per tile?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (what an object's transform does) and <a href="vertex-pulling.html">Vertex pulling</a> (a vertex shader that reads its own data). <a href="tile-streaming.html">Tile streaming</a> explains the tree of tiles.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -52,7 +58,7 @@
 <div class="split">
   <div class="bad">
     <h4>A mesh per tile</h4>
-    <svg viewBox="0 0 320 140" role="img" aria-label="Each tile has its own mesh of 64-byte vertices, built on the CPU and uploaded: 32 by 32 cells take about 100 KiB.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Each tile has its own mesh of 64-byte vertices, built on the CPU and uploaded: 32 by 32 cells take 92 KiB.">
       <rect x="20" y="20" width="80" height="80" class="mem"/>
       <path d="M40,20V100M60,20V100M80,20V100M20,40H100M20,60H100M20,80H100" class="grid"/>
       <text x="60" y="120" class="mid small">tile 1 mesh</text>
@@ -62,9 +68,9 @@
       <text x="215" y="50" class="small">64 B a vertex:</text>
       <text x="215" y="66" class="small">position, normal,</text>
       <text x="215" y="82" class="small">uv, tangent</text>
-      <text x="215" y="110" class="small t-bad">~100 KiB a tile</text>
+      <text x="215" y="110" class="small t-bad">92 KiB a tile</text>
     </svg>
-    <p>The CPU builds every vertex, and each tile's mesh takes its own space in the vertex buffers.</p>
+    <p>32 × 32 cells: 33² vertices of 64 bytes and 2048 triangles of 12 bytes. The CPU builds them for every tile.</p>
   </div>
   <div class="good">
     <h4>Heights per tile, one shared grid</h4>
@@ -79,13 +85,13 @@
       <text x="225" y="66" class="small">a tile</text>
       <text x="171" y="120" class="mid small t-ok">the GPU lifts the grid</text>
     </svg>
-    <p>A tile is a small texture. The vertex shader reads it and moves each vertex of the shared grid up.</p>
+    <p>The same tile: 35² samples of 2 bytes. The vertex shader reads it and moves each vertex of the shared grid up.</p>
   </div>
 </div>
 
 <h2 id="heights"><span class="n">2</span>A height map</h2>
 
-<p>A height map is a grid of samples, one per point of the tile's grid. For n × n cells there are (n + 1)² points. Add one more sample around them, the <b>border</b>: it belongs to the neighbour tiles, and section 5 needs it. So a tile of n cells has (n + 3)² samples.</p>
+<p>A height map is a grid of <b>samples</b>: one number per point of the tile's grid. The picture shows a tile of 4 × 4 <b>cells</b> (the squares between the points).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="A tile of 4 by 4 cells seen from above: 5 by 5 grid points in green, and a ring of border samples around them in amber. Sample (i + 1, j + 1) is grid point (i, j). On the right, a sample's 16-bit value becomes metres: offset plus scale times the value.">
@@ -105,7 +111,7 @@
       <circle cx="72" cy="171.5" r="5"/><circle cx="108.5" cy="171.5" r="5"/><circle cx="145" cy="171.5" r="5"/><circle cx="181.5" cy="171.5" r="5"/><circle cx="218" cy="171.5" r="5"/>
       <circle cx="72" cy="208" r="5"/><circle cx="108.5" cy="208" r="5"/><circle cx="145" cy="208" r="5"/><circle cx="181.5" cy="208" r="5"/><circle cx="218" cy="208" r="5"/>
     </g>
-    <text x="145" y="262" class="mid small">4 × 4 cells: 5 × 5 points (green), 7 × 7 samples with the border (amber)</text>
+    <text x="145" y="262" class="mid small">5 × 5 points (green), 7 × 7 samples in all</text>
 
     <text x="300" y="50" class="title">One sample to metres</text>
     <rect x="300" y="64" width="120" height="34" rx="4" class="mem"/>
@@ -119,15 +125,17 @@
     <text x="300" y="176" class="small">tile covers 4096 m of height: enough for any tile,</text>
     <text x="300" y="192" class="small">since each tile has its own offset.</text>
   </svg>
-  <figcaption>Grid point (i, j) is sample (i + 1, j + 1). A 32-bit float sample can hold metres directly; 16 bits with an offset per tile is half the size and as precise where it matters.</figcaption>
+  <figcaption>Grid point (i, j) is sample (i + 1, j + 1). A 32-bit float sample can hold metres directly; 16 bits with an offset per tile is half the size.</figcaption>
 </figure>
+
+<p>For n × n cells there are (n + 1)² points. One more sample lies around them on each side, the <b>border</b>. It belongs to the neighbour tiles, and section 5 needs it. So a tile of n × n cells has (n + 3)² samples.</p>
 
 <h2 id="grid"><span class="n">3</span>Lift a shared grid on the GPU</h2>
 
-<p>Every tile with n cells draws the same grid mesh. Its vertices know only where they are in the grid. The vertex shader reads the tile's height at that point and puts the vertex there. A big trick makes culling work too: the grid is a <b>unit box</b>, and the tile's transform stretches the box to the tile.</p>
+<p>Every tile with n cells draws the same grid mesh. Its vertices know only where they are in the grid. The vertex shader reads the tile's height at that point and puts the vertex there. The grid lies in a <b>unit box</b>, a box of size 1, and the tile's transform stretches this box to the tile. This makes <b>culling</b> work too: the GPU skips a tile whose bounds are outside the view.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the shared grid in its unit box, x and z from -0.5 to 0.5, y from 0 to 1. Middle: the vertex shader reads the height at the vertex's grid point and sets y to where the height falls between the tile's lowest and highest height. Right: the transform stretches the unit box to the tile's size and its height range, so the bounding sphere the GPU culls with covers the real terrain.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the shared grid in its unit box, x and z from -0.5 to 0.5, y from 0 to 1. Middle: the vertex shader reads the height at the vertex's grid point and sets y to where the height falls in the tile's box. Right: the transform stretches the unit box to the tile's size and its box height, so the bounding sphere the GPU culls with covers the real terrain.">
     <text x="110" y="24" class="mid title">1. the shared grid</text>
     <path d="M30,170 L110,200 L190,170 L110,140 Z" class="paper"/>
     <path d="M50,177.5 L130,147.5 M70,185 L150,155 M90,192.5 L170,162.5 M50,162.5 L130,192.5 M70,155 L150,185 M90,147.5 L170,177.5" class="grid"/>
@@ -138,7 +146,7 @@
     <rect x="280" y="40" width="200" height="150" rx="8" class="shader"/>
     <text x="380" y="66" class="mid small">h = offset + scale × sample</text>
     <text x="380" y="88" class="mid small">sample at grid point (i, j)</text>
-    <text x="380" y="118" class="mid small">y = (h − lowest) / range</text>
+    <text x="380" y="118" class="mid small">y = (h − box floor) / box height</text>
     <text x="380" y="140" class="mid small">skirt vertex: h − skirt</text>
     <text x="380" y="170" class="mid small">normal from 4 neighbours</text>
     <line x1="200" y1="120" x2="274" y2="120" class="arrow" marker-end="url(#ah)"/>
@@ -148,10 +156,10 @@
     <path d="M520,170 Q560,120 600,150 T680,120 L720,170 L620,200 Z" class="gpu o-50"/>
     <path d="M520,170 V95 M720,170 V95 M620,200 V125 M520,95 L620,125 L720,95 L620,65 Z" class="arrow dashed"/>
     <line x1="490" y1="120" x2="514" y2="120" class="arrow" marker-end="url(#ah)"/>
-    <text x="724" y="133" class="small">range</text>
-    <text x="630" y="228" class="mid small">scale = (size, range, size)</text>
+    <text x="756" y="74" class="end small">box height</text>
+    <text x="630" y="228" class="mid small">scale = (size, box height, size)</text>
   </svg>
-  <figcaption>The box runs from the tile's lowest height to its highest. Culling transforms the grid's bounding sphere with the tile's matrix, as for any mesh, and gets a sphere around the real terrain. No per-tile bounds are needed.</figcaption>
+  <figcaption>The box runs from the tile's lowest height, minus the length of the skirt (section 4), to its highest. Culling moves the grid's bounding sphere with the tile's matrix, as for any mesh, and gets a sphere around the real terrain.</figcaption>
 </figure>
 
 <div class="vgrid">
@@ -185,6 +193,46 @@
   </div>
 </div>
 
+<p>The application also needs heights on the CPU: to put a tree or a camera on the ground. Most points are not at a sample, so they need a rule for the height inside a cell. The picture shows two rules for the same four corners:</p>
+
+<div class="vgrid two">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cell drawn as two flat triangles that meet along the diagonal in a fold.">
+      <polygon points="30,90 120,112 120,62" class="gpu o-50"/>
+      <polygon points="210,28 120,112 120,62" class="gpu"/>
+      <path d="M30,90L120,62L210,28L120,112Z" class="arrow gpu"/>
+      <line x1="120" y1="62" x2="120" y2="112" class="arrow hot thick"/>
+      <text x="128" y="124" class="small t-hot">the fold</text>
+    </svg>
+    <h4>Two flat triangles</h4>
+    <p>What the GPU draws. The height is a plane on each side of the diagonal.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same corners with one smooth, twisted surface between them and no fold.">
+      <path d="M30,90L120,62L210,28L120,112Z" class="mem o-50"/>
+      <path d="M60,80.7L150,84M90,71.3L180,56M60,97.3L150,50.7M90,104.7L180,39.3" class="arrow mem"/>
+      <text x="20" y="28" class="small t-mem">one twisted sheet</text>
+    </svg>
+    <h4>A filtered read</h4>
+    <p>A texture filter blends all four corners. It is smooth, but the GPU does not draw it.</p>
+  </div>
+</div>
+
+<p>Inside a cell, <var>fx</var> and <var>fz</var> go from 0 to 1. The corners have the heights <var>a</var> at (0, 0), <var>c</var> at (1, 0), <var>b</var> at (0, 1) and <var>d</var> at (1, 1):</p>
+
+<pre><code class="lang-text">fx + fz ≤ 1:   h = a + fx · (c − a) + fz · (b − a)                first triangle
+otherwise:     h = d + (1 − fx) · (b − d) + (1 − fz) · (c − d)    second triangle</code></pre>
+
+<div class="legend">
+  <span><i class="gpu"></i>the drawn triangles, with a line per metre of height</span>
+  <span><i class="mem"></i>the filtered read</span>
+  <span><i class="bad"></i>the difference</span>
+</div>
+
+<figure class="lab" data-lab="terrain-cell" data-title="The height inside one cell">
+  <figcaption>Drag the point over the cell. On the right, the ground is cut along the dashed line. Do the two tasks above. The start values are the ones the <a href="#example">worked example</a> goes through by hand.</figcaption>
+</figure>
+
 <h2 id="skirts"><span class="n">4</span>Cracks between levels, and skirts</h2>
 
 <p>Next to a fine tile, a coarse tile has fewer points along their shared edge. The fine edge follows the hills between the coarse points; the coarse edge is a straight line there. The two edges part, and the sky shows through the gap.</p>
@@ -212,15 +260,15 @@
   <figcaption>The skirt is one more row of vertices under each edge, at the edge's height minus the skirt's length, joined to the edge by a strip. It is part of the same grid, so it costs a few triangles a tile and no extra draw.</figcaption>
 </figure>
 
-<p>The skirt must be at least as long as the largest gap. The gap grows with the hills and with the difference of levels: one level of difference leaves at most the coarse tile's own error. Try it.</p>
+<p>The skirt must be at least as long as the largest gap. The gap grows with the hills and with the difference of levels. It is largest at one of the fine tile's points, and it is never more than the <b>error</b> of the coarse tile: how far its flat cells are from the real ground. Try it.</p>
 
 <figure class="lab" data-lab="terrain-skirt" data-title="Close the crack">
-  <figcaption>Raise the hills until the gap shows, then lengthen the skirt until it covers the gap everywhere.</figcaption>
+  <figcaption>The edge is 256 m long, and the coarse tile has 2 cells along it. Do the two tasks above.</figcaption>
 </figure>
 
 <h2 id="normals"><span class="n">5</span>Normals that match across tiles</h2>
 
-<p>A vertex's normal comes from the slope of the heights around it: the difference of the samples left and right, and before and behind. At a tile's edge, one of those samples is in the neighbour tile. Without the border, the edge vertex only has a one-sided difference, and its neighbour across the edge has the other side. The light then breaks along every tile edge.</p>
+<p>A <b>normal</b> is the direction a surface faces, and light needs it. A vertex's normal comes from the slope of the heights around it: the difference of the samples left and right, and before and behind. At a tile's edge, one of those samples is in the neighbour tile. Without the border, the edge vertex only has a one-sided difference, and its neighbour across the edge has the other side. The light then breaks along every tile edge.</p>
 
 <div class="split">
   <div class="bad">
@@ -250,9 +298,45 @@
   </div>
 </div>
 
+<div class="formula">
+  <p class="eq">slope = (h<sub>right</sub> − h<sub>left</sub>) / (2 · cell)</p>
+  <p class="eq">normal = (−slope<sub>x</sub>, 1, −slope<sub>z</sub>), made length 1</p>
+  <dl>
+    <dt>h</dt><dd>the heights of the two samples beside the vertex, in metres</dd>
+    <dt>cell</dt><dd>the width of a cell in metres; the two samples are two cells apart</dd>
+    <dt>slope<sub>z</sub></dt><dd>the same with the samples before and behind</dd>
+  </dl>
+</div>
+
+<p>The heights on the shared edge must match too, to the last bit. A tiny difference leaves a hair-thin gap where single pixels of the sky flash. Each tile stores its samples from its own offset, so the offsets need care:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="One point on the edge between tile A and tile B, at 708 metres. All heights lie on one grid of steps of 1/16 metre, and 708 metres is step 11328. Tile A has the offset 512 metres, step 8192, and stores 3136. Tile B has the offset 640 metres, step 10240, and stores 1088. Both add up to exactly step 11328.">
+    <rect x="20" y="20" width="250" height="92" rx="8" class="mem"/>
+    <text x="36" y="44" class="title">tile A stores 3136</text>
+    <text x="36" y="68" class="small">offset 512 m = step 8192</text>
+    <text x="36" y="92" class="mono">8192 + 3136 = 11 328</text>
+    <rect x="490" y="20" width="250" height="92" rx="8" class="mem"/>
+    <text x="506" y="44" class="title">tile B stores 1088</text>
+    <text x="506" y="68" class="small">offset 640 m = step 10 240</text>
+    <text x="506" y="92" class="mono">10 240 + 1088 = 11 328</text>
+    <line x1="270" y1="66" x2="313" y2="66" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="490" y1="66" x2="447" y2="66" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="315" y="36" width="130" height="60" rx="8" class="ok"/>
+    <text x="380" y="62" class="mid title">708 m</text>
+    <text x="380" y="82" class="mid small">the same bits</text>
+    <line x1="20" y1="150" x2="740" y2="150" class="arrow"/>
+    <path d="M40,144V156M80,144V156M120,144V156M160,144V156M200,144V156M240,144V156M280,144V156M320,144V156M360,144V156M400,144V156M440,144V156M480,144V156M520,144V156M560,144V156M600,144V156M640,144V156M680,144V156M720,144V156" class="arrow"/>
+    <circle cx="380" cy="150" r="6" class="ok"/>
+    <line x1="380" y1="96" x2="380" y2="142" class="arrow dashed"/>
+    <text x="380" y="182" class="mid small">one grid of steps for the whole world: 1/16 m, step 11 328 = 708 m</text>
+  </svg>
+  <figcaption>Different offsets, different stored numbers, one height.</figcaption>
+</figure>
+
 <div class="callout rule">
   <strong>Bit-equal edges</strong>
-  <p>Two tiles share an edge's samples, but each stores them from its own offset. Put every height on one world grid of steps first, with a step that is a power of two (1/16 m), and give each tile an offset that is a whole number of steps. Then offset + scale × value is exact in floats, and both tiles get the same bits on the edge, on the CPU and on the GPU alike.</p>
+  <p>Put every height on one world grid of steps first, with a step that is a power of two (1/16 m), and give each tile an offset that is a whole number of steps. Then offset + scale × value is exact in floats, and both tiles get the same bits on the edge, on the CPU and on the GPU alike.</p>
 </div>
 
 <h2 id="imagery"><span class="n">6</span>Imagery on top</h2>
@@ -290,19 +374,21 @@
 
 <h2 id="curvature"><span class="n">7</span>A flat tile on a round planet</h2>
 
-<p>On a globe, each tile lives in its own local frame (east, up, north at its centre). A flat tile is tangent to the planet at its centre. Away from the centre the planet falls away below the plane, so neighbour tiles, tangent at different points, would not meet. Bend each vertex down by the drop of a sphere.</p>
+<p>On a globe, each tile has its own axes: east, up and north at its centre. A flat tile touches the planet at its centre. Away from there the planet falls below the plane, so two neighbour tiles would not meet. The fix is to bend each vertex down by the <b>drop</b> of a sphere.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="A flat tile touches the planet at its centre. At distance d from the centre the planet is lower by about d squared over 2R. Lowering each vertex by that amount puts the tile on the sphere.">
-    <path d="M60,60 Q380,-20 700,60" class="surface"/>
-    <line x1="140" y1="18" x2="620" y2="18" class="arrow cpu thick"/>
-    <circle cx="380" cy="18" r="5" class="hot"/>
-    <line x1="560" y1="18" x2="560" y2="36" class="arrow hot" marker-end="url(#ah-hot)"/>
-    <text x="570" y="34" class="small t-hot">drop d² / 2R</text>
-    <line x1="380" y1="60" x2="560" y2="60" class="arrow dashed"/>
-    <text x="470" y="78" class="mid small">d</text>
-    <text x="380" y="120" class="mid small">The flat tile (blue) is tangent at its centre; the planet (thick) falls below it.</text>
-    <text x="380" y="140" class="mid small">The parabola d² / 2R is the sphere's drop to within d⁴ / 8R³.</text>
+  <svg viewBox="0 0 760 180" role="img" aria-label="A flat tile touches the planet at its centre. At distance d from the centre the planet is lower by about d squared over 2R. Lowering each vertex by that amount puts the tile on the sphere.">
+    <path d="M60,150 Q380,-70 700,150" class="surface"/>
+    <line x1="160" y1="40" x2="600" y2="40" class="arrow cpu thick"/>
+    <circle cx="380" cy="40" r="5" class="hot"/>
+    <text x="380" y="24" class="mid small">the tile's centre</text>
+    <text x="160" y="28" class="small t-cpu">the flat tile</text>
+    <line x1="572" y1="40" x2="572" y2="77" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="612" y="62" class="small t-hot">drop = d² / 2R</text>
+    <path d="M380,48V118M572,84V118" class="dashed"/>
+    <line x1="380" y1="112" x2="572" y2="112" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <text x="476" y="130" class="mid small">d</text>
+    <text x="100" y="150" class="small">the planet</text>
   </svg>
   <figcaption>The true drop of a sphere is R − √(R² − d²). Its series starts with d² / 2R; the next term, d⁴ / 8R³, is how far the parabola is from the sphere.</figcaption>
 </figure>
@@ -323,20 +409,153 @@
   <div><b>5 cm</b><span>parabola off the sphere at 100 km</span><small>100 000⁴ / (8 · 6 371 000³)</small></div>
 </div>
 
-<p>So tiles up to a few hundred kilometres sit on the globe to a few centimetres. The roots of a whole-globe tree (a hemisphere each) need a curved grid instead: this bending is not enough there.</p>
+<p>So a tile 200 km wide is 5 cm off in the middle of its sides, and 19 cm at its corners, which are 141 km from its centre. The roots of a whole-globe tree (a hemisphere each) need a curved grid instead: this bending is not enough there.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: a tree on a hill</h2>
 
-<dl class="pitfalls">
-  <div><dt>Holes along some tile edges, more where the hills are steep</dt><dd>The skirt is shorter than the gap between two levels. Make it at least the coarser tile's geometric error, more for steep ground.</dd></div>
-  <div><dt>A line of light along every tile edge</dt><dd>One-sided slopes at the edges: give each tile a border of one sample, from its neighbours' heights.</dd></div>
-  <div><dt>Tiles pop out of view at the screen's edge, or behind a hill</dt><dd>The bounds are the flat grid's, not the lifted terrain's. Stretch the unit box to the tile's height range, so culling sees the real bounds.</dd></div>
-  <div><dt>A thin line of the wrong color at a tile's edge</dt><dd>The imagery repeats: sample it with clamping.</dd></div>
-  <div><dt>Neighbour tiles do not meet on a globe</dt><dd>Each tile is flat in its own frame. Bend it by d² / 2R, or use smaller tiles near the roots.</dd></div>
-  <div><dt>Steps on smooth slopes</dt><dd>8-bit heights. Use 16 bits (or floats) with an offset per tile.</dd></div>
-</dl>
+<p>A tile is 256 m wide and has 32 × 32 cells, so a cell is 8 m. Its offset is 512 m and its step is 1/16 m. A tree stands in one cell, at <var>fx</var> = 0.75 and <var>fz</var> = 0.5. These are the start values of <a href="#grid">the first lab</a>.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<p><b>The four corners.</b> Each stored number becomes metres:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Corner</th><th>Stored</th><th>512 + stored / 16</th></tr>
+  <tr><td><var>a</var> at (0, 0)</td><td>3136</td><td>708 m</td></tr>
+  <tr><td><var>c</var> at (1, 0)</td><td>3168</td><td>710 m</td></tr>
+  <tr><td><var>b</var> at (0, 1)</td><td>3152</td><td>709 m</td></tr>
+  <tr><td><var>d</var> at (1, 1)</td><td>3248</td><td>715 m</td></tr>
+</table>
+</div>
+
+<p><b>The tree's height.</b> 0.75 + 0.5 = 1.25 is more than 1, so the tree is on the second triangle:</p>
+
+<pre><code class="lang-text">h = 715 + 0.25 · (709 − 715) + 0.5 · (710 − 715) = 715 − 1.5 − 2.5 = 711.0 m</code></pre>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="The ground cut along fz = 0.5, from 708.5 metres on the left to 712.5 metres on the right, 8 metres apart. The drawn ground goes from 708.5 to 709.5 at the diagonal in the middle, then climbs to 712.5. At 6 metres it is at 711.0. A straight line between the ends, the filtered read, is at 711.5 there.">
+    <path d="M80,240V20M80,240H560" class="arrow"/>
+    <path d="M80,200H560M80,160H560M80,120H560M80,80H560M80,40H560" class="grid"/>
+    <text x="72" y="204" class="end small">709 m</text><text x="72" y="164" class="end small">710 m</text><text x="72" y="124" class="end small">711 m</text><text x="72" y="84" class="end small">712 m</text><text x="72" y="44" class="end small">713 m</text>
+    <line x1="80" y1="220" x2="560" y2="60" class="arrow mem dashed"/>
+    <polyline points="80,220 320,180 560,60" class="arrow gpu thick"/>
+    <line x1="440" y1="100" x2="440" y2="120" class="arrow bad thick"/>
+    <circle cx="440" cy="120" r="6" class="gpu"/>
+    <circle cx="440" cy="100" r="5" class="mem"/>
+    <line x1="320" y1="180" x2="320" y2="240" class="dashed"/>
+    <text x="320" y="258" class="mid small">4 m: the diagonal</text>
+    <text x="440" y="258" class="mid small">6 m: the tree</text>
+    <text x="80" y="258" class="mid small">0 m</text><text x="560" y="258" class="mid small">8 m</text>
+    <text x="428" y="92" class="end small t-mem halo">filtered: 711.5 m</text>
+    <text x="452" y="136" class="small t-gpu halo">drawn: 711.0 m</text>
+    <text x="590" y="110" class="small">With the filtered</text>
+    <text x="590" y="126" class="small">height the tree</text>
+    <text x="590" y="142" class="small">floats 0.5 m above</text>
+    <text x="590" y="158" class="small">the drawn ground.</text>
+  </svg>
+  <figcaption>The cell cut at <var>fz</var> = 0.5. The difference is largest in the middle of the cell, a quarter of a − b − c + d: here (708 − 709 − 710 + 715) / 4 = 1 m.</figcaption>
+</figure>
+
+<p><b>The vertex on the GPU.</b> Now follow corner <var>a</var> through the vertex shader. Say that the tile's lowest height is 680 m, its highest 740 m, and its skirt 12.8 m (5 % of its width). The samples left and right of <var>a</var> are 706 and 710 m, and those before and behind 707 and 709 m.</p>
+
+<div class="stats">
+  <div><b>667.2 m</b><span>the floor of the box</span><small>680 − 12.8</small></div>
+  <div><b>72.8 m</b><span>the height of the box</span><small>740 − 667.2</small></div>
+  <div><b>0.560</b><span>y of the vertex in the unit box</span><small>(708 − 667.2) / 72.8</small></div>
+  <div><b>0.385</b><span>y of the skirt's vertex, if <var>a</var> is on an edge</span><small>(708 − 12.8 − 667.2) / 72.8</small></div>
+  <div><b>0.25, 0.125</b><span>the slopes along x and z</span><small>(710 − 706) / 16, (709 − 707) / 16</small></div>
+  <div><b>(−0.24, 0.96, −0.12)</b><span>the normal</span><small>(−0.25, 1, −0.125) / 1.038</small></div>
+</div>
+
+<p>The tile takes 35 · 35 · 2 = 2450 bytes of heights. All tiles together share one grid.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two terrain edges that part in the middle. The gap between them is open, and the sky shows.">
+      <polygon points="10,90 70,55 130,70 190,40 230,60 230,120 10,120" class="gpu o-50"/>
+      <polygon points="10,90 230,60 230,120 10,120" class="cpu o-50"/>
+      <polygon points="10,90 70,55 130,70 190,40 230,60" class="bad"/>
+      <text x="120" y="28" class="mid small t-bad">the sky shows here</text>
+    </svg>
+    <h4>Holes along tile edges</h4>
+    <p>The skirt is shorter than the gap between two levels. Steep hills show it first.</p>
+    <p class="cost"><b>Fix:</b> a skirt at least as long as the coarse tile's error.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four tiles seen from above. A dark line runs along each edge between them.">
+      <rect x="40" y="10" width="160" height="110" class="lit"/>
+      <path d="M120,10V120M40,65H200" class="arrow bad thick"/>
+    </svg>
+    <h4>A line of light along each edge</h4>
+    <p>Each tile computed its edge normals from its own side only.</p>
+    <p class="cost"><b>Fix:</b> a border of one sample from the neighbour (section 5).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A camera's view cone. A hill stands inside it, but the bounds of the tile, a flat box on the ground, lie outside, so the tile is not drawn.">
+      <polygon points="16,60 230,4 230,76" class="cpu o-50"/>
+      <circle cx="16" cy="60" r="5" class="solid"/>
+      <path d="M120,112Q160,20 200,112" class="arrow gpu dashed"/>
+      <rect x="110" y="104" width="100" height="14" class="bad"/>
+      <text x="100" y="116" class="end small t-bad">flat bounds</text>
+    </svg>
+    <h4>Tiles vanish at the screen's edge</h4>
+    <p>The bounds are those of the flat grid. The hill is in view, its bounds are not.</p>
+    <p class="cost"><b>Fix:</b> stretch the unit box to the tile's real heights (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tile with a green left side and a blue right side. A thin blue line runs along its left edge.">
+      <rect x="60" y="15" width="60" height="100" class="gpu"/>
+      <rect x="120" y="15" width="60" height="100" class="cpu"/>
+      <rect x="60" y="15" width="5" height="100" class="cpu"/>
+      <text x="52" y="60" class="end small t-bad">wrong</text><text x="52" y="74" class="end small t-bad">color</text>
+    </svg>
+    <h4>A thin line of the wrong color</h4>
+    <p>The imagery repeats, so the filter blends in the other side of the image.</p>
+    <p class="cost"><b>Fix:</b> sample the imagery with clamping.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two flat tiles on a round planet. Each touches it at its centre, and their ends stick out and do not meet.">
+      <path d="M10,110Q120,20 230,110" class="surface"/>
+      <line x1="26" y1="94" x2="122" y2="36" class="arrow cpu thick"/>
+      <line x1="118" y1="36" x2="214" y2="94" class="arrow gpu thick"/>
+      <text x="120" y="22" class="mid small t-bad">a ridge at every edge</text>
+    </svg>
+    <h4>A ridge between tiles on a globe</h4>
+    <p>Each tile is flat in its own axes, so its edges stick out above the planet.</p>
+    <p class="cost"><b>Fix:</b> bend it by d² / 2R; use smaller tiles near the root.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A smooth slope drawn as a staircase of large steps.">
+      <path d="M20,110L220,30" class="arrow dashed"/>
+      <path d="M20,110H60V94H100V78H140V62H180V46H220V30" class="arrow bad thick"/>
+    </svg>
+    <h4>Steps on smooth slopes</h4>
+    <p>8-bit heights have only 256 steps: 4 m each over 1024 m of height.</p>
+    <p class="cost"><b>Fix:</b> 16 bits, or floats, with an offset per tile.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You go from 32 to 64 cells per side, for the same tile. How do the bytes of one tile and the triangles on screen change?</summary>
+  <p>The heights go from 35² to 67² samples: 2450 to 8978 bytes, 3.7 times as much. The cells go from 2048 to 8192 triangles, 4 times as many, for every tile on screen. The shared grid grows too, but there is only one.</p>
+</details>
+
+<details class="quiz">
+  <summary>A tile's highest height is given 50 m too low. The hill still has the right shape on screen. What goes wrong, and when?</summary>
+  <p>The box is too low, so the vertex shader puts the top of the hill above y = 1. The transform stretches that to the right place, so the shape is right. But culling only knows the box. When the box is outside the view and the hilltop is not, the tile vanishes.</p>
+</details>
+
+<details class="quiz">
+  <summary>Tile A has the offset 512.00 m and tile B 640.03 m. Both have steps of 1/16 m, and both round the same ground to their nearest step. Do their edges meet?</summary>
+  <p>No. 640.03 is not a whole number of steps (640.03 · 16 = 10 240.48), so B's steps lie between A's. The two heights of an edge point then differ by about half a step, 3 cm. Round the heights and the offsets to one grid for the whole world first.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>A terrain tile is an ordinary entity: a <code>TERRAIN</code> material that holds the tile's heights, on the shared grid of <code>Renderer::getTerrainMesh</code>, with the transform of <code>getTerrainTransform</code>. So it goes through the same GPU culling, occlusion culling, shadows, TAA and MSAA as any mesh, and it is a tile's content for the <a href="tile-streaming.html">TileStreamer</a> like any other.</p>
 
@@ -392,27 +611,21 @@ const rasm::TerrainTile terrain = engine.createTerrainTile({.center = tileOrigin
 // The grid is shared, so the content lists the entity, the material and the two textures, and not the mesh.
 streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 2});</code></pre>
 
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Topic</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Heights</td><td>16 bits with an offset, or floats</td><td><code>R16_UNORM</code> (a sample is its integer, 0 to 65535) or <code>R32_SFLOAT</code>; metres = <code>heightOffset</code> + <code>heightScale</code> × sample (<code>TerrainMaterial</code>). The cells are the texture's width − 3, from 1 to <code>MAX_TERRAIN_CELLS</code> (256).</td></tr>
-  <tr><td>The grid</td><td>shared, a unit box</td><td><code>getTerrainMesh(cells)</code>: (cells + 1)² vertices at y = 1 and a skirt of 4 (cells + 1) at y = 0, made once per size and kept until the renderer goes. No LODs and no meshlets (their bounds would be the flat grid's). <code>destroyMesh</code> refuses it.</td></tr>
-  <tr><td>Box</td><td>lowest to highest height</td><td><code>getTerrainTransform</code>: <code>minHeight</code> lowered by the skirt and by the curvature at the corners, to <code>maxHeight</code>, so the skirts are inside it too; at least 1 mm high.</td></tr>
-  <tr><td>Skirts</td><td>at least the largest gap</td><td><code>TerrainMaterial::skirt</code>, in metres, chosen by the application (<code>24_map_tiles</code>: 5% of the tile's width).</td></tr>
-  <tr><td>Normals</td><td>central differences with a border</td><td>Per vertex, in <code>getTerrainVertex</code>, from the four samples around it, with the curvature's slope; interpolated across the triangle. The fragment stage has no normal map for terrain.</td></tr>
-  <tr><td>Imagery</td><td>its own, or a part of the parent's</td><td>The base color: <code>TerrainTileDesc::imagery</code>, with <code>imageryRect</code> as its texture transform; a slot made by <code>createTerrainTile</code> clamps.</td></tr>
-  <tr><td>Curvature</td><td>d² / 2R</td><td><code>TerrainMaterial::sphereRadius</code>; 0 is flat.</td></tr>
-  <tr><td>The CPU's height</td><td>the same rule</td><td><code>sampleTerrainHeight</code> and <code>getTerrainPosition</code>: the two triangles of a cell, split from (0, 1) to (1, 0), with corners computed in floats as the shader does; for placing objects and cameras, and to check a picked point. Vector features draped on a tile use it too (<a href="vector-rendering.html#drape">Draping on terrain</a>).</td></tr>
-  <tr><td>Changes between levels</td><td>—</td><td>None: a tile swaps at once (no geomorphing between levels).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Heights</td><td><code>R16_UNORM</code> (the shader turns a sample back into its integer, 0 to 65535) or <code>R32_SFLOAT</code>. Metres = <code>heightOffset</code> + <code>heightScale</code> × sample (<code>TerrainMaterial</code>). The cells are the texture's width − 3, from 1 to <code>MAX_TERRAIN_CELLS</code> (256).</td></tr>
+  <tr><td>The grid</td><td><code>getTerrainMesh(cells)</code>: (cells + 1)² vertices at y = 1 and 4 (cells + 1) for the skirt at y = 0. Made once per size and kept until the renderer goes, so <code>destroyMesh</code> refuses it. No LODs and no meshlets: their bounds would be the flat grid's.</td></tr>
+  <tr><td>The box</td><td><code>getTerrainTransform</code>: from <code>minHeight</code>, lowered by the skirt and by the curvature at the corners, to <code>maxHeight</code>. At least 1 mm high.</td></tr>
+  <tr><td>The skirt</td><td><code>TerrainMaterial::skirt</code> in metres, chosen by the application. <code>24_map_tiles</code> takes 5 % of the tile's width.</td></tr>
+  <tr><td>Normals</td><td>Per vertex, from the four samples around it and the slope of the curvature. No normal map for terrain.</td></tr>
+  <tr><td>Imagery</td><td><code>TerrainTileDesc::imagery</code>, clamped. <code>imageryRect</code> takes a part of a parent's image.</td></tr>
+  <tr><td>Curvature</td><td><code>TerrainMaterial::sphereRadius</code>; 0 is flat.</td></tr>
+  <tr><td>Heights on the CPU</td><td><code>sampleTerrainHeight</code> gives the height, <code>getTerrainPosition</code> the point in the world, curvature included. They follow the two triangles, with the same float sums as the shader. Features draped on a tile use them too (<a href="vector-rendering.html#drape">Draping on terrain</a>).</td></tr>
+  <tr><td>Between levels</td><td>A tile swaps at once. No geomorphing (moving the points slowly from one level to the next).</td></tr>
 </table>
-</div>
-
-<div class="stats">
-  <div><b>2.4 KiB</b><span>a tile's heights in <code>24_map_tiles</code>: 35 × 35 samples, 32 × 32 cells</span><small>the 17 × 17 mesh it had took 31 KiB for 16 × 16 cells</small></div>
-  <div><b>0.03 ms</b><span><code>update</code> on average over a 1500-frame flight, 48 MiB held</span><small>Release, headless, RTX 3060</small></div>
-  <div><b>2.6 ms</b><span>the longest frame after the first 30</span><small>4 tiles uploaded a frame</small></div>
 </div>
 
 <h3>Where it lives in code</h3>
@@ -441,16 +654,16 @@ streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .mat
 </div>
 
 <div class="callout">
-  <strong>Not done yet</strong>
-  <p>Whole-globe roots: the bending is a parabola for tiles up to a few hundred kilometres, and the roots of a globe's tree need a curved grid (<code>D44</code>). No geomorphing: a tile swaps at once when the cut changes. No heights file from disk: <code>loadTexture</code> gives a 16-bit PNG four channels, and a tile reads one, so the application fills the texture itself.</p>
+  <strong>Limits</strong>
+  <p>The root tiles of a whole globe need a curved grid: the parabola fits tiles up to a few hundred kilometres (<code>D44</code>). RASM does not read a heights file: <code>loadTexture</code> gives a 16-bit PNG four channels, and a tile needs one, so the application fills the texture itself.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Thatcher Ulrich, <i>Rendering Massive Terrains using Chunked Level of Detail Control</i>, SIGGRAPH 2002 course notes: skirts.</li>
-  <li>Patrick Cozzi and Kevin Ring, <i>3D Engine Design for Virtual Globes</i> (2011): terrain tiles, the ellipsoid, precision.</li>
-  <li>Filip Strugar, <i>Continuous Distance-Dependent Level of Detail for Rendering Heightmaps</i> (CDLOD), 2010: a shared grid lifted on the GPU, and morphing between levels.</li>
-  <li>Cesium, <i>quantized-mesh</i> and <i>heightmap-1.0</i> terrain formats: heights per tile with an offset and a scale.</li>
+  <li>Thatcher Ulrich, <a href="http://tulrich.com/geekstuff/sig-notes.pdf">Rendering massive terrains using chunked level of detail control</a>, SIGGRAPH 2002: tiles of several levels, their errors, and skirts.</li>
+  <li>Filip Strugar, <a href="https://aggrobird.com/files/cdlod_latest.pdf">Continuous distance-dependent level of detail for rendering heightmaps</a> (CDLOD), 2010: one shared grid lifted on the GPU, and geomorphing between levels.</li>
+  <li>Patrick Cozzi and Kevin Ring, <a href="https://virtualglobebook.com/">3D Engine Design for Virtual Globes</a> (2011): the book on globes, terrain and precision.</li>
+  <li>Cesium, <a href="https://github.com/CesiumGS/cesium/wiki/heightmap-1.0">heightmap-1.0</a> and <a href="https://github.com/CesiumGS/quantized-mesh">quantized-mesh</a>: two real formats of terrain tiles.</li>
 </ul>
 
 </main>

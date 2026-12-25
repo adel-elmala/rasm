@@ -3,7 +3,7 @@
 // A program that uses one Vulkan 1.4 command (vkCopyMemoryToImage), needs instance version 1.3 for its instance-level
 // features, and needs a GPU with Vulkan 1.4. It gets its functions one of two ways: linked against the loader's import
 // library, or loaded at run time with a device table. The lab walks its start-up and stops where the page's rules
-// stop it.
+// stop it. The page's worked example is the start state (a 1.3 loader, a 1.4 GPU), linked and loaded.
 RasmLab.register("vulkan-start", function (lab) {
     const STEPS = ["OS loads .exe", "main()", "open the loader", "create instance", "pick a 1.4 GPU", "draw frames"];
     const BOX_W = 105;
@@ -33,6 +33,9 @@ RasmLab.register("vulkan-start", function (lab) {
     const resultOut = lab.readout("result");
     const hopsOut = lab.readout("jumps per draw call");
     const note = lab.note();
+    const taskBefore = lab.task("Make the program stop before main, so that it cannot say why.");
+    const taskGpu = lab.task("Make the loaded program stop because of the GPU, with a clear message.");
+    const taskLinked = lab.task("Make the linked program run. How many things must be new enough now?");
 
     // The step the program stops at (STEPS.length when it runs), and why.
     function startUp(linked, loaderVersion, gpuVersion) {
@@ -79,5 +82,9 @@ RasmLab.register("vulkan-start", function (lab) {
             note.set("Right: a 1.3 loader is enough. Vulkan 1.4 added only device commands, and they come from the driver.", "ok");
         else
             note.set("Right: it runs, and each device call goes straight from the device table to the driver.", "ok");
+
+        taskBefore.reach(result.step === 0);
+        taskGpu.reach(!linked && result.step === 4);
+        taskLinked.reach(linked && runs);
     });
 });

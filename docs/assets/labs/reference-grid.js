@@ -3,7 +3,7 @@
 // A grid of 1 cm cells in levels of s, computed per pixel as the page's shader does: the plane coordinates in cells,
 // their change over a pixel (the derivative), the level of detail log_s(d * F), three levels side by side, and the
 // pristine-grid line coverage. A top view keeps one level everywhere; a tilted perspective view changes level with
-// distance.
+// distance. The page's worked example is the start state: the top view, a zoom of -2.6, 10 subdivisions.
 RasmLab.register("grid-levels", function (lab) {
     const W = 760;
     const H = 300;
@@ -13,12 +13,21 @@ RasmLab.register("grid-levels", function (lab) {
     const MAJOR = 1.5;
     const ctx = lab.canvas(W, H, "A reference grid computed per pixel: the levels a pixel shows, faded by the level of detail, in a top view or a tilted perspective view.");
     const view = lab.choice({ label: "View", options: [{ value: "top", label: "top, orthographic" }, { value: "tilted", label: "tilted, perspective" }], value: "top" });
-    const zoom = lab.slider({ label: "Zoom out (log10 of metres per pixel, or of the camera's height)", min: -4, max: 1.5, step: 0.01, value: -2.6, format: function (v) { return v.toFixed(2); } });
+    function lengthText(metres) {
+        const cm = metres * 100;
+        if (cm < 1) return `${(cm * 10).toFixed(2)} mm`;
+        if (cm < 100) return `${Number(cm.toFixed(1))} cm`;
+        return `${Number(metres.toFixed(metres < 100 ? 1 : 0))} m`;
+    }
+    const zoom = lab.slider({ label: "Zoom out", min: -4, max: 1.5, step: 0.01, value: -2.6, format: function (v) { return `${v.toFixed(2)}: ${lengthText(Math.pow(10, v))}`; } });
     const subdivisions = lab.choice({ label: "Subdivisions s", options: ["2", "4", "5", "10"], value: "10" });
     const levelOut = lab.readout("level A's cells at the centre");
-    const widthOut = lab.readout("their width on screen");
-    const blendOut = lab.readout("blend: A fades by 1 − blend");
+    const blendOut = lab.readout("blend there: A fades by 1 − blend");
+    const rangeOut = lab.readout("level A's cells, bottom to top of the picture");
     const note = lab.note();
+    const taskFull = lab.task("Make 1 m cells the level A of the centre, at full strength (a blend of 0.05 or less).");
+    const taskFinest = lab.task("Zoom in until the finest cells are at full strength. How many pixels wide are they there?");
+    const taskLevels = lab.task("Make one picture use six levels or more as level A. Which view does it need, and how many subdivisions?");
     const image = ctx.createImageData(W, H);
 
     function rgb(name) {
@@ -78,6 +87,8 @@ RasmLab.register("grid-levels", function (lab) {
         const ink = rgb("--fg");
         const out = image.data;
         let centre = null;
+        let nearest = null;     // level A at the bottom and at the top of the middle column
+        let farthest = null;
         for (let py = 0; py < H; py++) {
             for (let px = 0; px < W; px++) {
                 const p = hit(px, py, tilted, scale);
@@ -98,6 +109,10 @@ RasmLab.register("grid-levels", function (lab) {
                     alpha = b + alpha * (1 - b);
                     alpha = c + alpha * (1 - c);
                     alpha *= smoothstep(0.01, 0.06, p.facing);
+                    if (px === W / 2) {
+                        farthest = farthest === null ? level : farthest;
+                        nearest = level;
+                    }
                     if (px === W / 2 && py === H / 2)
                         centre = { level: level, blend: blend, cells: CELL * sizeA, pixels: sizeA / Math.max(du, dv) };
                 }
@@ -108,20 +123,20 @@ RasmLab.register("grid-levels", function (lab) {
         }
         ctx.putImageData(image, 0, 0);
 
-        if (centre) {
-            const metres = centre.cells;
-            levelOut.set(metres >= 1 ? `${metres.toFixed(metres < 10 ? 1 : 0)} m` : `${(metres * 100).toFixed(0)} cm`, "gpu");
-            widthOut.set(`${centre.pixels.toFixed(1)} px`);
-            blendOut.set(centre.blend.toFixed(2));
-            if (centre.level === 0 && centre.pixels > FADE)
-                note.set("The finest cells are wider than F pixels: only their level and the next show, at full strength.", "ok");
-            else
-                note.set(`The centre shows level A fading out (blend ${centre.blend.toFixed(2)}), the next level as the minor lines, and the one after fading in as the major lines.`, "ok");
-        } else {
-            levelOut.set("none");
-            widthOut.set("–");
-            blendOut.set("–");
-            note.set("The centre pixel looks above the horizon: its ray never meets the plane.", "bad");
-        }
+        // Both views look down at the centre, so its ray always meets the plane.
+        const levels = farthest - nearest + 1;
+        levelOut.set(`${lengthText(centre.cells)}, ${centre.pixels.toFixed(1)} px wide`, "gpu");
+        blendOut.set(centre.blend.toFixed(2));
+        rangeOut.set(levels === 1 ? "one level" : `${lengthText(CELL * Math.pow(s, nearest))} to ${lengthText(CELL * Math.pow(s, farthest))}: ${levels} levels`);
+        if (centre.level === 0 && centre.blend === 0)
+            note.set(`The finest cells are ${FADE} pixels wide or more, so they are at full strength, and there is no finer level to fade in.`, "ok");
+        else if (centre.blend < 0.05)
+            note.set("The blend is near 0: level A is at full strength as the minor lines, the next level is the major lines, and the third is not there yet.", "ok");
+        else
+            note.set(`At the centre level A fades out (blend ${centre.blend.toFixed(2)}), the next level turns into the minor lines, and the one after fades in as the major lines.`, "ok");
+
+        taskFull.reach(Math.abs(centre.cells - 1) < 1e-6 && centre.blend <= 0.05);
+        taskFinest.reach(centre.level === 0 && centre.blend === 0);
+        taskLevels.reach(levels >= 6);
     });
 });

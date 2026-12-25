@@ -4,8 +4,8 @@
 
 // Sorts the visible draws of the blend run back to front, after the cull pass that kept them (gpuScene.cpp,
 // recordBlendSort). A bitonic sort over sortCapacity keys, a power of two of at least SORT_BLOCK: the draws past the
-// visible count get the largest key and go to the end. Each key is (~view depth, draw), so an ascending sort puts
-// the farthest draw first, and two draws at the same depth keep a fixed order.
+// visible count get the largest key and go to the end. Each key is (8 bits of order and 24 of ~view depth, draw), so an
+// ascending sort goes by order, puts the farthest draw first within one, and keeps a fixed order at the same depth.
 //
 //   sortKeysMain       a key per element, the draws copied aside, then each block of SORT_BLOCK sorted in shared memory
 //   sortMergeMain      one compare step over the whole array, for the steps of distance SORT_BLOCK and more

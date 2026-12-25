@@ -55,7 +55,7 @@ TEST_CASE("host image copy uses only device-local memory types that copied image
     const VkMemoryPropertyFlags nvidiaFlags[] = {0, DEVICE, DEVICE, HOST, HOST | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DEVICE | HOST};
     const uint32_t nvidiaHeaps[] = {1, 0, 0, 1, 1, 0};
     const auto nvidia = makeMemory(nvidiaFlags, nvidiaHeaps, 6);
-    CHECK(rhi::getHostCopyMemoryTypes(nvidia, 0x38, 0x03) == 0);
+    CHECK(rhi::getHostCopyMemoryTypes(nvidia, 0x38, 0x06) == 0);
 
     // lavapipe and unified memory: one device-local, host-visible type for everything.
     const VkMemoryPropertyFlags unifiedFlags[] = {DEVICE | HOST | VK_MEMORY_PROPERTY_HOST_CACHED_BIT};

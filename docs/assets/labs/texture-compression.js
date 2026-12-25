@@ -1,5 +1,120 @@
 // Labs of docs/guides/texture-compression.html.
 
+// One BC4 block: 16 values, two endpoints of 8 bits and a 3-bit code per texel, packed and decoded as the format's
+// specification says (the first endpoint above the second: 6 values between them; else 4 values, 0 and 255). The page's
+// worked example uses the start values (endpoints 200 and 80, the smooth tile), so its numbers change with them.
+RasmLab.register("bc4-block", function (lab) {
+    const svg = lab.svg(760, 320, "Left, 16 values of a 4 by 4 tile. Middle, the block's 8 values on a line from 0 to 255 and the nearest one for each texel. Right, the decoded tile, each texel with its error. Below, the block's 8 bytes.");
+    const TILES = {
+        smooth: [96, 108, 122, 134, 104, 118, 130, 146, 116, 128, 144, 160, 124, 142, 164, 180],
+        mask: [0, 0, 120, 255, 0, 110, 128, 255, 0, 104, 140, 255, 0, 116, 255, 255],
+    };
+    const tile = lab.choice({ label: "Tile", options: [{ value: "smooth", label: "smooth" }, { value: "mask", label: "mask with a soft edge" }], value: "smooth" });
+    const first = lab.slider({ label: "First endpoint", min: 0, max: 255, value: 200 });
+    const second = lab.slider({ label: "Second endpoint", min: 0, max: 255, value: 80 });
+    const errorOut = lab.readout("largest error, in steps of 255");
+    const stepOut = lab.readout("between two neighbour values");
+    const modeOut = lab.readout("the 8 values");
+    const note = lab.note();
+    const taskFit = lab.task("Smooth tile: move the endpoints until no texel is off by more than 5.");
+    const taskMask = lab.task("Mask tile: keep 0 and 255 exact, and no texel off by more than 4.");
+
+    // The value of each 3-bit code.
+    function getPalette(a, b) {
+        const values = [a, b];
+        if (a > b) for (let i = 1; i <= 6; i++) values.push(((7 - i) * a + i * b) / 7);
+        else {
+            for (let i = 1; i <= 4; i++) values.push(((5 - i) * a + i * b) / 5);
+            values.push(0, 255);
+        }
+        return values;
+    }
+    // The endpoints, then 16 codes of 3 bits, texel 0 in the lowest bits.
+    function pack(a, b, codes) {
+        const bytes = [a, b, 0, 0, 0, 0, 0, 0];
+        codes.forEach(function (code, texel) {
+            for (let bit = 0; bit < 3; bit++) {
+                const at = texel * 3 + bit;
+                if (code >> bit & 1) bytes[2 + (at >> 3)] |= 1 << (at & 7);
+            }
+        });
+        return bytes;
+    }
+
+    const CELL = 44;
+    const LEFT = 20;
+    const RIGHT = 564;
+    const TOP = 40;
+    const LINE = { x: 232, w: 296, codes: 112, texels: 196 };
+    lab.el(svg, "text", { x: LEFT, y: 26, class: "title", text: "the tile" });
+    lab.el(svg, "text", { x: LINE.x, y: 26, class: "title", text: "the block's 8 values, by code" });
+    lab.el(svg, "text", { x: RIGHT, y: 26, class: "title", text: "decoded, and the error" });
+    lab.el(svg, "text", { x: LINE.x, y: LINE.texels + 28, class: "small", text: "0" });
+    lab.el(svg, "text", { x: LINE.x + LINE.w, y: LINE.texels + 28, class: "end small", text: "255" });
+    lab.el(svg, "text", { x: LINE.x + LINE.w / 2, y: LINE.texels + 28, class: "mid small", text: "the 16 texels, by value" });
+    lab.el(svg, "line", { x1: LINE.x, y1: LINE.codes, x2: LINE.x + LINE.w, y2: LINE.codes, class: "arrow" });
+    lab.el(svg, "line", { x1: LINE.x, y1: LINE.texels, x2: LINE.x + LINE.w, y2: LINE.texels, class: "arrow" });
+    lab.el(svg, "text", { x: LEFT, y: 262, class: "title", text: "the 8 bytes" });
+    const picture = lab.el(svg, "g");
+
+    function lineX(value) { return LINE.x + LINE.w * value / 255; }
+    function drawTexel(x, y, value, text, cls) {
+        lab.el(picture, "rect", { x: x, y: y, width: CELL, height: CELL, class: cls });
+        const gray = Math.round(value);
+        lab.el(picture, "rect", { x: x + 3, y: y + 3, width: CELL - 6, height: 18, fill: `rgb(${gray}, ${gray}, ${gray})` });
+        lab.el(picture, "text", { x: x + CELL / 2, y: y + 36, class: "mid small", text: text });
+    }
+
+    lab.draw(function () {
+        const values = TILES[tile.value];
+        const a = first.value;
+        const b = second.value;
+        const palette = getPalette(a, b);
+        const codes = values.map(function (value) {
+            let best = 0;
+            palette.forEach(function (p, code) { if (Math.abs(p - value) < Math.abs(palette[best] - value)) best = code; });
+            return best;
+        });
+
+        lab.clear(picture);
+        let largest = 0;
+        values.forEach(function (value, i) {
+            const decoded = palette[codes[i]];
+            const error = decoded - value;
+            largest = Math.max(largest, Math.abs(error));
+            const x = (i % 4) * CELL;
+            const y = TOP + Math.floor(i / 4) * CELL;
+            drawTexel(LEFT + x, y, value, String(value), "paper");
+            const rounded = Math.round(error);
+            drawTexel(RIGHT + x, y, decoded, rounded === 0 ? "0" : `${rounded > 0 ? "+" : "−"}${Math.abs(rounded)}`, Math.abs(error) > 5 ? "bad" : "paper");
+            lab.el(picture, "line", { x1: lineX(value), y1: LINE.texels, x2: lineX(decoded), y2: LINE.codes, class: Math.abs(error) > 5 ? "arrow bad" : "arrow gpu" });
+            lab.el(picture, "circle", { cx: lineX(value), cy: LINE.texels, r: 3.5, class: "mem" });
+        });
+        const step = Math.abs(a - b) / (a > b ? 7 : 5);
+        palette.forEach(function (p, code) {
+            lab.el(picture, "circle", { cx: lineX(p), cy: LINE.codes, r: code < 2 ? 7 : 5, class: code < 2 ? "accent" : "gpu" });
+            const inner = code < 2 || code >= 6 && a <= b;
+            if (inner || step * LINE.w / 255 > 9) lab.el(picture, "text", { x: lineX(p), y: LINE.codes - (code < 2 ? 32 : 14), class: "mid small" + (code < 2 ? " t-hot" : ""), text: String(code) });
+            if (code < 2) lab.el(picture, "line", { x1: lineX(p), y1: LINE.codes - 28, x2: lineX(p), y2: LINE.codes - 8, class: "arrow hot" });
+        });
+        pack(a, b, codes).forEach(function (byte, i) {
+            lab.el(picture, "rect", { x: LEFT + i * 60, y: 274, width: 54, height: 30, class: i < 2 ? "accent" : "gpu" });
+            lab.el(picture, "text", { x: LEFT + i * 60 + 27, y: 294, class: "mid mono", text: byte.toString(16).toUpperCase().padStart(2, "0") });
+        });
+        lab.el(picture, "text", { x: 510, y: 286, class: "small t-hot", text: "2 bytes: the endpoints" });
+        lab.el(picture, "text", { x: 510, y: 302, class: "small t-gpu", text: "6 bytes: 16 codes of 3 bits" });
+
+        errorOut.set(largest.toFixed(1), largest > 5 ? "bad" : "ok");
+        stepOut.set(step.toFixed(1));
+        modeOut.set(a > b ? "2 ends + 6 between" : "2 ends + 4 between + 0, 255");
+        if (largest <= 5) note.set("Every texel has a value close to its own: the endpoints fit this tile.", "ok");
+        else if (a <= b) note.set("The first endpoint is not above the second, so the block has 4 values between them, and 0 and 255 besides. Some texel has no value near it (red).", "bad");
+        else note.set("The first endpoint is above the second, so the block has 6 values between them. Some texel has no value near it (red): the ends are too far apart, or do not reach it.", "bad");
+        taskFit.reach(tile.value === "smooth" && largest <= 5);
+        taskMask.reach(tile.value === "mask" && largest <= 4 && palette[codes[0]] === 0 && palette[codes[3]] === 255);
+    });
+});
+
 // The format choice of section 6, the same lists as chooseKtxFormat in src/assets/ktxImage.cpp: per use, the formats
 // best first, and the first one the GPU samples wins. The memory is the real one: whole 4x4 blocks per level, every
 // level down to 1 x 1.
@@ -7,7 +122,7 @@ RasmLab.register("pick-format", function (lab) {
     const svg = lab.svg(760, 250, "For the chosen use, its list of formats best first, each marked as sampled by the GPU or not; the chosen one is highlighted. Below, bars compare the texture's memory with its mips in the chosen format and in RGBA8.");
     const GPUS = {
         desktop: { label: "desktop (BC)", has: ["BC7", "BC5", "BC4"] },
-        apple: { label: "Apple Silicon (BC, ASTC)", has: ["BC7", "BC5", "BC4", "ASTC 4×4"] },
+        apple: { label: "Apple silicon (all three)", has: ["BC7", "BC5", "BC4", "ASTC 4×4", "ETC2 RGBA8", "EAC R11", "EAC RG11"] },
         mobile: { label: "mobile (ASTC, ETC2)", has: ["ASTC 4×4", "ETC2 RGBA8", "EAC R11", "EAC RG11"] },
         old: { label: "old GPU (none)", has: [] },
     };
@@ -37,6 +152,9 @@ RasmLab.register("pick-format", function (lab) {
     const memoryOut = lab.readout("with mips");
     const savedOut = lab.readout("against RGBA8");
     const note = lab.note();
+    const taskEac = lab.task("Make a normal map end up in EAC RG11.");
+    const taskLarge = lab.task("Find a texture that takes more than 80 MiB with its mips.");
+    const taskSmall = lab.task("Bring a 4096 × 4096 texture below 11 MiB.");
 
     const MIB = 1024 * 1024;
 
@@ -99,5 +217,8 @@ RasmLab.register("pick-format", function (lab) {
             note.set(`The first choice is missing on this GPU, so ${chosen} is used: same size per texel, another family.`, "ok");
         else
             note.set(`The best format for this use is on this GPU: ${chosen}, ${(rgba / picked).toFixed(0)}× smaller than RGBA8.`, "ok");
+        taskEac.reach(chosen === "EAC RG11");
+        taskLarge.reach(picked > 80 * MIB);
+        taskSmall.reach(side === 4096 && picked < 11 * MIB);
     });
 });
