@@ -332,6 +332,7 @@ A binding loads the library directly (`ctypes.CDLL("<prefix>/bin/rasm_c.dll")`).
 python tools/perf_compare.py                          # main, HEAD and the reference, 12 rounds
 python tools/perf_compare.py --base HEAD --head HEAD  # the same build twice: the noise band
 python tools/perf_compare.py --examples 05_city --rounds 4 --out perf.md
+python tools/perf_compare.py --on metal               # on a Mac: the same comparison, on Metal
 ```
 
 ```
@@ -360,6 +361,33 @@ A run's value is the median of its frames; a revision's value is the median of i
 | `DRIFT` | head is slower than the reference by more than max(1 % of the reference, its IQR). The reference is the first commit that has `perf_compare.py` (the v0.1.0 engine plus this harness), so losses too small to flag in one PR show once they add up. |
 
 The IQR term keeps noise from being flagged. On an RTX 3060 the GPU frame of one build varies by about 0.2 % from run to run, so the 1 % limit decides; the CPU work, a few tenths of a millisecond, varies by 5 to 10 %, so only a larger CPU loss is seen. The CPU thread time moves just like the CPU work (its A/A is within ±4 %): the noise is the thread's own work, not its waits or other processes ([log of the first plan, reference numbers](log/development_plan_2026.md#reference-numbers)). The exit code is 1 when anything is flagged. `--out` also writes the table as Markdown for the PR body. Delete `build/perf` and run `git worktree prune` to free the space. Run it on an idle machine, plugged in: background work moves the CPU times. On a Mac the script keeps the machine awake while it runs (`caffeinate`; on battery a closed lid still puts it to sleep).
+
+### On a Mac
+
+Use `--on metal`. RASM's Vulkan driver on a Mac is itself a layer over Metal, and its own time hides much of RASM's. The script builds each revision with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`. The reference is then the last commit of Metal's bring-up (`METAL_REFERENCE`, phase 6 PR 17), because v0.1.0 has no Metal.
+
+The CPU times say little on a Mac. macOS moves a program that waits often and briefly to the slow efficiency cores, where the same work takes up to 6 times longer (`P52`), and one run lands there while the next does not. So on a Mac the table has a fourth row, and only it and the GPU frame are flagged:
+
+| Row | What it is |
+|---|---|
+| CPU, million instructions | The instructions the program runs per frame, over all its threads, on either kind of core: `proc_pid_rusage`'s count over the measured frames, without the first 5 % and the last 15 % of them. It sees more or less work. It does not see the same work running slower, for example from more cache misses. The `backend_*` tests have none: they write no `cpuFrameMs`. |
+
+A test commit with 0.15 million wasted instructions per frame was flagged in both examples it ran: `31_oit` +3.1 % and `11_many_lights` +1.6 %. The CPU work of the second read 5 % less in one measurement and 6 % more in the next.
+
+The Mac's baseline: one build measured twice (M4 Pro, macOS 26.7, Metal, `191532d`, 6 rounds). The GPU frame repeats within 0.5 % and the instructions within 0.1 %. In an earlier run `20_views`' GPU frame differed by 1 %:
+
+| Example | GPU frame, ms | head vs base | Instructions, millions | head vs base |
+|---|---|---|---|---|
+| `05_city` | 1.786 | -0.5 % | 11.890 | +0.1 % |
+| `09_gltf_materials` | 1.957 | +0.2 % | 17.118 | 0.0 % |
+| `11_many_lights` | 4.120 | 0.0 % | 9.468 | -0.1 % |
+| `20_views` | 6.528 | -0.4 % | 26.731 | -0.1 % |
+| `28_point_cloud` | 2.535 | +0.1 % | 4.633 | -0.1 % |
+| `31_oit` | 2.476 | -0.1 % | 4.963 | 0.0 % |
+| `36_animation_player` | 1.771 | 0.0 % | 6.351 | +0.1 % |
+| `39_decals` | 1.936 | 0.0 % | 6.561 | 0.0 % |
+
+### What moves the CPU times
 
 Two builds can also differ in CPU time with no change in the code that runs. The size of the environment and of the program's path moves it, most likely through where the stack lands inside a memory page, and is the same in every run of a build. On an M4 Pro it moved example 11's CPU work by up to 7 % (`P51`). So each round runs its arms with another size of an unused environment variable (`stack_padding`), and the median is over many places. Do the same in a timing script of your own.
 
