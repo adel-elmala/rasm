@@ -1036,9 +1036,9 @@ namespace rasm::rhi
         const D3D12_SAMPLER_DESC samplerDesc = {
             .Filter = anisotropic ? D3D12_FILTER_ANISOTROPIC
                                   : D3D12_ENCODE_BASIC_FILTER(toFilterType(desc.minFilter), toFilterType(desc.magFilter), toFilterType(desc.mipFilter), D3D12_FILTER_REDUCTION_TYPE_STANDARD),
-            .AddressU = toAddressMode(desc.addressMode),
-            .AddressV = toAddressMode(desc.addressMode),
-            .AddressW = toAddressMode(desc.addressMode),
+            .AddressU = toAddressMode(desc.addressU),
+            .AddressV = toAddressMode(desc.addressV),
+            .AddressW = toAddressMode(desc.addressU),
             .MaxAnisotropy = anisotropic ? std::min(static_cast<UINT>(desc.maxAnisotropy), static_cast<UINT>(D3D12_MAX_MAXANISOTROPY)) : 1u,
             .ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER,
             .MaxLOD = D3D12_FLOAT32_MAX};

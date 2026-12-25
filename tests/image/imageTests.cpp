@@ -846,6 +846,18 @@ namespace
         return buildLocalShadows(engine, bare, content);
     }
 
+    // Every pair of wrap modes (B29), and a normal map under a texture transform with and without tangents (D26), lit from
+    // the upper left.
+    bool buildTextureSettings(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        const rasm::MeshHandle quads = engine.loadGLTF("models/gltf/TextureSettings/TextureSettings.gltf");
+        addModel(engine, content, "TextureSettings", quads, rasm::Transform{});
+        content.eye = glm::vec3(-0.2f, 0.0f, 5.2f);
+        content.center = glm::vec3(-0.2f, 0.0f, 0.0f);
+        content.fovY = 40.0f;
+        return quads.isValid() && addSunsetLight(engine, assets, content, 0.3f, glm::vec3(0.6f, -0.6f, -0.5f), 3.0f);
+    }
+
     // FlightHelmet's textures are KTX2 (Basis), transcoded to the best block format the device samples.
     bool buildKtx2(rasm::Engine &engine, const Assets &assets, Content &content)
     {
@@ -2144,6 +2156,9 @@ namespace
         {.name = "many_lights",   .build = buildManyLights, .d3d12Threshold = 16, .d3d12Fraction = 0.0055, .webgpuThreshold = 16, .webgpuFraction = 0.006},
         {.name = "local_shadows", .build = buildLocalShadows, .d3d12Threshold = 16, .d3d12Fraction = 0.0029},
         {.name = "flat_normals",  .build = buildFlatNormals,   .sameAs = "local_shadows"},
+        // Hard texel edges everywhere, which lavapipe softens (C26): 3.2 % of the pixels past 16 levels on an Apple M4, but
+        // 0.13 % past 48, where one quad with a wrong wrap mode or a wrongly lit dome is 0.7 % or more.
+        {.name = "texture_settings", .build = buildTextureSettings, .d3d12Threshold = 48, .d3d12Fraction = 0.003},
         {.name = "ktx2",          .build = buildKtx2, .d3d12Threshold = 16, .d3d12Fraction = 0.0067, .webgpuThreshold = 16, .webgpuFraction = 0.0067, .metalThreshold = 16,
          .metalFraction = 0.0104},
         {.name = "cooked_helmet", .build = buildCookedHelmet, .d3d12Threshold = 16, .d3d12Fraction = 0.014, .webgpuThreshold = 16, .webgpuFraction = 0.0141},

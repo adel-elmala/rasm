@@ -38,6 +38,14 @@ namespace rasm
             return {.offset = getVec2(transform, "offset", glm::vec2(0.0f)), .rotation = getNumber(transform, "rotation", 0.0f), .scale = getVec2(transform, "scale", glm::vec2(1.0f))};
         }
 
+        // The row or column of getGltfSamplerType's tables.
+        size_t toWrapIndex(int wrap)
+        {
+            if (wrap == TINYGLTF_TEXTURE_WRAP_MIRRORED_REPEAT)
+                return 1;
+            return wrap == TINYGLTF_TEXTURE_WRAP_CLAMP_TO_EDGE ? 2 : 0;
+        }
+
         AlphaMode toAlphaMode(const std::string &alphaMode)
         {
             if (alphaMode == "MASK")
@@ -48,24 +56,24 @@ namespace rasm
         }
     }
 
-    // Maps a glTF sampler onto the shared set. wrapS picks the address mode for both axes, and magFilter
-    // picks nearest or linear for every filter.
+    // Maps a glTF sampler onto the shared set: its two wrap modes, and one filter for near and far. magFilter picks it, or
+    // minFilter when a file gives only that. Nearest up close and linear far away has no sampler, so it is nearest.
     SamplerType getGltfSamplerType(const tinygltf::Model &model, int samplerIndex)
     {
         if (samplerIndex < 0 || samplerIndex >= static_cast<int>(model.samplers.size()))
             return SamplerType::LINEAR_REPEAT;
 
-        const auto &sampler = model.samplers[samplerIndex];
-        const bool nearest = sampler.magFilter == TINYGLTF_TEXTURE_FILTER_NEAREST;
-        switch (sampler.wrapS)
-        {
-        case TINYGLTF_TEXTURE_WRAP_CLAMP_TO_EDGE:
-            return nearest ? SamplerType::NEAREST_CLAMP : SamplerType::LINEAR_CLAMP;
-        case TINYGLTF_TEXTURE_WRAP_MIRRORED_REPEAT:
-            return nearest ? SamplerType::NEAREST_MIRRORED_REPEAT : SamplerType::LINEAR_MIRRORED_REPEAT;
-        default:
-            return nearest ? SamplerType::NEAREST_REPEAT : SamplerType::LINEAR_REPEAT;
-        }
+        // By u's mode, then v's: repeat, mirrored repeat, clamp.
+        static const SamplerType LINEAR[3][3] = {{SamplerType::LINEAR_REPEAT, SamplerType::LINEAR_REPEAT_MIRROR, SamplerType::LINEAR_REPEAT_CLAMP},
+                                                 {SamplerType::LINEAR_MIRROR_REPEAT, SamplerType::LINEAR_MIRRORED_REPEAT, SamplerType::LINEAR_MIRROR_CLAMP},
+                                                 {SamplerType::LINEAR_CLAMP_REPEAT, SamplerType::LINEAR_CLAMP_MIRROR, SamplerType::LINEAR_CLAMP}};
+        static const SamplerType NEAREST[3][3] = {{SamplerType::NEAREST_REPEAT, SamplerType::NEAREST_REPEAT_MIRROR, SamplerType::NEAREST_REPEAT_CLAMP},
+                                                  {SamplerType::NEAREST_MIRROR_REPEAT, SamplerType::NEAREST_MIRRORED_REPEAT, SamplerType::NEAREST_MIRROR_CLAMP},
+                                                  {SamplerType::NEAREST_CLAMP_REPEAT, SamplerType::NEAREST_CLAMP_MIRROR, SamplerType::NEAREST_CLAMP}};
+        const tinygltf::Sampler &sampler = model.samplers[samplerIndex];
+        const int filter = sampler.magFilter != -1 ? sampler.magFilter : sampler.minFilter;
+        const bool nearest = filter == TINYGLTF_TEXTURE_FILTER_NEAREST || filter == TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST || filter == TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR;
+        return (nearest ? NEAREST : LINEAR)[toWrapIndex(sampler.wrapS)][toWrapIndex(sampler.wrapT)];
     }
 
     ImportMaterial readGltfMaterial(const tinygltf::Model &model, int materialIndex)

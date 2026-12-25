@@ -878,10 +878,25 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     NEAREST_REPEAT,
     NEAREST_MIRRORED_REPEAT,
     NEAREST_CLAMP,
+
+    // One mode for u, another for v
+    LINEAR_REPEAT_MIRROR,
+    LINEAR_REPEAT_CLAMP,
+    LINEAR_MIRROR_REPEAT,
+    LINEAR_MIRROR_CLAMP,
+    LINEAR_CLAMP_REPEAT,
+    LINEAR_CLAMP_MIRROR,
+    NEAREST_REPEAT_MIRROR,
+    NEAREST_REPEAT_CLAMP,
+    NEAREST_MIRROR_REPEAT,
+    NEAREST_MIRROR_CLAMP,
+    NEAREST_CLAMP_REPEAT,
+    NEAREST_CLAMP_MIRROR,
+
     COUNT,
 };</pre>
   <div class="body">
-    <p>One of six fixed samplers, shared by all bindless textures. <code>LINEAR_*</code> filters linearly between pixels and mip levels, with 8× anisotropy. <code>NEAREST_*</code> takes the nearest pixel and mip level. The suffix is what happens outside [0, 1]: repeat, mirror, or clamp to the edge. Render targets use <code>LINEAR_CLAMP</code>. <code>COUNT</code> is not a sampler.</p>
+    <p>One of 18 fixed samplers, shared by all bindless textures. <code>LINEAR_*</code> filters linearly between pixels and mip levels, with 8× anisotropy. <code>NEAREST_*</code> takes the nearest pixel and mip level. The suffix is what happens outside [0, 1]: repeat, mirror, or clamp to the edge. With two modes, the first is u's and the second v's. Render targets use <code>LINEAR_CLAMP</code>. <code>COUNT</code> is not a sampler.</p>
   </div>
 </div>
 

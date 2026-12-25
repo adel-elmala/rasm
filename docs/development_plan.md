@@ -54,7 +54,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A speed check that works on the Mac, first, because every later PR needs it: `perf_compare.py --on metal` compares revisions on Metal, and judges the CPU by its instructions per frame, which do not depend on the core macOS picks (`P52`). The Mac's baseline is in the [build guide](build_guide.md#on-a-mac).
 - [ ] glTF import:
   - [x] Flat normals where a primitive has none (`B26`), and normals of morphed primitives without any (`B32`).
-  - [ ] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
+  - [x] Wrap and filter modes of samplers (`B29`), and a normal map under a rotated texture transform (`D26`).
   - [ ] 16-bit images (`D36`).
 - [ ] Small API bugs: `getMaterial`'s reference (`B31`), a point pick's stale flag (`B37`), a failed render graph's repeated error (`B28`), an export over the allocation limit (`B54`).
 - [ ] Starting on more machines: the swapchain format check (`B27`), and no unused device feature that keeps a GPU out (`C13`).
@@ -279,6 +279,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 
 ### Tests and tools
 - [ ] WARP's two images: confirm the cause from the CPU that CI now prints (`C25`). **[CI]**
+- [ ] Soft edges in lavapipe's references: read the scene without anisotropy in the tone map, and render the references again (`C26`). **[CI]**
 - [ ] Frames that are the same in every run: `sponza` on Metal (`C24`), `30_glyphs` (`C20`, seen on the RTX 3060; check the Mac first).
 - [ ] Names in the Buffers section that do not repeat (`D32`), `12_animation --bench`'s average (`C17`), one file reader (`C4`).
 - [ ] On a Windows machine: steady-frame allocations in Debug (`P29`), fresh DLLs beside examples (`C18`). **[hardware]**

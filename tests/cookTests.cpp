@@ -197,7 +197,7 @@ TEST_CASE("rasm-cook cooks a model and a texture, skips what did not change and 
     REQUIRE(model.blobs.size() == 3);
     const int32_t *textures = model.materials[0].textures;
     CHECK(textures[static_cast<uint32_t>(PbrSlot::OCCLUSION)] == textures[static_cast<uint32_t>(PbrSlot::METALLIC)]);
-    CHECK(model.textures[textures[static_cast<uint32_t>(PbrSlot::ALBEDO)]].sampler == SamplerType::NEAREST_CLAMP);
+    CHECK(model.textures[textures[static_cast<uint32_t>(PbrSlot::ALBEDO)]].sampler == SamplerType::NEAREST_CLAMP_REPEAT);
     for (const CookedTexture &texture : model.textures)
     {
         const CookedBlob &blob = model.blobs[texture.blob];
