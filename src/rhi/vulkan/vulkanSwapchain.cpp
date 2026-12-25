@@ -27,10 +27,8 @@ namespace rasm::rhi
             }
         }
 
-        // FIFO, because with NVIDIA's overlay on, the other present modes crash vkDestroyDevice when the window fills the screen (B21).
-        // The extent is only used when the surface leaves it to the swapchain (currentExtent == 0xFFFFFFFF, e.g. Wayland).
-        // The format the swapchain asks for, which vk-bootstrap takes when the surface has it.
-        bool surfaceHasSrgbFormat(const vkb::Device &device)
+        // B8G8R8A8_SRGB, the format the swapchain asks for first, which vk-bootstrap takes when the surface has it.
+        bool surfaceHasBgraSrgbFormat(const vkb::Device &device)
         {
             uint32_t count = 0;
             if (vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical_device.physical_device, device.surface, &count, nullptr) != VK_SUCCESS)
@@ -42,9 +40,6 @@ namespace rasm::rhi
                                { return format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; });
         }
 
-        // With mutable formats the images can also be viewed as UNORM, which the UI draws through. The format list must
-        // hold the swapchain's format, so only a surface that has B8G8R8A8_SRGB gets them; mutableFormat says whether it did.
-        // The images are copy sources for Renderer::readFrame when the surface allows it.
         bool surfaceAllowsCopies(const vkb::Device &device)
         {
             VkSurfaceCapabilitiesKHR capabilities = {};
@@ -53,17 +48,25 @@ namespace rasm::rhi
             return (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         }
 
+        // FIFO, because with NVIDIA's overlay on, the other present modes crash vkDestroyDevice when the window fills the screen (B21).
+        // The extent is only used when the surface leaves it to the swapchain (currentExtent == 0xFFFFFFFF, e.g. Wayland).
+        // With mutable formats the images can also be viewed as UNORM, which the UI draws through. The format list must
+        // hold the swapchain's format, so only a surface that has B8G8R8A8_SRGB gets them; mutableFormat says whether it did.
+        // The images are copy sources for Renderer::readFrame when the surface allows it.
         vkb::Result<vkb::Swapchain> buildSwapchain(const vkb::Device &device, uint32_t width, uint32_t height, const vkb::Swapchain *oldSwapchain, bool &mutableFormat, bool &readable)
         {
             vkb::SwapchainBuilder swapchainBuilder{device};
             swapchainBuilder.set_desired_format({VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
+                .add_fallback_format({VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
+                .add_fallback_format({VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
+                .add_fallback_format({VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
                 .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
                 .set_desired_extent(width, height);
             if (oldSwapchain != nullptr)
                 swapchainBuilder.set_old_swapchain(*oldSwapchain);
             const VkFormat viewFormats[2] = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM};
             VkImageFormatListCreateInfo formatList = {.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = 2, .pViewFormats = viewFormats};
-            mutableFormat = mutableFormat && surfaceHasSrgbFormat(device);
+            mutableFormat = mutableFormat && surfaceHasBgraSrgbFormat(device);
             if (mutableFormat)
                 swapchainBuilder.set_create_flags(VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR).add_pNext(&formatList);
             readable = surfaceAllowsCopies(device);
@@ -139,6 +142,14 @@ namespace rasm::rhi
             return false;
 
         swapchain = swapRet.value();
+        // A surface with none of the formats asked for gives its first one, which RASM may have no name for.
+        if (toFormat(swapchain.image_format) == Format::UNKNOWN)
+        {
+            spdlog::error("The window has no 8-bit color format: RASM cannot draw to its VkFormat {}.", static_cast<int>(swapchain.image_format));
+            return false;
+        }
+        if (swapchain.image_format != VK_FORMAT_B8G8R8A8_SRGB && swapchain.image_format != VK_FORMAT_R8G8B8A8_SRGB)
+            spdlog::warn("The window has no 8-bit sRGB format and gets VkFormat {}: RASM writes linear color, so its image will be too dark.", static_cast<int>(swapchain.image_format));
         return createImages();
     }
 
@@ -442,7 +453,7 @@ namespace rasm::rhi
         return toFormat(swapchain.image_format);
     }
 
-    // Only the B8G8R8A8_SRGB swapchain asked for has a UNORM view, and only where formats are mutable.
+    // Only a B8G8R8A8_SRGB swapchain has a UNORM view, and only where formats are mutable.
     Format VulkanSwapchain::getEncodedFormat() const
     {
         return mutableFormat && swapchain.image_format == VK_FORMAT_B8G8R8A8_SRGB ? Format::B8G8R8A8_UNORM : Format::UNKNOWN;

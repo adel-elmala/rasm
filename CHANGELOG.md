@@ -90,6 +90,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- On Vulkan, a window without `B8G8R8A8_SRGB` gets `R8G8B8A8_SRGB`, and one with neither logs a warning that its image will be too dark, or an error when RASM cannot draw to it at all. Both went without a message (`B27`).
+- RASM no longer refuses a Vulkan GPU for `descriptorBindingVariableDescriptorCount` or `storagePushConstant8`, which it does not use (`C13`). The second is still on where the GPU has it.
 - A pick of a point whose chunk was destroyed meanwhile no longer says it has a feature, which was always point 0 (`B37`).
 - A render graph that fails to compile logs its error once, not every frame (`B28`). The C API's `rasm_render_graph_compile` and `rasm_render_graph_execute` still return `RASM_ERROR_FAILED` on every call.
 - On Vulkan, a large `exportView` tile's sum buffer no longer asks for more memory than the driver allocates at once; the tile gets smaller (`B54`). A large tile with MSAA can still ask for too much for its color target.

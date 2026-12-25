@@ -706,7 +706,7 @@
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
   <tr><td>Present mode</td><td>a choice: FIFO, MAILBOX, IMMEDIATE</td><td>Always <code>VK_PRESENT_MODE_FIFO_KHR</code>, so the frame rate is capped at the refresh rate. Other modes crashed <code>vkDestroyDevice</code> on NVIDIA (<b>B21</b>). There is no vsync option.</td></tr>
   <tr><td>Image count</td><td>2 to 4</td><td>vk-bootstrap's default; RASM does not ask for a count.</td></tr>
-  <tr><td>Format</td><td>sRGB or HDR</td><td>Asks for <code>VK_FORMAT_B8G8R8A8_SRGB</code> with <code>VK_COLOR_SPACE_SRGB_NONLINEAR_KHR</code>. No HDR.</td></tr>
+  <tr><td>Format</td><td>sRGB or HDR</td><td>Asks for <code>VK_FORMAT_B8G8R8A8_SRGB</code> with <code>VK_COLOR_SPACE_SRGB_NONLINEAR_KHR</code>, then for <code>VK_FORMAT_R8G8B8A8_SRGB</code>. A window with neither gets the UNORM format of one of them, a warning and an image that is too dark. No HDR.</td></tr>
   <tr><td>Acquire semaphores</td><td>one per frame in flight, freed by the frame fence</td><td>One per frame in flight, but the swapchain tracks their reuse with its own <code>releaseTimeline</code>, so it does not rely on the engine's frame fence.</td></tr>
   <tr><td>Present semaphores</td><td>one per image</td><td>The same (<code>presentSemaphores</code>), kept across resizes.</td></tr>
   <tr><td>Wait stage</td><td>color output</td><td>Color attachment output. The barrier that moves the image out of <code>UNKNOWN</code> waits at the same stage, so the layout change comes after the acquire.</td></tr>

@@ -93,7 +93,7 @@ namespace rasm
         void                                destroySwapchain(const WindowHandle& window);
         std::vector<TextureHandle>          getSwapchainImages(const WindowHandle& window = {});
         Format                              getSwapchainImageFormat(const WindowHandle& window = {});
-        // The swapchain's UNORM view format for AttachmentOps::encodedColor, or UNKNOWN when the device has none.
+        // The swapchain's UNORM view format for AttachmentOps::encodedColor, or UNKNOWN when it has none.
         Format                              getSwapchainEncodedFormat(const WindowHandle& window = {});
         glm::uvec2                          getSwapchainExtent(const WindowHandle& window = {});
         uint64_t                            getBufferDeviceAddress(const BufferHandle& buffer);
