@@ -90,6 +90,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `buildFontAtlas` and `loadFont` refuse a font file that is cut short, or whose table directory points past its end; it could make them read past the data (`B34`).
 - On Vulkan, a window without `B8G8R8A8_SRGB` gets `R8G8B8A8_SRGB`, and one with neither logs a warning that its image will be too dark, or an error when RASM cannot draw to it at all. Both went without a message (`B27`).
 - RASM no longer refuses a Vulkan GPU for `descriptorBindingVariableDescriptorCount` or `storagePushConstant8`, which it does not use (`C13`). The second is still on where the GPU has it.
 - A pick of a point whose chunk was destroyed meanwhile no longer says it has a feature, which was always point 0 (`B37`).

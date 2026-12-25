@@ -52,4 +52,4 @@ Out of scope:
 - Denial of service by asking for huge resources through the API (for example a very large texture), unless a small input causes it.
 - The example programs and the tools in `tools/`, unless the problem is in the library code they call.
 
-Some known limits are already documented, for example `B34` in [`docs/code_review.md`](docs/code_review.md): font files are trusted. A report that shows a real attack on such a known limit is still welcome.
+Some known limits are already documented, for example `B34` in [`docs/code_review.md`](docs/code_review.md): what a font file's tables hold is trusted. A report that shows a real attack on such a known limit is still welcome.
