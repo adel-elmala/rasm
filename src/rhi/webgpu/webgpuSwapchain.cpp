@@ -78,7 +78,7 @@ namespace rasm::rhi
         }
         const WGPUTextureFormat unormFirst[] = {WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm, WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb};
         const WGPUTextureFormat srgbFirst[] = {WGPUTextureFormat_BGRA8UnormSrgb, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm};
-        for (WGPUTextureFormat candidate : device.hasSurfaceViewFormats() ? unormFirst : srgbFirst)
+        for (WGPUTextureFormat candidate : device.getBackendType() == WGPUBackendType_Vulkan ? srgbFirst : unormFirst)
         {
             for (size_t i = 0; i < capabilities.formatCount && format == WGPUTextureFormat_Undefined; ++i)
             {
@@ -95,6 +95,8 @@ namespace rasm::rhi
             hasMailbox = hasMailbox || capabilities.presentModes[i] == WGPUPresentMode_Mailbox;
             hasImmediate = hasImmediate || capabilities.presentModes[i] == WGPUPresentMode_Immediate;
         }
+        // Dawn's Metal backend lists Mailbox but presents it with vsync, as FIFO: a CAMetalLayer has no such mode.
+        hasMailbox = hasMailbox && device.getBackendType() != WGPUBackendType_Metal;
         const PresentMode mode = choosePresentMode(desc.presentMode, hasMailbox, hasImmediate);
         if (mode != PresentMode::FIFO)
             presentMode = mode == PresentMode::MAILBOX ? WGPUPresentMode_Mailbox : WGPUPresentMode_Immediate;

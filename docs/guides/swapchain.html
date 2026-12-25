@@ -695,7 +695,7 @@
 <table>
   <tr><th><code>PresentMode</code></th><th>Vulkan</th><th>D3D12</th><th>Metal</th><th>WebGPU</th></tr>
   <tr><td><code>FIFO</code></td><td><code>VK_PRESENT_MODE_FIFO_KHR</code></td><td><samp>Present(1, 0)</samp></td><td><samp>displaySyncEnabled</samp> on</td><td><samp>Fifo</samp></td></tr>
-  <tr><td><code>MAILBOX</code></td><td><code>VK_PRESENT_MODE_MAILBOX_KHR</code></td><td><samp>Present(0, 0)</samp></td><td>none: <code>FIFO</code></td><td><samp>Mailbox</samp></td></tr>
+  <tr><td><code>MAILBOX</code></td><td><code>VK_PRESENT_MODE_MAILBOX_KHR</code></td><td><samp>Present(0, 0)</samp></td><td>none: <code>FIFO</code></td><td><samp>Mailbox</samp>; on a Mac none: <code>FIFO</code></td></tr>
   <tr><td><code>IMMEDIATE</code></td><td><code>VK_PRESENT_MODE_IMMEDIATE_KHR</code></td><td><samp>Present(0, DXGI_PRESENT_ALLOW_TEARING)</samp></td><td><samp>displaySyncEnabled</samp> off</td><td><samp>Immediate</samp></td></tr>
 </table>
 </div>

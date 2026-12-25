@@ -470,7 +470,7 @@ inline EngineConfig      toEngineConfig(const RendererConfig&amp; config, Platfo
     IMMEDIATE,  // vsync off: can tear
 };</pre>
   <div class="body">
-    <p>When a window shows a finished frame (<a href="engine.html#EngineConfig"><code>EngineConfig::presentMode</code></a>), for every window of the engine. Where a window lacks a mode, <code>IMMEDIATE</code> becomes <code>MAILBOX</code> and <code>MAILBOX</code> becomes <code>FIFO</code>, which every window has, with a warning in the log. Metal has no <code>MAILBOX</code>. See <a href="../guides/swapchain.html#present-modes">Present modes and vsync</a>.</p>
+    <p>When a window shows a finished frame (<a href="engine.html#EngineConfig"><code>EngineConfig::presentMode</code></a>), for every window of the engine. Where a window lacks a mode, <code>IMMEDIATE</code> becomes <code>MAILBOX</code> and <code>MAILBOX</code> becomes <code>FIFO</code>, which every window has, with a warning in the log. A Mac's window has no <code>MAILBOX</code> on Metal and WebGPU. See <a href="../guides/swapchain.html#present-modes">Present modes and vsync</a>.</p>
   </div>
 </div>
 

@@ -312,6 +312,9 @@ def compare_backends(args):
         # bound by the GPU. The backend_* tests write none.
         metrics = METRICS + [("frameMs", "Frame, mean")]
         examples = [e for e in examples if not e.startswith("backend_")]
+        print("note: no backend_* workloads: they write GPU times only, which WebGPU has none of on a Mac.")
+        if not examples:
+            sys.exit("Nothing is left to measure: name examples with --examples.")
     if git("status", "--porcelain", "--untracked-files=no"):
         print("note: the working tree has changes; only committed code is measured.")
     print(f"head       {head[:12]}  {git('log', '-1', '--format=%s', head)}")

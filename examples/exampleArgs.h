@@ -223,7 +223,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
                 if (found == args.timers.end())
                     found = args.timers.insert(args.timers.end(), {timer.name, {}});
                 // Seen before in this frame (another view's): its times add up.
-                if (found->second.size() == args.gpuFrameMs.size())
+                if (found->second.size() == args.cpuFrameMs.size())
                     found->second.back() += timer.milliseconds;
                 else
                     found->second.push_back(timer.milliseconds);

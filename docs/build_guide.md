@@ -218,7 +218,7 @@ On a Mac (`cmake --preset macOS-release -DRASM_WEBGPU=ON`, with or without `RASM
 
 - **The first start with no cache is slow:** about 65 s for `02_gltf`, against 0.4 s on later starts. Slang takes about 5 s of it, the rest is Apple's compiler: Dawn's Metal code for a shader that reads the view's scene data is very long (`P54`).
 - **There are no GPU timers** (`D82`): `FrameStats::gpuFrameMs` is 0, so `perf_compare.py` compares the time from frame to frame.
-- **A frame takes about 1.8 times as long as on RASM's Metal backend** (1920 x 1080, M4 Pro: `05_city` 2.84 against 1.56 ms, `09_gltf_materials` 3.86 against 2.00, `11_many_lights` 7.36 against 4.17).
+- **A frame takes about 1.8 times as long as on RASM's Metal backend**, with Tint's checks on, as in a browser (1920 x 1080, M4 Pro: `05_city` 2.84 against 1.56 ms, `09_gltf_materials` 3.86 against 2.00, `11_many_lights` 7.36 against 4.17).
 
 `ports/dawn` is vcpkg's `dawn` port at `VCPKG_COMMIT` with one change, marked `RASM` in its `portfile.cmake`: it builds Tint's SPIR-V writer with the `vulkan` feature. vcpkg's port turns it off, and Dawn's Vulkan backend needs it to turn WGSL into SPIR-V: without it every pipeline fails on Vulkan with `TINT_BUILD_SPV_WRITER is not defined`. Delete the overlay when vcpkg's port builds the writer.
 
@@ -495,7 +495,7 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `--backend d3d12 --timers` adds a table of every GPU timer (the passes) of the examples on both backends, from the examples' `--stats-timers`, to find the passes a gap is in.
 
-`--backend webgpu` (a build with `-DRASM_WEBGPU=ON`) measures WebGPU once per Dawn backend that `--dawn` names (`d3d12,vulkan` by default, through `RASM_WEBGPU_BACKEND`), each in a column of its own against Vulkan; its default workloads are the `backend_*` tests and examples 01 and 04 (`WEBGPU_WORKLOADS`), and `--examples` names others that run on WebGPU: 02, 05, 06, 09 and 11. On a Mac `--backend metal,webgpu` compares it with RASM's Metal backend, with no GPU times (`D82`) but the time from frame to frame ("Frame, mean"). `--backend d3d12,webgpu` adds D3D12's column to the same run, built with both options into `build/perf/<sha>-d3d12-webgpu`.
+`--backend webgpu` (a build with `-DRASM_WEBGPU=ON`) measures WebGPU once per Dawn backend that `--dawn` names (`d3d12,vulkan` by default, on a Mac `metal`, through `RASM_WEBGPU_BACKEND`), each in a column of its own against Vulkan; its default workloads are the `backend_*` tests and examples 01 and 04 (`WEBGPU_WORKLOADS`), and `--examples` names others that run on WebGPU: 02, 05, 06, 09 and 11. On a Mac `--backend metal,webgpu` compares it with RASM's Metal backend, with no GPU times (`D82`) but the time from frame to frame ("Frame, mean"), and without the `backend_*` tests, which write only GPU times. `--backend d3d12,webgpu` adds D3D12's column to the same run, built with both options into `build/perf/<sha>-d3d12-webgpu`.
 
 `--backend metal` (on a Mac with Metal 4; the script builds with `-DRASM_METAL=ON` into `build/perf/<sha>-metal`, in the `macOS-release` preset as on every Mac) measures Metal beside Vulkan; its workloads are D3D12's: the backend tests and examples 01, 02, 04, 05, 09 and 11 (`METAL_WORKLOADS`).
 
@@ -515,7 +515,7 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 ## Making a release
 
-1. Set the version in `CMakeLists.txt`, `vcpkg.json` and `ports/rasm/vcpkg.json`, and in every `find_package(rasm 0.x ...)` (`tests/consumer/CMakeLists.txt`, the README, this guide, `docs/api/index.html` and `docs/api/c-api.html`), because a package of another minor version is refused. Turn the changelog's `[Unreleased]` into the version. Run `tools/check_port.py`, and merge that.
+1. Set the version in `CMakeLists.txt`, `vcpkg.json` and `ports/rasm/vcpkg.json`, and in every `find_package(rasm 0.x ...)` (`tests/consumer/CMakeLists.txt`, the README, this guide, `docs/api/index.html` and `docs/api/c-api.html`), because a package of another minor version is refused. Turn the changelog's `[Unreleased]` into the version. Run `tools/check_port.py`, and merge that. For the release after 0.2.0, also let the port's `webgpu` feature build on macOS, as `vcpkg.json`'s does.
 2. Every model in the prebuilt examples needs a known license. Then tag the commit `v<version>`. `package.yml` makes the prebuilt examples: run them on real machines, then attach them to the release.
 3. The port downloads the tag's archive and checks its hash, which exists only now. Put `curl -sL https://github.com/adel-elmala/rasm/archive/v<version>.tar.gz | shasum -a 512` into `SHA512` in `ports/rasm/portfile.cmake` and commit it. Then write the port into `versions/`, and commit and merge that too:
 

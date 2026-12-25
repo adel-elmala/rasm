@@ -84,7 +84,7 @@ namespace rasm::rhi
         uint32_t                    getUniformAlignment() const;
         bool                        hasMultiDraw() const;
         bool                        hasTimestampsInPasses() const;
-        bool                        hasSurfaceViewFormats() const;                                  // not on Dawn's Vulkan backend (D73)
+        WGPUBackendType             getBackendType() const;                                         // the API under Dawn
         bool                        wait(WGPUFuture future, uint64_t timeout);
         void                        pushErrorScope();
         bool                        popErrorScope(const char* what, const std::string& name);
@@ -112,7 +112,7 @@ namespace rasm::rhi
         bool                            float32Filterable       = false;
         bool                            multiDraw               = false;    // Dawn's MultiDrawIndirect (experimental; not with RASM_WEBGPU_CORE=1)
         bool                            timestampsInPasses      = false;    // Dawn's timestamps inside passes (experimental, D82)
-        bool                            surfaceViewFormats      = false;    // the surface's images can have views of another format
+        WGPUBackendType                 backendType             = WGPUBackendType_Undefined;
         bool                            lost                    = false;
         std::filesystem::path           blobFolder;                         // Dawn's blob cache (loadBlob, storeBlob); empty: none
     };

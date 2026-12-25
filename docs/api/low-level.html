@@ -1330,7 +1330,7 @@ glm::uvec2                 getSwapchainExtent(const WindowHandle&amp; window = {
   <pre class="sig">QueryPoolHandle createTimestampQueryPool(const std::string&amp; name,
                                          uint32_t count);</pre>
   <div class="body">
-    <p>Creates <code>count</code> timestamp queries, already reset. Returns an invalid handle, with a warning, when the GPU's queue has no timestamps.</p>
+    <p>Creates <code>count</code> timestamp queries, already reset. Returns an invalid handle, with a message in the log, when the GPU's queue has no timestamps, as with WebGPU on a Mac.</p>
   </div>
 </div>
 

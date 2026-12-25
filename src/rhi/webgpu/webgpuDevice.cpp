@@ -405,13 +405,12 @@ namespace rasm::rhi
                                             WGPUFeatureName_MultiDrawIndirect, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses};
         WGPUAdapterInfo info = {};
         wgpuAdapterGetInfo(adapter, &info);
-        const WGPUBackendType backendType = info.backendType;
+        backendType = info.backendType;
         const uint32_t vendorID = info.vendorID;
         const uint32_t deviceID = info.deviceID;
         wgpuAdapterInfoFreeMembers(info);
         // No GPU timers on Metal: an Apple GPU skips the empty passes that write the timestamps (D82).
         timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery) && backendType != WGPUBackendType_Metal;
-        surfaceViewFormats = backendType != WGPUBackendType_Vulkan;
         logAdapter(adapter, adapterLimits, timestamps);
         // MultiDrawIndirect only on Dawn's Vulkan backend: on its D3D12 backend Dawn checks each multi-draw's records in a
         // compute pass first, which cost 09's GPU frame 0.2 ms (every scene and shadow pass longer) for 0.5 ms less CPU work.
@@ -424,7 +423,8 @@ namespace rasm::rhi
         // checks on each pool word cost the scene passes about a third (05's Scene 1 3.4 ms with them, 2.3 without, Dawn on
         // D3D12), and make DXC's input larger. Only on Dawn's D3D12 backend: on its Vulkan backend Dawn then gives each
         // pipeline a VkPipelineRobustnessCreateInfo without the pipelineRobustness feature, which Vulkan's validation
-        // reports (B55). A browser always keeps them: RASM_WEBGPU_CORE=1 does too.
+        // reports (B55), and on its Metal backend they cost little (05 13 %, 11 7 %, 09 none). A browser always keeps them:
+        // RASM_WEBGPU_CORE=1 does too.
         const char *disabledToggles[] = {"timestamp_quantization"};
         const char *enabledToggles[] = {"disable_robustness"};
         const bool robust = getEnvironment(CORE_VARIABLE) == "1" || backendType != WGPUBackendType_D3D12;
@@ -1318,9 +1318,9 @@ namespace rasm::rhi
         return timestampsInPasses;
     }
 
-    bool WebGPUDevice::hasSurfaceViewFormats() const
+    WGPUBackendType WebGPUDevice::getBackendType() const
     {
-        return surfaceViewFormats;
+        return backendType;
     }
 
     uint32_t WebGPUDevice::getUniformAlignment() const
