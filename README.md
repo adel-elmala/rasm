@@ -11,7 +11,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-informational)
 ![Backends](https://img.shields.io/badge/backends-Vulkan%20%7C%20D3D12%20%7C%20Metal%20%7C%20WebGPU-AC162C)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-lightgrey)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
 [Features](#features) · [Getting started](#getting-started) · [Using RASM](#using-rasm-in-your-project) · [Examples](#examples) · [Documentation](#documentation) · [Roadmap](#status-and-roadmap) · [Contributing](#contributing)
 
@@ -106,7 +106,7 @@ Vulkan is the default backend and is always built. The others are build options,
 
 On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal. RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
-Direct3D 12, Metal and WebGPU are newer than version 0.1.0: build from `main` to use them. RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
+RASM is developed on an NVIDIA GPU and on Apple silicon, and has not been tested on AMD or Intel GPUs.
 
 ## Getting started
 
@@ -151,7 +151,7 @@ cmake --install build/x64-release --prefix <install-dir>
 ```
 
 ```cmake
-find_package(rasm 0.1 CONFIG REQUIRED)            # or: find_package(rasm 0.1 CONFIG REQUIRED COMPONENTS renderer)
+find_package(rasm 0.2 CONFIG REQUIRED)            # or: find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS renderer)
 target_link_libraries(my_app PRIVATE rasm::rasm)   # or: rasm::renderer
 ```
 
@@ -244,14 +244,13 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 | Phase | What it brings |
 |---|---|
-| 7. Release 0.2 | All four backends in a release, Linux, and correct glTF import |
 | 8. In the browser | RASM on WebGPU from a link, if a first test shows it works well enough |
 | 9. The viewer | A real application for point clouds on maps |
 | 10. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
 | 11. CAD | Section planes, part outlines, hidden-line drawings |
 | Along the way | Better guides: worked examples, labs with tasks, questions to check yourself |
 
-Version 0.1.0 is the latest release, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
+Version 0.2.0 is the latest release, the first with all four backends, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
 
 Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_review.md).
 
