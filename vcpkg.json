@@ -2,10 +2,7 @@
     "name": "rasm",
     "version": "0.2.0",
     "dependencies": [
-        "volk",
         "vulkan-headers",
-        "vk-bootstrap",
-        "vulkan-memory-allocator",
         "glm",
         "sdl3",
         {
@@ -30,6 +27,14 @@
         "zlib"
     ],
     "features": {
+        "vulkan": {
+            "description": "Vulkan (CMake option RASM_VULKAN, on by default): volk, vk-bootstrap and VMA",
+            "dependencies": [
+                "volk",
+                "vk-bootstrap",
+                "vulkan-memory-allocator"
+            ]
+        },
         "slang": {
             "description": "Slang, which compiles the shaders at run time (CMake option RASM_SLANG)",
             "dependencies": [

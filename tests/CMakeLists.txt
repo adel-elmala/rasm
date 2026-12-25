@@ -76,6 +76,9 @@ add_executable(rasm_tests
             "sceneFileTests.cpp"
     )
 
+if (RASM_VULKAN)
+    target_sources(rasm_tests PRIVATE "vulkanUtilsTests.cpp")
+endif()
 # The shader cache tests compile with Slang.
 if (RASM_SLANG)
     target_sources(rasm_tests PRIVATE "shaderCacheTests.cpp")
@@ -156,5 +159,10 @@ rasm_cook_assets(rasm_image_tests_package SOURCE_ROOT "${PROJECT_SOURCE_DIR}/ass
 add_dependencies(rasm_image_tests rasm_image_tests_package)
 target_compile_definitions(rasm_image_tests PRIVATE RASM_IMAGE_TESTS_COOKED_DIR="${CMAKE_BINARY_DIR}/image-tests-cooked")
 
-add_test(NAME rasm_image_tests COMMAND rasm_image_tests)
+# Vulkan is the program's default backend; a build without it tests the first one it has.
+set(rasm_image_backend)
+if (NOT RASM_VULKAN)
+    set(rasm_image_backend --backend $<IF:$<BOOL:${RASM_METAL}>,metal,$<IF:$<BOOL:${RASM_D3D12}>,d3d12,webgpu>>)
+endif()
+add_test(NAME rasm_image_tests COMMAND rasm_image_tests ${rasm_image_backend})
 set_tests_properties(rasm_image_tests PROPERTIES LABELS image)

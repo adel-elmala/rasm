@@ -202,7 +202,7 @@ def write_report(results, facts, args, folder):
     failed = [r for r in results if r["problem"] or r["errors"]]
     lines = ["# RASM test report", ""]
     lines += ["- **%s:** %s" % fact for fact in facts]
-    lines += ["- **Backend:** %s" % (args.backend or "the examples' own (Vulkan; Metal in a macOS package)"),
+    lines += ["- **Backend:** %s" % (args.backend or "the examples' own (Vulkan, unless RASM was built without it; Metal in a macOS package)"),
               "- **Result:** %d of %d examples ran without an error" % (len(results) - len(failed), len(results)), ""]
     lines += ["| Example | Result | Errors | Warnings | Seconds |", "|---|---|---|---|---|"]
     for r in results:

@@ -1,12 +1,15 @@
 # required external libs
 # The Vulkan headers come from vcpkg, at the version volk is generated for, so volk, VMA, vk-bootstrap and RASM see one
 # header version. Nothing links the Vulkan loader: volk loads it at run time (D24), so the SDK is not needed to build.
+# ktxImage.cpp names Vulkan formats, so every build needs the headers.
 find_package(VulkanHeaders CONFIG REQUIRED)
-# Without this, volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
-set(VOLK_PULL_IN_VULKAN OFF)
-find_package(volk CONFIG REQUIRED)
-find_package(vk-bootstrap CONFIG REQUIRED)
-find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+if (RASM_VULKAN)
+    # Without this, volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
+    set(VOLK_PULL_IN_VULKAN OFF)
+    find_package(volk CONFIG REQUIRED)
+    find_package(vk-bootstrap CONFIG REQUIRED)
+    find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+endif()
 find_package(glm CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(Tracy CONFIG REQUIRED)
@@ -141,14 +144,25 @@ target_sources(rasm_renderer PRIVATE
     "rhi/releaseQueue.cpp"
     "rhi/textureStates.cpp"
     "rhi/uploadManager.cpp"
-    "rhi/vulkan/vulkanCommandBuffer.cpp"
-    "rhi/vulkan/vulkanDevice.cpp"
-    "rhi/vulkan/vulkanPipelineCache.cpp"
-    "rhi/vulkan/vulkanQueue.cpp"
-    "rhi/vulkan/vulkanSurface.cpp"
-    "rhi/vulkan/vulkanSwapchain.cpp"
-    "rhi/vulkan/vulkanUtils.cpp"
 )
+# The default backend; left out only with RASM_VULKAN=OFF.
+if (RASM_VULKAN)
+    target_sources(rasm_renderer PRIVATE
+        "rhi/vulkan/vulkanCommandBuffer.cpp"
+        "rhi/vulkan/vulkanDevice.cpp"
+        "rhi/vulkan/vulkanPipelineCache.cpp"
+        "rhi/vulkan/vulkanQueue.cpp"
+        "rhi/vulkan/vulkanSurface.cpp"
+        "rhi/vulkan/vulkanSwapchain.cpp"
+        "rhi/vulkan/vulkanUtils.cpp"
+    )
+    target_link_libraries(rasm_renderer PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator vk-bootstrap::vk-bootstrap)
+    # Every Vulkan function comes from volk (D24): no prototypes from vulkan.h, no global device functions (each VulkanDevice
+    # calls through its own table), and VMA takes its pointers from vmaImportVulkanFunctionsFromVolk.
+    # volk::volk is built without VK_USE_PLATFORM_* defines, and the VolkDeviceTable it fills must have RASM's layout, so
+    # RASM never defines them (a platform's functions would need volk::volk_headers and VOLK_IMPLEMENTATION instead).
+    target_compile_definitions(rasm_renderer PRIVATE RASM_VULKAN=1 VK_NO_PROTOTYPES VOLK_NO_DEVICE_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
+endif()
 # Chosen at run time (EngineConfig::preferredBackend); built only with RASM_D3D12. d3d12.lib and dxgi.lib come with
 # D3D12MA, and Agility's D3D12Core.dll is loaded from the D3D12 folder beside the module (RasmRuntimeDlls.cmake).
 if (RASM_D3D12)
@@ -236,8 +250,6 @@ set_target_properties(rasm_renderer rasm PROPERTIES DEBUG_POSTFIX "d")
 target_compile_features(rasm_renderer PUBLIC cxx_std_20)
 
 target_link_libraries(rasm_renderer PUBLIC glm::glm)
-target_link_libraries(rasm_renderer PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)
-target_link_libraries(rasm_renderer PRIVATE vk-bootstrap::vk-bootstrap)
 # Slang compiles the shaders at run time. Without it (RASM_SLANG off) every shader comes from a shader pack
 # (RendererConfig::shaderPack) that a build with Slang cooked, and a shader the pack lacks fails with an error naming it.
 if (RASM_SLANG)
@@ -264,11 +276,6 @@ target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
 # includes glm sees the same definitions (ODR) and gets a Vulkan [0, 1] clip-space depth range.
 target_compile_definitions(rasm_renderer PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
 target_compile_definitions(rasm_renderer PRIVATE RASM_SHADER_DIR="${RASM_SHADER_DIR}" RASM_VERSION="${PROJECT_VERSION}")
-# Every Vulkan function comes from volk (D24): no prototypes from vulkan.h, no global device functions (each VulkanDevice
-# calls through its own table), and VMA takes its pointers from vmaImportVulkanFunctionsFromVolk.
-# volk::volk is built without VK_USE_PLATFORM_* defines, and the VolkDeviceTable it fills must have RASM's layout, so
-# RASM never defines them (a platform's functions would need volk::volk_headers and VOLK_IMPLEMENTATION instead).
-target_compile_definitions(rasm_renderer PRIVATE VK_NO_PROTOTYPES VOLK_NO_DEVICE_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
 
 # What both libraries share: the private headers under src/, stb, tinygltf and earcut (header-only: the renderer
 # compiles stb_image, stb_image_write and stb_image_resize2 and the vector builders' earcut, rasm tinygltf, which calls

@@ -105,7 +105,7 @@ def check_library(name, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--preset", required=True)
-    parser.add_argument("--ctypes", action="store_true", help="also render from Python with the installed rasm_c")
+    parser.add_argument("--ctypes", action="store_true", help="also render from Python with the installed rasm_c; its shaders are Vulkan's, so not with RASM_VULKAN off")
     parser.add_argument("--validation", action="store_true", help="the ctypes run with Vulkan validation")
     args = parser.parse_args()
 

@@ -1,6 +1,8 @@
 #include "rhi/device.h"
 #include "rhi/mipChain.h"
+#if defined(RASM_VULKAN)
 #include "rhi/vulkan/vulkanDevice.h"
+#endif
 #if defined(RASM_D3D12)
 #include "rhi/d3d12/d3d12Device.h"
 #endif
@@ -121,7 +123,12 @@ namespace rasm::rhi
         switch (backend)
         {
         case Backend::VULKAN:
+#if defined(RASM_VULKAN)
             return createVulkanDevice(desc);
+#else
+            spdlog::error("The backend is VULKAN (EngineConfig::preferredBackend's default): this RASM was built without it (-DRASM_VULKAN=OFF). Set another backend.");
+            return nullptr;
+#endif
         case Backend::DX12:
 #if defined(RASM_D3D12)
             return createD3D12Device(desc);

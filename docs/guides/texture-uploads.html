@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Texture uploads · RASM</title>
 <meta name="description" content="How a texture gets from a file into video memory: decode, mips, the GPU's tiled layout, a staging copy or host image copy, the memory types each may use, where to make the mips (offline, a CPU worker, GPU blits or compute), filtering color, data and normal maps, and sub-allocating textures.">
-<meta name="rasm-sources" content="src/rhi/mipChain.h src/rhi/mipChain.cpp src/rhi/vulkan/vulkanUtils.h src/rhi/vulkan/vulkanUtils.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/uploadManager.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/textureLoad.cpp src/assets/materialImport.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshData.h src/assets/meshImport.cpp src/assets/meshImport.h src/assets/meshLoad.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/render/resource.h examples/10_ktx2_textures/main.cpp tests/textureUploadTests.cpp">
+<meta name="rasm-sources" content="src/rhi/mipChain.h src/rhi/mipChain.cpp src/rhi/vulkan/vulkanUtils.h src/rhi/vulkan/vulkanUtils.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/uploadManager.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/textureLoad.cpp src/assets/materialImport.cpp src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshData.h src/assets/meshImport.cpp src/assets/meshImport.h src/assets/meshLoad.cpp src/renderer/renderer.cpp include/rasm/types.h include/rasm/render/resource.h examples/10_ktx2_textures/main.cpp tests/textureUploadTests.cpp tests/vulkanUtilsTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -613,7 +613,7 @@
   <tr><td>Queued fills</td><td><code>AssetLoader::Impl::createImportTexture</code> in <code>src/assets/materialImport.cpp</code>; <code>PendingTextureLoad</code> in <code>src/assets/assetLoaderImpl.h</code>; <code>finishLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
   <tr><td>Host copy or staging</td><td><code>VulkanDevice::queryFormatSupport</code>, <code>createTexture</code>, <code>fillTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>getHostCopyMemoryTypes</code> in <code>src/rhi/vulkan/vulkanUtils.cpp</code>; <code>UploadManager::uploadTexture</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
   <tr><td>Measure</td><td><samp>examples/10_ktx2_textures</samp> (<samp>--measure</samp>, <samp>--staging</samp>, <samp>--model</samp>)</td></tr>
-  <tr><td>Tests</td><td><samp>tests/textureUploadTests.cpp</samp></td></tr>
+  <tr><td>Tests</td><td><samp>tests/textureUploadTests.cpp</samp>, <samp>tests/vulkanUtilsTests.cpp</samp> (the memory types of a host copy)</td></tr>
 </table>
 </div>
 
