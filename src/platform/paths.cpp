@@ -196,6 +196,8 @@ namespace rasm
         _NSGetExecutablePath(nullptr, &size);
         std::string buffer(size, '\0');
         return _NSGetExecutablePath(buffer.data(), &size) == 0 ? pathToUtf8(pathFromUtf8(buffer.c_str())) : std::string();
+#elif defined(__EMSCRIPTEN__)
+        return "/rasm"; // a page's program is no file: relative paths start at the root of Emscripten's file system
 #else
         std::error_code error;
         return pathToUtf8(std::filesystem::read_symlink("/proc/self/exe", error));

@@ -95,7 +95,9 @@ namespace rasm::rhi
         bool                        requestAdapter(WGPUBackendType backend, bool fallback);
         bool                        requestDevice(const std::string& cacheDir);
         bool                        createViews(WebGPUTexture& texture);
+#if !defined(__EMSCRIPTEN__)
         static void                 onLog(WGPULoggingType type, WGPUStringView message, void* userdata1, void* userdata2);
+#endif
         static void                 onError(const WGPUDevice* device, WGPUErrorType type, WGPUStringView message, void* userdata1, void* userdata2);
         static void                 onLost(const WGPUDevice* device, WGPUDeviceLostReason reason, WGPUStringView message, void* userdata1, void* userdata2);
 

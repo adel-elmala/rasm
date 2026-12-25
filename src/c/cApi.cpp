@@ -165,6 +165,7 @@ namespace rasm::c
         static_assert(RASM_NATIVE_WINDOW_TYPE_XCB == asNumber(NativeWindowType::XCB));
         static_assert(RASM_NATIVE_WINDOW_TYPE_WAYLAND == asNumber(NativeWindowType::WAYLAND));
         static_assert(RASM_NATIVE_WINDOW_TYPE_METAL == asNumber(NativeWindowType::METAL));
+        static_assert(RASM_NATIVE_WINDOW_TYPE_CANVAS == asNumber(NativeWindowType::CANVAS));
         static_assert(RASM_BACKEND_VULKAN == asNumber(Backend::VULKAN));
         static_assert(RASM_BACKEND_DX12 == asNumber(Backend::DX12));
         static_assert(RASM_BACKEND_METAL == asNumber(Backend::METAL));
@@ -552,7 +553,7 @@ namespace rasm::c
         // The struct's padding before 1.33, so an older caller's size counts it and its value is not set.
         if ((apiVersion & 0xFFFFu) < 33)
             config.present_mode = RASM_PRESENT_MODE_FIFO;
-        return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_METAL + 1, function, "config->native_window.type") &&
+        return checkEnum(config.native_window.type, RASM_NATIVE_WINDOW_TYPE_CANVAS + 1, function, "config->native_window.type") &&
                checkEnum(config.preferred_backend, RASM_BACKEND_WEBGPU + 1, function, "config->preferred_backend") &&
                checkEnum(config.meshlet_path, RASM_MESHLET_PATH_AUTO + 1, function, "config->meshlet_path") &&
                checkEnum(config.present_mode, RASM_PRESENT_MODE_IMMEDIATE + 1, function, "config->present_mode") &&

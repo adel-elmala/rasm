@@ -38,7 +38,7 @@ namespace rasm
 {
     namespace
     {
-        constexpr uint32_t MAX_SHADER_THREADS = 8;
+        [[maybe_unused]] constexpr uint32_t MAX_SHADER_THREADS = 8;
 
         ShaderCompiler::Target getShaderCompilerTarget(rasm::Backend backend)
         {
@@ -160,8 +160,13 @@ namespace rasm
         // Half the hardware threads, at most MAX_SHADER_THREADS, by default: each takes a Slang global session of about
         // 100 MB while a cold cache's compiles run, about 1 s at startup.
         // An application's own count is kept to the hardware threads.
+        // A page without threads has none: a shader is read from the pack when it is asked for.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        const uint32_t shaderThreads = 0;
+#else
         const uint32_t hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
         const uint32_t shaderThreads = this->config.shaderThreads > 0 ? std::min(this->config.shaderThreads, hardwareThreads) : std::clamp(hardwareThreads / 2, 1u, MAX_SHADER_THREADS);
+#endif
         if (!shaderCompiler->initialize(shaderTarget, this->config.shaderDir, this->config.cacheDir, shaderThreads, this->config.shaderPack, this->config.shaderPackOnly,
                                         this->config.shaderRecord))
         {

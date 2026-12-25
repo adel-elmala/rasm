@@ -5,6 +5,10 @@
 
 #include "exampleArgs.h"
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/em_js.h>
+#endif
+
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -14,7 +18,11 @@
 // color per vertex), a map grid texture (createTexture, then fillTexture of its pixels), a few boxes for buildings,
 // one material each, and a sun. It renders two views of the tile into an offscreen image, a 3D view and a top-down
 // map in the corner, and writes frame --frames (60) to --out (frame.png). The renderer has no window to show, so it
-// always runs like --headless.
+// always runs like --headless. The web preset builds it into a page, where it draws into a canvas.
+
+#if defined(__EMSCRIPTEN__)
+EM_JS(void, clearStatus, (), { document.getElementById("status").textContent = ""; });
+#endif
 
 namespace
 {
@@ -138,14 +146,24 @@ namespace
 int main(int argc, char **argv)
 {
     ExampleArgs args = parseExampleArgs(argc, argv);
+#if defined(__EMSCRIPTEN__)
+    // In a page it draws into the canvas until the page is closed, and page.html fetched its shader pack.
+    args.shaderPack = "/shaders.wgsl.rpak";
+    args.shaderPackOnly = true;
+    static char canvas[] = "#canvas";
+    const rasm::NativeWindow window = {.type = rasm::NativeWindowType::CANVAS, .window = canvas};
+#else
     args.headless = true;
+    const rasm::NativeWindow window;
+#endif
 
-    // No nativeWindow: the renderer draws into offscreen images of windowWidth x windowHeight pixels. No assetRoot: it
-    // reads no file but its shaders.
+    // Without a nativeWindow the renderer draws into offscreen images of windowWidth x windowHeight pixels. No assetRoot:
+    // it reads no file but its shaders.
     rasm::RendererConfig config = {
         .appName = "example_21",
         .windowWidth = WIDTH,
         .windowHeight = HEIGHT,
+        .nativeWindow = window,
         .enableValidation = true,
         .preferredBackend = rasm::Backend::VULKAN,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
@@ -154,6 +172,9 @@ int main(int argc, char **argv)
     rasm::Renderer renderer(config);
     if (!renderer.running())
         return 1;
+#if defined(__EMSCRIPTEN__)
+    clearStatus();
+#endif
 
     const rasm::SceneHandle scene = renderer.createScene();
     const rasm::TextureHandle grid = createGridTexture(renderer);

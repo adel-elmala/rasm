@@ -68,6 +68,29 @@
             }
         },
         {
+            "name": "web",
+            "displayName": "Web page, Release",
+            "description": "rasm::renderer on the browser's WebGPU, through Emscripten: run its emsdk_env first.",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+                "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+                "VCPKG_TARGET_TRIPLET": "wasm32-emscripten",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+                "CMAKE_BUILD_TYPE": "Release",
+                "RASM_WEBGPU": "ON",
+                "RASM_VULKAN": "OFF",
+                "RASM_SLANG": "OFF",
+                "RASM_IMGUI": "OFF",
+                "RASM_C_API": "OFF",
+                "RASM_BUILD_EXAMPLES": "ON",
+                "RASM_BUILD_TESTS": "OFF",
+                "RASM_BUILD_TOOLS": "OFF",
+                "RASM_INSTALL": "OFF"
+            }
+        },
+        {
             "name": "linux-base",
             "hidden": true,
             "inherits": "base",
@@ -154,6 +177,10 @@
         }
     ],
     "buildPresets": [
+        {
+            "name": "web",
+            "configurePreset": "web"
+        },
         {
             "name": "x64-debug",
             "configurePreset": "x64-debug"

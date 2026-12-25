@@ -5,7 +5,9 @@
 #include "rhi/webgpu/webgpuSwapchain.h"
 #include "rhi/webgpu/webgpuUtils.h"
 
+#if !defined(__EMSCRIPTEN__)
 #include "dawn/native/DawnNative.h"
+#endif
 #include "platform/paths.h"
 #include "spdlog/spdlog.h"
 
@@ -30,6 +32,7 @@ namespace rasm::rhi
 {
     namespace
     {
+#if !defined(__EMSCRIPTEN__)
         // The environment variable that picks Dawn's backend: d3d12 or vulkan on Windows (Dawn on lavapipe: vulkan, with the
         // Vulkan loader's VK_DRIVER_FILES naming lavapipe), metal on macOS, or null, which draws nothing and checks shaders
         // with no GPU (tools/wgsl_check.py). Unset: Dawn's choice, D3D12 on Windows and Metal on macOS.
@@ -37,10 +40,11 @@ namespace rasm::rhi
         // Set to 1: WebGPU as a browser has it: Tint's robustness on, and none of Dawn's experimental features
         // (MultiDrawIndirect, timestamps inside passes), which a native device otherwise takes where the adapter has them.
         constexpr const char *CORE_VARIABLE = "RASM_WEBGPU_CORE";
-        constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
         constexpr uint32_t BLOB_CACHE_MAGIC = 0x42475752; // "RWGB"
         constexpr uint32_t BLOB_CACHE_VERSION = 1;
         constexpr uint64_t MAX_BLOB_CACHE_BYTES = 1ull << 30;
+#endif
+        constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
 
         struct AdapterRequest
         {
@@ -99,6 +103,7 @@ namespace rasm::rhi
 
         void onIdle(WGPUQueueWorkDoneStatus /*status*/, WGPUStringView /*message*/, void * /*userdata1*/, void * /*userdata2*/) {}
 
+#if !defined(__EMSCRIPTEN__) // a native Dawn's: a browser keeps its own cache and picks its own API
         // Dawn's blob cache (P46): a file per key in the device's cache folder (userdata), named by the key's hash, which
         // the file also holds. Dawn asks for the size first (value null), then for the bytes, and keeps what Tint and the
         // backend's compiler made from the WGSL (HLSL and DXIL, SPIR-V, the Vulkan pipeline cache), so a later run makes its
@@ -182,6 +187,8 @@ namespace rasm::rhi
             return WGPUBackendType_Undefined;
         }
 
+#endif
+
         WGPUTextureUsage getTextureUsage(const TextureDesc &desc)
         {
             WGPUTextureUsage usage = WGPUTextureUsage_CopyDst;
@@ -258,10 +265,15 @@ namespace rasm::rhi
         {
             WGPUAdapterInfo info = {};
             wgpuAdapterGetInfo(adapter, &info);
+#if defined(__EMSCRIPTEN__)
+            spdlog::info("WebGPU adapter: {} {} {} (the browser's), GPU timers {}, indirect-first-instance {}", fromStringView(info.vendor), fromStringView(info.architecture),
+                         fromStringView(info.description), timestamps ? "yes" : "no", wgpuAdapterHasFeature(adapter, WGPUFeatureName_IndirectFirstInstance) ? "yes" : "no");
+#else
             spdlog::info("WebGPU adapter: {} (Dawn on {}, {}), GPU timers {}, indirect-first-instance {}, MultiDrawIndirect {} (Dawn, experimental)",
                          fromStringView(info.device), getBackendName(info.backendType), fromStringView(info.description), timestamps ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_IndirectFirstInstance) ? "yes" : "no",
                          wgpuAdapterHasFeature(adapter, WGPUFeatureName_MultiDrawIndirect) ? "yes" : "no");
+#endif
             spdlog::info("WebGPU limits: {} storage buffers, {} sampled textures, {} samplers and {} storage textures per stage, {} bytes per storage binding, {} "
                          "bytes per buffer, {} bind groups, {} dynamic uniform buffers, uniform offsets at {} bytes, {} immediate bytes",
                          limits.maxStorageBuffersPerShaderStage, limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage,
@@ -307,7 +319,11 @@ namespace rasm::rhi
             window = *desc.window;
         if (!createInstance(desc))
             return false;
+#if defined(__EMSCRIPTEN__)
+        const WGPUBackendType backend = WGPUBackendType_Undefined;
+#else
         const WGPUBackendType backend = getRequestedBackend();
+#endif
         // A CPU driver (lavapipe) is a fallback adapter, which Dawn gives only when asked for one.
         if (!requestAdapter(backend, false) && !requestAdapter(backend, true))
         {
@@ -350,8 +366,13 @@ namespace rasm::rhi
 
     // TimedWaitAny lets a wait take a timeout (fences, maps). enableValidation turns on the backend's own validation under
     // Dawn (the Vulkan layers, the D3D12 debug layer); Dawn's log lines reach spdlog.
-    bool WebGPUDevice::createInstance(const DeviceDesc &desc)
+    // In a page a wait with a timeout, or for a future not yet complete, suspends the program and gives the thread back to the
+    // browser, which needs Emscripten's JSPI or Asyncify at link time.
+    bool WebGPUDevice::createInstance([[maybe_unused]] const DeviceDesc &desc)
     {
+        const WGPUInstanceFeatureName features[] = {WGPUInstanceFeatureName_TimedWaitAny};
+        WGPUInstanceDescriptor instanceDesc = {.requiredFeatureCount = 1, .requiredFeatures = features};
+#if !defined(__EMSCRIPTEN__)
         dawn::native::DawnInstanceDescriptor dawnDesc;
         const std::string systemFolder = getSystemFolder();
         const char *searchPaths[] = {systemFolder.c_str()};
@@ -359,12 +380,12 @@ namespace rasm::rhi
         dawnDesc.additionalRuntimeSearchPaths = searchPaths;
         dawnDesc.backendValidationLevel = desc.enableValidation ? dawn::native::BackendValidationLevel::Full : dawn::native::BackendValidationLevel::Disabled;
         dawnDesc.loggingCallbackInfo = {.callback = onLog, .userdata1 = this};
-        const WGPUInstanceFeatureName features[] = {WGPUInstanceFeatureName_TimedWaitAny};
-        const WGPUInstanceDescriptor instanceDesc = {.nextInChain = reinterpret_cast<WGPUChainedStruct *>(&dawnDesc), .requiredFeatureCount = 1, .requiredFeatures = features};
+        instanceDesc.nextInChain = reinterpret_cast<WGPUChainedStruct *>(&dawnDesc);
+#endif
         instance = wgpuCreateInstance(&instanceDesc);
         if (instance == nullptr)
         {
-            spdlog::error("WebGPU: failed to create Dawn's instance.");
+            spdlog::error("WebGPU: failed to create the instance.");
             return false;
         }
         return true;
@@ -373,16 +394,18 @@ namespace rasm::rhi
     // Dawn compiles HLSL with DXC on D3D12 when dxcompiler.dll is beside the executable (use_dxc), FXC otherwise.
     bool WebGPUDevice::requestAdapter(WGPUBackendType backend, bool fallback)
     {
+        WGPURequestAdapterOptions options = {.featureLevel = WGPUFeatureLevel_Core,
+                                             .powerPreference = WGPUPowerPreference_HighPerformance,
+                                             .forceFallbackAdapter = fallback,
+                                             .backendType = backend};
+#if !defined(__EMSCRIPTEN__)
         // allow_unsafe_apis lists Dawn's experimental features, which requestDevice takes where they help (not with
         // RASM_WEBGPU_CORE=1).
         const char *adapterToggles[] = {"use_dxc", "allow_unsafe_apis"};
         const bool core = getEnvironment(CORE_VARIABLE) == "1";
         WGPUDawnTogglesDescriptor toggles = {.chain = {.sType = WGPUSType_DawnTogglesDescriptor}, .enabledToggleCount = core ? 1u : 2u, .enabledToggles = adapterToggles};
-        const WGPURequestAdapterOptions options = {.nextInChain = &toggles.chain,
-                                                   .featureLevel = WGPUFeatureLevel_Core,
-                                                   .powerPreference = WGPUPowerPreference_HighPerformance,
-                                                   .forceFallbackAdapter = fallback,
-                                                   .backendType = backend};
+        options.nextInChain = &toggles.chain;
+#endif
         AdapterRequest request;
         const WGPURequestAdapterCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onAdapter, .userdata1 = &request};
         if (!wait(wgpuInstanceRequestAdapter(instance, &options, callback), NO_TIMEOUT) || request.adapter == nullptr)
@@ -394,7 +417,7 @@ namespace rasm::rhi
     // The optional features tier B uses when the adapter has them (development plan, phase 6), and the adapter's limits.
     // Timestamps are not quantized: they measure frames. The device's errors are logged as validation errors, which the
     // scripts count.
-    bool WebGPUDevice::requestDevice(const std::string &cacheDir)
+    bool WebGPUDevice::requestDevice([[maybe_unused]] const std::string &cacheDir)
     {
         WGPULimits adapterLimits = WGPU_LIMITS_INIT;
         wgpuAdapterGetLimits(adapter, &adapterLimits);
@@ -402,15 +425,21 @@ namespace rasm::rhi
         const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
                                             WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
                                             WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2,
-                                            WGPUFeatureName_MultiDrawIndirect, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses};
+#if !defined(__EMSCRIPTEN__) // Dawn's experimental ones, which no browser gives a page
+                                            WGPUFeatureName_MultiDrawIndirect, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses
+#endif
+        };
         WGPUAdapterInfo info = {};
         wgpuAdapterGetInfo(adapter, &info);
         backendType = info.backendType;
-        const uint32_t vendorID = info.vendorID;
-        const uint32_t deviceID = info.deviceID;
+        [[maybe_unused]] const uint32_t vendorID = info.vendorID;
+        [[maybe_unused]] const uint32_t deviceID = info.deviceID;
         wgpuAdapterInfoFreeMembers(info);
-        // No GPU timers on Metal: an Apple GPU skips the empty passes that write the timestamps (D82).
+        // No GPU timers on Metal: an Apple GPU skips the empty passes that write the timestamps (D82). Nor in a page, which
+        // cannot tell what the browser runs on.
+#if !defined(__EMSCRIPTEN__)
         timestamps = wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery) && backendType != WGPUBackendType_Metal;
+#endif
         logAdapter(adapter, adapterLimits, timestamps);
         // MultiDrawIndirect only on Dawn's Vulkan backend: on its D3D12 backend Dawn checks each multi-draw's records in a
         // compute pass first, which cost 09's GPU frame 0.2 ms (every scene and shadow pass longer) for 0.5 ms less CPU work.
@@ -419,6 +448,8 @@ namespace rasm::rhi
             if (wgpuAdapterHasFeature(adapter, feature) && (feature != WGPUFeatureName_MultiDrawIndirect || backendType != WGPUBackendType_D3D12))
                 features.push_back(feature);
         }
+        WGPUDeviceDescriptor deviceDesc = {.label = toStringView("RASM Device"), .requiredFeatureCount = features.size(), .requiredFeatures = features.data(), .requiredLimits = &adapterLimits};
+#if !defined(__EMSCRIPTEN__)
         // Without Tint's robustness every buffer and texture read is the shader's own, as on Vulkan and D3D12: its bounds
         // checks on each pool word cost the scene passes about a third (05's Scene 1 3.4 ms with them, 2.3 without, Dawn on
         // D3D12), and make DXC's input larger. Only on Dawn's D3D12 backend: on its Vulkan backend Dawn then gives each
@@ -448,11 +479,8 @@ namespace rasm::rhi
                 toggles.chain.next = &cacheDesc.chain;
             }
         }
-        WGPUDeviceDescriptor deviceDesc = {.nextInChain = &toggles.chain,
-                                           .label = toStringView("RASM Device"),
-                                           .requiredFeatureCount = features.size(),
-                                           .requiredFeatures = features.data(),
-                                           .requiredLimits = &adapterLimits};
+        deviceDesc.nextInChain = &toggles.chain;
+#endif
         deviceDesc.defaultQueue.label = toStringView("RASM Queue");
         deviceDesc.deviceLostCallbackInfo = {.mode = WGPUCallbackMode_AllowSpontaneous, .callback = onLost, .userdata1 = this};
         deviceDesc.uncapturedErrorCallbackInfo = {.callback = onError, .userdata1 = this};
@@ -467,11 +495,14 @@ namespace rasm::rhi
         limits = WGPU_LIMITS_INIT;
         wgpuDeviceGetLimits(device, &limits);
         float32Filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
+#if !defined(__EMSCRIPTEN__)
         multiDraw = wgpuDeviceHasFeature(device, WGPUFeatureName_MultiDrawIndirect);
         timestampsInPasses = timestamps && wgpuDeviceHasFeature(device, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses);
+#endif
         return true;
     }
 
+#if !defined(__EMSCRIPTEN__)
     void WebGPUDevice::onLog(WGPULoggingType type, WGPUStringView message, void * /*userdata1*/, void * /*userdata2*/)
     {
         if (type == WGPULoggingType_Error)
@@ -481,6 +512,8 @@ namespace rasm::rhi
         else
             spdlog::debug("[WebGPU] {}", fromStringView(message));
     }
+
+#endif
 
     void WebGPUDevice::onError(const WGPUDevice * /*device*/, WGPUErrorType type, WGPUStringView message, void * /*userdata1*/, void * /*userdata2*/)
     {
@@ -503,6 +536,11 @@ namespace rasm::rhi
         const WGPUWaitStatus status = wgpuInstanceWaitAny(instance, 1, &info, timeout);
         if (status == WGPUWaitStatus_Error)
             spdlog::error("WebGPU: a wait for a future failed.");
+#if defined(__EMSCRIPTEN__)
+        // Emscripten's port keeps a future until a wait with a timeout sees it, so a poll that found it done waits once more.
+        if (timeout == 0 && status == WGPUWaitStatus_Success && info.completed)
+            wgpuInstanceWaitAny(instance, 1, &info, NO_TIMEOUT);
+#endif
         return status == WGPUWaitStatus_Success && info.completed;
     }
 
