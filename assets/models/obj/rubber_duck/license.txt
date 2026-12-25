@@ -1,0 +1,11 @@
+Rubber Duck Toy
+===============
+
+Files: rubber_duck.obj, rubber_duck.mtl, rubber_duck.jpg, rubber_duck.ktx2
+
+Source: https://polyhaven.com/a/rubber_duck_toy (the 1k glTF download)
+Changes: the geometry converted to OBJ, scaled to 2 units high and centered; only the color texture kept, also as KTX2
+(UASTC with mips and zstd, made by rasm-cook --textures uastc).
+
+Author: Plat251 (Poly Haven)
+License: CC0 1.0 Universal, public domain (https://creativecommons.org/publicdomain/zero/1.0/).

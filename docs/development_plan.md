@@ -65,7 +65,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A test report anyone can send: one script (`tools/test_report.py`) that runs every example headless and packs images, messages and GPU facts, and the platform report form takes its file. This is how RASM reaches AMD, Intel and Linux desktops.
 - [x] Prebuilt examples for the release page, so RASM can be tried without a build: `tools/package_examples.py`, and a workflow that makes the macOS and Windows zips **[CI]**. They go up with release 0.2.0.
 - [x] A vcpkg port in a registry of RASM's own, this repository: `ports/rasm`, checked on the three systems by `tools/check_port.py` **[CI]**. The official registry cannot take it yet, because RASM changes four other ports (Dawn, Dear ImGui, metal-cpp, tinygltf). `versions/`, which makes the repository a registry, comes with release 0.2.0, because the port needs the hash of the release's archive ([Making a release](build_guide.md#making-a-release)).
-- [ ] Release 0.2.0 with all four backends and upgrade notes, which say on which real GPUs each backend last ran. First settle the bunny model's license, which is not known: find it, or replace the model.
+- [ ] Release 0.2.0 with all four backends and upgrade notes, which say on which real GPUs each backend last ran.
 
 **Done when:** CI is green on Windows, macOS and Linux; 0.2.0 is out; and a small project outside the repo builds against the port on all three systems (Windows and Linux in CI).
 

@@ -8,8 +8,7 @@ backend of this system and no Tracy, whose client opens a network port. The zip 
 they load, shaders/, assets/ and cooked/, the licenses of what is inside, test_report.py and a README. Then it runs
 test_report.py on an unpacked copy in a temporary folder, away from this repository.
 
-The package has assets/ without cartoon-character, whose license is not known (LEFT_OUT). The bunny's is not known either,
-but eight examples load it: that is to be settled before a release.
+The package has assets/ without cartoon-character, whose license is not known (LEFT_OUT).
 """
 
 import argparse

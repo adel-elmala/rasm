@@ -52,19 +52,19 @@
   <svg viewBox="0 0 760 200" role="img" aria-label="A scene lists entities, cameras and lights by handle. One entity can be in several scenes and shares its instance rows between them. Each scene has its own draw list.">
     <rect x="10" y="20" width="200" height="160" rx="8" class="cpu"/>
     <text x="110" y="44" class="mid title">Scene A</text>
-    <text x="30" y="72"  class="small">entities: bunny, cube</text>
+    <text x="30" y="72"  class="small">entities: duck, cube</text>
     <text x="30" y="96"  class="small">cameras: main</text>
     <text x="30" y="120" class="small">lights: sun, lamp</text>
     <text x="30" y="160" class="small t-faint">a list of handles</text>
 
     <rect x="550" y="20" width="200" height="160" rx="8" class="cpu"/>
     <text x="650" y="44" class="mid title">Scene B</text>
-    <text x="570" y="72"  class="small">entities: bunny</text>
+    <text x="570" y="72"  class="small">entities: duck</text>
     <text x="570" y="96"  class="small">cameras: (none)</text>
     <text x="570" y="120" class="small">lights: sun</text>
 
     <rect x="300" y="30" width="160" height="50" rx="6" class="cpu"/>
-    <text x="380" y="52" class="mid">Entity "bunny"</text>
+    <text x="380" y="52" class="mid">Entity "duck"</text>
     <text x="380" y="69" class="mid small">one copy, in both scenes</text>
     <line x1="210" y1="68" x2="297" y2="58" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="550" y1="68" x2="463" y2="58" class="arrow cpu" marker-end="url(#ah-cpu)"/>
@@ -269,9 +269,9 @@ for (int z = 0; z &lt; GRID_SIZE; ++z)
       <dt>entity</dt><dd>Invalid: logs "Invalid entity handle for updating transform." and does nothing.</dd>
       <dt>transform</dt><dd>Replaces the whole transform.</dd>
     </dl>
-    <pre><code>rasm::Transform transform = engine.getTransform(bunny);
+    <pre><code>rasm::Transform transform = engine.getTransform(duck);
 transform.rotate(glm::vec3(0.0f, 1.0f, 0.0f), glm::radians(0.01f));
-engine.updateTransform(bunny, transform);</code></pre>
+engine.updateTransform(duck, transform);</code></pre>
   </div>
 </div>
 

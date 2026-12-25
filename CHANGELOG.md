@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The examples' bunny model, whose license nobody knew, is replaced by a rubber duck (`assets/models/obj/rubber_duck`, CC0, from Poly Haven), 2 units high.
 - Debug builds optimize the third-party code that loads assets (stb, tinygltf, tinyobjloader, and meshoptimizer outside Windows), so examples start faster in Debug: `02_gltf` in 1.2 s instead of 2.2 s, `18_meshlets` in 3.5 s instead of 7.6 s (M4 Pro).
 - The Tracy profiler is in a build only with the new CMake option `RASM_TRACY` (`D16`), off by default and on in the presets: its client listens on a TCP port while a program runs. `cmake --install` warns when it is on; configure with `-DRASM_TRACY=OFF` for a program you ship.
 - `getMaterial` returns a copy, no longer a reference that `createMaterial` or a load could leave dangling (`B31`). Code that copied it (`auto values = engine.getMaterial(m)`) is unchanged; `const Material &m = engine.getMaterial(...)` still compiles and now stays valid, but no longer follows later changes.

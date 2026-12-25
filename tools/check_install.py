@@ -130,7 +130,7 @@ def main():
                    "-DCMAKE_C_COMPILER=clang" if component == "c" else "-DCMAKE_CXX_COMPILER=clang++"]
         run(command)
         run(["cmake", "--build", consumer])
-        if component == "rasm" and not os.path.isfile(os.path.join(consumer, "cooked", "models", "obj", "bunny", "bunny.rmesh")):
+        if component == "rasm" and not os.path.isfile(os.path.join(consumer, "cooked", "models", "obj", "rubber_duck", "rubber_duck.rmesh")):
             sys.exit("FAIL: the installed rasm-cook did not cook the consumer's package")
         if component == "c":
             env = dict(os.environ)

@@ -12,12 +12,12 @@ RasmLab.register("cook-incremental", function (lab) {
             files: ["helmet.gltf", "helmet.bin", "albedo.jpg", "metalRough.jpg", "normal.jpg", "ao.jpg", "emissive.jpg"],
             textures: [["albedo.jpg", "color"], ["metalRough.jpg", "data"], ["normal.jpg", "normal"], ["ao.jpg", "occlusion"], ["emissive.jpg", "color"]],
         },
-        { name: "bunny.obj", label: "a model", out: "cooked bunny", files: ["bunny.obj"], textures: [] },
-        { name: "bunny-atlas.jpg", label: "a lone texture", out: "cooked bunny-atlas", files: ["bunny-atlas.jpg"], textures: [["bunny-atlas.jpg", "color"]] },
+        { name: "rubber_duck.obj", label: "a model", out: "rubber_duck.rmesh", files: ["rubber_duck.obj"], textures: [] },
+        { name: "rubber_duck.jpg", label: "a lone texture", out: "rubber_duck.ktx2", files: ["rubber_duck.jpg"], textures: [["rubber_duck.jpg", "color"]] },
     ];
 
     const target = lab.choice({ label: "Texture target", options: [{ value: "bc", label: "bc" }, { value: "uastc", label: "uastc" }], value: "bc" });
-    const listBunny = lab.toggle({ label: "bunny.obj in the input list", value: true });
+    const listDuck = lab.toggle({ label: "rubber_duck.obj in the input list", value: true });
     lab.button("Cook", function () { cook(); });
     const cookOut = lab.readout("cook again");
     const skipOut = lab.readout("up to date");
@@ -46,7 +46,7 @@ RasmLab.register("cook-incremental", function (lab) {
         return fnv(text);
     }
     function textureKey(texture) { return fnv(settings() + "|texture|" + texture[1] + "|" + bytesOf(texture[0])); }
-    function listed(job) { return job.name !== "bunny.obj" || listBunny.value; }
+    function listed(job) { return job.name !== "rubber_duck.obj" || listDuck.value; }
 
     function cook() {
         const next = {};
@@ -146,7 +146,7 @@ RasmLab.register("cook-incremental", function (lab) {
         if (again === 0 && removed === 0)
             note.set("Every key is in the manifest and every output is there: a cook now does nothing.", "ok");
         else if (removed > 0 && again === 0)
-            note.set("bunny.obj left the list: the next cook deletes its output, so the package holds only what the list names.", "bad");
+            note.set("rubber_duck.obj left the list: the next cook deletes its output, so the package holds only what the list names.", "bad");
         else if (encodes === 0)
             note.set(`${again} output${again === 1 ? "" : "s"} cook${again === 1 ? "s" : ""} again, but no image changed: every texture comes from the cache, the slow part is skipped.`, "ok");
         else if (editedFiles === 0)

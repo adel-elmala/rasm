@@ -13,7 +13,7 @@
 #include <string>
 
 // KTX2 textures. The Flight Helmet's 15 textures are KHR_texture_basisu files (ETC1S base colors, UASTC normal and
-// occlusion-roughness-metal maps, with their mips), and the bunny's color texture is a .ktx2 file passed to
+// occlusion-roughness-metal maps, with their mips), and the duck's color texture is a .ktx2 file passed to
 // loadTexture. Each is transcoded on a worker thread to the best block format the GPU samples: BC7 on desktop GPUs,
 // ASTC or ETC2 on mobile ones, RGBA8 where there is none. The stats overlay (F1) shows the video memory in use.
 //
@@ -21,7 +21,7 @@
 // PNG variant. --measure prints the load time, the frames it took and the longest of them, the longest GPU frame and the
 // GPU time of the upload copies (FrameStats::uploadGpuMs, on the queue --transfer-queue on|off picks), the video memory the
 // model takes (allocated, and in whole memory blocks), the load workers and the most decoded memory waiting at once
-// (since the start, so the bunny and the environment count too), then quits. --staging fills every texture from the staging ring
+// (since the start, so the duck and the environment count too), then quits. --staging fills every texture from the staging ring
 // (EngineConfig::hostImageCopy false), as on a GPU without host image copy.
 
 namespace
@@ -69,14 +69,14 @@ int main(int argc, char **argv)
 
     rasm::SceneHandle scene = engine.createScene();
     const rasm::EnvironmentHandle sunset = engine.loadEnvironment("environments/venice_sunset_2k.hdr");
-    const rasm::MeshHandle bunnyMesh = engine.loadMesh("models/obj/bunny/bunny.obj");
-    const rasm::TextureHandle bunnyColor = engine.loadTexture("models/obj/bunny/bunny-atlas.ktx2", rasm::Format::R8G8B8A8_SRGB);
-    if (!sunset.isValid() || !bunnyMesh.isValid() || !bunnyColor.isValid())
+    const rasm::MeshHandle duckMesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+    const rasm::TextureHandle duckColor = engine.loadTexture("models/obj/rubber_duck/rubber_duck.ktx2", rasm::Format::R8G8B8A8_SRGB);
+    if (!sunset.isValid() || !duckMesh.isValid() || !duckColor.isValid())
         return 1;
     engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sunset, .intensity = 1.0f, .rotation = 1.15f});
 
-    const rasm::MaterialHandle bunnyMaterial = engine.createMaterial(rasm::MaterialType::PBR, {bunnyColor});
-    engine.addEntityToScene(scene, engine.createEntity("bunny", bunnyMesh, bunnyMaterial, makeTransform(glm::vec3(0.95f, -0.05f, 0.3f), 0.0016f)));
+    const rasm::MaterialHandle duckMaterial = engine.createMaterial(rasm::MaterialType::PBR, {duckColor});
+    engine.addEntityToScene(scene, engine.createEntity("duck", duckMesh, duckMaterial, makeTransform(glm::vec3(0.95f, -0.05f, 0.3f), 0.4f)));
 
     rasm::CameraHandle camera = engine.createCamera(rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                                                            .perspective{.fovY = 40.0f,
@@ -97,7 +97,7 @@ int main(int argc, char **argv)
     if (!camera.isValid() || !sun.isValid())
         return 1;
 
-    // The bunny and the environment first, so the memory the model adds can be told apart.
+    // The duck and the environment first, so the memory the model adds can be told apart.
     engine.waitForLoads();
     for (uint32_t frame = 0; frame < 4 && exampleRunning(engine, args); ++frame)
         engine.render(scene, camera);

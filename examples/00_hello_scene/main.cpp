@@ -28,10 +28,10 @@ int main(int argc, char **argv)
     rasm::SceneHandle scene = engine.createScene();
 
     // 3. Load resources
-    rasm::MeshHandle bunnyMesh = engine.loadMesh("models/obj/bunny/bunny.obj");
+    rasm::MeshHandle duckMesh = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
 
-    rasm::TextureHandle albedoTexture = engine.loadTexture("models/obj/bunny/bunny-atlas.jpg");
-    if (!bunnyMesh.isValid() || !albedoTexture.isValid())
+    rasm::TextureHandle albedoTexture = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
+    if (!duckMesh.isValid() || !albedoTexture.isValid())
     {
         return 1;
     }
@@ -41,23 +41,23 @@ int main(int argc, char **argv)
     rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::PBR, textures);
 
     // 5. Create entities in the scene
-    rasm::EntityHandle bunny = engine.createEntity("bunny", bunnyMesh, material, rasm::Transform{
-                                                                                     glm::vec3(0.0f, 0.0f, -10.0f),     // position
-                                                                                     glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
-                                                                                     glm::vec3(0.005f)                  // scale
-                                                                                 });
+    rasm::EntityHandle duck = engine.createEntity("duck", duckMesh, material, rasm::Transform{
+                                                                                  glm::vec3(0.0f, 0.0f, -10.0f),     // position
+                                                                                  glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
+                                                                                  glm::vec3(1.25f)                   // scale
+                                                                              });
 
-    rasm::EntityHandle bunny2 = engine.createEntity("bunny2", bunnyMesh, material, rasm::Transform{
-                                                                                       glm::vec3(5.0f, 0.0f, -10.0f),     // position
-                                                                                       glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
-                                                                                       glm::vec3(0.005f)                  // scale
-                                                                                   });
+    rasm::EntityHandle duck2 = engine.createEntity("duck2", duckMesh, material, rasm::Transform{
+                                                                                    glm::vec3(5.0f, 0.0f, -10.0f),     // position
+                                                                                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
+                                                                                    glm::vec3(1.25f)                   // scale
+                                                                                });
 
-    rasm::EntityHandle bunny3 = engine.createEntity("bunny3", bunnyMesh, material, rasm::Transform{
-                                                                                       glm::vec3(-5.0f, 1.0f, -10.0f),    // position
-                                                                                       glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
-                                                                                       glm::vec3(0.005f)                  // scale
-                                                                                   });
+    rasm::EntityHandle duck3 = engine.createEntity("duck3", duckMesh, material, rasm::Transform{
+                                                                                    glm::vec3(-5.0f, 1.0f, -10.0f),    // position
+                                                                                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), // rotation
+                                                                                    glm::vec3(1.25f)                   // scale
+                                                                                });
 
     // 6. Create a camera
     rasm::CameraHandle camera = engine.createCamera(rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE,
@@ -93,9 +93,9 @@ int main(int argc, char **argv)
                                                       glm::vec3(0.0f),
                                                       40.0f, 18.0f);
 
-    engine.addEntityToScene(scene, bunny);
-    engine.addEntityToScene(scene, bunny2);
-    engine.addEntityToScene(scene, bunny3);
+    engine.addEntityToScene(scene, duck);
+    engine.addEntityToScene(scene, duck2);
+    engine.addEntityToScene(scene, duck3);
     engine.addCameraToScene(scene, camera);
     engine.addLightToScene(scene, light);
     engine.addLightToScene(scene, fillLight);
@@ -108,9 +108,9 @@ int main(int argc, char **argv)
     while (exampleRunning(engine, args))
     {
         // Update transforms, animations, etc.
-        engine.updateTransform(bunny, engine.getTransform(bunny).rotate(glm::vec3(0.0f, 1.0f, 0.0f), glm::radians(0.01f)));
-        engine.updateTransform(bunny2, engine.getTransform(bunny2).rotate(glm::vec3(1.0f, 1.0f, 0.0f), glm::radians(0.01f)));
-        engine.updateTransform(bunny3, engine.getTransform(bunny3).rotate(glm::vec3(1.0f, 1.0f, 1.0f), glm::radians(0.01f)));
+        engine.updateTransform(duck, engine.getTransform(duck).rotate(glm::vec3(0.0f, 1.0f, 0.0f), glm::radians(0.01f)));
+        engine.updateTransform(duck2, engine.getTransform(duck2).rotate(glm::vec3(1.0f, 1.0f, 0.0f), glm::radians(0.01f)));
+        engine.updateTransform(duck3, engine.getTransform(duck3).rotate(glm::vec3(1.0f, 1.0f, 1.0f), glm::radians(0.01f)));
 
         // Render the scene
         engine.render(scene, camera);
