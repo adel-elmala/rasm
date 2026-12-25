@@ -274,7 +274,13 @@ target_compile_definitions(rasm_renderer PRIVATE VK_NO_PROTOTYPES VOLK_NO_DEVICE
 # compiles stb_image, stb_image_write and stb_image_resize2 and the vector builders' earcut, rasm tinygltf, which calls
 # stb_image), spdlog, Tracy, the flags.
 foreach (rasm_target rasm_renderer rasm)
-    target_link_libraries(${rasm_target} PRIVATE Tracy::TracyClient spdlog::spdlog)
+    target_link_libraries(${rasm_target} PRIVATE spdlog::spdlog)
+    # Without RASM_TRACY only its headers are used, whose zone macros are then empty.
+    if (RASM_TRACY)
+        target_link_libraries(${rasm_target} PRIVATE Tracy::TracyClient)
+    else()
+        target_include_directories(${rasm_target} SYSTEM PRIVATE $<TARGET_PROPERTY:Tracy::TracyClient,INTERFACE_INCLUDE_DIRECTORIES>)
+    endif()
     target_compile_definitions(${rasm_target} PRIVATE STBI_WINDOWS_UTF8 GLM_FORCE_EXPLICIT_CTOR)
     target_include_directories(${rasm_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     # SYSTEM, like the imported targets' directories, so RASM_WARNINGS does not report warnings inside these headers.

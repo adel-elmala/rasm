@@ -1,5 +1,9 @@
 include(CMakePackageConfigHelpers)
 
+if (RASM_TRACY)
+    install(CODE "message(WARNING \"This RASM has the Tracy profiler in it, which listens on a TCP port while a program runs. Configure with -DRASM_TRACY=OFF before you ship it.\")")
+endif()
+
 set(RASM_INSTALL_CONFIG_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/rasm")
 set(RASM_INSTALL_SHADER_DIR "${CMAKE_INSTALL_DATADIR}/rasm/shaders")
 

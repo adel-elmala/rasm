@@ -45,6 +45,8 @@ option(RASM_BUILD_EXAMPLES "Build the example applications" ${PROJECT_IS_TOP_LEV
 option(RASM_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_INSTALL "Generate the install and export rules" ${PROJECT_IS_TOP_LEVEL})
 option(RASM_BUILD_TOOLS "Build rasm-cook, the asset cooker (tools/cook)" ${PROJECT_IS_TOP_LEVEL})
+# The client listens on a TCP port while the program runs, so a shipped program is built without it (D16).
+option(RASM_TRACY "Build with the Tracy profiler's client, for developing RASM; never ship it" OFF)
 option(RASM_C_API "Build the C API's shared libraries, rasm_c and rasm_c_renderer (include/rasm/rasm_c.h)" ${PROJECT_IS_TOP_LEVEL})
 # Downloads cimgui (cmake/RasmCimgui.cmake) for 33_c_render_graph's window from C; never part of RASM's libraries.
 # Example 34 ships a shader pack per backend; with RASM_D3D12 its build also cooks the DXIL one, which takes DXC several

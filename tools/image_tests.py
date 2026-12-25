@@ -56,6 +56,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -146,8 +147,16 @@ def download(url, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".part")
     print(f"  downloading {url}")
-    with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
-        shutil.copyfileobj(response, out)
+    for wait in (5, 15, 30, None):  # seconds before the next try; a busy server answers again soon
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, open(partial, "wb") as out:
+                shutil.copyfileobj(response, out)
+            break
+        except OSError as error:  # urllib's errors and the timeouts are OSErrors
+            if wait is None or (isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429):
+                raise
+            print(f"  {error}: trying again in {wait} s")
+            time.sleep(wait)
     partial.replace(path)
 
 

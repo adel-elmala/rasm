@@ -143,6 +143,8 @@ Every example can also run without a window and save a frame as a PNG:
 Install RASM, then find it with CMake:
 
 ```sh
+cmake --preset x64-release -DRASM_TRACY=OFF      # no profiler in a program you ship
+cmake --build --preset x64-release
 cmake --install build/x64-release --prefix <install-dir>
 ```
 
