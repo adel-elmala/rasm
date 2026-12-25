@@ -1,6 +1,7 @@
 // RASM docs: builds the sidebar (with its filter), the "on this page" list, the home page catalog, the prev/next
 // links, the steppers, the diagram zoom and the copy buttons. Works from file:// (no fetch).
 // A new page is added to SECTIONS and nowhere else. "blurb" is the one line shown on the home page.
+// "bar: true" marks a guide that meets the bar of the sync-docs skill; docsync.py check then tests what a script can.
 
 const SECTIONS = [
     {
@@ -110,7 +111,7 @@ const SECTIONS = [
             { path: "guides/msaa.html",                  title: "MSAA and alpha-to-coverage",          blurb: "Several samples per pixel smooth edges; a weighted resolve keeps bright edges smooth too." },
             { path: "guides/taa.html",                   title: "Temporal anti-aliasing",              blurb: "One jittered sample per frame, blended over frames along motion vectors, without ghosts." },
             { path: "guides/bloom.html",                 title: "Bloom",                               blurb: "Light brighter than white spreads into a glow: blurs at many sizes from a chain of half-size images." },
-            { path: "guides/shadow-mapping.html",        title: "Shadow mapping",                      blurb: "Depth from the light answers \"is this point lit?\"." },
+            { path: "guides/shadow-mapping.html",        title: "Shadow mapping",                      blurb: "Depth from the light answers \"is this point lit?\".", bar: true },
             { path: "guides/cascaded-shadows.html",      title: "Cascaded shadow maps",                blurb: "One shadow map per slice of the view: sharp near, still there far." },
             { path: "guides/local-light-shadows.html",   title: "Shadows of spot and point lights",    blurb: "A perspective map along a cone, and a cube map of six faces." },
             { path: "guides/normal-mapping.html",        title: "Normal mapping and tangent space",    blurb: "Fine surface detail from a texture." },

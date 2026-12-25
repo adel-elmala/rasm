@@ -52,14 +52,24 @@ Read the diff of each changed source (`git diff <stamp> <target> -- <file>`) and
 
 ### House style (keep every page consistent)
 
-- Copy the structure of an existing page (`docs/guides/frustum-culling.html` for guides, any `docs/api/` page for
+- Copy the structure of an existing page (`docs/guides/shadow-mapping.html` for guides, any `docs/api/` page for
   the reference): same `<head>`, shared arrowhead `<defs>`, `layout`/`sidebar`/`main`, eyebrow, `h1`, `lead`.
 - Two kinds of guide. **Concept guides** (Foundations, GPU data, Drawing, Culling and the frame) explain one idea
   each, like a textbook: the problem, how it works, the math, variants, pitfalls, a worked example, with no RASM
   names. Their last section, `<h2 id="in-rasm">`, ties back to the code: a diagram of what RASM does, a
-  "This page / RASM" table of where it differs, a code map, the rules to keep, further reading. A code change
+  short table of what it chose, a code map, the rules to keep, further reading. A code change
   usually only touches that section. **Engine tour** pages (`big-picture`, `frame-loop`, `gpu-scene`) are about
   RASM itself and link to the concept guides instead of explaining concepts again.
+- **The bar.** A new concept guide meets all of it; an old one gets there page by page (track G of
+  `docs/development_plan.md`). A page that does has `bar: true` in `SECTIONS`, and `check` then tests 1, 3, 4 and 6:
+  1. `div.before` under the lead: the question it answers, and links to what to read first.
+  2. A picture before each rule or formula.
+  3. A worked example with real numbers (`<h2 id="example">`), the same as a lab's start values.
+  4. A lab with a task (`lab.task`): a state to reach, not only a picture to look at.
+  5. What goes wrong: a `.vcard.bad` with a small picture for each mistake, its cause and its fix.
+  6. Three questions with hidden answers (`details.quiz`) that need the idea, not a sentence of the page.
+  7. Facts checked against the code and a primary source, with links in "Further reading".
+  8. No project history, and a short "In RASM": the diagram, what RASM chose, the code map, the rules.
 - One idea per guide. A new technique gets its own concept guide, not a new section in a neighbour's page.
 - Visual first; short, plain sentences (the main reader's English is a second language). Present tense, today's
   code only, no history. Known issues by ID from `docs/code_review.md`. Read `visuals.md` (next to this file)

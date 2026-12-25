@@ -408,6 +408,27 @@ def public_api_names():
     return names
 
 
+def check_bar(path, name, problems):
+    """The points of the guide bar (SKILL.md) that a script can test, on the pages SECTIONS marks with bar: true."""
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    before = re.search(r'<div class="before">(.*?)</div>', src, re.S)
+    if not before or before.group(1).count("<p>") != 2 or "<a " not in before.group(1):
+        problems.append(f"{name}: no <div class=\"before\"> with the question it answers and links to what to read first")
+    if '<h2 id="example">' not in src:
+        problems.append(f"{name}: no worked example (<h2 id=\"example\">)")
+    script = page_labs(path)[2]
+    tasks = 0
+    if os.path.isfile(script):
+        with open(script, encoding="utf-8") as f:
+            tasks = f.read().count("lab.task(")
+    if tasks == 0:
+        problems.append(f"{name}: no lab gives the reader a task (lab.task)")
+    questions = src.count('<details class="quiz">')
+    if questions < 3:
+        problems.append(f"{name}: {questions} questions with hidden answers (<details class=\"quiz\">), 3 are needed")
+
+
 def cmd_check(args):
     words, files = code_corpus()
     paths = pages()
@@ -416,7 +437,9 @@ def cmd_check(args):
     formatter = True
 
     with open(SITE_JS, encoding="utf-8") as f:
-        listed = set(re.findall(r'path:\s*"([^"]+)"', f.read()))
+        site = f.read()
+    listed = set(re.findall(r'path:\s*"([^"]+)"', site))
+    bar = set(re.findall(r'path:\s*"([^"]+)"[^\n]*\bbar: true', site))
     for p in paths:
         name = rel(p)
         page = parsed[name]
@@ -431,6 +454,8 @@ def cmd_check(args):
         check_code_names(name, page, words, files, problems)
         check_links(p, name, page, parsed, problems)
         check_labs(p, name, problems)
+        if short in bar:
+            check_bar(p, name, problems)
         if formatter:
             formatter = check_snippet_format(p, name, problems)
     for short in sorted(listed):
