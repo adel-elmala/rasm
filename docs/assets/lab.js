@@ -50,6 +50,11 @@ const RasmLab = (function () {
         let ready = false;
         const tests = [];      // functions that move one control, for ?labtest
         const tickers = [];
+        let taskList = null;
+        let touched = testing;  // the reader has used the lab, so a task may be ticked
+        ["input", "click", "pointerdown", "keydown"].forEach(function (type) {
+            root.addEventListener(type, function () { touched = true; }, true);
+        });
 
         const lab = {
             root: root,
@@ -249,6 +254,27 @@ const RasmLab = (function () {
                 p.setAttribute("aria-live", "polite");
                 root.insertBefore(p, caption);
                 return { set: function (text, cls) { p.textContent = text; p.className = "lab-note" + (cls ? ` c-${cls}` : ""); } };
+            },
+
+            // A goal for the reader, in a list under the note: const t = lab.task("Make the shadow detach");
+            // t.reach(gap > 0.5) in the draw function ticks it, and it stays ticked. Nothing is ticked before the
+            // reader moves a control, so the start state cannot reach one.
+            task: function (text) {
+                if (!taskList) {
+                    taskList = html(null, "ol", "lab-tasks");
+                    root.insertBefore(taskList, caption);
+                }
+                const item = html(taskList, "li", "", text);
+                const state = html(item, "span", "lab-task-state", "to do");
+                let done = false;
+                return {
+                    reach: function (reached) {
+                        if (!reached || done || !touched) return;
+                        done = true;
+                        item.className = "done";
+                        state.textContent = "done";
+                    },
+                };
             },
 
             // ---- drawing and time

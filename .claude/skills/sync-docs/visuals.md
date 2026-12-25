@@ -16,7 +16,8 @@ its patterns.
 | a process that changes one picture over time | `.stepper` with one `.step` per state, each with its own SVG and one `<p>` | one crowded diagram, or a numbered list |
 | numbers from a worked example | `.stats` tiles (`<b>` value, `<span>` meaning, `<small>` how it is computed) | a two-column table |
 | a formula | `.formula` (`p.eq` lines, then a `dl` naming each term), or `<pre><code class="lang-text">` for several aligned lines | a formula inside a sentence |
-| symptoms and their causes | `dl.pitfalls` (`<div><dt>what you see</dt><dd>why, and the fix</dd></div>`) | a table |
+| symptoms and their causes | `.vgrid.three` of `.vcard.bad`: a picture of the symptom, the cause, `<p class="cost"><b>Fix:</b> …</p>` | a list without pictures |
+| a question for the reader | `details.quiz` (`<summary>` question, `<p>` answer) | the answer in view |
 | a rule the reader must not miss | `.callout`, `.callout.warn`, `.callout.rule` with a `<strong>` title | bold text in a paragraph |
 | reference data with 3+ columns, code maps, "This page / RASM" | a table inside `.table-wrap` | — |
 
@@ -89,13 +90,15 @@ function builds the picture once, then gives `lab.draw` the one function that up
 | `lab.clickable(el, label, fn)` | makes an SVG element a button (cells, slots, passes) |
 | `lab.readout(label)` | a number tile under the picture: `.set(text, "ok" / "bad" / "gpu" / ...)` |
 | `lab.note()` | one sentence under the controls that says what the picture shows now: `.set(text, "ok" / "bad")` |
+| `lab.task(text)` | a goal in a list under the note: call `.reach(condition)` in the draw function, and it is ticked when the reader gets there |
 | `lab.animate(fn(dt, t))` | calls `fn` every frame while the lab is on screen, with a Play / Pause button |
 | `lab.draw(fn)`, `lab.redraw()` | the update function; controls call it by themselves |
 
 Rules:
 
 - A lab has a goal the reader can reach: a state that is right, a state that breaks. The `lab.note()` says which
-  one the picture is in, and why, in plain words. The `figcaption` says what to try.
+  one the picture is in, and why, in plain words. One to three `lab.task`s name states to reach; none may be reached
+  by the start state. The `figcaption` says what to try.
 - Compute, do not fake: the picture comes from the same formula or algorithm as the text above it. Numbers in
   the readouts must agree with the page's worked example where they overlap.
 - Same drawing rules as a static SVG: only classes from `style.css`, the same color meanings, text that fits.

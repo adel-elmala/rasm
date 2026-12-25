@@ -34,6 +34,11 @@
 <h1>Shadow mapping</h1>
 <p class="lead">A point is in shadow when something stands between it and the light. Shadow mapping answers that question with two passes: first draw the scene's depth as the light sees it, then, for each pixel the camera sees, compare its depth from the light with that stored depth. This page explains the idea, the math, the artifacts and their fixes. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How does a renderer know that a point is in shadow, and why do shadows get stripes, gaps and jagged edges?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (moving a point into a camera's view) and <a href="projection-depth.html">Projection and depth</a> (what a depth buffer stores).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -395,7 +400,7 @@ lit    = d is not behind stored
 </div>
 
 <figure class="lab" data-lab="shadow-bias" data-title="Find the bias">
-  <figcaption>Set the sun low (a large angle) and the map small: the steps get taller and need more bias. Then push the bias far past the needed value and watch the shadow leave the ball.</figcaption>
+  <figcaption>The wall is 3 units high and 0.2 thick. Do the three tasks above. The start values, 40° and 24 texels, are the ones the <a href="#example">worked example</a> goes through by hand.</figcaption>
 </figure>
 
 <p>Four fixes, often combined:</p>
@@ -626,9 +631,69 @@ lit    = d is not behind stored
 </table>
 </div>
 
-<h2 id="example"><span class="n">8</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example: two points by hand</h2>
 
-<p>A sun shadow over a 28 × 28 unit area: an orthographic box from −14 to 14, near 0.1, far 60, and a 2048 × 2048 map.</p>
+<p>These are the start values of <a href="#acne">the lab</a>, so you can check each number there. The sun is 40° from straight up. The ground is 22 units wide, from <var>x</var> = −11 to 11, and the map has 24 texels in a row. A wall stands on the ground from <var>x</var> = −3 to −2.8, 3 units high.</p>
+
+<p>The light's camera gives each point two numbers: <var>u</var>, its place along the map, and <var>d</var>, its distance along the light. On the ground they are simple:</p>
+
+<pre><code class="lang-text">u = x · cos 40° = x · 0.766        d = x · sin 40° = x · 0.643
+texel width = 22 · 0.766 / 24 = 0.702        first edge: u = −11 · 0.766 = −8.426</code></pre>
+
+<p>Now follow two points on the ground: <b>A</b> at <var>x</var> = 6.3, in the open, and <b>B</b> at <var>x</var> = −1.5, just behind the wall.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>A (x = 6.3)</th><th>B (x = −1.5)</th></tr>
+  <tr><td>1. Its place on the map, <var>u</var></td><td>6.3 · 0.766 = 4.826</td><td>−1.5 · 0.766 = −1.149</td></tr>
+  <tr><td>2. Its texel: (<var>u</var> + 8.426) / 0.702, rounded down</td><td>18.87 → texel 18</td><td>10.36 → texel 10</td></tr>
+  <tr><td>3. The center of that texel</td><td><var>u</var> = 4.564</td><td><var>u</var> = −1.053</td></tr>
+  <tr><td>4. What the light sees there first, and its depth: <b>the stored depth</b></td><td>the ground at <var>x</var> = 5.958: <b>3.830</b></td><td>the wall, 1.94 up: <b>−3.412</b></td></tr>
+  <tr><td>5. The point's own depth, <var>d</var></td><td>6.3 · 0.643 = <b>4.050</b></td><td>−1.5 · 0.643 = <b>−0.964</b></td></tr>
+  <tr><td>6. Without bias: is <var>d</var> greater than the stored depth?</td><td>4.050 &gt; 3.830: dark. <b class="c-bad">Wrong</b>, by 0.220</td><td>−0.964 &gt; −3.412: dark. <b class="c-ok">Right</b></td></tr>
+  <tr><td>7. With a bias of 0.30</td><td>4.050 &lt; 4.130: lit. <b class="c-ok">Right</b></td><td>−0.964 &gt; −3.112: dark. <b class="c-ok">Right</b></td></tr>
+</table>
+</div>
+
+<div class="legend">
+  <span><i class="gpu"></i>the ground, seen along the map</span>
+  <span><i class="box"></i>stored depth</span>
+  <span><i class="hot"></i>stored depth + 0.30</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 320" role="img" aria-label="Texels 17, 18 and 19 of the map from the side, depth growing downward. The ground is a line that falls to the right. Each texel stores the depth of the ground at its center, a flat step. Point A lies in the right half of texel 18, 0.22 below that texel's step, so it is dark without bias. With a bias of 0.30 the step moves below A, and A is lit.">
+    <text x="190" y="24" class="mid small">place on the map, u →</text>
+    <path d="M40,36V300M138.3,36V300M236.6,36V300M334.9,36V300" class="dashed"/>
+    <text x="89"  y="314" class="mid small">texel 17</text>
+    <text x="187" y="314" class="mid small">texel 18</text>
+    <text x="286" y="314" class="mid small">texel 19</text>
+    <path d="M40,91.3H138.3M138.3,173.8H236.6M236.6,256.2H334.9" class="arrow thick"/>
+    <path d="M138.3,215.8H236.6" class="arrow hot dashed"/>
+    <line x1="40" y1="50" x2="334.9" y2="297.4" class="arrow gpu thick"/>
+    <line x1="224.1" y1="173.8" x2="224.1" y2="204.6" class="arrow bad thick"/>
+    <circle cx="224.1" cy="204.6" r="6" class="bad"/>
+    <text x="246" y="203" class="t-bad halo">A</text>
+
+    <line x1="380" y1="60" x2="380" y2="290" class="arrow" marker-end="url(#ah)"/>
+    <text x="394" y="76"  class="small">depth, away from the light</text>
+    <text x="394" y="178" class="small">3.830: stored in texel 18</text>
+    <text x="394" y="204" class="small t-bad">4.050: A, 0.220 behind it, so dark</text>
+    <text x="394" y="230" class="small t-hot">4.130: stored + 0.30. A is in front of it, so lit</text>
+    <path d="M240,173.8H376M244,215.8H376" class="grid"/>
+  </svg>
+  <figcaption>Nothing stands in front of A. It only lies deeper than the one depth its texel keeps for the whole 0.702 units.</figcaption>
+</figure>
+
+<p>How much bias is enough? The worst point of a texel is at its edge, half a texel from the center. There the ground is deeper by</p>
+
+<pre><code class="lang-text">bias needed = texel width / 2 · tan 40° = 0.351 · 0.839 = 0.295</code></pre>
+
+<p>That is the lab's last number, which shows two digits: 0.29. It grows with the texel's width and with the tangent of the sun's angle, so a low sun over a coarse map is the hard case.</p>
+
+<h3>The same rule at a game's scale</h3>
+
+<p>A sun shadow over a 28 × 28 unit area: an orthographic box from −14 to 14, near 0.1, far 60, and a 2048 × 2048 map. Here depth runs from 0 to 1 over the box, so the bias is a small number.</p>
 
 <div class="stats">
   <div><b>0.0137</b><span>world units per texel (1.4 cm if a unit is a meter)</span><small>28 / 2048</small></div>
@@ -640,19 +705,99 @@ lit    = d is not behind stored
   <div><b>16</b><span>texture reads per pixel, 3x3 bilinear PCF</span><small>4 · 4 texels</small></div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Stripes or moiré on lit surfaces</dt><dd>Shadow acne: no bias, or a bias smaller than half a texel's depth change.</dd></div>
-  <div><dt>Objects float; shadows start away from their feet</dt><dd>Too much bias (peter-panning).</dd></div>
-  <div><dt>A shadow is missing near the light</dt><dd>The caster is in front of the light camera's near plane, or outside its box.</dd></div>
-  <div><dt>Everything is in shadow, or nothing is</dt><dd>The comparison has the wrong direction (reversed-Z flips it), or <var>v</var> is flipped between the passes.</dd></div>
-  <div><dt>Shadow edges crawl when the camera moves</dt><dd>A box fitted to the view but not snapped to whole texels.</dd></div>
-  <div><dt>Blocky shadows close to the camera</dt><dd>One map stretched over too large an area: shrink the box, raise the resolution, or use cascades.</dd></div>
-  <div><dt>Reading the map gives garbage or validation errors</dt><dd>The depth texture was not moved from attachment to sampled between the passes, or was not created sampleable.</dd></div>
-</dl>
+<p>Each of these has its own look, so the picture usually tells you the cause.</p>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A floor that should be lit is covered with thin dark stripes.">
+      <polygon points="50,20 230,20 190,115 10,115" class="lit"/>
+      <path d="M46,30H226M42,40H222M38,50H217M33,60H213M29,70H209M25,80H205M21,90H200M16,100H196" class="arrow bad thick"/>
+    </svg>
+    <h4>Stripes on lit surfaces</h4>
+    <p>Shadow acne. The bias is missing, or smaller than half a texel's depth change.</p>
+    <p class="cost"><b>Fix:</b> a slope-scaled bias or a normal offset (section 5).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A box on a floor. Its shadow starts some distance away from its foot, so the box seems to float.">
+      <polygon points="50,20 230,20 190,115 10,115" class="lit"/>
+      <polygon points="136,62 214,62 200,96 122,96" class="shade"/>
+      <rect x="56" y="38" width="44" height="50" class="solid"/>
+      <line x1="102" y1="104" x2="122" y2="104" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+      <text x="112" y="122" class="mid small t-bad">gap</text>
+    </svg>
+    <h4>The object seems to float</h4>
+    <p>Peter-panning. The bias is larger than the distance, along the light, between the object and the ground.</p>
+    <p class="cost"><b>Fix:</b> less bias; a normal offset needs less of it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The light looks down through a box. A ball above the box is in front of its near plane, so it is not drawn into the map and casts no shadow.">
+      <rect x="50" y="46" width="140" height="70" class="hot"/>
+      <text x="184" y="60" class="end small t-hot">the light's box</text>
+      <circle cx="96" cy="24" r="11" class="bad"/>
+      <path d="M96,40V100" class="dashed"/>
+      <text x="114" y="28" class="small t-bad">not in the map</text>
+      <line x1="58" y1="106" x2="182" y2="106" class="surface"/>
+    </svg>
+    <h4>A shadow is missing</h4>
+    <p>The caster is in front of the light camera's near plane, or beside its box, so the map never saw it.</p>
+    <p class="cost"><b>Fix:</b> make the box reach back toward the light, past every caster.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The whole floor is dark, and only the place where the box's shadow should be is lit.">
+      <polygon points="50,20 230,20 190,115 10,115" class="shade"/>
+      <polygon points="100,62 178,62 164,96 86,96" class="lit"/>
+      <rect x="56" y="38" width="44" height="50" class="solid"/>
+      <text x="132" y="84" class="mid small">lit?</text>
+    </svg>
+    <h4>Light and dark are swapped</h4>
+    <p>The comparison points the wrong way: reversed-Z flips it. If all is dark, all is lit or the shadows are noise, look at the map itself: it may be read upside down, or before the shadow pass is done.</p>
+    <p class="cost"><b>Fix:</b> draw the map on screen, then check the comparison and the <a href="gpu-sync.html">barrier</a> between the passes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same shadow edge in two frames. Its stairs are in other places in the second frame, although only the camera moved.">
+      <text x="60" y="16" class="mid small">frame 1</text><text x="180" y="16" class="mid small">frame 2</text>
+      <path d="M10,24H110V54H80V84H50V114H10Z" class="shade"/>
+      <path d="M130,24H214V39H199V69H169V99H139V114H130Z" class="shade"/>
+      <path d="M110,54H80V84H50V114M214,39H199V69H169V99H139V114" class="arrow bad thick"/>
+    </svg>
+    <h4>Edges crawl when the camera moves</h4>
+    <p>The box follows the view by less than a texel, so each frame rounds the edge to other texels.</p>
+    <p class="cost"><b>Fix:</b> move the box in whole texels.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shadow edge close to the camera is a staircase of large squares.">
+      <rect x="10" y="10" width="220" height="110" class="lit"/>
+      <path d="M10,120V20H60V45H110V70H160V95H210V120Z" class="shade"/>
+      <path d="M10,20H60V45H110V70H160V95H210V120" class="arrow bad thick"/>
+    </svg>
+    <h4>Blocky shadows near the camera</h4>
+    <p>One map covers too large an area, so one texel covers many pixels.</p>
+    <p class="cost"><b>Fix:</b> a smaller box, a larger map, or cascades (section 7).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>In the lab's start scene you go from 24 texels to 48. How much bias does the ground need now?</summary>
+  <p>Half as much: 0.295 / 2 ≈ 0.15. The needed bias is half a texel's width times the tangent of the angle, and the texels are now half as wide. Set 48 texels in <a href="#acne">the lab</a> and read the last number.</p>
+</details>
+
+<details class="quiz">
+  <summary>To soften an edge, why not blur the shadow map, as you would blur an image?</summary>
+  <p>The map holds depths. The average of the wall's depth and the ground's depth is a place in the air between them, where nothing is, and comparing against it gives a wrong hard edge in a new place. PCF compares first and averages the answers (0 or 1), and the share of lit neighbours is what a soft edge needs.</p>
+</details>
+
+<details class="quiz">
+  <summary>A 28 unit box with a 2048 map looks good. You make the box 280 units wide to shadow a whole village. Name two things that get worse, and a way out.</summary>
+  <p>Each texel is ten times wider: 0.137 units instead of 0.0137. So shadows near the camera get blocky, and the bias must be ten times larger, which opens gaps under thin objects. A map with ten times the size on each side would take 100 times the memory. <a href="cascaded-shadows.html">Cascades</a> keep small texels only near the camera.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>RASM shadows a directional light with <a href="cascaded-shadows.html">cascaded shadow maps</a>: up to four maps, each fitted every frame to a slice of the camera's view. Spot and point lights have shadows too (<a href="local-light-shadows.html">Spot and point light shadows</a>), and a shaded view reads up to <code>MAX_VIEW_SHADOWS</code> (4). This section shows a directional light's. <code>addShadowPasses</code> adds a depth-only scene view per cascade, and <code>addScenePasses</code> adds the shaded view that reads them. All are ordinary <a href="render-graphs.html">render graph</a> passes, so the graph orders them and adds every barrier. <code>examples/06_shadows</code> shows it, followed by a post pass, with no barrier in the example. Without a graph of your own, list the shadows in the <code>View</code>: <code>View::shadows</code> and <code>View::shadowCount</code> make <code>Renderer::render(views, count)</code> add the same passes for each view, from its own camera (<a href="multiple-views.html#in-rasm">Multiple views</a>).</p>
 
@@ -722,21 +867,16 @@ lit    = d is not behind stored
   <figcaption>Each cascade is a normal scene view, culled on the GPU with the cascade's box, with occlusion culling too when it is on. Pass names start with <code>Cascade</code> and the cascade's number, so the GPU timers and the graph dump tell the views apart. A cascade's view picks each caster's LOD from the shaded view's camera and size, so a surface is shadowed by the same triangles it is drawn with (<a href="lod-selection.html">LOD selection</a>).</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Lights</td><td>directional, spot, point</td><td>Each light can have a shadow: a view reads up to <code>MAX_VIEW_SHADOWS</code> (4), each named by its <code>ShadowDesc::light</code>. <code>prepareSceneView</code> puts each shadowed light's first map in <code>gfx::Light::shadowMap</code>. A directional light has cascades (this page and <a href="cascaded-shadows.html">Cascaded shadow maps</a>); a spot light one perspective map and a point light a cube (<a href="local-light-shadows.html">Spot and point light shadows</a>). The ambient term is not shadowed.</td></tr>
-  <tr><td>Light camera</td><td>derived from the light, often fitted to the view</td><td>Derived: no light camera exists. <code>fitShadowCascade</code> builds each cascade's orthographic box along the light, around a slice of the camera's view, snapped to whole texels, every frame (<a href="cascaded-shadows.html">Cascaded shadow maps</a>).</td></tr>
-  <tr><td>Shadow map</td><td>a depth texture</td><td>One depth-only render target per cascade, made by <code>addShadowPasses</code>: <code>ShadowDesc::size</code> squared, <code>D32_SFLOAT</code> and no <code>colorFormats</code>. Its depth is always <code>SAMPLED_DEPTH_ATTACHMENT</code> and in the bindless set (<code>NEAREST_CLAMP</code>), even without occlusion culling.</td></tr>
-  <tr><td>Shadow pass</td><td>depth only</td><td>A scene view per cascade: the same culling, and the draws with <code>depthPipeline</code> (<code>shaders/passes/shadow.slang</code>: the vertex pulling of <code>rasm.slang</code>, through <code>getVertex</code> and <code>getWorldMatrix</code>, so animated, skinned and morphed meshes cast the shadow of their pose this frame, and an empty <code>fragMain</code>); cut-out and see-through draws use <code>depthMaskPipeline</code> (<code>vertMask</code>, <code>fragMask</code>), which keeps the cutoff or uses hashed alpha (<a href="transparency.html#shadows">transparency</a>).</td></tr>
-  <tr><td>Depth convention</td><td>standard or reversed-Z</td><td>Reversed-Z: cleared to 0, compare <code>GREATER_OR_EQUAL</code>, so lit means depth ≥ stored.</td></tr>
-  <tr><td>Acne fixes</td><td>constant, slope-scaled, normal offset</td><td>The lookup moves 1 to 3 texels along the normal (more where the light grazes) and 1 texel toward the light, in the map's texels at that point (<code>offsetLookup</code>). No rasterizer depth bias; the shadow pass culls like the main pass.</td></tr>
-  <tr><td>Filtering</td><td>PCF, comparison samplers, PCSS</td><td>3x3 PCF with bilinear weights over 4x4 texels, read as four 2x2 <code>Gather</code>s, in the shader; no comparison sampler.</td></tr>
-  <tr><td>Caster detail</td><td>the same mesh in both passes</td><td>Meshes have LODs. A cascade's view takes them from the camera and size of the view that reads it (<code>lodPixelsPerUnit</code>, <code>lodDepthPlane</code>), so all views draw a mesh at the same LOD.</td></tr>
-  <tr><td>Coverage</td><td>fixed, fitted, cascades</td><td>Cascades: 1 to <code>MAX_SHADOW_CASCADES</code> (4), out to <code>ShadowDesc::distance</code> from the camera.</td></tr>
-  <tr><td>Synchronization</td><td>a barrier between the passes</td><td>The render graph's: the scene passes declare <code>readDepth</code> on every cascade, so they run after the cascade passes and the graph records the layout changes.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Depth</td><td>Reversed-Z, <code>D32_SFLOAT</code>: cleared to 0, and lit means depth ≥ stored.</td></tr>
+  <tr><td>Acne</td><td><code>offsetLookup</code> moves the lookup 1 to 3 texels along the normal (more where the light grazes) and 1 texel toward the light. There is no rasterizer depth bias.</td></tr>
+  <tr><td>Soft edges</td><td>The 3x3 PCF with bilinear weights of section 6, read as four 2x2 <code>Gather</code>s. No comparison sampler.</td></tr>
+  <tr><td>The light's box</td><td><code>fitShadowCascade</code> fits it to a slice of the camera's view every frame, in whole texels (<a href="cascaded-shadows.html">Cascaded shadow maps</a>).</td></tr>
+  <tr><td>What casts</td><td>The same draws as the main view, with an empty <code>fragMain</code>, so animated meshes cast the shadow of this frame's pose. Cut-out and see-through draws use <code>vertMask</code> and <code>fragMask</code> (<a href="transparency.html#shadows">transparency</a>).</td></tr>
 </table>
 </div>
 
@@ -745,14 +885,11 @@ lit    = d is not behind stored
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The API</td><td><code>ShadowDesc</code>, <code>SceneShadow</code>, <code>MAX_SHADOW_CASCADES</code>, <code>MAX_VIEW_SHADOWS</code> in <code>include/rasm/scene.h</code>; <code>Renderer::addShadowPasses</code>, <code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Splits and boxes</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code> in <code>src/renderer/shadowCascades.cpp</code>; <code>getShadowMaps</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Depth-only views, the cascades' matrices</td><td><code>Renderer::prepareSceneView</code>, <code>Renderer::drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code>; <code>SceneView</code> in <code>src/renderer/gpuScene.h</code></td></tr>
-  <tr><td>GPU fields</td><td><code>shadowMaps</code> (<code>gfx::ShadowMap</code>: <code>matrix</code>, <code>texture</code>, <code>split</code>), the shadowed lights' <code>shadowedLights</code> (<code>gfx::ShadowedLight</code>: <code>light</code>, <code>firstMap</code>, <code>mapCount</code>), and the LOD camera's <code>lodPixelsPerUnit</code>, <code>lodDepthPlane</code> in <code>SceneData</code>: <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
-  <tr><td>The shadow pass shader</td><td><code>shaders/passes/shadow.slang</code></td></tr>
-  <tr><td>The lookup and PCF</td><td><code>sampleShadow</code>, <code>sampleShadowMap</code>, <code>offsetLookup</code>, <code>getPcfWeights</code> in <code>shaders/lib/shadow.slang</code>; called from <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code></td></tr>
-  <tr><td>Applying it</td><td><code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>: the shadowed lights' loop, which reads a shadow only where its light reaches the surface</td></tr>
-  <tr><td>Depth-only targets</td><td><code>checkRenderTargetDesc</code> and the depth texture's usage in <code>src/rhi/renderContext.cpp</code>; <code>VulkanCommandBuffer::beginRendering</code> (render area from the depth); <code>canReadDepth</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
+  <tr><td>The API</td><td><code>ShadowDesc</code>, <code>SceneShadow</code> in <code>include/rasm/scene.h</code>; <code>Renderer::addShadowPasses</code>, <code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Splits and boxes</td><td><code>getShadowSplits</code>, <code>fitShadowCascade</code> in <code>src/renderer/shadowCascades.cpp</code></td></tr>
+  <tr><td>The shadow pass</td><td><code>shaders/passes/shadow.slang</code></td></tr>
+  <tr><td>The lookup and PCF</td><td><code>sampleShadow</code>, <code>sampleShadowMap</code>, <code>offsetLookup</code>, <code>getPcfWeights</code> in <code>shaders/lib/shadow.slang</code>, called from <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code></td></tr>
+  <tr><td>GPU fields</td><td><code>gfx::ShadowMap</code>, <code>gfx::ShadowedLight</code> in <code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>An example</td><td><code>examples/06_shadows/main.cpp</code></td></tr>
 </table>
 </div>
@@ -771,11 +908,12 @@ lit    = d is not behind stored
 
 <h3>Further reading</h3>
 <ul>
-  <li>Lance Williams, "Casting curved shadows on curved surfaces", SIGGRAPH 1978: the original shadow map.</li>
-  <li>William Reeves, David Salesin, Robert Cook, "Rendering antialiased shadows with depth maps", SIGGRAPH 1987: percentage-closer filtering.</li>
-  <li>Microsoft, "Common Techniques to Improve Shadow Depth Maps" and "Cascaded Shadow Maps" (Windows DirectX documentation).</li>
+  <li>Lance Williams, <a href="https://doi.org/10.1145/800248.807402">Casting curved shadows on curved surfaces</a>, SIGGRAPH 1978: the first shadow map, and the first bias.</li>
+  <li>William Reeves, David Salesin, Robert Cook, <a href="https://doi.org/10.1145/37401.37435">Rendering antialiased shadows with depth maps</a>, SIGGRAPH 1987: percentage-closer filtering.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/dxtecharts/common-techniques-to-improve-shadow-depth-maps">Common techniques to improve shadow depth maps</a> and <a href="https://learn.microsoft.com/en-us/windows/win32/dxtecharts/cascaded-shadow-maps">Cascaded shadow maps</a>: acne, peter-panning and crawling edges, with screenshots.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/primsrast.html">Rasterization</a>: how the hardware computes a constant and a slope-scaled depth bias.</li>
   <li>Daniel Holbert, "Saying goodbye to shadow acne" (GDC 2011 poster): normal offset shadows.</li>
-  <li>Elmar Eisemann and others, <i>Real-Time Shadows</i> (2011).</li>
+  <li>Elmar Eisemann and others, <a href="https://www.realtimeshadows.com/">Real-Time Shadows</a> (2011): the book on all of it.</li>
 </ul>
 
 </main>
