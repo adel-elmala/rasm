@@ -27,7 +27,8 @@ env:
   EMSDK_VERSION: 7.0.5
 
 jobs:
-  # The jobs run side by side, so a run takes as long as its slowest job, not the sum of them:
+  # The jobs run side by side (only web-chrome waits, for linux and web), so a run takes about as long as its slowest job,
+  # not the sum of them:
   #   windows-debug     x64-debug: build, unit tests, the Vulkan loader check.
   #   windows-release   x64-release: build, unit tests, the image tests on lavapipe, the C UI example, the renderer
   #                     without Slang and the install consumers.
@@ -39,7 +40,8 @@ jobs:
   #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
   #                     install consumers. A job of its own below: it shares few steps with the others.
   #   web               the web preset: the renderer without Vulkan and example 21 as a page, once per way to wait (JSPI and
-  #                     Asyncify). It only builds: no browser runs it.
+  #                     Asyncify). It only builds.
+  #   web-chrome        both pages in headless Chrome on lavapipe, against the frame the linux job's native program drew.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:
@@ -454,6 +456,22 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/check_install.py --preset linux-release --ctypes --validation
 
+      # For the web-chrome job: the page's shaders, and the frame the page must draw, from the same driver.
+      - name: Cook the page's shaders and draw its reference
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p build/web-inputs
+          $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --out build/web-inputs/shaders.wgsl.rpak
+          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) build/linux-release/examples/21_renderer --backend vulkan --headless --no-lods --frames 30 --out "$PWD/build/web-inputs/native.png"
+
+      - name: Upload them
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-inputs
+          path: build/web-inputs
+          retention-days: 3
+
       - name: Upload the image test failures
         if: ${{ failure() && steps.image-tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
@@ -509,5 +527,59 @@ jobs:
       - name: Build the page with Asyncify
         run: |
           source "$HOME/emsdk/emsdk_env.sh"
-          cmake --preset web -DRASM_WEB_SUSPEND=ASYNCIFY
-          cmake --build --preset web
+          cmake --preset web -B build/web-asyncify -DRASM_WEB_SUSPEND=ASYNCIFY
+          cmake --build build/web-asyncify
+
+      - name: Upload the pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-pages
+          path: build/web*/examples/21_renderer.*
+          retention-days: 3
+
+  # The page in headless Chrome, on lavapipe: a runner has no GPU, and Chrome's own SwiftShader has too few texture
+  # bindings (D79). Its frame is compared with the native program's on the same driver.
+  web-chrome:
+    name: web-chrome
+    needs: [linux, web]
+    # Also when a test of the linux job failed: its inputs for this job do not depend on the tests.
+    if: ${{ !cancelled() && needs.web.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Chrome's own software driver has too few textures for RASM: a small library in its place leads to lavapipe
+      # (tools/web_lavapipe.c).
+      - name: Install lavapipe and lead Chrome to it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libvulkan-dev
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+          cc -shared -fPIC -Wall -o libvk_swiftshader.so tools/web_lavapipe.c
+          sudo cp libvk_swiftshader.so /opt/google/chrome/libvk_swiftshader.so
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-pages
+          path: build
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-inputs
+          path: build/web-inputs
+
+      - name: Draw the page in Chrome with JSPI
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/jspi
+
+      - name: Draw the page in Chrome with Asyncify
+        if: ${{ !cancelled() }}
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/asyncify
+
+      - name: Upload the page's frames
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-chrome-failures
+          path: build/web-test
+          retention-days: 7

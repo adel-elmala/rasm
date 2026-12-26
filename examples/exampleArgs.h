@@ -23,6 +23,8 @@
 //   --frames N         frames a headless run renders (60)
 //   --out <file.png>   where a headless run writes its last frame (frame.png in the working directory)
 //   --no-cache         no disk caches (EngineConfig::cacheDir = ""): every shader is compiled and every pipeline built
+//   --no-lods          EngineConfig::meshLods off: a mesh is always drawn whole, so a page's frame equals a native one's
+//                      (a processor in a page rounds differently when it simplifies a mesh)
 //   --transfer-queue on|off   EngineConfig::transferQueue: loads copy on the GPU's copy queue, or on the graphics queue
 //   --cooked <dir>     EngineConfig::cookedRoot: the example's models and textures load from the package rasm-cook
 //                      made in <dir> (for instance build/<preset>/examples/cooked, which 34_cooked_assets' build makes)
@@ -52,6 +54,7 @@ struct ExampleArgs
     bool                    waitForLoads    = false;
     bool                    headless        = false;
     bool                    noCache         = false;
+    bool                    noLods          = false;
     int                     transferQueue   = -1;       // 1 on, 0 off, -1 the example's own setting
     const char*             cooked          = nullptr;
     const char*             shaderPack      = nullptr;
@@ -83,6 +86,7 @@ inline ExampleArgs parseExampleArgs(int argc, char** argv)
         args.waitForLoads   = args.waitForLoads || std::strcmp(argv[i], "--wait-for-loads") == 0;
         args.headless       = args.headless     || std::strcmp(argv[i], "--headless") == 0;
         args.noCache        = args.noCache      || std::strcmp(argv[i], "--no-cache") == 0;
+        args.noLods         = args.noLods       || std::strcmp(argv[i], "--no-lods") == 0;
         args.shaderPackOnly = args.shaderPackOnly || std::strcmp(argv[i], "--shader-pack-only") == 0;
         args.statsTimers    = args.statsTimers  || std::strcmp(argv[i], "--stats-timers") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--frames") == 0)
@@ -140,6 +144,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
         config.fixedDeltaTime   = 1.0f / 60.0f;
     if (args.noCache)
         config.cacheDir         = "";
+    if (args.noLods)
+        config.meshLods         = false;
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
     if (args.cooked != nullptr)
@@ -170,6 +176,8 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::RendererConfig& conf
         config.fixedDeltaTime   = 1.0f / 60.0f;
     if (args.noCache)
         config.cacheDir         = "";
+    if (args.noLods)
+        config.meshLods         = false;
     if (args.transferQueue >= 0)
         config.transferQueue    = args.transferQueue == 1;
     if (args.shaderPack != nullptr)
