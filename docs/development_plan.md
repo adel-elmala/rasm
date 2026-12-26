@@ -199,7 +199,7 @@ A "G" item is taken after the items of the phase it names, and before the next p
 - [x] **G1, with phase 7.** The bar goes into the `sync-docs` skill, and `docsync.py check` tests what a script can (1, 3, 4, 6), only on pages that `SECTIONS` marks as meeting the bar. `shadow-mapping`, the model page, meets it first, and the owner approved it on 2026-12-25.
 - [x] **G2, with phase 7.** The thinnest pages, one by one: `shader-warmup`, `gpu-sorting`, `texture-uploads`, `library-copies`, `vulkan-loader`, `attachments-root-motion`, `reference-grid`, `skinning`, `texture-compression`, `terrain`, `taa`.
 - [ ] **G3, with phase 8.** Three groups:
-  - [ ] The engine tour (3 pages).
+  - [x] The engine tour (3 pages).
   - [ ] The foundations (18 pages, less those done in G2). Phase and PR history is removed from `graphics-apis-rhi`, `webgpu` and `d3d12`, and the long "In RASM" parts of the last two get shorter.
   - [ ] GPU data (15 pages, less those done in G2). History is removed from `portable-gpu-references` and `mesh-simplification`.
 - [ ] **G4, with phase 8.** Reading paths on the guide index: first renderer, maps, games, CAD. Each is an ordered list of about ten pages.

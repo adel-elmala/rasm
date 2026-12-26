@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Big Picture · RASM</title>
-<meta name="description" content="The first stop of the engine tour: the layers of RASM from the application down to Vulkan, the source folders, public and private headers, who owns which object, creation dedup, how scenes, entities, meshes and materials relate, and which example shows what.">
-<meta name="rasm-sources" content="include/rasm/rasm_c.h examples/22_c_api/main.c examples/33_c_render_graph/main.c examples/24_map_tiles/main.cpp include/rasm/rasm.h include/rasm/renderer.h include/rasm/engine.h src/engine.cpp include/rasm/handle.h include/rasm/types.h include/rasm/entity.h include/rasm/scene.h include/rasm/mesh.h include/rasm/material.h include/rasm/light.h include/rasm/camera.h include/rasm/transform.h include/rasm/window.h include/rasm/render/renderContext.h include/rasm/render/renderGraph.h include/rasm/render/resource.h src/renderer/renderer.cpp src/core/handle.cpp src/rhi/renderContext.cpp src/rhi/resource.cpp src/rhi/textureStates.h src/rhi/textureStates.cpp src/rhi/device.h src/rhi/device.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanTypes.h src/scene/scene.cpp src/scene/entity.cpp src/scene/camera.cpp src/scene/light.cpp src/assets/mesh.cpp src/assets/meshLod.cpp src/assets/material.cpp src/assets/texture.cpp src/renderer/gpuScene.h src/renderer/viewGraph.h src/renderer/viewGraph.cpp src/renderer/renderGraph.cpp src/CMakeLists.txt examples/CMakeLists.txt examples/00_hello_scene/main.cpp examples/01_render_graph/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/04_compute/main.cpp examples/05_city/main.cpp examples/06_shadows/main.cpp examples/21_renderer/main.cpp examples/23_large_world/main.cpp include/rasm/assetLoader.h src/renderer/loadHooks.h src/thirdparty_loaders_impl.cpp cmake/rasmConfig.cmake.in cmake/RasmExample.cmake examples/34_cooked_assets/main.cpp examples/35_scene_file/main.cpp">
+<meta name="description" content="The first stop of the engine tour: the layers of RASM from the application down to Vulkan, Direct3D 12, Metal and WebGPU, one call followed through each layer, who owns which object, how a program runs in a window and in a web page, and where each part lives in the source.">
+<meta name="rasm-sources" content="include/rasm/rasm_c.h examples/22_c_api/main.c examples/33_c_render_graph/main.c examples/24_map_tiles/main.cpp include/rasm/rasm.h include/rasm/renderer.h include/rasm/engine.h src/engine.cpp include/rasm/handle.h include/rasm/types.h include/rasm/entity.h include/rasm/scene.h include/rasm/mesh.h include/rasm/material.h include/rasm/light.h include/rasm/camera.h include/rasm/transform.h include/rasm/window.h include/rasm/render/renderContext.h include/rasm/render/renderGraph.h include/rasm/render/resource.h src/renderer/renderer.cpp src/core/handle.cpp src/rhi/renderContext.cpp src/rhi/resource.cpp src/rhi/device.h src/rhi/device.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/d3d12/d3d12Device.h src/rhi/d3d12/d3d12CommandBuffer.cpp src/rhi/metal/metalDevice.h src/rhi/metal/metalCommandBuffer.cpp src/rhi/webgpu/webgpuDevice.h src/rhi/webgpu/webgpuCommandBuffer.cpp src/scene/scene.cpp src/scene/entity.cpp src/scene/camera.cpp src/scene/light.cpp src/assets/mesh.cpp src/assets/material.cpp src/assets/texture.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp src/renderer/geometryPool.cpp src/renderer/uberMaterialTypes.h src/renderer/viewGraph.h src/renderer/viewGraph.cpp src/renderer/renderGraph.cpp src/CMakeLists.txt examples/CMakeLists.txt examples/00_hello_scene/main.cpp examples/01_render_graph/main.cpp examples/02_gltf/main.cpp examples/03_instances/main.cpp examples/04_compute/main.cpp examples/05_city/main.cpp examples/06_shadows/main.cpp examples/21_renderer/main.cpp examples/23_large_world/main.cpp include/rasm/assetLoader.h src/renderer/loadHooks.h src/thirdparty_impl.cpp src/thirdparty_loaders_impl.cpp cmake/rasmConfig.cmake.in cmake/RasmExample.cmake examples/34_cooked_assets/main.cpp examples/35_scene_file/main.cpp examples/40_web_model/main.cpp examples/webPage.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -34,40 +34,39 @@
 
 <p class="eyebrow">Engine tour</p>
 <h1>The big picture</h1>
-<p class="lead">RASM is a stack of a few layers. The application talks to one class, <code>Renderer</code> (or <code>Engine</code>, a <code>Renderer</code> that also opens its window), and gets small handles back. Under it, <code>RenderContext</code> turns handles into GPU objects, and <code>rhi::Device</code> hides the graphics API: Vulkan, Direct3D 12, Metal or WebGPU.</p>
-<p>This is the first stop of a three-page tour of the engine. It shows the parts and how they fit together. Each idea behind a part (handles, bindless, culling, ...) has its own guide, linked where it comes up.</p>
+<p class="lead">RASM is a stack of layers. Your program talks to the top one and gets small numbers back, called handles. Each layer passes the work down. Only the lowest one knows which graphics API runs: Vulkan, Direct3D 12, Metal or WebGPU.</p>
 
-<div class="legend">
-  <span><i class="cpu"></i>CPU work</span>
-  <span><i class="gpu"></i>GPU work</span>
-  <span><i class="mem"></i>GPU buffer / memory</span>
+<div class="before">
+  <p><b>This page answers</b> What are the parts of RASM, what does each one own, and what happens to a call from the application until the GPU works on it?</p>
+  <p><b>Read first</b> Nothing. This is the first of three pages about the engine. If a graphics API is new to you, <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a> says what one is.</p>
 </div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Layers: application → <code>Renderer</code> → <code>RenderContext</code> → <code>rhi::Device</code> → <code>VulkanDevice</code> → GPU. <code>Engine</code> is a <code>Renderer</code> that also opens its window with SDL.</li>
-    <li>Applications include only <code>include/rasm/</code>. Everything in <code>src/</code> is private.</li>
-    <li>Every object is a <b>handle</b>: <code>Handle</code> with an <code>index</code> and a <code>generation</code>. Each table has a <code>HandlePool</code>, which reuses freed indices with a new generation.</li>
-    <li>CPU objects (entities, meshes, materials, cameras, lights, scenes) live in <code>Renderer</code>'s registry. GPU objects (buffers, textures, pipelines, ...) live in <code>RenderContext</code>'s tables.</li>
-    <li>Shaders, pipelines and descriptor set layouts are deduplicated by their descriptor. Buffers and textures are always new.</li>
+    <li>The layers, from the top: your program → <code>Renderer</code> → <code>RenderContext</code> → <code>rhi::Device</code> → one <b>backend</b>, the code for one graphics API → the GPU.</li>
+    <li><code>Renderer</code> owns the <b>scene objects</b>: meshes, entities, materials, cameras, lights.</li>
+    <li><code>RenderContext</code> owns the <b>GPU objects</b>: buffers, textures, pipelines.</li>
+    <li>Your program owns only <b>handles</b>: an index and a generation, never a pointer.</li>
+    <li>A program does not change with the backend. In a web page the backend is WebGPU, and the browser runs it.</li>
   </ul>
-</div>
-
-<div class="cards">
-  <a class="card" href="frame-loop.html"><span class="num">Stop 2</span><b>One frame, step by step</b><span>What happens between beginFrame and endFrame, and where each job runs.</span></a>
-  <a class="card" href="gpu-scene.html"><span class="num">Stop 3</span><b>The GPU scene tables</b><span>The tables the GPU draws from, and how an entity gets into them.</span></a>
 </div>
 
 <h2 id="layers"><span class="n">1</span>The layers</h2>
 
-<p>Each layer only talks to the one under it. The arrows show what crosses each boundary: handles at the top, <code>rhi::</code> pointers in the middle, native Vulkan calls at the bottom.</p>
+<p>Start at the top and follow the arrows down. The words beside an arrow say what crosses from one layer to the next.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>RASM, on the CPU</span>
+  <span><i class="gpu"></i>the GPU</span>
+  <span><i class="shader"></i>another way in</span>
+</div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 460" role="img" aria-label="Application calls Renderer (or Engine) with handles, or runs its own RenderGraph. A C, Python, C# or Rust program calls the C API instead, which calls the Renderer. Renderer and RenderGraph call RenderContext. RenderContext calls rhi::Device through rhi pointers. VulkanDevice implements rhi::Device and calls Vulkan, which runs on the GPU.">
+  <svg viewBox="0 0 760 470" role="img" aria-label="The application calls the Renderer with handles, or runs a render graph of its own. A C, Python, C# or Rust program calls the C API, which calls the Renderer. Renderer and RenderGraph call RenderContext with handles. RenderContext calls rhi::Device with rhi pointers. Four backends implement rhi::Device: VulkanDevice on Windows, Linux and macOS, D3D12Device on Windows, MetalDevice on macOS, and WebGPUDevice on Windows, macOS and in a browser. A program runs one of them, and it gives the work to the GPU.">
     <rect x="150" y="16" width="250" height="48" rx="6" class="box"/>
     <text x="275" y="36" class="mid title">Application</text>
-    <text x="275" y="54" class="mid mono">examples/NN_name/main.cpp</text>
+    <text x="275" y="54" class="mid small">your program, or an example</text>
     <line x1="275" y1="64" x2="275" y2="92" class="arrow" marker-end="url(#ah)"/>
     <text x="285" y="83" class="small">handles</text>
 
@@ -86,17 +85,32 @@
     <rect x="150" y="250" width="250" height="48" rx="6" class="cpu"/>
     <text x="275" y="270" class="mid title">rhi::Device</text>
     <text x="275" y="288" class="mid mono">src/rhi/device.h</text>
-    <line x1="275" y1="298" x2="275" y2="326" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="285" y="317" class="small">virtual calls</text>
+    <path d="M275,298 V322 M95,344 V322 H665 V344" class="arrow cpu"/>
+    <line x1="95"  y1="322" x2="95"  y2="346" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="285" y1="322" x2="285" y2="346" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="475" y1="322" x2="475" y2="346" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="665" y1="322" x2="665" y2="346" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="285" y="315" class="small">virtual calls, to the one backend that runs</text>
 
-    <rect x="150" y="328" width="250" height="48" rx="6" class="cpu"/>
-    <text x="275" y="348" class="mid title">VulkanDevice</text>
-    <text x="275" y="366" class="mid mono">src/rhi/vulkan/</text>
-    <line x1="275" y1="376" x2="275" y2="404" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <text x="285" y="395" class="small">Vulkan calls</text>
-
-    <rect x="150" y="406" width="250" height="40" rx="6" class="gpu"/>
-    <text x="275" y="431" class="mid title">GPU</text>
+    <rect x="10"  y="348" width="170" height="48" rx="6" class="cpu"/>
+    <text x="95"  y="368" class="mid title">VulkanDevice</text>
+    <text x="95"  y="386" class="mid small">Windows, Linux, macOS</text>
+    <rect x="200" y="348" width="170" height="48" rx="6" class="cpu"/>
+    <text x="285" y="368" class="mid title">D3D12Device</text>
+    <text x="285" y="386" class="mid small">Windows</text>
+    <rect x="390" y="348" width="170" height="48" rx="6" class="cpu"/>
+    <text x="475" y="368" class="mid title">MetalDevice</text>
+    <text x="475" y="386" class="mid small">macOS</text>
+    <rect x="580" y="348" width="170" height="48" rx="6" class="cpu"/>
+    <text x="665" y="368" class="mid title">WebGPUDevice</text>
+    <text x="665" y="386" class="mid small">browser, Windows, macOS</text>
+    <line x1="95"  y1="396" x2="95"  y2="422" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="285" y1="396" x2="285" y2="422" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="475" y1="396" x2="475" y2="422" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="665" y1="396" x2="665" y2="422" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="380" y="413" class="mid small">calls of the API</text>
+    <rect x="10" y="424" width="740" height="36" rx="6" class="gpu"/>
+    <text x="380" y="447" class="mid title">GPU</text>
 
     <rect x="10" y="133" width="116" height="48" rx="6" class="cpu"/>
     <text x="68" y="153" class="mid title">RenderGraph</text>
@@ -106,144 +120,379 @@
     <line x1="126" y1="146" x2="148" y2="128" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="126" y1="168" x2="148" y2="186" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
-    <text x="430" y="36" class="small">Creates objects and gets handles back.</text>
-    <text x="430" y="52" class="small">Calls render(), or runs its own render graph.</text>
-
+    <text x="430" y="36" class="small">Creates objects, keeps their handles,</text>
+    <text x="430" y="52" class="small">and calls render() once per frame.</text>
     <rect x="430" y="64" width="310" height="28" rx="6" class="shader"/>
-    <text x="585" y="82" class="mid small">C API (rasm/rasm_c.h, src/c/): C, Python, C#, Rust</text>
-    <line x1="430" y1="80" x2="404" y2="98" class="arrow" marker-end="url(#ah)"/>
-    <text x="430" y="114" class="small">CPU objects in its registry, the frame loop,</text>
-    <text x="430" y="130" class="small">asset loads, the GPU scene tables, scene passes.</text>
-    <text x="430" y="192" class="small">Handle → rhi object tables, dedup caches, the</text>
-    <text x="430" y="208" class="small">layout of each texture, render targets, bindless.</text>
-    <text x="430" y="270" class="small">Backend-neutral interface: resources, command</text>
-    <text x="430" y="286" class="small">buffers, the queues, the swapchain, fences.</text>
-    <text x="430" y="348" class="small">Vulkan through volk, vk-bootstrap and VMA.</text>
-    <text x="430" y="364" class="small">Also VulkanCommandBuffer, Queue, Swapchain.</text>
-    <text x="430" y="430" class="small">Runs what the queues submitted.</text>
+    <text x="585" y="82" class="mid small">C API (rasm/rasm_c.h): C, Python, C#, Rust</text>
+    <line x1="430" y1="80" x2="404" y2="98" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <text x="430" y="114" class="small">Owns the scene objects. Runs the frame:</text>
+    <text x="430" y="130" class="small">what to draw, and in which passes.</text>
+    <text x="430" y="192" class="small">Owns the GPU objects. Finds the object</text>
+    <text x="430" y="208" class="small">behind each handle.</text>
+    <text x="430" y="270" class="small">An interface: what every graphics API can do,</text>
+    <text x="430" y="286" class="small">with no name of one of them.</text>
   </svg>
-  <figcaption>Every frame that draws the scene runs a render graph: <code>render()</code> runs one that <code>Renderer</code> keeps (<code>ViewGraph</code>), or the application builds its own and adds the scene with <code>addScenePasses</code> and the tone map with <code>addToneMapPass</code>. The graph calls <code>Renderer</code> for the frame and the passes, records the barriers between them, and gives each pass the <code>RenderContext</code> to record with. See <a href="render-graphs.html">Render graphs</a>. Why there is an <code>rhi::Device</code> layer at all is in <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>.</figcaption>
+  <figcaption>A <b>render graph</b> is the list of a frame's passes (steps such as "draw the shadows"). <code>render()</code> runs one that <code>Renderer</code> keeps. A program can also build its own (<a href="render-graphs.html">Render graphs</a>). A build can hold several backends; <code>EngineConfig::preferredBackend</code> picks one when the program starts. Vulkan is the default.</figcaption>
 </figure>
 
-<p>Not every call goes all the way down. Follow three calls and see where each one stops.</p>
+<p>Not every call goes all the way down. In the lab, a program makes a crate and draws it. Follow each call and see where it stops.</p>
 
 <div class="legend">
-  <span><i class="cpu"></i>engine layer (CPU)</span>
-  <span><i class="gpu"></i>GPU</span>
+  <span><i class="cpu"></i>RASM, on the CPU</span>
+  <span><i class="gpu"></i>the GPU</span>
   <span><i class="hot"></i>the layer the call is in</span>
   <span><i class="ok"></i>the way back</span>
 </div>
 
 <figure class="lab" data-lab="layer-calls" data-title="Follow a call down the layers">
-  <figcaption>Pick a call and press "Next step" until it returns. <code>createEntity</code> stops at <code>Renderer</code>. <code>createBuffer</code> goes down to <code>VulkanDevice</code> and comes back with a handle. Only <code>render</code> reaches the GPU, and only when the frame is submitted.</figcaption>
+  <figcaption>Pick a call and press "Next step" until it returns. Then change the backend: the lines of the lowest layers change, and the application's line does not.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Layer</th><th>Knows</th><th>Does not know</th></tr>
-  <tr><td><code>Renderer</code></td><td>scenes, entities, meshes, materials, cameras, lights; the frame loop; its windows, through a <code>Platform</code></td><td>any Vulkan type; SDL (only <code>Engine</code> passes the SDL platform)</td></tr>
-  <tr><td><code>RenderContext</code></td><td>handles and the <code>rhi::</code> object behind each one; the layout each texture is in (<code>TextureStates</code>); the bindless set</td><td>scenes, entities, the frame loop, the <code>Renderer</code></td></tr>
-  <tr><td><code>rhi::Device</code></td><td>neutral resources, command buffers, the graphics queue and an optional <a href="async-compute.html">compute queue</a>, the swapchain</td><td>handles, which backend is under it</td></tr>
-  <tr><td><code>VulkanDevice</code></td><td><code>VkDevice</code> and its function table (volk), VMA, vk-bootstrap</td><td>handles, the engine</td></tr>
+  <tr><td><code>Renderer</code></td><td>scenes, entities, meshes, materials, cameras, lights; the frame; its windows</td><td>any type of a graphics API</td></tr>
+  <tr><td><code>RenderContext</code></td><td>the <code>rhi::</code> object behind each handle; which state each texture is in</td><td>scenes, entities, the <code>Renderer</code></td></tr>
+  <tr><td><code>rhi::Device</code></td><td>buffers, textures, command buffers, queues, the swapchain (the images of a window)</td><td>handles; which backend is under it</td></tr>
+  <tr><td>a backend</td><td>one graphics API and its objects, such as <code>VkBuffer</code></td><td>handles, the engine</td></tr>
 </table>
 </div>
 
-<h3 id="pieces">Engine or Renderer: pick your pieces</h3>
+<h2 id="example"><span class="n">2</span>Worked example: one crate</h2>
 
-<p>An application that owns its window, its event loop or its data (an editor, a map viewer, a server that renders images) creates a <code>Renderer</code>. An application that wants everything made for it creates an <code>Engine</code>. The arrows go one way: nothing points back up.</p>
+<p>These are the numbers of <a href="#layers">the lab</a>. A program draws one crate, a cube. Each of the 6 sides has 4 corners of its own, because each side faces another way: 6 · 4 = <b>24 vertices</b>. Each side is 2 triangles of 3 corners: 6 · 2 · 3 = <b>36 indices</b>.</p>
+
+<pre><code>rasm::MeshHandle mesh = renderer.createMesh(vertices, indices);
+rasm::EntityHandle crate = renderer.createEntity("crate", mesh);
+renderer.addEntityToScene(scene, crate);
+
+// once per frame
+renderer.render(scene, camera);</code></pre>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU objects</span>
+  <span><i class="mem"></i>GPU memory</span>
+</div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="Engine is a Renderer that owns an AssetLoader and picks the platform. Your program can create a Renderer alone, and an AssetLoader for it. The AssetLoader loads into the Renderer. The Renderer holds its Platform and its RenderContext, which holds rhi::Device. No arrow points up.">
-    <rect x="20" y="16" width="220" height="56" rx="6" class="box"/>
-    <text x="130" y="38" class="mid title">Engine</text>
-    <text x="130" y="58" class="mid small">final: picks the platform, overrides nothing</text>
-    <rect x="520" y="16" width="220" height="56" rx="6" class="box"/>
-    <text x="630" y="38" class="mid title">your program</text>
-    <text x="630" y="58" class="mid small">its window, its loop, its meshes</text>
+  <svg viewBox="0 0 760 236" role="img" aria-label="Your program holds two handles, both index 1 and generation 1. The mesh handle leads to slot 1 of the renderer's mesh table, the entity handle to slot 1 of its entity table. The entity names the mesh. The mesh names its ranges in GPU memory: 1536 bytes of vertices, 144 bytes of indices and a table row of 200 bytes. The entity gets an instance row of 164 bytes when the frame starts.">
+    <text x="85" y="20" class="mid title">your program</text>
+    <text x="330" y="20" class="mid title">Renderer's tables</text>
+    <text x="610" y="20" class="mid title">GPU memory</text>
 
-    <rect x="20" y="110" width="220" height="56" rx="6" class="cpu"/>
-    <text x="130" y="132" class="mid title">AssetLoader</text>
-    <text x="130" y="152" class="mid small">files on workers: glTF, OBJ, KTX2, HDR</text>
-    <rect x="290" y="110" width="300" height="56" rx="6" class="cpu"/>
-    <text x="440" y="132" class="mid title">Renderer</text>
-    <text x="440" y="152" class="mid small">scene objects, GPU scene, frame, UI, swapchains</text>
+    <rect x="10" y="44" width="150" height="50" rx="6" class="box"/>
+    <text x="85" y="64" class="mid">mesh</text>
+    <text x="85" y="83" class="mid mono">{1, 1}</text>
+    <rect x="10" y="156" width="150" height="50" rx="6" class="box"/>
+    <text x="85" y="176" class="mid">crate</text>
+    <text x="85" y="195" class="mid mono">{1, 1}</text>
+    <line x1="160" y1="69" x2="238" y2="69" class="arrow" marker-end="url(#ah)"/>
+    <line x1="160" y1="181" x2="238" y2="181" class="arrow" marker-end="url(#ah)"/>
+    <text x="198" y="61" class="mid small">MeshHandle</text>
+    <text x="198" y="173" class="mid small">EntityHandle</text>
 
-    <line x1="130" y1="72" x2="130" y2="108" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="138" y="94" class="small">owns</text>
-    <line x1="200" y1="72" x2="350" y2="108" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="276" y="86" class="small">is a</text>
-    <line x1="630" y1="72" x2="540" y2="108" class="arrow" marker-end="url(#ah)"/>
-    <text x="598" y="96" class="small">creates one</text>
-    <path d="M520,64 C420,80 300,96 236,108" class="arrow dashed" marker-end="url(#ah)"/>
-    <text x="276" y="52" class="small">and a loader, if it reads files</text>
-    <line x1="240" y1="138" x2="288" y2="138" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="246" y="130" class="small">loads</text>
+    <rect x="240" y="44" width="180" height="50" rx="6" class="cpu"/>
+    <text x="330" y="64" class="mid mono">meshes[1]</text>
+    <text x="330" y="83" class="mid small">where its bytes are</text>
+    <rect x="240" y="156" width="180" height="50" rx="6" class="cpu"/>
+    <text x="330" y="176" class="mid mono">entities[1]</text>
+    <text x="330" y="195" class="mid small">its mesh, material, place</text>
+    <line x1="330" y1="156" x2="330" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="340" y="130" class="small">uses the mesh</text>
 
-    <rect x="20" y="206" width="250" height="56" rx="6" class="cpu"/>
-    <text x="145" y="228" class="mid title">Platform</text>
-    <text x="145" y="248" class="mid small">SDL from Engine; native or headless</text>
-    <rect x="350" y="206" width="190" height="56" rx="6" class="cpu"/>
-    <text x="445" y="228" class="mid title">RenderContext</text>
-    <text x="445" y="248" class="mid small">made from a RenderContextDesc</text>
-    <rect x="580" y="206" width="160" height="56" rx="6" class="cpu"/>
-    <text x="660" y="228" class="mid title">rhi::Device</text>
-    <text x="660" y="248" class="mid small">Vulkan today</text>
-    <line x1="350" y1="166" x2="200" y2="204" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="150" y="186" class="small">windows, events</text>
-    <line x1="460" y1="166" x2="450" y2="204" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="462" y="190" class="small">GPU objects</text>
-    <line x1="540" y1="234" x2="578" y2="234" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="380" y="288" class="mid small">The arrows go down only: the Renderer knows no AssetLoader and no Engine, RenderContext no Renderer.</text>
+    <line x1="420" y1="69" x2="478" y2="69" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="480" y="34" width="270" height="70" rx="6" class="mem"/>
+    <text x="494" y="54" class="small">vertices: 24 · 64 B = 1&nbsp;536 B</text>
+    <text x="494" y="73" class="small">indices: 36 · 4 B = 144 B</text>
+    <text x="494" y="92" class="small">the mesh's row in a table: 200 B</text>
+    <line x1="420" y1="181" x2="478" y2="181" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
+    <rect x="480" y="156" width="270" height="50" rx="6" class="mem"/>
+    <text x="494" y="176" class="small">an instance row: 164 B</text>
+    <text x="494" y="195" class="small">written when the next frame starts</text>
   </svg>
-  <figcaption><code>Engine</code> is a <code>Renderer</code> that passes the SDL platform when <code>EngineConfig::platform</code> is <code>SDL</code> (with <code>NATIVE</code> or <code>HEADLESS</code> it does what a <code>Renderer</code> does) and owns an <code>AssetLoader</code>. A <code>Renderer</code> alone takes the native platform (<code>RendererConfig::nativeWindow</code>) or the headless one. The renderer finishes a loader's loads at the start of each frame through <code>LoadHooks</code>, an interface of its own, so it links no loader: <code>rasm::renderer</code> is one library, <code>rasm::rasm</code> (Engine, SDL, AssetLoader) another. The renderer must outlive its loader. <code>Renderer</code> has no virtual function but its destructor, so a frame makes no virtual call for this split. Scenes, entities and the other scene objects stay the <code>Renderer</code>'s: the GPU tables mirror them row by row.</figcaption>
+  <figcaption>Both handles are <code>{1, 1}</code>: slot 1, first use. They cannot be mixed up, because each table counts for itself and each handle is its own C++ type.</figcaption>
+</figure>
+
+<p>Now the same three calls, layer by layer, on Vulkan:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Layer</th><th><code>createMesh</code></th><th><code>createEntity</code></th><th><code>render</code></th></tr>
+  <tr><td>Application</td><td>gives 24 vertices and 36 indices</td><td>gives a name and the mesh's handle</td><td>gives the scene's and the camera's handles</td></tr>
+  <tr><td><code>Renderer</code></td><td>finds a place in the <b>geometry pool</b>, the buffers of all meshes</td><td>stores the entity in slot 1; it waits for its row</td><td>1 entity · 1 part of the mesh = 1 instance row; then runs the passes</td></tr>
+  <tr><td><code>RenderContext</code></td><td><code>fillBuffer</code>, 3 times: 1&nbsp;536, 144 and 200 B</td><td>—</td><td>finds the buffers behind the handles</td></tr>
+  <tr><td><code>rhi::Device</code></td><td><code>fillBuffer</code></td><td>—</td><td><code>drawIndexedIndirectCount</code></td></tr>
+  <tr><td><code>VulkanDevice</code></td><td>writes 1&nbsp;880&nbsp;B into memory</td><td>—</td><td>records the draw, then submits</td></tr>
+  <tr><td>GPU</td><td>later: copies them with the next submit</td><td>—</td><td>draws 36 indices: 12 triangles</td></tr>
+  <tr><td><b>Comes back</b></td><td><code>MeshHandle</code> {1, 1}</td><td><code>EntityHandle</code> {1, 1}</td><td>nothing</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>1&nbsp;880&nbsp;B</b><span>geometry of the crate</span><small>1&nbsp;536 + 144 + 200</small></div>
+  <div><b>164 B</b><span>for each crate you place</span><small>one instance row</small></div>
+  <div><b>0 B</b><span>of geometry for a second crate with the same mesh</span><small>its handle is {2, 1}</small></div>
+</div>
+
+<p>On a graphics card the 1&nbsp;880 bytes first wait in a <b>staging buffer</b>, memory that the CPU can write. The next submit copies them into the pool, before the frame that draws them. <a href="gpu-memory.html">GPU memory and uploads</a> explains why.</p>
+
+<h2 id="owners"><span class="n">3</span>Who owns what</h2>
+
+<p>The application never holds a pointer to an object of RASM. It holds a <b>handle</b>: an <code>index</code> (which slot) and a <code>generation</code> (how often the slot was used). When an object is destroyed, its slot gets the next generation, so an old handle no longer fits. <a href="generational-handles.html">Generational handles</a> explains the idea.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Each table has a HandlePool that gives out handles: an index from 1, reused from a free list, and the slot's generation. CPU objects are stored in vectors in Renderer's registry at handle.index. GPU objects are stored in vectors in RenderContext::Impl, at handle.index, as rhi object pointers.">
+    <rect x="230" y="12" width="300" height="62" rx="6" class="cpu"/>
+    <text x="380" y="32" class="mid title">HandlePool (one per table)</text>
+    <text x="380" y="50" class="mid mono">Handle{index, generation}</text>
+    <text x="380" y="66" class="mid small">indices from 1, freed ones reused, generation + 1</text>
+    <line x1="300" y1="74" x2="195" y2="98" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="226" y="86" class="end mono">entityHandles</text>
+    <line x1="460" y1="74" x2="565" y2="98" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="534" y="86" class="mono">buffers.handles</text>
+
+    <rect x="20" y="100" width="350" height="188" rx="8" class="zone"/>
+    <text x="36" y="122" class="title">Renderer::registry · CPU objects</text>
+    <text x="36" y="144" class="mono">registry.entities[handle.index]</text>
+    <rect x="36"  y="156" width="60" height="40" rx="4" class="ghost"/>
+    <text x="66"  y="172" class="mid mono t-faint">[0]</text>
+    <text x="66"  y="188" class="mid small t-faint">unused</text>
+    <rect x="104" y="156" width="60" height="40" rx="4" class="cpu"/>
+    <text x="134" y="172" class="mid mono">[1]</text>
+    <text x="134" y="188" class="mid small">Entity</text>
+    <rect x="172" y="156" width="60" height="40" rx="4" class="cpu"/>
+    <text x="202" y="172" class="mid mono">[2]</text>
+    <text x="202" y="188" class="mid small">Entity</text>
+    <rect x="240" y="156" width="60" height="40" rx="4" class="cpu"/>
+    <text x="270" y="172" class="mid mono">[3]</text>
+    <text x="270" y="188" class="mid small">Entity</text>
+    <text x="316" y="182" class="mono">…</text>
+    <text x="36" y="222" class="small">The same for materials, cameras, meshes, lights, scenes.</text>
+        <text x="36" y="240" class="small">Every use compares the generation first.</text>
+
+    <rect x="390" y="100" width="350" height="188" rx="8" class="zone"/>
+    <text x="406" y="122" class="title">RenderContext::Impl · GPU objects</text>
+    <text x="406" y="144" class="mono">vector&lt;rhi::Xxx*&gt;[handle.index]</text>
+    <rect x="406" y="156" width="120" height="26" rx="4" class="cpu"/>
+    <text x="466" y="173" class="mid mono">buffers</text>
+    <line x1="526" y1="169" x2="566" y2="169" class="arrow" marker-end="url(#ah)"/>
+    <rect x="568" y="156" width="156" height="26" rx="4" class="mem"/>
+    <text x="646" y="173" class="mid mono">rhi::Buffer*</text>
+    <rect x="406" y="190" width="120" height="26" rx="4" class="cpu"/>
+    <text x="466" y="207" class="mid mono">textures</text>
+    <line x1="526" y1="203" x2="566" y2="203" class="arrow" marker-end="url(#ah)"/>
+    <rect x="568" y="190" width="156" height="26" rx="4" class="mem"/>
+    <text x="646" y="207" class="mid mono">rhi::Texture*</text>
+    <rect x="406" y="224" width="120" height="26" rx="4" class="cpu"/>
+    <text x="466" y="241" class="mid mono">pipelines</text>
+    <line x1="526" y1="237" x2="566" y2="237" class="arrow" marker-end="url(#ah)"/>
+    <rect x="568" y="224" width="156" height="26" rx="4" class="mem"/>
+    <text x="646" y="241" class="mid mono">rhi::Pipeline*</text>
+    <text x="406" y="272" class="small">Also shaders, command buffers, fences, ...</text>
+  </svg>
+  <figcaption>A lookup is one compare and one array access. The objects behind the <code>rhi::</code> pointers are the backend's own (<a href="graphics-apis-rhi.html#in-rasm">Graphics APIs and the RHI</a>).</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Owner</th><th>What it owns</th><th>How it goes away</th></tr>
+  <tr><td>your program</td><td>the handles; its own copy of the vertices; its window, if it made one</td><td>your code</td></tr>
+  <tr><td><code>Renderer</code></td><td>scenes, entities, meshes, materials, cameras, lights; the geometry pool; the <code>RenderContext</code></td><td><code>destroyEntity</code>, <code>destroyMesh</code>, ..., or all with the <code>Renderer</code></td></tr>
+  <tr><td><code>RenderContext</code></td><td>buffers, textures, pipelines, shaders, render targets; the <code>rhi::Device</code></td><td><code>destroyBuffer</code>, <code>destroyTexture</code>, ...; the memory goes once the GPU is done with it (<a href="resource-lifetime.html">Deferred destruction</a>)</td></tr>
+  <tr><td><code>AssetLoader</code></td><td>the threads that read files, and which path gave which mesh or texture</td><td>before its <code>Renderer</code></td></tr>
+</table>
+</div>
+
+<p>How many objects of each kind can be alive is in <a href="../api/types.html#MAX_ENTITIES">the list of limits</a>.</p>
+
+<h2 id="objects"><span class="n">4</span>How the scene objects relate</h2>
+
+<p>An <b>entity</b> is one thing in the world: a mesh, a material and a place. A <b>scene</b> is a list of entities, cameras and lights. Each arrow is a handle, or a place in GPU memory.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="A scene lists entities, cameras and lights. An entity points to a mesh, a material and has a transform. A mesh has sub-meshes; each sub-mesh has a geometry range in the pool, a node transform and an optional material. A material points to textures.">
+    <rect x="20" y="78" width="140" height="104" rx="6" class="cpu"/>
+    <text x="90" y="98" class="mid title">Scene</text>
+    <text x="34" y="126" class="mono">entities[]</text>
+    <text x="34" y="150" class="mono">cameras[]</text>
+    <text x="34" y="174" class="mono">lights[]</text>
+    <line x1="120" y1="122" x2="208" y2="66" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="116" y1="146" x2="208" y2="153" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="104" y1="170" x2="208" y2="225" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <rect x="210" y="20" width="160" height="88" rx="6" class="cpu"/>
+    <text x="290" y="40" class="mid title">Entity</text>
+    <text x="224" y="62" class="mono">mesh</text>
+    <text x="224" y="80" class="mono">material</text>
+    <text x="224" y="98" class="mono">transform</text>
+    <rect x="210" y="128" width="160" height="50" rx="6" class="cpu"/>
+    <text x="290" y="148" class="mid title">Camera</text>
+    <text x="290" y="166" class="mid small">projection, controller</text>
+    <rect x="210" y="200" width="160" height="50" rx="6" class="cpu"/>
+    <text x="290" y="220" class="mid title">Light</text>
+    <text x="290" y="238" class="mid small">directional, point, spot</text>
+
+    <line x1="262" y1="58" x2="418" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="290" y1="76" x2="418" y2="150" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <rect x="420" y="20" width="150" height="56" rx="6" class="cpu"/>
+    <text x="495" y="40" class="mid title">Mesh</text>
+    <text x="495" y="60" class="mid mono">subMeshes[]</text>
+    <line x1="570" y1="48" x2="608" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <rect x="420" y="128" width="150" height="70" rx="6" class="cpu"/>
+    <text x="495" y="148" class="mid title">Material</text>
+    <text x="495" y="168" class="mid mono">textures[6]</text>
+    <text x="495" y="188" class="mid mono">params[12]</text>
+
+    <rect x="610" y="20" width="140" height="84" rx="6" class="cpu"/>
+    <text x="680" y="40" class="mid title">SubMesh</text>
+    <text x="624" y="62" class="mono">geometry</text>
+    <text x="624" y="80" class="mono">transform</text>
+    <text x="624" y="98" class="mono">material</text>
+    <line x1="612" y1="94" x2="574" y2="134" class="arrow cpu dashed" marker-end="url(#ah-cpu)"/>
+    <line x1="680" y1="104" x2="680" y2="138" class="arrow mem" marker-end="url(#ah-mem)"/>
+
+    <rect x="610" y="140" width="140" height="44" rx="6" class="mem"/>
+    <text x="680" y="159" class="mid title">Geometry pool</text>
+    <text x="680" y="176" class="mid small">vertex + index range</text>
+    <path d="M570,178 H590 V244 H608" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="610" y="222" width="140" height="44" rx="6" class="mem"/>
+    <text x="680" y="241" class="mid title">Texture</text>
+    <text x="680" y="258" class="mid small">a GPU image</text>
+  </svg>
+  <figcaption>Blue objects are in <code>Renderer</code>'s tables, amber ones in GPU memory. Many entities can share one mesh and one material, and an entity can be in several scenes. The dashed arrow: a sub-mesh's own material wins over the entity's.</figcaption>
+</figure>
+
+<p>A mesh from a file can have several parts, called <b>sub-meshes</b>. On the GPU an entity is one instance row per sub-mesh. An entity with no material, whose mesh has none, draws with a default one. <a href="gpu-scene.html">The GPU scene tables</a> shows the rows, and <a href="asset-streaming.html">Streaming assets</a> how a mesh loads from a file.</p>
+
+<h2 id="pieces"><span class="n">5</span>Engine or Renderer, window or web page</h2>
+
+<p>An <code>Engine</code> makes everything for you. A <code>Renderer</code> is for a program that has its own window, its own loop or its own data. The arrows go one way: a lower part never knows the one above it.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="An Engine is a Renderer, and it owns an AssetLoader. Your own program can create a Renderer instead, and an AssetLoader for it if it reads files. The AssetLoader loads into the Renderer. The Renderer uses a Platform for windows and events and a RenderContext for GPU objects, which holds the rhi::Device. No arrow points up.">
+    <rect x="20" y="16" width="200" height="56" rx="6" class="box"/>
+    <text x="120" y="38" class="mid title">Engine</text>
+    <text x="120" y="58" class="mid small">everything made for you</text>
+    <rect x="280" y="16" width="200" height="56" rx="6" class="cpu"/>
+    <text x="380" y="38" class="mid title">AssetLoader</text>
+    <text x="380" y="58" class="mid small">reads models and textures</text>
+    <rect x="540" y="16" width="200" height="56" rx="6" class="box"/>
+    <text x="640" y="38" class="mid title">your program</text>
+    <text x="640" y="58" class="mid small">its window, its loop, its data</text>
+    <line x1="220" y1="44" x2="278" y2="44" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="249" y="36" class="mid small">owns</text>
+    <line x1="540" y1="44" x2="482" y2="44" class="arrow dashed" marker-end="url(#ah)"/>
+    <text x="511" y="36" class="mid small">for files</text>
+
+    <rect x="230" y="126" width="300" height="56" rx="6" class="cpu"/>
+    <text x="380" y="148" class="mid title">Renderer</text>
+    <text x="380" y="168" class="mid small">scene objects and the frame</text>
+    <path d="M120,72 V154 H228" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="174" y="146" class="mid small">is a</text>
+    <path d="M640,72 V154 H532" class="arrow" marker-end="url(#ah)"/>
+    <text x="586" y="146" class="mid small">creates one</text>
+    <line x1="380" y1="72" x2="380" y2="124" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="390" y="103" class="small">loads into it</text>
+
+    <rect x="20" y="230" width="200" height="56" rx="6" class="cpu"/>
+    <text x="120" y="252" class="mid title">Platform</text>
+    <text x="120" y="272" class="mid small">SDL, your window, or none</text>
+    <rect x="290" y="230" width="180" height="56" rx="6" class="cpu"/>
+    <text x="380" y="252" class="mid title">RenderContext</text>
+    <text x="380" y="272" class="mid small">GPU objects</text>
+    <rect x="540" y="230" width="200" height="56" rx="6" class="cpu"/>
+    <text x="640" y="252" class="mid title">rhi::Device</text>
+    <text x="640" y="272" class="mid small">one of four backends</text>
+    <path d="M260,182 V206 H120 V228" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="190" y="199" class="mid small">windows, events</text>
+    <line x1="380" y1="182" x2="380" y2="228" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="470" y1="258" x2="538" y2="258" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+  </svg>
+  <figcaption>An <code>Engine</code> is a <code>Renderer</code>: every call of this page works on both. It adds a platform (where the window and the input come from) and an <code>AssetLoader</code>. They are two libraries: <code>rasm::renderer</code> has the renderer alone, and <code>rasm::rasm</code> adds the <code>Engine</code>, SDL and the <code>AssetLoader</code>.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>You want</th><th>Create</th><th>Example</th></tr>
-  <tr><td>a window, input and file loading made for you</td><td><code>Engine</code> with <code>PlatformType::SDL</code> (link <code>rasm::rasm</code>)</td><td><code>examples/00_hello_scene</code></td></tr>
-  <tr><td>to draw into your own window, with your event loop, and load files</td><td><code>Renderer</code> with <code>RendererConfig::nativeWindow</code>, and an <code>AssetLoader</code> (link <code>rasm::rasm</code>)</td><td><code>examples/19_embedding</code></td></tr>
-  <tr><td>images only, from your own data (a server, thumbnails, tests)</td><td><code>Renderer</code> with no <code>nativeWindow</code> (link only <code>rasm::renderer</code>: no SDL3, no file libraries)</td><td><code>examples/21_renderer</code></td></tr>
-  <tr><td>RASM from C, or from Python, C#, Rust or Zig</td><td>the C API, <code>rasm/rasm_c.h</code>: the shared library <code>rasm_c</code> (<code>rasm::c</code>), or <code>rasm_c_renderer</code> for the renderer alone (<a href="../api/c-api.html">C API</a>, <a href="stable-c-abi.html">A stable C ABI</a>)</td><td><code>examples/22_c_api</code>; a frame of your own from C: <code>examples/33_c_render_graph</code></td></tr>
+  <tr><td>a window, input and file loading made for you</td><td><code>Engine</code> with <code>PlatformType::SDL</code></td><td><code>examples/00_hello_scene</code></td></tr>
+  <tr><td>to draw into your own window, and load files</td><td><code>Renderer</code> with <code>RendererConfig::nativeWindow</code>, and an <code>AssetLoader</code></td><td><code>examples/19_embedding</code></td></tr>
+  <tr><td>images only, from your own data (a server, tests)</td><td><code>Renderer</code> with no <code>nativeWindow</code> (link only <code>rasm::renderer</code>)</td><td><code>examples/21_renderer</code></td></tr>
+  <tr><td>a web page</td><td><code>Engine</code> with <code>PlatformType::NATIVE</code> and the page's canvas, built with the <samp>web</samp> preset</td><td><code>examples/40_web_model</code></td></tr>
+  <tr><td>RASM from C, Python, C# or Rust</td><td>the C API, <code>rasm/rasm_c.h</code> (<a href="../api/c-api.html">C API</a>, <a href="stable-c-abi.html">A stable C ABI</a>)</td><td><code>examples/22_c_api</code></td></tr>
 </table>
 </div>
 
-<p>The renderer's work is split over many <code>.cpp</code> files of <code>Renderer</code> methods; the loader's is <code>AssetLoader::Impl</code> (<code>src/assets/assetLoader.cpp</code> and the <code>*Load.cpp</code> files), and <code>Engine</code>'s is <code>src/engine.cpp</code>. The next section shows which folder holds which part.</p>
+<h3 id="browser">The same program in a web page</h3>
 
-<h2 id="folders"><span class="n">2</span>The source folders</h2>
+<p>The layers are the same in a page. Only the two ends change: where the window and the files come from, and which backend runs.</p>
 
-<p>The map shows the four groups of folders. The table under it lists the main files of each.</p>
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 150" role="img" aria-label="A desktop window shows a crate. Four backends can be behind it: Vulkan, D3D12, Metal and WebGPU.">
+      <rect x="10" y="14" width="170" height="122" rx="6" class="paper"/>
+      <path d="M10,34H180" class="grid"/>
+      <circle cx="22" cy="24" r="4" class="box"/><circle cx="35" cy="24" r="4" class="box"/><circle cx="48" cy="24" r="4" class="box"/>
+      <polygon points="95,52 131,68 131,104 95,120 59,104 59,68" class="solid"/>
+      <path d="M59,68L95,84L131,68M95,84V120" class="grid"/>
+      <rect x="220" y="14"  width="90" height="26" rx="4" class="cpu"/><text x="265" y="31" class="mid small">Vulkan</text>
+      <rect x="220" y="46"  width="90" height="26" rx="4" class="cpu"/><text x="265" y="63" class="mid small">D3D12</text>
+      <rect x="220" y="78"  width="90" height="26" rx="4" class="cpu"/><text x="265" y="95" class="mid small">Metal</text>
+      <rect x="220" y="110" width="90" height="26" rx="4" class="cpu"/><text x="265" y="127" class="mid small">WebGPU</text>
+      <line x1="180" y1="75" x2="216" y2="75" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    </svg>
+    <h4>On a desktop</h4>
+    <p>SDL opens the window, or you give yours. Files come from the disk. Shaders compile when the program runs, or come ready from a <a href="asset-cooking.html#shader-pack">shader pack</a>. You pick one of the backends in the build. WebGPU runs through a library, Dawn.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 150" role="img" aria-label="A browser window with an address bar shows the same crate. Only WebGPU can be behind it.">
+      <rect x="10" y="14" width="170" height="122" rx="6" class="paper"/>
+      <path d="M10,38H180" class="grid"/>
+      <rect x="22" y="19" width="146" height="14" rx="7" class="box"/>
+      <text x="34" y="30" class="small t-faint">https://…</text>
+      <polygon points="95,52 131,68 131,104 95,120 59,104 59,68" class="solid"/>
+      <path d="M59,68L95,84L131,68M95,84V120" class="grid"/>
+      <rect x="220" y="62" width="90" height="26" rx="4" class="cpu"/><text x="265" y="79" class="mid small">WebGPU</text>
+      <line x1="180" y1="75" x2="216" y2="75" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    </svg>
+    <h4>In a browser</h4>
+    <p>The window is the page's canvas. The page fetches the files, and all shaders come from a shader pack. The program is C++ built with Emscripten, and WebGPU is the browser's own. It runs in Chrome and Safari, tried on a Mac: <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">see it live</a>.</p>
+  </div>
+</div>
+
+<h2 id="folders"><span class="n">6</span>Where each layer is in the source</h2>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 372" role="img" aria-label="A map of the repository. Public: include/rasm and include/rasm/render, the headers applications include. Private: the src folders core, platform, assets, scene, renderer, rhi, rhi/vulkan and c. Shaders: shaders/lib and shaders/passes, compiled at run time. Programs: examples and tests. The programs include the public headers; the tests also have src on their include path.">
+  <svg viewBox="0 0 760 372" role="img" aria-label="A map of the repository. Public: include/rasm and include/rasm/render, the headers applications include. Private: the src folders core, platform, assets, scene, renderer, rhi with a folder for each backend, and c. Shaders in Slang: shaders/lib and shaders/passes. Programs: examples and tests. The programs include the public headers; the tests also have src on their include path.">
     <rect x="20" y="14" width="330" height="92" rx="8" class="zone"/>
     <text x="36" y="36" class="title">public · what applications include</text>
-    <rect x="36" y="46" width="150" height="22" rx="4" class="cpu"/><text x="44" y="62" class="mono">include/rasm/</text>
-    <text x="194" y="61" class="small">Renderer, Engine, handles</text>
-    <rect x="36" y="74" width="150" height="22" rx="4" class="cpu"/><text x="44" y="90" class="mono">include/rasm/render/</text>
-    <text x="194" y="89" class="small">the low-level API</text>
+    <rect x="36" y="46" width="162" height="22" rx="4" class="cpu"/><text x="44" y="62" class="mono">include/rasm/</text>
+    <text x="206" y="61" class="small">Renderer, Engine, handles</text>
+    <rect x="36" y="74" width="162" height="22" rx="4" class="cpu"/><text x="44" y="90" class="mono">include/rasm/render/</text>
+    <text x="206" y="89" class="small">the low-level API</text>
 
     <rect x="20" y="116" width="330" height="242" rx="8" class="zone"/>
     <text x="36" y="138" class="title">private · src/</text>
     <rect x="36" y="148" width="120" height="22" rx="4" class="box"/><text x="44" y="164" class="mono">src/core/</text>
-    <text x="164" y="163" class="small">handle manager, file reading</text>
+    <text x="164" y="163" class="small">handles, files, threads</text>
     <rect x="36" y="174" width="120" height="22" rx="4" class="box"/><text x="44" y="190" class="mono">src/platform/</text>
-    <text x="164" y="189" class="small">window and input (SDL3, native, headless)</text>
+    <text x="164" y="189" class="small">window and input</text>
     <rect x="36" y="200" width="120" height="22" rx="4" class="box"/><text x="44" y="216" class="mono">src/assets/</text>
-    <text x="164" y="215" class="small">mesh, texture, material loading</text>
+    <text x="164" y="215" class="small">meshes, textures, materials</text>
     <rect x="36" y="226" width="120" height="22" rx="4" class="box"/><text x="44" y="242" class="mono">src/scene/</text>
     <text x="164" y="241" class="small">entities, cameras, lights</text>
     <rect x="36" y="252" width="120" height="22" rx="4" class="box"/><text x="44" y="268" class="mono">src/renderer/</text>
-    <text x="164" y="267" class="small">GPU scene tables, passes, graph</text>
+    <text x="164" y="267" class="small">the frame, passes, GPU tables</text>
     <rect x="36" y="278" width="120" height="22" rx="4" class="box"/><text x="44" y="294" class="mono">src/rhi/</text>
     <text x="164" y="293" class="small">RenderContext, rhi::Device</text>
-    <rect x="36" y="304" width="120" height="22" rx="4" class="box"/><text x="44" y="320" class="mono">src/rhi/vulkan/</text>
-    <text x="164" y="319" class="small">the Vulkan backend</text>
+    <rect x="36" y="304" width="120" height="22" rx="4" class="box"/><text x="44" y="320" class="mono">src/rhi/.../</text>
+    <text x="164" y="319" class="small">vulkan, d3d12, metal, webgpu</text>
     <rect x="36" y="330" width="120" height="22" rx="4" class="box"/><text x="44" y="346" class="mono">src/c/</text>
-    <text x="164" y="345" class="small">the C API's shared libraries</text>
+    <text x="164" y="345" class="small">the C API</text>
 
     <rect x="410" y="14" width="330" height="92" rx="8" class="zone"/>
-    <text x="426" y="36" class="title">shaders · compiled at run time</text>
+    <text x="426" y="36" class="title">shaders · Slang</text>
     <rect x="426" y="46" width="130" height="22" rx="4" class="shader"/><text x="434" y="62" class="mono">shaders/lib/</text>
     <text x="564" y="61" class="small">Slang modules</text>
     <rect x="426" y="74" width="130" height="22" rx="4" class="shader"/><text x="434" y="90" class="mono">shaders/passes/</text>
@@ -263,32 +512,28 @@
     <line x1="426" y1="264" x2="462" y2="264" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="472" y="268" class="small">the tests only: src/ is on their include path too</text>
   </svg>
-  <figcaption>Applications, the examples among them, see only the public group. Section 3 shows how the public headers hide the private ones.</figcaption>
+  <figcaption>An application sees only the public group.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Folder</th><th>Holds</th><th>Main files</th></tr>
-  <tr><td><code>include/rasm/</code></td><td>the public API: <code>Renderer</code>, <code>Engine</code>, handles, plain types</td><td><code>rasm.h</code>, <code>renderer.h</code>, <code>engine.h</code>, <code>handle.h</code>, <code>types.h</code></td></tr>
-  <tr><td><code>include/rasm/render/</code></td><td>the low-level public API</td><td><code>renderContext.h</code>, <code>renderGraph.h</code>, <code>resource.h</code></td></tr>
-  <tr><td><code>src/core/</code></td><td>handle manager, file reading</td><td><code>handle.cpp</code>, <code>utils.cpp</code></td></tr>
-  <tr><td><code>src/platform/</code></td><td>The window and its input (SDL3, the application's window, or none when headless), the input events, paths</td><td><code>platform.h</code>, <code>sdlPlatform.cpp</code>, <code>nativePlatform.cpp</code>, <code>headlessPlatform.cpp</code>, <code>input.cpp</code>, <code>paths.cpp</code></td></tr>
-  <tr><td><code>src/assets/</code></td><td>mesh, texture and material loading, glTF and OBJ import, mesh LODs, scene files (<a href="scene-files.html">Scene files</a>)</td><td><code>mesh.cpp</code>, <code>meshImport.cpp</code>, <code>meshLod.cpp</code>, <code>texture.cpp</code>, <code>material.cpp</code></td></tr>
-  <tr><td><code>src/scene/</code></td><td>scenes, entities, cameras, lights, transforms</td><td><code>scene.cpp</code>, <code>entity.cpp</code>, <code>camera.cpp</code></td></tr>
-  <tr><td><code>src/renderer/</code></td><td>GPU scene tables, the scene passes, the tone-map pass, the graph behind <code>render</code>, frame stats, overlay, render graph, shader compiler, GPU structs</td><td><code>gpuScene.cpp</code>, <code>viewGraph.cpp</code>, <code>gpuTable.cpp</code>, <code>geometryPool.cpp</code>, <code>shaderCompiler.cpp</code></td></tr>
-  <tr><td><code>src/rhi/</code></td><td><code>RenderContext</code>, the <code>rhi::Device</code> interface, uploads, texture layouts</td><td><code>renderContext.cpp</code>, <code>device.h</code>, <code>uploadManager.cpp</code>, <code>textureStates.cpp</code></td></tr>
-  <tr><td><code>src/rhi/vulkan/</code></td><td>the Vulkan backend</td><td><code>vulkanDevice.cpp</code>, <code>vulkanCommandBuffer.cpp</code>, <code>vulkanSwapchain.cpp</code>, <code>vulkanQueue.cpp</code></td></tr>
-  <tr><td><code>src/c/</code></td><td>the C API (<code>include/rasm/rasm_c.h</code>): thin functions over <code>Renderer</code>, <code>Engine</code> and <code>AssetLoader</code>, built into the shared libraries <code>rasm_c</code> and <code>rasm_c_renderer</code></td><td><code>cApi.cpp</code>, <code>cRenderer.cpp</code>, <code>cScene.cpp</code>, <code>cLoader.cpp</code></td></tr>
-  <tr><td><code>shaders/lib/</code>, <code>shaders/passes/</code></td><td>Slang modules and pass entry points, compiled at run time</td><td><code>core.slang</code>, <code>rasm.slang</code>, <code>cull.slang</code>, <code>hiz.slang</code></td></tr>
-  <tr><td><code>examples/</code></td><td>one program per feature (<a href="#examples">section 7</a>)</td><td><code>examples/05_city/main.cpp</code>, <code>examples/CMakeLists.txt</code></td></tr>
-  <tr><td><code>tools/cook/</code></td><td><samp>rasm-cook</samp>, the asset cooker: models and textures into a package the loader reads with no import (<a href="asset-cooking.html">Asset cooking</a>)</td><td><code>cook.cpp</code>, <code>main.cpp</code>; <code>cmake/RasmCook.cmake</code></td></tr>
-  <tr><td><code>tests/</code></td><td><code>rasm_tests</code>: doctest unit tests of CPU code, no GPU; <code>rasm_c_tests</code> and the C header checks, which use the C API's shared libraries</td><td><code>handleTests.cpp</code>, <code>renderGraphTests.cpp</code>, <code>textureStatesTests.cpp</code></td></tr>
+  <tr><th>Folder</th><th>Good files to start with</th></tr>
+  <tr><td><code>include/rasm/</code></td><td><code>renderer.h</code>, <code>engine.h</code>, <code>handle.h</code>, <code>types.h</code></td></tr>
+  <tr><td><code>include/rasm/render/</code></td><td><code>renderContext.h</code>, <code>renderGraph.h</code>, <code>resource.h</code></td></tr>
+  <tr><td><code>src/core/</code></td><td><code>handle.cpp</code>, <code>workerPool.cpp</code></td></tr>
+  <tr><td><code>src/platform/</code></td><td><code>platform.h</code>, <code>sdlPlatform.cpp</code>, <code>nativePlatform.cpp</code>, <code>headlessPlatform.cpp</code></td></tr>
+  <tr><td><code>src/assets/</code></td><td><code>mesh.cpp</code>, <code>material.cpp</code>, <code>texture.cpp</code>, <code>assetLoader.cpp</code></td></tr>
+  <tr><td><code>src/scene/</code></td><td><code>entity.cpp</code>, <code>scene.cpp</code>, <code>camera.cpp</code>, <code>light.cpp</code></td></tr>
+  <tr><td><code>src/renderer/</code></td><td><code>renderer.cpp</code>, <code>viewGraph.cpp</code>, <code>gpuScene.cpp</code>, <code>geometryPool.cpp</code></td></tr>
+  <tr><td><code>src/rhi/</code></td><td><code>renderContext.cpp</code>, <code>device.h</code>, <code>device.cpp</code> (it picks the backend)</td></tr>
+  <tr><td><code>src/rhi/vulkan/</code></td><td><code>vulkanDevice.cpp</code>, <code>vulkanCommandBuffer.cpp</code>; the other backends have the same files under their own names</td></tr>
+  <tr><td><code>shaders/lib/</code>, <code>shaders/passes/</code></td><td><code>core.slang</code>, <code>rasm.slang</code>, <code>cull.slang</code></td></tr>
 </table>
 </div>
 
-<p><code>src/thirdparty_impl.cpp</code> is the only file that defines the <code>*_IMPLEMENTATION</code> macros of the single-header libraries.</p>
+<h3 id="headers">Public and private headers</h3>
 
-<h2 id="headers"><span class="n">3</span>Public and private headers</h2>
+<p>A public header must not show what is under it. So it only names a private type and holds it through a pointer. The dashed arrows go to the file that defines the type.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 252" role="img" aria-label="The application includes only the public headers. Public headers forward-declare private types and hold them through unique_ptr; the private files define them.">
@@ -306,7 +551,7 @@
     <text x="426" y="104" class="title">src/ · private</text>
 
     <rect x="36" y="114" width="298" height="56" rx="6" class="cpu"/>
-    <text x="50" y="134" class="title">engine.h</text>
+    <text x="50" y="134" class="title">renderer.h</text>
     <text x="50" y="156" class="mono">std::unique_ptr&lt;GpuScene&gt; gpuScene;</text>
     <rect x="36" y="178" width="298" height="56" rx="6" class="cpu"/>
     <text x="50" y="198" class="title">render/renderContext.h</text>
@@ -325,157 +570,12 @@
     <line x1="334" y1="206" x2="424" y2="206" class="arrow dashed" marker-end="url(#ah)"/>
     <text x="379" y="200" class="mid small">defined in</text>
   </svg>
-  <figcaption>A public header names a private type only by a forward declaration, and holds it through a pointer. So applications compile against <code>include/rasm/</code> and glm only, and never see Vulkan, VMA, Slang or SDL.</figcaption>
+  <figcaption>So an application needs only <code>include/rasm/</code> and glm to compile. It never sees Vulkan, Slang or SDL.</figcaption>
 </figure>
 
-<p><code>Renderer</code> holds <code>GeometryPool</code>, <code>ShaderCompiler</code>, <code>Platform</code>, <code>GpuScene</code>, <code>FrameStatsCollector</code> and <code>StatsOverlay</code> this way. <code>RenderContext</code> keeps its <code>rhi::Device</code> and all its tables in <code>RenderContext::Impl</code>. Private code includes private headers relative to <code>src/</code>, for example <code>"rhi/vulkan/vulkanDevice.h"</code>.</p>
+<h2 id="dedup"><span class="n">7</span>The same description twice</h2>
 
-<div class="callout">
-  <strong>The tests are the exception</strong>
-  <p><code>rasm_tests</code> links <code>rasm::rasm</code> like an application, but it also has <code>src/</code> on its include path, to test private classes against a fake <code>rhi::Device</code>.</p>
-</div>
-
-<h2 id="owners"><span class="n">4</span>Handles and the two kinds of owner</h2>
-
-<p>The application never holds a pointer. It holds a handle: <code>Handle</code>, an <code>index</code> and a <code>generation</code>. A default handle has <code>generation == 0</code> and is invalid (<code>isValid</code>). Its tag makes each handle its own C++ type, so a <code>MeshHandle</code> cannot go where a <code>TextureHandle</code> is expected. Why handles, and what the generation is for, is in <a href="generational-handles.html">Generational handles</a>. This section shows who owns what in RASM.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 320" role="img" aria-label="Each table has a HandlePool that gives out handles: an index from 1, reused from a free list, and the slot's generation. CPU objects are stored in vectors in Renderer's registry at handle.index. GPU objects are stored in vectors in RenderContext::Impl, at handle.index, as rhi object pointers.">
-    <rect x="230" y="12" width="300" height="62" rx="6" class="cpu"/>
-    <text x="380" y="32" class="mid title">HandlePool (one per table)</text>
-    <text x="380" y="50" class="mid mono">Handle{index, generation}</text>
-    <text x="380" y="66" class="mid small">indices from 1, freed ones reused, generation + 1</text>
-    <line x1="300" y1="74" x2="195" y2="98" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="226" y="86" class="end mono">entityHandles</text>
-    <line x1="460" y1="74" x2="565" y2="98" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="534" y="86" class="mono">buffers.handles</text>
-
-    <rect x="20" y="100" width="350" height="208" rx="8" class="zone"/>
-    <text x="36" y="122" class="title">Renderer::registry · CPU objects</text>
-    <text x="36" y="144" class="mono">registry.entities[handle.index]</text>
-    <rect x="36"  y="156" width="60" height="40" rx="4" class="ghost"/>
-    <text x="66"  y="172" class="mid mono t-faint">[0]</text>
-    <text x="66"  y="188" class="mid small t-faint">unused</text>
-    <rect x="104" y="156" width="60" height="40" rx="4" class="cpu"/>
-    <text x="134" y="172" class="mid mono">[1]</text>
-    <text x="134" y="188" class="mid small">Entity</text>
-    <rect x="172" y="156" width="60" height="40" rx="4" class="cpu"/>
-    <text x="202" y="172" class="mid mono">[2]</text>
-    <text x="202" y="188" class="mid small">Entity</text>
-    <rect x="240" y="156" width="60" height="40" rx="4" class="cpu"/>
-    <text x="270" y="172" class="mid mono">[3]</text>
-    <text x="270" y="188" class="mid small">Entity</text>
-    <text x="316" y="182" class="mono">…</text>
-    <text x="36" y="222" class="small">The same for materials, cameras, meshes, lights, scenes.</text>
-    <text x="36" y="240" class="small">A capped pool hands out at most MAX_* − 1 live indices.</text>
-    <text x="36" y="262" class="small">loadedMeshes, loadedTextures: path → handle cache</text>
-    <text x="36" y="280" class="small">every lookup compares the generation first</text>
-
-    <rect x="390" y="100" width="350" height="208" rx="8" class="zone"/>
-    <text x="406" y="122" class="title">RenderContext::Impl · GPU objects</text>
-    <text x="406" y="144" class="mono">vector&lt;rhi::Xxx*&gt;[handle.index]</text>
-    <rect x="406" y="156" width="120" height="26" rx="4" class="cpu"/>
-    <text x="466" y="173" class="mid mono">buffers</text>
-    <line x1="526" y1="169" x2="566" y2="169" class="arrow" marker-end="url(#ah)"/>
-    <rect x="568" y="156" width="156" height="26" rx="4" class="mem"/>
-    <text x="646" y="173" class="mid mono">VulkanBuffer*</text>
-    <rect x="406" y="190" width="120" height="26" rx="4" class="cpu"/>
-    <text x="466" y="207" class="mid mono">textures</text>
-    <line x1="526" y1="203" x2="566" y2="203" class="arrow" marker-end="url(#ah)"/>
-    <rect x="568" y="190" width="156" height="26" rx="4" class="mem"/>
-    <text x="646" y="207" class="mid mono">VulkanTexture*</text>
-    <rect x="406" y="224" width="120" height="26" rx="4" class="cpu"/>
-    <text x="466" y="241" class="mid mono">pipelines</text>
-    <line x1="526" y1="237" x2="566" y2="237" class="arrow" marker-end="url(#ah)"/>
-    <rect x="568" y="224" width="156" height="26" rx="4" class="mem"/>
-    <text x="646" y="241" class="mid mono">VulkanPipeline*</text>
-    <text x="406" y="272" class="small">+ shaders, commandBuffers, fences, queryPools, ...</text>
-    <text x="406" y="290" class="small">a texture also keeps its bindless slot</text>
-  </svg>
-  <figcaption>A lookup is one compare and one array access, with no hash (<code>P4</code>). The table values are typed as <code>rhi::</code> pointers; the objects behind them are the backend's derived structs (see <a href="graphics-apis-rhi.html#in-rasm">Graphics APIs and the RHI</a>).</figcaption>
-</figure>
-
-<p>The two owners create an object in a different order:</p>
-
-<div class="split">
-  <div>
-    <h4>CPU object: <code>createEntity</code></h4>
-    <ol class="steps">
-      <li><b>Take a handle.</b> <code>registry.entityHandles.allocate()</code> gives <code>{3, 1}</code>, or index 0 when <code>MAX_ENTITIES</code> − 1 are alive: then warn and return an invalid handle.</li>
-      <li><b>Store the object.</b> <code>registry.entities</code> grows to the pool's <code>size</code>, then <code>entities[3]</code> = the new <code>Entity</code>.</li>
-      <li><b>Queue its rows.</b> With a mesh: <code>queueInstanceRows</code>, so the GPU scene gives it rows later.</li>
-    </ol>
-  </div>
-  <div>
-    <h4>GPU object: <code>createBuffer</code></h4>
-    <ol class="steps">
-      <li><b>Make the object first.</b> <code>device-&gt;createBuffer(desc)</code> returns an <code>rhi::Buffer</code> pointer, or null on failure (then an invalid handle).</li>
-      <li><b>Take a handle.</b> <code>buffers.handles.allocate()</code> gives <code>{5, 1}</code>.</li>
-      <li><b>Store the pointer.</b> <code>buffers.objects[5]</code> = that pointer.</li>
-      <li><b>Look it up later.</b> Every later call checks the generation, and logs an error for a destroyed or unknown handle.</li>
-    </ol>
-  </div>
-</div>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Owner</th><th>Type</th><th>Limit</th><th>Where the limit is</th></tr>
-  <tr><td rowspan="6"><code>Renderer</code> registry</td><td><code>Entity</code></td><td><code>MAX_ENTITIES</code> = 262144 (262143 usable)</td><td><code>rasm/entity.h</code></td></tr>
-  <tr><td><code>Mesh</code></td><td>no count limit; its sub-meshes stop at <code>EngineConfig::geometryPoolSubMeshes</code> = 16384 rows, its data at the other pool sizes</td><td><code>rasm/types.h</code></td></tr>
-  <tr><td><code>Material</code></td><td><code>EngineConfig::maxMaterials</code> = 4096 alive at once</td><td><code>rasm/types.h</code></td></tr>
-  <tr><td><code>Camera</code></td><td><code>MAX_CAMERAS</code> = 32 (31 usable)</td><td><code>rasm/engine.h</code></td></tr>
-  <tr><td><code>Light</code></td><td><code>EngineConfig::maxLights</code> = 16384</td><td><code>rasm/types.h</code></td></tr>
-  <tr><td><code>Scene</code></td><td><code>MAX_SCENES</code> = 16 (15 usable)</td><td><code>rasm/scene.h</code></td></tr>
-  <tr><td><code>RenderContext</code> tables</td><td>buffers, textures, ...</td><td>no count limit; bindless slots stop at <code>RendererConfig::maxBindlessTextures</code> (16384 by default, at most <code>MAX_BINDLESS_TEXTURES</code> and the device's limit)</td><td><code>rasm/types.h</code></td></tr>
-</table>
-</div>
-
-<p>Indices start at 1, so slot 0 is never used. That is why 31 cameras are alive at most with <code>MAX_CAMERAS</code> = 32. The limits count objects alive at once: a destroyed object gives its index back.</p>
-
-<div class="callout">
-  <strong>Lifetime</strong>
-  <p>Every object can be destroyed, and indices are reused (<a href="resource-lifetime.html">deferred destruction</a>). A file that <code>loadMesh</code> can't parse keeps its index until <code>destroyMesh</code>.</p>
-</div>
-
-<h2 id="dedup"><span class="n">5</span>Descriptors and creation dedup</h2>
-
-<p>Each GPU resource has its own creation descriptor in <code>rasm/render/resource.h</code>: <code>BufferDesc</code>, <code>TextureDesc</code>, <code>ShaderDesc</code>, <code>PipelineDesc</code>, <code>RenderTargetDesc</code>, <code>BindlessDescriptorSetLayoutDesc</code>, <code>DescriptorPoolDesc</code>. Each has a <code>name</code>, default values for every field, and a defaulted <code>operator==</code>. You fill them with designated initializers.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="createShader looks the descriptor up in a cache: an equal descriptor returns the cached handle, a new one creates the object and stores it. createBuffer always creates a new object.">
-    <rect x="20" y="40" width="150" height="50" rx="6" class="cpu"/>
-    <text x="95" y="62" class="mid mono">createShader(desc)</text>
-    <text x="95" y="80" class="mid small">also pipeline, layout</text>
-    <line x1="170" y1="65" x2="198" y2="65" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="200" y="40" width="150" height="50" rx="6" class="cpu"/>
-    <text x="275" y="62" class="mid">look up desc</text>
-    <text x="275" y="80" class="mid mono">shaderDescCache</text>
-
-    <line x1="350" y1="55" x2="408" y2="38" class="arrow ok" marker-end="url(#ah-ok)"/>
-    <text x="372" y="34" class="mid small">equal</text>
-    <rect x="410" y="16" width="170" height="40" rx="6" class="ok"/>
-    <text x="495" y="41" class="mid">return cached handle</text>
-
-    <line x1="350" y1="75" x2="408" y2="92" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="372" y="102" class="mid small">new</text>
-    <rect x="410" y="72" width="170" height="40" rx="6" class="cpu"/>
-    <text x="495" y="97" class="mid mono">device-&gt;createShader</text>
-    <line x1="580" y1="92" x2="608" y2="92" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="610" y="72" width="130" height="40" rx="6" class="cpu"/>
-    <text x="675" y="89" class="mid small">new handle,</text>
-    <text x="675" y="104" class="mid small">stored in the cache</text>
-
-    <rect x="20" y="150" width="150" height="40" rx="6" class="cpu"/>
-    <text x="95" y="175" class="mid mono">createBuffer(desc)</text>
-    <line x1="170" y1="170" x2="198" y2="170" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="200" y="150" width="190" height="40" rx="6" class="cpu"/>
-    <text x="295" y="175" class="mid mono">device-&gt;createBuffer</text>
-    <line x1="390" y1="170" x2="408" y2="170" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="410" y="150" width="170" height="40" rx="6" class="cpu"/>
-    <text x="495" y="175" class="mid">always a new handle</text>
-  </svg>
-  <figcaption>The cache key is the whole descriptor. Equality is the defaulted <code>operator==</code>, so it covers every field, including the name and the SPIR-V bytes. Buffers, textures, descriptor pools and descriptor sets have no cache: they are mutable, so two equal descs must stay two objects (<b>B1</b>).</figcaption>
-</figure>
+<p>You create a GPU object from a description, such as <code>BufferDesc</code> or <code>ShaderDesc</code>. What happens when two are equal depends on whether the object can change later.</p>
 
 <div class="split">
   <div>
@@ -506,93 +606,104 @@
 
 <div class="table-wrap">
 <table>
-  <tr><th>Call</th><th>Deduplicated?</th><th>Cache and hash</th></tr>
-  <tr><td><code>createShader</code></td><td>yes</td><td><code>shaderDescCache</code>, <code>ShaderDescHash</code></td></tr>
-  <tr><td><code>createPipeline</code></td><td>yes (graphics and compute)</td><td><code>pipelineDescCache</code>, <code>PipelineDescHash</code></td></tr>
-  <tr><td><code>createBindlessDescriptorSetLayout</code></td><td>yes</td><td><code>descriptorSetLayoutDescCache</code>, <code>BindlessDescriptorSetLayoutDescHash</code></td></tr>
-  <tr><td><code>createBuffer</code>, <code>createTexture</code></td><td>no</td><td>cache at the asset level: <code>loadTexture</code> caches by path and format</td></tr>
-  <tr><td><code>createDescriptorPool</code>, <code>allocateDescriptorSet</code></td><td>no</td><td>—</td></tr>
-  <tr><td><code>createRenderTarget</code></td><td>no</td><td>makes up to 4 color textures and a depth texture, one set per frame slot with <code>history</code></td></tr>
+  <tr><th>Call</th><th>Equal descriptions give</th></tr>
+  <tr><td><code>createShader</code>, <code>createPipeline</code>, <code>createBindlessDescriptorSetLayout</code></td><td>the same object. The key is the whole description, its name too.</td></tr>
+  <tr><td><code>createBuffer</code>, <code>createTexture</code>, <code>createRenderTarget</code></td><td>a new object each time. To share a texture file, load it by its path: <code>loadTexture</code> keeps one texture per path and format.</td></tr>
 </table>
 </div>
 
-<p>The hashes live in <code>src/rhi/resource.cpp</code>. They fold the fields with <code>hashCombine</code> from <code>rasm/handle.h</code>, which depends on the order of the fields. <code>HandleHash</code> uses it too.</p>
+<h2 id="wrong"><span class="n">8</span>What goes wrong</h2>
 
-<h2 id="objects"><span class="n">6</span>How the user objects relate</h2>
+<p>Most first mistakes are about who owns an object, or about a layer that is not there.</p>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 290" role="img" aria-label="A scene lists entities, cameras and lights. An entity points to a mesh, a material and has a transform. A mesh has sub-meshes; each sub-mesh has a geometry range in the pool, a node transform and an optional material. A material points to textures.">
-    <rect x="20" y="78" width="140" height="104" rx="6" class="cpu"/>
-    <text x="90" y="98" class="mid title">Scene</text>
-    <text x="34" y="126" class="mono">entities[]</text>
-    <text x="34" y="150" class="mono">cameras[]</text>
-    <text x="34" y="174" class="mono">lights[]</text>
-    <line x1="120" y1="122" x2="208" y2="66" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="116" y1="146" x2="208" y2="153" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="104" y1="170" x2="208" y2="225" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-
-    <rect x="210" y="20" width="160" height="88" rx="6" class="cpu"/>
-    <text x="290" y="40" class="mid title">Entity</text>
-    <text x="224" y="62" class="mono">mesh</text>
-    <text x="224" y="80" class="mono">material</text>
-    <text x="224" y="98" class="mono">transform</text>
-    <rect x="210" y="128" width="160" height="50" rx="6" class="cpu"/>
-    <text x="290" y="148" class="mid title">Camera</text>
-    <text x="290" y="166" class="mid small">projection, controller</text>
-    <rect x="210" y="200" width="160" height="50" rx="6" class="cpu"/>
-    <text x="290" y="220" class="mid title">Light</text>
-    <text x="290" y="238" class="mid small">directional or point</text>
-
-    <line x1="262" y1="58" x2="418" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="290" y1="76" x2="418" y2="150" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-
-    <rect x="420" y="20" width="150" height="56" rx="6" class="cpu"/>
-    <text x="495" y="40" class="mid title">Mesh</text>
-    <text x="495" y="60" class="mid mono">subMeshes[]</text>
-    <line x1="570" y1="48" x2="608" y2="48" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-
-    <rect x="420" y="128" width="150" height="70" rx="6" class="cpu"/>
-    <text x="495" y="148" class="mid title">Material</text>
-    <text x="495" y="168" class="mid mono">textures[6]</text>
-    <text x="495" y="188" class="mid mono">params[10]</text>
-
-    <rect x="610" y="20" width="140" height="84" rx="6" class="cpu"/>
-    <text x="680" y="40" class="mid title">SubMesh</text>
-    <text x="624" y="62" class="mono">geometry</text>
-    <text x="624" y="80" class="mono">transform</text>
-    <text x="624" y="98" class="mono">material</text>
-    <line x1="612" y1="94" x2="574" y2="134" class="arrow cpu dashed" marker-end="url(#ah-cpu)"/>
-    <line x1="680" y1="104" x2="680" y2="138" class="arrow mem" marker-end="url(#ah-mem)"/>
-
-    <rect x="610" y="140" width="140" height="44" rx="6" class="mem"/>
-    <text x="680" y="159" class="mid title">Geometry pool</text>
-    <text x="680" y="176" class="mid small">vertex + index range</text>
-    <path d="M570,178 H590 V244 H608" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <rect x="610" y="222" width="140" height="44" rx="6" class="mem"/>
-    <text x="680" y="241" class="mid title">Texture</text>
-    <text x="680" y="258" class="mid small">GPU image, bindless slot</text>
-  </svg>
-  <figcaption>Blue objects live in <code>Renderer</code>'s registry. Amber ones are GPU memory: the textures live in <code>RenderContext</code>, and the geometry in the engine-wide geometry pool. The dashed arrow: a sub-mesh's own material wins over the entity's.</figcaption>
-</figure>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Object</th><th>Holds</th><th>Shared?</th></tr>
-  <tr><td><code>Scene</code></td><td>lists of <code>EntityHandle</code>, <code>CameraHandle</code>, <code>LightHandle</code></td><td>an entity can be in several scenes</td></tr>
-  <tr><td><code>Entity</code></td><td>a <code>MeshHandle</code>, a <code>MaterialHandle</code>, a <code>Transform</code></td><td>—</td></tr>
-  <tr><td><code>Mesh</code></td><td><code>state</code> (<code>LOADING</code>, <code>READY</code>, <code>FAILED</code>) and <code>SubMesh</code>es</td><td>many entities can use one mesh</td></tr>
-  <tr><td><code>SubMesh</code></td><td>a <code>MeshGeometry</code> range in the pool, the glTF node transform, a material</td><td>—</td></tr>
-  <tr><td><code>Material</code></td><td><code>MaterialType</code>, texture handles per <code>PbrSlot</code>, <code>params</code> indexed by <code>PbrParam</code>, <code>doubleSided</code></td><td>many entities and sub-meshes</td></tr>
-  <tr><td><code>Camera</code></td><td><code>CameraProjection</code>, <code>CameraController</code>, current and target <code>Transform</code></td><td>a camera can be in several scenes</td></tr>
-  <tr><td><code>Light</code></td><td><code>LightType</code>, color, position, direction, intensity, range</td><td>a light can be in several scenes</td></tr>
-</table>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A list named scene is empty. A crate stands beside it, not in it.">
+      <rect x="20" y="30" width="96" height="78" rx="6" class="ghost"/>
+      <text x="68" y="50" class="mid small">scene</text>
+      <text x="68" y="80" class="mid small t-bad">no entities</text>
+      <polygon points="180,42 208,54 208,84 180,96 152,84 152,54" class="solid"/>
+      <path d="M152,54L180,66L208,54M180,66V96" class="grid"/>
+      <text x="180" y="116" class="mid small">crate</text>
+    </svg>
+    <h4>Nothing is drawn, and no error</h4>
+    <p><code>createEntity</code> makes an entity, but puts it in no scene. A scene with no entities is not an error.</p>
+    <p class="cost"><b>Fix:</b> call <code>addEntityToScene</code>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An old handle with generation 1 points at slot 1, which now has generation 2 and holds another object. The handle does not fit.">
+      <rect x="12" y="46" width="76" height="38" rx="4" class="box"/>
+      <text x="50" y="62" class="mid small">old handle</text><text x="50" y="77" class="mid mono">{1, 1}</text>
+      <line x1="88" y1="65" x2="140" y2="65" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="114" y="56" class="mid t-bad">✕</text>
+      <rect x="144" y="40" width="84" height="50" rx="4" class="cpu"/>
+      <text x="186" y="60" class="mid small">slot 1 now</text><text x="186" y="78" class="mid mono">{1, 2}</text>
+    </svg>
+    <h4>"Invalid entity handle"</h4>
+    <p>The entity was destroyed, and your program kept a copy of its handle. The generation no longer fits, so the call does nothing but log an error.</p>
+    <p class="cost"><b>Fix:</b> set your copy to an empty handle when you destroy the object.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three crates use one mesh, which is red: it is destroyed. The crates are only outlines.">
+      <rect x="20"  y="78" width="44" height="34" rx="3" class="ghost"/>
+      <rect x="98"  y="78" width="44" height="34" rx="3" class="ghost"/>
+      <rect x="176" y="78" width="44" height="34" rx="3" class="ghost"/>
+      <rect x="84" y="14" width="72" height="28" rx="4" class="bad"/><text x="120" y="33" class="mid small">mesh</text>
+      <path d="M42,76L92,46M120,76V46M198,76L148,46" class="arrow dashed"/>
+    </svg>
+    <h4>Several objects vanish at once</h4>
+    <p><code>destroyMesh</code> was called while entities still used the mesh. They stay alive and draw nothing.</p>
+    <p class="cost"><b>Fix:</b> destroy the entities first, then the mesh they share.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Memory use grows with every frame: each bar is one buffer higher than the one before.">
+      <rect x="28"  y="88" width="30" height="18" class="mem"/>
+      <path d="M76,88h30v18h-30zM76,68h30v18h-30z" class="mem"/>
+      <path d="M124,88h30v18h-30zM124,68h30v18h-30zM124,48h30v18h-30z" class="mem"/>
+      <path d="M172,88h30v18h-30zM172,68h30v18h-30zM172,48h30v18h-30zM172,28h30v18h-30z" class="mem"/>
+      <line x1="16" y1="108" x2="224" y2="108" class="surface"/>
+      <text x="43" y="123" class="mid small">frame 1</text><text x="91" y="123" class="mid small">2</text><text x="139" y="123" class="mid small">3</text><text x="187" y="123" class="mid small">4</text>
+    </svg>
+    <h4>Memory grows every frame</h4>
+    <p><code>createBuffer</code> is called in the loop. It makes a new buffer each time, also for an equal description.</p>
+    <p class="cost"><b>Fix:</b> create it once, and change its data with <code>fillBuffer</code>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program asks for the Metal backend, but the build has only Vulkan. The place for Metal is empty.">
+      <rect x="70" y="12" width="100" height="28" rx="4" class="cpu"/><text x="120" y="31" class="mid small">rhi::Device</text>
+      <rect x="20"  y="82" width="84" height="30" rx="4" class="cpu"/><text x="62" y="101" class="mid small">Vulkan</text>
+      <rect x="136" y="82" width="84" height="30" rx="4" class="ghost"/><text x="178" y="101" class="mid small t-faint">Metal</text>
+      <line x1="140" y1="40" x2="172" y2="78" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="190" y="62" class="mid small t-bad">not built</text>
+    </svg>
+    <h4>The program stops at the start</h4>
+    <p><code>preferredBackend</code> names a backend that this build does not have. The log says which build option is missing.</p>
+    <p class="cost"><b>Fix:</b> build with the option, or pick another backend. Always check <code>running()</code> after you create the engine.</p>
+  </div>
 </div>
 
-<p>An entity without a valid material, or a sub-mesh without one, draws with the default material: <code>getMaterial</code> resolves an invalid handle to it. On the GPU each entity becomes one instance row per sub-mesh, and a material becomes one row that names its textures by <a href="bindless.html">bindless</a> slot. <a href="gpu-scene.html">The GPU scene tables</a> (stop 3) show how these objects reach the GPU. <a href="asset-streaming.html">Streaming assets in the background</a> shows how meshes and textures load, and <a href="mesh-simplification.html">Mesh simplification</a> how a mesh gets its LODs.</p>
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
 
-<h2 id="examples"><span class="n">7</span>Follow the examples</h2>
+<p>Answer first, then open.</p>
 
-<p>Each example puts a few parts of the engine to work. The pictures show what each one draws. The table lists the engine parts it uses and the pages to read next to its <code>main.cpp</code>.</p>
+<details class="quiz">
+  <summary>You place 100 crates, all with the mesh of the example. How many bytes of geometry, and how many bytes of instance rows, does a frame need?</summary>
+  <p>1&nbsp;880 bytes of geometry, as for one crate: the mesh is there once, and each entity only names it. The rows are for each entity: 100 · 164 = 16&nbsp;400 bytes. With a mesh of its own for each crate, the geometry would be 188&nbsp;000 bytes.</p>
+</details>
+
+<details class="quiz">
+  <summary>You create an entity and destroy it again before the next <code>render</code>. What does the GPU see of it?</summary>
+  <p>Nothing. <code>createEntity</code> stops at <code>Renderer</code>: the entity only waits there for its row. When the next frame starts, <code>Renderer</code> finds that the handle no longer fits and drops it. No byte went to the GPU.</p>
+</details>
+
+<details class="quiz">
+  <summary>A new graphics API comes out, and you want RASM to run on it. Which layers do you write, and what must the examples change?</summary>
+  <p>One new folder in <code>src/rhi/</code>, with classes that implement <code>rhi::Device</code>, its command buffer, queue and swapchain, one more case in <code>rhi::createDevice</code>, and the shaders compiled for that API. The examples only pick the new backend. If the API lacks something the others have, the layer above asks for that fact and takes another way: Metal and WebGPU have no draw that reads its count from the GPU, and the lab shows the other call.</p>
+</details>
+
+<h2 id="examples"><span class="n">10</span>Follow the examples</h2>
+
+<p>Each example is one program about a few parts of the engine. Start with these three.</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -616,7 +727,7 @@
       <line x1="44" y1="96" x2="186" y2="96" class="arrow hot" marker-end="url(#ah-hot)"/>
     </svg>
     <h4><code>01_render_graph</code></h4>
-    <p>The scene into a render target, a fading trail from last frame's image, a pass with two color outputs, then the swapchain. Two of the targets share memory.</p>
+    <p>Passes of its own: the scene into a texture, then a trail made from the last frame's image.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Three different models next to each other on the ground: a round one, a faceted one and a tall one.">
@@ -630,138 +741,59 @@
   </div>
 </div>
 
-<div class="vgrid two">
-  <div class="vcard">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A large grid of small cubes. A few of them are turned, and one is highlighted.">
-      <path d="M32,16h12v12h-12zM56,16h12v12h-12zM80,16h12v12h-12zM104,16h12v12h-12zM128,16h12v12h-12zM152,16h12v12h-12zM176,16h12v12h-12zM200,16h12v12h-12zM224,16h12v12h-12zM248,16h12v12h-12zM272,16h12v12h-12zM32,40h12v12h-12zM56,40h12v12h-12zM104,40h12v12h-12zM128,40h12v12h-12zM152,40h12v12h-12zM176,40h12v12h-12zM200,40h12v12h-12zM224,40h12v12h-12zM248,40h12v12h-12zM272,40h12v12h-12zM32,64h12v12h-12zM56,64h12v12h-12zM80,64h12v12h-12zM104,64h12v12h-12zM128,64h12v12h-12zM152,64h12v12h-12zM200,64h12v12h-12zM224,64h12v12h-12zM248,64h12v12h-12zM272,64h12v12h-12zM32,88h12v12h-12zM56,88h12v12h-12zM80,88h12v12h-12zM104,88h12v12h-12zM152,88h12v12h-12zM176,88h12v12h-12zM200,88h12v12h-12zM224,88h12v12h-12zM272,88h12v12h-12zM32,112h12v12h-12zM56,112h12v12h-12zM80,112h12v12h-12zM104,112h12v12h-12zM128,112h12v12h-12zM152,112h12v12h-12zM176,112h12v12h-12zM200,112h12v12h-12zM224,112h12v12h-12zM248,112h12v12h-12zM272,112h12v12h-12z" class="solid"/>
-      <polygon points="86,37 95,46 86,55 77,46" class="accent"/>
-      <polygon points="182,61 191,70 182,79 173,70" class="accent"/>
-      <polygon points="254,85 263,94 254,103 245,94" class="accent"/>
-      <rect x="128" y="88" width="12" height="12" class="light"/>
-    </svg>
-    <h4><code>03_instances</code></h4>
-    <p>10 000 cubes. A few spin, new ones appear, one material pulses. Culling runs on the compute queue.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A compute pass writes particle positions into a buffer. A draw reads the buffer and draws the particles as moving points.">
-      <rect x="14" y="14" width="96" height="30" rx="15" class="shader"/><text x="62" y="34" class="mid small">compute pass</text>
-      <line x1="62" y1="44" x2="62" y2="88" class="arrow shader flowing" marker-end="url(#ah-shader)"/>
-      <rect x="14" y="92" width="130" height="30" class="mem"/>
-      <path d="M40,92V122M66,92V122M92,92V122M118,92V122" class="grid"/>
-      <text x="79" y="136" class="mid small">4096 particles</text>
-      <line x1="144" y1="107" x2="178" y2="107" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
-      <rect x="182" y="14" width="124" height="108" class="paper"/>
-      <circle cx="204" cy="40" r="3" class="accent"/><circle cx="232" cy="30" r="3" class="accent"/><circle cx="268" cy="44" r="3" class="accent"/><circle cx="290" cy="30" r="3" class="accent"/>
-      <circle cx="216" cy="70" r="3" class="accent"/><circle cx="250" cy="62" r="3" class="accent"/><circle cx="284" cy="76" r="3" class="accent"/><circle cx="200" cy="100" r="3" class="accent"/>
-      <circle cx="236" cy="96" r="3" class="accent"/><circle cx="266" cy="106" r="3" class="accent"/><circle cx="294" cy="100" r="3" class="accent"/>
-      <path d="M222,74l10,8M256,58l10,-8M240,100l12,2" class="arrow hot"/>
-    </svg>
-    <h4><code>04_compute</code></h4>
-    <p>A compute pass moves 4096 particles in a buffer that a draw then reads.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A city skyline at night: buildings of different heights with lit windows, and small cars on the road in front.">
-      <rect x="14"  y="60" width="34" height="58" class="solid"/>
-      <rect x="52"  y="34" width="30" height="84" class="solid"/>
-      <rect x="86"  y="72" width="40" height="46" class="solid"/>
-      <rect x="130" y="20" width="28" height="98" class="solid"/>
-      <rect x="162" y="52" width="38" height="66" class="solid"/>
-      <rect x="204" y="80" width="30" height="38" class="solid"/>
-      <rect x="238" y="42" width="32" height="76" class="solid"/>
-      <rect x="274" y="66" width="32" height="52" class="solid"/>
-      <path d="M20,68h4v4h-4zM29,68h4v4h-4zM38,68h4v4h-4zM20,79h4v4h-4zM29,79h4v4h-4zM38,79h4v4h-4zM20,101h4v4h-4zM29,101h4v4h-4zM38,101h4v4h-4zM58,42h4v4h-4zM67,42h4v4h-4zM58,53h4v4h-4zM67,75h4v4h-4zM58,86h4v4h-4zM101,80h4v4h-4zM101,91h4v4h-4zM110,91h4v4h-4zM92,102h4v4h-4zM101,102h4v4h-4zM145,28h4v4h-4zM136,39h4v4h-4zM145,61h4v4h-4zM136,72h4v4h-4zM136,83h4v4h-4zM145,83h4v4h-4zM136,94h4v4h-4zM136,105h4v4h-4zM145,105h4v4h-4zM177,60h4v4h-4zM186,60h4v4h-4zM168,71h4v4h-4zM177,71h4v4h-4zM168,82h4v4h-4zM177,82h4v4h-4zM186,82h4v4h-4zM177,93h4v4h-4zM186,93h4v4h-4zM177,104h4v4h-4zM219,88h4v4h-4zM210,99h4v4h-4zM219,99h4v4h-4zM244,61h4v4h-4zM253,61h4v4h-4zM244,72h4v4h-4zM253,72h4v4h-4zM244,83h4v4h-4zM280,74h4v4h-4zM289,74h4v4h-4zM280,96h4v4h-4z" class="light"/>
-      <line x1="10" y1="120" x2="310" y2="120" class="surface"/>
-      <rect x="40" y="126" width="14" height="6" rx="2" class="accent"/><rect x="118" y="126" width="14" height="6" rx="2" class="accent"/><rect x="176" y="126" width="14" height="6" rx="2" class="accent"/><rect x="262" y="126" width="14" height="6" rx="2" class="accent"/>
-    </svg>
-    <h4><code>05_city</code></h4>
-    <p>A night city of about 146 000 instances. 5000 cars move every frame.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A light on the upper left shines on a duck, two pillars and a turned cube. Each one casts a shadow on the ground to its right.">
-      <circle cx="26" cy="22" r="10" class="light"/>
-      <line x1="38" y1="30" x2="74" y2="58" class="arrow light" marker-end="url(#ah-light)"/>
-      <polygon points="92,116 132,116 150,126 104,126" class="shade"/>
-      <polygon points="152,116 166,116 196,126 176,126" class="shade"/>
-      <polygon points="206,116 220,116 250,126 230,126" class="shade"/>
-      <polygon points="268,116 296,116 312,126 282,126" class="shade"/>
-      <ellipse cx="78" cy="102" rx="18" ry="14" class="solid"/><circle cx="92" cy="84" r="8" class="solid"/><polygon points="99,81 109,85 99,88" class="solid"/>
-      <rect x="152" y="46" width="14" height="70" class="solid"/>
-      <rect x="206" y="46" width="14" height="70" class="solid"/>
-      <polygon points="268,74 290,84 280,106 258,96" class="solid"/>
-      <line x1="10" y1="116" x2="310" y2="116" class="surface"/>
-    </svg>
-    <h4><code>06_shadows</code></h4>
-    <p>A duck, pillars and a spinning cube with cascaded shadows from the sun, then a vignette pass and the tone map. No barrier in the example.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 320 140" role="img" aria-label="At night, a spot light on the upper left throws a duck's shadow on a wall, and a small lantern on the right lights the ground around it, with a turning cube's shadow pointing away from it.">
-      <rect x="40" y="20" width="270" height="70" class="solid"/>
-      <circle cx="22" cy="18" r="8" class="light"/>
-      <path d="M22,18 L120,110 L60,124 Z" class="light"/>
-      <ellipse cx="160" cy="62" rx="20" ry="16" class="shade"/>
-      <ellipse cx="110" cy="104" rx="16" ry="12" class="solid"/><circle cx="122" cy="88" r="7" class="solid"/><polygon points="128,85 137,89 128,92" class="solid"/>
-      <circle cx="262" cy="104" r="5" class="light"/>
-      <polygon points="214,98 232,98 232,116 214,116" class="solid"/>
-      <polygon points="214,116 232,116 150,132 120,132" class="shade"/>
-      <line x1="10" y1="116" x2="310" y2="116" class="surface"/>
-    </svg>
-    <h4><code>07_lights</code></h4>
-    <p>A weak moon, a spot lamp and a point lantern, each with its own shadow, read by one view: cascades, a perspective map and a cube map.</p>
-  </div>
-</div>
-
 <div class="table-wrap">
 <table>
-  <tr><th>Example</th><th>Parts it uses</th><th>Read</th></tr>
-  <tr><td><code>00_hello_scene</code></td><td><code>loadMesh</code>, <code>loadTexture</code>, <code>createEntity</code>, <code>render</code></td><td><a href="frame-loop.html">stop 2</a>, <a href="gpu-scene.html">stop 3</a>, <a href="gpu-driven.html">GPU-driven rendering</a></td></tr>
-  <tr><td><code>01_render_graph</code></td><td><code>RenderGraph</code>, <code>createRenderTarget</code>, <code>addScenePasses</code>, <code>createPipeline</code></td><td><a href="render-graphs.html">Render graphs</a>, <a href="memory-aliasing.html">Transient memory</a>, <a href="temporal-history.html">History buffers</a>, <a href="multiple-render-targets.html">Multiple render targets</a></td></tr>
-  <tr><td><code>02_gltf</code></td><td><code>loadGLTF</code>, sub-meshes, material rows</td><td><a href="asset-streaming.html">Streaming assets</a>, <a href="pbr.html">PBR</a>, <a href="bindless.html">Bindless</a></td></tr>
-  <tr><td><code>03_instances</code></td><td><code>createMesh</code>, <code>updateTransform</code>, <code>updateMaterial</code>, <code>EngineConfig::asyncCompute</code></td><td><a href="gpu-scene.html">stop 3</a>, <a href="gpu-memory.html">GPU memory and uploads</a>, <a href="async-compute.html">Async compute</a></td></tr>
-  <tr><td><code>04_compute</code></td><td><code>addComputePass</code>, <code>createComputePipeline</code></td><td><a href="device-addresses.html">Buffer device addresses</a>, <a href="gpu-sync.html">GPU synchronization</a></td></tr>
-  <tr><td><code>05_city</code></td><td>culling, Hi-Z, LODs, <code>fillTexture</code></td><td><a href="frustum-culling.html">Frustum</a> and <a href="occlusion-culling.html">occlusion culling</a>, <a href="lod-selection.html">LOD selection</a></td></tr>
-  <tr><td><code>06_shadows</code></td><td><code>addShadowPasses</code> with <code>ShadowDesc</code>, <code>addScenePasses</code> with the <code>SceneShadow</code>, <code>readDepth</code> on depth-only targets, <code>addToneMapPass</code></td><td><a href="shadow-mapping.html">Shadow mapping</a>, <a href="render-graphs.html">Render graphs</a>, <a href="tone-mapping.html">Tone mapping</a></td></tr>
-  <tr><td><code>07_lights</code></td><td><code>LightType::SPOT</code>, <code>addShadowPasses</code> for directional, spot and point lights, <code>addScenePasses</code> with three shadows</td><td><a href="local-light-shadows.html">Spot and point light shadows</a>, <a href="pbr.html">PBR</a></td></tr>
-  <tr><td><code>11_many_lights</code></td><td>1024 moving point and spot lights (<code>updateLight</code>), <code>EngineConfig::clusteredLighting</code>, <code>FrameStats</code></td><td><a href="clustered-lighting.html">Clustered lighting</a></td></tr>
-  <tr><td><code>23_large_world</code></td><td>double <code>Transform</code> and <code>Light</code> positions 6370 km from the origin, in a local east-up-south frame, with the sky turned into it (<code>SceneEnvironment::orientation</code>) and a free-fly camera around the local up (<code>FreeFly::up</code>); <code>--compare</code> checks it against the same scene at the origin</td><td><a href="large-world-precision.html">Large worlds</a>, <a href="cascaded-shadows.html">Cascaded shadows</a>, <a href="taa.html">TAA</a></td></tr>
-  <tr><td><code>34_cooked_assets</code></td><td><code>rasm_cook_assets</code> in its build, <code>EngineConfig::cookedRoot</code> and <code>cookedOnly</code>; <samp>--source</samp> loads the sources to compare, <samp>--measure</samp> prints the load time</td><td><a href="asset-cooking.html">Asset cooking</a>, <a href="asset-streaming.html">Streaming assets</a></td></tr>
-  <tr><td><code>35_scene_file</code></td><td><code>saveMeshFile</code>, <code>saveScene</code>, then <code>loadScene</code> in a fresh engine: the two frames and the two saved files are compared; <samp>--cooked</samp> loads the same file with a package</td><td><a href="scene-files.html">Scene files</a></td></tr>
-  <tr><td><code>24_map_tiles</code></td><td><code>TileStreamer</code>: a 32 km quadtree of terrain tiles and glTF landmarks under a 48 MiB budget, parents in place of children on their way, a map view</td><td><a href="tile-streaming.html">Tile streaming</a>, <a href="lod-selection.html">LOD selection</a>, <a href="multiple-views.html">Many views</a></td></tr>
+  <tr><th>Then</th><th>What it shows</th><th>Read</th></tr>
+  <tr><td><code>03_instances</code></td><td>10&nbsp;000 cubes from one mesh; some move, new ones appear</td><td><a href="gpu-scene.html">The GPU scene tables</a></td></tr>
+  <tr><td><code>04_compute</code></td><td>a compute pass moves particles that a draw then reads</td><td><a href="device-addresses.html">Buffer device addresses</a>, <a href="gpu-sync.html">GPU synchronization</a></td></tr>
+  <tr><td><code>05_city</code></td><td>a night city: culling and levels of detail</td><td><a href="frustum-culling.html">Frustum culling</a>, <a href="occlusion-culling.html">Occlusion culling</a>, <a href="lod-selection.html">LOD selection</a></td></tr>
+  <tr><td><code>06_shadows</code></td><td>shadows of the sun, in a render graph of its own</td><td><a href="shadow-mapping.html">Shadow mapping</a>, <a href="render-graphs.html">Render graphs</a></td></tr>
+  <tr><td><code>11_many_lights</code></td><td>1024 moving lights</td><td><a href="clustered-lighting.html">Clustered lighting</a></td></tr>
+  <tr><td><code>23_large_world</code></td><td>a scene 6370 km from the origin</td><td><a href="large-world-precision.html">Large worlds</a></td></tr>
+  <tr><td><code>24_map_tiles</code></td><td>a map 32 km wide that loads as you move, also in a web page</td><td><a href="tile-streaming.html">Tile streaming</a></td></tr>
+  <tr><td><code>34_cooked_assets</code></td><td>models and textures prepared at build time</td><td><a href="asset-cooking.html">Asset cooking</a></td></tr>
+  <tr><td><code>35_scene_file</code></td><td>a level saved to a file and loaded again</td><td><a href="scene-files.html">Scene files</a></td></tr>
+  <tr><td><code>40_web_model</code></td><td>one glTF model, in a window or in a web page</td><td><a href="webgpu.html">WebGPU</a></td></tr>
 </table>
 </div>
 
-<p>Every example sets <code>enableValidation</code>, <code>assetRoot</code> and <code>shaderDir</code>, so it runs from any folder and picks up shader edits at its next start. A new one is added with <code>rasm_add_example</code> in <code>examples/CMakeLists.txt</code>.</p>
-
-<h2 id="code"><span class="n">8</span>Where it lives in code</h2>
+<h2 id="code"><span class="n">11</span>Where it lives in code</h2>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Handles, <code>HandlePool</code></td><td><code>include/rasm/handle.h</code>, <code>src/core/handle.cpp</code></td></tr>
-  <tr><td>The registry</td><td><code>Renderer::Registry</code> in <code>include/rasm/engine.h</code></td></tr>
-  <tr><td>Create CPU objects</td><td><code>src/scene/scene.cpp</code>, <code>src/scene/entity.cpp</code>, <code>src/scene/camera.cpp</code>, <code>src/scene/light.cpp</code>, <code>src/assets/mesh.cpp</code>, <code>src/assets/material.cpp</code></td></tr>
-  <tr><td>Handle → GPU object tables</td><td><code>RenderContext::Impl</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Descriptors</td><td><code>include/rasm/render/resource.h</code></td></tr>
-  <tr><td>Dedup hashes</td><td><code>src/rhi/resource.cpp</code></td></tr>
-  <tr><td>Texture layouts</td><td><code>TextureStates</code> in <code>src/rhi/textureStates.cpp</code>, used by <code>RenderContext::transitionImageLayout</code></td></tr>
+  <tr><td>The tables of scene objects</td><td><code>Renderer::Registry</code> in <code>include/rasm/renderer.h</code></td></tr>
+  <tr><td>The tables of GPU objects</td><td><code>RenderContext::Impl</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>The three calls of the example</td><td><code>Renderer::createMesh</code> in <code>src/assets/mesh.cpp</code>, <code>Renderer::createEntity</code> in <code>src/scene/entity.cpp</code>, <code>ViewGraph::render</code> in <code>src/renderer/viewGraph.cpp</code></td></tr>
+  <tr><td>A mesh's bytes on their way</td><td><code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code>, <code>UploadManager</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
   <tr><td>Pick the backend</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code></td></tr>
-  <tr><td>Source list</td><td><code>target_sources(rasm ...)</code> in <code>src/CMakeLists.txt</code>: <code>.cpp</code> files; every header in <code>include/</code> is found by a glob and installed</td></tr>
-  <tr><td>Examples</td><td>one folder each, such as <code>examples/05_city/main.cpp</code>, listed with <code>rasm_add_example</code> in <code>examples/CMakeLists.txt</code></td></tr>
+  <tr><td>Descriptions and their hashes</td><td><code>include/rasm/render/resource.h</code>, <code>src/rhi/resource.cpp</code></td></tr>
+  <tr><td>An example's canvas, files and mouse in a page</td><td><code>examples/webPage.h</code></td></tr>
+  <tr><td>The two libraries and their files</td><td><code>src/CMakeLists.txt</code></td></tr>
 </table>
 </div>
 
-<h2 id="rules"><span class="n">9</span>Rules when you change it</h2>
+<h2 id="rules"><span class="n">12</span>Rules when you change it</h2>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>A public header never includes a private header or a backend or third-party header (except glm). Forward-declare, or use a private <code>Impl</code>.</li>
-    <li>A new field in <code>ShaderDesc</code>, <code>PipelineDesc</code> or <code>BindlessDescriptorSetLayoutDesc</code> must also be folded into its hash in <code>src/rhi/resource.cpp</code>.</li>
-    <li><code>createBuffer</code> and <code>createTexture</code> always make a new resource. Cache at the asset level if you want sharing, and destroy what you replace.</li>
-    <li>A new part gets its own <code>.h</code>/<code>.cpp</code> pair in its layer's folder, and its <code>.cpp</code> goes into <code>target_sources(rasm ...)</code> in <code>src/CMakeLists.txt</code>. A header in <code>include/rasm/</code> needs no list entry: it is found and installed by itself.</li>
-    <li>A new dependency linked to <code>rasm</code> also needs a <code>find_dependency</code> line in <code>cmake/rasmConfig.cmake.in</code>, because <code>rasm</code> is a static library.</li>
-    <li>No templates in RASM code. <code>Handle</code> in <code>rasm/handle.h</code> is the only exception.</li>
+    <li>A layer calls only downward. Code above a backend's folder assumes no backend's numbers: it asks <code>Device::getFacts</code>.</li>
+    <li>A public header includes only the standard library, glm and other public headers. Name a private type and hold it through a pointer.</li>
+    <li>A new field in <code>ShaderDesc</code>, <code>PipelineDesc</code> or <code>BindlessDescriptorSetLayoutDesc</code> also goes into its hash in <code>src/rhi/resource.cpp</code>.</li>
+    <li>A new part gets its own <code>.h</code>/<code>.cpp</code> pair in its layer's folder. In <code>src/CMakeLists.txt</code> its <code>.cpp</code> goes to <code>rasm_renderer</code>, or to <code>rasm</code> for the <code>Engine</code>, SDL and the file loaders.</li>
+    <li>A new library that either one links also needs a <code>find_dependency</code> line in <code>cmake/rasmConfig.cmake.in</code>: both are static, so a program that uses them links it too.</li>
   </ul>
 </div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>The next stops of this tour: <a href="frame-loop.html">One frame, step by step</a>, then <a href="gpu-scene.html">The GPU scene tables</a>.</li>
+  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>: what the four APIs share. Then a page for each: <a href="vulkan-loader.html">Vulkan's loader</a>, <a href="d3d12.html">Direct3D 12</a>, <a href="metal.html">Metal</a>, <a href="webgpu.html">WebGPU</a>.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/webgpu/">WebGPU</a>: the standard a browser follows.</li>
+  <li>Emscripten, <a href="https://emscripten.org/docs/introducing_emscripten/about_emscripten.html">About Emscripten</a>: how a C++ program becomes a web page.</li>
+</ul>
 
 </main>
 </div>

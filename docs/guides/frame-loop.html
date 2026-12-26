@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="src/renderer/environmentBake.cpp width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>One Frame · RASM</title>
-<meta name="description" content="Renderer::render, beginFrame, the scene passes and endFrame step by step: two frame slots, the timeline fences, swapchain acquire, one command buffer or a few batches with async compute, submit and present, skipped frames, resize, and where loads, scene sync, stats and culling run.">
-<meta name="rasm-sources" content="src/renderer/ui.cpp src/renderer/renderer.cpp src/renderer/environmentBake.cpp include/rasm/renderer.h include/rasm/types.h include/rasm/window.h include/rasm/render/renderContext.h src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/renderer/toneMap.cpp src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/vulkan/vulkanSwapchain.h src/rhi/vulkan/vulkanQueue.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/renderer/readback.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/viewGraph.h src/renderer/viewGraph.cpp src/renderer/frameStats.cpp src/renderer/frameStats.h src/renderer/statsOverlay.cpp src/renderer/renderGraph.cpp include/rasm/render/renderGraph.h src/rhi/textureStates.h src/rhi/textureStates.cpp src/rhi/device.h">
+<meta name="description" content="One frame of RASM step by step, from the input to the present: the loads, the fence wait of the frame slot, the scene sync, acquire, the passes, submit and present. Where the CPU waits with vsync on, with vsync off and in a web page, a worked example with times, async compute batches, skipped frames, and where each job runs.">
+<meta name="rasm-sources" content="src/renderer/renderer.cpp src/renderer/viewGraph.cpp src/renderer/viewGraph.h src/renderer/renderGraph.cpp src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/animation.cpp src/renderer/ui.cpp src/renderer/environmentBake.cpp src/renderer/toneMap.cpp src/renderer/readback.cpp src/renderer/frameStats.cpp src/renderer/frameStats.h src/renderer/statsOverlay.cpp src/assets/assetLoader.cpp include/rasm/renderer.h include/rasm/types.h include/rasm/window.h include/rasm/render/renderContext.h include/rasm/render/renderGraph.h src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/device.h src/rhi/device.cpp src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/vulkan/vulkanSwapchain.h src/rhi/vulkan/vulkanQueue.cpp src/rhi/metal/metalSwapchain.cpp src/rhi/d3d12/d3d12Swapchain.cpp src/rhi/webgpu/webgpuSwapchain.cpp src/platform/sdlPlatform.cpp src/platform/platform.h examples/exampleArgs.h examples/webPage.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -19,11 +19,8 @@
     <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
     <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
-    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
-    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
     <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
-    <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
   </defs>
 </svg>
 
@@ -33,33 +30,29 @@
 
 <p class="eyebrow">Engine tour</p>
 <h1>One frame, step by step</h1>
-<p class="lead">A frame is <code>beginFrame</code>, some passes, and <code>endFrame</code>. By default all passes go into one command buffer, and the frame has one submit. With async compute on, the frame is a few batches on two queues, each with its own command buffer and submit. The CPU records the next frame while the GPU still runs the last one, so there are two frame slots. A timeline fence per queue tells the CPU when a slot is free again.</p>
-<p>This is stop 2 of the engine tour, after <a href="big-picture.html">the big picture</a>. It walks one frame of RASM and shows where each job runs. The ideas under it have their own guides: <a href="frames-in-flight.html">frames in flight</a>, <a href="swapchain.html">the swapchain</a>, <a href="gpu-sync.html">barriers and layouts</a>, and <a href="gpu-driven.html">indirect draws</a>.</p>
+<p class="lead">Everything that happens between two presents. The CPU prepares a frame in eight steps: it waits for its turn, rewrites its own set of buffers, records the passes and submits them. The GPU runs them while the CPU already prepares the next frame. This is stop 2 of the engine tour, after <a href="big-picture.html">the big picture</a>.</p>
 
-<div class="legend">
-  <span><i class="cpu"></i>CPU work</span>
-  <span><i class="gpu"></i>GPU work</span>
-  <span><i class="mem"></i>GPU buffer</span>
-  <span><i class="shader"></i>shader entry point</span>
+<div class="before">
+  <p><b>This page answers</b> In which order does RASM do the work of a frame, where does the CPU wait, and where does a new job belong?</p>
+  <p><b>Read first</b> <a href="frames-in-flight.html">Frames in flight</a> (why there are two frame slots, and what a fence is) and <a href="swapchain.html">The swapchain</a> (the images a window shows). <a href="render-graphs.html">Render graphs</a> helps with step 6.</p>
 </div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li><code>Renderer::render</code> runs a render graph (<code>ViewGraph::render</code>): <code>beginFrame</code>, the scene passes from <code>addScenePasses</code> into a 16-bit float target, the <code>Tone Map</code> pass from <code>addToneMapPass</code> into the swapchain, with <code>EngineConfig::ui</code> the <code>UI</code> pass from <code>addUiPass</code> over it, <code>endFrame</code>. With a list of views, each view has its own target and tone map (<a href="multiple-views.html">Many views of one scene</a>).</li>
-    <li>The scene passes are <code>Cull 1</code>, <code>Scene 1</code>, <code>Hi-Z</code>, <code>Cull 2</code>, <code>Scene 2</code> (only <code>Cull</code> and <code>Scene</code> without occlusion culling), then <code>Transparent</code>, which draws the see-through materials back to front. The graph puts the barriers between them.</li>
-    <li><code>frameCount</code> is the <b>slot</b> (0 or 1), not a frame counter. <code>MAX_FRAMES_IN_FLIGHT</code> = 2.</li>
-    <li>Each graphics submit signals the next value of <code>frameFence</code>, and each compute submit the next value of <code>computeFence</code>. Before a slot is reused, <code>beginFrame</code> waits for the values its last submits signaled.</li>
-    <li>With <code>EngineConfig::asyncCompute</code>, <code>Cull 1</code>, <code>Hi-Z</code> and <code>Cull 2</code> run on the compute queue, and the frame is four batches, submitted together at the end (<a href="#batches">below</a>). It is off by default.</li>
-    <li>Everything that rewrites a slot's buffers runs right after that wait: frame stats, the overlay text or the UI (<code>buildUi</code>, which also runs the application's UI callback), <code>syncGpuScene</code>.</li>
-    <li><code>beginFrame</code> returns false to skip a frame (minimized, swapchain out of date). Then record nothing and do not call <code>endFrame</code>.</li>
+    <li>A frame is <code>beginFrame</code> (steps 1 to 5, and the start of recording), the passes (step 6) and <code>endFrame</code> (steps 7 and 8). <code>Renderer::render</code> calls all three.</li>
+    <li>There are two <b>frame slots</b> (<code>MAX_FRAMES_IN_FLIGHT</code>): two sets of the buffers that change every frame. <code>frameCount</code> is the slot, 0 or 1. It is not a frame counter.</li>
+    <li>Each frame's submit signals the next value of a <b>fence</b>. Before the CPU writes a slot, it waits for the value that the slot's last frame signals.</li>
+    <li>Everything that writes a slot's buffers runs after that wait: the stats, the UI and <code>syncGpuScene</code>.</li>
+    <li>The CPU has three places to wait: the fence, the display's image, and, in a web page, the browser's next frame.</li>
+    <li><code>beginFrame</code> returns false to skip a frame. Then record nothing, and do not call <code>endFrame</code>.</li>
   </ul>
 </div>
 
 <h2 id="ways"><span class="n">1</span>Three ways to run a frame</h2>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 196" role="img" aria-label="Renderer::render builds a render graph with the scene passes and the tone-map pass once and runs it with RenderGraph::execute. RenderGraph::execute and a manual frame both call beginFrame first and endFrame last, with passes in between.">
+  <svg viewBox="0 0 760 196" role="img" aria-label="Renderer::render polls the events, follows the window's size, keeps or builds one render graph and runs it with RenderGraph::execute. RenderGraph::execute and a manual frame both call beginFrame first and endFrame last, with passes in between.">
     <rect x="10" y="10" width="236" height="176" rx="8" class="zone"/>
     <text x="24" y="32" class="title mono">render(scene, camera)</text>
     <rect x="262" y="10" width="236" height="176" rx="8" class="zone"/>
@@ -67,13 +60,12 @@
     <rect x="514" y="10" width="236" height="176" rx="8" class="zone"/>
     <text x="528" y="32" class="title">Your own frame</text>
 
-    <rect x="24" y="44" width="208" height="26" rx="4" class="cpu"/><text x="128" y="61" class="mid mono">ViewGraph::render</text>
+    <rect x="24" y="44" width="208" height="26" rx="4" class="cpu"/><text x="128" y="61" class="mid small">events, window size (steps 1, 2)</text>
     <rect x="24" y="76" width="208" height="58" rx="4" class="ghost"/>
-    <text x="128" y="98" class="mid small">first frame, or new views or sizes:</text>
-    <text x="128" y="114" class="mid small">a new graph + addScenePasses</text>
-    <text x="128" y="128" class="mid small">+ addToneMapPass</text>
+    <text x="128" y="98" class="mid small">new views or sizes:</text>
+    <text x="128" y="114" class="mid small">build a new graph</text>
     <rect x="24" y="148" width="208" height="26" rx="4" class="cpu"/><text x="128" y="165" class="mid mono">graph.execute(camera)</text>
-    <path d="M232,161 H252 V44 H260" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M232,161 H252 V57 H274" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="276" y="44" width="208" height="26" rx="4" class="cpu"/><text x="380" y="61" class="mid mono">beginFrame(camera)</text>
     <rect x="276" y="76" width="208" height="58" rx="4" class="ghost"/>
@@ -87,111 +79,88 @@
     <text x="632" y="114" class="mid small">your own draws, endPass</text>
     <rect x="528" y="148" width="208" height="26" rx="4" class="cpu"/><text x="632" y="165" class="mid mono">endFrame()</text>
   </svg>
-  <figcaption>All three use the same frame functions. <code>render</code> keeps one graph and builds it again only when a view (scene, camera, output, settings) or a view's size in pixels changes; before that it polls the events and recreates a resized swapchain, so the views take the new size in the same frame. The stepper below walks that frame. Only graph passes draw the scene: an app with its own graph calls <code>addScenePasses</code> and <code>addToneMapPass</code> itself (<a href="render-graphs.html#in-rasm">render graphs</a>).</figcaption>
+  <figcaption>All three use the same frame functions. <code>render</code> (<code>ViewGraph::render</code>) keeps one graph and builds it again only when its views or their sizes in pixels change (<a href="multiple-views.html">many views</a>). Only graph passes draw a scene, so an application with its own graph calls <code>addScenePasses</code> and <code>addToneMapPass</code> itself.</figcaption>
 </figure>
 
-<h2 id="steps"><span class="n">2</span>One frame, step by step</h2>
+<h2 id="steps"><span class="n">2</span>The eight steps</h2>
 
-<p>This is frame 7 of an app that calls <code>render(scene, camera)</code> with occlusion culling on and async compute off (the defaults). Frame 7 uses slot 0. Click through the steps (or use the arrow keys). The strip at the top of each picture shows where we are.</p>
+<p>This is frame 7 of an application that calls <code>render(scene, camera)</code> with the default settings. It uses slot 0. Click through the steps, or use the arrow keys.</p>
 
 <div class="stepper">
   <div class="step">
     <h4>1. Input and finished loads</h4>
-    <svg viewBox="0 0 730 268" role="img" aria-label="pollEvents, once per frame, applies the frame's input events, from the application and the platform, and the camera given to beginFrame is moved with them unless its controller is NONE. finishLoads publishes the loads whose copies the GPU has, then fills finished background loads until 4 ms are spent, sending their copies to the transfer queue at once; the load that crosses 4 ms still finishes its step, the next waits for the next frame.">
-      <!--strip 0-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="8" y="6" width="102" height="32" rx="7" class="hot"/><text x="59" y="26" class="mid small title">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="ghost"/><text x="161" y="26" class="mid small t-faint">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="ghost"/><text x="263" y="26" class="mid small t-faint">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="ghost"/><text x="365" y="26" class="mid small t-faint">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="ghost"/><text x="467" y="26" class="mid small t-faint">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="ghost"/><text x="569" y="26" class="mid small t-faint">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
+    <svg viewBox="0 0 730 258" role="img" aria-label="pollEvents measures the time step, takes the input events of the application and the platform, and turns them into camera input, which moves the camera. finishLoads publishes the loads whose copies the GPU has done, then fills finished loads until 4 ms are spent. The load that crosses 4 ms still finishes its part; the next one waits for the next frame.">
+      <path d="M99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="10" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="8" y="6" width="88" height="32" rx="7" class="hot"/><text x="52" y="26" class="mid small title">1 · input</text>
       <rect x="10" y="56" width="340" height="112" rx="6" class="cpu"/>
-      <text x="24" y="78" class="title mono">pollEvents (once per frame)</text>
-      <text x="24" y="100" class="small">deltaTime = fixedDeltaTime, or time since last frame (≤ 0.1 s)</text>
-      <text x="24" y="118" class="small">InputEvents: addInputEvent's + platform's</text>
-      <text x="24" y="136" class="small">W A S D, mouse drag and wheel → CameraInput</text>
-      <text x="24" y="154" class="small">then updateCamera(camera, input), unless NONE</text>
+      <text x="24" y="78" class="title mono">pollEvents, once per frame</text>
+      <text x="24" y="100" class="small">deltaTime: since the last frame, at most 0.1 s</text>
+      <text x="24" y="118" class="small">events of the application, then of the platform</text>
+      <text x="24" y="136" class="small">keys, mouse and wheel → camera input</text>
+      <text x="24" y="154" class="small">the camera's controller moves the camera</text>
       <line x1="350" y1="112" x2="378" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
       <rect x="380" y="56" width="340" height="112" rx="6" class="cpu"/>
-      <text x="394" y="78" class="title mono">finishLoads(false)</text>
+      <text x="394" y="78" class="title mono">finishLoads</text>
       <text x="394" y="100" class="small">publishes loads whose copies are done</text>
-      <text x="394" y="118" class="small">meshes, then textures, in 4 MiB parts</text>
-      <text x="394" y="136" class="small">copies out at once on the transfer queue</text>
-      <text x="394" y="154" class="small">stops once LOAD_BUDGET (4 ms) is spent</text>
+      <text x="394" y="118" class="small">fills decoded meshes, then textures in parts</text>
+      <text x="394" y="136" class="small">sends their copies to the GPU at once</text>
+      <text x="394" y="154" class="small">stops when 4 ms are spent (LOAD_BUDGET)</text>
 
-      <text x="10" y="214" class="small">main-thread time</text>
-      <rect x="120" y="198" width="168" height="26" rx="4" class="cpu"/>
-      <text x="204" y="215" class="mid small">load A</text>
-      <rect x="292" y="198" width="308" height="26" rx="4" class="cpu"/>
-      <text x="400" y="215" class="mid small">load B: still finishes</text>
-      <rect x="610" y="198" width="110" height="26" rx="4" class="ghost"/>
-      <text x="665" y="215" class="mid small t-faint">load C: next frame</text>
-      <line x1="520" y1="188" x2="520" y2="236" class="hot"/>
-      <text x="520" y="252" class="mid small t-hot">4 ms</text>
-      <text x="120" y="252" class="mid small">0 ms</text>
+      <text x="10" y="208" class="small">main-thread time</text>
+      <rect x="120" y="192" width="168" height="26" rx="4" class="cpu"/>
+      <text x="204" y="209" class="mid small">load A</text>
+      <rect x="292" y="192" width="308" height="26" rx="4" class="cpu"/>
+      <text x="400" y="209" class="mid small">load B: still finishes</text>
+      <rect x="610" y="192" width="110" height="26" rx="4" class="ghost"/>
+      <text x="665" y="209" class="mid small t-faint">load C: next frame</text>
+      <line x1="520" y1="182" x2="520" y2="230" class="hot"/>
+      <text x="520" y="246" class="mid small t-hot">4 ms</text>
+      <text x="120" y="246" class="mid small">0 ms</text>
     </svg>
-    <p>F1 shows the stats (<code>showStats</code>: the RASM window with the UI, else the overlay), and F2 steps <code>forcedLod</code> through the LODs and back to the automatic choice (-1). Loads that end together spread over several frames. <code>finishLoads</code> runs before anything binds the bindless set or the geometry pool. A load is drawn once its copies are done, a frame or two after its fill, so no frame waits for copies in flight. See <a href="asset-streaming.html#in-rasm">Streaming assets in the background</a> and <a href="transfer-queue.html#in-rasm">transfer queues</a>.</p>
+    <p>Files are read and decoded on worker threads (<a href="job-system.html#in-rasm">job systems</a>). The main thread only takes the results here, a few milliseconds per frame, so loads that end together do not make one long frame. A load is drawn once its copies are done, some frames later (<a href="asset-streaming.html#in-rasm">streaming</a>). The input is <a href="platform-layer.html">the platform layer</a>'s.</p>
   </div>
 
   <div class="step">
-    <h4>2. Skip checks and resize</h4>
-    <svg viewBox="0 0 730 280" role="img" aria-label="A minimized or zero-size window skips the frame. A resized window or an out-of-date swapchain recreates the swapchain; if that fails the frame is skipped.">
-      <!--strip 1-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="110" y="6" width="102" height="32" rx="7" class="hot"/><text x="161" y="26" class="mid small title">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="ghost"/><text x="263" y="26" class="mid small t-faint">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="ghost"/><text x="365" y="26" class="mid small t-faint">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="ghost"/><text x="467" y="26" class="mid small t-faint">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="ghost"/><text x="569" y="26" class="mid small t-faint">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
+    <h4>2. Can the window show a frame?</h4>
+    <svg viewBox="0 0 730 214" role="img" aria-label="A minimized window or one of zero pixels skips the frame. A resized window or an out-of-date swapchain is recreated first; if that fails, the frame is skipped.">
+      <path d="M10,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="99" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="97" y="6" width="88" height="32" rx="7" class="hot"/><text x="141" y="26" class="mid small title">2 · window</text>
       <rect x="10" y="60" width="210" height="50" rx="6" class="box"/>
       <text x="115" y="81" class="mid">minimized, or</text>
       <text x="115" y="99" class="mid">0 × 0 pixels?</text>
       <rect x="260" y="60" width="210" height="50" rx="6" class="box"/>
-      <text x="365" y="81" class="mid mono">resized or</text>
-      <text x="365" y="99" class="mid mono">swapchainOutOfDate?</text>
+      <text x="365" y="81" class="mid">resized, or the</text>
+      <text x="365" y="99" class="mid">swapchain out of date?</text>
       <rect x="510" y="60" width="210" height="50" rx="6" class="cpu"/>
-      <text x="615" y="90" class="mid">go on to the fence wait</text>
-
+      <text x="615" y="90" class="mid">go on to step 3</text>
       <line x1="220" y1="85" x2="258" y2="85" class="arrow" marker-end="url(#ah)"/>
       <text x="239" y="78" class="mid small">no</text>
       <line x1="470" y1="85" x2="508" y2="85" class="arrow" marker-end="url(#ah)"/>
       <text x="489" y="78" class="mid small">no</text>
-
-      <line x1="115" y1="110" x2="115" y2="148" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="123" y="133" class="small">yes</text>
-      <rect x="10" y="150" width="210" height="40" rx="6" class="ghost"/>
-      <text x="115" y="175" class="mid t-hot">return false (skip)</text>
-
-      <line x1="365" y1="110" x2="365" y2="148" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <text x="373" y="133" class="small">yes</text>
-      <rect x="260" y="150" width="210" height="40" rx="6" class="cpu"/>
-      <text x="365" y="175" class="mid mono">recreateSwapchain()</text>
-      <line x1="365" y1="190" x2="365" y2="224" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="373" y="212" class="small">fails</text>
-      <rect x="260" y="226" width="210" height="40" rx="6" class="ghost"/>
-      <text x="365" y="251" class="mid t-hot">return false (skip)</text>
-      <path d="M470,170 H615 V112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <text x="540" y="164" class="mid small">ok</text>
+      <line x1="115" y1="110" x2="115" y2="150" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="123" y="134" class="small">yes</text>
+      <rect x="10" y="152" width="210" height="40" rx="6" class="ghost"/>
+      <text x="115" y="177" class="mid t-hot">skip the frame</text>
+      <line x1="365" y1="110" x2="365" y2="150" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <text x="373" y="134" class="small">yes</text>
+      <rect x="260" y="152" width="210" height="40" rx="6" class="cpu"/>
+      <text x="365" y="177" class="mid mono">recreateSwapchain</text>
+      <line x1="260" y1="172" x2="222" y2="172" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="241" y="164" class="mid small">fails</text>
+      <path d="M470,172 H615 V112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <text x="540" y="166" class="mid small">ok</text>
     </svg>
-    <p>The events come from the SDL platform and from the application's <code>Renderer::addInputEvent</code>, all through one path (<a href="platform-layer.html">The platform layer</a>): quit, Esc (SDL only), F1–F3, resize, minimize, and the camera's input. While every SDL window is minimized, <code>pollEvents</code> waits up to 100 ms for an event (<code>SDL_WaitEventTimeout</code>), so skipped frames do not spin the CPU; a <code>NATIVE</code> application skips frames with a size of 0 (<code>setWindowSize</code>) and waits in its own loop. Each window is checked on its own (<code>Renderer::updateSwapchain</code>): a minimized one sits the frame out, and the frame is skipped only when no window can show. A failed recreation keeps the window's <code>WindowFrame::outOfDate</code> set, so the next frame tries again.</p>
+    <p><code>Renderer::updateSwapchain</code> checks each window on its own. The frame is skipped only when no window can show one. While every SDL window is minimized, <code>pollEvents</code> sleeps up to 100 ms for an event, so skipped frames do not keep a CPU core busy.</p>
   </div>
 
   <div class="step">
     <h4>3. Wait until the slot is free</h4>
-    <svg viewBox="0 0 730 260" role="img" aria-label="Slot 0 last signaled 5. The GPU has reached 4. The CPU waits on the frame fence until it reaches 5.">
-      <!--strip 2-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="212" y="6" width="102" height="32" rx="7" class="hot"/><text x="263" y="26" class="mid small title">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="ghost"/><text x="365" y="26" class="mid small t-faint">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="ghost"/><text x="467" y="26" class="mid small t-faint">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="ghost"/><text x="569" y="26" class="mid small t-faint">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
+    <svg viewBox="0 0 730 214" role="img" aria-label="Slot 0 last signaled 5. The GPU has reached 4. The CPU waits on the frame fence until it reaches 5.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="188" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="186" y="6" width="88" height="32" rx="7" class="hot"/><text x="230" y="26" class="mid small title">3 · fence</text>
       <rect x="10" y="64" width="270" height="50" rx="6" class="cpu"/>
       <rect x="8" y="62" width="274" height="54" rx="8" class="hot"/>
       <text x="24" y="85" class="mono">frameResources[0]</text>
@@ -200,337 +169,335 @@
       <text x="24" y="149" class="mono">frameResources[1]</text>
       <text x="24" y="168" class="small">fenceValue = 6 (frame 6)</text>
 
-      <text x="330" y="70" class="mono">ctx.waitForFence(frameFence, 5)</text>
+      <text x="340" y="70" class="mono">ctx.waitForFence(frameFence, 5)</text>
       <line x1="340" y1="130" x2="700" y2="130" class="arrow"/>
       <rect x="340" y="122" width="180" height="16" rx="3" class="gpu"/>
-      <line x1="565" y1="112" x2="565" y2="146" class="hot"/>
-      <path d="M282,89 H565 V110" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
-      <line x1="610" y1="122" x2="610" y2="138" class="arrow cpu"/>
+      <path d="M282,89 H565 V120" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
       <text x="340" y="160" class="mid small mono">0</text>
       <text x="385" y="160" class="mid small mono">1</text>
       <text x="430" y="160" class="mid small mono">2</text>
       <text x="475" y="160" class="mid small mono">3</text>
       <text x="520" y="160" class="mid small mono">4</text>
-      <text x="565" y="160" class="mid small mono">5</text>
+      <text x="565" y="160" class="mid small mono t-hot">5</text>
       <text x="610" y="160" class="mid small mono">6</text>
       <text x="655" y="160" class="mid small mono">7</text>
       <text x="700" y="160" class="mid small mono">8</text>
-      <text x="700" y="114" class="end small">frameFence values</text>
-
-      <rect x="330" y="186" width="14" height="12" rx="2" class="gpu"/>
-      <text x="352" y="196" class="small">the GPU has reached 4: frame 5 still runs</text>
-      <line x1="330" y1="214" x2="344" y2="214" class="hot"/>
-      <text x="352" y="218" class="small">slot 0 waits for 5, then it is free</text>
-      <line x1="337" y1="230" x2="337" y2="242" class="arrow cpu"/>
-      <text x="352" y="240" class="small">frameFenceValue = 6: the last value a submit signals</text>
+      <text x="340" y="184" class="small">green: the GPU has reached 4, and frame 5 still runs</text>
+      <text x="340" y="202" class="small">slot 0 is free when the fence reaches 5</text>
     </svg>
-    <p><code>beginFrame</code> waits for <code>frameResources[frameCount].fenceValue</code>, and with async compute also for <code>computeFenceValue</code> on <code>computeFence</code>. Then the GPU is done with everything slot 0 used: its command buffers, its per-slot buffers, its timestamp queries. At start both slots hold 0 and the fence starts at 0, so the first waits return at once. How a timeline fence works is in <a href="frames-in-flight.html">Frames in flight</a>.</p>
+    <p>After the wait, the GPU is done with everything slot 0 used: its command buffers, its buffers and its timers. At the start both slots hold 0, and so does the fence, so the first two waits return at once. If the wait fails, the GPU device is lost, and the engine stops (<code>running</code> returns false).</p>
   </div>
 
   <div class="step">
-    <h4>4. Rewrite the slot: stats, overlay, scene</h4>
-    <svg viewBox="0 0 730 250" role="img" aria-label="After the wait, updateFrameStats, then updateStatsOverlay or, with the UI, buildUi, then syncGpuScene run in this order and write only slot 0's buffers.">
-      <!--strip 3-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="314" y="6" width="102" height="32" rx="7" class="hot"/><text x="365" y="26" class="mid small title">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="ghost"/><text x="467" y="26" class="mid small t-faint">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="ghost"/><text x="569" y="26" class="mid small t-faint">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <rect x="10" y="56" width="710" height="28" rx="6" class="zone"/>
-      <text x="365" y="75" class="mid small">slot 0 is free: the GPU finished frame 5, the last frame that used it</text>
-      <rect x="10" y="96" width="226" height="112" rx="6" class="cpu"/>
-      <text x="24" y="118" class="title mono">updateFrameStats()</text>
-      <text x="24" y="140" class="small">reads frame 5's timestamps</text>
-      <text x="24" y="158" class="small">and the slot's cull stats buffer</text>
-      <text x="24" y="176" class="small">resets the queries, zeros counts</text>
-      <text x="24" y="194" class="small">(only while stats are measured)</text>
-      <line x1="236" y1="152" x2="250" y2="152" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <rect x="252" y="96" width="226" height="112" rx="6" class="cpu"/>
-      <text x="266" y="118" class="title mono">updateStatsOverlay()</text>
-      <text x="266" y="140" class="small">overlay text into the slot's buffer</text>
-      <text x="266" y="158" class="small">or, with the UI, buildUi():</text>
-      <text x="266" y="176" class="small">ImGui's frame, your callback,</text>
-      <text x="266" y="194" class="small">vertices into the slot's buffers</text>
-      <line x1="478" y1="152" x2="492" y2="152" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <rect x="494" y="96" width="226" height="112" rx="6" class="cpu"/>
-      <text x="508" y="118" class="title mono">syncGpuScene()</text>
-      <text x="508" y="140" class="small">rows for entities with a ready mesh</text>
-      <text x="508" y="158" class="small">checks entities waiting for textures</text>
-      <text x="508" y="176" class="small">rebuilds dirty draw lists</text>
-      <text x="508" y="194" class="small">uploads the slot's dirty rows</text>
-      <text x="10" y="236" class="small">All three write only this slot's buffers. Doing it here is safe: the GPU no longer reads them.</text>
+    <h4>4. Rewrite the slot: stats, UI, scene</h4>
+    <svg viewBox="0 0 730 208" role="img" aria-label="After the wait, updateFrameStats, then buildUi with the UI on, else updateStatsOverlay, then syncGpuScene run in this order and write only slot 0's buffers.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="277" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="275" y="6" width="88" height="32" rx="7" class="hot"/><text x="319" y="26" class="mid small title">4 · rewrite</text>
+      <rect x="10" y="50" width="710" height="28" rx="6" class="zone"/>
+      <text x="365" y="69" class="mid small">slot 0 is free: the GPU finished frame 5, the last frame that used it</text>
+      <rect x="10" y="90" width="226" height="106" rx="6" class="cpu"/>
+      <text x="24" y="112" class="title mono">updateFrameStats</text>
+      <text x="24" y="134" class="small">reads what frame 5 measured:</text>
+      <text x="24" y="152" class="small">GPU times, draws, triangles</text>
+      <text x="24" y="170" class="small">resets the slot's timers</text>
+      <line x1="236" y1="143" x2="250" y2="143" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <rect x="252" y="90" width="226" height="106" rx="6" class="cpu"/>
+      <text x="266" y="112" class="title mono">buildUi</text>
+      <text x="266" y="134" class="small">runs your UI callback, writes the</text>
+      <text x="266" y="152" class="small">UI's vertices into the slot</text>
+      <text x="266" y="176" class="small">UI off: updateStatsOverlay</text>
+      <line x1="478" y1="143" x2="492" y2="143" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <rect x="494" y="90" width="226" height="106" rx="6" class="cpu"/>
+      <text x="508" y="112" class="title mono">syncGpuScene</text>
+      <text x="508" y="134" class="small">rows of changed entities</text>
+      <text x="508" y="152" class="small">and materials, draw lists</text>
+      <text x="508" y="170" class="small">into the slot's tables</text>
     </svg>
-    <p>A change made after <code>beginFrame</code> (for example <code>updateTransform</code> during the passes) reaches the GPU in the next frame. See <a href="gpu-scene.html">the GPU scene tables</a> (stop 3), <a href="gpu-timing.html#in-rasm">GPU timing</a> for the stats and <a href="bitmap-text.html#in-rasm">bitmap text</a> for the overlay, <a href="immediate-mode-ui.html#in-rasm">immediate-mode UI</a> for the UI. The UI is built before <code>syncGpuScene</code>, so what its callback changes reaches the GPU in this frame.</p>
+    <p>This is where your changes reach the GPU (<a href="gpu-scene.html">stop 3</a>). What the UI callback changes is still in time. A change made later, for example <code>updateTransform</code> inside a pass, waits for the next frame. More on each: <a href="gpu-timing.html#in-rasm">GPU timing</a>, <a href="immediate-mode-ui.html#in-rasm">immediate-mode UI</a>, <a href="bitmap-text.html#in-rasm">bitmap text</a>.</p>
   </div>
 
   <div class="step">
     <h4>5. Acquire a swapchain image</h4>
-    <svg viewBox="0 0 730 252" role="img" aria-label="acquireNextImage returns OK, SUBOPTIMAL, OUT_OF_DATE or FAILURE. OK and SUBOPTIMAL go on; OUT_OF_DATE and FAILURE skip the frame.">
-      <!--strip 4-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="416" y="6" width="102" height="32" rx="7" class="hot"/><text x="467" y="26" class="mid small title">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="ghost"/><text x="569" y="26" class="mid small t-faint">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <rect x="10" y="106" width="230" height="50" rx="6" class="cpu"/>
-      <text x="125" y="128" class="mid mono">acquireNextImage(</text>
-      <text x="125" y="146" class="mid mono">imageIdx)</text>
-      <rect x="290" y="56" width="430" height="34" rx="6" class="cpu"/>
-      <text x="304" y="78" class="mono">OK</text>
-      <text x="440" y="78" class="small">go on</text>
-      <rect x="290" y="98" width="430" height="34" rx="6" class="cpu"/>
-      <text x="304" y="120" class="mono">SUBOPTIMAL</text>
-      <text x="440" y="120" class="small">go on; set swapchainOutOfDate, recreate next frame</text>
-      <rect x="290" y="140" width="430" height="34" rx="6" class="ghost"/>
-      <text x="304" y="162" class="mono">OUT_OF_DATE</text>
-      <text x="440" y="162" class="small t-hot">set swapchainOutOfDate, return false</text>
-      <rect x="290" y="182" width="430" height="34" rx="6" class="ghost"/>
-      <text x="304" y="204" class="mono">FAILURE</text>
-      <text x="440" y="204" class="small t-hot">return false</text>
-      <line x1="240" y1="122" x2="288" y2="74" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <line x1="240" y1="127" x2="288" y2="115" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <line x1="240" y1="135" x2="288" y2="157" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <line x1="240" y1="140" x2="288" y2="199" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="10" y="240" class="small">SUBOPTIMAL still renders: the image is acquired and its semaphore will be signaled.</text>
+    <svg viewBox="0 0 730 220" role="img" aria-label="acquireNextImage returns OK, SUBOPTIMAL, OUT_OF_DATE or FAILURE. OK and SUBOPTIMAL go on; OUT_OF_DATE and FAILURE skip the frame. All but OK recreate the swapchain in the next frame.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="366" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="364" y="6" width="88" height="32" rx="7" class="hot"/><text x="408" y="26" class="mid small title">5 · acquire</text>
+      <rect x="10" y="104" width="190" height="50" rx="6" class="cpu"/>
+      <text x="105" y="134" class="mid mono">acquireNextImage</text>
+      <rect x="250" y="54" width="470" height="34" rx="6" class="cpu"/>
+      <text x="264" y="76" class="mono">OK</text>
+      <text x="380" y="76" class="small">go on</text>
+      <rect x="250" y="94" width="470" height="34" rx="6" class="cpu"/>
+      <text x="264" y="116" class="mono">SUBOPTIMAL</text>
+      <text x="380" y="116" class="small">go on with this image; recreate the swapchain next frame</text>
+      <rect x="250" y="134" width="470" height="34" rx="6" class="ghost"/>
+      <text x="264" y="156" class="mono">OUT_OF_DATE</text>
+      <text x="380" y="156" class="small t-hot">no image; recreate the swapchain next frame</text>
+      <rect x="250" y="174" width="470" height="34" rx="6" class="ghost"/>
+      <text x="264" y="196" class="mono">FAILURE</text>
+      <text x="380" y="196" class="small t-hot">no image; recreate the swapchain next frame</text>
+      <line x1="200" y1="118" x2="248" y2="72" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <line x1="200" y1="126" x2="248" y2="112" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <line x1="200" y1="134" x2="248" y2="150" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="200" y1="142" x2="248" y2="190" class="arrow hot" marker-end="url(#ah-hot)"/>
     </svg>
-    <p>Acquire comes after the scene sync, so a skip here wastes nothing: the uploads it queued go out with the next submit. The swapchain picks its own acquire semaphore; see <a href="swapchain.html#in-rasm">The swapchain and presenting</a>.</p>
+    <p>Each window that can show a frame gets an image. If none got one, the frame is skipped. That wastes nothing: what step 4 queued goes out with the next submit. With vsync on, this call can also block (<a href="#waits">section 3</a>). The semaphores behind it are in <a href="swapchain.html#in-rasm">the swapchain</a>.</p>
   </div>
 
   <div class="step">
-    <h4>6. Start recording, then Cull 1</h4>
-    <svg viewBox="0 0 730 230" role="img" aria-label="beginFrame begins the frame command buffer, starts the frame timer, clears new history targets and records any environment bake. Then the Cull 1 compute pass: a barrier from the graph, a timestamp, countMain, a compute barrier, writeMain, the light clusters and a timestamp. Before it records, prepareSceneView writes the view's SceneData on the CPU.">
-      <!--strip 5-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="518" y="6" width="102" height="32" rx="7" class="hot"/><text x="569" y="26" class="mid small title">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <text x="14" y="64" class="mono">Frame Command Buffer 0</text>
+    <h4>6. Record the passes</h4>
+    <svg viewBox="0 0 730 238" role="img" aria-label="The frame's command buffer. beginFrame opens it, starts the frame timer and records any environment bakes. Then the graph's passes in order: Animate, Skin and Cull 1 are compute, Scene 1 is graphics, Hi-Z and Cull 2 are compute, Scene 2 is graphics, Label Depth is compute, Transparent and Tone Map are graphics. The graph records the barriers a pass needs before it.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM544,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="586" y="26">7 · close</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="455" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="453" y="6" width="88" height="32" rx="7" class="hot"/><text x="497" y="26" class="mid small title">6 · record</text>
+      <text x="10" y="62" class="small">one command buffer, first row then second row; between two boxes, the graph records the barriers the next pass needs</text>
       <rect x="10" y="72" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="80" width="50"  height="28" rx="4" class="cpu"/><text x="39"  y="98" class="mid small">begin</text>
-      <rect x="68"  y="80" width="64"  height="28" rx="4" class="cpu"/><text x="100" y="98" class="mid small">ts Frame</text>
-      <rect x="136" y="80" width="90"  height="28" rx="4" class="cpu"/><text x="181" y="98" class="mid small">history · bake</text>
-      <rect x="230" y="80" width="100" height="28" rx="4" class="cpu"/><text x="280" y="98" class="mid small">barrier G|C→C</text>
-      <rect x="334" y="80" width="64"  height="28" rx="4" class="cpu"/><text x="366" y="98" class="mid small">ts Cull 1</text>
-      <rect x="402" y="80" width="64"  height="28" rx="4" class="shader"/><text x="434" y="98" class="mid small">countMain</text>
-      <rect x="470" y="80" width="68"  height="28" rx="4" class="cpu"/><text x="504" y="98" class="mid small">barrier C→C</text>
-      <rect x="542" y="80" width="64"  height="28" rx="4" class="shader"/><text x="574" y="98" class="mid small">writeMain</text>
-      <rect x="610" y="80" width="56"  height="28" rx="4" class="shader"/><text x="638" y="98" class="mid small">clusters</text>
-      <rect x="670" y="80" width="46"  height="28" rx="4" class="cpu"/><text x="693" y="98" class="mid small">ts end</text>
-      <path d="M14,122 V128 H226 V122" class="arrow"/>
-      <text x="120" y="144" class="mid small mono">beginFrame</text>
-      <path d="M230,122 V128 H716 V122" class="arrow"/>
-      <text x="466" y="144" class="mid small mono">"Cull 1" pass (compute)</text>
-      <rect x="230" y="156" width="472" height="66" rx="6" class="cpu"/>
-      <text x="244" y="176" class="mono">prepareSceneView(view), on the CPU first</text>
-      <text x="244" y="196" class="small">writes the view's SceneData: camera, frustum planes, light counts, addresses</text>
-      <text x="244" y="213" class="small">grows the slot's visible-draw and Hi-Z buffers; makes the pipelines once</text>
+      <rect x="18"  y="80" width="176" height="28" rx="4" class="cpu"/><text x="106" y="98" class="mid small">begin, frame timer, bakes</text>
+      <rect x="206" y="80" width="90"  height="28" rx="4" class="shader"/><text x="251" y="98" class="mid small">Animate</text>
+      <rect x="308" y="80" width="90"  height="28" rx="4" class="shader"/><text x="353" y="98" class="mid small">Skin</text>
+      <rect x="410" y="80" width="140" height="28" rx="4" class="shader"/><text x="480" y="98" class="mid small">Cull 1</text>
+      <rect x="562" y="80" width="150" height="28" rx="4" class="gpu"/><text x="637" y="98" class="mid small">Scene 1</text>
+      <rect x="10" y="122" width="710" height="44" rx="6" class="zone"/>
+      <rect x="18"  y="130" width="80"  height="28" rx="4" class="shader"/><text x="58"  y="148" class="mid small">Hi-Z</text>
+      <rect x="110" y="130" width="90"  height="28" rx="4" class="shader"/><text x="155" y="148" class="mid small">Cull 2</text>
+      <rect x="212" y="130" width="120" height="28" rx="4" class="gpu"/><text x="272" y="148" class="mid small">Scene 2</text>
+      <rect x="344" y="130" width="100" height="28" rx="4" class="shader"/><text x="394" y="148" class="mid small">Label Depth</text>
+      <rect x="456" y="130" width="110" height="28" rx="4" class="gpu"/><text x="511" y="148" class="mid small">Transparent</text>
+      <rect x="578" y="130" width="134" height="28" rx="4" class="gpu"/><text x="645" y="148" class="mid small">Tone Map</text>
+      <rect x="250" y="186" width="470" height="44" rx="6" class="cpu"/>
+      <text x="264" y="204" class="mono">Cull 1 starts with prepareSceneView</text>
+      <text x="264" y="221" class="small">on the CPU: writes the view's camera, frustum and addresses into the slot</text>
+      <rect x="10" y="190" width="16" height="12" rx="2" class="shader"/><text x="34" y="200" class="small">compute pass</text>
+      <rect x="10" y="212" width="16" height="12" rx="2" class="gpu"/><text x="34" y="222" class="small">graphics pass</text>
     </svg>
-    <p><b>history · bake</b>: <code>clearNewHistory</code> clears new copies of history render targets (none in this app). Then <code>recordEnvironmentBakes</code> records the compute work that prepares image-based lighting, before any pass: the BRDF LUT in the engine's first frame, and an environment whose image has just loaded (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>). Most frames have none.<br><b>barrier G|C→C</b>: from the graph (G = graphics, C = compute). Last frame's <code>Scene 2</code> read what <code>Cull 1</code> writes.<br><b>ts</b>: a GPU timestamp, only while frame stats are measured. Every pass gets a pair, named after the pass.</p>
-    <p><code>beginFrame</code> acquires an image from every window that can show (<code>WindowFrame::acquired</code>, <code>rendered</code> false) and opens the graphics batch (<code>Renderer::useQueue</code>), which begins the slot's command buffer. Each command buffer has its own pool, and <code>begin</code> resets it. That is safe because of the wait in step 3. Then <code>RenderGraph::execute</code> runs the passes in its order. Before each pass it records the barriers that the pass's declared reads and writes need, outside any render pass. With async compute, <code>Cull 1</code> records into a compute batch instead, and the graph adds waits between the queues (<a href="#batches">below</a>).</p>
-    <p><code>Cull 1</code> is a compute pass, so its dispatches sit between render passes, in the same command buffer. <code>countMain</code> tests each draw against the frustum and last frame's visibility flags, and <code>writeMain</code> packs the visible ones into the view's visible-draw list. The <code>COMPUTE → COMPUTE</code> barrier between them is inside the pass. What they do is in <a href="frustum-culling.html#in-rasm">Frustum culling</a>, <a href="lod-selection.html#in-rasm">LOD selection</a> and <a href="stream-compaction.html#in-rasm">Stream compaction</a>. Then, since this scene has a point light with a range, <code>recordLightClusters</code> sorts it into the view's clusters: three dispatches under a GPU timer of their own, <code>Light Clusters</code> (<a href="clustered-lighting.html#in-rasm">Clustered lighting</a>).</p>
+    <p>Recording runs nothing yet. The CPU writes commands, and the GPU reads them after step 8.</p>
+    <ul>
+      <li><b>Animate, Skin</b>: move animated nodes, bend meshes and simulate particles, once for all views (<a href="skinning.html#in-rasm">skinning</a>).</li>
+      <li><b>Cull 1, Scene 1</b>: find the draws that were visible last frame, and draw them. <code>Cull 1</code> also sorts the lights into <a href="clustered-lighting.html#in-rasm">clusters</a>.</li>
+      <li><b>Hi-Z, Cull 2, Scene 2</b>: find what <code>Scene 1</code> missed, and draw it, then the sky (<a href="occlusion-culling.html#in-rasm">occlusion culling</a>). Without <code>occlusionCulling</code> there is one <code>Cull</code> and one <code>Scene</code>.</li>
+      <li><b>Label Depth, Transparent</b>: hide covered labels, then draw see-through things (<a href="transparency.html#in-rasm">transparency</a>).</li>
+      <li><b>Tone Map</b>: turn the 16-bit float image into the colors of the swapchain image (<a href="tone-mapping.html#in-rasm">tone mapping</a>). With <code>EngineConfig::ui</code>, a <code>UI</code> pass draws over it.</li>
+    </ul>
+    <p>A pass with nothing to do is still there, because the graph is fixed and the scene is not. Shadows, anti-aliasing and bloom add passes of their own. <a href="gpu-sync.html#in-rasm">GPU synchronization</a> draws every barrier of this frame.</p>
   </div>
 
   <div class="step">
-    <h4>7. Scene 1: the early draws</h4>
-    <svg viewBox="0 0 730 266" role="img" aria-label="The Scene 1 graphics pass: a compute-to-graphics barrier, a timestamp, the color and depth barriers of the scene_hdr target, beginRendering with clear, viewport, scissor and cull mode NONE. drawSceneView binds the pipeline, the bindless set and the index buffer, then per run sets the cull mode, pushes the SceneData address and records one indirect count draw. endPass ends rendering.">
-      <!--strip 5-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="518" y="6" width="102" height="32" rx="7" class="hot"/><text x="569" y="26" class="mid small title">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <text x="14" y="60" class="small mono">graph barrier, then beginPass("Scene 1", ops)</text>
-      <rect x="10" y="66" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="74" width="84"  height="28" rx="4" class="cpu"/><text x="56"  y="92" class="mid small">barrier C→G</text>
-      <rect x="102" y="74" width="74"  height="28" rx="4" class="cpu"/><text x="139" y="92" class="mid small">ts Scene 1</text>
-      <rect x="180" y="74" width="96"  height="28" rx="4" class="cpu"/><text x="228" y="92" class="mid small">image → COLOR</text>
-      <rect x="280" y="74" width="96"  height="28" rx="4" class="cpu"/><text x="328" y="92" class="mid small">depth → DEPTH</text>
-      <rect x="380" y="74" width="120" height="28" rx="4" class="cpu"/><text x="440" y="92" class="mid small">beginRendering (clear)</text>
-      <rect x="504" y="74" width="64"  height="28" rx="4" class="cpu"/><text x="536" y="92" class="mid small">viewport</text>
-      <rect x="572" y="74" width="56"  height="28" rx="4" class="cpu"/><text x="600" y="92" class="mid small">scissor</text>
-      <rect x="632" y="74" width="70"  height="28" rx="4" class="cpu"/><text x="667" y="92" class="mid small">cull NONE</text>
-      <text x="14" y="130" class="small mono">drawSceneView(view), then endPass()</text>
-      <rect x="10" y="136" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="144" width="86"  height="28" rx="4" class="cpu"/><text x="57"  y="162" class="mid small">bind pipeline</text>
-      <rect x="104" y="144" width="60"  height="28" rx="4" class="cpu"/><text x="134" y="162" class="mid small">bind set</text>
-      <rect x="168" y="144" width="68"  height="28" rx="4" class="cpu"/><text x="202" y="162" class="mid small">bind index</text>
-      <rect x="240" y="144" width="64"  height="28" rx="4" class="cpu"/><text x="272" y="162" class="mid small">cull BACK</text>
-      <rect x="308" y="144" width="40"  height="28" rx="4" class="cpu"/><text x="328" y="162" class="mid small">push</text>
-      <rect x="352" y="144" width="116" height="28" rx="4" class="gpu"/><text x="410" y="162" class="mid small">draw indirect count</text>
-      <text x="480" y="162" class="mid small">…</text>
-      <rect x="492" y="144" width="64"  height="28" rx="4" class="cpu"/><text x="524" y="162" class="mid small">cull NONE</text>
-      <rect x="560" y="144" width="86"  height="28" rx="4" class="cpu"/><text x="603" y="162" class="mid small">endRendering</text>
-      <rect x="650" y="144" width="52"  height="28" rx="4" class="cpu"/><text x="676" y="162" class="mid small">ts end</text>
-      <path d="M240,178 V184 H468 V178" class="arrow"/>
-      <text x="338" y="200" class="small">once per run of equal cull mode</text>
-
-      <rect x="10" y="212" width="290" height="46" rx="6" class="mem"/>
-      <text x="24" y="231" class="mono">sceneData[frameCount]</text>
-      <text x="24" y="249" class="small">the view's SceneData (prepareSceneView)</text>
-      <path d="M300,235 H328 V176" class="arrow mem" marker-end="url(#ah-mem)"/>
-      <text x="340" y="235" class="small">its address goes in the push constant</text>
+    <h4>7. endFrame closes the command buffer</h4>
+    <svg viewBox="0 0 730 146" role="img" aria-label="endFrame records, in order: a Clear pass if no pass drew to the window, the stats overlay, the copies for picks and readbacks, the barrier to PRESENT_SRC, the end of the frame timer, and the copy of the counters into memory the CPU reads. Then it ends the command buffer.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="675" y="26">8 · submit</tspan></text>
+      <rect x="544" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="542" y="6" width="88" height="32" rx="7" class="hot"/><text x="586" y="26" class="mid small title">7 · close</text>
+      <rect x="10" y="56" width="710" height="80" rx="6" class="zone"/>
+      <rect x="18"  y="66" width="106" height="60" rx="4" class="ghost"/><text x="71" y="88" class="mid small">Clear pass, if</text><text x="71" y="104" class="mid small">nothing drew</text>
+      <rect x="132" y="66" width="106" height="60" rx="4" class="gpu"/><text x="185" y="88" class="mid small">stats overlay,</text><text x="185" y="104" class="mid small">if shown</text>
+      <rect x="246" y="66" width="106" height="60" rx="4" class="mem"/><text x="299" y="88" class="mid small">copies for picks</text><text x="299" y="104" class="mid small">and readbacks</text>
+      <rect x="360" y="66" width="116" height="60" rx="4" class="cpu"/><text x="418" y="88" class="mid small">barrier: image</text><text x="418" y="104" class="mid small">→ PRESENT_SRC</text>
+      <rect x="484" y="66" width="106" height="60" rx="4" class="cpu"/><text x="537" y="88" class="mid small">end of the</text><text x="537" y="104" class="mid small">frame timer</text>
+      <rect x="598" y="66" width="114" height="60" rx="4" class="mem"/><text x="655" y="88" class="mid small">copy counters</text><text x="655" y="104" class="mid small">for the CPU</text>
     </svg>
-    <p><b>barrier C→G</b>: from the graph. <code>Cull 1</code> wrote the visible draws and counts these draws read.<br><b>image and depth</b> of <code>scene_hdr</code>, the 16-bit float target <code>ViewGraph</code> makes, start from <code>UNKNOWN</code> (discard): <code>Scene 1</code> is the target's first pass, so it clears both.</p>
-    <p>A barrier call names only the new usage: <code>RenderContext</code> remembers the layout each texture is in (<code>TextureStates</code>). With <code>discard</code> set, as here, the old contents are dropped and the barrier starts from <code>UNKNOWN</code>. <code>acquireNextImage</code> marks the acquired swapchain image <code>UNKNOWN</code> too, and its barrier, in the <code>Tone Map</code> pass, waits at color output, after the acquire. Barriers must be recorded outside a render pass. See <a href="gpu-sync.html#in-rasm">GPU synchronization</a>.</p>
-    <p>The draw lists and runs <code>drawSceneView</code> uses are in <a href="gpu-scene.html#runs">stop 3</a>. The ideas: <a href="gpu-driven.html">indirect draws</a>, <a href="device-addresses.html">device addresses</a> for the push constant, <a href="vertex-pulling.html">vertex pulling</a> and <a href="uber-shaders.html">the uber shader</a> for what each draw runs.</p>
+    <p>The overlay draws after the tone map, so its colors stay as they are. A frame that only drew into render targets presents the clear color, so every acquired image is presented. The counters (visible draws, triangles) go into memory that the CPU reads fast, in step 4 of this slot's next frame. A headless engine has no <code>PRESENT_SRC</code> barrier, because nothing shows its image (<a href="headless-readback.html#in-rasm">headless rendering</a>).</p>
   </div>
 
   <div class="step">
-    <h4>8. Hi-Z, Cull 2, Scene 2: occlusion culling</h4>
-    <svg viewBox="0 0 730 254" role="img" aria-label="Three more passes. Hi-Z: a barrier, depth to SAMPLED, a timestamp, one hizMain dispatch per level with barriers between them. Cull 2: a barrier, the late countMain, a barrier and the late writeMain. Scene 2: a barrier, depth and color back to attachments without discard, beginRendering with load, the late draws and endRendering.">
-      <!--strip 5-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="518" y="6" width="102" height="32" rx="7" class="hot"/><text x="569" y="26" class="mid small title">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <text x="14" y="60" class="small mono">"Hi-Z" pass (compute)</text>
-      <rect x="10" y="66" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="74" width="84"  height="28" rx="4" class="cpu"/><text x="56"  y="92" class="mid small">barrier C→C</text>
-      <rect x="102" y="74" width="110" height="28" rx="4" class="cpu"/><text x="157" y="92" class="mid small">depth → SAMPLED</text>
-      <rect x="216" y="74" width="60"  height="28" rx="4" class="cpu"/><text x="246" y="92" class="mid small">ts Hi-Z</text>
-      <rect x="280" y="74" width="210" height="28" rx="4" class="shader"/><text x="385" y="92" class="mid small">hizMain + barrier C→C, per level</text>
-      <rect x="494" y="74" width="52"  height="28" rx="4" class="cpu"/><text x="520" y="92" class="mid small">ts end</text>
-      <text x="14" y="128" class="small mono">"Cull 2" pass (compute)</text>
-      <rect x="10" y="134" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="142" width="100" height="28" rx="4" class="cpu"/><text x="64"  y="160" class="mid small">barrier G|C→C</text>
-      <rect x="118" y="142" width="66"  height="28" rx="4" class="cpu"/><text x="151" y="160" class="mid small">ts Cull 2</text>
-      <rect x="188" y="142" width="104" height="28" rx="4" class="shader"/><text x="240" y="160" class="mid small">late countMain</text>
-      <rect x="296" y="142" width="84"  height="28" rx="4" class="cpu"/><text x="338" y="160" class="mid small">barrier C→C</text>
-      <rect x="384" y="142" width="104" height="28" rx="4" class="shader"/><text x="436" y="160" class="mid small">late writeMain</text>
-      <rect x="492" y="142" width="52"  height="28" rx="4" class="cpu"/><text x="518" y="160" class="mid small">ts end</text>
-      <text x="14" y="196" class="small mono">"Scene 2" pass (graphics)</text>
-      <rect x="10" y="202" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="210" width="80"  height="28" rx="4" class="cpu"/><text x="54"  y="228" class="mid small">barrier C→G</text>
-      <rect x="98"  y="210" width="70"  height="28" rx="4" class="cpu"/><text x="133" y="228" class="mid small">ts Scene 2</text>
-      <rect x="172" y="210" width="90"  height="28" rx="4" class="cpu"/><text x="217" y="228" class="mid small">image → COLOR</text>
-      <rect x="266" y="210" width="90"  height="28" rx="4" class="cpu"/><text x="311" y="228" class="mid small">depth → DEPTH</text>
-      <rect x="360" y="210" width="130" height="28" rx="4" class="cpu"/><text x="425" y="228" class="mid small">beginRendering (load)</text>
-      <rect x="494" y="210" width="80"  height="28" rx="4" class="gpu"/><text x="534" y="228" class="mid small">late draws</text>
-      <rect x="578" y="210" width="80"  height="28" rx="4" class="cpu"/><text x="618" y="228" class="mid small">endRendering</text>
-      <rect x="662" y="210" width="40"  height="28" rx="4" class="cpu"/><text x="682" y="228" class="mid small">ts end</text>
-    </svg>
-    <p><b>depth → SAMPLED</b>: <code>Hi-Z</code> declares <code>readDepth</code> of the target, so the graph makes <code>Scene 1</code> store its depth.<br><b>hizMain</b> builds one level per dispatch: level 0 from the depth of the early draws, each next one from the one before.<br><b>late countMain</b>: seen = in the frustum and not occluded. It writes the visibility flags and keeps what <code>Scene 1</code> missed.<br><b>Scene 2</b> loads color and depth (no discard), and draws the sky last. <code>Hi-Z</code>, <code>Cull 2</code> and <code>Scene 2</code> dispatch and draw nothing when the view has no Hi-Z.<br>When the scene has see-through (<code>BLEND</code>) materials, <code>Cull 2</code> also sorts them back to front after <code>writeMain</code> (<a href="gpu-sorting.html#in-rasm">sorting on the GPU</a>), and a <code>Transparent</code> pass after <code>Scene 2</code> draws them with blending on and depth writes off (<a href="transparency.html#in-rasm">transparency</a>). This app has none, so <code>Transparent</code> only begins and ends its rendering.</p>
-    <p>Each step is a pass of its own, so no dispatch ever sits inside a render pass. The late culling rewrites the same visible-draw list and counts that <code>Scene 1</code> read, so the graph's barrier before <code>Cull 2</code> waits for the early draws. <code>Cull 1</code> reads the visibility flags that this pass wrote last frame (<code>readPrevious</code>). Without <code>occlusionCulling</code>, <code>addScenePasses</code> adds only <code>Cull</code> and <code>Scene</code>, and this step is not there. Why two passes, and how a Hi-Z works, is in <a href="occlusion-culling.html#in-rasm">Occlusion culling with Hi-Z</a>.</p>
-  </div>
+    <h4>8. Submit, present, change the slot</h4>
+    <svg viewBox="0 0 730 262" role="img" aria-label="The submit first sends the pending uploads as their own submit, then the frame's command buffer, which waits for the acquired image and signals fence value 7. If it worked, slot 0 remembers 7 and the image is presented. If it failed, nothing is presented and slot 0 keeps 5. Then frameCount flips from 0 to 1.">
+      <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM544,8h84v28h-84z" class="ghost"/>
+      <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="586" y="26">7 · close</tspan></text>
+      <rect x="633" y="8" width="87" height="28" rx="5" class="cpu"/><rect x="631" y="6" width="91" height="32" rx="7" class="hot"/><text x="676" y="26" class="mid small title">8 · submit</text>
+      <text x="10" y="84" class="title t-gpu">queue</text>
+      <rect x="70" y="62" width="130" height="36" rx="6" class="gpu"/>
+      <text x="135" y="85" class="mid small">pending uploads</text>
+      <line x1="200" y1="80" x2="218" y2="80" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <rect x="220" y="62" width="370" height="36" rx="6" class="gpu"/>
+      <text x="405" y="85" class="mid small">frame 7's command buffer; colors wait for the acquired image</text>
+      <line x1="590" y1="80" x2="618" y2="80" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <rect x="620" y="62" width="100" height="36" rx="6" class="box"/>
+      <text x="670" y="85" class="mid small">fence → 7</text>
 
-  <div class="step">
-    <h4>9. Tone Map, then endFrame closes the command buffer</h4>
-    <svg viewBox="0 0 730 124" role="img" aria-label="The graph's last pass, Tone Map, draws the HDR target into the swapchain image. Then the UI pass draws the UI, or endFrame records the stats overlay in a pass of its own, the readback copies, the barrier to PRESENT_SRC, a compute-to-host barrier for the cull stats, closes the frame timer and closes the batch. submitBatches ends its command buffer.">
-      <!--strip 5-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="518" y="6" width="102" height="32" rx="7" class="hot"/><text x="569" y="26" class="mid small title">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="ghost"/><text x="671" y="26" class="mid small t-faint">submit · present</text>
-      <!--/strip-->
-      <text x="136" y="64" class="mid small mono">"Tone Map"</text>
-      <path d="M188,64 V58 H716 V64" class="arrow"/>
-      <text x="452" y="52" class="mid small mono">endFrame()</text>
-      <rect x="10" y="70" width="710" height="44" rx="6" class="zone"/>
-      <rect x="14"  y="78" width="70"  height="28" rx="4" class="ghost"/><text x="49"  y="96" class="mid small t-faint">… Transp.</text>
-      <rect x="88"  y="78" width="96"  height="28" rx="4" class="gpu"/><text x="136" y="96" class="mid small">exposure, AgX</text>
-      <rect x="188" y="78" width="86"  height="28" rx="4" class="cpu"/><text x="231" y="96" class="mid small">UI / overlay</text>
-      <rect x="278" y="78" width="70"  height="28" rx="4" class="mem"/><text x="313" y="96" class="mid small">readbacks</text>
-      <rect x="352" y="78" width="140" height="28" rx="4" class="cpu"/><text x="422" y="96" class="mid small">barrier: → PRESENT_SRC</text>
-      <rect x="496" y="78" width="84"  height="28" rx="4" class="cpu"/><text x="538" y="96" class="mid small">barrier C→H</text>
-      <rect x="584" y="78" width="84"  height="28" rx="4" class="cpu"/><text x="626" y="96" class="mid small">ts Frame end</text>
-      <rect x="672" y="78" width="44"  height="28" rx="4" class="cpu"/><text x="694" y="96" class="mid small">close</text>
-    </svg>
-    <p><b>Tone Map</b>: the graph's last pass. The graph moves <code>scene_hdr</code>'s color to <code>SAMPLED</code>; the pass draws one triangle over the swapchain image (<code>UNKNOWN</code> → <code>COLOR_ATTACHMENT</code>) that multiplies by the camera's exposure and applies AgX. See <a href="tone-mapping.html#in-rasm">Tone mapping</a>.<br><b>UI / overlay</b>: with <code>EngineConfig::ui</code>, the graph's <code>UI</code> pass draws ImGui's windows over the image, through the swapchain's UNORM view where the device has one (<a href="immediate-mode-ui.html#in-rasm">Immediate-mode UI</a>); a graph without it gets the pass from <code>endFrame</code>. Without the UI, the stats overlay, only when it is shown (F1). Both draw after the tone map, so their colors are not mapped, and both load the image's color.<br><b>readbacks</b>: the copies asked for with <code>readFrame</code> or <code>readTexture</code> since the last frame (<code>recordReadbacks</code>), after everything that draws, into host-readable buffers (<a href="headless-readback.html#in-rasm">Headless rendering and readback</a>).<br><b>barrier → PRESENT_SRC</b>: once per frame, the swapchain image goes <code>COLOR_ATTACHMENT</code> → <code>PRESENT_SRC</code>. A headless engine's offscreen image skips it: nothing presents it.<br><b>barrier C→H</b>: <code>COMPUTE → HOST</code>. The CPU reads the cull stats after this slot's next fence wait. With a compute queue the culling runs there, and the barrier goes in its last batch instead.<br><b>No pass drew to the swapchain?</b> <code>endFrame</code> first records an empty pass named <code>"Clear"</code>, so present still works.</p>
-    <p>Present needs the image in <code>PRESENT_SRC</code>. A frame that only draws into render targets gets the empty <code>"Clear"</code> pass, so it presents the clear color. A headless engine (<code>PlatformType::HEADLESS</code>) does the same into its offscreen image, whose "present" does nothing. A render target pass instead leaves its color textures <code>SAMPLED</code> in <code>endPass</code>, for later passes.</p>
-  </div>
+      <rect x="10" y="114" width="350" height="76" rx="6" class="cpu"/>
+      <text x="24" y="136" class="title">the submit worked</text>
+      <text x="24" y="156" class="small">frameResources[0].fenceValue = 7</text>
+      <text x="24" y="174" class="small">present the image</text>
+      <rect x="370" y="114" width="350" height="76" rx="6" class="ghost"/>
+      <text x="384" y="136" class="title t-hot">the submit failed</text>
+      <text x="384" y="156" class="small">slot 0 keeps 5: nothing will ever signal 7</text>
+      <text x="384" y="174" class="small">no present; the next acquire returns this image again</text>
 
-  <div class="step">
-    <h4>10. Submit and present</h4>
-    <svg viewBox="0 0 730 286" role="img" aria-label="submitBatches submits the one batch. The submit first flushes the pending uploads as their own submit, then submits the frame command buffer, which waits for the acquired image and signals frame fence value 7. On success it presents.">
-      <!--strip 6-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><text x="569" y="26" class="mid small">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="620" y="6" width="102" height="32" rx="7" class="hot"/><text x="671" y="26" class="mid small title">submit · present</text>
-      <!--/strip-->
-      <text x="110" y="66" class="mono">uploads.flush()</text>
-      <text x="270" y="66" class="mono">submitBatches(): signal 7</text>
-      <text x="10" y="98" class="title t-gpu">queue</text>
-      <rect x="110" y="76" width="140" height="36" rx="6" class="gpu"/>
-      <text x="180" y="99" class="mid small">upload copies</text>
-      <rect x="270" y="76" width="326" height="36" rx="6" class="gpu"/>
-      <text x="433" y="99" class="mid small">Frame Command Buffer 0: every pass of the frame</text>
-      <line x1="596" y1="94" x2="626" y2="94" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-      <rect x="628" y="76" width="92" height="36" rx="6" class="box"/>
-      <text x="674" y="99" class="mid small">fence → 7</text>
-      <path d="M270,118 V124 H596 V118" class="arrow"/>
-      <text x="433" y="140" class="mid small">one submission; waits for the acquired image at color output</text>
-
-      <rect x="10" y="158" width="350" height="112" rx="6" class="cpu"/>
-      <text x="24" y="180" class="title">submit succeeded</text>
-      <text x="24" y="202" class="small">frameFenceValue = 7</text>
-      <text x="24" y="220" class="small">frameResources[0].fenceValue = 7</text>
-      <text x="24" y="238" class="small">present(): SUBOPTIMAL or OUT_OF_DATE</text>
-      <text x="24" y="256" class="small">→ swapchainOutOfDate, recreate next frame</text>
-      <rect x="370" y="158" width="350" height="112" rx="6" class="ghost"/>
-      <text x="384" y="180" class="title t-hot">submit failed</text>
-      <text x="384" y="202" class="small">no present; fence values stay as they were</text>
-      <text x="384" y="220" class="small">the image stays acquired: the next acquire</text>
-      <text x="384" y="238" class="small">hands out the same image again</text>
-      <text x="384" y="256" class="small">a value nothing signals is never waited for</text>
+      <rect x="10" y="206" width="710" height="44" rx="6" class="cpu"/>
+      <text x="24" y="233" class="mono">frameCount: 0 → 1</text>
+      <text x="200" y="233" class="small">in both cases. Frame 8 uses slot 1, and waits for its value, 6.</text>
     </svg>
-    <p><code>submitBatches</code> ends the command buffer, then submits it. The upload copies go out first on the same queue, so the frame sees their data (<a href="gpu-memory.html#in-rasm">GPU memory and uploads</a>). A slot takes the new fence value only after a successful submit: waiting for a value that nothing signals would block forever.</p>
-  </div>
-
-  <div class="step">
-    <h4>11. Move to the other slot</h4>
-    <svg viewBox="0 0 730 190" role="img" aria-label="frameCount flips from 0 to 1. The next beginFrame waits for slot 1's value 6.">
-      <!--strip 6-->
-      <rect x="10" y="8" width="98" height="28" rx="5" class="cpu"/><text x="59" y="26" class="mid small">input · loads</text>
-      <rect x="112" y="8" width="98" height="28" rx="5" class="cpu"/><text x="161" y="26" class="mid small">skip checks</text>
-      <rect x="214" y="8" width="98" height="28" rx="5" class="cpu"/><text x="263" y="26" class="mid small">fence wait</text>
-      <rect x="316" y="8" width="98" height="28" rx="5" class="cpu"/><text x="365" y="26" class="mid small">stats · sync</text>
-      <rect x="418" y="8" width="98" height="28" rx="5" class="cpu"/><text x="467" y="26" class="mid small">acquire</text>
-      <rect x="520" y="8" width="98" height="28" rx="5" class="cpu"/><text x="569" y="26" class="mid small">record</text>
-      <rect x="622" y="8" width="98" height="28" rx="5" class="cpu"/><rect x="620" y="6" width="102" height="32" rx="7" class="hot"/><text x="671" y="26" class="mid small title">submit · present</text>
-      <!--/strip-->
-      <rect x="10" y="70" width="270" height="50" rx="6" class="cpu"/>
-      <text x="24" y="91" class="mono">frameResources[0]</text>
-      <text x="24" y="110" class="small">fenceValue = 7 (frame 7)</text>
-      <rect x="450" y="70" width="270" height="50" rx="6" class="cpu"/>
-      <rect x="448" y="68" width="274" height="54" rx="8" class="hot"/>
-      <text x="464" y="91" class="mono">frameResources[1]</text>
-      <text x="464" y="110" class="small">fenceValue = 6 → frame 8 waits for 6</text>
-      <line x1="280" y1="95" x2="446" y2="95" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="363" y="88" class="mid small mono">frameCount: 0 → 1</text>
-      <text x="10" y="152" class="mono">frameCount = (frameCount + 1) % MAX_FRAMES_IN_FLIGHT</text>
-      <text x="10" y="176" class="small">Then the Tracy frame mark. The slot moves even after a failed submit; a skipped frame (beginFrame false) does not move it.</text>
-    </svg>
-    <p>Frame 8 can start at once if the GPU already reached 6. Otherwise the CPU waits in step 3 of frame 8.</p>
+    <p>The uploads go first on the same queue, so the frame sees their data (<a href="gpu-memory.html#in-rasm">GPU memory</a>). The GPU can start as soon as the submit is made. A present that reports <code>SUBOPTIMAL</code> or <code>OUT_OF_DATE</code> makes step 2 of the next frame recreate the swapchain.</p>
   </div>
 </div>
 
-<h3 id="batches">With async compute: a frame of batches</h3>
+<p>Now play both sides. You are the CPU and the GPU. The lab starts at step 3 above: frame 7 wants slot 0, whose last frame signals 5, and the GPU has reached 4.</p>
 
-<p>With <code>EngineConfig::asyncCompute</code>, on a GPU with a compute queue, the steps are the same, but recording moves between two queues. A <b>batch</b> is one command buffer and one submit on one queue.</p>
+<div class="legend">
+  <span><i class="cpu"></i>the CPU writes the slot</span>
+  <span><i class="gpu"></i>the GPU still uses the slot</span>
+  <span><i class="hot"></i>this frame's slot</span>
+  <span><i class="bad"></i>the CPU is blocked</span>
+</div>
+
+<figure class="lab" data-lab="frame-slots" data-title="Run the CPU and the GPU by hand">
+  <figcaption>Make the CPU write a slot that the GPU still uses, if you can. The strip at the top shows only the four steps that use a slot.</figcaption>
+</figure>
+
+<h2 id="waits"><span class="n">3</span>Where the CPU waits</h2>
+
+<p>A frame is as slow as the slowest of three: the CPU, the GPU and the display. When the CPU is not the slowest, it has to wait, and each case has its own place.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU waits at the fence until the GPU finishes the last frame of this slot.">
+      <text x="8" y="36" class="small t-cpu">CPU</text>
+      <rect x="40" y="20" width="44" height="24" rx="3" class="cpu"/>
+      <rect x="88" y="20" width="82" height="24" rx="3" class="bad"/><text x="129" y="36" class="mid small">fence wait</text>
+      <rect x="174" y="20" width="58" height="24" rx="3" class="cpu"/>
+      <text x="8" y="86" class="small t-gpu">GPU</text>
+      <rect x="40" y="70" width="130" height="24" rx="3" class="gpu"/><text x="105" y="86" class="mid small">this slot's last frame</text>
+      <rect x="174" y="70" width="58" height="24" rx="3" class="gpu"/><text x="203" y="86" class="mid small">next</text>
+      <line x1="172" y1="68" x2="172" y2="48" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="172" y="116" class="mid small t-hot">done: the slot is free</text>
+    </svg>
+    <h4>Step 3: the GPU</h4>
+    <p>The GPU still uses the slot. The CPU waits for the slot's fence value.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three swapchain images: one is on the screen and two wait for their refresh. The CPU waits in acquire until the screen gives one back.">
+      <rect x="8"  y="16" width="66" height="44" rx="3" class="box"/><text x="41" y="35" class="mid small">on the</text><text x="41" y="49" class="mid small">screen</text>
+      <rect x="86" y="16" width="66" height="44" rx="3" class="mem"/><text x="119" y="42" class="mid small">waits</text>
+      <rect x="164" y="16" width="66" height="44" rx="3" class="mem"/><text x="197" y="42" class="mid small">waits</text>
+      <rect x="40" y="92" width="44" height="24" rx="3" class="cpu"/>
+      <rect x="88" y="92" width="110" height="24" rx="3" class="accent"/><text x="143" y="108" class="mid small">wait in acquire</text>
+      <text x="8" y="108" class="small t-cpu">CPU</text>
+      <path d="M41,62 V76 H143 V90" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
+      <text x="150" y="80" class="small t-hot">at the refresh</text>
+    </svg>
+    <h4>Step 5: the display</h4>
+    <p>Vsync is on, and every image is on the screen or waits for its turn. Acquire blocks until one is free.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="In a web page, present suspends the program. The browser shows the canvas, handles the page's events, and wakes the program for the next frame.">
+      <text x="8" y="36" class="small t-cpu">RASM</text>
+      <rect x="46" y="20" width="60" height="24" rx="3" class="cpu"/><text x="76" y="36" class="mid small">frame</text>
+      <rect x="110" y="20" width="58" height="24" rx="3" class="accent"/><text x="139" y="36" class="mid small">asleep</text>
+      <rect x="172" y="20" width="60" height="24" rx="3" class="cpu"/><text x="202" y="36" class="mid small">frame</text>
+      <text x="8" y="92" class="small">page</text>
+      <rect x="110" y="76" width="58" height="24" rx="3" class="box"/><text x="139" y="92" class="mid small">events</text>
+      <path d="M120,46 V74" class="arrow" marker-end="url(#ah)"/>
+      <path d="M158,74 V46" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="158" y="118" class="mid small t-hot">requestAnimationFrame</text>
+    </svg>
+    <h4>Step 8: the browser</h4>
+    <p>In a web page, <code>present</code> puts the program to sleep until the browser asks for the next frame.</p>
+  </div>
+</div>
+
+<ul>
+  <li><b>Vsync on</b> is the default (<code>EngineConfig::presentMode</code> = <code>FIFO</code>): no more frames than the display has refreshes. Vulkan, D3D12 and Metal wait in step 5. Vulkan may also hand out an image that is still on the screen. Then the GPU waits for the image, and the CPU waits for the GPU, in step 3 of a later frame.</li>
+  <li><b>Vsync off</b> is <code>MAILBOX</code> or <code>IMMEDIATE</code>. A window without <code>IMMEDIATE</code> gets <code>MAILBOX</code>, and one without <code>MAILBOX</code> gets <code>FIFO</code>, with a warning. What each mode shows is in <a href="swapchain.html#present-modes">present modes</a>.</li>
+  <li><b>A web page</b> runs the same loop, <code>while (exampleRunning(…)) render(…)</code>. A page's thread must return to the browser before the canvas shows, so <code>present</code> suspends the whole program there, in every present mode. A page also has no worker threads: step 1 decodes the loads itself (<a href="webgpu.html#in-rasm">WebGPU</a>).</li>
+</ul>
+
+<p>RASM adds up all three waits. <code>FrameStats::cpuFrameMs</code> is the time from frame to frame, and <code>FrameStats::cpuWorkMs</code> is the same without the waits.</p>
+
+<h2 id="example"><span class="n">4</span>Worked example: three frames, two slots</h2>
+
+<p>The CPU needs 4 ms for a frame: 1 ms for steps 1 and 2, 1 ms for step 4, and 2 ms for steps 6 to 8. The GPU needs 10 ms, and vsync is off. The first frame started at 0 ms. This is what frames 5, 6 and 7 do. They are the start values of <a href="#example-lab">the lab</a> below.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the CPU works</span>
+  <span><i class="bad"></i>the CPU waits for the fence</span>
+  <span><i class="gpu"></i>the GPU runs the frame</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="A timeline from 26 to 76 ms. The CPU works on frames 5, 6 and 7, each with a wait of 6 ms at the fence. Slot 0 is used by the GPU for frame 5 until 54 ms; at that moment the CPU starts to rewrite it for frame 7. Slot 1 holds frame 6, which the GPU runs from 54 to 64 ms. An arrow of 27 ms goes from frame 7's input at 47 ms to its finished image at 74 ms.">
+    <text x="74" y="51" class="end small t-cpu">CPU</text>
+    <text x="74" y="105" class="end small">slot 0</text>
+    <text x="74" y="141" class="end small">slot 1</text>
+    <text x="162" y="24" class="mid small title">frame 5</text>
+    <text x="292" y="24" class="mid small title">frame 6</text>
+    <text x="422" y="24" class="mid small title">frame 7</text>
+    <rect x="84" y="34" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="97" y="34" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="110" y="34" width="78" height="26" rx="3" class="bad"/><text x="149" y="51" class="mid small">waits</text>
+    <rect x="188" y="34" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="227" y="34" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="240" y="34" width="78" height="26" rx="3" class="bad"/><text x="279" y="51" class="mid small">waits</text>
+    <rect x="318" y="34" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="357" y="34" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="370" y="34" width="78" height="26" rx="3" class="bad"/><text x="409" y="51" class="mid small">waits</text>
+    <rect x="448" y="34" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="487" y="34" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="500" y="34" width="78" height="26" rx="3" class="bad"/>
+    <rect x="578" y="34" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="84" y="88" width="104" height="26" rx="3" class="gpu"/><text x="136" y="105" class="mid small">GPU: frame 3</text>
+    <rect x="84" y="124" width="13" height="26" rx="3" class="cpu"/>
+    <rect x="97" y="124" width="91" height="26" rx="3" class="ghost"/><text x="142.5" y="141" class="mid small">queued</text>
+    <rect x="188" y="124" width="130" height="26" rx="3" class="gpu"/><text x="253" y="141" class="mid small">GPU: frame 4</text>
+    <rect x="188" y="88" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="227" y="88" width="91" height="26" rx="3" class="ghost"/><text x="272.5" y="105" class="mid small">queued</text>
+    <rect x="318" y="88" width="130" height="26" rx="3" class="gpu"/><text x="383" y="105" class="mid small">GPU: frame 5</text>
+    <rect x="318" y="124" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="357" y="124" width="91" height="26" rx="3" class="ghost"/><text x="402.5" y="141" class="mid small">queued</text>
+    <rect x="448" y="124" width="130" height="26" rx="3" class="gpu"/><text x="513" y="141" class="mid small">GPU: frame 6</text>
+    <rect x="448" y="88" width="39" height="26" rx="3" class="cpu"/>
+    <rect x="487" y="88" width="91" height="26" rx="3" class="ghost"/><text x="532.5" y="105" class="mid small">queued</text>
+    <rect x="578" y="88" width="130" height="26" rx="3" class="gpu"/><text x="643" y="105" class="mid small">GPU: frame 7</text>
+    <line x1="448" y1="62" x2="448" y2="86" class="arrow hot" marker-start="url(#ah-hot)"/>
+    <text x="456" y="78" class="small t-hot">54: slot 0 is free</text>
+    <line x1="84" y1="168" x2="738" y2="168" class="arrow"/>
+    <path d="M136,164V172M266,164V172M396,164V172M526,164V172M656,164V172" class="arrow"/>
+    <text x="136" y="186" class="mid small">30</text><text x="266" y="186" class="mid small">40</text><text x="396" y="186" class="mid small">50</text><text x="526" y="186" class="mid small">60</text><text x="656" y="186" class="mid small">70</text>
+    <text x="738" y="186" class="end small">ms</text>
+    <line x1="357" y1="206" x2="708" y2="206" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
+    <text x="532.5" y="224" class="mid small t-hot">frame 7: 27 ms from its input to its finished image</text>
+  </svg>
+  <figcaption>The top row is the CPU. The other two show who uses each slot. "Queued" is submitted work that waits for the GPU.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Times in ms</th><th>Frame 5 · slot 0</th><th>Frame 6 · slot 1</th><th>Frame 7 · slot 0</th></tr>
+  <tr><td>Steps 1, 2: input, loads, window</td><td>27 to 28</td><td>37 to 38</td><td>47 to 48</td></tr>
+  <tr><td>Step 3: the value it waits for</td><td>3 (frame 3)</td><td>4 (frame 4)</td><td><b>5 (frame 5)</b></td></tr>
+  <tr><td>Step 3: the wait</td><td>28 to 34</td><td>38 to 44</td><td><b>48 to 54</b></td></tr>
+  <tr><td>Step 4: rewrite the slot</td><td>34 to 35</td><td>44 to 45</td><td>54 to 55</td></tr>
+  <tr><td>Steps 5 to 8: record, submit</td><td>35 to 37</td><td>45 to 47</td><td>55 to 57</td></tr>
+  <tr><td>The GPU runs it, then signals</td><td>44 to 54, signals 5</td><td>54 to 64, signals 6</td><td>64 to 74, signals 7</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>10 ms</b><span>from frame to frame</span><small>the GPU's time: it never stops</small></div>
+  <div><b>6 ms</b><span>the CPU waits in each frame</span><small>10 − 4</small></div>
+  <div><b>27 ms</b><span>from frame 7's input to its finished image</span><small>74 − 47</small></div>
+</div>
+
+<p>Look at slot 0. The GPU finishes frame 5 at 54 ms, and at the same moment the CPU starts to rewrite the slot for frame 7. The two never overlap in one slot, but they always overlap in time: while the CPU writes slot 0, the GPU runs frame 6 from slot 1. The input is read <b>before</b> the wait, so the wait makes it 6 ms older.</p>
+
+<p>Turn vsync on at 60 Hz, and the same work takes 16.7 ms a frame. The fence wait goes to 0, and the CPU waits 12.7 ms for the display instead. Try it:</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the CPU works, or writes the slot</span>
+  <span><i class="bad"></i>waits for the fence</span>
+  <span><i class="hot"></i>waits for the display</span>
+  <span><i class="gpu"></i>the GPU uses the slot</span>
+</div>
+
+<figure class="lab" data-lab="frame-times" data-title="Who is the slowest?" id="example-lab">
+  <figcaption>Change who is the slowest, and see where the CPU waits. Dashed lines are refreshes at 60 Hz. A simple model: every frame costs the same, the swapchain has 3 images, and an image is free when the screen moves on to the next one.</figcaption>
+</figure>
+
+<p>Two slots is all there is, so the CPU is never more than two frames ahead. Most buffers that change every frame have one copy per slot. <a href="frames-in-flight.html#in-rasm">Frames in flight</a> lists them all, and the few that both slots share.</p>
+
+<h2 id="batches"><span class="n">5</span>With async compute: a frame of batches</h2>
+
+<p>With <code>EngineConfig::asyncCompute</code>, on a GPU with a second queue for compute, recording moves between two queues. A <b>batch</b> is one command buffer and one submit on one queue. The eight steps stay the same.</p>
 
 <div class="split">
   <div>
@@ -549,386 +516,206 @@
     <svg viewBox="0 0 340 96" role="img" aria-label="Async compute on: four batches. Cull 1 on the compute queue, Scene 1 on the graphics queue, Hi-Z and Cull 2 on the compute queue, Scene 2 and Tone Map on the graphics queue.">
       <text x="10" y="30" class="small">compute</text>
       <text x="10" y="66" class="small">graphics</text>
-      <rect x="70"  y="12" width="50" height="28" rx="5" class="gpu"/><text x="95"  y="30" class="mid small">Cull 1</text>
-      <rect x="124" y="48" width="56" height="28" rx="5" class="gpu"/><text x="152" y="66" class="mid small">Scene 1</text>
-      <rect x="184" y="12" width="68" height="28" rx="5" class="gpu"/><text x="218" y="30" class="mid small">Hi-Z, Cull 2</text>
-      <rect x="256" y="48" width="76" height="28" rx="5" class="gpu"/><text x="294" y="60" class="mid small">Scene 2</text><text x="294" y="72" class="mid small">Tone Map</text>
+      <rect x="66"  y="12" width="52" height="28" rx="5" class="shader"/><text x="92"  y="30" class="mid small">Cull 1</text>
+      <rect x="122" y="48" width="56" height="28" rx="5" class="gpu"/><text x="150" y="66" class="mid small">Scene 1</text>
+      <rect x="182" y="12" width="76" height="28" rx="5" class="shader"/><text x="220" y="30" class="mid small">Hi-Z, Cull 2</text>
+      <rect x="262" y="46" width="72" height="32" rx="5" class="gpu"/><text x="298" y="60" class="mid small">Scene 2 …</text><text x="298" y="72" class="mid small">Tone Map</text>
       <text x="200" y="92" class="mid small">4 command buffers, 4 submits</text>
     </svg>
     <h4>Async compute on</h4>
-    <p>Recording moves between the queues. Each move closes a batch.</p>
+    <p>A batch closes when the other queue needs its result.</p>
   </div>
 </div>
 
-<ul>
-  <li>Each queue has one open batch (<code>Renderer::useQueue</code>), and <code>FrameResources::commandBuffer</code> names the one being recorded.</li>
-  <li>A batch is closed when the other queue needs what it did (<code>Renderer::waitForQueue</code>, called by the graph) or at the end of the frame.</li>
-  <li><code>endFrame</code> submits all batches together, in the order they were closed (<code>Renderer::submitBatches</code>), so every wait is on a submit that already went out.</li>
-  <li>Their command buffers end only there, so the frame's last compute batch, closed long before the end, is ended with the rest.</li>
-</ul>
-
-<div class="callout warn">
-  <strong>A batch that cannot start drops the frame</strong>
-  <p>If a batch's command buffer can't be made or begun, <code>useQueue</code> returns false and the frame is dropped: the graph stops, and <code>submitBatches</code> ends every batch and submits none.</p>
-</div>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="The scene passes make four batches. Batch 1, compute: Cull 1, closed when Scene 1 reads its draws. Batch 2, graphics: Scene 1, closed when Hi-Z reads its depth. Batch 3, compute: Hi-Z and Cull 2, closed when Scene 2 reads the draws. Batch 4, graphics: Scene 2, Transparent, Tone Map and the overlay, closed by endFrame. Then four submits in that order: submit 1 signals compute value c+1; submit 2 waits for c+1 and the image and signals graphics value g+1; submit 3 waits for g+1 and signals c+2; submit 4 waits for c+2, signals g+2 and presents.">
-    <text x="10" y="70" class="title">compute</text>
-    <text x="10" y="140" class="title">graphics</text>
-
-    <rect x="80" y="40" width="130" height="50" rx="6" class="gpu"/>
-    <text x="145" y="61" class="mid title">1 · Cull 1</text>
-    <text x="145" y="79" class="mid small">closed for Scene 1</text>
-    <rect x="240" y="110" width="130" height="50" rx="6" class="gpu"/>
-    <text x="305" y="131" class="mid title">2 · Scene 1</text>
-    <text x="305" y="149" class="mid small">closed for Hi-Z</text>
-    <rect x="400" y="40" width="170" height="50" rx="6" class="gpu"/>
-    <text x="485" y="61" class="mid title">3 · Hi-Z, Cull 2</text>
-    <text x="485" y="79" class="mid small">closed for Scene 2</text>
-    <rect x="600" y="110" width="150" height="50" rx="6" class="gpu"/>
-    <text x="675" y="131" class="mid title">4 · Scene 2</text>
-    <text x="675" y="149" class="mid small">+ Transparent, Tone Map</text>
-
-    <line x1="200" y1="90" x2="248" y2="108" class="arrow hot" marker-end="url(#ah-hot)"/>
-    <line x1="362" y1="110" x2="408" y2="92" class="arrow hot" marker-end="url(#ah-hot)"/>
-    <line x1="560" y1="90" x2="608" y2="108" class="arrow hot" marker-end="url(#ah-hot)"/>
-    <text x="240" y="30" class="small">beginFrame opens batch 2 (timer, history clear); it closes second.</text>
-
-    <text x="10" y="196" class="title t-cpu">submitBatches(), in the order closed</text>
-    <rect x="10" y="206" width="176" height="62" rx="6" class="cpu"/>
-    <text x="22" y="224" class="small title">submit 1 · compute</text>
-    <text x="22" y="242" class="small">waits: frame N-2 only</text>
-    <text x="22" y="258" class="small">signals c+1</text>
-    <rect x="200" y="206" width="176" height="62" rx="6" class="cpu"/>
-    <text x="212" y="224" class="small title">submit 2 · graphics</text>
-    <text x="212" y="242" class="small">waits: c+1, the image</text>
-    <text x="212" y="258" class="small">signals g+1</text>
-    <rect x="390" y="206" width="176" height="62" rx="6" class="cpu"/>
-    <text x="402" y="224" class="small title">submit 3 · compute</text>
-    <text x="402" y="242" class="small">waits: g+1</text>
-    <text x="402" y="258" class="small">signals c+2</text>
-    <rect x="580" y="206" width="170" height="62" rx="6" class="cpu"/>
-    <text x="592" y="224" class="small title">submit 4 · graphics</text>
-    <text x="592" y="242" class="small">waits: c+2, all compute</text>
-    <text x="592" y="258" class="small">signals g+2, presents</text>
-    <line x1="186" y1="237" x2="198" y2="237" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="376" y1="237" x2="388" y2="237" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <line x1="566" y1="237" x2="578" y2="237" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="10" y="290" class="small">g, c = frameFenceValue and computeFenceValue when the frame starts. Hot arrows: the waits between the queues.</text>
-  </svg>
-  <figcaption><code>Cull 1</code> uses this slot's visible draws, which frame N-2 used last, so it waits only for that frame, which the fence wait in step 3 already covers. It can run next to the previous frame's <code>Scene 2</code>. The last graphics submit waits for all of the frame's compute work, so <code>fenceValue</code> covers the whole frame. Only the first graphics submit waits for the image (<a href="swapchain.html#in-rasm">the swapchain</a>). The idea: <a href="async-compute.html">Async compute and multiple queues</a>; how the graph picks the waits: <a href="render-graphs.html#rasm-queues">render graphs</a>.</figcaption>
-</figure>
-
-<p>Pending uploads still go out first, on the graphics queue. Their copies wait for the last compute submit, the copies flushed while recording too, and a compute submit waits for them, so a frame with uploads loses the overlap. With async compute off, or on a GPU without a compute family that has no graphics, there is one batch, as in the steps above. Async compute costs a little more than it saves on the scene passes today, so it is off by default (<b>P11</b>).</p>
-
-<h2 id="slots"><span class="n">3</span>Two slots over time</h2>
-
-<p>With two slots, the CPU can record frame N+1 while the GPU runs frame N. It cannot get further ahead: frame N+2 uses the same slot as frame N, so step 3 waits for frame N's fence value. <a href="frames-in-flight.html">Frames in flight</a> draws this on a timeline and explains why one timeline fence per queue is enough. The picture is for one graphics submit per frame; with async compute, a frame signals two graphics values and two compute values.</p>
-
-<div class="legend">
-  <span><i class="cpu"></i>slot 0</span>
-  <span><i class="shader"></i>slot 1</span>
-  <span><i class="gpu"></i>the value the frame's submit signals</span>
-</div>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 218" role="img" aria-label="Five frames in a row. F1 uses slot 0, waits for 0 and signals 1. F2 uses slot 1, waits for 0 and signals 2. F3 uses slot 0, waits for 1 and signals 3. F4 uses slot 1, waits for 2 and signals 4. F5 uses slot 0, waits for 3 and signals 5. Arrows show that each frame waits for the value its slot signaled two frames before.">
-    <text x="20" y="56" class="small">frameCount (slot)</text>
-    <text x="20" y="104" class="small">waits for</text>
-    <text x="20" y="170" class="small">signals</text>
-
-    <text x="180" y="22" class="mid title">F1</text><text x="300" y="22" class="mid title">F2</text><text x="420" y="22" class="mid title">F3</text><text x="540" y="22" class="mid title">F4</text><text x="660" y="22" class="mid title">F5</text>
-
-    <rect x="130" y="36" width="100" height="30" rx="5" class="cpu"/><text x="180" y="56" class="mid mono">0</text>
-    <rect x="250" y="36" width="100" height="30" rx="5" class="shader"/><text x="300" y="56" class="mid mono">1</text>
-    <rect x="370" y="36" width="100" height="30" rx="5" class="cpu"/><text x="420" y="56" class="mid mono">0</text>
-    <rect x="490" y="36" width="100" height="30" rx="5" class="shader"/><text x="540" y="56" class="mid mono">1</text>
-    <rect x="610" y="36" width="100" height="30" rx="5" class="cpu"/><text x="660" y="56" class="mid mono">0</text>
-
-    <rect x="130" y="84" width="100" height="30" rx="5" class="ghost"/><text x="180" y="98" class="mid mono">0</text><text x="180" y="110" class="mid small t-faint">passes at once</text>
-    <rect x="250" y="84" width="100" height="30" rx="5" class="ghost"/><text x="300" y="98" class="mid mono">0</text><text x="300" y="110" class="mid small t-faint">passes at once</text>
-    <rect x="370" y="84" width="100" height="30" rx="5" class="box"/><text x="420" y="104" class="mid mono">1</text>
-    <rect x="490" y="84" width="100" height="30" rx="5" class="box"/><text x="540" y="104" class="mid mono">2</text>
-    <rect x="610" y="84" width="100" height="30" rx="5" class="box"/><text x="660" y="104" class="mid mono">3</text>
-
-    <rect x="130" y="150" width="100" height="30" rx="5" class="gpu"/><text x="180" y="170" class="mid mono">1</text>
-    <rect x="250" y="150" width="100" height="30" rx="5" class="gpu"/><text x="300" y="170" class="mid mono">2</text>
-    <rect x="370" y="150" width="100" height="30" rx="5" class="gpu"/><text x="420" y="170" class="mid mono">3</text>
-    <rect x="490" y="150" width="100" height="30" rx="5" class="gpu"/><text x="540" y="170" class="mid mono">4</text>
-    <rect x="610" y="150" width="100" height="30" rx="5" class="gpu"/><text x="660" y="170" class="mid mono">5</text>
-
-    <path d="M180,150 V128 H360 V99 H368" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <path d="M300,150 V136 H480 V99 H488" class="arrow shader" marker-end="url(#ah-shader)"/>
-    <path d="M420,150 V128 H600 V99 H608" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="420" y="206" class="mid small">A frame waits for the value its own slot signaled, two frames before.</text>
-  </svg>
-  <figcaption>Each frame's values, for one graphics submit per frame.</figcaption>
-</figure>
-
-<p>Nothing is reset: the fence values only grow. A skipped frame needs no cleanup, because it signaled nothing and changed no slot value.</p>
-
-<p>Play both sides to see the rule work. You are the CPU and the GPU. It starts where step 3 above did: frame 7 wants slot 0, which last signaled 5, and the GPU has reached 4.</p>
-
-<div class="legend">
-  <span><i class="cpu"></i>the CPU writes the slot</span>
-  <span><i class="gpu"></i>the GPU still uses the slot</span>
-  <span><i class="hot"></i>this frame's slot</span>
-  <span><i class="bad"></i>the CPU is blocked</span>
-</div>
-
-<figure class="lab" data-lab="frame-slots" data-title="Run the CPU and the GPU by hand">
-  <figcaption>Press only "CPU: next step" and see how far the CPU gets before <code>beginFrame</code> blocks. Then let the GPU finish a frame. Try to make the CPU write a slot that the GPU still uses: the fence wait never lets it.</figcaption>
-</figure>
-
-<h3>What has one copy per slot</h3>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 276" role="img" aria-label="Two frame slots with the same set of resources each: depth texture, fence values, command buffers per batch, SceneData and cull stats, visible draws with their counts, Hi-Z buffer, instance and material tables, draw list buffers, timestamp query pool, overlay text buffer, and the textures of history render targets. Under them, shared by both slots: the textures of a render target without history, and the visibility flags.">
-    <rect x="20" y="14" width="340" height="196" rx="8" class="zone"/>
-    <text x="36" y="36" class="title">slot 0 · frameCount = 0</text>
-    <rect x="34" y="46" width="152" height="21" rx="4" class="mem"/><text x="110" y="61" class="mid small">depth texture</text>
-    <rect x="192" y="46" width="152" height="21" rx="4" class="mem"/><text x="268" y="61" class="mid small">fence values</text>
-    <rect x="34" y="72" width="152" height="21" rx="4" class="mem"/><text x="110" y="87" class="mid small">command buffers, per batch</text>
-    <rect x="192" y="72" width="152" height="21" rx="4" class="mem"/><text x="268" y="87" class="mid small">SceneData, cull stats</text>
-    <rect x="34" y="98" width="152" height="21" rx="4" class="mem"/><text x="110" y="113" class="mid small">visible draws + counts</text>
-    <rect x="192" y="98" width="152" height="21" rx="4" class="mem"/><text x="268" y="113" class="mid small">Hi-Z buffer</text>
-    <rect x="34" y="124" width="152" height="21" rx="4" class="mem"/><text x="110" y="139" class="mid small">instance, material tables</text>
-    <rect x="192" y="124" width="152" height="21" rx="4" class="mem"/><text x="268" y="139" class="mid small">draw list buffers</text>
-    <rect x="34" y="150" width="152" height="21" rx="4" class="mem"/><text x="110" y="165" class="mid small">timestamp query pool</text>
-    <rect x="192" y="150" width="152" height="21" rx="4" class="mem"/><text x="268" y="165" class="mid small">overlay text buffer</text>
-    <rect x="34" y="176" width="152" height="21" rx="4" class="mem"/><text x="110" y="191" class="mid small">history target textures</text>
-    <rect x="400" y="14" width="340" height="196" rx="8" class="zone"/>
-    <text x="416" y="36" class="title">slot 1 · frameCount = 1</text>
-    <rect x="414" y="46" width="152" height="21" rx="4" class="mem"/><text x="490" y="61" class="mid small">depth texture</text>
-    <rect x="572" y="46" width="152" height="21" rx="4" class="mem"/><text x="648" y="61" class="mid small">fence values</text>
-    <rect x="414" y="72" width="152" height="21" rx="4" class="mem"/><text x="490" y="87" class="mid small">command buffers, per batch</text>
-    <rect x="572" y="72" width="152" height="21" rx="4" class="mem"/><text x="648" y="87" class="mid small">SceneData, cull stats</text>
-    <rect x="414" y="98" width="152" height="21" rx="4" class="mem"/><text x="490" y="113" class="mid small">visible draws + counts</text>
-    <rect x="572" y="98" width="152" height="21" rx="4" class="mem"/><text x="648" y="113" class="mid small">Hi-Z buffer</text>
-    <rect x="414" y="124" width="152" height="21" rx="4" class="mem"/><text x="490" y="139" class="mid small">instance, material tables</text>
-    <rect x="572" y="124" width="152" height="21" rx="4" class="mem"/><text x="648" y="139" class="mid small">draw list buffers</text>
-    <rect x="414" y="150" width="152" height="21" rx="4" class="mem"/><text x="490" y="165" class="mid small">timestamp query pool</text>
-    <rect x="572" y="150" width="152" height="21" rx="4" class="mem"/><text x="648" y="165" class="mid small">overlay text buffer</text>
-    <rect x="414" y="176" width="152" height="21" rx="4" class="mem"/><text x="490" y="191" class="mid small">history target textures</text>
-    <rect x="20" y="222" width="720" height="44" rx="8" class="zone"/>
-    <text x="36" y="249" class="title">shared by both slots</text>
-    <rect x="200" y="233" width="260" height="22" rx="4" class="mem"/><text x="330" y="248" class="mid small">textures of a render target without history</text>
-    <rect x="470" y="233" width="256" height="22" rx="4" class="mem"/><text x="598" y="248" class="mid small">visibility flags, one buffer per scene view</text>
-  </svg>
-  <figcaption>The frame uses the set of its slot. The table says where each one is stored.</figcaption>
-</figure>
+<p><code>endFrame</code> submits all batches together, in the order in which they closed, so a batch only waits for one that is already submitted. Each queue has its own fence. Say <var>g</var> and <var>c</var> are their last values before the frame:</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Per slot</th><th>Where</th></tr>
-  <tr><td>depth texture, fence values, the command buffer being recorded</td><td><code>FrameResources</code> in <code>Renderer::frameResources</code></td></tr>
-  <tr><td>command buffers per queue, one per batch</td><td><code>Renderer::batchCommandBuffers</code></td></tr>
-  <tr><td><code>SceneData</code> (a slot per scene view), cull stats</td><td><code>GpuScene</code></td></tr>
-  <tr><td>visible draws with their draw counts, Hi-Z buffer</td><td><code>SceneView</code>, one per scene view in <code>GpuScene::views</code></td></tr>
-  <tr><td>instance and material table buffers, draw list buffers</td><td><code>GpuTable</code>, <code>SceneDrawList::buffers</code></td></tr>
-  <tr><td>GPU timestamp query pool</td><td><code>FrameStatsSlot</code></td></tr>
-  <tr><td>stats overlay text buffer</td><td><code>StatsOverlaySlot</code></td></tr>
-  <tr><td>color and depth textures of a render target with <code>history</code></td><td><code>RenderTarget::attachments</code></td></tr>
+  <tr><th>Submit</th><th>Holds</th><th>Waits for</th><th>Signals</th></tr>
+  <tr><td>1 · compute</td><td>Animate, Skin, Cull 1</td><td>nothing of this frame</td><td><code>computeFence</code>: c + 1</td></tr>
+  <tr><td>2 · graphics</td><td>Scene 1</td><td>c + 1, the acquired image</td><td><code>frameFence</code>: g + 1</td></tr>
+  <tr><td>3 · compute</td><td>Hi-Z, Cull 2</td><td>g + 1</td><td><code>computeFence</code>: c + 2</td></tr>
+  <tr><td>4 · graphics</td><td>Scene 2 to Tone Map, then presents</td><td>c + 2: all compute work</td><td><code>frameFence</code>: g + 2</td></tr>
 </table>
 </div>
-<p>All of them are indexed by <code>frameCount</code>. A history render target's texture changes every frame, so fetch it with <code>getRenderTargetTexture</code> each frame. A render target without history has one pair of textures that both slots share: the GPU runs the frames in order, and each frame's first use waits for the frame before. The visibility flags of occlusion culling (<code>SceneView::visibility</code>) have one buffer per scene view, shared by both slots: only the compute passes use them, those run on one queue in frame order, and each frame reads what the one before wrote.</p>
 
-<h2 id="results"><span class="n">4</span>Swapchain results and skipped frames</h2>
+<p>The slot remembers g + 2 and c + 2, and step 3 waits for both. If a command buffer cannot be made or begun, the whole frame is dropped, and no batch is submitted. How the graph finds the waits is in <a href="render-graphs.html#rasm-queues">render graphs</a>. Today the scene passes gain nothing from the second queue, so async compute is off by default (<b>P11</b>, <a href="async-compute.html#in-rasm">async compute</a>).</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Call</th><th><code>OK</code></th><th><code>SUBOPTIMAL</code></th><th><code>OUT_OF_DATE</code></th><th><code>FAILURE</code></th></tr>
-  <tr><td><code>acquireNextImage</code></td><td>go on</td><td>go on, recreate next frame</td><td>skip, recreate next frame</td><td>skip</td></tr>
-  <tr><td><code>present</code></td><td>—</td><td>recreate next frame</td><td>recreate next frame</td><td>logged</td></tr>
-  <tr><td><code>recreateSwapchain</code></td><td>go on</td><td>—</td><td>0 × 0 surface: keep the old swapchain, skip</td><td>skip, try again next frame</td></tr>
-</table>
-</div>
-<p>"Recreate next frame" means the window's <code>WindowFrame::outOfDate</code> is set, and step 2 of the next frame recreates that window's swapchain. What these results mean in Vulkan is in <a href="swapchain.html">The swapchain and presenting</a>.</p>
+<h2 id="results"><span class="n">6</span>Skipped frames, failed frames and resize</h2>
 
 <div class="split">
   <div>
-    <svg viewBox="0 0 320 92" role="img" aria-label="A frame skipped at acquire: input, skip checks, the fence wait and the scene sync ran. Acquire failed, so nothing is recorded or submitted, and frameCount stays.">
-      <rect x="6" y="10" width="43" height="26" rx="4" class="cpu"/><text x="28"  y="27" class="mid small">input</text>
-      <rect x="50" y="10" width="43" height="26" rx="4" class="cpu"/><text x="72"  y="27" class="mid small">checks</text>
-      <rect x="94" y="10" width="43" height="26" rx="4" class="cpu"/><text x="116" y="27" class="mid small">wait</text>
-      <rect x="138" y="10" width="43" height="26" rx="4" class="cpu"/><text x="160" y="27" class="mid small">sync</text>
-      <rect x="182" y="10" width="43" height="26" rx="4" class="bad"/><text x="204" y="27" class="mid small">acquire</text>
-      <rect x="226" y="10" width="43" height="26" rx="4" class="ghost"/><text x="248" y="27" class="mid small t-faint">record</text>
-      <rect x="270" y="10" width="43" height="26" rx="4" class="ghost"/><text x="292" y="27" class="mid small t-faint">submit</text>
-      <text x="204" y="52" class="mid small t-bad">returns false</text>
-      <text x="8" y="72" class="small">frameCount stays · no Tracy frame mark</text>
-      <text x="8" y="88" class="small">the sync's uploads go out with the next submit</text>
+    <svg viewBox="0 0 320 76" role="img" aria-label="A frame skipped at acquire: steps 1 to 4 ran, acquire failed, so nothing is recorded or submitted, and frameCount stays.">
+      <rect x="6" y="10" width="36" height="26" rx="4" class="cpu"/><text x="24"  y="27" class="mid small">1</text>
+      <rect x="45" y="10" width="36" height="26" rx="4" class="cpu"/><text x="63"  y="27" class="mid small">2</text>
+      <rect x="84" y="10" width="36" height="26" rx="4" class="cpu"/><text x="102" y="27" class="mid small">3</text>
+      <rect x="123" y="10" width="36" height="26" rx="4" class="cpu"/><text x="141" y="27" class="mid small">4</text>
+      <rect x="162" y="10" width="36" height="26" rx="4" class="bad"/><text x="180" y="27" class="mid small">5</text>
+      <rect x="201" y="10" width="36" height="26" rx="4" class="ghost"/><text x="219" y="27" class="mid small t-faint">6</text>
+      <rect x="240" y="10" width="36" height="26" rx="4" class="ghost"/><text x="258" y="27" class="mid small t-faint">7</text>
+      <rect x="279" y="10" width="36" height="26" rx="4" class="ghost"/><text x="297" y="27" class="mid small t-faint">8</text>
+      <text x="180" y="52" class="mid small t-bad">no image: beginFrame returns false</text>
+      <text x="6" y="70" class="small">frameCount stays: the next frame uses the same slot</text>
     </svg>
-    <h4>A skipped frame (<code>beginFrame</code> returns false)</h4>
-    <p>Nothing is recorded or submitted. <code>frameCount</code> does not move, and there is no Tracy frame mark. What ran before the skip still counts: input, finished loads, and (when acquire skips) the scene sync, whose uploads go out with the next submit.</p>
+    <h4>A skipped frame</h4>
+    <p>It signaled nothing, so there is nothing to clean up. What ran still counts: the input, the loads and the scene sync.</p>
   </div>
   <div>
-    <svg viewBox="0 0 320 92" role="img" aria-label="A frame whose submit fails: everything up to recording ran. The submit failed, so the slot keeps its old fence value, but frameCount still moves.">
-      <rect x="6" y="10" width="43" height="26" rx="4" class="cpu"/><text x="28"  y="27" class="mid small">input</text>
-      <rect x="50" y="10" width="43" height="26" rx="4" class="cpu"/><text x="72"  y="27" class="mid small">checks</text>
-      <rect x="94" y="10" width="43" height="26" rx="4" class="cpu"/><text x="116" y="27" class="mid small">wait</text>
-      <rect x="138" y="10" width="43" height="26" rx="4" class="cpu"/><text x="160" y="27" class="mid small">sync</text>
-      <rect x="182" y="10" width="43" height="26" rx="4" class="cpu"/><text x="204" y="27" class="mid small">acquire</text>
-      <rect x="226" y="10" width="43" height="26" rx="4" class="cpu"/><text x="248" y="27" class="mid small">record</text>
-      <rect x="270" y="10" width="43" height="26" rx="4" class="bad"/><text x="292" y="27" class="mid small">submit</text>
-      <text x="312" y="52" class="end small t-bad">fails: no present</text>
-      <text x="8" y="72" class="small">frameCount moves · the slot keeps its old fence value</text>
-      <text x="8" y="88" class="small">the image stays acquired</text>
+    <svg viewBox="0 0 320 76" role="img" aria-label="A frame whose submit fails: steps 1 to 7 ran. The slot keeps its old fence value, but frameCount still moves.">
+      <rect x="6" y="10" width="36" height="26" rx="4" class="cpu"/><text x="24"  y="27" class="mid small">1</text>
+      <rect x="45" y="10" width="36" height="26" rx="4" class="cpu"/><text x="63"  y="27" class="mid small">2</text>
+      <rect x="84" y="10" width="36" height="26" rx="4" class="cpu"/><text x="102" y="27" class="mid small">3</text>
+      <rect x="123" y="10" width="36" height="26" rx="4" class="cpu"/><text x="141" y="27" class="mid small">4</text>
+      <rect x="162" y="10" width="36" height="26" rx="4" class="cpu"/><text x="180" y="27" class="mid small">5</text>
+      <rect x="201" y="10" width="36" height="26" rx="4" class="cpu"/><text x="219" y="27" class="mid small">6</text>
+      <rect x="240" y="10" width="36" height="26" rx="4" class="cpu"/><text x="258" y="27" class="mid small">7</text>
+      <rect x="279" y="10" width="36" height="26" rx="4" class="bad"/><text x="297" y="27" class="mid small">8</text>
+      <text x="314" y="52" class="end small t-bad">the submit fails: no present</text>
+      <text x="6" y="70" class="small">frameCount moves; the slot keeps its old fence value</text>
     </svg>
-    <h4>A frame that fails to submit</h4>
-    <p>It was recorded, but the slot keeps its old fence value, so the next wait on it passes at once. <code>frameCount</code> still moves. The image stays acquired, and the next acquire returns it again. Its timestamps are not read, because the slot's value did not change.</p>
-    <p><code>submitBatches</code> calls <code>discardRecording</code>, so the textures it moved go back to the layouts they still have on the GPU. With several batches, a failed submit ends the frame there, since later ones may wait for it; the textures go back only to the layouts the batches that went out left them in. An environment bake in a dropped frame is recorded again in the next one: <code>finishEnvironmentBakes</code> sees that its textures went back.</p>
+    <h4>A failed frame</h4>
+    <p>Its commands never run. So <code>discardRecording</code> puts back the texture layouts that RASM noted while recording, and the next frame bakes its environments again.</p>
   </div>
 </div>
 
-<h2 id="resize"><span class="n">5</span>Resize</h2>
+<p>A resize is a normal frame with more work in step 2. The device goes idle, then <code>recreateSwapchain</code> makes new images and rebuilds the render targets that follow the window's size, and the cameras get the new aspect ratio. The image handles are new, so ask <code>getSwapchainImages</code> again. The steps are in <a href="swapchain.html#in-rasm">the swapchain</a>. Sizes are in pixels, not in the window's logical units (<a href="platform-layer.html#sizes">points and pixels</a>).</p>
 
-<div class="legend">
-  <span><i></i>old, dropped or destroyed</span>
-  <span><i class="mem"></i>new, at the new size</span>
-</div>
+<h2 id="jobs"><span class="n">7</span>Where a job belongs</h2>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="Before the resize: a small window, its swapchain images and the render targets sized from it. recreateSwapchain waits until the device is idle. After: a larger window, new swapchain images with new handles, the render targets rebuilt at the new size, and the camera's aspect ratio updated.">
-    <text x="20" y="22" class="title">before</text>
-    <rect x="20" y="34" width="120" height="80" rx="4" class="ghost"/><text x="80" y="78" class="mid small t-faint">window</text>
-    <rect x="160" y="34" width="60" height="40" class="ghost"/><rect x="168" y="42" width="60" height="40" class="ghost"/><rect x="176" y="50" width="60" height="40" class="ghost"/>
-    <text x="206" y="108" class="mid small t-faint">swapchain images</text>
-    <rect x="160" y="124" width="60" height="40" class="ghost"/><rect x="172" y="132" width="60" height="40" class="ghost"/>
-    <text x="206" y="188" class="mid small t-faint">swapchain-sized targets</text>
-
-    <line x1="262" y1="100" x2="398" y2="100" class="arrow hot thick" marker-end="url(#ah-hot)"/>
-    <text x="330" y="84" class="mid mono">recreateSwapchain</text>
-    <text x="330" y="120" class="mid small">waits until the</text>
-    <text x="330" y="134" class="mid small">device is idle</text>
-
-    <text x="420" y="22" class="title">after</text>
-    <rect x="420" y="34" width="160" height="106" rx="4" class="paper"/><text x="500" y="92" class="mid small">window, new pixel size</text>
-    <rect x="600" y="34" width="84" height="56" class="mem"/><rect x="608" y="42" width="84" height="56" class="mem"/><rect x="616" y="50" width="84" height="56" class="mem"/>
-    <text x="658" y="83" class="mid small">new handles</text>
-    <rect x="600" y="118" width="84" height="56" class="mem"/><rect x="612" y="126" width="84" height="56" class="mem"/>
-    <text x="654" y="159" class="mid small">rebuilt</text>
-    <text x="500" y="160" class="mid small">camera aspect ratio</text>
-    <text x="500" y="174" class="mid small">updated</text>
-  </svg>
-  <figcaption>The five steps below, as one picture.</figcaption>
-</figure>
-
-<ol class="steps">
-  <li><b>The window reports a new pixel size.</b> With SDL, <code>SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED</code> sets <code>resized</code> and the new <code>pixelWidth</code> and <code>pixelHeight</code> in <code>pollEvents</code>; a <code>NATIVE</code> or headless application calls <code>Renderer::setWindowSize</code>, which does the same.</li>
-  <li><b>The next <code>beginFrame</code> recreates.</b> It calls <code>Renderer::recreateSwapchain</code>, which calls <code>RenderContext::recreateSwapchain</code>.</li>
-  <li><b>The swapchain is rebuilt.</b> A 0 × 0 surface returns <code>OUT_OF_DATE</code> and keeps the old swapchain. Otherwise it releases pending semaphores, waits until the device is idle, and builds the new swapchain.</li>
-  <li><b>Image handles change.</b> The old swapchain image handles are dropped and new ones are registered. Handles from an earlier <code>getSwapchainImages</code> are no longer valid.</li>
-  <li><b>Sizes follow.</b> <code>createSwapchainResources</code> calls <code>RenderContext::resizeRenderTargets</code>, which rebuilds every target with a <code>swapchainScale</code> at the new size, and <code>updateCameraAspectRatio</code>. The device is idle, so the old textures can be destroyed at once. A rebuilt target keeps its bindless slots, so the <code>Hi-Z</code> pass still finds its depth. The swapchain itself has no depth.</li>
-</ol>
-
-<p>Everything swapchain-sized uses the swapchain extent in pixels. <code>Window::width</code> and <code>height</code> are the logical size, used only for the mouse. They differ on HiDPI screens.</p>
-
-<h2 id="jobs"><span class="n">6</span>Where each job runs in the frame</h2>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 244" role="img" aria-label="The jobs of a frame in order. In beginFrame: finishLoads, the fence wait and collectReleases, updateFrameStats, updateStatsOverlay or, with the UI, buildUi, syncGpuScene, acquire. In RenderGraph::execute, for each pass: graph barriers and queue waits, then the pass: prepareSceneView and recordSceneCulling in a Cull pass, drawSceneView in a Scene pass, recordHiz in the Hi-Z pass, the tone-map draw in the Tone Map pass. In endFrame: the cull stats barrier, submitBatches, the upload flush inside RenderContext::submit, tagReleases, present.">
-    <rect x="20" y="14" width="220" height="220" rx="8" class="zone"/>
-    <text x="36" y="36" class="title mono">beginFrame</text>
-    <rect x="36" y="46"  width="188" height="24" rx="4" class="cpu"/><text x="130" y="63"  class="mid mono">finishLoads</text>
-    <rect x="36" y="76"  width="188" height="24" rx="4" class="box"/><text x="130" y="93"  class="mid">fence wait, free released</text>
-    <rect x="36" y="106" width="188" height="24" rx="4" class="cpu"/><text x="130" y="123" class="mid mono">updateFrameStats</text>
-    <rect x="36" y="136" width="188" height="24" rx="4" class="cpu"/><text x="130" y="153" class="mid">stats overlay, or buildUi</text>
-    <rect x="36" y="166" width="188" height="24" rx="4" class="cpu"/><text x="130" y="183" class="mid mono">syncGpuScene</text>
-    <rect x="36" y="196" width="188" height="24" rx="4" class="cpu"/><text x="130" y="213" class="mid">acquire the image</text>
-
-    <line x1="240" y1="124" x2="268" y2="124" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-
-    <rect x="270" y="14" width="220" height="220" rx="8" class="zone"/>
-    <text x="286" y="36" class="title mono">RenderGraph::execute</text>
-    <text x="286" y="56" class="small">for each pass, in sorted order:</text>
-    <rect x="286" y="62"  width="188" height="22" rx="4" class="cpu"/><text x="380" y="78"  class="mid">barriers, queue waits</text>
-    <rect x="286" y="90"  width="188" height="40" rx="4" class="shader"/><text x="380" y="106" class="mid mono">prepareSceneView</text><text x="380" y="122" class="mid mono">recordSceneCulling</text>
-    <rect x="286" y="136" width="188" height="22" rx="4" class="gpu"/><text x="380" y="152" class="mid mono">drawSceneView</text>
-    <rect x="286" y="164" width="188" height="22" rx="4" class="shader"/><text x="380" y="180" class="mid mono">recordHiz</text>
-    <rect x="286" y="192" width="188" height="22" rx="4" class="gpu"/><text x="380" y="208" class="mid">Tone Map draw</text>
-    <text x="286" y="228" class="small">purple: compute · green: graphics</text>
-
-    <line x1="490" y1="124" x2="518" y2="124" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-
-    <rect x="520" y="14" width="220" height="220" rx="8" class="zone"/>
-    <text x="536" y="36" class="title mono">endFrame</text>
-    <rect x="536" y="46"  width="188" height="24" rx="4" class="cpu"/><text x="630" y="63"  class="mid">cull stats barrier</text>
-    <rect x="536" y="76"  width="188" height="24" rx="4" class="cpu"/><text x="630" y="93"  class="mid mono">submitBatches</text>
-    <rect x="552" y="106" width="172" height="24" rx="4" class="mem"/><text x="638" y="123" class="mid small">upload flush, in submit</text>
-    <rect x="552" y="136" width="172" height="24" rx="4" class="gpu"/><text x="638" y="153" class="mid small">the frame's submits</text>
-    <rect x="536" y="166" width="188" height="24" rx="4" class="cpu"/><text x="630" y="183" class="mid mono">tagReleases</text>
-    <rect x="536" y="196" width="188" height="24" rx="4" class="cpu"/><text x="630" y="213" class="mid">present</text>
-  </svg>
-  <figcaption>The order of the jobs. The table gives the reason for each place.</figcaption>
-</figure>
+<p>Each job has its place for a reason. Use this table when you add one.</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Job</th><th>When</th><th>Why there</th></tr>
-  <tr><td><code>finishLoads</code></td><td>start of <code>beginFrame</code></td><td>before anything binds the bindless set or the geometry pool</td></tr>
-  <tr><td><code>updateFrameStats</code></td><td>after the fence wait</td><td>reads what the slot's last frame measured, then resets the slot</td></tr>
-  <tr><td><code>updateStatsOverlay</code></td><td>after <code>updateFrameStats</code>, without the UI</td><td>writes the slot's text buffer, which the GPU no longer reads</td></tr>
-  <tr><td><code>buildUi</code></td><td>after <code>updateFrameStats</code>, with <code>EngineConfig::ui</code></td><td>builds the RASM window and runs the UI callback before <code>syncGpuScene</code>, so what the UI changes reaches this frame; the UI pass draws it</td></tr>
-  <tr><td><code>syncGpuScene</code></td><td>after the fence wait, before acquire</td><td>writes the slot's tables and draw lists</td></tr>
-  <tr><td>graph barriers and queue waits</td><td><code>RenderGraph::execute</code>, before each pass begins</td><td>barriers are not allowed inside a render pass, and a wait closes the other queue's batch</td></tr>
-  <tr><td><code>prepareSceneView</code></td><td>start of the <code>Cull</code> pass, on the CPU</td><td>writes the view's <code>SceneData</code> slot, which the GPU reads after the whole frame is recorded</td></tr>
-  <tr><td><code>recordSceneCulling</code>, <code>recordHiz</code></td><td>the <code>Cull</code> and <code>Hi-Z</code> compute passes</td><td>dispatches are not allowed inside a render pass</td></tr>
-  <tr><td><code>drawSceneView</code></td><td>the <code>Scene</code> graphics passes</td><td>records draws; needs a rendering scope</td></tr>
-  <tr><td>tone map</td><td>the <code>Tone Map</code> pass, the graph's last</td><td>reads the finished HDR image; the overlay draws after it, in <code>endFrame</code>, so the overlay is not tone mapped</td></tr>
-  <tr><td>counter copy</td><td><code>endFrame</code>, after the last pass and, with a compute queue, after its work</td><td>the slot's counter buffer (the cull stats, each view's weighted range), which the GPU's atomics fill in mapped video memory, copied into host-cached memory (<code>RenderContext::copyBuffer</code>) that the CPU reads after the fences (<code>P42</code>)</td></tr>
-  <tr><td>submits</td><td><code>submitBatches</code>, at the end of <code>endFrame</code></td><td>the GPU starts the frame once it is recorded, and every wait is on a submit already made</td></tr>
-  <tr><td>upload flush</td><td>inside <code>RenderContext::submit</code></td><td>the copies must run before the frame that reads them</td></tr>
-  <tr><td><code>tagReleases</code></td><td><code>endFrame</code>, after <code>submitBatches</code>, also for a dropped frame</td><td>what was destroyed since the last frame waits for the values the queues and the uploads signaled last (<a href="resource-lifetime.html">deferred destruction</a>)</td></tr>
-  <tr><td><code>collectReleases</code></td><td><code>beginFrame</code>: at its start (after a <code>tagReleases</code>, so skipped frames still free), and after the fence wait</td><td>frees the destroyed objects and bindless slots whose values the fences reached, by reading the fences, never waiting; nothing to do when nothing was destroyed</td></tr>
+  <tr><th>Step</th><th>Job</th><th>Why there</th></tr>
+  <tr><td>1</td><td><code>finishLoads</code></td><td>before anything binds the textures or the geometry it adds</td></tr>
+  <tr><td>1, and after 3</td><td><code>collectReleases</code></td><td>frees destroyed objects that the GPU no longer uses. It only reads the fences and never waits. In step 1 too, so it goes on while frames are skipped (<a href="resource-lifetime.html#in-rasm">deferred destruction</a>)</td></tr>
+  <tr><td>4</td><td><code>updateFrameStats</code></td><td>the slot's last frame is done, so its times and counters are complete</td></tr>
+  <tr><td>4</td><td><code>buildUi</code></td><td>before <code>syncGpuScene</code>, so what your callback changes is in this frame</td></tr>
+  <tr><td>4</td><td><code>syncGpuScene</code></td><td>after the wait, because it writes the slot's tables; before acquire, so a skip loses nothing</td></tr>
+  <tr><td>6, between passes</td><td>barriers and queue waits</td><td>most barriers are not allowed inside a render pass, and a queue wait closes a batch</td></tr>
+  <tr><td>6, in a <code>Cull</code> pass</td><td><code>prepareSceneView</code></td><td>on the CPU: the GPU reads the view's data only after the submit</td></tr>
+  <tr><td>6, compute passes</td><td><code>recordSceneCulling</code>, <code>recordHiz</code></td><td>a dispatch is not allowed inside a render pass</td></tr>
+  <tr><td>7</td><td>picks, readbacks, counters</td><td>after everything that draws or counts</td></tr>
+  <tr><td>8</td><td>uploads</td><td>inside <code>RenderContext::submit</code>: the copies must run before the frame that reads them</td></tr>
+  <tr><td>8</td><td><code>tagReleases</code></td><td>after the submits: what was destroyed waits for the values they signal</td></tr>
 </table>
 </div>
 
-<div class="callout warn">
-  <strong>Known issues</strong>
-  <p><b>D31</b>: the UI draws only into the main window, and the engine's own camera takes only that window's input.</p>
-  <p>By default the swapchain presents with FIFO (vsync), so the frame rate is capped at the display refresh rate. <code>EngineConfig::presentMode</code> turns that off (<a href="swapchain.html#present-modes">present modes</a>).</p>
-  <p><b>P11</b>: async compute does not pay off for the scene passes yet, so it is off by default.</p>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<div class="vgrid two">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="In one slot, the CPU's write starts while the GPU still runs the slot's last frame. The two overlap.">
+      <text x="8" y="20" class="small">slot 0</text>
+      <rect x="8" y="30" width="150" height="26" rx="3" class="gpu"/><text x="59" y="47" class="mid small">GPU: 5</text>
+      <rect x="110" y="64" width="122" height="26" rx="3" class="cpu"/><text x="195" y="81" class="mid small">CPU: 7</text>
+      <rect x="110" y="24" width="48" height="72" rx="3" class="hot"/>
+      <text x="134" y="114" class="mid small t-bad">frame 5 sees half of frame 7</text>
+    </svg>
+    <h4>Writing a slot too early</h4>
+    <p>Objects flicker or jump, but only on some machines. A slot's buffer was written before step 3.</p>
+    <p class="cost"><b>Fix:</b> write it in step 4 or later, and index it with <code>frameCount</code>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="beginFrame returned false, but endFrame is called. It finds the list of batches of the frame before.">
+      <rect x="8" y="16" width="112" height="30" rx="4" class="ghost"/><text x="64" y="35" class="mid small t-faint">beginFrame: false</text>
+      <line x1="120" y1="31" x2="144" y2="31" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="146" y="16" width="86" height="30" rx="4" class="bad"/><text x="189" y="35" class="mid small">endFrame()</text>
+      <line x1="189" y1="46" x2="189" y2="72" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="66" y="74" width="166" height="30" rx="4" class="gpu"/><text x="149" y="93" class="mid small">the last frame's batches</text>
+      <text x="149" y="122" class="mid small t-bad">used a second time</text>
+    </svg>
+    <h4><code>endFrame</code> after a skipped frame</h4>
+    <p>Validation errors when the window is minimized or resized. Only <code>beginFrame</code> clears the last frame's list of batches, and it returned before that.</p>
+    <p class="cost"><b>Fix:</b> when <code>beginFrame</code> returns false, go back to the top of the loop.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An object moves after the scene sync. This frame draws it at the old place; the next frame draws it at the new place.">
+      <rect x="8" y="20" width="70" height="28" rx="4" class="cpu"/><text x="43" y="38" class="mid small">4 · sync</text>
+      <rect x="86" y="20" width="70" height="28" rx="4" class="bad"/><text x="121" y="38" class="mid small">move it</text>
+      <rect x="164" y="20" width="68" height="28" rx="4" class="gpu"/><text x="198" y="38" class="mid small">draw</text>
+      <line x1="8" y1="104" x2="232" y2="104" class="surface"/>
+      <rect x="60" y="80" width="22" height="22" class="solid"/>
+      <rect x="150" y="80" width="22" height="22" class="ghost"/>
+      <text x="71" y="122" class="mid small">this frame</text>
+      <text x="161" y="122" class="mid small t-faint">the next one</text>
+      <path d="M86,91 H146" class="arrow dashed" marker-end="url(#ah)"/>
+    </svg>
+    <h4>A change that comes one frame late</h4>
+    <p>An object follows the camera with a small lag. It was moved inside a pass, after step 4 had copied its row.</p>
+    <p class="cost"><b>Fix:</b> change the scene before <code>render</code>, or in the UI callback.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of 16.7 milliseconds. In the first the GPU works 10 milliseconds, in the second 5. The rest is waiting.">
+      <text x="8" y="36" class="small">before</text>
+      <rect x="54" y="20" width="106" height="24" rx="3" class="gpu"/><text x="107" y="36" class="mid small">GPU 10 ms</text>
+      <rect x="160" y="20" width="72" height="24" rx="3" class="ghost"/><text x="196" y="36" class="mid small t-faint">waits</text>
+      <text x="8" y="76" class="small">after</text>
+      <rect x="54" y="60" width="54" height="24" rx="3" class="gpu"/><text x="81" y="76" class="mid small">5 ms</text>
+      <rect x="108" y="60" width="124" height="24" rx="3" class="ghost"/><text x="170" y="76" class="mid small t-faint">waits</text>
+      <path d="M54,94 V100 H232 V94" class="arrow"/>
+      <text x="143" y="118" class="mid small t-bad">both: 16.7 ms, 60 frames a second</text>
+    </svg>
+    <h4>Measuring with vsync on</h4>
+    <p>A pass gets twice as fast, and the frame rate does not move. The number shows the display.</p>
+    <p class="cost"><b>Fix:</b> read <code>gpuFrameMs</code> and <code>cpuWorkMs</code>, or set <code>presentMode</code> to <code>IMMEDIATE</code>.</p>
+  </div>
 </div>
 
-<h2 id="code"><span class="n">7</span>Where it lives in code</h2>
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>In the worked example, you make the CPU work twice as fast: 2 ms instead of 4. What happens to the frame rate?</summary>
+  <p>Nothing. The GPU still needs 10 ms for each frame, so there is still one frame every 10 ms. The CPU only waits longer: 8 ms instead of 6. Set 2 ms in <a href="#example-lab">the lab</a>. To get more frames, make the GPU's work cheaper.</p>
+</details>
+
+<details class="quiz">
+  <summary>Your new pass needs 100 wind values that the CPU computes every frame. How many buffers do you make, and in which step do you fill them?</summary>
+  <p>Two, one per slot, filled in step 4 or later. With one buffer, the CPU would write the new values while the GPU still reads the old ones for the frame before. Filled before step 3, even two buffers have this problem, because the GPU may still run the last frame of this slot.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone moves <code>pollEvents</code> to a place right after the fence wait. In the worked example, what gets better, and what breaks?</summary>
+  <p>Frame 7 would read the input at 54 ms instead of 47, so the image shows newer input. But <code>pollEvents</code> also brings the window's new size and the request to close it. Step 2 comes before the wait and would work with the old size. And while the window is minimized, step 2 skips the frame before the wait, so the events would never be read again, and the window could not come back.</p>
+</details>
+
+<h2 id="code"><span class="n">10</span>Where it lives in code</h2>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Frame functions</td><td><code>Renderer::render</code>, <code>Renderer::beginFrame</code>, <code>Renderer::endFrame</code>, <code>Renderer::beginPass</code>, <code>Renderer::endPass</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>The graph behind <code>render</code></td><td><code>ViewGraph::render</code> in <code>src/renderer/viewGraph.cpp</code></td></tr>
-  <tr><td>Tone map</td><td><code>Renderer::addToneMapPass</code> in <code>src/renderer/toneMap.cpp</code>; the shader in <code>shaders/passes/toneMap.slang</code></td></tr>
-  <tr><td>Load budget</td><td><code>AssetLoader::Impl::finishLoads</code>, <code>LOAD_BUDGET</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Frame slot state</td><td><code>FrameResources</code> in <code>include/rasm/types.h</code>; <code>frameFence</code>, <code>frameFenceValue</code>, <code>computeFence</code>, <code>computeFenceValue</code>, <code>frameCount</code> in <code>include/rasm/renderer.h</code></td></tr>
-  <tr><td>Batches</td><td><code>Renderer::useQueue</code>, <code>Renderer::waitForQueue</code>, <code>Renderer::waitForQueueWork</code>, <code>Renderer::closeBatch</code>, <code>Renderer::submitBatches</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Resize</td><td><code>Renderer::recreateSwapchain</code>, <code>Renderer::createSwapchainResources</code> in <code>src/renderer/renderer.cpp</code>; <code>RenderContext::recreateSwapchain</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Events and minimize</td><td><code>Renderer::pollEvents</code>, <code>addInputEvent</code>, <code>setWindowSize</code> in <code>src/renderer/renderer.cpp</code>, the input state in <code>src/platform/input.cpp</code> and <code>src/platform/cameraInput.cpp</code>, the SDL events in <code>src/platform/sdlPlatform.cpp</code></td></tr>
-  <tr><td>Scene sync, scene passes</td><td><code>Renderer::syncGpuScene</code>, <code>Renderer::addScenePasses</code>, <code>Renderer::prepareSceneView</code>, <code>Renderer::recordSceneCulling</code>, <code>Renderer::recordHiz</code>, <code>Renderer::drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Stats</td><td><code>Renderer::updateFrameStats</code> in <code>src/renderer/frameStats.cpp</code></td></tr>
-  <tr><td>Acquire, submit, present</td><td><code>VulkanSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code>, <code>VulkanQueue::submit</code> in <code>src/rhi/vulkan/vulkanQueue.cpp</code></td></tr>
-  <tr><td>Graph frame</td><td><code>RenderGraph::execute</code>, <code>RenderGraph::bufferBarrier</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
-  <tr><td>Texture layouts</td><td><code>RenderContext::transitionImageLayout</code>, <code>RenderContext::discardRecording</code> in <code>src/rhi/renderContext.cpp</code>; <code>TextureStates</code> in <code>src/rhi/textureStates.cpp</code></td></tr>
+  <tr><td>The frame, steps 1 to 8</td><td><code>Renderer::pollEvents</code>, <code>Renderer::updateSwapchain</code>, <code>Renderer::beginFrame</code>, <code>Renderer::endFrame</code>, <code>Renderer::beginPass</code>, <code>Renderer::endPass</code> in <code>src/renderer/renderer.cpp</code></td></tr>
+  <tr><td>The graph behind <code>render</code></td><td><code>ViewGraph::render</code> in <code>src/renderer/viewGraph.cpp</code>; <code>RenderGraph::execute</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
+  <tr><td>Slots and fences</td><td><code>FrameResources</code> in <code>include/rasm/types.h</code>; <code>frameFence</code>, <code>frameFenceValue</code>, <code>computeFence</code>, <code>frameCount</code> in <code>include/rasm/renderer.h</code></td></tr>
+  <tr><td>Batches</td><td><code>Renderer::useQueue</code>, <code>Renderer::waitForQueue</code>, <code>Renderer::closeBatch</code>, <code>Renderer::submitBatches</code> in <code>src/renderer/renderer.cpp</code></td></tr>
+  <tr><td>Loads and their 4 ms</td><td><code>AssetLoader::Impl::finishLoads</code>, <code>LOAD_BUDGET</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
+  <tr><td>Stats, UI, scene sync</td><td><code>Renderer::updateFrameStats</code> in <code>src/renderer/frameStats.cpp</code>, <code>Renderer::buildUi</code> in <code>src/renderer/ui.cpp</code>, <code>Renderer::syncGpuScene</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Scene passes</td><td><code>Renderer::addScenePasses</code> in <code>src/renderer/gpuScene.cpp</code>, <code>Renderer::addAnimationPass</code> in <code>src/renderer/animation.cpp</code>, <code>Renderer::addToneMapPass</code> in <code>src/renderer/toneMap.cpp</code></td></tr>
+  <tr><td>Acquire, submit, present</td><td><code>RenderContext::acquireNextImage</code>, <code>RenderContext::submit</code>, <code>RenderContext::present</code> in <code>src/rhi/renderContext.cpp</code>; <code>VulkanSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code>; the page's sleep, <code>waitForNextFrame</code>, in <code>src/rhi/webgpu/webgpuSwapchain.cpp</code></td></tr>
 </table>
 </div>
 
-<h2 id="rules"><span class="n">8</span>Rules when you change it</h2>
+<h2 id="rules"><span class="n">11</span>Rules when you change it</h2>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li><code>frameCount</code> is the frame-in-flight slot (0 or 1). Per-frame mutable buffers are indexed by it.</li>
-    <li>A slot's buffers are written only after that slot's fence wait. GPU scene tables are written only in <code>syncGpuScene</code>.</li>
-    <li>A slot takes a new fence value only when a submit that signals it succeeded.</li>
-    <li>Without async compute the frame has one command buffer and one submit; with it, a few batches. GPU work goes in as a graph pass that declares every buffer and target it uses: the graph records barriers and queue waits only for what is declared.</li>
-    <li>Record through <code>FrameResources::commandBuffer</code>, read inside the pass: it names the batch being recorded, which changes between queues.</li>
-    <li>When <code>beginFrame</code> returns false, record nothing and do not call <code>endFrame</code>.</li>
-    <li>Every swapchain call handles <code>SUBOPTIMAL</code> and <code>OUT_OF_DATE</code> explicitly.</li>
-    <li>Swapchain-sized resources use the swapchain extent in pixels, not the window's logical size.</li>
-    <li>Run the examples with <code>enableValidation</code> on after a frame-loop change. A change that adds validation messages is not done.</li>
+    <li>A slot's buffers are written only after that slot's fence wait, and the scene tables only in <code>syncGpuScene</code>.</li>
+    <li>A slot takes a new fence value only when a submit that signals it succeeded. A wait for a value that nothing signals never ends.</li>
+    <li>GPU work is a graph pass that declares every buffer and target it uses. The graph makes barriers and queue waits only for what is declared.</li>
+    <li>Read <code>FrameResources::commandBuffer</code> inside the pass. It names the batch being recorded, which changes between queues.</li>
+    <li>Every swapchain call handles <code>SUBOPTIMAL</code> and <code>OUT_OF_DATE</code>.</li>
+    <li>After a change here, run the examples with <code>enableValidation</code> on. A change that adds messages is not done.</li>
   </ul>
 </div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/synchronization.html">Synchronization and cache control</a> (timeline semaphores) and <a href="https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html">Window system integration</a> (acquire, present modes, and an image that is acquired before it is free).</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html">Timeline semaphore sample</a>: one counter instead of a fence per frame.</li>
+  <li>WHATWG, <a href="https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frames">Animation frames</a> in the HTML standard: when a browser asks a page for its next frame.</li>
+  <li>WebAssembly community group, <a href="https://github.com/WebAssembly/js-promise-integration">JavaScript Promise Integration</a>: how a program written as a loop can sleep inside a page.</li>
+</ul>
 
 </main>
 </div>
