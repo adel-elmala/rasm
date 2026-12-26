@@ -117,7 +117,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 
 **Goal:** a real application. Open a LiDAR scan, see it on a map, measure it, and share the view. It lives in `apps/viewer` and uses only the public API, so every place where the API is not enough becomes a review entry.
 
-- [ ] A one-page description first: who it is for, the one job it does, and what it leaves out.
+- [x] A one-page description first: who it is for, the one job it does, and what it leaves out. It is [apps/viewer/README.md](../apps/viewer/README.md), approved by the owner on 2026-12-26.
 - [ ] Opening a scan:
   - [ ] Drop a LAS or LAZ file on the window.
   - [ ] Clouds larger than RAM, from an octree on disk that streams (`D51`).
@@ -203,7 +203,7 @@ A "G" item is taken after the items of the phase it names, and before the next p
   - [x] The foundations (18 pages, less those done in G2). Phase and PR history is removed from `graphics-apis-rhi`, `webgpu` and `d3d12`, and the long "In RASM" parts of the last two get shorter.
   - [x] GPU data (15 pages, less those done in G2). History is removed from `portable-gpu-references` and `mesh-simplification`.
 - [x] **G4, with phase 8.** Reading paths on the guide index: first renderer, maps, games, CAD. Each is an ordered list of about ten pages.
-- [ ] **G5, with phase 8, if it goes on.** Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing.
+- [ ] **G5, with phase 10** (moved from phase 8 by the owner, 2026-12-26). Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing: shadows, lighting, anti-aliasing. A real scene adds several MB to its page, so only those that need it.
 - [ ] **G6, with phase 9.** Maps and visualization: point clouds, octrees, tiles, vectors, text, large worlds, picking, cameras.
 - [ ] **G7, with phase 10.** Light, materials, shadows, post-processing and animation.
 - [ ] **G8, with phase 11.** All the rest: culling, the frame, and tools. History is removed from `image-tests`.
