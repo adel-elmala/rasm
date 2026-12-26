@@ -106,7 +106,8 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   - [x] The shaders it refused: push constants (`B57`) and variables (`B58`), rewritten in the WGSL that Slang gives.
   - [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.
   - [x] A frame within the limit: 5 ms. The slow part was MSAA, so the example pages use TAA in Safari (`P56`). The three live pages draw there, the map in 8 ms a frame, the model in 3 and the point cloud in 24.
-- [ ] Binding counts that follow the adapter (`D79`), for browsers and GPUs with fewer than 39 sampled textures.
+
+Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with fewer than 39 sampled textures (`D79`), which need a second set of shaders. The page tells such a visitor why it stops.
 
 **Done when:** the README's first link opens a live scene in Chrome and Safari on the Mac, or the decision to stop is written here with its reasons.
 
@@ -250,6 +251,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 ### Platforms, backends and releases
 - [ ] AMD and Intel GPUs: a first run of every example, through phase 7's test report. **[hardware]**
 - [ ] A first run in a window on Linux, on X11 and Wayland. A virtual machine on the Mac may do for a software GPU; a real one needs a tester **[hardware]**.
+- [ ] WebGPU on GPUs that give a page 16 textures per stage (`D79`): two smaller texture layouts, a second set of cooked shaders, fewer shadow maps.
 - [ ] WebGPU, smaller: meshlets (`D80`), a draw's index in its call (`D83`), Dawn's port (`C22`). GPU timers inside a pass wait for the API (`D82`).
 - [ ] Dawn's Vulkan and D3D12 backends: the UI's blending (`D73`), Dawn's own bugs (`B55`, `B56`). **[hardware]**
 - [ ] Metal in CI (`D85`), Slang's MSL fixes sent upstream (`D84`).
