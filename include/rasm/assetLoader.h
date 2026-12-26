@@ -41,6 +41,7 @@ namespace rasm
     {
         PointCloudScalar            scalar          = PointCloudScalar::INTENSITY;
         bool                        zUpToYUp        = false;            // (x, y, z) to (x, z, -y): a projected file's east, north and up to RASM's east, up and south
+        bool                        headerOnly      = false;            // no points: only what the file says about itself, which is there at once
     };
 
     struct PointCloudData
@@ -51,6 +52,7 @@ namespace rasm
         glm::dvec3                  boundsMin       = glm::dvec3(0.0);
         glm::dvec3                  boundsMax       = glm::dvec3(0.0);
         std::string                 coordinateSystem;                   // the OGC WKT of its variable length records, empty without
+        uint64_t                    pointCount      = 0;                // as the file says, also with headerOnly
         uint32_t                    pointFormat     = 0;                // 0 to 10
         uint32_t                    versionMinor    = 0;                // LAS 1.x
         bool                        compressed      = false;            // LAZ

@@ -16,9 +16,9 @@ namespace viewer
 
     ScanView::ScanView(rasm::Engine &engine, rasm::SceneHandle scene, rasm::MaterialHandle material, std::unique_ptr<Scan> newScan, uint64_t memoryBudget)
         : engine(engine), material(material), scan(std::move(newScan)),
-          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(getNodes(*scan).size()), .maxLoadsPerFrame = LOADS_PER_FRAME})
+          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(scan->file->getNodes().size()), .maxLoadsPerFrame = LOADS_PER_FRAME})
     {
-        const std::vector<rasm::PointCloudNode> &records = getNodes(*scan);
+        const std::vector<rasm::PointCloudNode> &records = scan->file->getNodes();
         const uint64_t pointBytes = scan->hasColors ? 12 : 8;
         nodes.resize(records.size());
         for (uint32_t n = 0; n < records.size(); ++n)
@@ -83,7 +83,7 @@ namespace viewer
             for (rasm::MeshBuild &chunk : job.chunks)
             {
                 meshes.push_back(engine.createMesh(std::move(chunk)));
-                entities.push_back(engine.createEntity("scan node", meshes.back(), material, rasm::Transform{getNodes(*scan)[job.node].center}));
+                entities.push_back(engine.createEntity("scan node", meshes.back(), material, rasm::Transform{scan->file->getNodes()[job.node].center}));
                 engine.setPointChunkLod(entities.back(), {.drawn = 0.0f});
             }
             // The streamer destroys content it no longer wants, and the node keeps what it had. A node without points, or
@@ -109,7 +109,7 @@ namespace viewer
         {
             if (!streamer.isTileDrawn(nodes[n].tile))
                 continue;
-            const rasm::PointCloudNode &record = getNodes(*scan)[n];
+            const rasm::PointCloudNode &record = scan->file->getNodes()[n];
             drawnPoints += nodes[n].failed ? 0 : record.pointCount;
             rasm::PointChunkLod lod{.drawn = nodes[n].fade};
             for (uint32_t octant = 0; octant < 8; ++octant)
@@ -154,7 +154,7 @@ namespace viewer
     void ScanView::want(uint32_t n)
     {
         Node &node = nodes[n];
-        const rasm::PointCloudNode &record = getNodes(*scan)[n];
+        const rasm::PointCloudNode &record = scan->file->getNodes()[n];
         // One that was not wanted starts from nothing.
         if (node.lastWanted + 1 != updates)
             node.fade = 0.0f;

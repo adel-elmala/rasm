@@ -5,8 +5,10 @@
 
 #include "glm/glm.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <istream>
 #include <string>
 #include <vector>
@@ -53,6 +55,16 @@ namespace rasm
         std::string             coordinateSystem;           // the WKT, empty without
         std::vector<uint8_t>    laszip;                     // LASzip's record with its header, empty for a file that is not compressed
         std::vector<uint8_t>    copcInfo;                   // the COPC info record's content, empty without
+        std::vector<uint8_t>    geoKeys;                    // the GeoTIFF records of older files, each whole, one after the other
+        uint32_t                geoKeyRecords       = 0;
+    };
+
+    // A chunk of a LAZ file: LASzip compresses each one alone.
+    struct LazChunkPlace
+    {
+        uint64_t            offset              = 0;
+        uint64_t            bytes               = 0;
+        uint32_t            points              = 0;
     };
 
     uint16_t                readU16(const uint8_t* bytes);
@@ -66,11 +78,25 @@ namespace rasm
     bool                    parseLasHeader(const uint8_t* bytes, size_t size, LasHeader& header, std::string& error);
     // header.pointOffset must lie inside the file.
     void                    readLasRecords(std::istream& file, const LasHeader& header, LasRecords& records);
-    // LASzip trusts its record and the sizes in a chunk: a damaged one makes it write past its buffers. These two find such a
-    // file first. A record that is not layered (LAS 1.4's formats, compressor 3) is left to LASzip.
+    // Opens a file and checks what its header promises: its records and, uncompressed, its points must fit in it, so a
+    // broken header makes no reader allocate what the file cannot hold. header.compressed is right after it.
+    bool                    openLasFile(const std::string& path, std::ifstream& file, LasHeader& header, LasRecords& records, std::string& error);
+    // LASzip trusts its record, its table of chunks and the sizes in a chunk: a damaged one makes it write past its buffers,
+    // or seek for ever. These find such a file first, and the points of LAS 1.4's formats (layered chunks, compressor 3) are
+    // then read a chunk at a time, each as a file of its own. A record that is not layered is left to LASzip.
     bool                    isLaszipRecordValid(const std::vector<uint8_t>& laszip, const LasHeader& header);
+    bool                    isLazLayered(const std::vector<uint8_t>& laszip);
+    // The points in each chunk but the last; 0: each chunk has a number of its own.
+    uint32_t                getLazChunkPoints(const std::vector<uint8_t>& laszip);
     // A layered chunk starts with a whole point, a count and the size of each of its layers, which follow.
     bool                    areLazLayersValid(const uint8_t* chunk, size_t size, const LasHeader& header);
+    // The chunks of a layered file's points, from the first to the last, without the file's table. cancel may be null.
+    bool                    findLazChunks(std::istream& file, const LasHeader& header, const std::vector<uint8_t>& laszip, const std::atomic<bool>* cancel,
+                                          std::vector<LazChunkPlace>& chunks, std::string& error);
+    // LASzip reads whole files: this is one whose only chunk goes to chunkStart, up to the end.
+    std::string             makeLazChunkFile(const LasHeader& header, const std::vector<uint8_t>& laszip, uint32_t points, size_t chunkBytes, size_t& chunkStart);
+    // That file with the chunk in it.
+    bool                    readLazChunk(std::istream& file, const LasHeader& header, const std::vector<uint8_t>& laszip, const LazChunkPlace& chunk, std::string& laz, std::string& error);
     // A point's fields into the cloud; rgb16 keeps the 16-bit colors until the file says 8 or 16 bits. rgb null: none.
     void                    addLasPoint(PointCloudData& cloud, std::vector<uint16_t>& rgb16, const PointCloudLoadOptions& options, const glm::dvec3& stored, uint16_t intensity,
                                         uint32_t classification, double gpsTime, uint32_t returnNumber, const uint16_t* rgb);

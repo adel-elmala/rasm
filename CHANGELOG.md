@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
 - `CopcFile` (`rasm/copcFile.h`): opens a COPC scan, a LAZ file sorted into an octree, without reading its points, and reads one node at a time on any thread. A scan larger than memory opens as fast as a small one. The viewer streams COPC files with it.
+- `writeCopcFile` (`rasm/copcWriter.h`): sorts a LAS or LAZ file of any size into a COPC file, on all cores and in about 1 GB of memory, with progress and cancel (`D51`). The viewer sorts every other scan with it once, into the user's cache folder, and opens the copy from then on.
+- `PointCloudLoadOptions::headerOnly` and `PointCloudData::pointCount`: what a LAS or LAZ file says about itself, without reading its points.
 - `measurePointSpacing` is public: the spacing a point chunk gets by itself, to cap it for a node of your own octree.
 - `InputEventType::FILE_DROP` and `InputEvent::path` (C API 1.35 `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
 - `PointCloudData::error` says why `loadPointCloud` could not read a file.
@@ -37,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A damaged LAZ file of the point formats of LAS 1.4 could crash or hang `loadPointCloud`: LASzip trusted its sizes and its table of chunks. Each chunk is checked first now (`B61`).
 - A LAS file with a broken extended record could keep `loadPointCloud` reading for ever, and one whose LASzip record or scale is broken is refused with a reason.
 - `29_point_streaming` started with a relative path could not read the scan it had just written.
 - A Windows build could fail now and then with "Permission denied" when several examples finished linking at once and copied the same DLL into one folder: they now copy one at a time.

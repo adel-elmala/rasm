@@ -13,12 +13,6 @@ namespace rasm
 {
     namespace
     {
-        struct SortedPoint
-        {
-            uint64_t code = 0;
-            uint32_t index = 0;
-        };
-
         struct NodeBox
         {
             glm::dvec3 low = glm::dvec3(0.0);
@@ -73,51 +67,7 @@ namespace rasm
             }
             else
             {
-                // The grid: cells of level + log2(cells), coarser while it would keep more than maxNodePoints.
-                uint32_t cellLevel = std::min(level + cellsLog, MORTON_LEVELS);
-                for (; cellLevel > level + 1; --cellLevel)
-                {
-                    const uint32_t shift = 3 * (MORTON_LEVELS - cellLevel);
-                    uint32_t runs = 1;
-                    for (uint32_t i = begin + 1; i < end && runs <= desc.maxNodePoints; ++i)
-                        runs += (points[i].code >> shift) != (points[i - 1].code >> shift) ? 1u : 0u;
-                    if (runs <= desc.maxNodePoints)
-                        break;
-                }
-                // Of each cell the point nearest its centre, so the sample is even; the others stay, in order.
-                const uint32_t shift = 3 * (MORTON_LEVELS - cellLevel);
-                const uint32_t cellUnits = 1u << (MORTON_LEVELS - cellLevel);
-                const auto half = static_cast<int64_t>(cellUnits / 2);
-                rest.clear();
-                for (uint32_t run = begin; run < end;)
-                {
-                    uint32_t runEnd = run + 1;
-                    while (runEnd < end && (points[runEnd].code >> shift) == (points[run].code >> shift))
-                        ++runEnd;
-                    uint32_t best = run;
-                    int64_t bestDistance = INT64_MAX;
-                    for (uint32_t i = run; i < runEnd; ++i)
-                    {
-                        const uint64_t code = points[i].code;
-                        const int64_t dx = static_cast<int64_t>(compactMortonBits(code) & (cellUnits - 1)) - half;
-                        const int64_t dy = static_cast<int64_t>(compactMortonBits(code >> 1) & (cellUnits - 1)) - half;
-                        const int64_t dz = static_cast<int64_t>(compactMortonBits(code >> 2) & (cellUnits - 1)) - half;
-                        const int64_t distance = dx * dx + dy * dy + dz * dz;
-                        if (distance < bestDistance)
-                        {
-                            bestDistance = distance;
-                            best = i;
-                        }
-                    }
-                    for (uint32_t i = run; i < runEnd; ++i)
-                    {
-                        if (i == best)
-                            own.push_back(points[i]);
-                        else
-                            rest.push_back(points[i]);
-                    }
-                    run = runEnd;
-                }
+                samplePointCells(points.data() + begin, count, level, cellsLog, desc.maxNodePoints, own, rest);
                 std::copy(rest.begin(), rest.end(), points.begin() + begin);
                 const uint32_t restEnd = begin + static_cast<uint32_t>(rest.size());
                 for (uint32_t i = begin; i < restEnd;)
@@ -196,6 +146,56 @@ namespace rasm
                     record.boundsRadius = std::max(record.boundsRadius, glm::length(octree.nodes[child].boundsCenter - record.boundsCenter) + octree.nodes[child].boundsRadius);
             }
             return box;
+        }
+    }
+
+    void samplePointCells(const SortedPoint *points, uint32_t count, uint32_t level, uint32_t cellsLog, uint32_t maxPoints, std::vector<SortedPoint> &chosen, std::vector<SortedPoint> &rest)
+    {
+        chosen.clear();
+        rest.clear();
+        // The grid: cells of level + cellsLog, coarser while it would keep more than maxPoints.
+        uint32_t cellLevel = std::min(level + cellsLog, MORTON_LEVELS);
+        for (; cellLevel > level + 1; --cellLevel)
+        {
+            const uint32_t shift = 3 * (MORTON_LEVELS - cellLevel);
+            uint32_t runs = 1;
+            for (uint32_t i = 1; i < count && runs <= maxPoints; ++i)
+                runs += (points[i].code >> shift) != (points[i - 1].code >> shift) ? 1u : 0u;
+            if (runs <= maxPoints)
+                break;
+        }
+        // Of each cell the point nearest its centre, so the sample is even; the others stay, in order.
+        const uint32_t shift = 3 * (MORTON_LEVELS - cellLevel);
+        const uint32_t cellUnits = 1u << (MORTON_LEVELS - cellLevel);
+        const auto half = static_cast<int64_t>(cellUnits / 2);
+        for (uint32_t run = 0; run < count;)
+        {
+            uint32_t runEnd = run + 1;
+            while (runEnd < count && (points[runEnd].code >> shift) == (points[run].code >> shift))
+                ++runEnd;
+            uint32_t best = run;
+            int64_t bestDistance = INT64_MAX;
+            for (uint32_t i = run; i < runEnd; ++i)
+            {
+                const uint64_t code = points[i].code;
+                const int64_t dx = static_cast<int64_t>(compactMortonBits(code) & (cellUnits - 1)) - half;
+                const int64_t dy = static_cast<int64_t>(compactMortonBits(code >> 1) & (cellUnits - 1)) - half;
+                const int64_t dz = static_cast<int64_t>(compactMortonBits(code >> 2) & (cellUnits - 1)) - half;
+                const int64_t distance = dx * dx + dy * dy + dz * dz;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = i;
+                }
+            }
+            for (uint32_t i = run; i < runEnd; ++i)
+            {
+                if (i == best)
+                    chosen.push_back(points[i]);
+                else
+                    rest.push_back(points[i]);
+            }
+            run = runEnd;
         }
     }
 

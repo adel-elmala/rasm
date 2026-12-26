@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming Point Clouds · RASM</title>
 <meta name="description" content="A point cloud larger than GPU memory, streamed as an octree of samples: each node a sample of its cube and its children the detail it lacks, a cut by the spacing on screen, nodes that fade in and out, points that grow where the sample is sparse, and LAS and LAZ files. Then how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/copcFile.h src/assets/copcFile.cpp src/assets/lasFormat.cpp tests/copcFileTests.cpp apps/viewer/scan.cpp include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
+<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/copcFile.h src/assets/copcFile.cpp include/rasm/copcWriter.h src/assets/copcWriter.cpp src/assets/lazChunkTable.cpp src/assets/lasFormat.cpp tests/copcFileTests.cpp apps/viewer/scan.cpp include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -379,6 +379,76 @@
 
 <p>A node's place in the tree is its <b>key</b>: the level, and <var>x</var>, <var>y</var>, <var>z</var> counted in cubes of that level. Its parent is found by halving: (2; 3, 2, 3) is inside (1; 1, 1, 1), and the last bits (1, 0, 1) name the octant, 5. The distance between points halves with each level, so the cut of section 4 needs no measuring.</p>
 
+<h3 id="sorting">Sorting a file that does not fit in memory</h3>
+
+<p>Most scans are not COPC files. The build of section 3 would sort them, but it needs every point in memory at once. The way out is an old one: <b>split the points into parts that do fit, and build each part alone</b>. An octree makes that easy, because the points of one cube never meet those of another below it.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Four steps. One: read the file and count the points in a grid of cells. Two: join cells into buckets that fit in memory, a large cell where points are few and small cells where they are many, and append the points to a temporary file in pieces that each belong to one bucket. Three: load one bucket at a time on each thread and build the nodes below its cell. Four: make the nodes above from samples of the nodes below, up to the root.">
+    <text x="95" y="22" class="mid title t-cpu">1. count</text>
+    <rect x="25" y="36" width="140" height="140" class="mem"/>
+    <path d="M60,36 V176 M95,36 V176 M130,36 V176 M25,71 H165 M25,106 H165 M25,141 H165" class="line"/>
+    <text x="42" y="58" class="mid small">1</text><text x="77" y="58" class="mid small">0</text><text x="112" y="58" class="mid small">9</text><text x="147" y="58" class="mid small">8</text>
+    <text x="42" y="93" class="mid small">2</text><text x="77" y="93" class="mid small">1</text><text x="112" y="93" class="mid small">7</text><text x="147" y="93" class="mid small">9</text>
+    <text x="42" y="128" class="mid small">0</text><text x="77" y="128" class="mid small">1</text><text x="112" y="128" class="mid small">2</text><text x="147" y="128" class="mid small">3</text>
+    <text x="42" y="163" class="mid small">1</text><text x="77" y="163" class="mid small">1</text><text x="112" y="163" class="mid small">1</text><text x="147" y="163" class="mid small">2</text>
+    <text x="95" y="196" class="mid small">points in each cell (millions)</text>
+
+    <text x="285" y="22" class="mid title t-cpu">2. split</text>
+    <rect x="215" y="36" width="70" height="70" class="cpu"/><text x="250" y="76" class="mid small title">A: 4</text>
+    <rect x="285" y="36" width="35" height="35" class="gpu"/><text x="302" y="58" class="mid small title">B: 9</text>
+    <rect x="320" y="36" width="35" height="35" class="gpu"/><text x="337" y="58" class="mid small title">C: 8</text>
+    <rect x="285" y="71" width="35" height="35" class="gpu"/><text x="302" y="93" class="mid small title">D: 7</text>
+    <rect x="320" y="71" width="35" height="35" class="gpu"/><text x="337" y="93" class="mid small title">E: 9</text>
+    <rect x="215" y="106" width="70" height="70" class="cpu"/><text x="250" y="146" class="mid small title">F: 3</text>
+    <rect x="285" y="106" width="70" height="70" class="cpu"/><text x="320" y="146" class="mid small title">G: 8</text>
+    <text x="285" y="196" class="mid small">buckets of at most 10</text>
+
+    <text x="475" y="22" class="mid title t-cpu">3. build each bucket</text>
+    <rect x="455" y="40" width="40" height="26" rx="4" class="gpu"/><text x="475" y="57" class="mid small title">C</text>
+    <rect x="415" y="92" width="34" height="24" rx="4" class="gpu"/><rect x="458" y="92" width="34" height="24" rx="4" class="gpu"/><rect x="501" y="92" width="34" height="24" rx="4" class="gpu"/>
+    <rect x="415" y="142" width="34" height="24" rx="4" class="gpu"/><rect x="458" y="142" width="34" height="24" rx="4" class="gpu"/>
+    <path d="M470,66 L434,92 M475,66 V92 M480,66 L516,92 M432,116 V142 M438,116 L472,142" class="line"/>
+    <text x="475" y="196" class="mid small">from the top down, in memory</text>
+
+    <text x="660" y="22" class="mid title t-cpu">4. the levels above</text>
+    <rect x="640" y="40" width="40" height="26" rx="4" class="mem"/><text x="660" y="57" class="mid small title">root</text>
+    <rect x="585" y="92" width="34" height="24" rx="4" class="cpu"/><text x="602" y="108" class="mid small">A</text>
+    <rect x="624" y="92" width="34" height="24" rx="4" class="mem"/>
+    <rect x="663" y="92" width="34" height="24" rx="4" class="cpu"/><text x="680" y="108" class="mid small">F</text>
+    <rect x="702" y="92" width="34" height="24" rx="4" class="cpu"/><text x="719" y="108" class="mid small">G</text>
+    <rect x="590" y="142" width="28" height="24" rx="4" class="gpu"/><text x="604" y="158" class="mid small">B</text>
+    <rect x="624" y="142" width="28" height="24" rx="4" class="gpu"/><text x="638" y="158" class="mid small">C</text>
+    <rect x="658" y="142" width="28" height="24" rx="4" class="gpu"/><text x="672" y="158" class="mid small">D</text>
+    <rect x="692" y="142" width="28" height="24" rx="4" class="gpu"/><text x="706" y="158" class="mid small">E</text>
+    <path d="M604,142 L636,116 M638,142 L640,116 M672,142 L645,116 M706,142 L650,116 M602,92 L650,66 M641,92 L657,66 M680,92 L664,66 M719,92 L672,66" class="line"/>
+    <text x="660" y="196" class="mid small">samples, from the bottom up</text>
+
+    <rect x="25" y="230" width="711" height="40" rx="6" class="mem"/>
+    <text x="380" y="255" class="mid small">the temporary file: B B B | E E E | C C C | A A | G G G | D D D | B B B | F F F | E E E | C C C | G G G | A A | B B B | D D D D | …</text>
+    <path d="M285,204 V228" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <path d="M475,230 V204" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="380" y="296" class="mid small t-faint">each piece belongs to one bucket; the program remembers where each bucket's pieces are</text>
+    <text x="380" y="314" class="mid small t-faint">seen from above: a real grid has cells in height too</text>
+  </svg>
+  <figcaption>A file of 48 million points with room for 10 million. The four cells at the top left hold 4 million together, so they make one bucket. The four at the top right hold 33 million, so each is a bucket of its own.</figcaption>
+</figure>
+
+<ol>
+  <li><b>Count.</b> Read the file once and count the points in each cell of a fine grid. Keep only the counts.</li>
+  <li><b>Split.</b> Start at the whole cube. If its points fit in memory, it is a bucket; if not, look at its eight children in the same way. Then read the file a second time. Collect the points of each bucket in memory, and write them to the temporary file a piece at a time.</li>
+  <li><b>Build.</b> Each thread takes a bucket, sorts it, and builds the nodes below that bucket's cell, exactly as in section 3.</li>
+  <li><b>The levels above.</b> No bucket can make the root, because it needs points from everywhere. But a sample of samples is enough: a parent takes an even sample of its children's own points, and they keep the rest. This goes level by level up to the root.</li>
+</ol>
+
+<p>The file is read twice on purpose. The first read tells where the points are, so the buckets of the second fit in memory, and most points are written to the temporary file only once.</p>
+
+<p>Why pieces, and why always at the end of the file? Because a disk is much faster in order. On an M4 Pro's disk, writing 1 MB after 1 MB ran at 4.1 GB/s. Twelve threads that each wrote 85 KB to a different place reached 0.35 GB/s together.</p>
+
+<p>A real one: 863 million points, a LAZ file of 6.6 GB that is 31 GB unpacked, on a Mac with 24 GB of memory. RASM sorts it on 12 cores in just under 4 minutes: about 1 for the first read, 1 for the second one with the temporary file, and 2 for building and compressing. The program never has more than 1.4 GB in memory. The temporary file grows to 40 GB and is deleted at the end; the sorted file is 6.9 GB. From then on the scan opens in about a second.</p>
+
+<details class="quiz"><summary>One stray point lies 20 000 km away from a scan of 400 m. What happens to the grid, and what can the program do?</summary><p>The cube must hold both, so a cell of a 256³ grid is 78 km wide, and the whole scan falls into one cell. That bucket is as full as the file. The program splits it again with a second grid inside that cell, and once more if it must.</p></details>
+
 <h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
 
 <dl class="pitfalls">
@@ -434,6 +504,7 @@
   <tr><td>Shrink per octant</td><td><code>PointChunkLod::finer</code>, per octant of the entity's space, which is the node's cube around its centre.</td></tr>
   <tr><td>LAS and LAZ</td><td><code>AssetLoader::loadPointCloud</code>: RASM's own reader for LAS 1.0 to 1.4, formats 0 to 10; LAZ through LASzip (Apache-2.0, vcpkg's <samp>laszip</samp>).</td></tr>
   <tr><td>COPC</td><td><a href="../api/engine.html#CopcFile"><code>CopcFile</code></a>: <code>open</code> reads the hierarchy, <code>readNode</code> one node, on any thread. LASzip reads whole files only, so a node's chunk is put in memory behind a header of its own. <code>apps/viewer</code> streams with it.</td></tr>
+  <tr><td>Sorting</td><td><a href="../api/engine.html#writeCopcFile"><code>writeCopcFile</code></a>: a grid of 256³ cells, buckets of about 1 GB together over all threads, 40 bytes for each point in the temporary file, and about 46 with the samples of step 4. The rule for a node's sample, <code>samplePointCells</code>, is the one <code>buildPointCloudOctree</code> uses.</td></tr>
 </table>
 </div>
 
@@ -459,6 +530,7 @@
   <tr><td>The point pool in the budget</td><td><code>TileUnit::POINTS</code> in <code>src/scene/tileResidency.h</code>, <code>src/scene/tileStreamer.cpp</code></td></tr>
   <tr><td>LAS and LAZ</td><td><code>src/assets/lasFormat.cpp</code> (the header, records and LASzip), <code>src/assets/pointCloudLoad.cpp</code>, <code>cmake/Findlaszip.cmake</code></td></tr>
   <tr><td>COPC</td><td><code>include/rasm/copcFile.h</code>, <code>src/assets/copcFile.cpp</code></td></tr>
+  <tr><td>Sorting into COPC</td><td><code>include/rasm/copcWriter.h</code>, <code>src/assets/copcWriter.cpp</code>, <code>src/assets/lazChunkTable.cpp</code></td></tr>
   <tr><td>The example</td><td><code>examples/29_point_streaming/main.cpp</code></td></tr>
 </table>
 </div>

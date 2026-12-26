@@ -234,6 +234,8 @@ target_sources(rasm PRIVATE
     "assets/lasFormat.cpp"
     "assets/pointCloudLoad.cpp"
     "assets/copcFile.cpp"
+    "assets/copcWriter.cpp"
+    "assets/lazChunkTable.cpp"
     "assets/meshLoad.cpp"
     "assets/materialImport.cpp"
     "assets/textureLoad.cpp"

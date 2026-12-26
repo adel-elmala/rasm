@@ -1,4 +1,5 @@
 #include "assets/lasFormat.h"
+#include "platform/paths.h"
 
 #include "laszip/laszip_api.h"
 
@@ -18,9 +19,15 @@ namespace rasm
 
         // LASzip's record (laszip.hpp), in bytes from its content's start: 6 bytes an item from LASZIP_ITEMS on.
         constexpr size_t LASZIP_CODER = 2;
+        constexpr size_t LASZIP_CHUNK_SIZE = 12;
         constexpr size_t LASZIP_ITEM_COUNT = 32;
         constexpr size_t LASZIP_ITEMS = 34;
         constexpr uint16_t LAYERED_CHUNKED = 3;
+        constexpr uint32_t VARIABLE_CHUNKS = 0xFFFFFFFFu;
+        constexpr uint64_t MAX_CHUNK_BYTES = 0xFFFFFFFFull; // LASzip adds the layers' sizes in 32 bits
+
+        // LASzip counts points in 32 bits when it seeks, and so do the readers here.
+        constexpr uint64_t MAX_POINTS = 0xFFFFFFFFull;
 
         // A part of a point that LASzip compresses on its own: its type, its bytes, and the layers of a chunk it takes.
         struct LaszipItem
@@ -57,6 +64,29 @@ namespace rasm
             if (header.recordLength > layout.size)
                 items.push_back({.type = 14, .size = static_cast<uint16_t>(header.recordLength - layout.size), .layers = header.recordLength - layout.size});
             return items;
+        }
+
+        // Of a layered chunk, up to its layers.
+        size_t getLazChunkHead(const LasHeader &header)
+        {
+            size_t layers = 0;
+            for (const LaszipItem &item : getLayeredItems(header))
+                layers += item.layers;
+            return header.recordLength + 4 + 4 * layers;
+        }
+
+        // The whole chunk's, from its head.
+        uint64_t getLazChunkBytes(const uint8_t *chunk, size_t head, const LasHeader &header)
+        {
+            uint64_t total = head;
+            for (size_t at = header.recordLength + 4; at < head; at += 4)
+                total += readU32(chunk + at);
+            return total;
+        }
+
+        void writeBytes(std::string &bytes, size_t at, const void *value, size_t size)
+        {
+            std::memcpy(bytes.data() + at, value, size);
         }
 
         float getScalar(PointCloudScalar scalar, uint16_t intensity, uint32_t classification, double elevation, double gpsTime, uint32_t returnNumber)
@@ -209,6 +239,11 @@ namespace rasm
                 const uint8_t *text = record + LAS_VLR_HEADER;
                 records.coordinateSystem.assign(reinterpret_cast<const char *>(text), static_cast<size_t>(std::find(text, text + length, 0) - text));
             }
+            else if (isUser(record + 2, "LASF_Projection"))
+            {
+                records.geoKeys.insert(records.geoKeys.end(), record, record + LAS_VLR_HEADER + length);
+                ++records.geoKeyRecords;
+            }
             if (isUser(record + 2, "laszip encoded") && id == LASZIP_RECORD)
                 records.laszip.assign(record, record + LAS_VLR_HEADER + length);
             if (isUser(record + 2, "copc") && id == COPC_INFO_RECORD)
@@ -241,6 +276,50 @@ namespace rasm
         file.clear();
     }
 
+    bool openLasFile(const std::string &path, std::ifstream &file, LasHeader &header, LasRecords &records, std::string &error)
+    {
+        file.open(pathFromUtf8(path), std::ios::binary | std::ios::ate);
+        if (!file)
+        {
+            error = "it cannot be read";
+            return false;
+        }
+        const auto fileSize = static_cast<uint64_t>(file.tellg());
+        uint8_t bytes[LAS_HEADER_14] = {};
+        file.seekg(0);
+        file.read(reinterpret_cast<char *>(bytes), sizeof(bytes));
+        const auto size = static_cast<size_t>(file.gcount());
+        file.clear();
+        if (!parseLasHeader(bytes, size, header, error))
+            return false;
+        if (header.pointCount > MAX_POINTS)
+        {
+            error = "it has " + std::to_string(header.pointCount) + " points, too many to read";
+            return false;
+        }
+        if (header.pointOffset > fileSize)
+        {
+            error = "it ends before its point records start";
+            return false;
+        }
+        readLasRecords(file, header, records);
+        // LASzip marks a compressed file by its format's bit 7, or by a record of its own.
+        header.compressed = header.compressed || !records.laszip.empty();
+        if (!records.laszip.empty() && !isLaszipRecordValid(records.laszip, header))
+        {
+            error = "its LASzip record is broken";
+            return false;
+        }
+        if (!header.compressed && header.pointOffset + header.pointCount * static_cast<uint64_t>(header.recordLength) > fileSize)
+        {
+            error = "it ends before the " + std::to_string(header.pointCount) + " points its header promises";
+            return false;
+        }
+        file.clear();
+        file.seekg(0);
+        return true;
+    }
+
     bool isLaszipRecordValid(const std::vector<uint8_t> &laszip, const LasHeader &header)
     {
         if (laszip.size() < LAS_VLR_HEADER + LASZIP_ITEMS)
@@ -264,18 +343,98 @@ namespace rasm
         return true;
     }
 
+    bool isLazLayered(const std::vector<uint8_t> &laszip)
+    {
+        return laszip.size() > LAS_VLR_HEADER + 2 && readU16(laszip.data() + LAS_VLR_HEADER) == LAYERED_CHUNKED;
+    }
+
+    uint32_t getLazChunkPoints(const std::vector<uint8_t> &laszip)
+    {
+        const uint32_t points = readU32(laszip.data() + LAS_VLR_HEADER + LASZIP_CHUNK_SIZE);
+        return points == VARIABLE_CHUNKS ? 0 : points;
+    }
+
     bool areLazLayersValid(const uint8_t *chunk, size_t size, const LasHeader &header)
     {
-        size_t layers = 0;
-        for (const LaszipItem &item : getLayeredItems(header))
-            layers += item.layers;
-        const size_t sizes = header.recordLength + 4;
-        if (size < sizes + 4 * layers)
-            return false;
-        uint64_t total = sizes + 4 * layers;
-        for (size_t i = 0; i < layers; ++i)
-            total += readU32(chunk + sizes + 4 * i);
-        return total <= size;
+        const size_t head = getLazChunkHead(header);
+        return size >= head && getLazChunkBytes(chunk, head, header) <= size;
+    }
+
+    bool findLazChunks(std::istream &file, const LasHeader &header, const std::vector<uint8_t> &laszip, const std::atomic<bool> *cancel, std::vector<LazChunkPlace> &chunks, std::string &error)
+    {
+        file.clear();
+        file.seekg(0, std::ios::end);
+        const auto fileSize = static_cast<uint64_t>(file.tellg());
+        const uint32_t chunkPoints = getLazChunkPoints(laszip);
+        std::vector<uint8_t> head(getLazChunkHead(header));
+        uint64_t found = 0;
+        // The place of the chunk table comes first.
+        for (uint64_t at = header.pointOffset + sizeof(uint64_t); found < header.pointCount;)
+        {
+            if (cancel != nullptr && *cancel)
+            {
+                error = "it was cancelled";
+                return false;
+            }
+            file.seekg(static_cast<std::streamoff>(at));
+            const bool read = static_cast<bool>(file.read(reinterpret_cast<char *>(head.data()), static_cast<std::streamsize>(head.size())));
+            const uint64_t bytes = read ? getLazChunkBytes(head.data(), head.size(), header) : 0;
+            const uint64_t left = header.pointCount - found;
+            const uint64_t points = chunkPoints > 0 ? std::min<uint64_t>(chunkPoints, left) : readU32(head.data() + header.recordLength);
+            if (!read || bytes > fileSize - at || bytes > MAX_CHUNK_BYTES || points == 0 || points > left)
+            {
+                error = "its points are damaged, or it ends after " + std::to_string(found) + " of its " + std::to_string(header.pointCount) + " points";
+                file.clear();
+                return false;
+            }
+            chunks.push_back({.offset = at, .bytes = bytes, .points = static_cast<uint32_t>(points)});
+            found += points;
+            at += bytes;
+        }
+        return true;
+    }
+
+    std::string makeLazChunkFile(const LasHeader &header, const std::vector<uint8_t> &laszip, uint32_t points, size_t chunkBytes, size_t &chunkStart)
+    {
+        const auto headerSize = static_cast<uint16_t>(LAS_HEADER_14);
+        const auto pointOffset = static_cast<uint32_t>(LAS_HEADER_14 + laszip.size());
+        const auto recordLength = static_cast<uint16_t>(header.recordLength);
+        const uint32_t vlrCount = 1;
+        const uint64_t pointCount = points;
+        // LASzip takes a table right where the points start as "there is none".
+        const auto noTable = static_cast<int64_t>(pointOffset);
+        chunkStart = pointOffset + sizeof(noTable);
+        std::string bytes(chunkStart + chunkBytes, '\0');
+        writeBytes(bytes, 0, "LASF", 4);
+        bytes[24] = 1;
+        bytes[25] = 4;
+        writeBytes(bytes, 94, &headerSize, sizeof(headerSize));
+        writeBytes(bytes, 96, &pointOffset, sizeof(pointOffset));
+        writeBytes(bytes, 100, &vlrCount, sizeof(vlrCount));
+        bytes[104] = static_cast<char>(header.format | 0x80u);
+        writeBytes(bytes, 105, &recordLength, sizeof(recordLength));
+        writeBytes(bytes, 131, &header.scale, sizeof(header.scale));
+        writeBytes(bytes, 155, &header.offset, sizeof(header.offset));
+        writeBytes(bytes, 247, &pointCount, sizeof(pointCount));
+        writeBytes(bytes, LAS_HEADER_14, laszip.data(), laszip.size());
+        writeBytes(bytes, LAS_HEADER_14 + LAS_VLR_HEADER + LASZIP_CHUNK_SIZE, &points, sizeof(points));
+        writeBytes(bytes, pointOffset, &noTable, sizeof(noTable));
+        return bytes;
+    }
+
+    bool readLazChunk(std::istream &file, const LasHeader &header, const std::vector<uint8_t> &laszip, const LazChunkPlace &chunk, std::string &laz, std::string &error)
+    {
+        size_t start = 0;
+        const auto size = static_cast<size_t>(chunk.bytes);
+        laz = makeLazChunkFile(header, laszip, chunk.points, size, start);
+        file.clear();
+        file.seekg(static_cast<std::streamoff>(chunk.offset));
+        const bool read = static_cast<bool>(file.read(laz.data() + start, static_cast<std::streamsize>(size)));
+        // Again: the file may have changed.
+        if (read && areLazLayersValid(reinterpret_cast<const uint8_t *>(laz.data()) + start, size, header))
+            return true;
+        error = "its points cannot be read";
+        return false;
     }
 
     void addLasPoint(PointCloudData &cloud, std::vector<uint16_t> &rgb16, const PointCloudLoadOptions &options, const glm::dvec3 &stored, uint16_t intensity, uint32_t classification,
