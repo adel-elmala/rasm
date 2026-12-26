@@ -533,7 +533,7 @@
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Counters</td><td><code>RELEASE_TIMELINES</code> = 4. The loads have their own upload fence, on the <a href="transfer-queue.html">transfer queue</a>.</td></tr>
   <tr><td>When it frees</td><td><code>beginFrame</code> tags and collects first, before it may skip the frame (a minimized window), and collects again after the fence wait of its frame slot. At shutdown, <code>releaseAll</code> frees everything once the device is idle.</td></tr>
-  <tr><td>Ranges</td><td><code>RangeAllocator</code>: first fit over a <code>std::map</code> of free ranges, neighbours joined. The geometry pool has one for each of its eight streams and one for its table rows. There is no defragmenting. A mesh that does not fit is refused as a whole, and the log says how full each stream is.</td></tr>
+  <tr><td>Ranges</td><td><code>RangeAllocator</code>: first fit over a <code>std::map</code> of free ranges, neighbours joined. The geometry pool has one for each of its eight streams and one for its table rows. There is no defragmenting. A mesh whose data does not fit is refused as a whole, and the log says how full the streams are. Only meshlets are optional: without room for them, the mesh is drawn without them.</td></tr>
   <tr><td>Rows</td><td>The scene tables (instances, materials, lights) have one copy per frame slot, so their rows are reused at once.</td></tr>
   <tr><td>Users</td><td>Entities, materials and textures fall back. A glTF import's materials and textures belong to its mesh. A camera or a scene that a render graph draws is refused.</td></tr>
 </table>

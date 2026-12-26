@@ -9,6 +9,10 @@ RasmLab.register("release-queue", function (lab) {
     const svg = lab.svg(760, 276, "Three frames: done, running on the GPU, recorded by the CPU, each with the textures its draws sample in four slots. Below, what the four slots hold now, and the release queue.");
     lab.button("Create a texture", create);
     lab.button("Next frame", nextFrame);
+    lab.button("Start over", function () {
+        reset();
+        useQueue.set(true);
+    });
     const useQueue = lab.toggle({ label: "release queue", value: true });
     const slotOut = lab.readout("free slots");
     const waitOut = lab.readout("waiting in the queue");
@@ -18,17 +22,23 @@ RasmLab.register("release-queue", function (lab) {
 
     const SLOTS = 4;
     const NAMES = "TUVWXYZABCDEFGHIJKLMNOPQRS";
-    let frame = 12;
-    const owners = ["T", "U", "V", ""];                 // slot -> the live texture that holds it, "" for none
-    const held = owners.slice();                        // slot -> the texture its descriptor names, "" for never written
-    const freedImage = [false, false, false, false];    // slot -> its texture's image is already freed
-    const freeSlots = [3];
-    const queue = [];                                   // { slot, name, tag }, tag -1 while untagged
-    const recorded = {};                                // frame -> the textures its draws sample, per slot
-    for (let f = frame - 2; f <= frame; f++) recorded[f] = owners.slice();
-    let nextName = 3;
-    let lastAction = "start";
-    let clean = true;                                   // no frame has read a wrong or freed texture yet
+    let frame, owners, held, freedImage, freeSlots, queue, recorded, nextName, lastAction;
+    let clean;                                          // no frame has read a wrong or freed texture yet
+
+    function reset() {
+        frame = 12;
+        owners = ["T", "U", "V", ""];                   // slot -> the live texture that holds it, "" for none
+        held = owners.slice();                          // slot -> the texture its descriptor names, "" for never written
+        freedImage = [false, false, false, false];      // slot -> its texture's image is already freed
+        freeSlots = [3];
+        queue = [];                                     // { slot, name, tag }, tag -1 while untagged
+        recorded = {};                                  // frame -> the textures its draws sample, per slot
+        for (let f = frame - 2; f <= frame; f++) recorded[f] = owners.slice();
+        nextName = 3;
+        lastAction = "start";
+        clean = true;
+    }
+    reset();
 
     function free(slot) {
         freedImage[slot] = true;

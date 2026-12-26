@@ -9,7 +9,7 @@ The open findings: known bugs, design limits, slow spots and code to clean up. E
 | **P** | Performance |
 | **C** | Code health |
 
-**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B59`, `D94`, `P57` and `C28`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
+**An ID that is not here is closed.** Its entry, with how it was fixed and what was measured, is in the log: [code_review_2026.md](log/code_review_2026.md) (October to December 2026). An ID is never used again: new findings go on from `B61`, `D94`, `P57` and `C28`. An entry fixed from now on is marked *Fixed* here, and moves to a log when this review is retired.
 
 **Confidence.** *Confirmed* means the failure follows from the code as read, or was seen. *Measured* has numbers behind it. *Likely* needs a check at run time before it is fixed. *Design* is a known limit, with the reason and a way out.
 

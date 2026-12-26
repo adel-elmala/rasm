@@ -469,7 +469,7 @@
 
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p><code>EngineConfig::cacheDir</code> is the folder of both caches: <samp>cache</samp> beside the executable by default, an absolute path as it is, and <code>""</code> for none. When a relative folder cannot be written, <code>resolveCacheDir</code> takes the user's cache folder plus <samp>rasm/&lt;executable name&gt;</samp>. When that fails too, the engine runs with no disk caches.</p>
+<p><code>EngineConfig::cacheDir</code> is the folder of all these caches: <samp>cache</samp> beside the executable by default, an absolute path as it is, and <code>""</code> for none. When a relative folder cannot be written, <code>resolveCacheDir</code> takes the user's cache folder plus <samp>rasm/&lt;executable name&gt;</samp>. When that fails too, the engine runs with no disk caches.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 380" role="img" aria-label="Renderer::createGraphicsPipeline calls ShaderCompiler::compileFromString for each stage. It hashes the base key with the module name, entry point and source. readStoredEntry looks in the shader pack first (ShaderPack::find), then for cache/shaders/key.shader, whose key adds the compiler (getCacheKey, readCachedShader). A hit gives the SPIR-V and the struct layouts; a miss runs compileWithSlang and writeCachedShader. Both go to validateRasmStructs, then RenderContext::createPipeline, then vkCreateGraphicsPipelines with the pipeline cache, which VulkanPipelineCache loads at device start and saves at device end.">
@@ -536,9 +536,9 @@
   <tr><td>Key</td><td><code>CacheKey</code>: 128-bit FNV-1a, each text with its length first. The file is <samp>shaders/&lt;32 hex digits&gt;.shader</samp>, and its header holds the key again.</td></tr>
   <tr><td>Reflection</td><td>Each entry holds the layout of every struct the push constants reach. <code>validateRasmStructs</code> checks them after a compile and after a hit.</td></tr>
   <tr><td>Shader pack</td><td>Its header names the code it holds (SPIR-V, DXIL, WGSL or MSL), and a renderer refuses a pack of another target. <code>{target}</code> in the pack's path becomes the backend's, so one path serves all.</td></tr>
-  <tr><td>Pipeline cache</td><td>Vulkan: <code>VulkanPipelineCache</code>, one file per GPU. It is written only when the driver says that a pipeline was not in it (<code>VulkanPipelineCache::addFeedback</code>), after a merge with what another run saved. D3D12: <code>D3D12PipelineCache</code>, a pipeline library (<a href="d3d12.html">Direct3D 12</a>). On Metal and WebGPU RASM keeps no pipeline file.</td></tr>
-  <tr><td>Size limits</td><td>256 MiB each. The shader folder loses its least recently used files, down to 3/4 of the limit (<code>pruneCacheFolder</code>). The pipeline file is deleted.</td></tr>
-  <tr><td>Off</td><td><code>cacheDir = ""</code>, or <samp>--no-cache</samp> in every example. The image tests turn it off, so that no earlier run can change their result.</td></tr>
+  <tr><td>Pipeline cache</td><td>Vulkan: <code>VulkanPipelineCache</code>, one file per GPU. It is written only when the driver says that a pipeline was not in it (<code>VulkanPipelineCache::addFeedback</code>), after a merge with what another run saved. D3D12: <code>D3D12PipelineCache</code>, a pipeline library (<a href="d3d12.html">Direct3D 12</a>). WebGPU on a desktop: RASM stores what Dawn wants to keep, one file per entry in a folder per GPU (<code>loadBlob</code>, <code>storeBlob</code>). In a web page the browser keeps its own cache. On Metal RASM keeps no pipeline file.</td></tr>
+  <tr><td>Size limits</td><td>256 MiB each. The shader folder loses its least recently used files, down to 3/4 of the limit (<code>pruneCacheFolder</code>). The pipeline file is deleted. Dawn's folder may hold 1 GiB, and loses the files that were written first.</td></tr>
+  <tr><td>Off</td><td><code>cacheDir = ""</code>, or <samp>--no-cache</samp> in every example. The image tests turn it off, so that no earlier run can change their result. WebGPU's keep it, because Dawn would compile every pipeline again.</td></tr>
 </table>
 </div>
 

@@ -44,10 +44,10 @@
   <h3>In short</h3>
   <ul>
     <li>Everything that waits is a <b>future</b>. There is no fence object.</li>
-    <li>Shaders reach memory and textures through at most 4 <b>bind groups</b>. Core WebGPU has no bindless array and no push constants. A small value per draw is a uniform at a <b>dynamic offset</b>.</li>
+    <li>Shaders reach memory and textures through at most 4 <b>bind groups</b>. Core WebGPU has no bindless array. A small value per draw is a uniform at a <b>dynamic offset</b>.</li>
     <li>The implementation places the barriers. In return, one <b>usage scope</b> (a render pass, or one dispatch) may not write a buffer and also use it another way.</li>
     <li>The CPU can map a buffer to read it or to write it, never both, and only while the GPU does not use it.</li>
-    <li><b>WGSL</b>, the shader language, has no pointers into buffers and no 64-bit integers.</li>
+    <li><b>WGSL</b>, the shader language, cannot follow an address, and has no 64-bit integers.</li>
     <li>RASM puts its buffers in a few large <b>pools</b>, binds textures per pass and per material, and culls the scene into <b>draw slots</b>, because core WebGPU cannot draw with a count that the GPU wrote.</li>
   </ul>
 </div>
@@ -160,7 +160,7 @@
 
 <p>Errors are late too. A wrong call does not fail at once. It gives you an <b>invalid object</b>, and the message comes afterwards. To learn if one object is good, open an <b>error scope</b> before the call and close it after. The close is a future with the first error in it.</p>
 
-<h2 id="binding"><span class="n">3</span>Bind groups, and no push constants</h2>
+<h2 id="binding"><span class="n">3</span>Bind groups and small values per draw</h2>
 
 <p>A shader names each resource with two numbers, <samp>@group(g) @binding(b)</samp>. A <b>bind group</b> puts real buffers, textures and samplers behind the numbers of one group. A pass sets the groups before it draws, as Vulkan binds descriptor sets.</p>
 
@@ -171,7 +171,7 @@
   <tr><td>Changing one</td><td>update the descriptor set</td><td>a bind group never changes: make a new one</td></tr>
   <tr><td>Every texture in one array</td><td>yes: <a href="bindless.html">bindless</a></td><td>not in core WebGPU. By default a shader stage sees 16 textures</td></tr>
   <tr><td>Buffers in shaders</td><td>an address is enough (<a href="device-addresses.html">device addresses</a>)</td><td>only what a group binds. By default 8 storage buffers a stage</td></tr>
-  <tr><td>A small value per draw</td><td>push constants</td><td>a uniform buffer at a <b>dynamic offset</b></td></tr>
+  <tr><td>A small value per draw</td><td>push constants</td><td>a uniform buffer at a <b>dynamic offset</b>. The standard now also has push constants, called <b>immediate data</b> (64 bytes by default), but it is new, and not every implementation has it</td></tr>
 </table>
 </div>
 
@@ -402,7 +402,7 @@
       <rect x="20" y="78" width="200" height="34" rx="4" class="ok"/><text x="120" y="100" class="mid small mono">array&lt;atomic&lt;u32&gt;&gt;</text>
     </svg>
     <h4>Typed atomics</h4>
-    <p>Only a variable of type <samp>atomic&lt;u32&gt;</samp> or <samp>atomic&lt;i32&gt;</samp> takes atomic operations.</p>
+    <p>In core WGSL only a variable of type <samp>atomic&lt;u32&gt;</samp> or <samp>atomic&lt;i32&gt;</samp> takes atomic operations.</p>
   </div>
 </div>
 
@@ -585,7 +585,7 @@
   <tr><td>Pointers in shaders</td><td><b>Storage pools.</b> Every buffer that a shader reads is a range of one of up to 6 large buffers. A reference is (pool, offset).</td></tr>
   <tr><td>Atomics on plain words</td><td><b>The atomic pool.</b> A buffer with <code>BufferDesc::gpuAtomics</code> lives in a pool of 16 MiB that is bound only as atomics. A shader reads it with <code>atomicLoad</code>.</td></tr>
   <tr><td>Bindless textures</td><td><b>Slots.</b> A pass binds the textures that it names, and a draw the textures of its material. The shader finds the slot that holds the index it asks for.</td></tr>
-  <tr><td>Push constants</td><td>16 bytes in a slot of a uniform buffer, as in <a href="#example">the example</a>.</td></tr>
+  <tr><td>Push constants</td><td>16 bytes in a slot of a uniform buffer, as in <a href="#example">the example</a>. RASM does not use immediate data yet.</td></tr>
   <tr><td>Fast reads of one struct by all threads</td><td>The view's <code>SceneData</code> is also copied into a uniform buffer, <code>gSceneData</code>. The shader's <code>pc.scene</code> reads that copy.</td></tr>
   <tr><td>A draw count from the GPU</td><td><b>Draw slots</b>: a fixed number of draws, and the GPU writes how many instances each one has.</td></tr>
   <tr><td>Reading a color image that a shader can write</td><td>RASM's shaders only write storage images. The one image that a pass also reads is bound as a sampled texture (<code>getStorageSource</code>).</td></tr>
@@ -710,7 +710,7 @@
   <figcaption>The three GPU steps are <code>countMain</code>, <code>writeMain</code> and <code>slotMain</code> in <code>shaders/passes/cull.slang</code>. If a LOD has no visible draw, a record is left over and draws 0 instances.</figcaption>
 </figure>
 
-<p>The CPU cuts the draw list into slots when the list changes (<code>buildDrawSlots</code>). Each frame it only records the draws (<code>Renderer::drawRunSlots</code>). A vertex shader finds its draw at the place given by its instance index (<code>getSceneDrawIndex</code>). See-through draws must stay in their sorted order, so each of them is a slot of its own.</p>
+<p>The CPU cuts the draw list into slots when the list changes (<code>buildDrawSlots</code>). Each frame it only records the draws (<code>Renderer::drawRunSlots</code>). A vertex shader finds its draw at the place given by its instance index (<code>getSceneDrawIndex</code>). <a href="transparency.html">Sorted see-through draws</a> must keep their order, so each of them is a slot of its own.</p>
 
 <h3 id="web-page">In a web page</h3>
 
@@ -730,7 +730,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Feature</th><th>On WebGPU</th></tr>
-  <tr><td>Points</td><td>Drawn as triangles, because WGSL has no 64-bit atomics for the compute path.</td></tr>
+  <tr><td>Points</td><td>Drawn as triangles, because core WGSL has no 64-bit atomics for the compute path.</td></tr>
   <tr><td>Meshlets</td><td>Never culled one by one: each visible mesh draws whole (<code>D80</code>).</td></tr>
   <tr><td>GPU timers</td><td>A timer inside a render pass reads 0 in core WebGPU. There are no GPU timers in a page or on a Mac (<code>D82</code>).</td></tr>
   <tr><td>UI on Dawn's Vulkan backend</td><td>See-through parts blend in linear light and look lighter: that surface has no view format for the plain colors (<code>D73</code>).</td></tr>

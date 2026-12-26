@@ -74,10 +74,10 @@ RasmLab.register("window-sizes", function (lab) {
         sentOut.set(`(${sent[0]}, ${sent[1]})`, wrong ? "bad" : "ok");
         buttonOut.set(`${w * d} × ${h * d}`);
         lightTask.reach(over && lit && px === 100 && py === 60);
-        hiddenTask.reach(unit.value === "pixels" && !wrong);
+        hiddenTask.reach(unit.value === "pixels" && d === 1);
         sizeTask.reach(w * d === 240);
 
-        if (!wrong && unit.value === "pixels") note.set("One pixel per point: points and pixels are the same number, so the mistake does not show on this display.", "ok");
+        if (d === 1 && unit.value === "pixels") note.set("One pixel per point: points and pixels are the same number, so the mistake does not show on this display.", "ok");
         else if (over && !lit) note.set(`The pointer is on the button at (${px}, ${py}), but the UI tests (${sent[0]}, ${sent[1]}), ${d} times as far from the corner. A click does nothing.`, "bad");
         else if (!over && lit) note.set("The pointer is not on the button, but the UI thinks that it is. A click here presses it.", "bad");
         else if (wrong) note.set("The UI tests a point far from the pointer.", "bad");
