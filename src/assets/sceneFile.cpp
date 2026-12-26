@@ -834,12 +834,10 @@ namespace rasm
         return true;
     }
 
-#if !defined(__EMSCRIPTEN__) // a page has no Engine
     bool saveScene(Engine &engine, SceneHandle scene, const std::string &path, const SceneSaveOptions &options)
     {
         return saveScene(engine, engine.getAssetLoader(), scene, path, options);
     }
-#endif
 
     bool loadScene(Renderer &renderer, AssetLoader &loader, const std::string &path, LoadedScene &loaded)
     {
@@ -871,12 +869,10 @@ namespace rasm
         return true;
     }
 
-#if !defined(__EMSCRIPTEN__)
     bool loadScene(Engine &engine, const std::string &path, LoadedScene &loaded)
     {
         return loadScene(engine, engine.getAssetLoader(), path, loaded);
     }
-#endif
 
     EntityHandle findLoadedEntity(const LoadedScene &loaded, const std::string &name)
     {

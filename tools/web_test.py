@@ -182,7 +182,7 @@ def find_chrome(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "40_web_model"])
+    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model"])
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")

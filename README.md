@@ -224,7 +224,7 @@ The [`examples/`](examples) folder has 41 programs, each built around one featur
 | [`27_cad_views`](examples/27_cad_views) | Orthographic CAD views with grids and dimensions |
 | [`29_point_streaming`](examples/29_point_streaming) | An 8M-point LiDAR scan streamed under a memory budget |
 | [`30_glyphs`](examples/30_glyphs) | A vector field drawn with instanced arrows and streamlines |
-| [`40_web_model`](examples/40_web_model) | A web page that fetches a glTF model and draws it |
+| [`40_web_model`](examples/40_web_model) | A glTF model you can turn, in a window or in a web page that fetches it |
 
 ## Documentation
 

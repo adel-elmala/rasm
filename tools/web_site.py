@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Put the live examples' web pages into one folder that any web server can serve, for the docs site.
+
+    python tools/web_site.py --pack build/macOS-release/examples/cooked/shaders.wgsl.rpak --out build/site/live
+    python -m http.server --directory build/site        # then open http://localhost:8000/live/24_map_tiles.html
+
+The pages come from the web preset (build/web/examples), and the shader pack from a build with Slang (its examples, or
+rasm-cook shaders --target wgsl). Each page gets its title, a text with its credits, the files it fetches with their
+licenses, and the pack, compressed: page.html unpacks it.
+"""
+
+import argparse
+import array
+import gzip
+import json
+import pathlib
+import re
+import shutil
+import struct
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SOURCE = "https://github.com/adel-elmala/rasm/blob/main/examples"
+GLTF_SAMPLES = "https://github.com/KhronosGroup/glTF-Sample-Assets"
+
+# Each page: its title, what it shows, its credits, the folders of assets/ it fetches from, and its program's arguments.
+PAGES = {
+    "24_map_tiles": (
+        "A map in the browser",
+        "32 x 32 km of terrain with roads and lakes, streamed tile by tile under a 48 MB limit. The colors show each tile's level of detail.",
+        f"""Models from the <a href="{GLTF_SAMPLES}">glTF sample assets</a>: Fox by PixelMannen (CC0), rigged and animated by tomkranis and converted to glTF by @AsoboStudio
+        and @scurest (both CC BY 4.0); Cesium Man and Box Animated by Cesium (CC BY 4.0); Lantern by Microsoft and Frank Galligan, and Animated Cube by UX3D (CC0).
+        <a href="https://polyhaven.com/a/venice_sunset">Venice Sunset</a> by Greg Zaal, Poly Haven (CC0). Cesium's logo is its trademark.""",
+        ["environments", "models/gltf/Fox", "models/gltf/CesiumMan", "models/gltf/LanternQuantized", "models/gltf/AnimatedCube", "models/gltf/BoxAnimated"], []),
+    "28_point_cloud": (
+        "A point cloud in the browser",
+        "1.5 million points of a made-up laser scan, colored by height: from the side on the left, from above on the right.",
+        "", [], ["--points", "1500000", "--density", "1", "--adaptive"]),
+    "40_web_model": (
+        "A model in the browser",
+        "A glTF model with physically based materials.",
+        """<a href="https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273">Ancient Egyptian Pottery</a> by stef.bracke (CC BY 4.0).""",
+        ["models/gltf/ancient_egyptian_pottery"], []),
+}
+
+
+def compress_pack(data):
+    """The shaders repeat each other's lines, too far apart for gzip to see: each different line is stored once, then
+    which line comes next, as its distance from the line before. page.html does the reverse."""
+    numbers = {}
+    order = [numbers.setdefault(line, len(numbers)) for line in data.split(b"\n")]
+    steps = array.array("i", [order[0]] + [b - a for a, b in zip(order, order[1:])])
+    if sys.byteorder == "big":
+        steps.byteswap()
+    lines = b"\n".join(numbers)
+    lines += b"\n" * (1 + -(len(lines) + 1) % 4)  # every line ends, and the steps start at a multiple of 4
+    return gzip.compress(struct.pack("<III", len(data), len(numbers), len(lines)) + lines + steps.tobytes(), 9, mtime=0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the pages")
+    parser.add_argument("--pack", type=pathlib.Path, required=True, help="the WGSL shader pack")
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "shaders.wgsl.rpak").write_bytes(compress_pack(args.pack.read_bytes()))
+    for name, (title, text, credits, assets, arguments) in PAGES.items():
+        page = (args.page / f"{name}.html").read_text(encoding="utf-8")
+        about = f'<p>{text} Drawn by <a href="../index.html">RASM</a> with WebGPU. <a href="{SOURCE}/{name}/main.cpp">The program</a>.</p>\n'
+        about += f"<p><small>{credits}</small></p>\n" if credits else ""
+        # A Release build takes the quotes away.
+        for old, new in (("<title>RASM in the browser</title>", f"<title>{title} - RASM</title>"), (r"var Module ?= ?\{", f"var Module = {{arguments: {json.dumps(arguments)},"),
+                         ('<div id="?about"?></div>', f'<div id="about">\n{about}</div>')):
+            page, count = re.subn(old, lambda _, new=new: new, page)
+            if count != 1:
+                sys.exit(f"{name}.html has no {old}: is examples/page.html newer than the build?")
+        (args.out / f"{name}.html").write_text(page, encoding="utf-8")
+        for end in (".js", ".wasm"):
+            shutil.copy(args.page / (name + end), args.out)
+        for folder in assets:
+            shutil.copytree(ROOT / "assets" / folder, args.out / "assets" / folder, dirs_exist_ok=True)
+    for name in PAGES:
+        code = sum(len(gzip.compress((args.out / (name + end)).read_bytes(), 9)) for end in (".js", ".wasm"))
+        print(f"{name}: program {code / 1e6:.2f} MB, shaders {(args.out / 'shaders.wgsl.rpak').stat().st_size / 1e6:.2f} MB")
+    print(f"{args.out}: {sum(f.stat().st_size for f in args.out.rglob('*') if f.is_file()) / 1e6:.0f} MB in all")
+
+
+if __name__ == "__main__":
+    main()

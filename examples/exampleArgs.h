@@ -3,6 +3,8 @@
 
 #include "rasm/rasm.h"
 
+#include "webPage.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -75,6 +77,7 @@ struct ExampleArgs
     uint32_t                frame           = 0;        // frames exampleRunning let start
     rasm::ReadbackHandle    readback;                   // the copy of the last frame
     bool                    written         = false;    // the last frame is in --out
+    const char*             pageHint        = "";       // in a web page: the line under the canvas once it draws (webPage.h)
 };
 
 inline ExampleArgs parseExampleArgs(int argc, char** argv)
@@ -140,6 +143,9 @@ inline void applyExampleArgs(const ExampleArgs& args, rasm::EngineConfig& config
 {
     if (args.headless)
         config.platform         = rasm::PlatformType::HEADLESS;
+#if defined(__EMSCRIPTEN__)
+    applyPage(config, args.headless);
+#endif
     if (args.fixedStep)
         config.fixedDeltaTime   = 1.0f / 60.0f;
     if (args.noCache)
@@ -240,7 +246,12 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
         }
     }
     if (!args.headless)
+    {
+#if defined(__EMSCRIPTEN__)
+        updatePage(engine, args.frame++, args.pageHint);
+#endif
         return true;
+    }
     if (args.frame > args.frames)
         return false;
     if (args.frame == args.frames)
@@ -255,6 +266,20 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     if (++args.frame == args.frames)
         args.readback       = engine.readFrame();
     return true;
+}
+
+// After pollEvents: the user pressed a mouse button or turned the wheel this frame, outside the UI. An example with a
+// scripted camera hands it over then.
+inline bool cameraTaken(rasm::Renderer& engine)
+{
+    uint32_t count = 0;
+    const rasm::InputEvent* events = engine.getInputEvents(count);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if ((events[i].type == rasm::InputEventType::MOUSE_BUTTON && events[i].down) || events[i].type == rasm::InputEventType::MOUSE_WHEEL)
+            return !engine.getUiInputCapture().mouse;
+    }
+    return false;
 }
 
 // --stats' file: JSON with one list per time, a value per measured frame. A name (a timer's, which an application's

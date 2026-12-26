@@ -10,7 +10,9 @@ namespace rasm
             switch (type)
             {
             case PlatformType::SDL:
+#if !defined(__EMSCRIPTEN__) // a page has no SDL: its window is the canvas EngineConfig::nativeWindow names
                 return createSdlPlatform();
+#endif
             case PlatformType::NATIVE:
                 return createNativePlatform();
             case PlatformType::HEADLESS:

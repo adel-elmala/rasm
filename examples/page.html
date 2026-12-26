@@ -6,13 +6,15 @@
 <title>RASM in the browser</title>
 <style>
   body { margin: 0; background: #14161a; color: #d8dce2; font: 15px system-ui, sans-serif; }
-  canvas { display: block; width: 100vw; aspect-ratio: 16 / 9; }
+  canvas { display: block; margin: 0 auto; width: min(100vw, (100vh - 7rem) * 16 / 9); aspect-ratio: 16 / 9; }
   p { margin: 12px 16px; }
+  a { color: #8ab4f8; }
 </style>
 </head>
 <body>
 <canvas id="canvas" width="1280" height="720"></canvas>
 <p id="status">Loading the shaders...</p>
+<div id="about"></div>
 <script>
 const statusLine = document.getElementById("status");
 let missing = navigator.gpu ? "" : "WebGPU";
@@ -23,6 +25,23 @@ const stopped = (why) => { if (!missing) statusLine.textContent = "The program s
 if (missing) statusLine.textContent = "This browser has no " + missing + ".";
 addEventListener("error", (event) => stopped(event.message));
 addEventListener("unhandledrejection", (event) => stopped(event.reason?.message ?? event.reason));
+// A pack compressed by tools/web_site.py: gzip over every different line, then the steps from one line to the next.
+async function unpack(bytes) {
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+    const data = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    const [size, count, length] = new Uint32Array(data.buffer, 0, 3);
+    const lines = data.subarray(12, 12 + length);
+    const starts = new Uint32Array(count + 1);
+    for (let i = 1, end = 0; i <= count; ++i) starts[i] = end = lines.indexOf(10, end) + 1;
+    const pack = new Uint8Array(size + 1); // the last line has no end of its own
+    let line = 0, at = 0;
+    for (const step of new Int32Array(data.buffer, 12 + length)) {
+        line += step;
+        pack.set(lines.subarray(starts[line], starts[line + 1]), at);
+        at += starts[line + 1] - starts[line];
+    }
+    return pack.subarray(0, size);
+}
 var Module = {
     print: (text) => console.log(text),
     printErr: (text) => console.warn(text),
@@ -38,8 +57,8 @@ var Module = {
         fetch("shaders.wgsl.rpak").then((response) => {
             if (!response.ok) throw new Error("shaders.wgsl.rpak: HTTP " + response.status);
             return response.arrayBuffer();
-        }).then((bytes) => {
-            Module.FS.writeFile("/shaders.wgsl.rpak", new Uint8Array(bytes));
+        }).then((bytes) => unpack(new Uint8Array(bytes))).then((pack) => {
+            Module.FS.writeFile("/shaders.wgsl.rpak", pack, {canOwn: true});
             statusLine.textContent = "Starting the renderer...";
             Module.removeRunDependency("shaders");
         }).catch((error) => { statusLine.textContent = "Failed to load the shaders: " + error.message; });

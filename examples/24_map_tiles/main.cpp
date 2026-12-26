@@ -58,6 +58,7 @@ namespace
     constexpr uint32_t HEIGHT = 720;
     constexpr double WORLD_SIZE = 32768.0;
     constexpr int32_t MAX_LEVEL = 7;
+    constexpr const char *SKY = "environments/venice_sunset_2k.hdr";
     constexpr float ROAD_WIDTH = 16.0f;           // metres: the material's width and the width the roads are draped at
     constexpr uint32_t CELLS = 32;                // a tile's grid: 2048 triangles, drawn on getTerrainMesh's shared grid
     constexpr uint32_t HEIGHTS_WIDTH = CELLS + 3; // the grid's points and a border of one sample around them
@@ -67,7 +68,11 @@ namespace
     constexpr double REFINE_PIXELS = 24.0;
     constexpr double MERGE_PIXELS = 0.8 * REFINE_PIXELS;
     constexpr uint32_t FETCH_FRAMES = 3;
+#if defined(__EMSCRIPTEN__)
+    constexpr uint32_t SERVER_THREADS = 0; // a page has no threads: TileServer::wait makes the tile
+#else
     constexpr uint32_t SERVER_THREADS = 3;
+#endif
     constexpr int32_t LANDMARK_LEVEL = 4;
     constexpr uint32_t FORGET_AFTER = 600; // frames a node is not visited before its tile record goes
     constexpr uint32_t HOLE_CHECK_AFTER = 30;
@@ -91,7 +96,9 @@ namespace
         {"models/gltf/LanternQuantized/Lantern.gltf", 24900.0, 23200.0, 4.0f},
         {"models/gltf/AnimatedCube/AnimatedCube.gltf", 21300.0, 25400.0, 40.0f},
         {"models/gltf/BoxAnimated/BoxAnimated.gltf", 17800.0, 26100.0, 40.0f},
+#if !defined(__EMSCRIPTEN__) // not on the docs site: its license forbids commercial use
         {"models/gltf/DamagedHelmet/DamagedHelmet.glb", 6500.0, 8200.0, 60.0f},
+#endif
     };
     constexpr uint32_t LANDMARK_COUNT = sizeof(LANDMARKS) / sizeof(LANDMARKS[0]);
 
@@ -501,8 +508,8 @@ namespace
     public:
         TileServer()
         {
-            for (std::thread &thread : threads)
-                thread = std::thread([this]()
+            for (uint32_t i = 0; i < SERVER_THREADS; ++i)
+                threads.emplace_back([this]()
                                      { run(); });
         }
 
@@ -523,6 +530,8 @@ namespace
             data->level = level;
             data->x = x;
             data->y = y;
+            if (threads.empty())
+                return data;
             {
                 const std::lock_guard<std::mutex> lock(mutex);
                 queue.push_back(data);
@@ -532,14 +541,26 @@ namespace
         }
 
         // Waits only when the data is not there yet at its arrival frame, so frame N is the same on every run.
-        void wait(const TileData &data)
+        void wait(TileData &data)
         {
+            if (threads.empty())
+            {
+                build(data);
+                return;
+            }
             std::unique_lock<std::mutex> lock(mutex);
             finished.wait(lock, [&data]()
                           { return data.done; });
         }
 
     private:
+        static void build(TileData &data)
+        {
+            buildTileHeights(data);
+            buildTileImage(data);
+            buildTileVectors(data);
+        }
+
         void run()
         {
             std::unique_lock<std::mutex> lock(mutex);
@@ -552,9 +573,7 @@ namespace
                 const std::shared_ptr<TileData> data = queue.front();
                 queue.pop_front();
                 lock.unlock();
-                buildTileHeights(*data);
-                buildTileImage(*data);
-                buildTileVectors(*data);
+                build(*data);
                 lock.lock();
                 data->done = true;
                 finished.notify_all();
@@ -566,7 +585,7 @@ namespace
         std::condition_variable finished;
         std::deque<std::shared_ptr<TileData>> queue;
         bool stop = false;
-        std::thread threads[SERVER_THREADS];
+        std::vector<std::thread> threads;
     };
 
     // The fetch came in: the tile's heights, image, material and entity, handed to the streamer, which owns them now.
@@ -696,6 +715,31 @@ namespace
         return rasm::Transform{eye, glm::quatLookAt(glm::vec3(forward), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1.0f)};
     }
 
+    // The user's camera: it turns around the point of the ground in the middle of the view.
+    rasm::CameraRig orbitGround(const rasm::Transform &eye)
+    {
+        const glm::dvec3 forward = glm::dvec3(eye.rotation * glm::vec3(0.0f, 0.0f, -1.0f));
+        double distance = 0.0;
+        while (distance < 20000.0 && eye.position.y + forward.y * distance > terrainHeight(eye.position.x + forward.x * distance, eye.position.z + forward.z * distance))
+            distance += 10.0;
+        return rasm::createCameraRig({.type = rasm::CameraController::Type::TRACK_BALL, .trackBall = {.radius = static_cast<float>(distance), .center = eye.position + forward * distance, .orbitSensitivity = 1.0f}}, eye);
+    }
+
+    // A frame of the user's camera, which stays over the ground.
+    rasm::Transform moveCamera(rasm::Engine &engine, rasm::CameraRig &rig, rasm::CameraInputState &input)
+    {
+        const rasm::InputArea area = rasm::getInputArea(engine.getMainWindow(), rasm::ViewRect{});
+        const rasm::UiInputCapture capture = engine.getUiInputCapture();
+        uint32_t count = 0;
+        const rasm::InputEvent *events = engine.getInputEvents(count);
+        for (uint32_t i = 0; i < count; ++i)
+            rasm::addCameraInputEvent(input, events[i], area, capture);
+        rasm::updateCameraRig(rig, rasm::takeCameraInput(input, capture, engine.getDeltaTime()));
+        rasm::Transform eye = rig.transform;
+        eye.position.y = std::max(eye.position.y, terrainHeight(eye.position.x, eye.position.z) + 30.0);
+        return eye;
+    }
+
     void printStats(const char *when, const rasm::TileStreamerStats &stats)
     {
         std::printf("%s: %u tiles, %u wanted, %u drawn (%u parents in place of children), %u holes, %u ready, %u loading, %u waiting for the budget; "
@@ -736,7 +780,9 @@ int main(int argc, char **argv)
         return 1;
 
     const rasm::SceneHandle scene = engine.createScene();
-    const rasm::EnvironmentHandle sky = engine.loadEnvironment("environments/venice_sunset_2k.hdr");
+    setPageStatus("Loading the sky's light...");
+    waitForAsset(SKY);
+    const rasm::EnvironmentHandle sky = engine.loadEnvironment(SKY);
     engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sky, .intensity = 0.6f, .sky = false});
     engine.addLightToScene(scene, engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f, 0.93f, 0.82f), glm::dvec3(0.0), glm::normalize(glm::vec3(0.35f, -0.8f, 0.25f)), 3.0f, 0.0f));
 
@@ -818,14 +864,15 @@ int main(int argc, char **argv)
             const Fetch &fetch = fetches[i];
             const auto found = world.nodes.find(fetch.key);
             const bool wanted = found != world.nodes.end() && streamer.getTileState(fetch.tile) == rasm::TileState::REQUESTED;
-            if (wanted && fetch.arrival > frame)
+            const bool model = wanted && !found->second.group && found->second.landmark >= 0;
+            if (wanted && (fetch.arrival > frame || (model && !assetReady(LANDMARKS[found->second.landmark].path))))
             {
                 ++i;
                 continue;
             }
             if (wanted && found->second.group)
                 streamer.setTileContent(fetch.tile, {});
-            else if (wanted && found->second.landmark >= 0)
+            else if (model)
                 makeLandmarkContent(engine, streamer, found->second);
             else if (wanted)
             {
@@ -877,12 +924,23 @@ int main(int argc, char **argv)
     uint32_t checkAfter = HOLE_CHECK_AFTER;
     if (args.waitForLoads)
         engine.waitForLoads();
+    args.pageHint = "Drag to turn, right-drag to move, wheel to zoom.";
+    bool taken = false;
+    rasm::CameraRig rig;
+    rasm::CameraInputState input;
     while (exampleRunning(engine, args))
     {
         const auto frameStart = std::chrono::steady_clock::now();
-        seconds += 1.0 / 60.0;
+        engine.pollEvents();
+        // A headless run flies 1/60 s a frame, so frame N is the same on every run.
+        seconds += args.headless ? 1.0 / 60.0 : std::min(static_cast<double>(engine.getDeltaTime()), 0.1);
         const uint32_t frame = ++world.frame;
-        const rasm::Transform eye = flight(seconds);
+        if (!taken && cameraTaken(engine))
+        {
+            taken = true;
+            rig = orbitGround(flight(seconds));
+        }
+        const rasm::Transform eye = taken ? moveCamera(engine, rig, input) : flight(seconds);
         engine.setCameraTransform(camera, eye);
         engine.updateTransform(marker, rasm::Transform{eye.position + glm::dvec3(0.0, 2500.0, 0.0), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(700.0f)});
         const double updateMs = stream(frame);

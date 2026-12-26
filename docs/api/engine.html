@@ -282,7 +282,7 @@ if (!engine.running())
 <table>
   <tr><th>Field</th><th>Default</th><th>Meaning</th></tr>
   <tr><td><code>appName</code></td><td>empty</td><td>Vulkan application name (<code>rasm_app</code> when empty). The window title is always "RASM Engine".</td></tr>
-  <tr><td><code>platform</code></td><td><code>SDL</code></td><td>Who owns the window and the input (<a href="types.html#PlatformType"><code>PlatformType</code></a>). <code>NATIVE</code>: your window and your event loop (<a href="#native">your own window</a>). <code>HEADLESS</code>: no window; frames go to an offscreen swapchain (<a href="#headless">headless</a>).</td></tr>
+  <tr><td><code>platform</code></td><td><code>SDL</code></td><td>Who owns the window and the input (<a href="types.html#PlatformType"><code>PlatformType</code></a>). <code>NATIVE</code>: your window and your event loop (<a href="#native">your own window</a>). A web page has no SDL: give <code>NATIVE</code> and its canvas. <code>HEADLESS</code>: no window; frames go to an offscreen swapchain (<a href="#headless">headless</a>).</td></tr>
   <tr><td><code>windowWidth</code>, <code>windowHeight</code></td><td>0, 0</td><td>Window size in logical units (screen points), the unit of mouse positions, or the offscreen swapchain's size in pixels when headless. Must be greater than 0.</td></tr>
   <tr><td><code>nativeWindow</code></td><td>empty</td><td>With <code>NATIVE</code>: your window's handles, its size in pixels and its display's scale (<a href="types.html#NativeWindow"><code>NativeWindow</code></a>). Ignored otherwise.</td></tr>
   <tr><td><code>enableValidation</code></td><td><code>false</code></td><td>Turns on the Vulkan validation layers, if they are installed. Keep it on while you develop.</td></tr>
