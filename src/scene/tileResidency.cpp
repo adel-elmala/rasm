@@ -313,10 +313,19 @@ namespace rasm
         victimsSorted = true;
     }
 
-    // Whether dropping the tiles that go before candidate, as many as an update may still drop, makes room for cost. It
-    // drops nothing, so a tile that can never fit costs no other tile its place.
+    // Whether dropping the tiles that go before candidate makes room for cost. Its bytes may come over several updates, but
+    // the pools' units only from the drops this one has left: the GPU may still read a dropped tile's, so they are not free
+    // in the next update yet, and it would drop as many again. It drops nothing, so a tile that can never fit costs no
+    // other tile its place.
     bool TileResidency::canFree(uint32_t candidate, const TileCost &cost, const TileCost &limits)
     {
+        for (uint32_t k = 0; k < TILE_UNITS; ++k)
+        {
+            if (cost.units[k] > limits.units[k])
+                return false;
+        }
+        if (config.maxDropsPerFrame == 0)
+            return false;
         if (!victimsSorted)
             sortVictims();
         TileCost freed;
@@ -325,13 +334,20 @@ namespace rasm
         while (true)
         {
             bool fit = true;
+            bool poolsFit = true;
             for (uint32_t k = 0; k < TILE_UNITS; ++k)
-                fit = fit && (cost.units[k] == 0 || used.units[k] - freed.units[k] + cost.units[k] <= limits.units[k]);
+            {
+                const bool unitFits = cost.units[k] == 0 || used.units[k] - freed.units[k] + cost.units[k] <= limits.units[k];
+                fit = fit && unitFits;
+                poolsFit = poolsFit && (unitFits || k == static_cast<uint32_t>(TileUnit::BYTES));
+            }
             if (fit)
                 return true;
+            if (drops >= dropsLeft && !poolsFit)
+                return false;
             while (cursor < victims.size() && records[victims[cursor]].heldAt == UINT32_MAX)
                 ++cursor;
-            if (drops == dropsLeft || cursor == victims.size() || !isVictimBefore(victims[cursor], candidate))
+            if (cursor == victims.size() || !isVictimBefore(victims[cursor], candidate))
                 return false;
             addCost(freed, records[victims[cursor]].cost);
             ++drops;
@@ -544,6 +560,13 @@ namespace rasm
             }
             while (!fits(cost, limits) && takeVictim(candidate))
             {
+            }
+            // This update's drops did not make enough room: the next one's go on. The tiles behind it wait too, or they
+            // would take the room, and a large tile among small ones would never load (B60).
+            if (!fits(cost, limits))
+            {
+                stats.waitingForBudget += static_cast<uint32_t>(candidates.size() - c);
+                break;
             }
             hold(candidate, cost);
             setState(candidate, TileState::REQUESTED);

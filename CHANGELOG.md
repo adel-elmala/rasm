@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
+- A tile that needs more room than `TileStreamerConfig::maxDropsPerFrame` drops give loads: its room is freed over several updates. Before, a large tile among small ones waited for ever once the budget was full, so `24_map_tiles` drew one of its landmarks on the flight (`B60`).
 
 ## [0.2.0] - 2026-12-25
 
