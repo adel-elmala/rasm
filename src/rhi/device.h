@@ -174,7 +174,9 @@ namespace rasm::rhi
     constexpr uint32_t                      MATERIAL_GROUP_TEXTURES = MATERIAL_TEXTURES + 1;     // and one that does not filter: a terrain's heights
 
     // What a pass samples on a device with DeviceFacts::passTextures: its textures, and the storage images (slots of a
-    // bindless set's binding 1) its dispatches read and write.
+    // bindless set's binding 1) its dispatches write, or, with STORAGE_SLOT_READ, read (getStorageSource, one a pass).
+    constexpr uint32_t                      STORAGE_SLOT_READ       = 1u << 31;
+
     struct PassTextures
     {
         Texture* const*                     textures            = nullptr;

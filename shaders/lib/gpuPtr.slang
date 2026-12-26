@@ -172,6 +172,7 @@ Texture2DMS<float> getMsDepthTexture(uint index)    { return *DescriptorHandle<T
 static const uint STORAGE_IMAGE_HEAP_BASE = 65536;
 
 RWTexture2DArray<float4> getStorageImage(uint index) { return *DescriptorHandle<RWTexture2DArray<float4>>(uint2(STORAGE_IMAGE_HEAP_BASE + index, 0)); }
+RWTexture2DArray<float4> getStorageSource(uint index) { return getStorageImage(index); }
 
 #elif defined(RASM_METAL)
 
@@ -359,6 +360,7 @@ BindlessMsDepthTexture getMsDepthTexture(uint index)
 }
 
 RWTexture2DArray<float4> getStorageImage(uint index) { return *((DescriptorHandle<RWTexture2DArray<float4>>*)gBindless.textures)[STORAGE_IMAGE_HEAP_BASE + index]; }
+RWTexture2DArray<float4> getStorageSource(uint index) { return getStorageImage(index); }
 
 #elif defined(RASM_WGSL)
 
@@ -501,7 +503,8 @@ uint getInstanceIndex(uint instanceId)  { return instanceId; }
 // k % PASS_SAMPLERS, PASS_RAW_TEXTURES 2D textures that do not (depth, 32-bit float without float32-filterable), read
 // with one nearest sampler, PASS_CUBE_TEXTURES cubes with theirs, PASS_RAW_CUBE_TEXTURES cubes that do not filter (a
 // point light's shadow) with the nearest sampler, PASS_MS_TEXTURES multisampled colors, one multisampled depth (the
-// pass's own, read with no index) and PASS_STORAGE_IMAGES storage images. A draw's material textures are a group of their own (group 2, MATERIAL_TEXTURES slots, bound per draw slot of
+// pass's own, read with no index), PASS_STORAGE_IMAGES storage images, which a shader only writes (core WebGPU reads no
+// rgba16float storage image, D76), and one more that it reads (getStorageSource). A draw's material textures are a group of their own (group 2, MATERIAL_TEXTURES slots, bound per draw slot of
 // the scene, and a raw slot for one that does not filter, a terrain's heights, read with the pass's nearest sampler). gPassSlots and gMaterialSlots hold the bindless index of each slot's texture (a storage image's slot in the
 // set's storage images): getTexture finds the slot whose index the shader asks for, the material's numbered from
 // MATERIAL_SLOT, and each sample picks its slot in a switch around the sample call. A texture neither group holds samples
@@ -571,9 +574,10 @@ struct MaterialTextureSlots
 [[vk::binding(38, 1)]] Texture2DMS<float4>  gPassMsTexture1;
 [[vk::binding(39, 1)]] Texture2DMS<float4>  gPassMsTexture2;
 [[vk::binding(40, 1)]] Texture2DMS<float>   gPassMsDepthTexture;
-[[vk::binding(41, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage0;
-[[vk::binding(42, 1)]] [format("rgba16f")] RWTexture2DArray<float4> gPassStorageImage1;
+[[vk::binding(41, 1)]] [format("rgba16f")] WTexture2DArray<float4> gPassStorageImage0;
+[[vk::binding(42, 1)]] [format("rgba16f")] WTexture2DArray<float4> gPassStorageImage1;
 [[vk::binding(43, 1)]] ConstantBuffer<PassTextureSlots> gPassSlots;
+[[vk::binding(44, 1)]] Texture2DArray<float4> gPassStorageSource;
 
 [[vk::binding(0, 2)]]  Texture2D<float4>    gMaterialTexture0;
 [[vk::binding(1, 2)]]  Texture2D<float4>    gMaterialTexture1;
@@ -862,27 +866,19 @@ struct BindlessMsTexture
     }
 };
 
-// A storage image of the pass, read and written through its slot.
+// A storage image of the pass, written through its slot.
 struct BindlessStorageImage
 {
     uint        slot;
 
     __subscript(uint3 location) -> float4
     {
-        get
-        {
-            if (slot == PASS_STORAGE_SLOT)
-                return gPassStorageImage0[location];
-            if (slot == PASS_STORAGE_SLOT + 1)
-                return gPassStorageImage1[location];
-            return float4(0.0);
-        }
         [nonmutating] set
         {
             if (slot == PASS_STORAGE_SLOT)
-                gPassStorageImage0[location] = newValue;
+                gPassStorageImage0.Store(location, newValue);
             else if (slot == PASS_STORAGE_SLOT + 1)
-                gPassStorageImage1[location] = newValue;
+                gPassStorageImage1.Store(location, newValue);
         }
     }
 
@@ -904,6 +900,7 @@ BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result
 BindlessMsTexture getMsTexture(uint index)          { BindlessMsTexture result = { findMsTextureSlot(index) }; return result; }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return gPassMsDepthTexture; }
 BindlessStorageImage getStorageImage(uint index)    { BindlessStorageImage result = { findStorageSlot(index) }; return result; }
+Texture2DArray<float4> getStorageSource(uint index) { return gPassStorageSource; }
 
 #else
 
@@ -987,6 +984,7 @@ SamplerCube getCubeTexture(uint index)              { return gCubeTextures[index
 Sampler2DMS<float4> getMsTexture(uint index)        { return gMsTextures[index]; }
 Sampler2DMS<float> getMsDepthTexture(uint index)    { return gMsDepthTextures[index]; }
 RWTexture2DArray<float4> getStorageImage(uint index) { return gStorageImages[index]; }
+RWTexture2DArray<float4> getStorageSource(uint index) { return getStorageImage(index); }
 
 #endif
 

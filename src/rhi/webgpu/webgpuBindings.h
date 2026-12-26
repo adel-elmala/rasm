@@ -39,7 +39,7 @@ namespace rasm::rhi
     constexpr uint32_t                  PASS_CUBE_TEXTURES          = 3;            // a scene pass's environment: specular, irradiance and sky
     constexpr uint32_t                  PASS_RAW_CUBE_TEXTURES      = 4;            // cubes read with the nearest sampler: a point light's shadow (D78)
     constexpr uint32_t                  PASS_MS_TEXTURES            = 3;            // multisampled colors: a weighted target's sums, coverage and motion; and one multisampled depth
-    constexpr uint32_t                  PASS_STORAGE_IMAGES         = 2;
+    constexpr uint32_t                  PASS_STORAGE_IMAGES         = 2;            // written; the one a pass reads (STORAGE_SLOT_READ) is a sampled texture, PASS_SOURCE_BINDING
     constexpr uint32_t                  PASS_CUBE_SLOT              = PASS_TEXTURES + PASS_RAW_TEXTURES;            // the cubes' first word in gPassSlots
     constexpr uint32_t                  PASS_RAW_CUBE_SLOT          = PASS_CUBE_SLOT + PASS_CUBE_TEXTURES;          // the raw cubes'
     constexpr uint32_t                  PASS_MS_SLOT                = PASS_RAW_CUBE_SLOT + PASS_RAW_CUBE_TEXTURES;  // the multisampled colors'
@@ -74,7 +74,7 @@ namespace rasm::rhi
                                         ~WebGPUBindings();
                                         WebGPUBindings(const WebGPUBindings&) = delete;
         WebGPUBindings&                 operator=(const WebGPUBindings&) = delete;
-        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool storageTier2, bool layouts);
+        bool                            initialize(WGPUDevice device, WGPUQueue queue, const WGPULimits& limits, bool float32Filterable, bool layouts);
         bool                            allocate(WebGPUBuffer& buffer);
         void                            free(const WebGPUBuffer& buffer);
         WGPUBuffer                      getUniformPool() const;
@@ -99,7 +99,6 @@ namespace rasm::rhi
         WGPUQueue                       queue                       = nullptr;
         WGPULimits                      limits                      = {};
         bool                            float32Filterable           = false;
-        bool                            storageTier2                = false;
         WGPUBindGroupLayout             poolLayouts[2]              = {};       // by LayoutKind
         WGPUBindGroupLayout             passLayout                  = nullptr;
         WGPUBindGroupLayout             materialLayout              = nullptr;
@@ -117,6 +116,7 @@ namespace rasm::rhi
         WGPUTextureView                 defaultCube                 = nullptr;
         WGPUTextureView                 defaultMs                   = nullptr;
         WGPUTextureView                 defaultStorage[PASS_STORAGE_IMAGES] = {};   // a texture each: two bindings may not write one
+        WGPUTextureView                 defaultSource               = nullptr;
         WGPUSampler                     linearSampler               = nullptr;
         WGPUSampler                     nearestSampler              = nullptr;
         std::map<std::vector<uintptr_t>, PassGroup> passGroups;                 // by the slots' views, samplers and indices

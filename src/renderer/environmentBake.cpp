@@ -2,6 +2,7 @@
 #include "rasm/renderer.h"
 #include "renderer/pipelineWarmup.h"
 #include "renderer/uberMaterialTypes.h"
+#include "rhi/device.h"
 
 #include "spdlog/spdlog.h"
 #include "tracy/Tracy.hpp"
@@ -54,7 +55,7 @@ namespace rasm
             const uint32_t groups = (pushConstants.size + BAKE_GROUP_SIZE - 1) / BAKE_GROUP_SIZE;
             if (ctx.bindsPassTextures())
             {
-                const uint32_t slots[2] = {pushConstants.target, pushConstants.source};
+                const uint32_t slots[2] = {pushConstants.target, pushConstants.source | rhi::STORAGE_SLOT_READ};
                 ctx.setPassTextures(commandBuffer, &source, source.isValid() ? 1 : 0);
                 ctx.addPassStorageImages(commandBuffer, bindlessSet, slots, storageSource ? 2 : 1);
             }

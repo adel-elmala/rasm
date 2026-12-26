@@ -335,18 +335,15 @@ namespace rasm::rhi
         queue = wgpuDeviceGetQueue(device);
         graphicsQueue = std::make_unique<WebGPUQueue>(*this);
         // Each indirect draw names its instance row in its first instance (D6), which WebGPU ignores, drawing nothing,
-        // without indirect-first-instance. Storage images are read and written as rgba16float, which needs tier 2 (D76).
+        // without indirect-first-instance.
         if (!wgpuDeviceHasFeature(device, WGPUFeatureName_IndirectFirstInstance))
         {
             spdlog::error("WebGPU: the adapter lacks indirect-first-instance, which tier B's indirect draws need.");
             return false;
         }
-        const bool storageTier2 = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureFormatsTier2);
-        if (!storageTier2)
-            spdlog::warn("WebGPU: the adapter lacks texture-formats-tier2, so shaders cannot read and write rgba16float storage images: the BRDF and environment bakes fail.");
         bindings = std::make_unique<WebGPUBindings>();
         // Dawn's Null backend runs Tint for rasm-cook's WGSL check: its 16 sampled textures are fewer than tier B's layouts take.
-        if (!bindings->initialize(device, queue, limits, float32Filterable, storageTier2, backend != WGPUBackendType_Null))
+        if (!bindings->initialize(device, queue, limits, float32Filterable, backend != WGPUBackendType_Null))
         {
             spdlog::error("WebGPU: failed to create tier B's bind group layouts.");
             return false;
@@ -424,7 +421,7 @@ namespace rasm::rhi
         std::vector<WGPUFeatureName> features;
         const WGPUFeatureName optional[] = {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance, WGPUFeatureName_Depth32FloatStencil8,
                                             WGPUFeatureName_TextureCompressionBC, WGPUFeatureName_TextureCompressionETC2, WGPUFeatureName_TextureCompressionASTC,
-                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2,
+                                            WGPUFeatureName_Float32Filterable, WGPUFeatureName_TextureFormatsTier1,
 #if !defined(__EMSCRIPTEN__) // Dawn's experimental ones, which no browser gives a page
                                             WGPUFeatureName_MultiDrawIndirect, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses
 #endif
