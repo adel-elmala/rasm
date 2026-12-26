@@ -202,7 +202,7 @@ A "G" item is taken after the items of the phase it names, and before the next p
   - [x] The engine tour (3 pages).
   - [x] The foundations (18 pages, less those done in G2). Phase and PR history is removed from `graphics-apis-rhi`, `webgpu` and `d3d12`, and the long "In RASM" parts of the last two get shorter.
   - [ ] GPU data (15 pages, less those done in G2). History is removed from `portable-gpu-references` and `mesh-simplification`.
-- [ ] **G4, with phase 8.** Reading paths on the guide index: first renderer, maps, games, CAD. Each is an ordered list of about ten pages.
+- [x] **G4, with phase 8.** Reading paths on the guide index: first renderer, maps, games, CAD. Each is an ordered list of about ten pages.
 - [ ] **G5, with phase 8, if it goes on.** Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing.
 - [ ] **G6, with phase 9.** Maps and visualization: point clouds, octrees, tiles, vectors, text, large worlds, picking, cameras.
 - [ ] **G7, with phase 10.** Light, materials, shadows, post-processing and animation.

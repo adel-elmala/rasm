@@ -30,6 +30,7 @@
 
 <div class="cards">
   <a class="card" href="big-picture.html"><b>Start with the tour →</b><span>Three pages that show how RASM fits together: the big picture, one frame, and the GPU scene tables.</span></a>
+  <a class="card" href="#paths"><b>Follow a path →</b><span>Ten guides in order: your first renderer, maps, games or CAD.</span></a>
   <a class="card" href="#topics"><b>Find a guide by topic →</b><span>From a task (shadows, picking, point clouds, …) to the guide that explains it.</span></a>
   <a class="card" href="#all-guides"><b>All guides →</b><span>Every guide, in reading order and grouped by theme.</span></a>
 </div>
@@ -83,7 +84,7 @@
 </figure>
 
 <h2 id="how-to-read">How a guide is built</h2>
-<p>Every concept guide has the same shape, so you always know where to look.</p>
+<p>Every concept guide has the same shape, so you always know where to look. Many also have a worked example with real numbers, a lab with tasks to try, and three questions to check yourself.</p>
 
 <ol class="flow">
   <li><b>In short</b><span>the whole idea in five lines</span></li>
@@ -103,6 +104,99 @@
   <tr><td>Colors</td><td><span class="c-cpu">Blue</span> is CPU work, <span class="c-gpu">green</span> is GPU work, <span class="c-mem">amber</span> is memory (buffers, textures), <span class="c-shader">purple</span> is shader code.</td></tr>
 </table>
 </div>
+
+<h2 id="paths">Reading paths</h2>
+<p>There are many guides, and you do not need them all. A path is a short list in an order that works: each guide uses only ideas from the ones before it, or from path 1 and the <a href="big-picture.html">engine tour</a>. If you jump in, look for "Read first" at the top of a guide.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="Four reading paths. Your first renderer, ten guides, comes first. From it, arrows lead to maps and point clouds, to games, and to CAD and engineering tools.">
+    <a href="#path-first"><rect x="20" y="86" width="230" height="58" rx="6" class="hot"/><text x="135" y="110" class="mid title">1. Your first renderer</text><text x="135" y="128" class="mid small">10 guides, for C++ programmers</text></a>
+    <path d="M250,115 H350 V39 H438" class="arrow" marker-end="url(#ah)"/>
+    <line x1="250" y1="115" x2="438" y2="115" class="arrow" marker-end="url(#ah)"/>
+    <path d="M250,115 H350 V191 H438" class="arrow" marker-end="url(#ah)"/>
+    <a href="#path-maps"><rect x="440" y="10" width="300" height="58" rx="6" class="box"/><text x="590" y="34" class="mid title">2. Maps and point clouds</text><text x="590" y="52" class="mid small">11 guides: tiles, terrain, labels, scans</text></a>
+    <a href="#path-games"><rect x="440" y="86" width="300" height="58" rx="6" class="box"/><text x="590" y="110" class="mid title">3. Games</text><text x="590" y="128" class="mid small">10 guides: light, characters, effects</text></a>
+    <a href="#path-cad"><rect x="440" y="162" width="300" height="58" rx="6" class="box"/><text x="590" y="186" class="mid title">4. CAD and engineering tools</text><text x="590" y="204" class="mid small">10 guides: views, picking, export</text></a>
+  </svg>
+  <figcaption>Path 1 is the base. If you know graphics already, go straight to the path of what you build.</figcaption>
+</figure>
+
+<h3 id="path-first">Path 1: your first renderer</h3>
+<p>For a C++ programmer who is new to graphics. It ends with a lit, textured object in a window, and you know why each part is there.</p>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Guide</th><th>The question it answers</th></tr>
+  <tr><td>1</td><td><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a></td><td>How does a program talk to the GPU?</td></tr>
+  <tr><td>2</td><td><a href="coordinate-spaces.html">Coordinate spaces and the view matrix</a></td><td>How does a corner of a model become a pixel?</td></tr>
+  <tr><td>3</td><td><a href="projection-depth.html">Projection and reversed-Z depth</a></td><td>Why do far things look small, and how does the GPU know what is in front?</td></tr>
+  <tr><td>4</td><td><a href="frames-in-flight.html">Frames in flight</a></td><td>How do the CPU and the GPU work at the same time?</td></tr>
+  <tr><td>5</td><td><a href="swapchain.html">The swapchain and presenting</a></td><td>How does a finished image reach the screen?</td></tr>
+  <tr><td>6</td><td><a href="gpu-sync.html">GPU synchronization</a></td><td>How does one GPU job wait for another?</td></tr>
+  <tr><td>7</td><td><a href="gpu-memory.html">GPU memory and uploads</a></td><td>How do meshes and textures get into the GPU's memory?</td></tr>
+  <tr><td>8</td><td><a href="color-spaces.html">Color spaces: sRGB and linear</a></td><td>Why does the light look wrong when the math is right?</td></tr>
+  <tr><td>9</td><td><a href="mipmaps-sampling.html">Mipmaps and texture sampling</a></td><td>Why does a far texture shimmer, and what stops it?</td></tr>
+  <tr><td>10</td><td><a href="pbr.html">PBR shading</a></td><td>How do metal, plastic and stone get their look?</td></tr>
+</table>
+</div>
+<p>Try it: <samp>examples/00_hello_scene</samp> and <samp>examples/21_renderer</samp>. Then read the <a href="big-picture.html">engine tour</a>, to see how RASM puts these parts together.</p>
+
+<h3 id="path-maps">Path 2: maps and point clouds</h3>
+<p>For a map, a globe or a viewer for scans: more data than fits in memory, far from the origin.</p>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Guide</th><th>The question it answers</th></tr>
+  <tr><td>1</td><td><a href="large-world-precision.html">Large worlds: float precision</a></td><td>Why do things shake far from the origin?</td></tr>
+  <tr><td>2</td><td><a href="lod-selection.html">LOD selection</a></td><td>How much detail does an object need at this distance?</td></tr>
+  <tr><td>3</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does a file load without a frozen frame?</td></tr>
+  <tr><td>4</td><td><a href="tile-streaming.html">Tile streaming under a memory budget</a></td><td>Which tiles are in memory, and which one leaves next?</td></tr>
+  <tr><td>5</td><td><a href="vertex-pulling.html">Vertex pulling and mega-buffers</a></td><td>How can a shader read any vertex it likes?</td></tr>
+  <tr><td>6</td><td><a href="terrain.html">Terrain from height maps</a></td><td>How does one flat grid become every hill?</td></tr>
+  <tr><td>7</td><td><a href="vector-rendering.html">Vector lines, polygons and points</a></td><td>How do you draw a road that keeps its width on the screen?</td></tr>
+  <tr><td>8</td><td><a href="text-and-labels.html">Text and labels</a></td><td>How do names stay sharp and never overlap?</td></tr>
+  <tr><td>9</td><td><a href="picking.html">Picking</a></td><td>What is under the mouse?</td></tr>
+  <tr><td>10</td><td><a href="point-clouds.html">Point clouds</a></td><td>How do you draw millions of points?</td></tr>
+  <tr><td>11</td><td><a href="point-octree.html">Streaming point clouds</a></td><td>And a scan that is bigger than memory?</td></tr>
+</table>
+</div>
+<p>Try it in your browser: <a href="https://adel-elmala.github.io/rasm/live/24_map_tiles.html">a map</a> and <a href="https://adel-elmala.github.io/rasm/live/28_point_cloud.html">a point cloud</a>. On a desktop: <samp>examples/24_map_tiles</samp>, <samp>examples/25_vector_map</samp> and <samp>examples/29_point_streaming</samp>. Then read <a href="camera-controllers.html">Camera controllers</a>.</p>
+
+<h3 id="path-games">Path 3: games</h3>
+<p>For a 3D game: light and shadow, characters that move, effects, and levels that load fast.</p>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Guide</th><th>The question it answers</th></tr>
+  <tr><td>1</td><td><a href="image-based-lighting.html">Image-based lighting</a></td><td>How does the sky light a scene?</td></tr>
+  <tr><td>2</td><td><a href="shadow-mapping.html">Shadow mapping</a></td><td>How does a pixel know that it is in shadow?</td></tr>
+  <tr><td>3</td><td><a href="cascaded-shadows.html">Cascaded shadow maps</a></td><td>How are shadows sharp near the player and still there far away?</td></tr>
+  <tr><td>4</td><td><a href="keyframe-animation.html">Keyframe animation</a></td><td>How does a clip move the parts of a model?</td></tr>
+  <tr><td>5</td><td><a href="skinning.html">Skinning</a></td><td>How does a character bend at its joints?</td></tr>
+  <tr><td>6</td><td><a href="animation-blending.html">Animation blending</a></td><td>How does a walk become a run without a jump?</td></tr>
+  <tr><td>7</td><td><a href="gpu-particles.html">GPU particles</a></td><td>How do you draw fire, smoke and sparks?</td></tr>
+  <tr><td>8</td><td><a href="tone-mapping.html">Tone mapping and exposure</a></td><td>How does bright light fit on a screen?</td></tr>
+  <tr><td>9</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>Why do edges look like stairs, and what smooths them?</td></tr>
+  <tr><td>10</td><td><a href="asset-streaming.html">Streaming assets in the background</a></td><td>How does the next level load while you play?</td></tr>
+</table>
+</div>
+<p>Try it in your browser: <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">a glTF model</a>. On a desktop: <samp>examples/36_animation_player</samp> and <samp>examples/38_particles</samp>. Before you ship, read <a href="texture-compression.html">Texture compression</a> and then <a href="asset-cooking.html">Asset cooking</a>.</p>
+
+<h3 id="path-cad">Path 4: CAD and engineering tools</h3>
+<p>For a tool with its own window: exact views, parts you can select, and pictures for a report.</p>
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Guide</th><th>The question it answers</th></tr>
+  <tr><td>1</td><td><a href="platform-layer.html">The platform layer</a></td><td>How do you draw into a window that your program owns?</td></tr>
+  <tr><td>2</td><td><a href="camera-controllers.html">Camera controllers and easing</a></td><td>How does the mouse turn, pan and zoom a view?</td></tr>
+  <tr><td>3</td><td><a href="reference-grid.html">Reference grids</a></td><td>How do you draw a grid with no end?</td></tr>
+  <tr><td>4</td><td><a href="multiple-views.html">Many views of one scene</a></td><td>How do top, front and side show the same model?</td></tr>
+  <tr><td>5</td><td><a href="picking.html">Picking</a></td><td>Which part is under the mouse?</td></tr>
+  <tr><td>6</td><td><a href="msaa.html">MSAA and alpha-to-coverage</a></td><td>How do thin edges stay smooth?</td></tr>
+  <tr><td>7</td><td><a href="transparency.html">Transparency and alpha modes</a></td><td>How do you see through a housing?</td></tr>
+  <tr><td>8</td><td><a href="weighted-oit.html">Weighted blended transparency</a></td><td>And through many layers, with no sorting?</td></tr>
+  <tr><td>9</td><td><a href="headless-readback.html">Headless rendering and readback</a></td><td>How do you make a picture with no window?</td></tr>
+  <tr><td>10</td><td><a href="tiled-export.html">Tiled offscreen export</a></td><td>And one that is larger than any screen?</td></tr>
+</table>
+</div>
+<p>Try it: <samp>examples/27_cad_views</samp>, <samp>examples/31_oit</samp> and <samp>examples/32_export</samp>. For very dense parts, read <a href="meshlets.html">Meshlets and cluster culling</a> next. To use RASM from another language, read <a href="stable-c-abi.html">A stable C ABI</a>.</p>
 
 <h2 id="topics">Find a guide by topic</h2>
 <div class="table-wrap">
