@@ -865,6 +865,8 @@ int main(int argc, char **argv)
             const auto found = world.nodes.find(fetch.key);
             const bool wanted = found != world.nodes.end() && streamer.getTileState(fetch.tile) == rasm::TileState::REQUESTED;
             const bool model = wanted && !found->second.group && found->second.landmark >= 0;
+            if (model && args.waitForLoads && fetch.arrival <= frame)
+                waitForAsset(LANDMARKS[found->second.landmark].path);
             if (wanted && (fetch.arrival > frame || (model && !assetReady(LANDMARKS[found->second.landmark].path))))
             {
                 ++i;
@@ -873,7 +875,11 @@ int main(int argc, char **argv)
             if (wanted && found->second.group)
                 streamer.setTileContent(fetch.tile, {});
             else if (model)
+            {
                 makeLandmarkContent(engine, streamer, found->second);
+                if (args.waitForLoads)
+                    engine.waitForLoads();
+            }
             else if (wanted)
             {
                 server.wait(*fetch.data);

@@ -105,7 +105,7 @@ endif()
 if (RASM_WEBGPU AND NOT (WIN32 OR APPLE OR EMSCRIPTEN))
     message(FATAL_ERROR "RASM_WEBGPU is for Windows, macOS and Emscripten")
 endif()
-# A web page gets the renderer and the AssetLoader, without the Engine, on the browser's WebGPU, with its shaders from a WGSL pack (rasm-cook shaders).
+# A web page gets the renderer, the Engine without SDL and the AssetLoader on the browser's WebGPU, with its shaders from a WGSL pack (rasm-cook shaders).
 if (EMSCRIPTEN AND (NOT RASM_WEBGPU OR RASM_VULKAN OR RASM_SLANG OR RASM_C_API OR RASM_BUILD_TESTS OR RASM_BUILD_TOOLS OR RASM_INSTALL))
     message(FATAL_ERROR "An Emscripten build has WebGPU only, no Slang, C API, tests, tools or install: configure with the web preset")
 endif()
