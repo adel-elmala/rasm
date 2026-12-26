@@ -7,9 +7,10 @@
 The page comes from the web preset (build/web/examples), its shaders from a WGSL shader pack, and the reference is frame
 --frames of the native 21_renderer (--headless --frames N --out <png>), made here when --reference names none. The page
 is served by this script, which adds the run's arguments to it; the program then renders its frames and exits as a
-headless native run does, and the page sends back frame N and the console's text. The test fails when the program does
-not exit with 0, when it logs a warning or an error, when WebGPU reports an error, or when more than --max-pixels
-percent of the pixels differ by more than --threshold in a channel.
+headless native run does, and the page sends back frame N, what its canvas showed then, and the console's text. The test
+fails when the program does not exit with 0, when anything warns or fails in the console, when WebGPU reports an error,
+or when more than --max-pixels percent of the pixels of the frame or of the canvas differ by more than --threshold in a
+channel. Both programs draw whole meshes (--no-lods): a page rounds differently when it simplifies one.
 
 Chrome runs with a profile of its own, in a temporary folder.
 """
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -36,10 +38,24 @@ HEAD = """<script>
 const report = {console: [], errors: []};
 for (const kind of ["log", "warn", "error"]) {
     const write = console[kind];
-    console[kind] = (...text) => { report.console.push(text.join(" ")); write.apply(console, text); };
+    console[kind] = (...text) => { report.console.push([kind, text.join(" ")]); write.apply(console, text); };
 }
 const send = (path, body) => fetch(path, {method: "POST", body});
 const finish = () => send("/report", JSON.stringify(report));
+// For a page that never finishes: what it said so far.
+setInterval(() => {
+    report.status = document.getElementById("status")?.textContent;
+    send("/progress", JSON.stringify(report));
+}, 1000);
+// The canvas holds a frame only until the task that drew it ends, so each frame is kept in a microtask of that task.
+let shown = null;
+const current = globalThis.GPUCanvasContext?.prototype.getCurrentTexture;
+if (current) {
+    GPUCanvasContext.prototype.getCurrentTexture = function () {
+        queueMicrotask(() => { shown = new Promise((done) => this.canvas.toBlob(done)); });
+        return current.call(this);
+    };
+}
 addEventListener("error", (event) => { report.errors.push(event.message); finish(); });
 addEventListener("unhandledrejection", (event) => { report.errors.push(String(event.reason?.stack ?? event.reason)); finish(); });
 if (navigator.gpu) {
@@ -60,6 +76,8 @@ Module.onAbort = (what) => { report.errors.push("abort: " + what); finish(); };
 Module.onExit = async (code) => {
     report.exit = code;
     try { await send("/frame", Module.FS.readFile("/frame.png")); } catch { report.errors.push("the program wrote no frame"); }
+    if (shown) await send("/canvas", await shown);
+    else report.errors.push("the program drew nothing into the canvas");
     report.status = code == 0 ? "" : document.getElementById("status").textContent;
     finish();
 };
@@ -135,7 +153,7 @@ def read_png(data):
 def compare(page, reference, threshold):
     """The percent of pixels that differ by more than threshold in a color channel, and the largest difference."""
     if page[:2] != reference[:2]:
-        sys.exit(f"The page's frame is {page[0]} x {page[1]}, the reference {reference[0]} x {reference[1]}.")
+        return 100.0, 255
     differ = largest = 0
     for a, b in zip(page[3], reference[3]):
         if a == b and page[2] == reference[2]:
@@ -159,30 +177,32 @@ def find_chrome(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with 21_renderer.html")
-    parser.add_argument("--preset", default="macOS-release" if sys.platform == "darwin" else "linux-release", help="the native build that has the pack and 21_renderer")
+    parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and 21_renderer")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
     parser.add_argument("--reference", type=pathlib.Path, help="the native program's frame (default: rendered here on its WebGPU backend)")
     parser.add_argument("--frames", type=int, default=30)
-    parser.add_argument("--threshold", type=int, default=16)
-    parser.add_argument("--max-pixels", type=float, default=0.5)
+    parser.add_argument("--threshold", type=int, default=3)
+    parser.add_argument("--max-pixels", type=float, default=0.05)
     parser.add_argument("--lavapipe", action="store_true", help="Chrome on the system's Vulkan driver, which VK_DRIVER_FILES names (Linux)")
     parser.add_argument("--chrome", help="Chrome's executable")
     parser.add_argument("--timeout", type=int, default=120, help="seconds for the page's run")
-    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build/web-test", help="gets page.png, native.png and console.txt")
+    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build/web-test", help="gets page.png, canvas.png, native.png and console.txt")
     args = parser.parse_args()
 
     examples = ROOT / "build" / args.preset / "examples"
     args.out.mkdir(parents=True, exist_ok=True)
+    for old in ("page.png", "canvas.png", "console.txt"):
+        (args.out / old).unlink(missing_ok=True)
     reference = args.reference
     if reference is None:
         reference = args.out / "native.png"
-        subprocess.run([str(examples / "21_renderer"), "--backend", "webgpu", "--headless", "--frames", str(args.frames), "--out", str(reference)],
+        subprocess.run([str(examples / "21_renderer"), "--backend", "webgpu", "--headless", "--no-lods", "--frames", str(args.frames), "--out", str(reference)],
                        check=True, stdout=subprocess.DEVNULL)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     server.files = {file.name: file for file in args.page.glob("21_renderer.*")}
     server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
-    server.arguments = ["--headless", "--frames", str(args.frames), "--out", "/frame.png"]
+    server.arguments = ["--headless", "--no-lods", "--frames", str(args.frames), "--out", "/frame.png"]
     server.results, server.done = {}, threading.Event()
     if "21_renderer.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
         sys.exit("The page or its shader pack is missing: build the web preset, and a native build with RASM_WEBGPU for the pack.")
@@ -194,26 +214,40 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, open(args.out / "chrome.log", "wb") as log:
         chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *flags, f"http://localhost:{server.server_address[1]}/21_renderer.html"],
                                   stdout=log, stderr=log, env=os.environ)
-        finished = server.done.wait(args.timeout)
-        chrome.terminate()
-        chrome.wait()
+        try:
+            end = time.monotonic() + args.timeout
+            while not server.done.wait(1) and time.monotonic() < end and chrome.poll() is None:
+                pass
+            exited = chrome.poll()
+        finally:
+            chrome.terminate()
+            try:
+                chrome.wait(10)
+            except subprocess.TimeoutExpired:
+                chrome.kill()
+                chrome.wait()
     server.shutdown()
 
-    report = json.loads(server.results.get("/report", b"{}"))
+    finished = server.done.is_set()
+    report = json.loads(server.results.get("/report") or server.results.get("/progress") or b"{}")
     text = report.get("console", [])
-    (args.out / "console.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
-    problems = list(report.get("errors", [])) + [line for line in text if "[error]" in line or "[warning]" in line]
+    (args.out / "console.txt").write_text("".join(f"{kind}: {line}\n" for kind, line in text), encoding="utf-8")
+    problems = list(report.get("errors", [])) + [line for kind, line in text if kind != "log" or "[error]" in line or "[warning]" in line]
     if not finished:
-        problems.append(f"the page did not finish in {args.timeout} s (see {args.out / 'chrome.log'})")
+        why = f"Chrome ended with {exited}" if exited is not None else f"the page did not finish in {args.timeout} s"
+        problems.append(f"{why}; its status line: {report.get('status')!r} (see {args.out / 'chrome.log'})")
     elif report.get("exit") != 0:
         problems.append(f"the program's exit code is {report.get('exit')}: {report.get('status', '')}")
     print(f"Chrome's adapter: {report.get('adapter', 'none')}")
-    if "/frame" in server.results:
-        (args.out / "page.png").write_bytes(server.results["/frame"])
-        percent, largest = compare(read_png(server.results["/frame"]), read_png(reference.read_bytes()), args.threshold)
-        print(f"Frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
+    native = read_png(reference.read_bytes())
+    for path, name in (("/frame", "page.png"), ("/canvas", "canvas.png")):
+        if path not in server.results:
+            continue
+        (args.out / name).write_bytes(server.results[path])
+        percent, largest = compare(read_png(server.results[path]), native, args.threshold)
+        print(f"{name}, frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
         if percent > args.max_pixels:
-            problems.append(f"the page's frame differs from the native program's (compare page.png in {args.out} with {reference})")
+            problems.append(f"{name} differs from the native program's frame (compare it in {args.out} with {reference})")
     for problem in problems:
         print(f"error: {problem}")
     print("FAILED" if problems else "The page's test passed.")

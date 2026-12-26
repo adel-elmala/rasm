@@ -27,7 +27,8 @@ env:
   EMSDK_VERSION: 7.0.5
 
 jobs:
-  # The jobs run side by side, so a run takes as long as its slowest job, not the sum of them:
+  # The jobs run side by side (only web-chrome waits, for linux and web), so a run takes about as long as its slowest job,
+  # not the sum of them:
   #   windows-debug     x64-debug: build, unit tests, the Vulkan loader check.
   #   windows-release   x64-release: build, unit tests, the image tests on lavapipe, the C UI example, the renderer
   #                     without Slang and the install consumers.
@@ -39,7 +40,8 @@ jobs:
   #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
   #                     install consumers. A job of its own below: it shares few steps with the others.
   #   web               the web preset: the renderer without Vulkan and example 21 as a page, once per way to wait (JSPI and
-  #                     Asyncify). It only builds: no browser runs it.
+  #                     Asyncify). It only builds.
+  #   web-chrome        both pages in headless Chrome on lavapipe, against the frame the linux job's native program drew.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:
@@ -460,7 +462,7 @@ jobs:
         run: |
           mkdir -p build/web-inputs
           $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --out build/web-inputs/shaders.wgsl.rpak
-          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) build/linux-release/examples/21_renderer --backend vulkan --headless --frames 30 --out "$PWD/build/web-inputs/native.png"
+          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) build/linux-release/examples/21_renderer --backend vulkan --headless --no-lods --frames 30 --out "$PWD/build/web-inputs/native.png"
 
       - name: Upload them
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -540,7 +542,10 @@ jobs:
   web-chrome:
     name: web-chrome
     needs: [linux, web]
+    # Also when a test of the linux job failed: its inputs for this job do not depend on the tests.
+    if: ${{ !cancelled() && needs.web.result == 'success' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
