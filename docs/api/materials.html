@@ -549,7 +549,7 @@ ctx.bindDescriptorSet(commandBuffer, overlayPipeline,
                       engine.getBindlessDescriptorSet(), 0);
 ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(textureIndex), 0);</code></pre>
 
-<p>Read a slot with <code>getTexture(index)</code> (and <code>getCubeTexture</code>, <code>getMsTexture</code>, ... for the other kinds), so the shader also compiles for the backends to come. A shader that includes <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> must not declare the arrays itself.</p>
+<p>Read a slot with <code>getTexture(index)</code> (and <code>getCubeTexture</code>, <code>getMsTexture</code>, ... for the other kinds), so the shader compiles for all four backends. A shader that includes <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> must not declare the arrays itself.</p>
 
 <div class="table-wrap">
 <table>

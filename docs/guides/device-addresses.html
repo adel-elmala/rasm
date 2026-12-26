@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Buffer Device Addresses · RASM</title>
-<meta name="description" content="How buffer device addresses work: GPU pointers instead of descriptor bindings, getting an address in Vulkan, pointer arithmetic in shaders, alignment, lifetime and safety, the root pointer pattern, trade-offs against descriptors, and how RASM does it.">
+<meta name="description" content="How buffer device addresses work: GPU pointers instead of descriptor bindings, getting an address in Vulkan, pointer arithmetic in shaders with a worked example, the root pointer pattern, alignment, what goes wrong, addresses against descriptors, and how RASM does it.">
 <meta name="rasm-sources" content="shaders/lib/core.slang src/renderer/uberMaterialTypes.h src/renderer/gpuScene.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h src/rhi/device.h src/rhi/vulkan/vulkanDevice.cpp shaders/lib/gpuPtr.slang shaders/passes/rasm.slang shaders/passes/cull.slang shaders/passes/hiz.slang shaders/passes/statsOverlay.slang src/renderer/statsOverlay.cpp include/rasm/types.h include/rasm/scene.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -34,6 +34,11 @@
 <h1>Buffer device addresses</h1>
 <p class="lead">A shader usually finds its buffers through numbered binding slots. With <b>buffer device addresses</b> it gets a 64-bit pointer instead, and reads memory through it like C code does. This page explains how that works, what it costs, and what can go wrong. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can a shader read any buffer it likes, when the CPU has not bound it?</p>
+  <p><b>Read first</b> <a href="gpu-memory.html">GPU memory and uploads</a> (what a buffer is, and where it lives). <a href="struct-layout.html">Struct layout rules</a> explains the byte offsets in a row.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -41,7 +46,7 @@
     <li>A shader can treat the number as a <b>pointer</b>: <var>p</var>[<var>i</var>], <var>p</var>-&gt;<var>field</var>, <var>p</var> + <var>n</var>. No descriptor, no binding slot.</li>
     <li>Pointers can be stored inside buffers, so data can link to other data: a tree of tables reached from <b>one root pointer</b> in a push constant.</li>
     <li>The price: <b>no bounds checks</b>, no type checks, and the address dies with the buffer. A bad pointer reads garbage or loses the device.</li>
-    <li>Textures and samplers still need descriptors. Buffer addresses replace only the buffer bindings.</li>
+    <li>Textures and samplers still need descriptors.</li>
   </ul>
 </div>
 
@@ -88,12 +93,7 @@
   <li class="shader"><b>Read</b><span>the shader reaches only the buffers that were bound</span></li>
 </ol>
 
-<p>To use a different buffer, the CPU writes or binds another set. Each pipeline needs a layout that matches the shader's slots. The number of slots is limited, and a shader can only reach buffers that were bound before the draw.</p>
-
-<div class="callout">
-  <strong>Where it stops working well</strong>
-  <p>Fine for a few buffers per draw. Awkward when a GPU-driven frame wants one draw to reach every table of the scene.</p>
-</div>
+<p>This is fine for a few buffers per draw. It is awkward when the GPU itself decides what to draw (<a href="gpu-driven.html">GPU-driven rendering</a>): then one draw call must reach every table of the scene.</p>
 
 <h2 id="idea"><span class="n">2</span>The idea: a GPU pointer</h2>
 
@@ -169,7 +169,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>API</th><th>Name</th><th>Shader side</th></tr>
-  <tr><td>Vulkan</td><td>buffer device address (core 1.2)</td><td>GLSL: <var>buffer_reference</var> blocks. Slang, HLSL for Vulkan: pointer types <var>T</var>*. SPIR-V: the <var>PhysicalStorageBuffer</var> storage class.</td></tr>
+  <tr><td>Vulkan</td><td>buffer device address (core 1.2)</td><td>GLSL: <var>buffer_reference</var> blocks. Slang: pointer types <var>T</var>*. SPIR-V: the <var>PhysicalStorageBuffer</var> storage class.</td></tr>
   <tr><td>Direct3D 12</td><td>GPU virtual address of a resource</td><td>Used for root descriptors and indirect arguments. HLSL itself has no general pointers.</td></tr>
   <tr><td>Metal</td><td><var>gpuAddress</var> of a buffer (Metal 3)</td><td>MSL has real <var>device</var> pointers; addresses can be written into argument buffers.</td></tr>
   <tr><td>CUDA</td><td>every allocation is a pointer</td><td>C++ pointers, the model this feature copies.</td></tr>
@@ -209,9 +209,9 @@ void update(uint index)
 
 <p>The pointer math is the same as in C. <var>particles</var> + <var>index</var> means "<var>index</var> elements further", so the byte address is the base plus <var>index</var> × the size of one <var>Particle</var>. The size comes from the struct layout the shader is compiled with; see <a href="struct-layout.html">Struct layout rules</a>.</p>
 
-<h3>A worked example</h3>
+<h2 id="example"><span class="n">5</span>Worked example: field m of row 5</h2>
 
-<p>A table of rows that are 108 bytes each, in a buffer at address 0x1_0020_0000. The shader wants field <var>m</var> of row 5. The field starts 64 bytes into the row.</p>
+<p>A table has rows of 108 bytes each, in a buffer at address 0x1_0020_0000. The shader wants field <var>m</var> of row 5. The field starts 64 bytes into the row.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 236" role="img" aria-label="Rows of 108 bytes start at 0x1_0020_0000. Row 5 starts 540 bytes later, at 0x1_0020_021C. A zoom into row 5 shows field m at offset 64, so it is at base plus 604, 0x1_0020_025C.">
@@ -247,7 +247,7 @@ void update(uint index)
 <pre><code class="lang-text">row 5:   base + 5 × 108      = base + 540 = 0x1_0020_021C
 field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
 
-<p>Do the same math for other rows. The shader multiplies by the row size it was compiled with, so also try a row size that is not the real one.</p>
+<p>The lab starts with these numbers. The shader multiplies by the row size it was compiled with, so also try a row size that is not the real one.</p>
 
 <div class="legend">
   <span><i class="mem"></i>a row of the table</span>
@@ -257,10 +257,10 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
 </div>
 
 <figure class="lab" data-lab="pointer-math" data-title="Follow the pointer math">
-  <figcaption>Keep the row size at 108 and raise the index past row 6. Then set the index to 5 and pick 96 or 112: the load moves off <var>m</var>, into the middle of another row.</figcaption>
+  <figcaption>Change the index first, then the row size. Look at where the load lands in the zoomed row.</figcaption>
 </figure>
 
-<h2 id="root-pointer"><span class="n">5</span>The root pointer pattern</h2>
+<h2 id="root-pointer"><span class="n">6</span>The root pointer pattern</h2>
 
 <p>Pointers can be stored in buffers too. So one small struct can hold the addresses of every table in the scene, and the shader needs only the address of that struct. Push constants are the cheapest way to pass a few bytes per draw, so the usual design is:</p>
 
@@ -291,8 +291,6 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
   </svg>
   <figcaption>One pointer in, everything reachable. A different camera or a different scene is just a different frame struct.</figcaption>
 </figure>
-
-<p>The CPU changes what a whole pass sees by writing a few addresses, not by building and binding descriptor sets.</p>
 
 <div class="split">
   <div>
@@ -330,7 +328,7 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
   </div>
 </div>
 
-<h2 id="alignment"><span class="n">6</span>Alignment</h2>
+<h2 id="alignment"><span class="n">7</span>Alignment</h2>
 
 <p>A load through a pointer must be <b>aligned</b>: the address of a value must be a multiple of that value's alignment. A <var>float</var> needs a multiple of 4, a 64-bit integer or pointer a multiple of 8. A misaligned access is undefined behaviour: on some GPUs it works, on others it reads the wrong bytes.</p>
 
@@ -376,7 +374,7 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
     <rect x="580" y="120" width="48" height="30" class="box"/><text x="604" y="140" class="mid small">n</text>
     <rect x="628" y="120" width="48" height="30" class="ghost"/><text x="652" y="140" class="mid small t-faint">pad</text>
   </svg>
-  <figcaption>Packed 12-byte rows: row 1, and so its pointer, starts at 12, which is not a multiple of 8. Pad the row to 16 bytes. C++ does this by itself; a hand-packed layout may not.</figcaption>
+  <figcaption>Packed 12-byte rows: row 1, and so its pointer, starts at 12, which is not a multiple of 8. Pad the row to 16 bytes. A C++ compiler does this by itself (<a href="struct-layout.html">struct layout rules</a>); a hand-packed layout may not.</figcaption>
 </figure>
 
 <p>Change the row size and the order of the two fields, and watch where the pointers start:</p>
@@ -388,68 +386,16 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
 </div>
 
 <figure class="lab" data-lab="pointer-align" data-title="Keep the pointers on a multiple of 8">
-  <figcaption>Try 12, 16, 20 and 24 bytes. Then put the count first: now a row size that is a multiple of 8 is the worst one.</figcaption>
+  <figcaption>The lab starts with the packed rows of the picture.</figcaption>
 </figure>
 
-<p>Four more cases:</p>
+<p>Rows of plain floats need less: 108-byte rows work, because a float needs only a multiple of 4. A compiler may also read four floats with one 16-byte load, if you promise it that alignment (<var>buffer_reference_align</var> in GLSL). Then the promise must be true.</p>
 
-<div class="vgrid two">
-  <div class="vcard good">
-    <svg viewBox="0 0 320 100" role="img" aria-label="An address line with a mark every 16 bytes. The buffer starts exactly on a mark.">
-      <path d="M20,70H300M20,64V76M60,64V76M100,64V76M140,64V76M180,64V76M220,64V76M260,64V76M300,64V76" class="arrow"/>
-      <rect x="100" y="26" width="160" height="34" class="mem"/>
-      <text x="180" y="48" class="mid small">buffer</text>
-      <line x1="100" y1="20" x2="100" y2="76" class="arrow ok thick"/>
-      <text x="160" y="94" class="mid small">a mark every 16 bytes</text>
-    </svg>
-    <h4>Buffer start: aligned</h4>
-    <p>Buffers are placed at the memory alignment the driver asks for, at least 16 bytes in practice.</p>
-  </div>
-  <div class="vcard good">
-    <svg viewBox="0 0 320 100" role="img" aria-label="Three rows of 108 bytes. They start at offsets 0, 108 and 216, all multiples of 4.">
-      <rect x="20" y="26" width="92" height="34" class="mem"/><text x="66" y="48" class="mid small">row 0</text>
-      <rect x="112" y="26" width="92" height="34" class="mem"/><text x="158" y="48" class="mid small">row 1</text>
-      <rect x="204" y="26" width="92" height="34" class="mem"/><text x="250" y="48" class="mid small">row 2</text>
-      <text x="20" y="78" class="mid mono small">0</text>
-      <text x="112" y="78" class="mid mono small">108</text>
-      <text x="204" y="78" class="mid mono small">216</text>
-      <text x="296" y="78" class="mid mono small">324</text>
-      <text x="160" y="96" class="mid small t-ok">all multiples of 4</text>
-    </svg>
-    <h4>Row <var>i</var> of 108-byte rows of floats: aligned</h4>
-    <p>108 is a multiple of 4, and floats need 4.</p>
-  </div>
-  <div class="vcard good">
-    <svg viewBox="0 0 320 100" role="img" aria-label="N records of 20 bytes, then an array of uint that starts at offset 20 times N.">
-      <rect x="20" y="26" width="160" height="34" class="box"/>
-      <path d="M60,26V60M100,26V60M140,26V60" class="arrow"/>
-      <text x="100" y="20" class="mid small">N records × 20 bytes</text>
-      <rect x="180" y="26" width="120" height="34" class="mem"/><text x="240" y="48" class="mid small">uint array</text>
-      <line x1="180" y1="84" x2="180" y2="64" class="arrow ok" marker-end="url(#ah-ok)"/>
-      <text x="180" y="97" class="mid small t-ok">starts at 20 × N</text>
-    </svg>
-    <h4>A sub-array of <var>uint</var> after <var>N</var> 20-byte records: aligned</h4>
-    <p>20 × <var>N</var> is a multiple of 4.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 320 100" role="img" aria-label="Four floats x, y, z, w side by side, read with one load of 16 bytes.">
-      <rect x="60" y="30" width="50" height="30" class="mem"/><text x="85" y="50" class="mid small">x</text>
-      <rect x="110" y="30" width="50" height="30" class="mem"/><text x="135" y="50" class="mid small">y</text>
-      <rect x="160" y="30" width="50" height="30" class="mem"/><text x="185" y="50" class="mid small">z</text>
-      <rect x="210" y="30" width="50" height="30" class="mem"/><text x="235" y="50" class="mid small">w</text>
-      <rect x="54" y="24" width="212" height="42" rx="4" class="hot"/>
-      <text x="160" y="88" class="mid small t-hot">one 16-byte load?</text>
-    </svg>
-    <h4>A <var>float4</var> loaded as one 16-byte load: depends</h4>
-    <p>Some compilers emit one wide load only when they can prove 16-byte alignment. GLSL lets you state it with <var>buffer_reference_align</var>.</p>
-  </div>
-</div>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
 
-<h2 id="safety"><span class="n">7</span>Lifetime and safety</h2>
+<p>An address is only a number. Nothing ties it to the buffer it came from, so all the classic pointer bugs are possible:</p>
 
-<p>An address is just a number. Nothing ties it to the buffer it came from, so all the classic pointer bugs are possible:</p>
-
-<div class="vgrid">
+<div class="vgrid three">
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A table of 6 rows. The pointer reads row 9, which lies inside another buffer.">
       <rect x="20" y="56" width="120" height="30" class="mem"/>
@@ -460,9 +406,9 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
       <line x1="210" y1="32" x2="210" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
       <text x="210" y="24" class="mid mono t-bad">p[9]</text>
     </svg>
-    <h4>Out of bounds</h4>
-    <p>An index past the end reads another buffer's bytes, or faults. The robust-access features do not cover pointer access.</p>
-    <p class="cost"><b>Avoid:</b> pass counts next to pointers and check them; size tables from known limits.</p>
+    <h4>Values from another table</h4>
+    <p>An index is past the end. The read gives another buffer's bytes, or a fault. Robust access, the feature that checks bound buffers, does not cover pointers.</p>
+    <p class="cost"><b>Fix:</b> pass a count next to each pointer, and compare the index with it.</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A pointer still points at the place where a destroyed buffer was.">
@@ -472,9 +418,9 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
       <text x="72" y="32" class="mono t-bad">p</text>
       <text x="120" y="108" class="mid small">garbage, or a lost device</text>
     </svg>
-    <h4>Use after free</h4>
-    <p>The buffer was destroyed. The address may now belong to another buffer, or to nothing.</p>
-    <p class="cost"><b>Avoid:</b> destroy only after the frames that could use it are done (<a href="frames-in-flight.html">Frames in flight</a>).</p>
+    <h4>The device is lost after a delete</h4>
+    <p>The buffer was destroyed while a frame could still read it. The address now belongs to another buffer, or to nothing.</p>
+    <p class="cost"><b>Fix:</b> destroy only after those frames are done (<a href="resource-lifetime.html">deferred destruction</a>).</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A buffer was recreated bigger at a new place. An old copy of its address still points at the old, freed place.">
@@ -487,15 +433,12 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
       <text x="140" y="32" class="small t-ok">written this frame</text>
       <text x="120" y="110" class="mid small">a new buffer has a new address</text>
     </svg>
-    <h4>Stale address</h4>
-    <p>The buffer was recreated, for example to grow it. Old copies of the old address point at freed memory.</p>
-    <p class="cost"><b>Avoid:</b> write the addresses again every frame, from the current buffers.</p>
+    <h4>Wrong since the table grew</h4>
+    <p>A bigger buffer took the old one's place, at a new address. A copy of the old address still points at the old place.</p>
+    <p class="cost"><b>Fix:</b> write all addresses again every frame, from the current buffers.</p>
   </div>
-</div>
-
-<div class="vgrid">
   <div class="vcard bad">
-    <svg viewBox="0 0 240 110" role="img" aria-label="The address space starts at 0. A pointer that was never set holds 0 and points at the very start, where there is no buffer.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The address space starts at 0. A pointer that was never set holds 0 and points at the very start, where there is no buffer.">
       <rect x="16" y="52" width="208" height="30" class="box"/>
       <rect x="110" y="52" width="80" height="30" class="mem"/>
       <text x="150" y="71" class="mid small">buffer</text>
@@ -503,12 +446,12 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
       <text x="26" y="28" class="mono t-bad">p = 0</text>
       <text x="16" y="100" class="small">address 0: nothing there</text>
     </svg>
-    <h4>Null</h4>
-    <p>An unused pointer left at 0. Reading address 0 faults, usually a lost device.</p>
-    <p class="cost"><b>Avoid:</b> a flag or count next to the pointer says whether it may be read. A pointer a loop reads stays valid even when the count is 0: lavapipe runs the loop's body once with no lane on, and still loads a uniform address.</p>
+    <h4>A fault at address 0</h4>
+    <p>A pointer was never set and holds 0. To read it usually means a lost device.</p>
+    <p class="cost"><b>Fix:</b> test for 0, or keep a flag or a count that says whether it may be read.</p>
   </div>
   <div class="vcard bad">
-    <svg viewBox="0 0 240 110" role="img" aria-label="The same 16 bytes. They were written as three floats and then an integer, but are read as an integer and then three floats.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same 16 bytes. They were written as three floats and then an integer, but are read as an integer and then three floats.">
       <text x="16" y="20" class="small">written as</text>
       <rect x="16" y="26" width="156" height="24" class="mem"/><text x="94" y="43" class="mid small">3 floats</text>
       <rect x="172" y="26" width="52" height="24" class="mem"/><text x="198" y="43" class="mid small">uint</text>
@@ -516,15 +459,27 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
       <rect x="16" y="78" width="52" height="24" class="bad"/><text x="42" y="95" class="mid small">uint</text>
       <rect x="68" y="78" width="156" height="24" class="bad"/><text x="146" y="95" class="mid small">3 floats</text>
     </svg>
-    <h4>Wrong type</h4>
-    <p>The shader reads the bytes as a different struct. No error.</p>
-    <p class="cost"><b>Avoid:</b> keep CPU and GPU struct definitions in sync, and check them (<a href="struct-layout.html">Struct layout rules</a>).</p>
+    <h4>Nonsense in some fields</h4>
+    <p>The shader reads the bytes as another struct than the CPU wrote. There is no error.</p>
+    <p class="cost"><b>Fix:</b> check that both sides have the same layout (<a href="struct-layout.html">struct layout rules</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same pointer at byte 12 on two GPUs. One reads the right value, the other a wrong one.">
+      <text x="120" y="18" class="mid small">a pointer at byte 12</text>
+      <rect x="16" y="28" width="98" height="40" rx="6" class="gpu"/><text x="65" y="52" class="mid small">GPU 1</text>
+      <rect x="126" y="28" width="98" height="40" rx="6" class="gpu"/><text x="175" y="52" class="mid small">GPU 2</text>
+      <line x1="65" y1="68" x2="65" y2="90" class="arrow ok" marker-end="url(#ah-ok)"/><line x1="175" y1="68" x2="175" y2="90" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="65" y="108" class="mid small t-ok">the right value</text><text x="175" y="108" class="mid small t-bad">other bytes</text>
+    </svg>
+    <h4>Fine here, broken on another GPU</h4>
+    <p>A 64-bit value sits at an address that is not a multiple of 8. Some GPUs allow it.</p>
+    <p class="cost"><b>Fix:</b> pad the row, and put 8-byte fields first (<a href="#alignment">section 7</a>).</p>
   </div>
 </div>
 
 <p>Tools help a little. The Vulkan validation layers have a GPU-assisted mode that can check some pointer accesses at run time. Capture tools such as RenderDoc need the <var>bufferDeviceAddressCaptureReplay</var> feature to replay a frame with the same addresses.</p>
 
-<h2 id="compare"><span class="n">8</span>Addresses or descriptors?</h2>
+<h2 id="compare"><span class="n">9</span>Addresses or descriptors?</h2>
 
 <div class="table-wrap">
 <table>
@@ -541,9 +496,26 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
 
 <p>Modern GPU-driven renderers usually mix the two: device addresses for all buffers, and one big array of texture descriptors for all images (see <a href="bindless.html">Bindless resources</a>).</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
 
-<p>RASM binds no buffer through a descriptor. Every buffer gets a device address at creation, and shaders reach all scene data from one root pointer in a 16-byte push constant: the pattern of section 5. Textures go through the bindless descriptor set.</p>
+<details class="quiz">
+  <summary>With bindings, a driver can list the buffers a draw may read. With addresses, can it? What does the program have to do itself because of that?</summary>
+  <p>It cannot. The shader finds the addresses only while it runs, in other buffers. So the program must keep every buffer alive that some stored address could name, and it must place the barriers itself: no binding tells anyone that this draw reads what the last dispatch wrote.</p>
+</details>
+
+<details class="quiz">
+  <summary>100,000 rows each name a row of a material table. You can store the material's 64-bit address, or its 32-bit index. What speaks for the index?</summary>
+  <p>It is half the size: 400 KB instead of 800 KB. And it stays right when the material table grows and moves, or when there is one copy of it per frame: only the table's one address changes, not 100,000 rows. An address is better when rows point into many different buffers.</p>
+</details>
+
+<details class="quiz">
+  <summary>A shader needs 1000 rows. They can lie in one array, or each row can hold a pointer to the next one. Both read the same bytes. Why is the chain much slower?</summary>
+  <p>In the array, the address of every row is known at once: base + i × size. Many threads can read at the same time. In the chain, the next address is known only after the read before it is done, so the reads wait for each other, 1000 times.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>On Vulkan, RASM's scene shaders bind no buffer. Every buffer they read gets a device address when it is made, and they reach all scene data from one root pointer in a 16-byte push constant (<a href="#root-pointer">section 6</a>). Textures go through the <a href="bindless.html">bindless</a> descriptor set.</p>
 
 <div class="legend">
   <span><i class="mem"></i>buffers</span>
@@ -554,8 +526,9 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
   <svg viewBox="0 0 760 430" role="img" aria-label="The push constant holds scene, firstDraw and argument. scene points to one SceneData in the Scene Data Buffer of this frame slot, at slot address plus view index times 2560. SceneData holds 52 pointers; the twelve that culling and drawing follow are drawn: vertsPtr to the geometry vertex pool, drawInfoPtr to the visible draw buffer, instancesPtr and materialsPtr to this slot's tables, geometryPtr to the geometry table, allDrawsPtr to the draw info buffer, drawCountsPtr, cullSlotsPtr and groupCountsPtr into the visible draw buffer after the draws, cullStatsPtr, visibilityPtr and hizPtr. 40 more point at the vertex colors, the blend sort, the lights, the clusters, the Animate and Skin outputs, the meshlets, the labels, the points, the glyphs, the weighted range, the decals and WebGPU's draw slots.">
     <rect x="20" y="160" width="150" height="76" rx="6" class="box"/>
     <text x="95" y="182" class="mid title">PushConstants</text>
-    <text x="95" y="202" class="mid mono small">scene</text>
-    <text x="95" y="218" class="mid mono small">firstDraw · argument</text>
+    <text x="95" y="199" class="mid mono small">scene</text>
+    <text x="95" y="213" class="mid mono small">firstDraw</text>
+    <text x="95" y="227" class="mid mono small">argument</text>
     <line x1="170" y1="190" x2="208" y2="190" class="arrow" marker-end="url(#ah)"/>
 
     <rect x="210" y="20" width="200" height="400" rx="6" class="mem"/>
@@ -607,54 +580,27 @@ field m: base + 540 + 64     = base + 604 = 0x1_0020_025C</code></pre>
     <rect x="510" y="360" width="230" height="22" rx="3" class="mem"/><text x="625" y="375" class="mid small">Hi-Z Buffer, this slot</text>
     <line x1="300" y1="366" x2="508" y2="371" class="arrow" marker-end="url(#ah)"/>
   </svg>
-  <figcaption>The twelve pointers that culling and drawing follow. The other 40 include <code>colorsPtr</code>, <code>sortKeysPtr</code>, <code>lightsPtr</code>, <code>clustersPtr</code>, <code>animatedTransformsPtr</code>, <code>skinnedVertsPtr</code>, <code>meshletsPtr</code>, <code>labelsPtr</code>, <code>pointsPtr</code>, <code>glyphCullPtr</code>, <code>weightedRangePtr</code>, <code>decalsPtr</code> and, on WebGPU, <code>slotRecordsPtr</code>. The three orange ones are computed on the CPU by pointer math into one buffer (section 5, "sub-arrays"), and are set only for a culled view (the normal case); <code>visibilityPtr</code> and <code>hizPtr</code> only with occlusion culling. Otherwise they stay 0. <code>drawInfoPtr</code> points at the visible draws of a culled view, and at the whole draw list otherwise. The visible draws, the visibility flags and the Hi-Z belong to the scene view (<code>SceneView</code>).</figcaption>
+  <figcaption>The twelve pointers that culling and drawing follow. The CPU computes the three orange ones: they point into the visible draw buffer, behind the draws. A pointer that a view does not need stays 0, such as <code>visibilityPtr</code> and <code>hizPtr</code> without occlusion culling.</figcaption>
 </figure>
 
-<p>In the shaders a pointer field has the type <code>GpuPtr</code>&lt;<var>T</var>&gt; (<code>shaders/lib/gpuPtr.slang</code>). On Vulkan it is exactly <var>T</var>*, so the SPIR-V is the same as with plain pointers. Every shader writes <code>(*p).field</code> where C writes <code>p-&gt;field</code>: the form every graphics API can read (<a href="portable-gpu-references.html">portable GPU references</a>).</p>
+<p>In the shaders a pointer has the type <code>GpuPtr</code>&lt;<var>T</var>&gt;. On Vulkan it is exactly <var>T</var>*. Shaders write <code>(*p).field</code>, not <code>p-&gt;field</code>, because every graphics API can read that form (<a href="portable-gpu-references.html">portable GPU references</a>). The vertex shader in <code>shaders/passes/rasm.slang</code> follows the chain like this, shortened:</p>
 
-<p>The vertex shader in <code>shaders/passes/rasm.slang</code> follows the chain like this (line breaks added; <code>getVertexOutput</code> makes the <code>getVertex</code> call):</p>
-
-<pre><code class="lang-slang">GpuPtr&lt;DrawInfo&gt; draw = (*pc.scene).drawInfoPtr + getDrawIndex();
+<pre><code class="lang-slang">GpuPtr&lt;DrawInfo&gt; draw = (*pc.scene).drawInfoPtr + getSceneDrawIndex(instanceId);
 GpuPtr&lt;InstanceData&gt; instance =
-    (*pc.scene).instancesPtr + (*draw).firstInstance;
-VertexFull vert =
-    getVertex(pc.scene, instance, (*draw).vertexOffset, input.vertexID);</code></pre>
+    (*pc.scene).instancesPtr + (*draw).firstInstance;</code></pre>
 
-<p><code>getVertex</code> in <code>shaders/lib/core.slang</code> takes a skinned sub-mesh's vertex from the <code>Skin</code> pass's output, and any other from the geometry pool:</p>
-
-<pre><code class="lang-slang">int skinned = getSkinnedVertex(scene, instance);
-if (skinned &gt;= 0)
-    return (*scene).skinnedVertsPtr[uint(skinned) + vertexID];
-return (*scene).vertsPtr[vertexID + vertexOffset];</code></pre>
-
-<p>And <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code> does the CPU-side pointer math for the sub-arrays, with the byte offsets of <code>getVisibleDrawLayout</code>. A draw record is <code>RenderContext::getIndirectDrawStride</code> bytes (<code>drawStride</code>, 20 on Vulkan); line breaks added:</p>
-
-<pre><code>layout.meshletDraws = static_cast&lt;uint64_t&gt;(capacity) * drawStride;
-layout.cullSlots =
-    layout.meshletDraws + static_cast&lt;uint64_t&gt;(meshletCapacity) * drawStride;
-layout.groupCounts =
-    layout.cullSlots + static_cast&lt;uint64_t&gt;(capacity) * sizeof(uint32_t);
-
-sceneData.cullSlotsPtr = sceneData.drawInfoPtr + layout.cullSlots;
-sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;</code></pre>
-
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Enabling it</td><td>feature + usage bit + memory flag</td><td>The device requires <var>bufferDeviceAddress</var>, <var>shaderInt64</var> and <var>scalarBlockLayout</var>. <code>toVkBufferUsageFlags</code> adds the device-address bit to <b>every</b> buffer. The VMA allocator is created with <code>VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT</code>, which handles the memory flag.</td></tr>
-  <tr><td>Asking once</td><td>keep the address</td><td><code>VulkanDevice::createBuffer</code> calls <code>vkGetBufferDeviceAddress</code> once and stores it in <code>rhi::Buffer::gpuReference</code>, the 64 bits each backend makes its own way (<a href="portable-gpu-references.html">portable GPU references</a>). <code>RenderContext::getBufferDeviceAddress</code> returns it, or logs an error and returns 0.</td></tr>
-  <tr><td>Root pointer</td><td>a push constant with one pointer</td><td><code>PushConstants</code>: <code>scene</code> (8 bytes), plus <code>firstDraw</code> and <code>argument</code>: 16 bytes, <code>PUSH_CONSTANTS_SIZE</code>.</td></tr>
-  <tr><td>Frame struct</td><td>one per frame or view</td><td>One <code>SceneData</code> per scene view (a scene, a camera and a target). Each frame slot has one "Scene Data Buffer" with room for <code>MAX_SCENE_VIEWS</code> = 32 of them, and the picks' after them; view <var>v</var> uses the buffer's address + <var>v</var> × <code>SCENE_DATA_STRIDE</code> bytes: <code>sizeof(gfx::SceneData)</code>, 2520, rounded up to 2560, so each view's starts at a multiple of 256 bytes, which D3D12's and WebGPU's uniform views need (<code>getSceneDataAddress</code>).</td></tr>
-  <tr><td>Sub-arrays</td><td>base + size of what comes before</td><td><code>cullSlotsPtr</code>, <code>groupCountsPtr</code> and <code>drawCountsPtr</code> point into the visible draw buffer, after the draws.</td></tr>
-  <tr><td>Stale addresses</td><td>write them again every frame</td><td>The same: <code>Renderer::prepareSceneView</code> writes every address of a view every frame, from the current buffers. A buffer that grew is picked up at once: the draw lists, and the visible draws and Hi-Z, which <code>RenderContext::resizeBuffer</code> grows under the same handle but at a new address.</td></tr>
-  <tr><td>Null pointers</td><td>a flag says whether to read</td><td>Unused pointers stay 0 (<code>SceneData</code> starts as <code>{}</code>). <code>countMain</code> reads <code>visibilityPtr</code> and <code>hizPtr</code> only when <code>hizLevelCount</code> is not 0. A null <code>clustersPtr</code> is the flag itself: the pixel then shades every local light. A pointer a loop reads is never null, even for a count of 0: a shaded view's <code>sceneLightsPtr</code> names the light table when the scene has no light, and each scene's list ends with a 0 (<code>B38</code>).</td></tr>
-  <tr><td>Bounds</td><td>pass counts and check them</td><td>Counts travel with the data (<code>drawCount</code>, <code>runFirst</code>, <code>localLightCount</code>, sizes from <code>EngineConfig</code>), but shaders trust them: there is no bounds check on any pointer.</td></tr>
-  <tr><td>Pointers in the shader</td><td><var>T</var>*, <var>p</var>-&gt;<var>field</var></td><td><code>GpuPtr</code>&lt;<var>T</var>&gt;, which is <var>T</var>* on Vulkan and a heap index plus an offset on D3D12. Every shader writes only <code>(*p).field</code>, <var>p</var>[<var>i</var>], <var>p</var> + <var>n</var>, <code>isNull</code> / <code>notNull</code>, <code>atomicAdd</code>-style functions and, for a store to one field, <code>storeField</code>. See <a href="portable-gpu-references.html">portable GPU references</a>. The C++ structs keep plain <code>uint64_t</code> fields.</td></tr>
-  <tr><td>Images</td><td>descriptors</td><td>Textures use one bindless descriptor set. The Hi-Z pyramid is <i>not</i> an image: it is a float buffer read through <code>hizPtr</code>, with its levels packed one after another.</td></tr>
-  <tr><td>Other passes</td><td>—</td><td>Some passes have their own 16-byte push constants with one address: the stats overlay's text buffer (<code>textPtr</code> in <code>statsOverlay.slang</code>), the UI pass's first vertex of the draw (<code>gfx::UiPushConstants::vertices</code>), and the Inspect pass's parameters (<code>gfx::InspectPushConstants::params</code>), which hold the view's <code>SceneData</code> address in turn.</td></tr>
-  <tr><td>Classic bindings</td><td>—</td><td>Not all gone: the index buffer is bound with <code>bindIndexBuffer</code>, and indirect draws take their buffers as handles (<code>drawIndexedIndirectCount</code>). Fixed-function stages cannot read through pointers.</td></tr>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Ask once</td><td><code>VulkanDevice::createBuffer</code> asks and keeps the number in <code>rhi::Buffer::gpuReference</code>. <code>RenderContext::getBufferDeviceAddress</code> returns it. Only buffers used for nothing but copies have none.</td></tr>
+  <tr><td>Root pointer</td><td><code>PushConstants</code>, 16 bytes: <code>scene</code>, <code>firstDraw</code> and <code>argument</code>.</td></tr>
+  <tr><td>Frame struct</td><td>One <code>SceneData</code> for each scene view: 2520 bytes, at a multiple of <code>SCENE_DATA_STRIDE</code> = 2560 in the frame slot's buffer.</td></tr>
+  <tr><td>New addresses every frame</td><td><code>Renderer::prepareSceneView</code> writes all of them from the current buffers, so a buffer that grew is right at once.</td></tr>
+  <tr><td>Null</td><td>Unused pointers are 0. A count or a flag guards them, such as <code>hizLevelCount</code>, or the shader tests the pointer, as for <code>clustersPtr</code>.</td></tr>
+  <tr><td>Bounds</td><td>Counts travel with the data. Shaders trust them: no pointer is checked.</td></tr>
+  <tr><td>What is still bound</td><td>The index buffer and the buffers of indirect draws. Fixed parts of the GPU read them, not a shader.</td></tr>
 </table>
 </div>
 
@@ -673,11 +619,11 @@ sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;</code></p
 </div>
 
 <div class="callout rule">
-  <strong>Keep these true</strong>
+  <strong>Rules to keep</strong>
   <ul>
     <li>Write every address in <code>SceneData</code> from the current buffers every frame; never cache an address across a buffer that can be recreated or resized.</li>
     <li>Destroy a buffer only when no frame in flight can still read its address.</li>
-    <li>A pointer that is 0 must not be read. Guard it with a count or a flag, like <code>hizLevelCount</code>.</li>
+    <li>A pointer that is 0 must not be read. A pointer that a loop reads is never 0, even when the count is 0: a software driver (lavapipe) can load it before it tests the count.</li>
     <li>In every shader, write only the portable forms (<a href="portable-gpu-references.html#in-rasm">the list</a>): never <code>-&gt;</code>.</li>
     <li>Keep 64-bit fields at 8-byte aligned offsets in every shared struct. <code>SceneData</code> and <code>PushConstants</code> are CPU↔GPU structs: follow <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
   </ul>
@@ -685,10 +631,10 @@ sceneData.groupCountsPtr = sceneData.drawInfoPtr + layout.groupCounts;</code></p
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Vulkan specification: "Buffer Device Addresses" and the <var>VK_KHR_buffer_device_address</var> appendix.</li>
-  <li>The GLSL extension <var>GL_EXT_buffer_reference</var> specification.</li>
-  <li>The Slang user guide: the section on pointers.</li>
-  <li>Khronos Vulkan-Samples: the "buffer_device_address" extension sample (a tree of pointers driven from push constants).</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/buffer_device_address.html">Vulkan guide: buffer device address</a>: the feature, the shader side and alignment.</li>
+  <li>The Vulkan specification, <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_buffer_device_address.html">VK_KHR_buffer_device_address</a>.</li>
+  <li>Khronos, <a href="https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GLSL_EXT_buffer_reference.txt">GL_EXT_buffer_reference</a>: pointers in GLSL, with their alignment.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/samples/latest/samples/extensions/buffer_device_address/README.html">Buffer device address sample</a>: a tree of pointers from one push constant.</li>
 </ul>
 
 </main>

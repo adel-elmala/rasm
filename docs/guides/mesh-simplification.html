@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mesh Simplification · RASM</title>
 <meta name="description" content="How mesh simplification builds levels of detail: edge collapse, quadric error metrics (Garland and Heckbert), borders and UV seams, the error in object units, target counts, sloppy versus topology-preserving simplification, and sharing vertices between levels, and how RASM does it.">
-<meta name="rasm-sources" content="src/assets/meshLod.cpp src/assets/meshLod.h src/assets/mesh.cpp include/rasm/mesh.h include/rasm/types.h src/renderer/geometryPool.cpp shaders/lib/core.slang src/renderer/uberMaterialTypes.h tests/meshLodTests.cpp">
+<meta name="rasm-sources" content="src/assets/meshLod.cpp src/assets/meshLod.h src/assets/meshData.h src/assets/mesh.cpp src/assets/meshLoad.cpp src/assets/meshlets.h include/rasm/mesh.h include/rasm/types.h src/renderer/geometryPool.cpp shaders/lib/geometryTypes.slang shaders/lib/lodSelection.slang src/renderer/uberMaterialTypes.h tests/meshLodTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -31,17 +31,22 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Mesh simplification</h1>
-<p class="lead">A far object covers a few pixels, but its mesh still has all the triangles it has up close. Mesh simplification makes coarser copies of a mesh, its <b>levels of detail</b> (LODs), that look almost the same from far away. This page explains the classic algorithm: edge collapse driven by quadric error metrics. The <a href="#in-rasm">last part</a> shows how RASM does it. Choosing a level each frame is a separate topic: see <a href="lod-selection.html">LOD selection</a>.</p>
+<p class="lead">A far object covers a few pixels, but its mesh still has all the triangles it has up close. Mesh simplification makes coarser copies of a mesh, its <b>levels of detail</b> (LODs), that look almost the same from far away. This page explains the classic algorithm: edge collapse with quadric error metrics. How to choose a level each frame is another topic: <a href="lod-selection.html">LOD selection</a>.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can a program remove half of a mesh's triangles by itself, know which ones nobody will miss, and say how much the shape changed?</p>
+  <p><b>Read first</b> <a href="vertex-pulling.html">Vertex pulling</a> (what a vertex buffer and an index list are). You also need the dot product and what a matrix is.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>An <b>edge collapse</b> merges the two ends of an edge into one vertex. The two triangles on that edge disappear.</li>
-    <li>A <b>quadric</b> is a 4×4 matrix per vertex. It gives the sum of squared distances from any point to the planes of the triangles around that vertex.</li>
-    <li>The algorithm collapses the <b>cheapest</b> edge first, adds the quadrics of the two ends, and repeats until a target count or an error limit.</li>
-    <li>The cost is a <b>distance</b>: how far the surface moved, in the mesh's own units. That is what makes it usable for choosing a level later.</li>
+    <li>A <b>quadric</b> is a small matrix per vertex. It tells how far any point is from the planes of the triangles around that vertex.</li>
+    <li>The algorithm takes the <b>cheapest</b> collapse, adds the two quadrics, and repeats until it reaches a target.</li>
+    <li>The cost is a <b>distance</b> in the mesh's own units: how far the surface moved. A renderer needs it to choose a level.</li>
     <li><b>Borders</b> and <b>UV seams</b> need extra care, or holes grow and textures tear.</li>
-    <li>If every collapse keeps one of the two old vertices, all levels can <b>share one vertex buffer</b>. Then a level costs only its indices.</li>
+    <li>If each collapse keeps one of the two old vertices, all levels <b>share one vertex buffer</b>. A level then costs only its indices.</li>
   </ul>
 </div>
 
@@ -98,7 +103,7 @@
       <text x="120" y="126" class="mid small">1 pixel covered, 4 shaded</text>
     </svg>
     <h4>Pixel work</h4>
-    <p>GPUs shade pixels in 2 × 2 blocks (quads). A triangle that covers one pixel still runs the pixel shader up to 4 times. Many tiny triangles can cost several times the pixels they cover.</p>
+    <p>GPUs shade pixels in blocks of 2 × 2. A triangle that covers one pixel still runs the pixel shader 4 times.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The same row of pixels in two frames. A detail smaller than a pixel lights a different pixel in each frame, so it flickers.">
@@ -113,7 +118,7 @@
   </div>
 </div>
 
-<p>The LODs are built once, offline or when the mesh loads. Each frame, the renderer only picks one per object (see <a href="lod-selection.html">LOD selection</a>).</p>
+<p>The levels are built once, before the mesh is drawn. Each frame, the renderer only picks one per object.</p>
 
 <h2 id="ways"><span class="n">2</span>Ways to simplify</h2>
 
@@ -133,7 +138,7 @@
     <h4>Vertex clustering</h4>
     <p>Lay a grid over the mesh. All vertices in one cell become one vertex. Triangles that end up with two corners in one cell vanish.</p>
     <p><b class="c-ok">Good:</b> very fast, one pass. Reaches any target.</p>
-    <p class="cost"><b>Bad:</b> ignores the shape: merges things that are only close, closes holes, makes ugly results. See <a href="#sloppy">section 9</a>.</p>
+    <p class="cost"><b>Bad:</b> ignores the shape. It merges things that are only close.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A ring of triangles around one vertex. The vertex and its triangles are removed, and the hole is filled with new triangles.">
@@ -157,12 +162,42 @@
     </svg>
     <h4>Edge collapse</h4>
     <p>Merge the two ends of one edge. Repeat, cheapest first.</p>
-    <p><b class="c-ok">Good:</b> local, simple, high quality. Keeps the topology when checked.</p>
+    <p><b class="c-ok">Good:</b> local, simple, high quality. Keeps holes and separate parts.</p>
     <p class="cost"><b>Bad:</b> slower than clustering. Needs a good cost: that is the quadric.</p>
   </div>
 </div>
 
-<p>Edge collapse with quadric error metrics, published by Michael Garland and Paul Heckbert in 1997, is the standard. The rest of this page explains it.</p>
+<h3 id="sloppy">The two that are used most</h3>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: two parts with a narrow gap between them, and a grid over both. Middle: sloppy simplification by vertex clustering merges vertices from both parts that fall in one cell, so the gap closes and the parts fuse into one blob. Right: topology-preserving edge collapse keeps the two parts and the gap, with fewer triangles, but can stop before reaching its target.">
+    <text x="130" y="22" class="mid title">Two parts, a narrow gap</text>
+    <rect x="40" y="50" width="80" height="120" rx="4" class="gpu"/>
+    <rect x="132" y="50" width="88" height="120" rx="4" class="gpu"/>
+    <path d="M30,80 H230 M30,120 H230 M30,160 H230 M70,40 V180 M110,40 V180 M150,40 V180 M190,40 V180" class="arrow dashed"/>
+    <text x="130" y="206" class="mid small">dashed: the clustering grid</text>
+
+    <line x1="240" y1="110" x2="290" y2="110" class="arrow" marker-end="url(#ah)"/>
+
+    <text x="390" y="22" class="mid title">Sloppy (clustering)</text>
+    <polygon points="310,60 470,60 470,170 310,170" class="hot"/>
+    <text x="390" y="114" class="mid small">one blob:</text>
+    <text x="390" y="130" class="mid small">the gap is gone</text>
+    <text x="390" y="206" class="mid small">reaches any target, very fast</text>
+    <text x="390" y="222" class="mid small t-hot">changes the topology</text>
+
+    <text x="620" y="22" class="mid title">Topology-preserving</text>
+    <rect x="530" y="56" width="74" height="110" rx="2" class="gpu"/>
+    <rect x="616" y="56" width="84" height="110" rx="2" class="gpu"/>
+    <line x1="530" y1="56" x2="604" y2="166" class="arrow"/>
+    <line x1="616" y1="56" x2="700" y2="166" class="arrow"/>
+    <text x="620" y="206" class="mid small">the gap and holes stay</text>
+    <text x="620" y="222" class="mid small">may stop above the target</text>
+  </svg>
+  <figcaption>Clustering is called <b>sloppy</b>, because it ignores which triangles are connected. That is fine for the farthest levels, where only the rough outline counts. It is also a way out when edge collapse gets stuck.</figcaption>
+</figure>
+
+<p>Most tools use edge collapse with quadric error metrics, which Michael Garland and Paul Heckbert published in 1997. The rest of this page explains it.</p>
 
 <h2 id="collapse"><span class="n">3</span>Edge collapse</h2>
 
@@ -176,8 +211,8 @@
     <line x1="160" y1="130" x2="240" y2="130" class="hot"/>
     <circle cx="160" cy="130" r="6" class="cpu"/>
     <circle cx="240" cy="130" r="6" class="cpu"/>
-    <text x="150" y="152" class="end title">u</text>
-    <text x="250" y="152" class="title">v</text>
+    <text x="137" y="150" class="end title">u</text>
+    <text x="263" y="150" class="title">v</text>
     <text x="200" y="230" class="mid small">the edge u–v and its two triangles (orange)</text>
 
     <line x1="330" y1="130" x2="430" y2="130" class="arrow" marker-end="url(#ah)"/>
@@ -190,10 +225,10 @@
     <circle cx="600" cy="130" r="6" class="ghost"/>
     <text x="608" y="122" class="small t-faint">v was here</text>
     <circle cx="520" cy="130" r="6" class="cpu"/>
-    <text x="510" y="152" class="end title">u</text>
+    <text x="497" y="150" class="end title">u</text>
     <text x="560" y="230" class="mid small">v's triangles now use u: they stretch</text>
   </svg>
-  <figcaption>One collapse removes one vertex and two triangles (one, if the edge is on a border). Halving a mesh of <var>N</var> triangles takes about <var>N</var> / 4 collapses.</figcaption>
+  <figcaption>One collapse removes one vertex and two triangles (one, if the edge is on a border). To halve a mesh of <var>N</var> triangles takes about <var>N</var> / 4 collapses.</figcaption>
 </figure>
 
 <p>Where does the merged vertex go? There are two choices:</p>
@@ -210,7 +245,7 @@
       <text x="150" y="28" class="mid small t-hot">a new vertex</text>
     </svg>
     <h4>Full collapse</h4>
-    <p>Both ends move to a <b>new</b> point, chosen to fit the old surface best (section 5 shows how to compute it). Best quality. But the result has new vertices, so each level needs its own vertex data.</p>
+    <p>Both ends move to the <b>new</b> point that fits the old surface best. This gives the best quality. But each level then needs its own vertices.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 110" role="img" aria-label="The end v moves onto the end u. u stays where it is.">
@@ -222,7 +257,7 @@
       <text x="70" y="38" class="mid small t-cpu">stays: an original vertex</text>
     </svg>
     <h4>Half-edge collapse</h4>
-    <p>One end moves onto the <b>other</b> end, which stays where it is. A little lower quality. But every vertex of every level is one of the original vertices, so all levels can <b>share one vertex buffer</b> (<a href="#sharing">section 10</a>).</p>
+    <p>One end moves onto the <b>other</b>. The quality is a little lower. But every level uses original vertices only, so all levels can <b>share one vertex buffer</b> (<a href="#sharing">section 9</a>).</p>
   </div>
 </div>
 
@@ -241,7 +276,7 @@
       <text x="234" y="104" class="end small t-bad">turned over</text>
     </svg>
     <h4>Flip</h4>
-    <p>Does any triangle around the moved vertex turn over (its normal points the other way)?</p>
+    <p>Does a triangle around the moved vertex turn over?</p>
     <p class="cost"><b>Without it:</b> a fold in the surface: a dark crease or a hole in the silhouette.</p>
   </div>
   <div class="vcard bad">
@@ -253,7 +288,7 @@
     </svg>
     <h4>Link condition</h4>
     <p>Do u and v share neighbours other than the two triangles on their edge?</p>
-    <p class="cost"><b>Without it:</b> two surfaces get glued at one point; the mesh is no longer a clean surface (non-manifold).</p>
+    <p class="cost"><b>Without it:</b> two surfaces are glued at one point.</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A sheet whose border has a notch cut into it.">
@@ -270,23 +305,10 @@
 
 <h2 id="cost"><span class="n">4</span>The cost: how far would the surface move?</h2>
 
-<p>We need a number for each possible collapse: how much it changes the shape. Measuring the true distance between the old and the new surface is slow. The quadric trick estimates it with a few multiplications.</p>
-
-<p>Start from one triangle. Its plane is 4 numbers <var>p</var> = (<var>a</var>, <var>b</var>, <var>c</var>, <var>d</var>), with a unit normal (<var>a</var>, <var>b</var>, <var>c</var>). Write a point as <var>v</var> = (<var>x</var>, <var>y</var>, <var>z</var>, 1). The distance from the point to the plane is <var>p</var> · <var>v</var>. Its square can be written as a matrix product:</p>
-
-<pre><code class="lang-text">distance²(v) = (p · v)²
-             = vᵀ (p pᵀ) v
-             = vᵀ K v          K = p pᵀ, a symmetric 4×4 matrix</code></pre>
-
-<p>Now the trick. Each vertex gets the <b>sum</b> of the <var>K</var> of the triangles around it:</p>
-
-<pre><code class="lang-text">Q(vertex) = K1 + K2 + … + Kn      one K per triangle that uses the vertex
-cost(v)   = vᵀ Q v                sum of squared distances to them</code></pre>
-
-<p>Q is still one 4×4 symmetric matrix: 10 numbers, no matter how many planes it sums. At the vertex's own position the cost is 0, because the vertex lies on all its planes. Moving it away costs more in some directions than others:</p>
+<p>Each possible collapse needs a number: how much does it change the shape? To measure the real distance between two surfaces is slow. The idea is to ask an easier question: how far does the vertex move away from the <b>planes</b> of its triangles?</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="Three cross-sections. Left: a vertex on a flat floor. Lines of equal cost run parallel to the floor, so sliding along the floor costs nothing. Middle: a vertex at the corner of a floor and a wall. Lines of equal cost are circles around it, so every move costs. Right: the formulas: K equals p times p transposed, Q is the sum of the K of the planes around the vertex, and the cost is v transposed Q v.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Two cross-sections and a box of formulas. Left: a vertex on a flat floor. Lines of equal cost run parallel to the floor, so sliding along the floor costs nothing. Middle: a vertex at the corner of a floor and a wall. Lines of equal cost are circles around it, so every move costs. Right: the formulas: K equals p times p transposed, Q is the sum of the K of the planes around the vertex, and the cost is v transposed Q v.">
     <text x="130" y="22" class="mid title">On a flat floor</text>
     <line x1="30" y1="80" x2="230" y2="80" class="arrow dashed"/>
     <line x1="30" y1="115" x2="230" y2="115" class="arrow dashed"/>
@@ -312,7 +334,7 @@ cost(v)   = vᵀ Q v                sum of squared distances to them</code></pre
     <text x="390" y="210" class="mid mono small">cost = x² + y²</text>
     <text x="390" y="230" class="mid small">along the crease (into the page): free</text>
 
-    <rect x="530" y="40" width="210" height="160" rx="6" class="zone"/>
+    <rect x="530" y="40" width="210" height="168" rx="6" class="zone"/>
     <text x="545" y="64" class="mono small">p = (a, b, c, d)</text>
     <text x="545" y="86" class="mono small">K = p pᵀ</text>
     <text x="545" y="108" class="mono small">Q = K1 + K2 + … + Kn</text>
@@ -321,18 +343,31 @@ cost(v)   = vᵀ Q v                sum of squared distances to them</code></pre
     <text x="545" y="176" class="small">wall p = (1, 0, 0, 0) → x²</text>
     <text x="545" y="194" class="small">corner: both → x² + y²</text>
   </svg>
-  <figcaption>The quadric "knows" the local shape. Flat areas and straight creases can be simplified for free; corners and curved parts resist. This is exactly what we want: detail is removed where it is not visible first.</figcaption>
+  <figcaption>Two vertices, seen from the side. A flat area can lose vertices for free. A corner resists. That is what we want.</figcaption>
 </figure>
+
+<p>Now the same as math, for one triangle. Its plane is 4 numbers <var>p</var> = (<var>a</var>, <var>b</var>, <var>c</var>, <var>d</var>), where (<var>a</var>, <var>b</var>, <var>c</var>) is the normal, with length 1. A point is <var>v</var> = (<var>x</var>, <var>y</var>, <var>z</var>, 1). The distance from the point to the plane is <var>p</var> · <var>v</var>. Its square is a matrix product:</p>
+
+<pre><code class="lang-text">distance²(v) = (p · v)²
+             = vᵀ (p pᵀ) v
+             = vᵀ K v          K = p pᵀ, a symmetric 4×4 matrix</code></pre>
+
+<p>The matrices can be added. So each vertex gets the <b>sum</b> of the <var>K</var> of its triangles, its <b>quadric</b>:</p>
+
+<pre><code class="lang-text">Q(vertex) = K1 + K2 + … + Kn      one K per triangle that uses the vertex
+cost(v)   = vᵀ Q v                sum of squared distances to them</code></pre>
+
+<p><var>Q</var> is still one symmetric 4×4 matrix: 10 numbers, for any number of planes. At the vertex's own place the cost is 0, because the vertex lies on all its planes.</p>
 
 <h3>The cost of one collapse</h3>
 
-<p>To collapse the edge (<var>u</var>, <var>v</var>), add the two quadrics and evaluate them at the place where the merged vertex will be:</p>
+<p>To collapse the edge (<var>u</var>, <var>v</var>), add the two quadrics and compute the cost at the place where the merged vertex will be:</p>
 
 <pre><code class="lang-text">Q      = Q(u) + Q(v)
 cost   = targetᵀ Q target
 target = u for a half-edge collapse, the best new point for a full one</code></pre>
 
-<p>After the collapse, the merged vertex keeps <var>Q</var> = <var>Q</var>(<var>u</var>) + <var>Q</var>(<var>v</var>). So a vertex's quadric always holds the planes of <b>all the original triangles</b> it replaced. Later costs are measured against the original surface, not against the last simplified one. That is why errors do not quietly add up step after step.</p>
+<p>The merged vertex keeps this sum. So a quadric holds the planes of <b>all the original triangles</b> that its vertex replaced. A later cost compares with the original surface, not with the last step.</p>
 
 <div class="table-wrap">
 <table>
@@ -340,93 +375,24 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <tr><td>a neighbour along the crease</td><td>(0, 0, 1)</td><td>0</td><td>0: free</td></tr>
   <tr><td>a neighbour on the floor</td><td>(1, 0, 0)</td><td>1</td><td>1: the wall moves by 1</td></tr>
   <tr><td>a neighbour on the wall</td><td>(0, 1, 0)</td><td>1</td><td>1: the floor moves by 1</td></tr>
-  <tr><td>somewhere in between</td><td>(0.3, 0.1, 2)</td><td>0.09 + 0.01 = 0.1</td><td>0.32</td></tr>
 </table>
 </div>
 
 <h2 id="algorithm"><span class="n">5</span>The algorithm</h2>
 
 <ol class="steps">
-  <li><b>Quadrics.</b> For every triangle, compute its plane and <var>K</var>. Add <var>K</var> to the quadric of each of its 3 vertices. Many implementations weight <var>K</var> by the triangle's area, so big triangles count more.</li>
+  <li><b>Quadrics.</b> For every triangle, compute its plane and <var>K</var>. Add <var>K</var> to the quadric of each of its 3 vertices. Many programs multiply <var>K</var> by the area, so that big triangles count more.</li>
   <li><b>Costs.</b> For every edge, compute the cost of collapsing it. Put the edges in a <b>priority queue</b> (a min-heap), cheapest first.</li>
   <li><b>Collapse.</b> Take the cheapest edge. If a check from section 3 refuses it, skip it. Otherwise collapse it and add the two quadrics.</li>
   <li><b>Update.</b> The edges around the merged vertex changed: compute their costs again and fix their place in the queue.</li>
   <li><b>Stop</b> when the triangle count reaches the target, or the next cost is above an error limit, or the queue is empty.</li>
 </ol>
 
-<p>The same idea works in 2D, on a line instead of a surface. There, each point's "planes" are the lines of its two segments. Click through a simplification of 7 points down to 4. The numbers are the cost of each point's cheapest collapse, as a distance (the drawing is 6 units wide).</p>
-
-<div class="stepper">
-  <div class="step">
-    <h4>1. Every point gets a quadric and a cost</h4>
-    <svg viewBox="0 0 760 240" role="img" aria-label="Seven points on a line. The two end points are locked. The five inner points have costs 0.10, 0.49, 0.49, 0.46 and 0.25. P1, with 0.10, is the cheapest.">
-      <polyline points="60,190 160,170 260,160 360,90 460,80 560,120 660,190" class="arrow"/>
-      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0 · locked</text>
-      <circle cx="160" cy="170" r="6" class="cpu"/><text x="160" y="194" class="mid small">P1</text><text x="160" y="154" class="mid title t-hot">0.10</text>
-      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="260" y="144" class="mid">0.49</text>
-      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid">0.49</text>
-      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">0.46</text>
-      <circle cx="560" cy="120" r="6" class="cpu"/><text x="560" y="144" class="mid small">P5</text><text x="560" y="104" class="mid">0.25</text>
-      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6 · locked</text>
-      <text x="20" y="30" class="small">7 points, target 4</text>
-    </svg>
-    <p>P1 sits almost on the straight line from P0 to P2, so it can go for 0.10. P3 and P4 are the top of the hill: removing either changes the shape a lot.</p>
-  </div>
-
-  <div class="step">
-    <h4>2. Collapse the cheapest: P1 onto P2</h4>
-    <svg viewBox="0 0 760 240" role="img" aria-label="P1 is gone. The line goes from P0 straight to P2. P2 now carries P1's quadric, so its cost rose from 0.49 to 0.91. P5, with 0.25, is now the cheapest.">
-      <polyline points="60,190 160,170 260,160" class="ghost"/>
-      <polyline points="60,190 260,160 360,90 460,80 560,120 660,190" class="arrow"/>
-      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
-      <circle cx="160" cy="170" r="6" class="ghost"/><text x="160" y="194" class="mid small t-faint">P1</text>
-      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="252" y="146" class="end">0.91 (was 0.49)</text>
-      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid">0.49</text>
-      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">0.46</text>
-      <circle cx="560" cy="120" r="6" class="cpu"/><text x="560" y="144" class="mid small">P5</text><text x="560" y="104" class="mid title t-hot">0.25</text>
-      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
-      <text x="20" y="30" class="small">6 points · removed so far: 0.10</text>
-    </svg>
-    <p>P2 now holds the quadric of P1 too, so it "remembers" the original line through P1. Its cost went up: moving it now would also move the part of the line that P1 used to hold.</p>
-  </div>
-
-  <div class="step">
-    <h4>3. Next: P5 onto P4</h4>
-    <svg viewBox="0 0 760 240" role="img" aria-label="P5 is gone. The line goes from P4 straight to P6. P4's cost rose to 1.12 and P3's to 0.55. P3 is now the cheapest.">
-      <polyline points="60,190 160,170 260,160" class="ghost"/>
-      <polyline points="460,80 560,120 660,190" class="ghost"/>
-      <polyline points="60,190 260,160 360,90 460,80 660,190" class="arrow"/>
-      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
-      <circle cx="160" cy="170" r="6" class="ghost"/>
-      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="260" y="144" class="mid">0.91</text>
-      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid title t-hot">0.55</text>
-      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">1.12</text>
-      <circle cx="560" cy="120" r="6" class="ghost"/><text x="560" y="144" class="mid small t-faint">P5</text>
-      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
-      <text x="20" y="30" class="small">5 points · removed so far: 0.10, 0.25</text>
-    </svg>
-    <p>Only the neighbours of the merged point get new costs. Everything else stays in the queue as it was.</p>
-  </div>
-
-  <div class="step">
-    <h4>4. P3 onto P4, then stop</h4>
-    <svg viewBox="0 0 760 240" role="img" aria-label="P3 is gone. Four points are left: P0, P2, P4 and P6, which is the target. The original line is drawn dashed behind. The error of this level is 0.55, the largest collapse.">
-      <polyline points="60,190 160,170 260,160 360,90 460,80 560,120 660,190" class="ghost"/>
-      <polyline points="60,190 260,160 460,80 660,190" class="hot"/>
-      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
-      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text>
-      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text>
-      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
-      <text x="20" y="30" class="small">4 points: the target · collapses 0.10, 0.25, 0.55</text>
-      <text x="740" y="30" class="end title t-hot">error of this level: 0.55</text>
-    </svg>
-    <p>The level's error is the cost of its <b>largest</b> collapse, 0.55. Because the quadrics remember the original line, this number already compares the result with the original, not with the last step.</p>
-  </div>
-</div>
-
 <h3>The best new position</h3>
 
-<p>For a full collapse, the best target is where <var>v</var><sup>T</sup> <var>Q</var> <var>v</var> is smallest. Split <var>Q</var> into its top-left 3×3 part <var>A</var>, the first three numbers of its last column <var>b</var>, and its bottom-right number <var>c</var>. The cost is <var>x</var><sup>T</sup><var>A</var><var>x</var> + 2 <var>b</var><sup>T</sup><var>x</var> + <var>c</var>, and its minimum is where <var>A</var> <var>x</var> = −<var>b</var>. That is one 3×3 linear system. When <var>A</var> cannot be inverted, for example on a flat area where every point of the plane costs 0, fall back to the cheapest of the two ends or the midpoint.</p>
+<p>A full collapse looks for the point <var>x</var> with the smallest cost. Let <var>A</var> be the top-left 3×3 part of <var>Q</var>, and <var>b</var> the first three numbers of its last column. The best point is where <var>A</var> <var>x</var> = −<var>b</var>: three equations with three unknowns. On a flat area there is no single answer, because every point of the plane costs 0. Then take the better of the two ends, or the middle.</p>
+
+<p>The <a href="#example">worked example</a> follows these steps on a small line.</p>
 
 <h2 id="error"><span class="n">6</span>The error, in object units</h2>
 
@@ -453,24 +419,22 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
     <path d="M465,84 V110 H700 V86" class="arrow hot" marker-end="url(#ah-hot)"/>
     <text x="582" y="128" class="mid small t-hot">LOD 2 is at most e1 + e2 from LOD 0</text>
   </svg>
-  <figcaption>The error tells how far a level's surface may be from the original. Seen from far enough, a distance of <var>e</var> is under one pixel. That is how <a href="lod-selection.html">LOD selection</a> picks a level. When each level is made from the one before, its error against LOD 0 is not measured. The sum is a safe upper bound (the triangle inequality).</figcaption>
+  <figcaption>The error tells how far a level may be from the original. From far enough away, a distance of <var>e</var> is smaller than a pixel. When each level is made from the one before, the sum of the steps is the largest it can be.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Choice</th><th>Options</th><th>Note</th></tr>
-  <tr><td>Absolute or relative</td><td>In the mesh's units (meters, if the mesh is in meters), or divided by the mesh's size (0.01 = 1% of its size)</td><td>Choosing a level on screen needs <b>absolute</b> units. Relative is handy as a quality setting: "at most 1% deformation".</td></tr>
-  <tr><td>Each level from</td><td>the original (LOD 0), or the level before</td><td>From the original: exact error, more work for coarse levels. From the level before: faster, and the errors add up (e.g. steps of 0.004, 0.006 and 0.011 give levels with 0.004, 0.010 and 0.021).</td></tr>
-  <tr><td>What the error covers</td><td>position only, or also normals and UVs</td><td>Position only can hide a big change in shading. See the next section.</td></tr>
+  <tr><td>Absolute or relative</td><td>in the mesh's units, for example meters, or divided by the mesh's size</td><td>To choose a level on screen you need <b>absolute</b> units. Relative is a good quality setting: "at most 1%".</td></tr>
+  <tr><td>Each level from</td><td>the original (LOD 0), or the level before</td><td>From the original, one error is enough, but coarse levels take more work. From the level before it is faster, and the errors add up: steps of 0.004, 0.006 and 0.011 give levels with 0.004, 0.010 and 0.021.</td></tr>
+  <tr><td>What the error covers</td><td>position only, or also normals and UVs</td><td>Position only can hide a big change in shading.</td></tr>
 </table>
 </div>
 
-<p>A quadric gives the <b>sum</b> of squared distances to many planes, so its square root is an estimate, not an exact distance. In practice it is close to the largest deviation, and it is the number simplifiers usually report.</p>
-
-<p>Try it on a closed outline, 5 units wide. The picture below runs the algorithm of <a href="#algorithm">section 5</a> in 2D, with the same quadrics and half-edge collapses as the 7-point example, and measures the real gap beside the error it reports.</p>
+<p>The number is an <b>estimate</b>. A quadric adds up the distances to many planes, and a plane goes on where its triangle ends. The lab measures the real gap beside the error. Both are from the same rule as above, in 2D: the "planes" of a point are the lines of its two sides.</p>
 
 <figure class="lab" data-lab="collapse-outline" data-title="Simplify an outline">
-  <figcaption>Lower the number of points slowly and watch which ones go first. Find the last count where the spike and the round end are still there. Then switch the order to "every second point" and compare the gap at the same count.</figcaption>
+  <figcaption>Lower the number of points slowly and see which ones go first. Then take "every second point" and compare the gap for the same number of points.</figcaption>
 </figure>
 
 <h2 id="borders"><span class="n">7</span>Borders, seams and attributes</h2>
@@ -512,11 +476,11 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <figcaption>Garland and Heckbert's fix: for each border edge, add the quadric of a plane through the edge, at right angles to its triangle, with a large weight. A simpler fix is to <b>lock</b> border vertices: they never move.</figcaption>
 </figure>
 
-<p>Locking matters when one object is split into several meshes that meet along a border, for example a model split into parts by material. If each part is simplified and chosen on its own, an unlocked border can move differently in each part, and a crack opens between them. Locked borders always match, at any mix of levels. The cost: the border keeps all its vertices, so a part with a long border cannot get very coarse.</p>
+<p>A lock helps when a model is split into parts, for example one per material. Each part picks its level on its own. Locked borders always fit together, at any mix of levels. The price: a part with a long border cannot get very coarse.</p>
 
 <h3>UV seams and attributes</h3>
 
-<p>A vertex is more than a position: it has a normal and UVs. Where a texture is cut open (a <b>UV seam</b>), or a hard edge has two normals, the same position is stored as <b>two vertices</b> with different attributes.</p>
+<p>A vertex also has a normal and texture coordinates (UVs). Where the texture is cut open, one position is stored as <b>two vertices</b> with different UVs. That line is a <b>UV seam</b>. A hard edge with two normals works the same way.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="Left: two texture islands meet at a seam. Each seam position is two vertices, one per island. Right: a bad collapse moves only one copy of a seam vertex, so the two sides no longer meet and a crack or a texture tear appears.">
@@ -546,26 +510,26 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <div class="table-wrap">
 <table>
   <tr><th>Approach</th><th>How</th><th>Result</th></tr>
-  <tr><td>Position-only quadrics, seam rules</td><td>Find vertices with equal positions. Treat their edges like borders: they only collapse along the seam, together.</td><td>No tears. But a collapse inside one island can still bend its normals or stretch its texture.</td></tr>
-  <tr><td>Attribute quadrics</td><td>Extend the quadric with the attributes (Garland and Heckbert 1998, Hoppe 1999): the cost also counts how far the normal and UV would change.</td><td>Better shading and texture. Bigger quadrics, slower, and the weights between position and attributes need tuning.</td></tr>
+  <tr><td>Position only, with seam rules</td><td>Find vertices with equal positions. They may only collapse along the seam, together.</td><td>No tears. But inside an island, normals can bend and the texture can stretch.</td></tr>
+  <tr><td>Attribute quadrics</td><td>The cost also counts how far the normal and the UVs change.</td><td>Better shading and texture. It is slower, and you must choose how much a normal counts against a distance.</td></tr>
 </table>
 </div>
 
 <h2 id="targets"><span class="n">8</span>Targets and when to stop</h2>
 
-<p>A simplifier gets a <b>target</b>: an index count (3 per triangle), an error limit, or both. It stops at whichever comes first. It can also stop <b>early</b>, above the target: when every remaining collapse is refused (locked vertices, seams, the link condition), there is nothing left to do.</p>
+<p>A simplifier gets a <b>target</b>: a number of triangles, an error limit, or both. It stops at the first one it reaches. It can also stop <b>early</b>, when every collapse that is left is refused.</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Rule</th><th>Typical choice</th><th>Why</th></tr>
-  <tr><td>Each level's target</td><td>half the triangles of the level before</td><td>An object twice as far covers a quarter of the pixels; halving per level gives many levels for little memory.</td></tr>
+  <tr><td>Each level's target</td><td>half the triangles of the level before</td><td>Many levels for little memory.</td></tr>
   <tr><td>Minimum size</td><td>no levels for small meshes; stop below a few dozen triangles</td><td>A level of a 200-triangle mesh saves almost nothing.</td></tr>
-  <tr><td>Stalling</td><td>stop when a step removes less than, say, 10%</td><td>The simplifier is stuck on constraints; another level would be a near copy.</td></tr>
-  <tr><td>Maximum levels</td><td>a fixed number, e.g. 8</td><td>Fits a fixed-size table on the GPU.</td></tr>
+  <tr><td>Stalling</td><td>stop when a step removes less than, say, 10%</td><td>The simplifier is stuck. Another level would be almost a copy.</td></tr>
+  <tr><td>Maximum levels</td><td>a fixed number, e.g. 8</td><td>They fit a table of fixed size on the GPU.</td></tr>
 </table>
 </div>
 
-<p>With halving, the extra indices form a geometric series: ½ + ¼ + ⅛ + … &lt; 1. All the coarser levels together cost <b>less</b> than LOD 0's indices.</p>
+<p>When each level is half of the one before, all the coarser levels together cost <b>less</b> than the indices of LOD 0:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 150" role="img" aria-label="A long bar: the indices of LOD 0. Below it, the bars of LOD 1, 2, 3 and so on, each half as long as the one before, placed end to end. Together they stay shorter than the LOD 0 bar.">
@@ -583,53 +547,12 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
     <line x1="700" y1="14" x2="700" y2="130" class="dashed"/>
     <text x="700" y="144" class="mid small">never reached</text>
   </svg>
-  <figcaption>Every level adds half of what is left. The row of coarser levels never gets as long as LOD 0.</figcaption>
+  <figcaption>½ + ¼ + ⅛ + … stays below 1. Every level adds half of what is left.</figcaption>
 </figure>
 
-<h2 id="sloppy"><span class="n">9</span>Sloppy versus topology-preserving</h2>
+<h2 id="sharing"><span class="n">9</span>One vertex buffer for all levels</h2>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Left: two parts with a narrow gap between them, and a grid over both. Middle: sloppy simplification by vertex clustering merges vertices from both parts that fall in one cell, so the gap closes and the parts fuse into one blob. Right: topology-preserving edge collapse keeps the two parts and the gap, with fewer triangles, but can stop before reaching its target.">
-    <text x="130" y="22" class="mid title">Two parts, a narrow gap</text>
-    <rect x="40" y="50" width="80" height="120" rx="4" class="gpu"/>
-    <rect x="132" y="50" width="88" height="120" rx="4" class="gpu"/>
-    <path d="M30,80 H230 M30,120 H230 M30,160 H230 M70,40 V180 M110,40 V180 M150,40 V180 M190,40 V180" class="arrow dashed"/>
-    <text x="130" y="206" class="mid small">dashed: the clustering grid</text>
-
-    <line x1="240" y1="110" x2="290" y2="110" class="arrow" marker-end="url(#ah)"/>
-
-    <text x="390" y="22" class="mid title">Sloppy (clustering)</text>
-    <polygon points="310,60 470,60 470,170 310,170" class="hot"/>
-    <text x="390" y="114" class="mid small">one blob:</text>
-    <text x="390" y="130" class="mid small">the gap is gone</text>
-    <text x="390" y="206" class="mid small">reaches any target, very fast</text>
-    <text x="390" y="222" class="mid small t-hot">changes the topology</text>
-
-    <text x="620" y="22" class="mid title">Topology-preserving</text>
-    <rect x="530" y="56" width="74" height="110" rx="2" class="gpu"/>
-    <rect x="616" y="56" width="84" height="110" rx="2" class="gpu"/>
-    <line x1="530" y1="56" x2="604" y2="166" class="arrow"/>
-    <line x1="616" y1="56" x2="700" y2="166" class="arrow"/>
-    <text x="620" y="206" class="mid small">the gap and holes stay</text>
-    <text x="620" y="222" class="mid small">may stop above the target</text>
-  </svg>
-  <figcaption>"Sloppy" simplifiers (vertex clustering and its variants) ignore which triangles are connected. They are good for the last, coarsest levels, where only the rough outline matters, and as a fallback when topology-preserving simplification gets stuck.</figcaption>
-</figure>
-
-<div class="table-wrap">
-<table>
-  <tr><th></th><th>Topology-preserving (edge collapse)</th><th>Sloppy (clustering)</th></tr>
-  <tr><td>Speed</td><td>a priority queue, many updates</td><td>one or a few passes</td></tr>
-  <tr><td>Reaches the target</td><td>not always: stops on constraints</td><td>always</td></tr>
-  <tr><td>Holes, gaps, separate parts</td><td>kept</td><td>may close or fuse</td></tr>
-  <tr><td>Many tiny separate parts (leaves, rivets)</td><td>stuck: each part can only shrink to its smallest shape</td><td>parts merge or vanish: good for far levels</td></tr>
-  <tr><td>Use for</td><td>near and middle levels</td><td>far levels, fallback</td></tr>
-</table>
-</div>
-
-<h2 id="sharing"><span class="n">10</span>Sharing vertices between levels, and the memory cost</h2>
-
-<p>With half-edge collapses, every vertex a level uses is an original vertex. So a level is only a new <b>index list</b> into the same vertex buffer.</p>
+<p>With half-edge collapses, a level is only a new <b>index list</b> into the same vertex buffer.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="One vertex buffer of 16 vertices in the middle. Above, LOD 0's index list uses all of them. Below, LOD 2's index list uses only 5 of them, spread over the buffer.">
@@ -672,12 +595,10 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
     <path d="M270,184 C400,175 570,155 605,138" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
     <path d="M282,195 C450,195 690,165 719,138" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
   </svg>
-  <figcaption>The coarse level reads few vertices, but they are far apart in memory, so the GPU fetches more cache lines per vertex. Some engines reorder the vertices so coarse levels use the front of the buffer (each level is a prefix), which fixes this.</figcaption>
+  <figcaption>The coarse level reads few vertices, but they are far apart in memory, so the cache helps less. Some engines sort the vertices so that each level uses the front of the buffer.</figcaption>
 </figure>
 
-<h3>Worked example: the memory cost</h3>
-
-<p>A mesh with 100,000 triangles and 50,000 vertices of 64 bytes, with 32-bit indices. Seven coarser levels, each half the one before:</p>
+<p>Take a mesh with 100,000 triangles, 50,000 vertices of 64 bytes and 32-bit indices. It has seven coarser levels, each half of the one before:</p>
 
 <div class="stats">
   <div><b>3.20 MB</b><span>vertices</span><small>50,000 × 64 B</small></div>
@@ -686,15 +607,177 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <div><b>+3.18 MB</b><span>more, if each level had its own vertices too: <strong class="c-bad">+99%</strong> in total</span><small>about 49,600 more × 64 B</small></div>
 </div>
 
-<p>Sharing the vertex buffer makes the whole chain cost about a quarter of the mesh instead of doubling it. The price is the quality of half-edge collapses, and the scattered fetches of coarse levels.</p>
+<p>So the whole chain costs about a quarter of the mesh, and does not double it.</p>
 
-<h3>After simplifying</h3>
+<h2 id="example"><span class="n">10</span>Worked example: from 7 points to 4</h2>
 
-<p>Each level's triangles come out in the order the collapses left them. Reorder them for the GPU's <b>vertex cache</b> (so a vertex shared by neighbouring triangles is shaded once), like any other index buffer.</p>
+<p>These are the start values of <a href="#line-lab">the lab below</a>. A line of 7 points is 6 units wide. Its two ends are locked. The target is 4 points. The number at a point is the cost of its cheapest collapse, as a distance.</p>
 
-<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<p>First one cost by hand. P1 moves onto P2, so the cost counts the distance from P2 to every line of P1 and P2. Two of these lines go through P2: distance 0. The third is the line from P0 to P1. It rises 0.2 in 1 unit, so at P2 it passes 0.1 above the point. The distance at right angles is 0.1 / √(1 + 0.2²) = <b>0.098</b>. The picture shows 0.10.</p>
 
-<p>RASM builds LODs for every sub-mesh as it loads, with the meshoptimizer library: <code>buildMeshLods</code> calls <code>meshopt_simplify</code>, which is the quadric edge collapse from this page, with half-edge collapses onto existing vertices.</p>
+<div class="stepper">
+  <div class="step">
+    <h4>1. Every point gets a quadric and a cost</h4>
+    <svg viewBox="0 0 760 240" role="img" aria-label="Seven points on a line. The two end points are locked. The five inner points have costs 0.10, 0.49, 0.49, 0.46 and 0.25. P1, with 0.10, is the cheapest.">
+      <polyline points="60,190 160,170 260,160 360,90 460,80 560,120 660,190" class="arrow"/>
+      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0 · locked</text>
+      <circle cx="160" cy="170" r="6" class="cpu"/><text x="160" y="194" class="mid small">P1</text><text x="160" y="154" class="mid title t-hot">0.10</text>
+      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="260" y="144" class="mid">0.49</text>
+      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid">0.49</text>
+      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">0.46</text>
+      <circle cx="560" cy="120" r="6" class="cpu"/><text x="560" y="144" class="mid small">P5</text><text x="560" y="104" class="mid">0.25</text>
+      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6 · locked</text>
+      <text x="20" y="30" class="small">7 points, target 4</text>
+    </svg>
+    <p>P1 sits almost on the straight line from P0 to P2, so it can go for 0.10. P3 and P4 are the top of the hill: removing either changes the shape a lot.</p>
+  </div>
+
+  <div class="step">
+    <h4>2. Collapse the cheapest: P1 onto P2</h4>
+    <svg viewBox="0 0 760 240" role="img" aria-label="P1 is gone. The line goes from P0 straight to P2. P2 now carries P1's quadric, so its cost rose from 0.49 to 0.91. P5, with 0.25, is now the cheapest.">
+      <polyline points="60,190 160,170 260,160" class="ghost"/>
+      <polyline points="60,190 260,160 360,90 460,80 560,120 660,190" class="arrow"/>
+      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
+      <circle cx="160" cy="170" r="6" class="ghost"/><text x="160" y="194" class="mid small t-faint">P1</text>
+      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="252" y="146" class="end">0.91 (was 0.49)</text>
+      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid">0.49</text>
+      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">0.46</text>
+      <circle cx="560" cy="120" r="6" class="cpu"/><text x="560" y="144" class="mid small">P5</text><text x="560" y="104" class="mid title t-hot">0.25</text>
+      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
+      <text x="20" y="30" class="small">6 points · removed so far: 0.10</text>
+    </svg>
+    <p>P2 now holds the quadric of P1 too, so it "remembers" the original line through P1. Its cost went up: moving it now would also move the part of the line that P1 used to hold.</p>
+  </div>
+
+  <div class="step">
+    <h4>3. Next: P5 onto P4</h4>
+    <svg viewBox="0 0 760 240" role="img" aria-label="P5 is gone. The line goes from P4 straight to P6. P4's cost rose to 1.11 and P3's to 0.55. P3 is now the cheapest.">
+      <polyline points="60,190 160,170 260,160" class="ghost"/>
+      <polyline points="460,80 560,120 660,190" class="ghost"/>
+      <polyline points="60,190 260,160 360,90 460,80 660,190" class="arrow"/>
+      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
+      <circle cx="160" cy="170" r="6" class="ghost"/>
+      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="260" y="144" class="mid">0.91</text>
+      <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid title t-hot">0.55</text>
+      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">1.11</text>
+      <circle cx="560" cy="120" r="6" class="ghost"/><text x="560" y="144" class="mid small t-faint">P5</text>
+      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
+      <text x="20" y="30" class="small">5 points · removed so far: 0.10, 0.25</text>
+    </svg>
+    <p>Only the neighbours of the merged point get new costs. Everything else stays in the queue as it was.</p>
+  </div>
+
+  <div class="step">
+    <h4>4. P3 onto P4, then stop</h4>
+    <svg viewBox="0 0 760 240" role="img" aria-label="P3 is gone. Four points are left: P0, P2, P4 and P6, which is the target. The original line is drawn dashed behind. The error of this level is 0.55, the largest collapse.">
+      <polyline points="60,190 160,170 260,160 360,90 460,80 560,120 660,190" class="ghost"/>
+      <polyline points="60,190 260,160 460,80 660,190" class="hot"/>
+      <circle cx="60" cy="190" r="6" class="box"/><text x="60" y="214" class="mid small">P0</text>
+      <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text>
+      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text>
+      <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
+      <text x="20" y="30" class="small">4 points: the target · collapses 0.10, 0.25, 0.55</text>
+      <text x="740" y="30" class="end title t-hot">error of this level: 0.55</text>
+    </svg>
+    <p>The level's error is the cost of its <b>largest</b> collapse, 0.55. Because the quadrics remember the original line, this number already compares the result with the original, not with the last step.</p>
+  </div>
+</div>
+
+<figure class="lab" data-lab="collapse-line" data-title="Your own line" id="line-lab">
+  <figcaption>Drag the inner points up and down, and move the slider through the collapses. A crossed point is gone, but you can still drag it: the original line changes with it.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four triangles that look connected, but each has its own three vertices.">
+      <polygon points="30,30 100,30 65,78" class="mem"/><polygon points="108,30 178,30 143,78" class="mem"/>
+      <polygon points="70,84 105,36 139,84" class="mem"/><polygon points="148,84 183,36 218,84" class="mem"/>
+      <circle cx="100" cy="30" r="4" class="bad"/><circle cx="105" cy="36" r="4" class="bad"/><circle cx="108" cy="30" r="4" class="bad"/>
+      <text x="120" y="114" class="mid small t-bad">no triangle shares a vertex</text>
+    </svg>
+    <h4>Nothing collapses</h4>
+    <p>The file gives each triangle its own three vertices. Then no edge has a triangle on both sides, and the simplifier finds nothing to merge.</p>
+    <p class="cost"><b>Fix:</b> merge identical vertices first (<b>welding</b>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two parts of a wall at different levels. Their common border no longer matches and a gap opens.">
+      <polygon points="16,20 112,20 118,44 108,68 118,92 112,112 16,112" class="gpu"/>
+      <polygon points="224,20 128,20 128,112 224,112" class="cpu"/>
+      <polygon points="112,20 118,44 108,68 118,92 112,112 128,112 128,20" class="bad"/>
+      <text x="62" y="70" class="mid small">fine</text><text x="178" y="70" class="mid small">coarse</text>
+    </svg>
+    <h4>Cracks between two parts</h4>
+    <p>Two parts of a model meet along a border. Each moved the border in its own way.</p>
+    <p class="cost"><b>Fix:</b> lock the border vertices.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A flat surface whose normals lean in many directions. After the collapse only two normals are left.">
+      <path d="M20,70H220" class="surface"/>
+      <line x1="40" y1="68" x2="30" y2="30" class="arrow" marker-end="url(#ah)"/><line x1="80" y1="68" x2="88" y2="28" class="arrow" marker-end="url(#ah)"/><line x1="120" y1="68" x2="112" y2="28" class="arrow" marker-end="url(#ah)"/><line x1="160" y1="68" x2="172" y2="30" class="arrow" marker-end="url(#ah)"/><line x1="200" y1="68" x2="194" y2="28" class="arrow" marker-end="url(#ah)"/>
+      <line x1="40" y1="106" x2="32" y2="80" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="200" y1="106" x2="194" y2="80" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <path d="M20,106H220" class="surface"/>
+      <text x="120" y="96" class="mid small t-bad">two normals left</text>
+    </svg>
+    <h4>The shape is right, the shading is not</h4>
+    <p>The surface is flat, so each collapse was free. But the normals held detail that is now gone.</p>
+    <p class="cost"><b>Fix:</b> put the normals into the cost, or bake them into a <a href="normal-mapping.html">normal map</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Six leaves, each made of two triangles. Asked for half, the simplifier returns all six.">
+      <path d="M30,30l22,-12l22,12l-22,12zM100,34l22,-12l22,12l-22,12zM170,28l22,-12l22,12l-22,12zM46,72l22,-12l22,12l-22,12zM116,76l22,-12l22,12l-22,12zM180,70l22,-12l22,12l-22,12z" class="gpu"/>
+      <path d="M30,30H74M100,34H144M170,28H214M46,72H90M116,76H160M180,70H224" class="arrow"/>
+      <text x="120" y="114" class="mid small t-bad">asked for half, got all 12</text>
+    </svg>
+    <h4>A tree keeps all its triangles</h4>
+    <p>Each leaf is a part of its own with only a few triangles. No collapse can join two leaves.</p>
+    <p class="cost"><b>Fix:</b> use <a href="#sloppy">clustering</a> for the far levels, or remove whole leaves.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A straight arm and the same arm bent. The bent one has a sharp corner where the elbow lost its vertices.">
+      <rect x="14" y="30" width="90" height="22" rx="4" class="gpu"/><path d="M59,30V52" class="dashed"/>
+      <text x="59" y="72" class="mid small">pose of the file</text>
+      <polygon points="136,86 180,86 200,30 222,38 190,108 136,108" class="bad"/>
+      <text x="178" y="124" class="mid small t-bad">bent: a sharp corner</text>
+    </svg>
+    <h4>An elbow loses its shape</h4>
+    <p>A straight arm is almost flat, so the elbow's vertices were cheap to remove. The animation needs them.</p>
+    <p class="cost"><b>Fix:</b> let the cost know the joints or some bent poses, or use finer levels for characters.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same mesh drawn at scale 1 and at scale 4. The same error is four times as large on the second.">
+      <path d="M20,96Q45,60 70,96" class="arrow gpu"/><path d="M20,96L45,78L70,96" class="arrow bad"/>
+      <text x="45" y="116" class="mid small">scale 1</text>
+      <path d="M90,96Q155,-10 220,96" class="arrow gpu"/><path d="M90,96L155,43L220,96" class="arrow bad"/>
+      <text x="155" y="116" class="mid small t-bad">scale 4: error × 4</text>
+    </svg>
+    <h4>A big copy looks too coarse</h4>
+    <p>The error is in the mesh's units. An object that draws the mesh at scale 4 has four times the error.</p>
+    <p class="cost"><b>Fix:</b> multiply the error by the object's scale when you <a href="lod-selection.html">choose a level</a>.</p>
+  </div>
+</div>
+
+<h2 id="questions"><span class="n">12</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>A flat square sheet is a grid of 10 × 10 cells: 200 triangles. All border vertices are locked. How few triangles can edge collapse reach, and what is the error?</summary>
+  <p>38 triangles, with an error of 0. The grid has 11 × 11 = 121 vertices, and 40 of them are on the border. The other 81 lie on a flat plane, so each can go for free, and each takes two triangles with it: 200 − 162 = 38. The locked border is now the whole cost. Without the lock, two triangles would be enough.</p>
+</details>
+
+<details class="quiz">
+  <summary>Level 1 has an error of 0.004. Level 2 was made from level 1 with a step error of 0.006. Someone stores 0.006 for level 2. What can go wrong on the screen? And what do you lose with the sum, 0.010?</summary>
+  <p>The 0.006 compares level 2 with level 1, not with the original. The two errors can point in the same direction, and then the surface is 0.010 away. The renderer thinks level 2 is better than it is, uses it too close, and the switch is visible. The sum is safe, but the two errors can also cancel. Then level 2 is better than its number, and the renderer uses it later than it could.</p>
+</details>
+
+<details class="quiz">
+  <summary>A house is modelled from 5,000 separate bricks of 12 triangles each. You ask edge collapse for a quarter of the triangles, with a small error limit. What do you get, and what would you do?</summary>
+  <p>You get about the same house. A brick is already the simplest box, and its corners are expensive to move. Each brick is a part of its own, so collapses cannot remove the faces between two bricks. Clustering would merge the bricks into one wall. Better still, model the far wall as one box with a texture of bricks.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
+
+<p>RASM makes the levels when it builds a mesh, on a worker thread for a file. <code>buildMeshLods</code> calls <code>meshopt_simplify</code> from the meshoptimizer library: quadric edge collapse with half-edge collapses. A <a href="asset-cooking.html">cooked</a> file already holds its levels.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="buildMeshLods first welds identical vertices. Then it simplifies LOD 0 to LOD 1 with half the triangles, LOD 1 to LOD 2, and so on. It makes no levels for meshes under 1024 triangles. The chain stops at 8 levels, when the next target is under 64 triangles, or when a step removes under a tenth. Each level's error adds up the errors of the steps.">
@@ -749,26 +832,21 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
     <text x="20" y="232" class="small">Every level is an index list into the same welded vertices (ObjRaw::lods, from fine to coarse).</text>
   </svg>
-  <figcaption>The OBJ importer gives every face corner its own vertex, and simplification only collapses edges between triangles that share vertices. So <code>weldVertices</code> merges identical vertices first (same position, normal, UVs and tangent, and the same color, the same joints and weights and the same morph target deltas when the mesh has them), with <code>meshopt_generateVertexRemapMulti</code>. It compares at most 16 streams, one per morph target among them, so a mesh with more than 13 morph targets is not welded and gets no levels. A skinned or morphed mesh is simplified in its base shape, and the weights and the deltas do not steer the collapses (<code>D29</code>).</figcaption>
+  <figcaption>Welding comes first, because the OBJ importer gives every corner of a triangle its own vertex. <code>ObjRaw</code> is a sub-mesh's data on the CPU.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Algorithm</td><td>quadric edge collapse</td><td>The same, through <code>meshopt_simplify</code> (meshoptimizer, from vcpkg).</td></tr>
-  <tr><td>Collapse type</td><td>full or half-edge</td><td>Half-edge: every level indexes the original vertices. No new positions.</td></tr>
-  <tr><td>What the cost covers</td><td>position, or also attributes</td><td>Position only. Seams survive through meshoptimizer's seam rules (vertices with equal positions), but normals and UVs inside an island are not in the cost.</td></tr>
-  <tr><td>Borders</td><td>border planes, or a lock</td><td>Locked (<code>meshopt_SimplifyLockBorder</code>). Sub-meshes of one model meet along their borders and pick their levels on their own, so the seam must not crack. <code>tests/meshLodTests.cpp</code> checks that every level keeps every border vertex.</td></tr>
-  <tr><td>Each level from</td><td>the original, or the level before</td><td>The level before. A level's error is the sum of its steps' errors: a safe bound against LOD 0, never smaller than the level before's.</td></tr>
-  <tr><td>Error units</td><td>absolute or relative</td><td>Absolute, in the mesh's own units (<code>meshopt_SimplifyErrorAbsolute</code>). Stored per level in <code>MeshLod</code>, then <code>GeometryLod</code>; LOD 0 has 0.</td></tr>
-  <tr><td>Targets</td><td>half per level; stop rules</td><td>Half per level, with no error limit. No levels under 1024 triangles (<code>MIN_LOD_TRIANGLES</code>). Stops at <code>MAX_MESH_LODS</code> = 8 levels with LOD 0, when the next target is under 64 triangles (<code>MIN_LAST_LOD_TRIANGLES</code>), or when a step keeps over 90% of the triangles.</td></tr>
-  <tr><td>Sloppy</td><td>for far levels and as a fallback</td><td>Not used. A mesh made of many small separate parts stalls early and gets few levels.</td></tr>
-  <tr><td>Sharing vertices</td><td>one vertex buffer, an index list per level</td><td>Yes. <code>GeometryPool::upload</code> writes the vertices once, then LOD 0's indices followed by each coarser level's. All levels share the sub-mesh's <code>vertexOffset</code>. A level costs only its indices (<code>lodIndexCount</code>, counted by <code>getMeshByteSize</code>).</td></tr>
-  <tr><td>Vertex order for coarse levels</td><td>reorder so each level is a prefix</td><td>Not done: coarse levels fetch scattered vertices. Each coarser level's triangles are reordered with <code>meshopt_optimizeVertexCache</code>. Then every level of a sub-mesh of 1024 triangles or more (not skinned or morphed) is cut into <a href="meshlets.html">meshlets</a>, and its indices are written again in meshlet order: the same triangles, in small compact groups.</td></tr>
-  <tr><td>Speed</td><td>—</td><td><code>meshopt_SimplifySparse</code>: a coarse level only uses a few of the vertices, so the work follows its indices, not the vertex count.</td></tr>
-  <tr><td>When</td><td>offline or at load</td><td>At load. <code>loadMesh</code> runs it on the worker (see <a href="asset-streaming.html#in-rasm">Streaming assets</a>); <code>createMesh</code> runs it on the main thread. <code>EngineConfig::meshLods</code> (on by default) turns it off.</td></tr>
+  <tr><th>Part</th><th>The rule</th></tr>
+  <tr><td>Welding</td><td>Two vertices become one only if everything is equal: position, normal, UVs, tangent, color, joints, weights and morph deltas. A mesh with more than 13 morph targets has too many streams to compare, and gets no levels.</td></tr>
+  <tr><td>Cost</td><td>The position only. A skinned or morphed mesh is simplified in its base shape (<code>D29</code>). Seams stay closed, because meshoptimizer finds vertices with equal positions.</td></tr>
+  <tr><td>Borders</td><td>Locked, with <code>meshopt_SimplifyLockBorder</code>. The sub-meshes of a model pick their levels on their own, so they must always fit together.</td></tr>
+  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more.</td></tr>
+  <tr><td>Far levels</td><td>No sloppy fallback. A mesh of many small parts gets few levels.</td></tr>
+  <tr><td>Order</td><td><code>meshopt_optimizeVertexCache</code> sorts the triangles of each coarser level. A large sub-mesh is then cut into <a href="meshlets.html">meshlets</a>. The vertices are not reordered.</td></tr>
+  <tr><td>The switch</td><td><code>EngineConfig::meshLods</code>, on by default.</td></tr>
 </table>
 </div>
 
@@ -812,7 +890,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
     <text x="20" y="266" class="small">The row has room for MAX_MESH_LODS levels; lodCount says how many are real.</text>
   </svg>
-  <figcaption><code>GeometryPool::upload</code> writes this layout and one <code>GeometryData</code> row per sub-mesh. The cull shader reads the row to pick a level and swaps the draw's index range: see <a href="lod-selection.html#in-rasm">LOD selection</a>.</figcaption>
+  <figcaption>The cull shader reads this row, picks a level and draws its range of indices (<a href="lod-selection.html#in-rasm">LOD selection</a>).</figcaption>
 </figure>
 
 <h3>Where it lives in code</h3>
@@ -821,39 +899,31 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Building the chain</td><td><code>buildMeshLods</code>, <code>weldVertices</code>, <code>MIN_LOD_TRIANGLES</code>, <code>MIN_LAST_LOD_TRIANGLES</code> in <code>src/assets/meshLod.cpp</code></td></tr>
-  <tr><td>Where it is called</td><td><code>AssetLoader::loadMesh</code> (worker) and <code>Renderer::createMesh</code> in <code>src/assets/mesh.cpp</code></td></tr>
-  <tr><td>CPU result</td><td><code>MeshLod</code>, <code>ObjRaw</code>, <code>MAX_MESH_LODS</code> in <code>include/rasm/mesh.h</code></td></tr>
-  <tr><td>The switch</td><td><code>EngineConfig::meshLods</code> in <code>include/rasm/types.h</code></td></tr>
-  <tr><td>Pool layout and table row</td><td><code>GeometryPool::upload</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
-  <tr><td>GPU struct</td><td><code>GeometryLod</code>, <code>GeometryData</code> in <code>shaders/lib/core.slang</code> and <code>src/renderer/uberMaterialTypes.h</code></td></tr>
-  <tr><td>Tests (no GPU)</td><td><code>tests/meshLodTests.cpp</code>: a chain that shares welded vertices with growing errors, locked borders, no levels for a small mesh</td></tr>
+  <tr><td>Who calls it</td><td>the jobs of <code>AssetLoader::loadMesh</code> in <code>src/assets/meshLoad.cpp</code>; <code>buildMesh</code>, for the application's own arrays, in <code>src/assets/mesh.cpp</code></td></tr>
+  <tr><td>The result on the CPU</td><td><code>MeshLod</code>, <code>ObjRaw</code> in <code>src/assets/meshData.h</code></td></tr>
+  <tr><td>The pool and the table row</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
+  <tr><td>The row in a shader</td><td><code>GeometryLod</code>, <code>GeometryData</code>, <code>MAX_MESH_LODS</code> in <code>shaders/lib/geometryTypes.slang</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/meshLodTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Every level indexes the sub-mesh's own vertices: they share one <code>vertexOffset</code>. Per-level vertices would need a new field in <code>GeometryLod</code>.</li>
-    <li>Errors never get smaller from one level to the next, and LOD 0's is 0. <code>selectLod</code> assumes that a coarser level never has a smaller error.</li>
-    <li>Borders stay locked, or sub-meshes that meet can crack.</li>
-    <li><code>MAX_MESH_LODS</code> is the same in <code>include/rasm/mesh.h</code> and <code>core.slang</code>. A change to <code>GeometryData</code> follows <a href="struct-layout.html">the struct contract</a>.</li>
-    <li><code>buildMeshLods</code> runs on worker threads: it must not touch the engine.</li>
+    <li>Every level uses the sub-mesh's own vertices. The row has one <code>vertexOffset</code> for all of them.</li>
+    <li>A coarser level never has a smaller error, and LOD 0 has 0. <code>selectLod</code> relies on it.</li>
+    <li>Borders stay locked.</li>
+    <li><code>MAX_MESH_LODS</code> is the same in <code>include/rasm/mesh.h</code> and in the shader (<a href="struct-layout.html">struct layout</a>).</li>
+    <li><code>buildMeshLods</code> runs on any thread, so it uses only the mesh data it gets.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>No attribute-aware cost, no sloppy fallback, no vertex reordering for coarse levels (development plan, phase 2). Levels are not streamed in and out of the pool on their own: a mesh's levels come and go with it.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Michael Garland and Paul Heckbert, <i>Surface Simplification Using Quadric Error Metrics</i>, SIGGRAPH 1997.</li>
-  <li>Michael Garland and Paul Heckbert, <i>Simplifying Surfaces with Color and Texture using Quadric Error Metrics</i>, IEEE Visualization 1998.</li>
-  <li>Hugues Hoppe, <i>Progressive Meshes</i>, SIGGRAPH 1996; and <i>New Quadric Metric for Simplifying Meshes with Appearance Attributes</i>, IEEE Visualization 1999.</li>
-  <li>Jarek Rossignac and Paul Borrel, <i>Multi-resolution 3D Approximations for Rendering Complex Scenes</i> (1993): vertex clustering.</li>
-  <li>David Luebke and others, <i>Level of Detail for 3D Graphics</i> (2002).</li>
-  <li>Arseny Kapoulkine, <i>meshoptimizer</i>: the library RASM uses, with notes on its simplifier in its README.</li>
+  <li>Michael Garland and Paul Heckbert, <a href="https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf">Surface Simplification Using Quadric Error Metrics</a>, SIGGRAPH 1997: the algorithm of this page.</li>
+  <li>Michael Garland and Paul Heckbert, <a href="https://www.cs.cmu.edu/~garland/Papers/quadric2.pdf">Simplifying Surfaces with Color and Texture using Quadric Error Metrics</a>, IEEE Visualization 1998.</li>
+  <li>Hugues Hoppe, <a href="https://hhoppe.com/proj/newqem/">New Quadric Metric for Simplifying Meshes with Appearance Attributes</a>, IEEE Visualization 1999; and <a href="https://hhoppe.com/proj/pm/">Progressive Meshes</a>, SIGGRAPH 1996.</li>
+  <li>Arseny Kapoulkine, <a href="https://github.com/zeux/meshoptimizer">meshoptimizer</a>: its README explains welding, the options and the sloppy variant.</li>
 </ul>
 
 </main>

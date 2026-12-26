@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bindless Resources · RASM</title>
-<meta name="description" content="How bindless resources work: per-draw descriptor binding versus one big array indexed in the shader, descriptor indexing features, non-uniform indexing, slot allocation and free lists, slot lifetime with frames in flight, samplers, descriptor buffers, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/renderer.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp src/assets/material.cpp src/assets/materialImport.cpp src/assets/texture.cpp src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp include/rasm/types.h include/rasm/renderer.h include/rasm/material.h include/rasm/render/resource.h shaders/lib/gpuPtr.slang shaders/lib/core.slang shaders/lib/pbr.slang shaders/passes/rasm.slang shaders/passes/hiz.slang">
+<meta name="description" content="How bindless resources work: per-draw descriptor binding versus one big array indexed in the shader, descriptor indexing features, non-uniform indexing, slot allocation and free lists, slot lifetime with frames in flight, samplers, what each graphics API gives, a worked example, common mistakes, and how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/renderer.cpp src/assets/environment.cpp src/renderer/environmentBake.cpp src/assets/material.cpp src/assets/materialImport.cpp src/assets/texture.cpp src/renderer/gpuScene.cpp src/renderer/uberMaterialTypes.h src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/d3d12/d3d12Types.h src/rhi/metal/metalDevice.cpp include/rasm/types.h include/rasm/renderer.h include/rasm/material.h include/rasm/render/resource.h shaders/lib/gpuPtr.slang shaders/lib/core.slang shaders/lib/decals.slang shaders/passes/rasm.slang">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -35,15 +35,19 @@
 <h1>Bindless resources</h1>
 <p class="lead">In the classic model, the CPU tells the GPU which textures a draw may use, before each draw. In the <b>bindless</b> model, all textures sit in one big array that is bound once, and the shader picks a texture by its number. This page explains how that works, which GPU features it needs, and how to manage the numbers safely. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can one draw call use hundreds of materials when nobody binds a texture between them, and who makes sure that each number still names the right texture?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a> (what a descriptor and a pipeline are) and <a href="frames-in-flight.html">Frames in flight</a> (why the GPU still reads what the CPU already wants to change).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A <b>descriptor</b> is a small GPU record that says "this image, read with this sampler". Shaders reach textures only through descriptors.</li>
-    <li>Classic binding changes the bound descriptors before each draw. Bindless puts every descriptor in <b>one array</b>, binds it once, and stores <b>slot numbers</b> in the data the shader reads.</li>
-    <li>It needs <b>descriptor indexing</b>: an array with no fixed size, empty slots allowed (<b>partially bound</b>), writes while the array is bound (<b>update after bind</b>), and indexing that may differ per pixel (<b>non-uniform</b>).</li>
-    <li>Slots are handed out by a small allocator, usually a counter plus a <b>free list</b>.</li>
+    <li>Classic binding changes the bound textures before each draw. Bindless puts every texture in <b>one array</b>, binds it once, and stores <b>slot numbers</b> in the data that the shader reads.</li>
+    <li>The array has no fixed size in the shader. It may have empty slots, it may be written while it is bound, and neighbouring pixels may use different numbers.</li>
+    <li>A small allocator hands out the slots: a counter and a <b>free list</b>.</li>
     <li>A freed slot can be reused only after every frame that may still read it has <b>finished on the GPU</b>.</li>
-    <li>Bindless makes <a href="gpu-driven.html">GPU-driven rendering</a> possible: the GPU can choose the draws, because no draw needs the CPU to bind anything.</li>
+    <li>This makes <a href="gpu-driven.html">GPU-driven rendering</a> possible: the GPU can choose the draws, because no draw needs the CPU to bind anything.</li>
   </ul>
 </div>
 
@@ -81,21 +85,21 @@
     <rect x="482" y="155" width="60" height="18" rx="3" class="mem"/><text x="512" y="168" class="mid mono">5, 7</text>
     <rect x="560" y="134" width="180" height="44" rx="6" class="ghost"/><text x="650" y="160" class="mid small t-faint">… thousands more</text>
   </svg>
-  <figcaption>Classic: one set per material. The CPU must know every draw, and its order, while it records. Bindless: each draw carries slot numbers in its own data. Nothing is bound between draws, so the draws can be one indirect call that the GPU fills in itself. Classic binding ties the CPU to every draw; bindless removes the CPU from the loop.</figcaption>
+  <figcaption>Classic: one set per material. The CPU must know every draw, and its order, while it records. Bindless: each draw carries slot numbers in its own data. Nothing is bound between draws, so the draws can be one indirect call that the GPU fills in itself.</figcaption>
 </figure>
 
 <p>Binding per draw has three costs:</p>
 
 <div class="vgrid">
   <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Three rows of small bind and draw squares, alternating. Ten thousand binds add up to milliseconds of CPU time.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three rows of small bind and draw squares, alternating. Ten thousand binds, one before each draw.">
       <path d="M22,18h12v12h-12zM48,18h12v12h-12zM74,18h12v12h-12zM100,18h12v12h-12zM126,18h12v12h-12zM152,18h12v12h-12zM178,18h12v12h-12zM204,18h12v12h-12zM22,40h12v12h-12zM48,40h12v12h-12zM74,40h12v12h-12zM100,40h12v12h-12zM126,40h12v12h-12zM152,40h12v12h-12zM178,40h12v12h-12zM204,40h12v12h-12zM22,62h12v12h-12zM48,62h12v12h-12zM74,62h12v12h-12zM100,62h12v12h-12zM126,62h12v12h-12zM152,62h12v12h-12zM178,62h12v12h-12zM204,62h12v12h-12z" class="cpu"/>
       <path d="M35,18h12v12h-12zM61,18h12v12h-12zM87,18h12v12h-12zM113,18h12v12h-12zM139,18h12v12h-12zM165,18h12v12h-12zM191,18h12v12h-12zM35,40h12v12h-12zM61,40h12v12h-12zM87,40h12v12h-12zM113,40h12v12h-12zM139,40h12v12h-12zM165,40h12v12h-12zM191,40h12v12h-12zM35,62h12v12h-12zM61,62h12v12h-12zM87,62h12v12h-12zM113,62h12v12h-12zM139,62h12v12h-12zM165,62h12v12h-12zM191,62h12v12h-12z" class="gpu"/>
       <text x="120" y="98" class="mid small">… × 10,000 draws</text>
-      <text x="120" y="116" class="mid small t-bad">= milliseconds of binds</text>
+      <text x="120" y="116" class="mid small t-bad">= 10,000 binds a frame</text>
     </svg>
     <h4>CPU time</h4>
-    <p>Each bind is a driver call, and the driver checks and copies state. With 10,000 draws this adds up to milliseconds.</p>
+    <p>Each bind is a driver call, and the driver checks and copies state. If one bind takes 0.2 µs, 10,000 of them take 2 ms of every frame.</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A pool that holds eight small descriptor sets, one per material, each with four descriptors.">
@@ -171,14 +175,14 @@
 </div>
 
 <figure class="lab" data-lab="slot-index" data-title="Follow the slot numbers">
-  <figcaption>Click the three records: only the numbers the shader reads change. Then give a record another base color, a normal map as its color, and an empty slot.</figcaption>
+  <figcaption>Click a record to draw with it. Click a slot to write its number into the record. The button picks which of the two numbers a click changes.</figcaption>
 </figure>
 
-<p>Now a draw needs nothing bound of its own. Two draws with different materials differ only in which record they read, and that is data. Data can be written by the GPU too, so a compute shader can build the whole list of draws.</p>
+<p>Two draws with different materials now differ only in which record they read, and that is data. The GPU can write data too, so a compute shader can build the whole list of draws.</p>
 
 <h2 id="descriptors"><span class="n">3</span>Descriptors, sets and pools</h2>
 
-<p>The words differ between APIs, but the pieces are the same. A <b>pool</b> is memory. <b>Sets</b> are carved from it. Each set is a group of <b>descriptors</b>, and its <b>layout</b> gives the group its shape.</p>
+<p>These are Vulkan's names. A <b>pool</b> is memory. <b>Sets</b> are carved from it. Each set is a group of <b>descriptors</b>, and its <b>set layout</b> gives the group its shape, for example "binding 0 is an array of <var>N</var> textures". A <b>bind</b> is the command that makes a set visible to the next draws.</p>
 
 <div class="split">
   <div>
@@ -191,7 +195,7 @@
       <text x="16" y="128" class="small t-hot">one set = one material's 4 descriptors</text>
     </svg>
     <h4>Classic: many small sets</h4>
-    <p>A handful of descriptors per material. One set per material, often per frame. A large pool, often reset every frame.</p>
+    <p>One set per material, with a handful of descriptors. A bind before each draw.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 140" role="img" aria-label="Bindless: a pool that holds one set. The set is one long array of descriptors, one per texture; some slots are empty.">
@@ -205,27 +209,15 @@
       <text x="16" y="128" class="small t-hot">one set = an array of N descriptors</text>
     </svg>
     <h4>Bindless: one set</h4>
-    <p>One descriptor per texture, for its whole life. One set for the whole program, in a pool sized for it.</p>
+    <p>One set for the whole program, with one descriptor per texture. One bind per pass.</p>
   </div>
 </div>
 
-<p>Here are the pieces with the Vulkan names:</p>
-<div class="table-wrap">
-<table>
-  <tr><th>Piece</th><th>What it is</th><th>Classic use</th><th>Bindless use</th></tr>
-  <tr><td><b>Descriptor</b></td><td>A record of a few bytes: image view, sampler, layout (or a buffer range).</td><td>A handful per material</td><td>One per texture, for its whole life</td></tr>
-  <tr><td><b>Set layout</b></td><td>The shape of a group: "binding 0 is 4 textures, binding 1 is a buffer".</td><td>One per shader kind</td><td>One: "binding 0 is an array of <var>N</var> textures"</td></tr>
-  <tr><td><b>Set</b></td><td>One group of descriptors with that shape.</td><td>One per material, often per frame</td><td>One for the whole program</td></tr>
-  <tr><td><b>Pool</b></td><td>Memory that sets are carved from.</td><td>Large, often reset every frame</td><td>Sized for the one set</td></tr>
-  <tr><td><b>Bind</b></td><td>A command that makes a set visible to the next draws.</td><td>Before each draw</td><td>Once per pass (or per pipeline change)</td></tr>
-</table>
-</div>
-
-<p>Direct3D 12 calls the array a <b>descriptor heap</b> and Metal calls it an <b>argument buffer</b>. The idea is the same in all three.</p>
+<p>The other APIs have other names, and one of them has no such array at all: see <a href="#other-apis">section 9</a>.</p>
 
 <h2 id="features"><span class="n">4</span>The GPU features it needs</h2>
 
-<p>The first versions of Vulkan and Direct3D had fixed-size arrays that had to be fully valid, and could not change while a command buffer used them. Bindless needs five relaxations. In Vulkan they are called <b>descriptor indexing</b> (an extension first, core since Vulkan 1.2). The picture shows where each one acts; the table names them.</p>
+<p>In plain Vulkan 1.0 every slot that a shader may use must hold a valid descriptor, and the set may not change while the GPU uses it. Bindless relaxes these rules. The feature is called <b>descriptor indexing</b>, part of Vulkan since 1.2. The picture shows where each rule acts, and the table names them.</p>
 
 <div class="legend">
   <span><i class="mem"></i>a written slot</span>
@@ -261,7 +253,7 @@
     <text x="369" y="74" class="mid small">new texture</text>
     <line x1="369" y1="82" x2="369" y2="102" class="arrow hot" marker-end="url(#ah-hot)"/>
     <circle cx="424" cy="70" r="10" class="badge"/><text x="424" y="74" class="badge-n">3</text>
-    <text x="440" y="74" class="small">written while the set is in use</text>
+    <text x="440" y="74" class="small">written while in use</text>
 
     <path d="M614,90H718" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
     <circle cx="730" cy="70" r="10" class="badge"/><text x="730" y="74" class="badge-n">4</text>
@@ -278,27 +270,27 @@
     <text x="248" y="241" class="small">each with its own index</text>
     <text x="20" y="234" class="small t-faint">wave</text>
   </svg>
-  <figcaption>One array, five relaxed rules. Without 2 and 3 every new texture would need a new, fully valid set.</figcaption>
+  <figcaption>One array, five relaxed rules. Without 2 and 3, every new texture would need a new set with no empty slot.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Feature (Vulkan name)</th><th>What it allows</th><th>Why bindless needs it</th></tr>
-  <tr><td><b>1 · Runtime array</b><br><small>runtimeDescriptorArray</small></td><td>A shader array with no size: <code>Sampler2D gTextures[]</code>.</td><td>The shader should not hard-code how many textures exist.</td></tr>
+  <tr><td><b>1 · Runtime array</b><br><small>runtimeDescriptorArray</small></td><td>A shader array with no size: <samp>Sampler2D textures[]</samp>.</td><td>The shader should not hard-code how many textures exist.</td></tr>
   <tr><td><b>2 · Partially bound</b><br><small>descriptorBindingPartiallyBound</small></td><td>Slots that were never written are allowed, as long as no shader reads them.</td><td>The array is big (thousands of slots) and mostly empty at the start.</td></tr>
-  <tr><td><b>3 · Update after bind</b><br><small>descriptorBindingSampledImageUpdateAfterBind</small></td><td>Writing slots of a set that is bound, or used by work on the GPU, without breaking that work.</td><td>Textures arrive while frames are being recorded and run. Without it, every new texture would need a new set.</td></tr>
+  <tr><td><b>3 · Update after bind</b><br><small>descriptorBindingSampledImageUpdateAfterBind</small></td><td>Writing slots of a set that is bound, or used by work on the GPU, as long as that work does not read these slots.</td><td>Textures arrive while frames are recorded and run.</td></tr>
   <tr><td><b>4 · Variable count</b><br><small>descriptorBindingVariableDescriptorCount</small></td><td>The last binding's size is chosen when the set is allocated, not when the layout is made.</td><td>One layout can serve sets of different sizes. Optional.</td></tr>
-  <tr><td><b>5 · Non-uniform indexing</b><br><small>shaderSampledImageArrayNonUniformIndexing</small></td><td>Index values that differ between the threads of one wave.</td><td>Neighboring pixels may belong to different materials. See below.</td></tr>
+  <tr><td><b>5 · Non-uniform indexing</b><br><small>shaderSampledImageArrayNonUniformIndexing</small></td><td>Index values that differ between the threads of one wave.</td><td>Neighbouring pixels may belong to different materials. See below.</td></tr>
 </table>
 </div>
 
 <div class="callout">
   <strong>The array size is a choice</strong>
-  <p>Each feature also has a limit. The important one is the size of the array: how many sampled images one set and one shader stage may see with update after bind. On current desktop GPUs this is hundreds of thousands to millions, so the array size is a choice, not a hard wall.</p>
+  <p>A GPU with descriptor indexing must allow at least 500,000 sampled images in such a set. That is far more than a program loads, so you choose the size.</p>
 </div>
 <h3 id="non-uniform">Non-uniform indexing</h3>
 
-<p>A GPU runs threads in groups of 32 or 64, called <b>waves</b> (or warps). A wave runs one instruction for all its threads at once. A descriptor is often loaded into <b>scalar</b> registers that the whole wave shares. That only works when every thread in the wave uses the same index. An index with this property is called <b>dynamically uniform</b>.</p>
+<p>A GPU runs threads in groups, often 32 or 64, called <b>waves</b>. A wave runs one instruction for all its threads at once. A descriptor is often loaded into <b>scalar</b> registers that the whole wave shares. That only works when every thread in the wave uses the same index. Such an index is called <b>dynamically uniform</b>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 296" role="img" aria-label="Top: eight threads of a wave all use index 3, so one descriptor load serves them all. Middle: the threads use indices 3, 3, 7, 3, 9, 9, 3, 7. Marked non-uniform, the compiler loops three times, once per different index. Bottom: not marked, the hardware may use the first thread's index for all, and threads that wanted 7 or 9 read texture 3.">
@@ -353,20 +345,16 @@
     <text x="426" y="238" class="small t-bad">the hardware may load one descriptor</text>
     <text x="426" y="254" class="small t-bad">(often the first thread's) for all</text>
   </svg>
-  <figcaption>Each box is one thread of a wave, with the index it uses. Marking the index tells the compiler to handle each different value in turn. It costs a few extra instructions, and one pass per distinct index in the wave.</figcaption>
+  <figcaption>Each box is one thread of a wave, with the index it uses. Marking the index tells the compiler to handle each different value in turn. The cost is one pass for each different index in the wave.</figcaption>
 </figure>
 
-<div class="callout warn">
-  <strong>The bug is silent</strong>
-  <p>On some GPUs it looks right. On others the red threads show the wrong texture, usually in thin lines along the edges where two materials meet on screen. A wave covers a block of pixels, so only blocks that touch two materials go wrong.</p>
-</div>
 <p>In HLSL and Slang the mark is <samp>NonUniformResourceIndex(i)</samp>; in GLSL it is <samp>nonuniformEXT(i)</samp>. When do you need it?</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Where the index comes from</th><th>Uniform?</th><th>Mark it?</th></tr>
   <tr><td>A push constant, or a field of a uniform buffer</td><td>Yes: the same for the whole draw</td><td>No</td></tr>
-  <tr><td>A per-draw record, the same for every vertex and pixel of the draw</td><td>Yes, within one draw. In Vulkan each draw of a multi-draw indirect call is its own group for this rule.</td><td>No (marking is still safe, and cheap when all values are equal)</td></tr>
+  <tr><td>A per-draw record, the same for every vertex and pixel of the draw</td><td>Yes, within one draw. In Vulkan each draw of a multi-draw indirect call is its own group for this rule.</td><td>No. The mark is still safe</td></tr>
   <tr><td>A per-pixel value: a material ID read from a G-buffer, a decal list, a visibility buffer</td><td>No</td><td>Yes</td></tr>
   <tr><td>A compute shader thread that reads its own item</td><td>No</td><td>Yes</td></tr>
 </table>
@@ -374,7 +362,7 @@
 
 <h2 id="slots"><span class="n">5</span>Handing out slots</h2>
 
-<p>A slot number is a small resource of its own. Something must decide which slot a new texture gets, and remember which slots are free. The usual allocator is a counter and a <b>free list</b>:</p>
+<p>Something must decide which slot a new texture gets, and remember which slots are free. The usual allocator is a counter and a <b>free list</b>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 180" role="img" aria-label="Slots 0 to 9. Slots 0, 1, 2, 3, 5, 6 and 7 are in use. Slots 4 and 8 were freed and wait in the free list. The counter points at slot 9, the first slot never used. A new texture first takes a slot from the free list, and only when the list is empty takes the counter's slot.">
@@ -404,7 +392,7 @@
     <path d="M589,84 V100 H200 V108" class="arrow dashed" marker-end="url(#ah)"/>
 
   </svg>
-  <figcaption>Slots 4 and 8 were freed and wait in the free list. The counter marks the first slot never used. The array never moves and never gets holes that need packing: a free slot simply waits for the next texture.</figcaption>
+  <figcaption>Slots 4 and 8 were freed and wait in the free list. The counter marks the first slot never used. Nothing in the array ever moves: a free slot waits for the next texture.</figcaption>
 </figure>
 
 <pre><code class="lang-text">allocate():
@@ -415,8 +403,6 @@
 
 free(slot):
     freeList.push(slot)       // only when no GPU work can still read it</code></pre>
-
-<p>Some engines also <b>reserve</b> the first slots for fixed textures: slot 0 for a white texture, slot 1 for a flat normal map, and so on. Then "slot 0" can mean "no texture", and the shader needs no special case (see <a href="#defaults">section 7</a>).</p>
 
 <h2 id="slot-lifetime"><span class="n">6</span>When a slot can be reused</h2>
 
@@ -516,7 +502,7 @@ free(slot):
   </div>
 </div>
 
-<p>The picture below runs the allocator of section 5 with this retire list, two frames in flight. Then turn the list off, and see what goes wrong.</p>
+<p>The lab runs the allocator of section 5 with this retire list and two frames in flight.</p>
 
 <div class="legend">
   <span><i class="mem"></i>slot in use</span>
@@ -525,21 +511,21 @@ free(slot):
   <span><i class="bad"></i>reused too early</span>
 </div>
 
-<figure class="lab" data-lab="slot-lifetime" data-title="Free a slot, and reuse it">
-  <figcaption>Free a texture, then press "Next frame" until its slot reaches the free list: two frame starts. Turn the retire list off, free a texture and add a new one in the same frame.</figcaption>
+<figure class="lab" data-lab="slot-lifetime" data-title="Free a slot, and reuse it" id="slot-lab">
+  <figcaption>Click a slot to free its texture, add textures, and move to the next frame. The start state is frame 10 of the worked example below.</figcaption>
 </figure>
 
 <div class="callout rule">
   <strong>The two rules of slot lifetime</strong>
   <ul>
-    <li>Never write a slot that work on the GPU may still read. Update after bind allows writes to a bound set, not writes under a running read.</li>
+    <li>Never write a slot that work on the GPU may still read. "Update after bind" allows a write to a bound set, but not to a slot that is being read.</li>
     <li>Never let a record keep a stale slot number. If material M still says "4" after slot 4 went to U, M draws with U. This is the same problem that <a href="generational-handles.html">generational handles</a> solve for CPU handles.</li>
   </ul>
 </div>
 
 <h2 id="defaults"><span class="n">7</span>A material without a texture</h2>
 
-<p>Most materials do not use every texture slot. A rock may have a color and a normal map, but no emissive map. The shader must still produce the right result. There are two common ways:</p>
+<p>A rock may have a color and a normal map, but no emissive map. The shader must still give the right result. There are two common ways:</p>
 
 <div class="split">
   <div>
@@ -560,7 +546,7 @@ free(slot):
       <text x="245" y="113" class="mid small">sample × factor</text>
     </svg>
     <h4>A "none" number and a branch</h4>
-    <p>Store a special value, such as 0xFFFFFFFF, for "no texture". The shader checks it and skips the sample, using the material's factor alone. No extra textures are needed. The cost is a branch per texture, and the special value must never reach the array.</p>
+    <p>Store a special value, such as 0xFFFFFFFF, for "no texture". The shader checks it and skips the sample, using the material's factor alone. The cost is a branch per texture, and the special value must never reach the array.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 140" role="img" aria-label="A material record stores slot 0 for its emissive texture. Slot 0 of the array is a reserved 1 by 1 white texture. The shader always samples and multiplies by the factor, with no branch.">
@@ -580,7 +566,7 @@ free(slot):
       <text x="6" y="134" class="small t-hot">slot 0: reserved, one white texel</text>
     </svg>
     <h4>Default textures</h4>
-    <p>Reserve slots for tiny 1×1 textures that change nothing, and point empty slots at them. The shader always samples: no branch, one code path. The cost is a few slots and a sample that reads the same texel every time (it stays in the cache).</p>
+    <p>Reserve slots for tiny 1×1 textures that change nothing, and point empty slots at them. The shader always samples: no branch, one code path. The cost is a few slots, and a sample that reads the same texel every time.</p>
   </div>
 </div>
 <div class="table-wrap">
@@ -594,11 +580,11 @@ free(slot):
 </table>
 </div>
 
-<p>A third value is a <b>placeholder</b>: a gray or checker texture shown while the real one is still loading. A slot can also be pointed at the placeholder first and rewritten when the real texture is ready, because the slot number does not change.</p>
+<p>A <b>placeholder</b> is a third kind of texture: gray or a checker, shown while the real one is still loading.</p>
 
 <h2 id="samplers"><span class="n">8</span>Samplers: combined or separate</h2>
 
-<p>A <b>sampler</b> holds how to read a texture: the filter (nearest, linear), the mip filter and the wrap mode (see <a href="mipmaps-sampling.html">mipmaps and sampling</a>). A bindless design has to decide where samplers live.</p>
+<p>A <b>sampler</b> says how to read a texture: the filter and what happens outside of it (see <a href="mipmaps-sampling.html">mipmaps and sampling</a>). Is it part of the slot, or does it have a slot of its own?</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 190" role="img" aria-label="Left: combined image samplers, each slot of the array holds an image and its sampler. Right: separate arrays, a large array of images and a small array of samplers; the shader picks one of each.">
@@ -619,68 +605,243 @@ free(slot):
     <rect x="410" y="140" width="330" height="40" rx="20" class="shader"/>
     <text x="575" y="165" class="mid mono">images[i].Sample(samplers[s], uv)</text>
   </svg>
-  <figcaption>Combined: one number per texture. The sampler is fixed when the slot is written: the same image with another sampler needs a second slot. Separate: two numbers, or a fixed sampler in the shader; any image can be read with any sampler. Engines need only a handful of samplers. APIs limit how many can exist: Vulkan only promises 4000.</figcaption>
+  <figcaption>Combined: one number, and the same image with another sampler needs a second slot. Separate: two numbers, and any image goes with any sampler. A program needs only a handful of samplers, so share them: Vulkan promises only 4000.</figcaption>
 </figure>
 
-<div class="table-wrap">
-<table>
-  <tr><th></th><th>Combined</th><th>Separate</th></tr>
-  <tr><td>Shader code</td><td>Simplest: one index</td><td>Two indices, or a sampler chosen in the shader</td></tr>
-  <tr><td>Same image, two samplers</td><td>Two slots</td><td>One slot, two sampler indices</td></tr>
-  <tr><td>Portability</td><td>Vulkan, OpenGL. Direct3D 12 and WebGPU have no combined type.</td><td>Works everywhere</td></tr>
-  <tr><td>Speed</td><td>About the same on current GPUs</td><td>About the same; a fixed sampler can be a constant</td></tr>
-</table>
-</div>
+<h2 id="other-apis"><span class="n">9</span>The array on each API</h2>
 
-<h2 id="other-apis"><span class="n">9</span>Other ways to build the array</h2>
+<p>The idea is the same everywhere: a number in the data picks the texture. What differs is what the number finds.</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>API</th><th>The big array is</th><th>The shader writes</th></tr>
-  <tr><td>Vulkan, descriptor indexing</td><td>A descriptor set with one large, partially bound binding</td><td><samp>textures[i]</samp></td></tr>
-  <tr><td>Vulkan, descriptor buffers (<samp>VK_EXT_descriptor_buffer</samp>)</td><td>A plain GPU buffer. The app asks the driver for each descriptor's bytes and copies them in itself; no sets or pools.</td><td><samp>textures[i]</samp>, same as above</td></tr>
-  <tr><td>Direct3D 12</td><td>A shader-visible descriptor heap</td><td><samp>ResourceDescriptorHeap[i]</samp> (Shader Model 6.6), or an unbounded array (<a href="d3d12.html#heaps">Direct3D 12</a>)</td></tr>
-  <tr><td>Metal</td><td>An argument buffer that holds texture references</td><td>a field of the argument buffer</td></tr>
-</table>
-</div>
-
-<p><b>Descriptor buffers</b> make the memory explicit: descriptors become bytes the app manages like any other buffer data, with the same frame-in-flight rules. That makes them a natural fit for engines that already manage GPU buffers by hand. They are newer, so their support is narrower than descriptor indexing.</p>
-
-<h2 id="trade-offs"><span class="n">10</span>Trade-offs and pitfalls</h2>
-
-<div class="split">
-  <div>
-    <h4>What it gives</h4>
-    <ul>
-      <li>Very little CPU work per draw, and none between GPU-chosen draws.</li>
-      <li>One pipeline layout for every shader that reads textures.</li>
-      <li>Materials become plain data, easy to change and to upload.</li>
-      <li>Shaders can read any texture: decals, terrain splat maps, a visibility buffer that shades any material.</li>
-    </ul>
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Vulkan: the number 5 finds slot 5 of the array in the one descriptor set. The slot holds an image and its sampler.">
+      <rect x="10" y="12" width="70" height="26" rx="4" class="mem"/><text x="45" y="30" class="mid mono">5</text>
+      <text x="90" y="30" class="small">the number in the data</text>
+      <text x="10" y="66" class="small">image + sampler in each slot</text>
+      <path d="M10,74h33v34h-33zM47,74h33v34h-33zM84,74h33v34h-33zM121,74h33v34h-33zM158,74h33v34h-33zM195,74h33v34h-33z" class="mem"/>
+      <rect x="192" y="71" width="39" height="40" rx="4" class="hot"/>
+      <path d="M45,38 V46 H211 V69" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="26" y="124" class="mid small t-faint">0</text><text x="211" y="124" class="mid small t-faint">5</text>
+    </svg>
+    <h4>Vulkan: a descriptor set</h4>
+    <p>One large binding. A slot can hold the image and its sampler together. Newer extensions, such as <samp>VK_EXT_descriptor_buffer</samp>, put the descriptors in a plain buffer.</p>
   </div>
-  <div>
-    <h4>What it costs</h4>
-    <ul>
-      <li>The driver no longer checks which textures a draw uses. A wrong index reads the wrong texture or crashes the GPU, with no error.</li>
-      <li>Lifetime is the app's job: slots, retire lists and stale numbers.</li>
-      <li>The driver no longer knows which images a draw reads, so the app must put every image in the right layout itself (see <a href="gpu-sync.html">GPU synchronization</a>).</li>
-      <li>Debuggers show "an array of 1000 textures" instead of "this draw's 4 textures".</li>
-    </ul>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Direct3D 12: one number has two halves. The high half, 2, finds a slot of the sampler heap. The low half, 5, finds a slot of the resource heap.">
+      <rect x="60" y="12" width="60" height="26" class="cpu"/><text x="90" y="30" class="mid mono">2</text>
+      <rect x="120" y="12" width="60" height="26" class="mem"/><text x="150" y="30" class="mid mono">5</text>
+      <text x="10" y="124" class="small">sampler heap</text>
+      <path d="M10,74h26v34h-26zM39,74h26v34h-26zM68,74h26v34h-26z" class="cpu"/>
+      <rect x="65" y="71" width="32" height="40" rx="4" class="hot"/>
+      <text x="230" y="124" class="end small">resource heap</text>
+      <path d="M118,74h16v34h-16zM137,74h16v34h-16zM156,74h16v34h-16zM175,74h16v34h-16zM194,74h16v34h-16zM213,74h16v34h-16z" class="mem"/>
+      <rect x="210" y="71" width="22" height="40" rx="4" class="hot"/>
+      <path d="M90,38V52H81V69" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M150,38V52H221V69" class="arrow hot" marker-end="url(#ah-hot)"/>
+    </svg>
+    <h4>Direct3D 12: two heaps</h4>
+    <p>Textures and samplers live in two <b>descriptor heaps</b>. Programs often pack both slots into one number (<a href="d3d12.html#example">worked example</a>).</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Metal: the number 5 finds a 64-bit resource ID in a plain buffer. The texture that the ID names must also be in a residency set.">
+      <rect x="10" y="12" width="70" height="26" rx="4" class="mem"/><text x="45" y="30" class="mid mono">5</text>
+      <text x="230" y="24" class="end small">a plain buffer of 64-bit IDs</text>
+      <path d="M10,54h30v26h-30zM43,54h30v26h-30zM76,54h30v26h-30zM109,54h30v26h-30zM142,54h30v26h-30zM175,54h30v26h-30z" class="mem"/>
+      <rect x="172" y="51" width="36" height="32" rx="4" class="hot"/>
+      <text x="190" y="71" class="mid small">ID</text>
+      <path d="M45,38 V44 H190 V48" class="arrow hot"/>
+      <rect x="20" y="92" width="210" height="32" rx="6" class="gpu"/>
+      <text x="30" y="112" class="small">residency set:</text>
+      <rect x="150" y="97" width="70" height="22" rx="3" class="mem"/><text x="185" y="112" class="mid small">texture</text>
+      <line x1="190" y1="84" x2="190" y2="95" class="arrow mem" marker-end="url(#ah-mem)"/>
+    </svg>
+    <h4>Metal: a buffer of IDs</h4>
+    <p>Each texture and sampler has a 64-bit ID. The program writes the IDs into a buffer. It must also list the textures in a <a href="metal.html">residency set</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Core WebGPU: no large array. A group of a few textures is bound for a pass, and another small group for each material. The shader looks for the number 52 in the group's list of numbers.">
+      <rect x="10" y="12" width="70" height="26" rx="4" class="mem"/><text x="45" y="30" class="mid mono">52</text>
+      <text x="90" y="30" class="small">which slot holds 52?</text>
+      <text x="10" y="62" class="small">bound per pass</text>
+      <path d="M10,68h26v24h-26zM38,68h26v24h-26zM66,68h26v24h-26z" class="paper"/>
+      <text x="23" y="84" class="mid small">12</text><text x="51" y="84" class="mid small">13</text><text x="79" y="84" class="mid small">40</text>
+      <text x="130" y="62" class="small">bound per material</text>
+      <path d="M130,68h26v24h-26zM158,68h26v24h-26zM186,68h26v24h-26z" class="mem"/>
+      <text x="143" y="84" class="mid small">51</text><text x="171" y="84" class="mid small">52</text><text x="199" y="84" class="mid small">53</text>
+      <rect x="155" y="65" width="32" height="30" rx="4" class="hot"/>
+      <text x="120" y="116" class="mid small t-bad">by default 16 textures per shader stage</text>
+    </svg>
+    <h4>Core WebGPU: no such array</h4>
+    <p>A program binds a few textures for each pass and each material. The shader can still take a bindless number and look for it among them (<a href="webgpu.html#in-rasm">WebGPU</a>).</p>
   </div>
 </div>
 
-<p>What goes wrong in practice, by what you see on screen:</p>
+<h2 id="example"><span class="n">10</span>Worked example: a full array with a free slot</h2>
 
-<dl class="pitfalls">
-  <div><dt>Wrong texture in thin lines along material edges, on some GPUs only</dt><dd>A per-pixel index is not marked non-uniform. Mark the index (<a href="#non-uniform">section 4</a>).</dd></div>
-  <div><dt>Garbage, black, or a lost device</dt><dd>A shader reads a slot that was never written. Use a "none" value with a branch, or default textures.</dd></div>
-  <div><dt>Objects without a texture show the first texture loaded</dt><dd>0 means "none", but slot 0 is a real texture. Use a value that is never a slot, or reserve slot 0 for white.</dd></div>
-  <div><dt>The previous frame flickers with the new texture</dt><dd>A slot was freed at once and reused. Use a retire list (<a href="#slot-lifetime">section 6</a>).</dd></div>
-  <div><dt>Validation errors; corrupt texels on some GPUs</dt><dd>An image is in the wrong layout when it is sampled. Move images to the read layout before the draws that read them.</dd></div>
-</dl>
-<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<p>These are the start values of <a href="#slot-lab">the lab</a>. The array has 10 slots. Slots 4 and 8 are free, and slot 9 was never used, so the counter is 9. The CPU records frame 10, and there are 2 frames in flight. The program replaces the texture in slot 2, and loads three more. So it frees one texture and adds four: T10 to T13.</p>
 
-<p>RASM has one bindless set for the whole engine: an array of <code>RendererConfig::maxBindlessTextures</code> combined image samplers, 16384 by default. A material row on the GPU stores slot numbers, and a texture handle becomes a slot number the first time a material or a pass needs it. A texture holds its slot until it is destroyed; then the slot goes through the retire list of section 6 and is reused (<a href="resource-lifetime.html">deferred destruction</a>).</p>
+<div class="legend">
+  <span><i class="mem"></i>in use</span>
+  <span><i class="hot"></i>freed, waits for the GPU</span>
+  <span><i></i>free; dashed: never used</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Ten slots at five moments. At the start of frame 10, slots 4 and 8 are free and 9 was never used. Freeing T2 makes slot 2 wait. T10, T11 and T12 take slots 8, 4 and 9. In frame 11 slot 2 still waits, so T13 finds no slot. In frame 12 slot 2 is free, and T13 takes it.">
+    <text x="215" y="20" class="mid small t-faint">0</text><text x="255" y="20" class="mid small t-faint">1</text><text x="295" y="20" class="mid small t-faint">2</text><text x="335" y="20" class="mid small t-faint">3</text><text x="375" y="20" class="mid small t-faint">4</text><text x="415" y="20" class="mid small t-faint">5</text><text x="455" y="20" class="mid small t-faint">6</text><text x="495" y="20" class="mid small t-faint">7</text><text x="535" y="20" class="mid small t-faint">8</text><text x="575" y="20" class="mid small t-faint">9</text>
+    <text x="610" y="20" class="small">free list</text><text x="690" y="20" class="small">counter</text>
+
+    <text x="16" y="48" class="small">Frame 10 starts</text>
+    <path d="M197,30h36v28h-36zM237,30h36v28h-36zM277,30h36v28h-36zM317,30h36v28h-36zM397,30h36v28h-36zM437,30h36v28h-36zM477,30h36v28h-36z" class="mem"/>
+    <path d="M357,30h36v28h-36zM517,30h36v28h-36z" class="box"/>
+    <rect x="557" y="30" width="36" height="28" class="ghost"/>
+    <text x="295" y="48" class="mid small">T2</text>
+    <text x="610" y="48" class="mono">[4, 8]</text><text x="706" y="48" class="mono">9</text>
+
+    <text x="16" y="94" class="small">Free T2</text>
+    <path d="M197,76h36v28h-36zM237,76h36v28h-36zM317,76h36v28h-36zM397,76h36v28h-36zM437,76h36v28h-36zM477,76h36v28h-36z" class="mem"/>
+    <rect x="277" y="76" width="36" height="28" class="accent"/>
+    <path d="M357,76h36v28h-36zM517,76h36v28h-36z" class="box"/>
+    <rect x="557" y="76" width="36" height="28" class="ghost"/>
+    <text x="295" y="94" class="mid small">waits</text>
+    <text x="610" y="94" class="mono">[4, 8]</text><text x="706" y="94" class="mono">9</text>
+
+    <text x="16" y="140" class="small">Add T10, T11, T12</text>
+    <path d="M197,122h36v28h-36zM237,122h36v28h-36zM317,122h36v28h-36zM357,122h36v28h-36zM397,122h36v28h-36zM437,122h36v28h-36zM477,122h36v28h-36zM517,122h36v28h-36zM557,122h36v28h-36z" class="mem"/>
+    <rect x="277" y="122" width="36" height="28" class="accent"/>
+    <text x="295" y="140" class="mid small">waits</text>
+    <text x="375" y="140" class="mid small">T11</text><text x="535" y="140" class="mid small">T10</text><text x="575" y="140" class="mid small">T12</text>
+    <text x="610" y="140" class="mono">[ ]</text><text x="702" y="140" class="mono">10</text>
+
+    <text x="16" y="186" class="small">Frame 11: add T13</text>
+    <path d="M197,168h36v28h-36zM237,168h36v28h-36zM317,168h36v28h-36zM357,168h36v28h-36zM397,168h36v28h-36zM437,168h36v28h-36zM477,168h36v28h-36zM517,168h36v28h-36zM557,168h36v28h-36z" class="mem"/>
+    <rect x="277" y="168" width="36" height="28" class="accent"/>
+    <text x="295" y="186" class="mid small">waits</text>
+    <text x="610" y="186" class="small t-bad">T13 is refused: array full</text>
+
+    <text x="16" y="232" class="small">Frame 12: add T13</text>
+    <path d="M197,214h36v28h-36zM237,214h36v28h-36zM277,214h36v28h-36zM317,214h36v28h-36zM357,214h36v28h-36zM397,214h36v28h-36zM437,214h36v28h-36zM477,214h36v28h-36zM517,214h36v28h-36zM557,214h36v28h-36z" class="mem"/>
+    <rect x="274" y="211" width="42" height="34" rx="3" class="hot"/>
+    <text x="295" y="232" class="mid small">T13</text>
+    <text x="610" y="232" class="mono">[ ]</text><text x="702" y="232" class="mono">10</text>
+    <text x="16" y="262" class="small t-faint">Frame 12 starts when the GPU has finished frame 10, the frame that freed slot 2.</text>
+  </svg>
+  <figcaption>The last slot that was freed is used first, so T10 gets slot 8, not 4. When the list is empty, the counter gives slot 9.</figcaption>
+</figure>
+
+<p>In frame 11 only 9 textures are alive, and the array has 10 slots. Still there is no room, because slot 2 waits for the GPU. So the array needs room for the slots that wait too:</p>
+
+<pre><code class="lang-text">F = frames in flight
+slots needed = textures alive + textures freed in the last F frames
+             = 10 + 1 = 11     to add T13 at once, in frame 10</code></pre>
+
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
+
+<p>With classic binding, the driver knows which textures a draw uses. Now only the shader knows. So nobody checks a number, a lifetime or an image layout for you.</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two materials meet along a slanted edge. Along the edge, small blocks show the texture of the other material.">
+      <rect x="20" y="12" width="200" height="106" class="mem"/>
+      <polygon points="140,12 220,12 220,118 80,118" class="shader"/>
+      <path d="M126,24h10v10h-10zM112,48h10v10h-10zM118,38h8v8h-8zM98,72h10v10h-10zM84,96h10v10h-10zM92,86h8v8h-8z" class="bad"/>
+      <text x="60" y="40" class="mid small">brick</text><text x="180" y="90" class="mid small">grass</text>
+    </svg>
+    <h4>Wrong pixels where two materials meet</h4>
+    <p>On some GPUs only. An index that differs between pixels is not marked, so one thread's texture serves the whole wave.</p>
+    <p class="cost"><b>Fix:</b> mark the index as non-uniform (<a href="#non-uniform">section 4</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shader reads slot 6 of the array, which is empty.">
+      <rect x="70" y="10" width="100" height="28" rx="14" class="shader"/><text x="120" y="28" class="mid mono">textures[6]</text>
+      <path d="M15,74h32v34h-32zM51,74h32v34h-32zM87,74h32v34h-32zM195,74h32v34h-32z" class="mem"/>
+      <path d="M123,74h32v34h-32z" class="ghost"/>
+      <rect x="159" y="74" width="32" height="34" class="bad"/><text x="175" y="96" class="mid title t-bad">?</text>
+      <path d="M130,38 L170,70" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="31" y="124" class="mid small t-faint">2</text><text x="175" y="124" class="mid small t-bad">6: never written</text>
+    </svg>
+    <h4>Black, garbage, or a lost device</h4>
+    <p>A shader reads a slot that was never written. An empty slot is allowed only when nothing reads it.</p>
+    <p class="cost"><b>Fix:</b> a "none" number with a branch, or default textures (<a href="#defaults">section 7</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A new record is filled with zeros, so its texture number is 0. Slot 0 holds the grass texture, so a plain rock is drawn with grass.">
+      <rect x="10" y="14" width="112" height="40" rx="4" class="mem"/>
+      <text x="66" y="30" class="mid small">rock, no texture</text><text x="66" y="47" class="mid mono">0</text>
+      <path d="M66,54 V74" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="36" y="78" width="60" height="34" class="mem"/><text x="66" y="99" class="mid small">grass</text>
+      <text x="66" y="126" class="mid small t-faint">slot 0</text>
+      <line x1="126" y1="70" x2="152" y2="70" class="arrow" marker-end="url(#ah)"/>
+      <polygon points="160,104 170,54 196,36 222,60 230,104" class="bad"/>
+      <text x="195" y="84" class="mid small">grass?</text>
+    </svg>
+    <h4>Plain objects show the first texture</h4>
+    <p>The record says 0 for "no texture", but slot 0 is a real texture like the others.</p>
+    <p class="cost"><b>Fix:</b> a "none" value that is never a slot, or keep slot 0 for a white texture.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The GPU still draws frame 9 with slot 4, and in the same moment the CPU writes a new texture into slot 4.">
+      <rect x="10" y="12" width="100" height="26" rx="4" class="gpu"/><text x="60" y="29" class="mid small">frame 9 reads 4</text>
+      <rect x="130" y="12" width="100" height="26" rx="4" class="cpu"/><text x="180" y="29" class="mid small">new texture → 4</text>
+      <path d="M60,38 L104,72" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <path d="M180,38 L136,72" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="90" y="76" width="60" height="38" rx="4" class="bad"/><text x="120" y="99" class="mid small">slot 4</text>
+    </svg>
+    <h4>An object flickers when something loads</h4>
+    <p>A slot was freed and used again at once, while an older frame still read it.</p>
+    <p class="cost"><b>Fix:</b> a retire list (<a href="#slot-lifetime">section 6</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The texture of slot 4 was destroyed long ago and the slot now holds the sky. The wall's record still says 4, so the wall shows the sky.">
+      <rect x="10" y="14" width="90" height="40" rx="4" class="mem"/>
+      <text x="55" y="30" class="mid small">wall's record</text><text x="55" y="47" class="mid mono">4</text>
+      <path d="M100,34 H136" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="140" y="14" width="90" height="40" rx="4" class="mem"/>
+      <text x="185" y="30" class="mid small">slot 4</text><text x="185" y="47" class="mid small">now the sky</text>
+      <rect x="50" y="72" width="140" height="46" class="bad"/>
+      <text x="120" y="99" class="mid small">a wall with clouds</text>
+    </svg>
+    <h4>An object keeps a wrong texture</h4>
+    <p>The retire list worked, but a record still names the old slot. This does not go away after a few frames.</p>
+    <p class="cost"><b>Fix:</b> change every record that uses a texture before you free it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A pass has drawn into an image. The next pass samples it through the array, but the image is still in the layout for drawing.">
+      <rect x="10" y="14" width="70" height="36" rx="6" class="gpu"/><text x="45" y="36" class="mid small">pass 1</text>
+      <rect x="160" y="14" width="70" height="36" rx="6" class="gpu"/><text x="195" y="36" class="mid small">pass 2</text>
+      <path d="M80,32H156" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="120" y="24" class="mid small t-bad">no barrier</text>
+      <rect x="50" y="74" width="140" height="42" rx="4" class="bad"/>
+      <text x="120" y="92" class="mid small">image, still in the</text><text x="120" y="107" class="mid small">layout for drawing</text>
+    </svg>
+    <h4>Corrupt texels in a pass's result</h4>
+    <p>The driver cannot see that the next draw samples this image, and the API's checks may miss it too.</p>
+    <p class="cost"><b>Fix:</b> put a <a href="gpu-sync.html">barrier</a> after the pass that writes it, for every image that a shader may reach.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">12</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A game keeps 990 textures in an array of 1,000 slots. Each frame it frees 8 textures and loads 8 new ones, with 2 frames in flight. Is the array large enough?</summary>
+  <p>No. While frame <var>N</var> is recorded, the 8 slots freed in frame <var>N</var> and the 8 freed in frame <var>N</var> − 1 still wait. That makes 990 + 16 = 1,006 slots. The first frame works, and the second one finds no slot, so this bug shows only after a moment.</p>
+</details>
+
+<details class="quiz">
+  <summary>Frame 9 runs on the GPU. The program wants the wall to use slot 9 in place of slot 2 from frame 10 on. Both textures are loaded. Which memory must the program be careful with: the array or the record?</summary>
+  <p>The record. No slot changes, so the array is safe. But frame 9 still reads the wall's record. If the CPU writes the new number into the same bytes, a part of frame 9 can draw with it. So the record needs a copy for each frame in flight, or a copy command between the frames. Slot 2 may be freed only after no record names it.</p>
+</details>
+
+<details class="quiz">
+  <summary>A renderer draws each material with a number from the draw's record, and it is correct without any mark. You move the shading into one compute pass over the whole screen, which reads the material of each pixel. It looks right on your GPU. Is it?</summary>
+  <p>Not for sure. Before, all pixels of a draw used the same number. Now the threads of one wave are neighbouring pixels, and they can have different materials. The index must be marked as non-uniform. Your GPU may load a descriptor for each thread anyway and hide the mistake. Another one shows wrong pixels where two materials meet.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
+
+<p>A renderer has one bindless set, bound once per pass. It has <code>RendererConfig::maxBindlessTextures</code> slots, 16384 by default. A texture gets its slot when a material or a pass first needs it, and keeps it until it is destroyed. The rows of the material table hold the numbers.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="A TextureHandle goes to addBindlessTexture, which calls updateBindlessDescriptorSet. That takes a freed slot, or else nextBindlessTextureIndex, writes the descriptor there and returns the slot, which RenderContext stores with the texture. Later writeMaterialRow calls convertToGfxMaterial, which asks getBindlessTextureIndex for each texture and writes the slot numbers into the MaterialData row. fragMain reads the row and samples getTexture of that slot, which is gTextures at that slot on Vulkan.">
@@ -713,187 +874,79 @@ free(slot):
     <line x1="490" y1="234" x2="518" y2="234" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="520" y="212" width="220" height="44" rx="22" class="shader"/>
     <text x="630" y="232" class="mid mono">fragMain</text>
-    <text x="630" y="248" class="mid mono small">getTexture(index).Sample(uv)</text>
+    <text x="630" y="248" class="mid mono small">getTexture(index)</text>
     <line x1="630" y1="212" x2="630" y2="94" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
     <text x="638" y="160" class="small">reads the</text>
     <text x="638" y="174" class="small">descriptor</text>
 
   </svg>
-  <figcaption>Two lookups: handle → slot on the CPU (an array at the handle's index), slot → descriptor on the GPU (the array). With no slot, <code>getBindlessTextureIndex</code> returns <code>UINT32_MAX</code>, the same value as <code>INVALID_TEXTURE_INDEX</code>, and <code>hasTexture</code> in the shader skips the sample. The row reaches the GPU through <code>syncGpuScene</code>, like every table row.</figcaption>
+  <figcaption>Two lookups: handle → slot on the CPU, slot → descriptor on the GPU. A texture that has no slot gives <code>UINT32_MAX</code>, which is the shader's <code>INVALID_TEXTURE_INDEX</code>.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>One index, four backends</h3>
+
+<p>Shaders never touch the array itself. They call <code>getTexture(index)</code> from <code>shaders/lib/gpuPtr.slang</code>, and each backend finds the texture in its own way. The CPU gets the index from <code>getBindlessTextureIndex</code>: the slot in the low 16 bits, and above it the bits that the backend adds for the sampler (<code>rhi::Sampler::textureIndexBits</code>).</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The array</td><td>one large binding in one set</td><td>Binding 0 of set 0: <code>RendererConfig::maxBindlessTextures</code> <code>COMBINED_IMAGE_SAMPLER</code>s (16384 by default), visible to every stage (<code>ShaderType::ALL</code>). Made once by <code>RenderContext::initialize</code>, lowered with a warning to what the device allows (Vulkan: <samp>maxDescriptorSetUpdateAfterBindSampledImages</samp> and <samp>Samplers</samp>, per stage too, and a stage's resources less the storage images of binding 1) and to <code>MAX_BINDLESS_TEXTURES</code> (65536: a slot fits 16 bits); <code>getBindlessTextureCapacity</code> gives the count, and so does the renderer's <code>getConfig</code>. <code>shaders/lib/gpuPtr.slang</code> declares the array once for every shader that includes it or <code>core.slang</code>: <code>Sampler2D gTextures[]</code> with <code>[[vk::binding(0, 0)]]</code>, and on the same binding <code>gCubeTextures</code> for the slots that hold a cube (a point light's shadow, an environment's cubes), <code>gMsTextures</code> and <code>gMsDepthTextures</code> for multisampled colors and depths. A slot is read only through the declaration that matches its view. Every shader reads them through <code>getTexture</code>, <code>getCubeTexture</code>, <code>getMsTexture</code> and <code>getMsDepthTexture</code>, which on D3D12 read the descriptor heap instead (<a href="portable-gpu-references.html#per-target">portable GPU references</a>), never through the arrays; a function that takes a texture takes a <code>BindlessTexture</code> or <code>BindlessCubeTexture</code>.</td></tr>
-  <tr><td>Storage images</td><td>one more array, of images shaders write</td><td>Binding 1 of the same set: <code>MAX_BINDLESS_STORAGE_IMAGES</code> = 1024 <code>STORAGE_IMAGE</code>s (<code>BindlessDescriptorSetLayoutDesc::storageImageCount</code>, checked against the device at startup), with the same flags. Each slot is one mip of a <code>SAMPLED_STORAGE</code> texture, written with <code>RenderContext::updateBindlessStorageImage</code> in the <code>GENERAL</code> layout; it is declared with its format, <code>[format("rgba16f")] RWTexture2DArray&lt;float4&gt; gStorageImages[]</code>, in <code>gpuPtr.slang</code> and read through <code>getStorageImage</code>. The first <code>RESERVED_STORAGE_IMAGES</code> (32) are the environment bake's, which rewrites the same slots for every bake, after the frames that used them are done (<a href="image-based-lighting.html#in-rasm">Image-based lighting</a>). The others go to the colors of storage render targets, one each for the target's life, given back when a graph's transient target is destroyed (<a href="bloom.html#in-rasm">Bloom</a>). On Direct3D 12 the set is the shader-visible heap: the textures' slots are its first 65,536 slots, and the storage images follow from <code>STORAGE_IMAGE_HEAP_BASE</code>, which DXIL's <code>getStorageImage</code> adds (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</td></tr>
-  <tr><td>Features</td><td>section 4</td><td>All but the variable count are required at device creation, plus update-after-bind for storage images. The binding has <code>VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT</code> and <code>VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT</code>; the layout and pool have the matching update-after-bind flags. The variable count is not used: the size is fixed when the layout is made.</td></tr>
-  <tr><td>Pipeline layout</td><td>one for every shader</td><td>One, made with the set layout (<code>createPipelineLayout</code>, called from <code>VulkanDevice::createBindlessDescriptorSetLayout</code>) and destroyed with it: the set and one <code>PUSH_CONSTANTS_SIZE</code> range that the vertex, fragment and compute stages all see, and the task and mesh stages where the device has mesh shaders. Every pipeline, graphics, mesh or compute, uses it, so the set stays bound across pipeline changes and <code>RenderContext::pushConstants</code> needs no stage.</td></tr>
-  <tr><td>Non-uniform indexing</td><td>mark per-pixel indices</td><td>Nothing is marked. The index comes from the draw's instance row (<code>materialIndex</code>, passed with <code>nointerpolation</code>), so it is the same for every pixel of one draw, and each draw of the indirect call is its own group. Other users index with a push constant (<code>01_render_graph</code>, <code>toneMap.slang</code>) or a <code>SceneData</code> field (<code>hiz.slang</code>).</td></tr>
-  <tr><td>Slot allocation</td><td>counter + free list</td><td>The same: <code>freeBindlessSlots</code>, then the counter <code>nextBindlessTextureIndex</code>, in <code>RenderContext</code>. A texture holds one slot: asked again, it returns it unchanged, since a frame in flight may sample it (another sampler is an error). A caller may name a slot; the texture that held it loses it, and the counter moves past it. What <code>updateBindlessDescriptorSet</code> and <code>getBindlessTextureIndex</code> return is the index a shader passes to <code>getTexture</code>: the slot ORed with the sampler's <code>rhi::Sampler::textureIndexBits</code>, which are 0 on Vulkan, so there the index is the slot (<code>D70</code>).</td></tr>
-  <tr><td>Freeing, retire list</td><td>section 6</td><td>The same: <code>RenderContext::destroyTexture</code> gives the image and the slot to the release queue, which frees them once the GPU has finished every frame that may sample them (<a href="resource-lifetime.html#in-rasm">deferred destruction</a>). <code>Renderer::destroyTexture</code> first removes the texture from every material that has it, so no row keeps the slot number. A render target that is rebuilt (on resize) or placed again keeps its slots: the device is idle then, and the new textures take the old slots. Dear ImGui's replaced textures go the same way.</td></tr>
-  <tr><td>Missing textures</td><td>"none" value or default textures</td><td>The "none" value: <code>INVALID_TEXTURE_INDEX</code> (0xFFFFFFFF) and a branch on <code>hasTexture</code>. No default textures. The shader uses the factor alone, which is the glTF rule. (The <i>default material</i> is a material, not a texture.)</td></tr>
-  <tr><td>Samplers</td><td>combined or separate</td><td>Combined. 18 shared samplers, one per <code>SamplerType</code>, picked when the slot is written (<code>LINEAR_REPEAT</code> by default). One handle has one slot, so a glTF image used with two samplers is uploaded twice.</td></tr>
-  <tr><td>Placeholder while loading</td><td>gray or checker</td><td>None. A texture from <code>loadTexture</code> may get a slot before its pixels exist, but an entity is not drawn until every texture of its materials is loaded, so the empty image is never read.</td></tr>
-  <tr><td>Descriptor buffers</td><td>section 9</td><td>Not used.</td></tr>
+  <tr><th>Backend</th><th>The high 16 bits</th><th>What <code>getTexture</code> reads</th></tr>
+  <tr><td>Vulkan</td><td>0: the index is the slot</td><td><code>gTextures[index]</code>, binding 0 of set 0: an image with its sampler</td></tr>
+  <tr><td><a href="d3d12.html#in-rasm">Direct3D 12</a></td><td>the sampler's slot in the sampler heap</td><td>the texture in the resource heap at the low half, and the sampler in the sampler heap at the high half. The first 65,536 slots of the resource heap are the textures'</td></tr>
+  <tr><td><a href="metal.html#in-rasm">Metal</a></td><td>the sampler's slot in a table of samplers</td><td>two resource IDs from one shared buffer</td></tr>
+  <tr><td><a href="webgpu.html#in-rasm">WebGPU</a></td><td>0</td><td>the slot of the pass's or the material's bind group that holds this index. A shader stage needs 39 sampled textures for it</td></tr>
 </table>
 </div>
 
-<h3>Who takes a slot</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Caller</th><th>Which textures</th><th>Sampler</th></tr>
-  <tr><td><code>createMaterial</code></td><td>each valid texture it gets that has no slot yet</td><td><code>LINEAR_REPEAT</code></td></tr>
-  <tr><td><code>updateMaterial</code></td><td>each valid texture of the new values that has no slot yet</td><td><code>LINEAR_REPEAT</code></td></tr>
-  <tr><td><code>loadMaterial</code> (glTF)</td><td>each uploaded image, once per image, sampler and color space</td><td>from the glTF sampler (<code>getGltfSamplerType</code>)</td></tr>
-  <tr><td><code>Renderer::setEnvironmentImage</code></td><td>an environment's image (<code>LINEAR_REPEAT</code>, since it wraps around) and its three cubes</td><td><code>LINEAR_CLAMP</code></td></tr>
-  <tr><td><code>Renderer::createEnvironments</code></td><td>the BRDF LUT, once</td><td><code>LINEAR_CLAMP</code></td></tr>
-  <tr><td><code>Renderer::getUiTexture</code></td><td>a loaded texture that has no slot yet, for <code>ImGui::Image</code></td><td><code>LINEAR_REPEAT</code></td></tr>
-  <tr><td>The UI (<code>buildUi</code>)</td><td>Dear ImGui's own textures</td><td><code>LINEAR_CLAMP</code></td></tr>
-  <tr><td><code>RenderContext::createRenderTarget</code></td><td>each color texture (of each frame slot's copy, with <code>history</code>); with <code>occlusionCulling</code> (always for a depth-only target or one with a <code>MOTION_FORMAT</code> color), also a <code>D32_SFLOAT</code> depth texture. A rebuilt or re-placed target keeps its slots.</td><td><code>LINEAR_CLAMP</code>, depth <code>NEAREST_CLAMP</code></td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Size</td><td>Lowered to what the device allows, with a warning, and at most <code>MAX_BINDLESS_TEXTURES</code> (65536), so that a slot fits in 16 bits.</td></tr>
+  <tr><td>Images that shaders write</td><td>Binding 1 of the same set, with <code>MAX_BINDLESS_STORAGE_IMAGES</code> (1024) slots, read with <code>getStorageImage</code>. The first 32 are kept for the <a href="image-based-lighting.html#in-rasm">environment bake</a>.</td></tr>
+  <tr><td>Features of section 4</td><td>All but the variable count. The size is fixed when the set's layout is made.</td></tr>
+  <tr><td>Non-uniform indices</td><td><code>getTexture</code> takes the index of a draw's own material, with no mark. <code>getTextureNonUniform</code> is for decals, particles and the colormaps of points. In the pixel shader of a mesh pipeline, <code>getTexture</code> marks the index too: one wave there may shade several draws.</td></tr>
+  <tr><td>Allocation and freeing</td><td>As in sections 5 and 6: <code>freeBindlessSlots</code>, then <code>nextBindlessTextureIndex</code>. The release queue is the retire list (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
+  <tr><td>No texture</td><td>The number <code>INVALID_TEXTURE_INDEX</code> (0xFFFFFFFF) and a branch, <code>hasTexture</code>. There are no default textures.</td></tr>
+  <tr><td>Samplers</td><td>18 shared ones, one for each <code>SamplerType</code>. A texture has one slot, so one sampler. An image that a glTF file uses with two samplers is uploaded twice.</td></tr>
+  <tr><td>Texture still loading</td><td>No placeholder. It may have a slot already, but RASM does not draw an entity until all of its textures are loaded (<a href="asset-streaming.html">streaming assets</a>).</td></tr>
 </table>
 </div>
 
-<p><code>loadTexture</code> and <code>Renderer::createTexture</code> do not take a slot. When every slot is held or waits for the GPU, <code>updateBindlessDescriptorSet</code> logs how many wait and names <code>RendererConfig::maxBindlessTextures</code>, and returns <code>UINT32_MAX</code>. <code>examples/17_streaming</code> pushes thousands of textures through the set, a few each frame, and a <a href="tile-streaming.html">tile streamer</a> counts the slots as one of its budgets.</p>
-
-<h3>A material that waits for its texture</h3>
-
-<p>The slot is written at once, but the texture may still be decoding on a worker thread (see <a href="asset-streaming.html">streaming assets</a>). The engine therefore keeps every entity that uses it out of the draw lists until the pixels arrive. Here is what happens when the app gives material <b>M</b> of entity <b>E</b> a new texture <b>T</b> that is still loading:</p>
-
-<div class="stepper">
-  <div class="step">
-    <h4>1. updateMaterial(M, values)</h4>
-    <svg viewBox="0 0 720 190" role="img" aria-label="updateMaterial gives T the next slot, 8, and rewrites M's row. T is still loading.">
-      <rect x="20"  y="30" width="210" height="110" rx="6" class="mem"/>
-      <rect x="16"  y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="125" y="52" class="mid title">M's row</text>
-      <text x="125" y="78" class="mid mono small">baseColorTextureIndex</text>
-      <text x="125" y="98" class="mid mono">2 → 8</text>
-      <text x="125" y="124" class="mid small">setRow: dirty in both slots</text>
-      <rect x="255" y="30" width="210" height="110" rx="6" class="cpu"/>
-      <text x="360" y="52" class="mid title">Entity E</text>
-      <text x="360" y="84" class="mid mono small">waitingForTextures</text>
-      <text x="360" y="104" class="mid mono">false</text>
-      <rect x="490" y="30" width="210" height="110" rx="6" class="mem"/>
-      <text x="595" y="52" class="mid title">E's scene draw list</text>
-      <text x="595" y="94" class="mid small">E's draws are in</text>
-      <text x="20" y="172" class="small">T had no slot, so addBindlessTexture gives it slot 8. T is not loaded yet, so the material counts as "textures loading".</text>
-    </svg>
-    <p><code>updateMaterial</code> copies the new values over the record, keeps the handle, and calls <code>writeMaterialRow</code>. The row index does not change, so no instance row changes.</p>
-  </div>
-
-  <div class="step">
-    <h4>2. refreshEntitiesAfterMaterialChange</h4>
-    <svg viewBox="0 0 720 190" role="img" aria-label="E now waits for textures and leaves the draw list.">
-      <rect x="20"  y="30" width="210" height="110" rx="6" class="mem"/>
-      <text x="125" y="52" class="mid title">M's row</text>
-      <text x="125" y="78" class="mid mono small">baseColorTextureIndex</text>
-      <text x="125" y="98" class="mid mono">8</text>
-      <rect x="255" y="30" width="210" height="110" rx="6" class="cpu"/>
-      <rect x="251" y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="360" y="52" class="mid title">Entity E</text>
-      <text x="360" y="84" class="mid mono small">waitingForTextures</text>
-      <text x="360" y="104" class="mid mono">true</text>
-      <text x="360" y="126" class="mid mono small">entitiesWaitingForTextures</text>
-      <rect x="490" y="30" width="210" height="110" rx="6" class="mem"/>
-      <rect x="486" y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="595" y="52" class="mid title">E's scene draw list</text>
-      <text x="595" y="84" class="mid small">marked for rebuild:</text>
-      <text x="595" y="104" class="mid small">next syncGpuScene,</text>
-      <text x="595" y="122" class="mid small">E's draws are out</text>
-      <text x="20" y="172" class="small">It checks every entity (it also runs when doubleSided changed, to fix the cull modes).</text>
-    </svg>
-    <p>E disappears from the image until T is ready. No frame ever samples slot 8 before T has pixels.</p>
-  </div>
-
-  <div class="step">
-    <h4>3. finishLoads: T is decoded</h4>
-    <svg viewBox="0 0 720 190" role="img" aria-label="finishLoads fills T and sets texturesFinished.">
-      <rect x="20"  y="30" width="210" height="110" rx="6" class="mem"/>
-      <rect x="16"  y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="125" y="52" class="mid title">Texture T</text>
-      <text x="125" y="84" class="mid small">fillTexture: pixels + mips</text>
-      <text x="125" y="104" class="mid mono small">isLoaded(T) = true</text>
-      <rect x="255" y="30" width="210" height="110" rx="6" class="cpu"/>
-      <rect x="251" y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="360" y="52" class="mid title">GpuScene</text>
-      <text x="360" y="84" class="mid mono small">texturesFinished</text>
-      <text x="360" y="104" class="mid mono">true</text>
-      <rect x="490" y="30" width="210" height="110" rx="6" class="mem"/>
-      <text x="595" y="52" class="mid title">E's scene draw list</text>
-      <text x="595" y="94" class="mid small">E's draws are still out</text>
-      <text x="20" y="172" class="small">finishLoads runs at the start of beginFrame, before syncGpuScene.</text>
-    </svg>
-    <p>The flag tells <code>syncGpuScene</code> that it is worth checking the waiting entities again.</p>
-  </div>
-
-  <div class="step">
-    <h4>4. syncGpuScene: E comes back</h4>
-    <svg viewBox="0 0 720 190" role="img" aria-label="syncGpuScene finds all of E's textures loaded, clears waitingForTextures and rebuilds the draw list with E.">
-      <rect x="20"  y="30" width="210" height="110" rx="6" class="mem"/>
-      <text x="125" y="52" class="mid title">M's row</text>
-      <text x="125" y="84" class="mid small">uploaded since step 1</text>
-      <text x="125" y="104" class="mid small">base color: slot 8</text>
-      <rect x="255" y="30" width="210" height="110" rx="6" class="cpu"/>
-      <rect x="251" y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="360" y="52" class="mid title">Entity E</text>
-      <text x="360" y="84" class="mid mono small">waitingForTextures</text>
-      <text x="360" y="104" class="mid mono">false</text>
-      <rect x="490" y="30" width="210" height="110" rx="6" class="mem"/>
-      <rect x="486" y="26" width="218" height="118" rx="8" class="hot"/>
-      <text x="595" y="52" class="mid title">E's scene draw list</text>
-      <text x="595" y="84" class="mid small">rebuilt: E's draws are in,</text>
-      <text x="595" y="104" class="mid small">now sampling T</text>
-      <text x="20" y="172" class="small">markDrawListsDirty marks only the scenes that hold E.</text>
-    </svg>
-    <p>From this frame on, E draws with T. Changing only factors (colors, roughness) never makes an entity wait.</p>
-  </div>
-</div>
+<p>Who takes a slot, and with which sampler, is listed in <a href="../api/materials.html#bindless">the API reference</a>. When no slot is left, <code>updateBindlessDescriptorSet</code> logs how many wait for the GPU and returns <code>UINT32_MAX</code>.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Set layout, pool and set</td><td><code>Engine::Engine</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Handle → slot</td><td><code>Renderer::addBindlessTexture</code>, <code>Renderer::getBindlessTextureIndex</code> in <code>src/renderer/renderer.cpp</code>; <code>RenderContext::getBindlessTextureIndex</code></td></tr>
-  <tr><td>Slot free list and counter, descriptor write, retire</td><td><code>RenderContext::updateBindlessDescriptorSet</code>, <code>RenderContext::destroyTexture</code> in <code>src/rhi/renderContext.cpp</code>; <code>VulkanDevice::updateBindlessTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>Layout flags and features</td><td><code>VulkanDevice::createBindlessDescriptorSetLayout</code>, <code>VulkanDevice::createDescriptorPool</code>, the device feature list in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>The samplers</td><td><code>samplerDesc</code>, <code>RenderContext::initialize</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Slot numbers into the row</td><td><code>convertToGfxMaterial</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Materials that take slots</td><td><code>Renderer::createMaterial</code>, <code>Renderer::updateMaterial</code>, <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
-  <tr><td>Waiting for textures</td><td><code>texturesLoaded</code>, <code>Renderer::refreshEntitiesAfterMaterialChange</code>, <code>Renderer::syncGpuScene</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Shader side</td><td><code>gTextures</code>, <code>gCubeTextures</code>, <code>gStorageImages</code> and <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code> in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code>; <code>fragMain</code> in <code>shaders/passes/rasm.slang</code>, <code>loadDepth</code> in <code>shaders/passes/hiz.slang</code></td></tr>
+  <tr><td>The set, the samplers, the slots</td><td><code>RenderContext::initialize</code>, <code>RenderContext::updateBindlessDescriptorSet</code>, <code>RenderContext::getBindlessTextureIndex</code>, <code>RenderContext::destroyTexture</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Vulkan's features, layout and write</td><td><code>VulkanDevice::createBindlessDescriptorSetLayout</code>, <code>VulkanDevice::updateBindlessTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
+  <tr><td>Slot numbers into a material's row</td><td><code>convertToGfxMaterial</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Materials that take slots</td><td><code>Renderer::createMaterial</code>, <code>Renderer::updateMaterial</code> in <code>src/assets/material.cpp</code>; <code>createImportTexture</code> in <code>src/assets/materialImport.cpp</code></td></tr>
+  <tr><td>The shaders' side</td><td><code>getTexture</code>, <code>getCubeTexture</code>, <code>getStorageImage</code> and the others in <code>shaders/lib/gpuPtr.slang</code>; <code>hasTexture</code>, <code>sampleBaseColor</code> in <code>shaders/lib/core.slang</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>"No texture" is <code>INVALID_TEXTURE_INDEX</code> in the row, never 0: slot 0 is a real texture. The shader must check <code>hasTexture</code> before it reads the slot (<code>getTexture</code>).</li>
-    <li>A shader that includes <code>core.slang</code> or <code>gpuPtr.slang</code> must not declare the bindless arrays again: they are declared there.</li>
-    <li>A texture index that may differ between the threads of a wave (a decal's, a particle emitter's, a colormap per point) is read with <code>getTextureNonUniform</code>, not <code>getTexture(NonUniformResourceIndex(i))</code>: on D3D12 the index is split into a texture and a sampler heap index, and the mark around the whole index does not reach them.</li>
-    <li>An image must be in the shader-read layout whenever a draw may sample its slot: the descriptor promises <code>VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL</code>. That is why <code>endPass</code> moves a render target's color attachment there (<code>B10</code>).</li>
-    <li>Do not rewrite a slot that a frame in flight may read. A destroyed texture's slot comes back through the release queue; a rebuilt render target rewrites its own slots with the device idle.</li>
-    <li>A new texture field in <code>gfx::Material</code> is a CPU↔GPU struct change: see <a href="struct-layout.html">struct layout</a>.</li>
-    <li>If an index ever comes from per-pixel data (a G-buffer, a decal list), mark it non-uniform.</li>
+    <li>Check <code>hasTexture</code> before <code>getTexture</code>. Never use 0 for "no texture": slot 0 is a real one.</li>
+    <li>Give shaders the index from <code>getBindlessTextureIndex</code>, not a bare slot. Only on Vulkan are they the same.</li>
+    <li>An index that may differ inside a wave is read with <code>getTextureNonUniform</code>, never with <code>getTexture(NonUniformResourceIndex(i))</code>. On Direct3D 12 the index is split in two, and the mark does not reach the parts.</li>
+    <li>A shader that includes <code>gpuPtr.slang</code> or <code>core.slang</code> does not declare the arrays again.</li>
+    <li>Destroy a texture with <code>Renderer::destroyTexture</code>. It takes the texture out of every material first. <code>RenderContext::destroyTexture</code> does not.</li>
+    <li>An image is in the shader-read layout whenever a draw may sample its slot. The render graph does this for its passes.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>A texture destroyed through <code>RenderContext::destroyTexture</code> directly, not <code>Renderer::destroyTexture</code>, stays in the materials that use it. The array size and the 256 materials are fixed at compile time (<code>D15</code>). No default textures. See also <a href="../api/materials.html#bindless">the bindless API</a>.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Vulkan specification, chapter "Resource Descriptors", and the <i>VK_EXT_descriptor_indexing</i> and <i>VK_EXT_descriptor_buffer</i> extension specifications.</li>
-  <li>Khronos, <i>Vulkan Guide</i>: the chapter on descriptor indexing.</li>
-  <li>Microsoft, <i>HLSL Shader Model 6.6</i>: "Dynamic Resources" (<samp>ResourceDescriptorHeap</samp>). <a href="d3d12.html#heaps">Direct3D 12</a> shows D3D12's heaps, the root signature, and one index for a texture and its sampler.</li>
-  <li>Matt Pettineo, <i>Bindless Texturing for Deferred Rendering and Decals</i> (2016).</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html">Resource Descriptors</a>, and the Vulkan Guide, <a href="https://docs.vulkan.org/guide/latest/extensions/VK_EXT_descriptor_indexing.html">VK_EXT_descriptor_indexing</a>: the five features, with examples.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/samples/latest/samples/extensions/descriptor_indexing/README.html">Descriptor indexing sample</a>: update after bind and non-uniform indexing in a small program.</li>
+  <li>Microsoft, <a href="https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html">Dynamic resources</a>: how a shader indexes the heaps of Direct3D 12.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/improving-cpu-performance-by-using-argument-buffers">Improving CPU performance by using argument buffers</a>.</li>
+  <li>Matt Pettineo, <a href="https://therealmjp.github.io/posts/bindless-texturing-for-deferred-rendering-and-decals/">Bindless texturing for deferred rendering and decals</a> (2016).</li>
 </ul>
 
 </main>

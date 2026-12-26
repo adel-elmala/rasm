@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mipmaps and Texture Sampling · RASM</title>
 <meta name="description" content="How texture sampling works: aliasing when a texture is shrunk, the mip chain and its memory cost, generating mips correctly, how the GPU picks a mip level from derivatives, nearest, bilinear, trilinear and anisotropic filtering, wrap modes, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/mipChain.cpp src/rhi/mipChain.h src/assets/meshImport.cpp src/assets/ktxImage.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/renderContext.cpp src/rhi/device.h src/assets/material.cpp src/assets/materialImport.cpp src/assets/texture.cpp include/rasm/render/resource.h shaders/lib/core.slang shaders/passes/hiz.slang">
+<meta name="rasm-sources" content="src/rhi/mipChain.cpp src/rhi/mipChain.h src/rhi/device.cpp src/rhi/device.h src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp src/assets/textureLoad.cpp src/assets/meshImport.cpp src/assets/ktxImage.cpp src/assets/materialImport.cpp src/renderer/taa.h include/rasm/render/resource.h shaders/lib/core.slang shaders/lib/decals.slang shaders/passes/hiz.slang">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -24,6 +24,7 @@
     <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
     <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
     <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
   </defs>
 </svg>
 
@@ -33,17 +34,22 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Mipmaps and texture sampling</h1>
-<p class="lead">When a pixel shader reads a texture, the GPU does not just fetch one texel. It works out how big the pixel is on the texture, picks a smaller copy of the texture that matches, and blends a few texels together. This page explains each step: why shrinking a texture flickers, how a mip chain fixes it, how mips are made, how the GPU chooses a level, and the filters and wrap modes that a sampler controls. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">When a pixel shader reads a texture, the GPU does not just fetch one texel. It works out how big the pixel is on the texture, picks a smaller copy of the texture that matches, and blends a few texels together. This page explains each step, and the settings of a sampler that control it. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Why does a texture flicker far away and look like a smear on a flat road, and what do "trilinear" and "8× anisotropic" change about it?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (how a surface gets to the screen). <a href="color-spaces.html">Color spaces</a> explains the "linear light" of section 3.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>When one pixel covers many texels, a single sample picks one of them almost at random. The result flickers and shows patterns: <b>aliasing</b>.</li>
-    <li>A <b>mip chain</b> stores the texture again at 1/2, 1/4, 1/8 … of its size, each level filtered from the one above. It costs only <b>1/3 more memory</b>.</li>
-    <li>The GPU measures how fast the texture coordinates change between neighboring pixels (the <b>derivatives</b>) and picks the level <b>λ = log2(texels per pixel)</b>.</li>
-    <li><b>Bilinear</b> blends 4 texels inside one level; <b>trilinear</b> also blends two levels; <b>anisotropic</b> takes several samples along a stretched footprint.</li>
-    <li>Color mips must be averaged in <b>linear light</b>, not on the stored sRGB values.</li>
-    <li>The <b>wrap mode</b> decides what is read outside 0 to 1: repeat, mirror, or clamp.</li>
+    <li>When one pixel covers many texels, a single sample picks one of them almost at random. The image flickers: <b>aliasing</b>.</li>
+    <li>A <b>mip chain</b> stores the texture again at 1/2, 1/4, 1/8 … of its size. It costs only <b>1/3 more memory</b>.</li>
+    <li>The GPU measures how much the texture coordinates change from pixel to pixel, and picks the level <b>λ = log2(texels per pixel)</b>.</li>
+    <li><b>Bilinear</b> blends 4 texels of one level. <b>Trilinear</b> also blends two levels. <b>Anisotropic</b> takes several samples along a long, thin pixel.</li>
+    <li>The mips of a color texture must be averaged in <b>linear light</b>.</li>
+    <li>The <b>wrap mode</b> decides what is read outside 0 to 1.</li>
   </ul>
 </div>
 
@@ -136,7 +142,7 @@
   <figcaption>The texture holds more detail than the screen can show. That extra detail must be averaged away, not skipped. Each pixel's dot moves a little when the camera moves, so it jumps between dark and light texels. On a regular pattern this makes <b>moiré</b>: large false stripes.</figcaption>
 </figure>
 
-<p>The right color for a pixel is the <b>average</b> of all texels under it. But a far-away pixel may cover hundreds of texels, and averaging hundreds of texels for every pixel is far too slow. The fix is to do the averaging <b>once, ahead of time</b>.</p>
+<p>The right color for a pixel is the <b>average</b> of all texels under it. But that can be hundreds of texels, far too many to read for each pixel. So do the averaging <b>once, ahead of time</b>.</p>
 
 <h2 id="chain"><span class="n">2</span>The mip chain</h2>
 
@@ -168,28 +174,16 @@
 <div class="stats">
   <div><b>4/3</b><span>memory of the whole chain: 1/3 bigger than level 0 alone</span><small>1 + 1/4 + 1/16 + 1/64 + …</small></div>
   <div><b>11 levels</b><span>for a 1024 × 1024 texture</span><small>⌊log2(max(w, h))⌋ + 1</small></div>
+  <div><b>5.33 MiB</b><span>for all of them, at 4 bytes a texel</span><small>4 MiB · 4/3</small></div>
 </div>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Level</th><th>Size</th><th>Memory (4 bytes per texel)</th><th>A pixel at this level covers about</th></tr>
-  <tr><td>0</td><td>1024 × 1024</td><td>4 MiB</td><td>1 texel of level 0</td></tr>
-  <tr><td>1</td><td>512 × 512</td><td>1 MiB</td><td>2 × 2 texels of level 0</td></tr>
-  <tr><td>2</td><td>256 × 256</td><td>256 KiB</td><td>4 × 4</td></tr>
-  <tr><td>3</td><td>128 × 128</td><td>64 KiB</td><td>8 × 8</td></tr>
-  <tr><td>…</td><td>…</td><td>…</td><td>…</td></tr>
-  <tr><td>10</td><td>1 × 1</td><td>4 bytes</td><td>the whole texture</td></tr>
-  <tr><td colspan="2"><b>all 11 levels</b></td><td><b>5.33 MiB</b> (4 MiB × 4/3)</td><td></td></tr>
-</table>
-</div>
-
-<p>Sizes that are not a power of two work the same way: each level is the size above divided by 2, rounded down, but never below 1. A 1000 × 600 texture has 10 levels: 1000×600, 500×300, 250×150, 125×75, 62×37, 31×18, 15×9, 7×4, 3×2, 1×1. Rounding down means a level does not cover exactly 2×2 texels at the edges, which a good filter takes into account.</p>
+<p>Other sizes work the same way: each level is half of the one above, rounded down, but never below 1. A 1000 × 600 texture has 10 levels: 1000×600, 500×300, 250×150, 125×75, 62×37 and so on, down to 1×1.</p>
 
 <h2 id="making"><span class="n">3</span>Making the mips</h2>
 
 <h3>The filter</h3>
 
-<p>The simplest filter is the <b>box filter</b>: each new texel is the plain average of the 2×2 texels above it. It is fast and good enough for many textures. Wider filters look at more texels and give sharper, cleaner results. Each picture shows one row of texels and the weight each texel gets:</p>
+<p>The simplest filter is the <b>box filter</b>: each new texel is the plain average of the 2×2 texels above it. Wider filters look at more texels. Each picture shows one row of texels and the weight that each texel gets:</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -219,7 +213,7 @@
       <path d="M20,104H220V120H20ZM45,104V120M70,104V120M95,104V120M120,104V120M145,104V120M170,104V120M195,104V120" class="mem"/>
     </svg>
     <h4>Mitchell–Netravali, Kaiser, Lanczos</h4>
-    <p>4 to 8 texels per output, with small negative weights at the sides.</p>
+    <p>8 to 12 texels per output, with small negative weights at the sides.</p>
     <p class="cost">Sharper, less aliasing; Lanczos can add faint halos</p>
   </div>
 </div>
@@ -238,8 +232,8 @@
       <line x1="168" y1="84" x2="192" y2="86" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>From the level above</h4>
-    <p>Fast.</p>
-    <p class="cost">Small errors add up</p>
+    <p>Each step is small.</p>
+    <p class="cost">Fast, but small errors add up</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Four levels in a row. Three arrows start at level 0, one to each smaller level.">
@@ -252,8 +246,8 @@
       <path d="M40,39 C80,-8 195,2 199,80" class="arrow" marker-end="url(#ah)"/>
     </svg>
     <h4>From level 0 directly</h4>
-    <p>Better.</p>
-    <p class="cost">More work for the small levels</p>
+    <p>Each level sees the original texels.</p>
+    <p class="cost">Better, but more work for the small levels</p>
   </div>
 </div>
 
@@ -268,14 +262,14 @@
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A 2 by 2 block with the stored values 0, 255, 255, 0 becomes one texel with the value 128, which shows 21 percent of the light.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A 2 by 2 block with the stored values 0, 255, 255, 0 becomes one texel with the value 128, which shows 22 percent of the light.">
       <rect x="20" y="30" width="40" height="40" class="box"/><text x="40" y="55" class="mid mono">0</text>
       <rect x="60" y="30" width="40" height="40" class="box"/><text x="80" y="55" class="mid mono">255</text>
       <rect x="20" y="70" width="40" height="40" class="box"/><text x="40" y="95" class="mid mono">255</text>
       <rect x="60" y="70" width="40" height="40" class="box"/><text x="80" y="95" class="mid mono">0</text>
       <line x1="108" y1="70" x2="150" y2="70" class="arrow bad" marker-end="url(#ah-bad)"/>
       <rect x="154" y="45" width="50" height="50" class="bad"/><text x="179" y="75" class="mid mono">128</text>
-      <text x="214" y="66" class="title t-bad">21% of</text>
+      <text x="214" y="66" class="title t-bad">22% of</text>
       <text x="214" y="84" class="title t-bad">the light</text>
     </svg>
     <h4>Average the stored numbers</h4>
@@ -296,8 +290,6 @@
     <p>Decode to linear: 0, 1, 1, 0. Average: 0.5. Encode: 0.735 → 188. The true average.</p>
   </div>
 </div>
-
-<p>With the wrong average, a fine black-and-white pattern turns visibly darker as it moves away. With the right one, its brightness stays the same.</p>
 
 <h3>Textures that are not plain color</h3>
 
@@ -377,7 +369,7 @@
       <text x="120" y="112" class="mid small">all levels in the file</text>
     </svg>
     <h4>Offline, in the asset tool</h4>
-    <p>Store all levels in the file (KTX2, DDS), often block-compressed. Good for shipping games and apps.</p>
+    <p>Store all levels in the file (KTX2, DDS), often block-compressed. Good for a finished game or app.</p>
     <p class="cost">None at load time; best filters</p>
   </div>
   <div class="vcard">
@@ -432,14 +424,14 @@
       <line x1="96" y1="76" x2="156" y2="115" class="arrow shader" marker-end="url(#ah-shader)"/>
     </svg>
     <h4>GPU, compute</h4>
-    <p>One shader makes many levels at once (single-pass downsamplers). Good for many textures per frame and depth pyramids.</p>
+    <p>One shader makes many levels at once (single-pass downsamplers). Good for textures that change every frame.</p>
     <p class="cost">Fast; any filter</p>
   </div>
 </div>
 
 <h2 id="lod"><span class="n">4</span>How the GPU picks a level</h2>
 
-<p>The GPU must know how many texels one pixel covers. It finds out from the neighbors. Pixel shaders always run in blocks of <b>2×2 pixels</b> (a <b>quad</b>). Every pixel of the quad computes its texture coordinate <var>uv</var>, and the GPU subtracts them: the difference between horizontal neighbors is ∂<var>uv</var>/∂<var>x</var>, between vertical neighbors ∂<var>uv</var>/∂<var>y</var>. These are the <b>derivatives</b>.</p>
+<p>The GPU must know how many texels one pixel covers. It finds out from the neighbours. Pixel shaders always run in blocks of <b>2×2 pixels</b> (a <b>quad</b>). Every pixel of the quad computes its texture coordinate <var>uv</var>, and the GPU subtracts them: the difference between horizontal neighbours is ∂<var>uv</var>/∂<var>x</var>, between vertical neighbours ∂<var>uv</var>/∂<var>y</var>. These are the <b>derivatives</b>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="Left: a 2 by 2 quad of pixels with their uv values. Going right, u grows by 0.002; going down, v grows by 0.002. Middle: in texel space of a 1024 texture, one pixel's footprint is a square of 2.048 by 2.048 texels of level 0, so lambda is log2 of 2.048, about 1.03. Right: on level 1, whose texels are twice as big, the same footprint is about one texel.">
@@ -472,7 +464,7 @@
     <rect x="625" y="115" width="51" height="51" class="hot"/>
     <text x="650" y="262" class="mid small">about 1 texel</text>
   </svg>
-  <figcaption>The derivatives are free: the 4 pixels of a quad run together, so each one can see its neighbors' values. Level 1 has texels twice as big: one of them is about one pixel. That is the match.</figcaption>
+  <figcaption>The derivatives are free: the 4 pixels of a quad run together, so each one can see its neighbours' values. The numbers are for a texture of 1024 × 1024 texels.</figcaption>
 </figure>
 
 <div class="stats">
@@ -491,7 +483,7 @@
 λ ≤ 0   magnification: use level 0 with the magnification filter
 λ > 0   minification: use level λ with the minification filter</code></pre>
 
-<p>Each step of λ by 1 is one level, because each level halves the size. λ is rarely a whole number; what happens with the fraction is the <b>mip filter</b> (<a href="#filters">section 5</a>). The <b>bias</b> shifts every choice: a negative bias makes textures sharper (and noisier), a positive one blurrier.</p>
+<p>Each step of λ by 1 is one level, because each level halves the size. λ is rarely a whole number. What happens with the fraction is the <b>mip filter</b> (<a href="#filters">section 5</a>). The <b>bias</b> shifts every choice: a negative one makes textures sharper but less steady, a positive one blurrier.</p>
 
 <div class="split">
   <div class="bad">
@@ -508,7 +500,7 @@
       <text x="160" y="130" class="mid small t-bad">∂uv/∂x = ?</text>
     </svg>
     <h4>Derivatives can break</h4>
-    <p>The neighbors must run the same code. Inside an <code class="lang-text">if</code> that differs between the 4 pixels of a quad, some neighbors do not compute <var>uv</var>, and the derivative is undefined. A jump in <var>uv</var> also breaks it: at the seam of a texture atlas, or where <var>uv</var> wraps from 0.99 to 0.01, the GPU sees a huge change and picks the smallest level, which shows as a thin line of wrong color. A pixel that a <code class="lang-text">discard</code> killed has left its quad too; a <b>demote</b> keeps it as a helper that still computes <var>uv</var>.</p>
+    <p>The neighbours must run the same code. Inside an <code class="lang-text">if</code> that differs between the 4 pixels, some of them do not compute <var>uv</var>, and the derivative is undefined. A jump also breaks it: where <var>uv</var> goes from 0.99 to 0.01, the GPU sees a huge change and picks the smallest level.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 140" role="img" aria-label="A mip chain of four levels. One level is marked: the shader chose it by number.">
@@ -525,8 +517,8 @@
       <text x="212" y="56" class="small">the shader names</text>
       <text x="212" y="72" class="small">the level itself</text>
     </svg>
-    <h4>When there are no neighbors</h4>
-    <p>Compute shaders and vertex shaders have no quads, so they have no automatic derivatives. There the shader names the level itself: <samp>SampleLevel(uv, lod)</samp>, or passes its own derivatives: <samp>SampleGrad(uv, ddx, ddy)</samp>. A plain <samp>Load(x, y, level)</samp> reads one texel with no filter at all.</p>
+    <h4>When there are no neighbours</h4>
+    <p>Vertex shaders, and most compute shaders, have no quads. There the shader names the level itself, <samp>SampleLevel(uv, lod)</samp>, or passes its own derivatives, <samp>SampleGrad(uv, ddx, ddy)</samp>.</p>
   </div>
 </div>
 
@@ -600,7 +592,7 @@ y = 0.6 · 4 − 0.5 = 1.9     between texels 1 and 2, 90% of the way
       <circle cx="40" cy="90" r="4" class="mem"/><circle cx="80" cy="40" r="4" class="mem"/><circle cx="120" cy="70" r="4" class="mem"/><circle cx="160" cy="30" r="4" class="mem"/><circle cx="200" cy="100" r="4" class="mem"/>
     </svg>
     <h4>Bilinear</h4>
-    <p>Blend the 4 texel centers around the point. The weights add up to 1. Smooth, but a level is still chosen for the whole sample, so a visible line appears where λ crosses a whole number.</p>
+    <p>Blend the 4 texel centers around the point. The weights add up to 1. The result is smooth inside one level.</p>
     <p class="cost">4 reads</p>
   </div>
 </div>
@@ -642,17 +634,11 @@ y = 0.6 · 4 − 0.5 = 1.9     between texels 1 and 2, 90% of the way
   <tr><th>Min filter</th><th>Mip filter</th><th>Common name</th><th>Reads</th><th>Look</th></tr>
   <tr><td>nearest</td><td>none (level 0 only)</td><td>point</td><td>1</td><td>sharp, aliases when far</td></tr>
   <tr><td>linear</td><td>none</td><td>bilinear, no mips</td><td>4</td><td>smooth up close, aliases when far</td></tr>
-  <tr><td>nearest</td><td>nearest</td><td>point, mipmapped</td><td>1</td><td>blocky, no shimmer</td></tr>
+  <tr><td>nearest</td><td>nearest</td><td>point, mipmapped</td><td>1</td><td>blocky, very little shimmer</td></tr>
   <tr><td>linear</td><td>nearest</td><td>bilinear</td><td>4</td><td>smooth, visible lines between levels</td></tr>
-  <tr><td>linear</td><td>linear</td><td><b>trilinear</b></td><td>8</td><td>smooth, no lines</td></tr>
+  <tr><td>linear</td><td>linear</td><td><b>trilinear</b></td><td>8</td><td>smooth, no lines, blurry at a slant</td></tr>
 </table>
 </div>
-
-<p>Try the five rows of the table on a real floor. The picture below computes every pixel the way a GPU does: its <var>uv</var>, the derivatives from its neighbors, λ, then the filter.</p>
-
-<figure class="lab" data-lab="floor-filter" data-title="Filter a floor">
-  <figcaption>Start with <b>point</b> and look at the far end while the floor moves. Then go through the filters from left to right. Turn on <b>Color each level</b> to see which level each pixel reads, and compare "bilinear + mips" with "trilinear".</figcaption>
-</figure>
 
 <h2 id="anisotropic"><span class="n">6</span>Anisotropic filtering</h2>
 
@@ -685,16 +671,24 @@ y = 0.6 · 4 − 0.5 = 1.9     between texels 1 and 2, 90% of the way
     <circle cx="630" cy="210" r="10" class="gpu"/>
     <text x="630" y="252" class="mid small">level from the short side: sharp</text>
   </svg>
-  <figcaption>Green: the area each sample averages. Orange: the area the pixel really covers.</figcaption>
+  <figcaption>Many small samples in a row have the shape of the pixel. One big sample does not.</figcaption>
 </figure>
 
-<p>The usual rule (from the anisotropic filtering extension that most GPUs follow):</p>
+<p>GPUs may do this in their own way. This is the usual rule:</p>
 
 <pre><code class="lang-text">ρmax = max(ρx, ρy)      ρmin = min(ρx, ρy)
 N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
 λ    = log2( ρmax / N )                            level of each sample</code></pre>
 
-<p>Each of the <var>N</var> samples is itself trilinear, so 16× anisotropy can mean up to 128 texel reads. GPUs are good at this, and they take fewer samples where the footprint is nearly square. The sampler sets <var>maxAnisotropy</var>; 8 or 16 is common.</p>
+<p>Each of the <var>N</var> samples is itself trilinear, so 8× anisotropy can mean 64 texel reads. Where a pixel is square, <var>N</var> is 1 and it costs nothing more. The longer it gets, the more samples it takes.</p>
+
+<h3>Try the filters</h3>
+
+<p>The lab computes each pixel as a GPU does: its <var>uv</var>, the derivatives, λ, then the filter. The marks at the sides of the floor show which row the numbers are for.</p>
+
+<figure class="lab" data-lab="floor-filter" data-title="Filter a floor" id="floor-lab">
+  <figcaption>Look at the far end while the floor moves, and go through the filters from left to right. Then color the levels, and compare "bilinear + mips" with "trilinear".</figcaption>
+</figure>
 
 <h2 id="wrap"><span class="n">7</span>Wrap modes</h2>
 
@@ -763,86 +757,187 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
     <text x="540" y="170" class="small">shadow maps, decals</text>
 
   </svg>
-  <figcaption>Orange: the texture itself, <var>u</var> from 0 to 1. The same choice is made for <var>v</var> (and <var>w</var> for 3D textures), often separately. With <b>repeat</b>, bilinear filtering at u = 0 blends texel A with texel D from the other side. That is right for a tiling texture, and a thin wrong-colored edge for a texture that does not tile.</figcaption>
+  <figcaption>Orange: the texture itself, <var>u</var> from 0 to 1. <var>v</var> has a wrap mode of its own. With <b>repeat</b>, bilinear filtering at u = 0 blends texel A with texel D from the other side. That is right only for a texture that tiles.</figcaption>
 </figure>
 
-<h2 id="example"><span class="n">8</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example: three pixels on a floor</h2>
 
-<p>A floor uses a 1024 × 1024 texture, trilinear filtering and up to 8× anisotropy. Three pixels at three distances; click through them.</p>
+<p>These are the start values of <a href="#floor-lab">the lab</a>. The camera is 1 unit above a floor and looks at the horizon. The texture has 256 × 256 texels and repeats every 4 units, so one unit is 64 texels. The picture has 220 rows of pixels. The horizon is 30 rows above it, and the camera's focal length is 300 pixels. So row <var>r</var> sees the floor at this distance:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Side view. A camera 1 unit above the floor. Three rays go to the floor: row 219 hits it 1.20 units away, row 60 at 3.32 units and row 0 at 9.84 units, where the ray is almost flat.">
+    <path d="M40,120H740" class="surface"/>
+    <rect x="28" y="46" width="24" height="16" rx="3" class="cpu"/>
+    <text x="40" y="36" class="mid small">camera</text>
+    <line x1="40" y1="64" x2="40" y2="116" class="arrow dashed"/><text x="22" y="94" class="small">1</text>
+    <path d="M52,56L122,118" class="arrow light" marker-end="url(#ah-light)"/>
+    <path d="M52,54L249,118" class="arrow light" marker-end="url(#ah-light)"/>
+    <path d="M52,52L640,118" class="arrow light" marker-end="url(#ah-light)"/>
+    <text x="122" y="140" class="mid title">A</text><text x="249" y="140" class="mid title">B</text><text x="640" y="140" class="mid title">C</text>
+    <text x="122" y="158" class="mid small">row 219: 1.20</text><text x="249" y="158" class="mid small">row 60: 3.32</text><text x="640" y="158" class="mid small">row 0: 9.84 units away</text>
+    <text x="500" y="60" class="mono">distance = 300 / (r + 30.5)</text>
+  </svg>
+  <figcaption>The farther away, the flatter the ray. So the floor under one pixel gets longer much faster than it gets wider.</figcaption>
+</figure>
+
+<p>A pixel is distance / 300 units wide on the floor. It is as long as the step from its row to the next one. Times 64, both are in texels. Click through the three pixels:</p>
 
 <div class="stepper">
   <div class="step">
-    <h4>Pixel A: close to the camera</h4>
-    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel A covers 0.512 by 0.512 texels. Lambda is minus 0.97, so the texture is magnified: level 0 with the magnification filter.">
+    <h4>Pixel A, row 219: close</h4>
+    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel A covers 0.26 by 0.31 texels. Lambda is minus 1.70, so the texture is magnified: level 0.">
       <rect x="30" y="30" width="160" height="160" class="zone"/>
       <path d="M70,30 V190 M110,30 V190 M150,30 V190 M30,70 H190 M30,110 H190 M30,150 H190" class="arrow dashed"/>
-      <rect x="90" y="90" width="20" height="20" class="hot"/>
-      <text x="110" y="210" class="mid small">level 0 texels (40 px each); orange: the pixel</text>
-      <text x="240" y="50"  class="mono small">∂uv/∂x = (0.0005, 0)    ∂uv/∂y = (0, 0.0005)</text>
-      <text x="240" y="76"  class="mono small">ρx = ρy = 0.0005 × 1024 = 0.512 texels</text>
-      <text x="240" y="102" class="mono small">λ = log2(0.512) = −0.97</text>
+      <rect x="85" y="84" width="10" height="12" class="hot"/>
+      <text x="110" y="210" class="mid small">squares: texels; orange: the pixel</text>
+      <text x="240" y="50"  class="mono small">ρx = 1.202 / 300 × 64           = 0.26 texels</text>
+      <text x="240" y="76"  class="mono small">ρy = (1.2024 − 1.1976) × 64     = 0.31 texels</text>
+      <text x="240" y="102" class="mono small">λ  = log2(0.307)                = −1.70</text>
       <text x="240" y="138" class="title">λ ≤ 0: magnification</text>
-      <text x="240" y="160" class="small">Level 0, with the magnification filter (bilinear here).</text>
+      <text x="240" y="160" class="small">Level 0, with the magnification filter.</text>
     </svg>
-    <p>One texel spreads over about 2 × 2 pixels. Mips cannot add detail that the texture does not have. Up close, the only question is how to blend between texels. Bilinear gives smooth gradients; nearest gives visible squares.</p>
+    <p>One texel covers about 4 × 3 pixels. Mips cannot help here: the texture has no more detail. The only question is how to blend between texels.</p>
   </div>
 
   <div class="step">
-    <h4>Pixel B: in the middle</h4>
-    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel B covers 2.048 by 2.048 texels. Lambda is 1.03: trilinear blends level 1 at 97 percent with level 2 at 3 percent.">
-      <rect x="30" y="30" width="160" height="160" class="zone"/>
-      <path d="M50,30 V190 M70,30 V190 M90,30 V190 M110,30 V190 M130,30 V190 M150,30 V190 M170,30 V190 M30,50 H190 M30,70 H190 M30,90 H190 M30,110 H190 M30,130 H190 M30,150 H190 M30,170 H190" class="arrow dashed"/>
-      <rect x="90" y="90" width="41" height="41" class="hot"/>
-      <text x="110" y="210" class="mid small">level 0 texels (20 px each)</text>
-      <text x="240" y="50"  class="mono small">∂uv/∂x = (0.002, 0)    ∂uv/∂y = (0, 0.002)</text>
-      <text x="240" y="76"  class="mono small">ρx = ρy = 0.002 × 1024 = 2.048 texels</text>
-      <text x="240" y="102" class="mono small">λ = log2(2.048) = 1.03</text>
-      <text x="240" y="138" class="title">Trilinear: levels 1 and 2</text>
-      <text x="240" y="160" class="mono small">level 1 (512²): weight 1 − 0.03 = 0.97</text>
-      <text x="240" y="178" class="mono small">level 2 (256²): weight 0.03</text>
-      <text x="240" y="196" class="small">4 bilinear reads in each level: 8 reads in all.</text>
-    </svg>
-    <p>The pixel is a little bigger than a level 1 texel, so the result is almost all level 1. As the floor moves away, the weight slides smoothly toward level 2: no line where the level changes.</p>
-  </div>
-
-  <div class="step">
-    <h4>Pixel C: far away, at a grazing angle</h4>
-    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel C covers 4.1 texels across and 32.8 texels along. Isotropic lambda would be 5.03, level 5, 32 by 32, very blurry. With 8 times anisotropy, 8 samples along the long side each use lambda 2.03, level 2.">
+    <h4>Pixel B, row 60: in the middle</h4>
+    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel B covers 0.71 by 2.32 texels. Lambda is 1.21: trilinear blends level 1 at 79 percent with level 2 at 21 percent.">
       <rect x="30" y="30" width="160" height="160" class="zone"/>
       <path d="M70,30 V190 M110,30 V190 M150,30 V190 M30,70 H190 M30,110 H190 M30,150 H190" class="arrow dashed"/>
-      <rect x="102" y="44" width="16" height="131" class="hot"/>
-      <text x="110" y="210" class="mid small">level 0, 4 px per texel: 4.1 × 32.8 texels</text>
-      <text x="240" y="40"  class="mono small">∂uv/∂x = (0.004, 0)    ∂uv/∂y = (0, 0.032)</text>
-      <text x="240" y="62"  class="mono small">ρx = 4.10     ρy = 32.77 texels</text>
-      <text x="240" y="92"  class="title">Without anisotropy</text>
-      <text x="240" y="112" class="mono small">λ = log2(32.77) = 5.03 → level 5, only 32 × 32: a smear</text>
-      <text x="240" y="144" class="title">With 8× anisotropy</text>
-      <text x="240" y="164" class="mono small">N = min(ceil(32.77 / 4.10), 8) = 8</text>
-      <text x="240" y="184" class="mono small">λ = log2(32.77 / 8) = 2.03 → level 2 (256 × 256)</text>
-      <text x="240" y="204" class="small">8 trilinear samples spread along the long side: 64 reads.</text>
+      <rect x="96" y="64" width="28" height="93" class="hot"/>
+      <text x="110" y="210" class="mid small">0.71 × 2.32 texels</text>
+      <text x="240" y="50"  class="mono small">ρx = 3.315 / 300 × 64           = 0.71 texels</text>
+      <text x="240" y="76"  class="mono small">ρy = (3.3149 − 3.2787) × 64     = 2.32 texels</text>
+      <text x="240" y="102" class="mono small">λ  = log2(2.319)                = 1.21</text>
+      <text x="240" y="138" class="title">Trilinear: levels 1 and 2</text>
+      <text x="240" y="160" class="mono small">level 1 (128²): weight 1 − 0.21 = 0.79</text>
+      <text x="240" y="178" class="mono small">level 2 (64²):  weight 0.21</text>
+      <text x="240" y="196" class="small">4 reads in each level: 8 reads in all.</text>
     </svg>
-    <p>Anisotropy keeps the floor sharp across the view, three levels finer than plain trilinear. This is why distant roads and floors look much better with it switched on.</p>
+    <p>The longer side decides. A texel of level 1 is 2 texels of level 0 long, so level 1 gets most of the weight.</p>
+  </div>
+
+  <div class="step">
+    <h4>Pixel C, row 0: far away</h4>
+    <svg viewBox="0 0 720 220" role="img" aria-label="Pixel C covers 2.10 texels across and 19.98 along. Trilinear uses lambda 4.32, a level of only 16 by 16 texels. With 8 times anisotropy, 8 samples along the long side each use lambda 1.32.">
+      <rect x="30" y="30" width="160" height="160" class="zone"/>
+      <path d="M46,30V190M62,30V190M78,30V190M94,30V190M110,30V190M126,30V190M142,30V190M158,30V190M174,30V190M30,46H190M30,62H190M30,78H190M30,94H190M30,110H190M30,126H190M30,142H190M30,158H190M30,174H190" class="grid"/>
+      <rect x="101" y="30" width="17" height="160" class="hot"/>
+      <text x="110" y="210" class="mid small">2.1 × 20 texels (a square: 2 × 2 texels)</text>
+      <text x="260" y="34"  class="mono small">ρx = 9.836 / 300 × 64       = 2.10 texels</text>
+      <text x="260" y="54"  class="mono small">ρy = (9.83607 − 9.52381) × 64 = 19.98 texels</text>
+      <text x="260" y="84"  class="title">Trilinear</text>
+      <text x="260" y="104" class="mono small">λ = log2(19.98) = 4.32: mostly level 4, 16 × 16</text>
+      <text x="260" y="136" class="title">With 8× anisotropy</text>
+      <text x="260" y="156" class="mono small">N = min(ceil(19.98 / 2.10), 8) = 8</text>
+      <text x="260" y="176" class="mono small">λ = log2(19.98 / 8) = 1.32: levels 1 and 2</text>
+      <text x="260" y="196" class="small">8 samples along the long side, 8 reads each: 64 reads.</text>
+    </svg>
+    <p>Trilinear gives a smear here, because one texel of level 4 is 16 texels wide and the pixel only 2. Anisotropy reads three levels sharper.</p>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Shimmer and moiré on distant surfaces</dt><dd>No mips. Make the full chain.</dd></div>
-  <div><dt>Black or garbage far away</dt><dd>Mips allocated but not filled. Fill every level, or limit the view to the levels that exist.</dd></div>
-  <div><dt>Mips are never used</dt><dd>The sampler's maximum level was left at 0 (in Vulkan, the default <var>maxLod</var> is 0). Set it to the number of levels, or "no limit".</dd></div>
-  <div><dt>Fine patterns get darker with distance</dt><dd>sRGB color averaged as stored numbers. <a href="#linear-mips">Average in linear light</a>.</dd></div>
-  <div><dt>Neighbor's colors bleed in at a distance</dt><dd>An atlas without padding. Pad each tile; stop the chain before tiles merge.</dd></div>
-  <div><dt>Random wrong levels, lines at material edges</dt><dd>A texture sampled inside divergent branches. Sample before the branch, or use an explicit level or derivatives.</dd></div>
-  <div><dt>A thin line of the opposite edge's color</dt><dd>Repeat mode on a non-tiling texture. Clamp to edge.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A floor with a checker pattern. Near the horizon the pattern breaks into large false shapes.">
+      <polygon points="80,24 160,24 236,118 4,118" class="zone"/>
+      <path d="M4,118H62L74,90H28ZM120,118H178L166,90H120ZM74,90H120V68H82ZM166,90H212L193,68H156Z" class="mem"/>
+      <path d="M84,30h14v5h-14zM112,28h22v4h-22zM140,34h10v6h-10zM92,42h30v5h-30zM136,46h26v5h-26zM74,52h18v5h-18z" class="bad"/>
+    </svg>
+    <h4>The distance flickers</h4>
+    <p>There are no mips, or the sampler never reads them. In Vulkan a sampler's highest level, <var>maxLod</var>, is 0 if you leave it at zero.</p>
+    <p class="cost"><b>Fix:</b> make the full chain, and allow every level.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A mip chain. Levels 0 and 1 hold the image, levels 2 and 3 were never written.">
+      <rect x="20" y="30" width="76" height="76" class="mem"/>
+      <rect x="110" y="68" width="38" height="38" class="mem"/>
+      <rect x="162" y="86" width="20" height="20" class="bad"/>
+      <rect x="196" y="96" width="10" height="10" class="bad"/>
+      <text x="184" y="66" class="mid small t-bad">never filled</text>
+      <text x="58" y="122" class="mid small">0</text><text x="129" y="122" class="mid small">1</text><text x="172" y="122" class="mid small">2</text><text x="201" y="122" class="mid small">3</text>
+    </svg>
+    <h4>Garbage, but only far away</h4>
+    <p>The texture was made with all its levels, but only the first ones got pixels.</p>
+    <p class="cost"><b>Fix:</b> fill every level, or let the view end at the last one that is filled.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same fine black and white fence at three distances. It gets darker and darker.">
+      <rect x="14" y="20" width="90" height="90" class="paper"/>
+      <path d="M14,20h9v90h-9zM32,20h9v90h-9zM50,20h9v90h-9zM68,20h9v90h-9zM86,20h9v90h-9z" class="solid"/>
+      <rect x="124" y="42" width="50" height="50" class="shade o-50"/>
+      <rect x="196" y="56" width="26" height="26" class="shade"/>
+      <text x="59" y="126" class="mid small">near</text><text x="234" y="126" class="end small t-bad">far: too dark</text>
+    </svg>
+    <h4>Fine patterns get darker</h4>
+    <p>The mips were made from the stored sRGB numbers.</p>
+    <p class="cost"><b>Fix:</b> average in <a href="#linear-mips">linear light</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An atlas with two tiles side by side. In a small level one texel covers a part of both tiles.">
+      <rect x="20" y="24" width="50" height="50" class="cpu"/><rect x="70" y="24" width="50" height="50" class="accent"/>
+      <text x="45" y="53" class="mid small">sky</text><text x="95" y="53" class="mid small">fire</text>
+      <line x1="126" y1="49" x2="150" y2="49" class="arrow" marker-end="url(#ah)"/>
+      <rect x="158" y="34" width="22" height="30" class="cpu"/><rect x="180" y="34" width="22" height="30" class="bad"/><rect x="202" y="34" width="22" height="30" class="accent"/>
+      <text x="234" y="84" class="end small t-bad">one texel, both tiles</text>
+      <text x="70" y="98" class="mid small">an atlas, level 0</text>
+    </svg>
+    <h4>Another image's color at the edge</h4>
+    <p>Many small images share one texture, an <b>atlas</b>. In a small level, a texel mixes two of them.</p>
+    <p class="cost"><b>Fix:</b> space around each image, and fewer levels. Or one texture for each image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A round object with a texture wrapped around it. A thin line of wrong color runs down where the texture's two ends meet.">
+      <circle cx="120" cy="60" r="50" class="mem"/>
+      <path d="M124,10C134,40 134,80 124,110" class="arrow bad thick"/>
+      <text x="96" y="64" class="mid small">0.99</text><text x="152" y="64" class="mid small">0.01</text>
+      <text x="120" y="126" class="mid small t-bad">u jumps: the smallest level</text>
+    </svg>
+    <h4>A thin line across a surface</h4>
+    <p><var>uv</var> jumps between two pixels of a quad, or some of them skipped the code. The derivative is wrong, and so is the level.</p>
+    <p class="cost"><b>Fix:</b> compute the derivatives before the jump or the branch, and pass them to the sample.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A picture with a sky at the top and grass at the bottom. A thin green line runs along the top edge.">
+      <rect x="50" y="14" width="140" height="100" class="cpu"/>
+      <rect x="50" y="84" width="140" height="30" class="gpu"/>
+      <rect x="50" y="14" width="140" height="5" class="bad"/>
+      <text x="120" y="54" class="mid small">sky</text><text x="120" y="103" class="mid small">grass</text>
+      <text x="196" y="22" class="small t-bad">grass</text>
+    </svg>
+    <h4>The opposite edge shows</h4>
+    <p>The sampler repeats a picture that does not tile. At the edge, the filter blends with the other side.</p>
+    <p class="cost"><b>Fix:</b> clamp to edge.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
 
-<p>RASM makes the full mip chain of an image on the CPU, on the worker thread that decodes it, and the main thread uploads all levels at once (<a href="texture-uploads.html">texture uploads</a>). A KTX2 file brings its mips (<a href="texture-compression.html">texture compression</a>). Sampling uses six fixed samplers: trilinear with 8× anisotropy, or nearest, each with three wrap modes.</p>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A wall far away looks blurry. An artist replaces its 1024 × 1024 texture with one of 2048 × 2048. What changes on the screen?</summary>
+  <p>From there, nothing. Each pixel now covers twice as many texels along each side, so λ grows by 1, and the GPU reads level 1 of the new texture. That level has 1024 × 1024 texels, like the old level 0. The larger texture helps only where λ was below 0. If the wall is blurry because you see it at a slant, use anisotropic filtering.</p>
+</details>
+
+<details class="quiz">
+  <summary>A pass draws a full-screen image into a smaller target with one bilinear sample per pixel and no mips. Half the size looks fine. A quarter of the size flickers. Why the difference?</summary>
+  <p>At half the size a pixel covers 2 × 2 texels, and its sample point lies in the middle of them. Bilinear reads exactly these four, with equal weights: a right average. At a quarter, a pixel covers 4 × 4 texels and the same sample still reads four. The other twelve are skipped, and that is aliasing. Halve the image twice, or take four samples.</p>
+</details>
+
+<details class="quiz">
+  <summary>You set a level bias of −1, and the floor looks sharper in a screenshot. What do you see when the camera moves? When is the bias a good idea all the same?</summary>
+  <p>Every sample now reads one level too fine. A pixel covers about two texels of that level along its longer side, so some detail is skipped again, and the distance starts to flicker. It is a good idea when several frames are blended, as in <a href="taa.html">temporal antialiasing</a>. Each frame samples a slightly different place, so the frames together read what one frame skips.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>RASM makes the mips of an image on the CPU, on the thread that decodes it. The main thread then uploads all levels (<a href="texture-uploads.html">texture uploads</a>). A KTX2 file brings its own mips (<a href="texture-compression.html">texture compression</a>).</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="The level count is the full chain. The worker that decoded the image resizes level by level with stb_image_resize2 (buildTextureLevels): the sRGB path for sRGB formats, the linear path for UNORM, renormalized for a glTF normal map. Then fillTexture on the main thread puts every level into the image: through the staging ring, or by host image copy. Shaders sample it through one of six samplers.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The level count is the full chain. The worker that decoded the image resizes level by level with stb_image_resize2 (buildTextureLevels): the sRGB path for sRGB formats, the linear path for UNORM, renormalized for a glTF normal map. Then fillTexture on the main thread puts every level into the image: through the staging ring, or by host image copy. Shaders sample it through one of 18 samplers.">
     <text x="20" y="22" class="title t-cpu">CPU · level count</text>
     <rect x="20" y="34" width="210" height="56" rx="6" class="cpu"/>
     <text x="125" y="56" class="mid">levels = ⌊log2(max)⌋ + 1</text>
@@ -873,97 +968,58 @@ N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
     <line x1="230" y1="62" x2="258" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
     <rect x="20" y="196" width="720" height="40" rx="20" class="shader"/>
-    <text x="380" y="221" class="mid">fragMain: getTexture(i).Sample(uv) · the GPU picks λ from derivatives · one of 18 samplers</text>
+    <text x="380" y="221" class="mid">sampleMaterial: the GPU picks λ from the derivatives and adds textureLodBias</text>
   </svg>
-  <figcaption><code>loadTexture</code>'s worker (<code>decodeTexture</code>) and a glTF image's job (<code>runImageWork</code>) make the levels; <code>finishTextureLoad</code> copies them. A texture the app fills with one level through <code>RenderContext::fillTexture</code> gets the same filter from <code>buildMipChain</code>, in the caller's thread. A Basis KTX2 file without mips is transcoded to RGBA8 and goes through <code>buildMipChain</code> on the worker.</figcaption>
+  <figcaption>An application that fills a texture with one level through <code>RenderContext::fillTexture</code> gets the same mips, made on its own thread.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Which textures get mips</td><td>any minified texture</td><td><code>TextureUsage::SAMPLED</code> textures in <code>R8G8B8A8_UNORM</code>, <code>R8G8B8A8_SRGB</code> or <code>B8G8R8A8_SRGB</code> get the full chain (<code>VulkanDevice::createTexture</code>), loaded 16-bit images too, and KTX2 textures the file's levels. Render targets and depth textures have 1 level.</td></tr>
-  <tr><td>Where mips are made</td><td>offline, CPU or GPU</td><td>Images: CPU, on the worker that decodes them, in <code>buildTextureLevels</code> (<code>src/rhi/mipChain.cpp</code>); an app's one-level <code>RenderContext::fillTexture</code> in its own thread (<code>buildMipChain</code>). KTX2: offline, in the file; a Basis file without them gets RGBA8 mips from <code>buildMipChain</code> on the worker. No GPU blits or compute (why: <a href="texture-uploads.html#mips">texture uploads</a>).</td></tr>
-  <tr><td>Filter</td><td>box or wider</td><td>stb_image_resize2's default for shrinking (Mitchell), each level made from the level above.</td></tr>
-  <tr><td>Linear-light color</td><td>section 3</td><td>Yes: <samp>_SRGB</samp> formats go through <code>stbir_resize_uint8_srgb</code> with <code>STBIR_RGBA</code>, which decodes to linear, weights by alpha, and keeps alpha linear.</td></tr>
-  <tr><td>Data and normal maps</td><td>average directly; renormalize normals</td><td>UNORM textures use <code>stbir_resize_uint8_linear</code> (<code>stbir_resize</code> with <code>STBIR_TYPE_UINT16</code> for a 16-bit image) with <code>STBIR_4CHANNEL</code>: plain averages, no alpha weighting. The levels of a glTF normal texture are renormalized after each resize, so each texel is a unit direction; <code>loadTexture</code> does not know the slot and does not renormalize.</td></tr>
-  <tr><td>Edges of tiling textures</td><td>wrap when filtering</td><td>The resizer clamps at the edges, also for textures sampled with repeat. Small levels of a tiling texture can show a faint seam.</td></tr>
-  <tr><td>Upload</td><td>staging buffer and copy</td><td>The staging ring and a GPU copy (<a href="gpu-memory.html#in-rasm">GPU memory</a>), or host image copy where it costs the GPU nothing for the format: <code>vkTransitionImageLayout</code> moves the image to the shader-read layout and <code>vkCopyMemoryToImage</code> writes every level from CPU memory (<a href="texture-uploads.html#memory">texture uploads</a>).</td></tr>
-  <tr><td>Level choice</td><td>λ from derivatives, clamped</td><td>The hardware rule. Every sampler has <code>maxLod</code> = <code>VK_LOD_CLAMP_NONE</code>, minimum 0 and no bias, so one sampler serves textures with any number of levels.</td></tr>
-  <tr><td>Filters</td><td>nearest to anisotropic</td><td><code>LINEAR_*</code> samplers: linear mag, min and mip filter (trilinear) with 8× anisotropy, capped by the device's limit. <code>NEAREST_*</code>: nearest everything, nearest mip, no anisotropy.</td></tr>
-  <tr><td>Wrap modes</td><td>4 modes, per axis</td><td>Repeat, mirrored repeat and clamp to edge; no border. Each axis has its own.</td></tr>
-  <tr><td>glTF samplers</td><td>separate wrap per axis, separate min and mag filters</td><td><code>getGltfSamplerType</code> keeps both wrap modes. One filter serves near and far: <code>magFilter</code>, or <code>minFilter</code> when the file gives only that. So a texture that asks for nearest up close and linear far away is nearest everywhere.</td></tr>
-  <tr><td>Explicit levels</td><td><var>SampleLevel</var>, <var>Load</var></td><td>The material shaders use <code class="lang-text">Sample</code> with automatic derivatives. The Hi-Z build reads depth with <code class="lang-text">Load</code>, and builds its own depth pyramid with a minimum instead of an average (see <a href="occlusion-culling.html">occlusion culling</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Which textures have mips</td><td>Loaded images, 8-bit and 16-bit, have the full chain. So does a <code>TextureUsage::SAMPLED</code> texture in an RGBA8 or BGRA8 format that you make with <code>mipLevels</code> 0. Render targets have one level.</td></tr>
+  <tr><td>The filter</td><td>The default of stb_image_resize2 (Mitchell), each level from the one above. It clamps at the edges, also for a texture that tiles, so small levels can show a faint seam.</td></tr>
+  <tr><td>Color</td><td>sRGB formats: averaged in linear light, weighted by alpha.</td></tr>
+  <tr><td>Data and normal maps</td><td>UNORM formats: the stored numbers. A glTF normal map is also renormalized in each level. <code>loadTexture</code> does not know what the image is for, so it does not renormalize.</td></tr>
+  <tr><td>Samplers</td><td>18 shared ones (<code>SamplerType</code>): <code>LINEAR_*</code> is trilinear with 8× anisotropy, <code>NEAREST_*</code> is nearest for everything. Each comes with nine pairs of wrap modes for <var>u</var> and <var>v</var>: repeat, mirrored repeat, clamp to edge. In <code>LINEAR_REPEAT_CLAMP</code>, <var>u</var> repeats and <var>v</var> clamps.</td></tr>
+  <tr><td>glTF samplers</td><td>Both wrap modes are kept. One filter serves near and far: <code>magFilter</code>, or <code>minFilter</code> if the file gives only that.</td></tr>
+  <tr><td>Level</td><td>Material textures use the hardware's λ, plus <code>SceneData::textureLodBias</code>: −1 with <a href="taa.html">TAA</a>, else 0. Decals pass their own derivatives (<code>sampleDecal</code>).</td></tr>
 </table>
 </div>
 
-<h3>The samplers</h3>
-
-<p>There are 18: two filters, each with nine pairs of wrap modes. Six use one mode for both axes:</p>
-
-<div class="table-wrap">
-<table>
-  <tr><th><code>SamplerType</code></th><th>Mag / min / mip filter</th><th>Wrap</th><th>Anisotropy</th><th>Used for</th></tr>
-  <tr><td><code>LINEAR_REPEAT</code></td><td>linear / linear / linear</td><td>repeat</td><td>8×</td><td>the default for material textures</td></tr>
-  <tr><td><code>LINEAR_MIRRORED_REPEAT</code></td><td>linear / linear / linear</td><td>mirrored repeat</td><td>8×</td><td>glTF textures that ask for it</td></tr>
-  <tr><td><code>LINEAR_CLAMP</code></td><td>linear / linear / linear</td><td>clamp to edge</td><td>8×</td><td>render target color attachments</td></tr>
-  <tr><td><code>NEAREST_REPEAT</code></td><td>nearest / nearest / nearest</td><td>repeat</td><td>off</td><td>glTF textures with a nearest <code>magFilter</code></td></tr>
-  <tr><td><code>NEAREST_MIRRORED_REPEAT</code></td><td>nearest / nearest / nearest</td><td>mirrored repeat</td><td>off</td><td>the same, mirrored</td></tr>
-  <tr><td><code>NEAREST_CLAMP</code></td><td>nearest / nearest / nearest</td><td>clamp to edge</td><td>off</td><td>depth textures for occlusion culling</td></tr>
-</table>
-</div>
-
-<p>The other twelve use one mode for u and another for v. The name gives u's first: with <code>LINEAR_REPEAT_CLAMP</code>, the image of a road repeats along the road and stops at its edges. Here are the linear ones; the nearest ones have the same pairs.</p>
-
-<div class="table-wrap">
-<table>
-  <tr><th>u \ v</th><th>repeat</th><th>mirrored repeat</th><th>clamp</th></tr>
-  <tr><th>repeat</th><td><code>LINEAR_REPEAT</code></td><td><code>LINEAR_REPEAT_MIRROR</code></td><td><code>LINEAR_REPEAT_CLAMP</code></td></tr>
-  <tr><th>mirrored repeat</th><td><code>LINEAR_MIRROR_REPEAT</code></td><td><code>LINEAR_MIRRORED_REPEAT</code></td><td><code>LINEAR_MIRROR_CLAMP</code></td></tr>
-  <tr><th>clamp</th><td><code>LINEAR_CLAMP_REPEAT</code></td><td><code>LINEAR_CLAMP_MIRROR</code></td><td><code>LINEAR_CLAMP</code></td></tr>
-</table>
-</div>
-
-<p>The sampler is chosen per bindless slot, when the slot is written (see <a href="bindless.html#in-rasm">bindless resources</a>).</p>
+<p>A texture has one bindless slot, and the slot fixes its sampler (<a href="bindless.html#in-rasm">bindless resources</a>). The pyramid for <a href="occlusion-culling.html">occlusion culling</a> is a mip chain too, but it keeps the farthest depth in place of the average.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Level count, image and view</td><td><code>VulkanDevice::createTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>Mip generation</td><td><code>buildTextureLevels</code> in <code>src/rhi/mipChain.cpp</code>, called by <code>decodeTexture</code> and <code>runImageWork</code> on the workers; <code>buildMipChain</code>, called by <code>RenderContext::fillTexture</code> and, for KTX2 without mips, by <code>decodeKtx</code></td></tr>
-  <tr><td>Upload</td><td><code>RenderContext::fillTexture</code>; <code>VulkanDevice::fillTexture</code> (host copy) or <code>UploadManager::uploadTexture</code> (staging)</td></tr>
-  <tr><td>Sampler objects</td><td><code>VulkanDevice::createSampler</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>rhi::SamplerDesc</code> in <code>src/rhi/device.h</code></td></tr>
-  <tr><td>The sampler settings</td><td><code>samplerDesc</code> in <code>src/rhi/renderContext.cpp</code>; <code>SamplerType</code> in <code>include/rasm/render/resource.h</code></td></tr>
-  <tr><td>glTF sampler mapping</td><td><code>getGltfSamplerType</code> in <code>src/assets/materialImport.cpp</code></td></tr>
-  <tr><td>When pixels arrive</td><td><code>AssetLoader::Impl::finishTextureLoad</code> in <code>src/assets/texture.cpp</code>; <code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/material.cpp</code></td></tr>
+  <tr><td>Making the levels</td><td><code>buildTextureLevels</code> and <code>buildMipChain</code> in <code>src/rhi/mipChain.cpp</code>. The callers: <code>src/assets/textureLoad.cpp</code>, <code>src/assets/meshImport.cpp</code> (glTF), <code>src/assets/ktxImage.cpp</code> and <code>RenderContext::fillTexture</code></td></tr>
+  <tr><td>How many levels</td><td><code>getMipLevelCount</code> in <code>src/rhi/device.cpp</code></td></tr>
+  <tr><td>The samplers' settings</td><td><code>samplerDesc</code> in <code>src/rhi/renderContext.cpp</code>; <code>SamplerType</code> in <code>include/rasm/render/resource.h</code>; each backend's <code>createSampler</code></td></tr>
+  <tr><td>glTF samplers</td><td><code>getGltfSamplerType</code> in <code>src/assets/materialImport.cpp</code></td></tr>
+  <tr><td>Sampling a material</td><td><code>sampleMaterial</code> in <code>shaders/lib/core.slang</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li><code>fillTexture</code> must fill every level that <code>createTexture</code> allocated: the view covers all of them, and an unfilled level is read as garbage at a distance.</li>
-    <li>A load's worker makes every level, and its count is <code>getFullMipCount</code>, the texture's: <code>fillTexture</code> refuses another count.</li>
-    <li>Color textures (<samp>_SRGB</samp>) take the sRGB resize path; data textures (<samp>_UNORM</samp>) take the linear one. The format decides, so a texture must be created with the right one (see <a href="color-spaces.html#in-rasm">color spaces</a>).</li>
-    <li>Keep <code>maxLod</code> at <code>VK_LOD_CLAMP_NONE</code>. A sampler with the Vulkan default of 0 would use level 0 only.</li>
-    <li>Sample with automatic derivatives only outside branches that differ within a quad.</li>
+    <li>Fill every level that a texture has. <code>fillTexture</code> refuses another count.</li>
+    <li>The format decides how the mips are averaged, so make a texture with the right one: sRGB for color, UNORM for data (<a href="color-spaces.html#in-rasm">color spaces</a>).</li>
+    <li>A sampler has no highest level (<code>VK_LOD_CLAMP_NONE</code> on Vulkan). So one sampler serves textures with any number of levels.</li>
+    <li>Sample a material texture outside of branches that differ inside a quad.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>The resizer clamps at the edges also for tiling textures. Each glTF image gets its mips in a job of its own, so a model's images run on several workers at once.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Lance Williams, <i>Pyramidal Parametrics</i>, SIGGRAPH 1983: the paper that introduced mipmaps.</li>
-  <li>The Vulkan specification, chapter "Image Operations": level-of-detail selection, filtering and addressing.</li>
-  <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: the chapter on texturing.</li>
-  <li>Don Mitchell and Arun Netravali, <i>Reconstruction Filters in Computer Graphics</i>, SIGGRAPH 1988.</li>
+  <li>Lance Williams, <a href="https://doi.org/10.1145/964967.801126">Pyramidal parametrics</a>, SIGGRAPH 1983: the paper that introduced mipmaps.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/textures.html">Image operations</a>: derivatives, the level, filters and wrap modes, step by step.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_filter_anisotropic.txt">EXT_texture_filter_anisotropic</a>: the rule for <var>N</var> of section 6.</li>
+  <li>Don Mitchell and Arun Netravali, <a href="https://doi.org/10.1145/54852.378514">Reconstruction filters in computer graphics</a>, SIGGRAPH 1988.</li>
+  <li>Sean Barrett and Jeff Roberts, <a href="https://github.com/nothings/stb">stb_image_resize2</a>: the resizer that RASM uses.</li>
 </ul>
 
 </main>

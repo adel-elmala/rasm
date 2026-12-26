@@ -716,7 +716,7 @@
   <tr><td><code>createMaterial</code></td><td><code>writeMaterialRow</code></td><td>One material row.</td></tr>
   <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>. If the run changes or a texture still loads, it checks every entity.</td><td>The material row. It keeps its index, so no instance row changes. Draw lists of entities that change run or start to wait; on WebGPU also all lists, if its textures changed.</td></tr>
   <tr><td>a texture load finishes</td><td><code>finishLoads</code> sets <code>texturesFinished</code></td><td>Draw lists of entities that become drawable.</td></tr>
-  <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::upload</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
+  <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::write</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
   <tr><td><code>createLight</code>, <code>updateLight</code></td><td><code>writeLightRow</code></td><td>One light row. The light lists only when a light gains or loses its range (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>).</td></tr>
   <tr><td><code>addScenePasses</code></td><td>finds or makes the scene view; its first <code>Cull</code> pass calls <code>prepareSceneView</code></td><td>The view's <code>SceneData</code>, every frame. The buffer is <code>hostVisible</code>, so the CPU writes it directly.</td></tr>
 </table>
@@ -836,7 +836,7 @@
   <tr><td>Row structs</td><td><code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>Table pointers</td><td><code>Renderer::prepareSceneView</code> fills <code>SceneData</code> in <code>src/renderer/gpuScene.cpp</code>; read by <code>shaders/passes/rasm.slang</code> and <code>shaders/passes/cull.slang</code></td></tr>
   <tr><td>The light table and the scene light lists</td><td><code>GpuLights</code> in <code>src/renderer/lightClusters.h</code>; <code>Renderer::syncGpuLights</code>, called at the end of <code>syncGpuScene</code></td></tr>
-  <tr><td>LODs of a mesh</td><td><code>buildMeshLods</code> in <code>src/assets/meshLod.cpp</code>; the rows in <code>GeometryPool::upload</code></td></tr>
+  <tr><td>LODs of a mesh</td><td><code>buildMeshLods</code> in <code>src/assets/meshLod.cpp</code>; the rows in <code>GeometryPool::write</code></td></tr>
 </table>
 </div>
 

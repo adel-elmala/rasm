@@ -1,9 +1,9 @@
 // Labs of docs/guides/portable-gpu-references.html.
 
-// Section 3: one 64-bit reference p into a buffer, and p + i. Adding i elements adds i × size to the 64 bits. Vulkan
+// The worked example: one 64-bit reference p into a buffer, and p + i. Adding i elements adds i × size to the 64 bits. Vulkan
 // reads them as an address; D3D12 as a heap index (high 32 bits, the SRV; + 1 the UAV, which every access goes through)
-// and a byte offset (low 32 bits);
-// WebGPU as a pool slot and a byte offset, read as 4-byte words. A carry past 4 GB changes the high bits.
+// and a byte offset (low 32 bits); WebGPU as a pool slot and a byte offset, read as 4-byte words. A carry past 4 GB
+// changes the high bits.
 RasmLab.register("gpu-reference", function (lab) {
     const svg = lab.svg(760, 340, "The 64 bits of a reference p and of p + i, split into bits 63..32 and 31..0, and below them what the chosen graphics API reads: an address, a descriptor heap view and an offset, or a storage pool and a word.");
     const api = lab.choice({
@@ -21,6 +21,9 @@ RasmLab.register("gpu-reference", function (lab) {
     const readOut = lab.readout("what the GPU reads");
     const addOut = lab.readout("bytes added");
     const note = lab.note();
+    const wordTask = lab.task("Read the example's element on WebGPU: it starts at word 1049.");
+    const lastTask = lab.task("On D3D12, find the last whole element before the 4 GB end.");
+    const carryTask = lab.task("Make the add change the high half of the 64 bits.");
 
     const TWO32 = 4294967296;
     const VULKAN_BUFFER = 0x240100000n;     // a made-up device address of the buffer's start
@@ -138,14 +141,14 @@ RasmLab.register("gpu-reference", function (lab) {
                 const slot = 10 + k;
                 const isSrv = BigInt(slot) === qHigh;
                 const isUav = BigInt(slot) === qHigh + 1n;
-                const cls = isSrv || isUav ? (carried ? "bad" : isSrv ? "ok" : "accent") : "paper";
+                const cls = isSrv || isUav ? (carried ? "bad" : isUav ? "ok" : "box") : "paper";
                 lab.el(finder, "rect", { x: 20 + k * 56, y: 222, width: 50, height: 32, rx: 3, class: cls });
                 const kind = slot === 12 ? " SRV" : slot === 13 ? " UAV" : "";
                 lab.el(finder, "text", { x: 45 + k * 56, y: 243, class: "mid small", text: slot + kind });
             }
-            const k = Number(qHigh) - 10;
+            const k = Number(qHigh) + 1 - 10;
             target = { x: 45 + k * 56, y: 254 };
-            lab.el(finder, "text", { x: 20, y: 310, class: "small", text: `load: heap[${qHigh}] · store, atomic: heap[${qHigh + 1n}]` });
+            lab.el(finder, "text", { x: 20, y: 310, class: "small", text: `load, store, atomic: heap[${qHigh + 1n}], the UAV` });
         } else {
             lab.set(findTitle, { text: "storage pools, bound once" });
             for (let k = 0; k < 4; k++) {
@@ -180,6 +183,10 @@ RasmLab.register("gpu-reference", function (lab) {
         const elementX = STRIP_X + (i + 0.5) * cell;
         const bad = carried || past;
         lab.el(strip, "path", { d: `M${target.x},${target.y} V288 H${elementX.toFixed(1)} V260`, class: "arrow " + (bad ? "bad" : "ok"), "marker-end": bad ? "url(#ah-bad)" : "url(#ah-ok)" });
+
+        wordTask.reach(api.value === "webgpu" && qLow === 4196n && elementSize === 20);
+        lastTask.reach(api.value === "d3d12" && !past && end + 2 * elementSize > TWO32);
+        carryTask.reach(api.value !== "vulkan" && carried);
 
         // Readouts and the note.
         refOut.set(hex64(q), past ? "bad" : "ok");

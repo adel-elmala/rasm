@@ -1,6 +1,6 @@
 // Labs of docs/guides/bindless.html.
 
-// Section 2: material records hold slot numbers, the shader indexes the one texture array with them. The reader
+// Section 2 (The idea): material records hold slot numbers, the shader indexes the one texture array with them. The reader
 // picks the record a draw reads, and writes other slot numbers into it.
 RasmLab.register("slot-index", function (lab) {
     const svg = lab.svg(760, 262, "Three material records with two slot numbers each, a shader that reads one record, and one texture array of eight slots. Arrows go from the shader to the two slots the record names.");
@@ -9,6 +9,8 @@ RasmLab.register("slot-index", function (lab) {
     const normalOut = lab.readout("normal comes from");
     lab.readout("binds to change a material").set("0", "ok");
     const note = lab.note();
+    const taskWall = lab.task("Give the wall the rock's color and the rock's normal map.");
+    const taskEmpty = lab.task("Make a draw read an empty slot.");
 
     const TEXTURES = [
         { name: "grass", kind: "color" }, { name: "rock", kind: "color" }, { name: "brick color", kind: "color" }, { name: "sky", kind: "color" },
@@ -85,6 +87,8 @@ RasmLab.register("slot-index", function (lab) {
 
         const color = TEXTURES[record.color];
         const normal = TEXTURES[record.normal];
+        taskWall.reach(records[0].color === 1 && records[0].normal === 7);
+        taskEmpty.reach(!color || !normal);
         colorOut.set(describe(record.color), !color || color.kind !== "color" ? "bad" : "");
         normalOut.set(describe(record.normal), !normal || normal.kind !== "normal" ? "bad" : "");
         if (!color || !normal) {
@@ -106,6 +110,9 @@ RasmLab.register("slot-lifetime", function (lab) {
     const waitOut = lab.readout("slots that wait for the GPU");
     const wrongOut = lab.readout("slots reused while a frame still reads them");
     const note = lab.note();
+    const taskFull = lab.task("With the retire list on, get a texture refused while a slot waits for the GPU.");
+    const taskReuse = lab.task("Put a new texture into a slot that you freed, with no frame still reading it.");
+    const taskEarly = lab.task("Turn the list off, and make a frame draw with the wrong texture.");
 
     const CAPACITY = 10;
     const IN_FLIGHT = 2;
@@ -118,6 +125,8 @@ RasmLab.register("slot-lifetime", function (lab) {
     let frame = 10;             // the frame the CPU records
     let textures = 10;
     let wrongs = 0;
+    let refused = false;        // the array was full while a slot waited
+    let reused = false;         // a freed slot got a new texture at the right time
     let message = { text: "Frame 10: seven textures are in the array. Free one, then add a new one, and count the frames until its slot is used again.", cls: "" };
 
     function slotX(k) { return 16 + k * 68; }
@@ -126,7 +135,8 @@ RasmLab.register("slot-lifetime", function (lab) {
         let slot;
         if (freeList.length) slot = freeList.pop();
         else if (counter === CAPACITY) {
-            message = { text: "The array is full: the free list is empty and the counter is at the capacity. The allocation fails.", cls: "bad" };
+            refused = refused || retireList.length > 0;
+            message = { text: `The array is full: the free list is empty and the counter is at the end, so the texture is refused.${retireList.length ? " A slot that waits for the GPU does not help yet." : ""}`, cls: "bad" };
             return;
         } else {
             slot = counter;
@@ -142,6 +152,7 @@ RasmLab.register("slot-lifetime", function (lab) {
             wrongs += 1;
             message = { text: `Wrong: slot ${slot} now holds ${s.texture}, but frame ${frame - 1} (on the GPU) and frame ${frame} may still read slot ${slot} for the old texture. They draw with the new image.`, cls: "bad" };
         } else {
+            reused = reused || s.freed >= 0;
             message = { text: `${s.texture} takes slot ${slot}. No frame in flight reads that slot, so writing it is safe.`, cls: "ok" };
         }
     });
@@ -229,5 +240,8 @@ RasmLab.register("slot-lifetime", function (lab) {
         waitOut.set(String(retireList.length));
         wrongOut.set(String(wrongs), wrongs ? "bad" : "ok");
         note.set(message.text, message.cls);
+        taskFull.reach(refused);
+        taskReuse.reach(reused);
+        taskEarly.reach(wrongs > 0);
     });
 });

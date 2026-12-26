@@ -23,6 +23,9 @@ RasmLab.register("cook-incremental", function (lab) {
     const skipOut = lab.readout("up to date");
     const encodeOut = lab.readout("textures to encode");
     const note = lab.note();
+    const taskMesh = lab.task("Make the helmet cook again without encoding a texture.");
+    const taskAll = lab.task("Make all three outputs cook again, without editing a file.");
+    const taskBack = lab.task("Cook with uastc, then go back to bc: all three cook again, but no texture is encoded.");
 
     const edits = {};
     let cookedEdits = {};
@@ -39,7 +42,7 @@ RasmLab.register("cook-incremental", function (lab) {
         return ("00000000" + h.toString(16)).slice(-8);
     }
     function bytesOf(file) { return file + "#" + edits[file]; }
-    function settings() { return "cook 1|format 1.0|layout key|zstd 18|textures " + target.value + "|quality default"; }
+    function settings() { return "cook 3|format 1.1|layout key|zstd 18|textures " + target.value + "|quality default"; }
     function jobKey(job) {
         let text = settings() + "|" + job.name;
         job.files.forEach(function (file) { text += "|" + file + ":" + bytesOf(file).length + ":" + bytesOf(file); });
@@ -94,7 +97,7 @@ RasmLab.register("cook-incremental", function (lab) {
 
     lab.draw(function () {
         lab.clear(arrows);
-        lab.set(settingsText, { text: `settings: textures ${target.value}, quality default, zstd 18, cook 1` });
+        lab.set(settingsText, { text: `settings: textures ${target.value}, quality default, zstd 18, cook 3` });
         lab.set(settingsKey, { text: `part of every key: ${fnv(settings())}` });
         let again = 0;
         let fresh = 0;
@@ -140,6 +143,9 @@ RasmLab.register("cook-incremental", function (lab) {
             lab.set(job.outState, { text: state });
         });
 
+        taskMesh.reach(manifest[JOBS[0].name] !== jobKey(JOBS[0]) && editedFiles > 0 && encodes === 0);
+        taskAll.reach(again === 3 && editedFiles === 0);
+        taskBack.reach(again === 3 && editedFiles === 0 && encodes === 0);
         cookOut.set(String(again), again > 0 ? "hot" : "ok");
         skipOut.set(String(fresh), "ok");
         encodeOut.set(String(encodes), encodes > 0 ? "hot" : "ok");
@@ -170,6 +176,9 @@ RasmLab.register("cook-textures", function (lab) {
     const uastcOut = lab.readout("UASTC files: done after");
     const cpuOut = lab.readout("UASTC: CPU time, all workers");
     const note = lab.note();
+    const taskFast = lab.task("Load 12 or more UASTC textures in less than 100 ms.");
+    const taskSlow = lab.task("Make even the BC files take longer than 10 ms.");
+    const taskPhone = lab.task("Find a GPU for which only one of the two packages works.");
 
     const X0 = 100;
     const X1 = 730;
@@ -236,6 +245,9 @@ RasmLab.register("cook-textures", function (lab) {
         }
         lab.el(axis, "text", { x: 20, y: ay + 4, class: "small t-faint", text: "time at load" });
 
+        taskFast.reach(n >= 12 && spans[1] < 100);
+        taskSlow.reach(!noBc && spans[0] > 10);
+        taskPhone.reach(noBc);
         bcOut.set(noBc ? "fails" : fmt(spans[0]), noBc ? "bad" : "ok");
         uastcOut.set(fmt(spans[1]), "cpu");
         cpuOut.set(fmt(n * TRANSCODE_MS), "hot");
@@ -270,10 +282,14 @@ RasmLab.register("shader-pack", function (lab) {
 
     const compilerInGame = lab.toggle({ label: "The game has the compiler", value: true });
     lab.button("Cook the pack", function () { cook(); });
+    lab.button("Start over", function () { startOver(); });
     const packOut = lab.readout("from the pack");
     const compileOut = lab.readout("compiled at start");
     const errorOut = lab.readout("errors");
     const note = lab.note();
+    const taskMiss = lab.task("Make every shader miss the pack with one edit.");
+    const taskError = lab.task("Break the start of a game that has no compiler, then repair it with a cook.");
+    const taskCompiler = lab.task("Make a cook compile all five shaders again, without editing a file.");
 
     const edits = {};
     FILES.forEach(function (file) { edits[file.name] = 0; });
@@ -281,6 +297,7 @@ RasmLab.register("shader-pack", function (lab) {
     let pack = {};
     let packCompiler = 0;
     let lastCook = { compiled: 0, kept: 0 };
+    let broken = false;         // a game without the compiler had an error
 
     function fnv(text) {
         let h = 0x811c9dc5;
@@ -309,7 +326,15 @@ RasmLab.register("shader-pack", function (lab) {
         packCompiler = compiler;
         lastCook = { compiled: compiled, kept: kept };
     }
-    cook();
+    // The first pack, with no edit: a second edit would put the tasks that count edits out of reach.
+    function startOver() {
+        FILES.forEach(function (file) { edits[file.name] = 0; });
+        compiler = 1;
+        packCompiler = 0;
+        broken = false;
+        cook();
+    }
+    startOver();
 
     lab.el(svg, "text", { x: 20, y: 22, class: "title", text: "files: click one to edit it" });
     lab.el(svg, "text", { x: 330, y: 22, class: "title", text: "shaders on a first start" });
@@ -374,6 +399,11 @@ RasmLab.register("shader-pack", function (lab) {
                 lab.set(shader.state, { text: "error: not in the pack, and no compiler to make it" });
             }
         });
+        const editCount = FILES.reduce(function (sum, file) { return sum + edits[file.name]; }, 0);
+        if (errors > 0) broken = true;
+        taskMiss.reach(fromPack === 0 && editCount === 1);
+        taskError.reach(broken && !compilerInGame.value && errors === 0);
+        taskCompiler.reach(packCompiler > 1 && editCount === 0 && lastCook.compiled === SHADERS.length);
         packOut.set(String(fromPack), "ok");
         compileOut.set(String(compiled), compiled > 0 ? "hot" : "ok");
         errorOut.set(String(errors), errors > 0 ? "bad" : "ok");

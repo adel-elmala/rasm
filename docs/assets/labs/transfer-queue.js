@@ -2,7 +2,8 @@
 
 // Three frames in a row, twice: with the copies on the graphics queue, and on the copy engine. A frame takes as long
 // as the slower of the CPU and the graphics queue. On one queue the graphics queue also runs the frame's copies; with a
-// copy engine they run on their own queue, and a frame waits only for copies the CPU saw done.
+// copy engine they run on their own queue, and a frame waits only for copies the CPU saw done. The page's worked example
+// uses the start values (4, 6 and 2 ms), so its numbers change with them.
 RasmLab.register("copy-queue", function (lab) {
     const svg = lab.svg(760, 260, "Two timelines of three frames to the same scale. With one queue, each frame's copies run on the graphics queue before it. With a copy engine they run on their own queue under the frames.");
     const cpu = lab.slider({ label: "CPU frame", min: 1, max: 12, step: 0.5, value: 4, format: function (v) { return `${v.toFixed(1)} ms`; } });
@@ -12,6 +13,9 @@ RasmLab.register("copy-queue", function (lab) {
     const twoOut = lab.readout("frame, copy engine");
     const busyOut = lab.readout("copy engine busy");
     const note = lab.note();
+    const taskNone = lab.task("With 2 ms of copies or more, make both cases take the same time.");
+    const taskPart = lab.task("Make the copy engine save something, but less than the whole time of the copies.");
+    const taskFull = lab.task("Give the copy engine more work than it can do in a frame.");
 
     const X0 = 110;
     const WIDTH = 640;
@@ -63,7 +67,13 @@ RasmLab.register("copy-queue", function (lab) {
         twoOut.set(`${two.toFixed(2)} ms`, two < one - 0.005 ? "ok" : "");
         busyOut.set(`${Math.round(busy * 100)} %`, busy > 1 ? "bad" : "");
         if (busy > 1) note.set("The copy engine cannot keep up: loads take longer, but the frames still do not wait for it.", "bad");
-        else if (two < one - 0.005) note.set(`The GPU sets the pace, so the copies on the graphics queue add ${(one - two).toFixed(2)} ms to every frame. The copy engine saves them.`, "ok");
-        else note.set("The CPU sets the pace: the GPU idles long enough for the copies, so both cases take the same time.");
+        else if (two < one - 0.005) note.set(`Copies on the graphics queue add ${(one - two).toFixed(2)} ms to every frame. The copy engine saves that time.`, "ok");
+        else if (k > 0) note.set("The CPU sets the pace: the GPU idles long enough for the copies, so both cases take the same time.");
+        else note.set("Nothing loads: there are no copies, so both cases are the same.");
+
+        const saved = one - two;
+        taskNone.reach(k >= 2 && saved < 0.005);
+        taskPart.reach(saved > 0.005 && saved < k - 0.005);
+        taskFull.reach(busy > 1);
     });
 });
