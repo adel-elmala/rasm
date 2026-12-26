@@ -12,11 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
 
-- `NativeWindowType::CANVAS` (C API 1.34 `RASM_NATIVE_WINDOW_TYPE_CANVAS`): a web page's canvas, named by its CSS selector, and the `web` preset, which builds `rasm::renderer` and example 21 as a page with Emscripten. It runs in Chrome. Safari refuses its shaders so far (`B57`, `B58`, `D76`).
+- `NativeWindowType::CANVAS` (C API 1.34 `RASM_NATIVE_WINDOW_TYPE_CANVAS`): a web page's canvas, named by its CSS selector, and the `web` preset, which builds `rasm::renderer` and example 21 as a page with Emscripten. It runs in Chrome. Safari refuses its shaders so far (`B57`, `B58`).
 - `-DRASM_VULKAN=OFF` builds RASM without the Vulkan backend and its libraries (volk, vk-bootstrap, VMA), for a program that runs on another backend only.
 
 ### Changed
 
+- On WebGPU a shader only writes storage images: reading one through `getStorageImage` no longer compiles there, so RASM does not need the `texture-formats-tier2` feature, which Safari lacks (`D76`). Read the texture as a sampled one in a later pass.
 - `rasm-cook shaders --target wgsl|msl` writes a pack. The report it wrote before needs `--check`.
 - In Chrome on a Mac the scene's pixels take a tenth of the time (example 21: a frame 2 ms in place of 24), because a texture lookup's cases no longer return from inside a switch (`P55`).
 - WebGPU reads only the scene data a shader uses, not all of it for each field: on a Mac the first start of `02_gltf` with no cache takes 12 s in place of 61, and a frame 8 to 11 % less (`P54`).

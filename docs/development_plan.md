@@ -96,7 +96,8 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
 - [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.
 - [ ] Safari: push constants (`B57`), variables (`B58`), and the material's reads (`P56`).
-- [ ] Binding counts that follow the adapter (`D79`), and storage images without the tier 2 feature (`D76`).
+- [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.
+- [ ] Binding counts that follow the adapter (`D79`).
 - [ ] Assets loaded from URLs in a page.
 - [ ] Reads without a wait (`P43`).
 - [ ] A tile budget that counts textures (`D86`).

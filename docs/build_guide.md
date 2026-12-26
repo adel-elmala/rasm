@@ -230,7 +230,7 @@ On a Mac (`cmake --preset macOS-release -DRASM_WEBGPU=ON`, with or without `RASM
 
 `rasm-cook shaders --target wgsl --shaders shaders --out <file.rpak>` writes WebGPU's shader pack, which a page needs, as it has no Slang: 211 shaders in 16 s on an M4 Pro, 85 MB, 2.2 MB compressed with brotli's highest level (3.4 at level 9). A build with `RASM_WEBGPU` cooks it for example 34 (unless `-DRASM_EXAMPLE_WGSL_PACK=OFF`; CI cooks it in `windows-release` only), into `build/<preset>/examples/cooked/shaders.wgsl.rpak`, and `tools/image_tests.py --backend webgpu` reads its shaders from it while it is newer than `shaders/`. With the pack the first start of `02_gltf` with no cache takes 4 s on the Mac in place of 12.
 
-**For a web page** the `web` preset builds `rasm::renderer` alone with [Emscripten](https://emscripten.org), on the browser's WebGPU: no Vulkan, no Slang, no SDL, no file loaders and no worker threads, so the page needs no special server headers. It runs in Chrome (159, on a Mac); Safari refuses its shaders so far (`B57`, `B58`, `D76`). Serve the folder over HTTP, for example `python3 -m http.server`: a page opened as a file cannot fetch its shaders.
+**For a web page** the `web` preset builds `rasm::renderer` alone with [Emscripten](https://emscripten.org), on the browser's WebGPU: no Vulkan, no Slang, no SDL, no file loaders and no worker threads, so the page needs no special server headers. It runs in Chrome (159, on a Mac); Safari refuses its shaders so far (`B57`, `B58`). Serve the folder over HTTP, for example `python3 -m http.server`: a page opened as a file cannot fetch its shaders.
 
 ```bash
 source <emsdk>/emsdk_env.sh          # Emscripten 7.0.5 was used
