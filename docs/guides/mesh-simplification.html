@@ -651,7 +651,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
   <div class="step">
     <h4>3. Next: P5 onto P4</h4>
-    <svg viewBox="0 0 760 240" role="img" aria-label="P5 is gone. The line goes from P4 straight to P6. P4's cost rose to 1.12 and P3's to 0.55. P3 is now the cheapest.">
+    <svg viewBox="0 0 760 240" role="img" aria-label="P5 is gone. The line goes from P4 straight to P6. P4's cost rose to 1.11 and P3's to 0.55. P3 is now the cheapest.">
       <polyline points="60,190 160,170 260,160" class="ghost"/>
       <polyline points="460,80 560,120 660,190" class="ghost"/>
       <polyline points="60,190 260,160 360,90 460,80 660,190" class="arrow"/>
@@ -659,7 +659,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
       <circle cx="160" cy="170" r="6" class="ghost"/>
       <circle cx="260" cy="160" r="6" class="cpu"/><text x="260" y="184" class="mid small">P2</text><text x="260" y="144" class="mid">0.91</text>
       <circle cx="360" cy="90" r="6" class="cpu"/><text x="360" y="114" class="mid small">P3</text><text x="360" y="74" class="mid title t-hot">0.55</text>
-      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">1.12</text>
+      <circle cx="460" cy="80" r="6" class="cpu"/><text x="460" y="104" class="mid small">P4</text><text x="460" y="64" class="mid">1.11</text>
       <circle cx="560" cy="120" r="6" class="ghost"/><text x="560" y="144" class="mid small t-faint">P5</text>
       <circle cx="660" cy="190" r="6" class="box"/><text x="660" y="214" class="mid small">P6</text>
       <text x="20" y="30" class="small">5 points · removed so far: 0.10, 0.25</text>
@@ -843,7 +843,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <tr><td>Welding</td><td>Two vertices become one only if everything is equal: position, normal, UVs, tangent, color, joints, weights and morph deltas. A mesh with more than 13 morph targets has too many streams to compare, and gets no levels.</td></tr>
   <tr><td>Cost</td><td>The position only. A skinned or morphed mesh is simplified in its base shape (<code>D29</code>). Seams stay closed, because meshoptimizer finds vertices with equal positions.</td></tr>
   <tr><td>Borders</td><td>Locked, with <code>meshopt_SimplifyLockBorder</code>. The sub-meshes of a model pick their levels on their own, so they must always fit together.</td></tr>
-  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more.</td></tr>
+  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more.</td></tr>
   <tr><td>Far levels</td><td>No sloppy fallback. A mesh of many small parts gets few levels.</td></tr>
   <tr><td>Order</td><td><code>meshopt_optimizeVertexCache</code> sorts the triangles of each coarser level. A large sub-mesh is then cut into <a href="meshlets.html">meshlets</a>. The vertices are not reordered.</td></tr>
   <tr><td>The switch</td><td><code>EngineConfig::meshLods</code>, on by default.</td></tr>
@@ -901,7 +901,7 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
   <tr><td>Building the chain</td><td><code>buildMeshLods</code>, <code>weldVertices</code>, <code>MIN_LOD_TRIANGLES</code>, <code>MIN_LAST_LOD_TRIANGLES</code> in <code>src/assets/meshLod.cpp</code></td></tr>
   <tr><td>Who calls it</td><td>the jobs of <code>AssetLoader::loadMesh</code> in <code>src/assets/meshLoad.cpp</code>; <code>buildMesh</code>, for the application's own arrays, in <code>src/assets/mesh.cpp</code></td></tr>
   <tr><td>The result on the CPU</td><td><code>MeshLod</code>, <code>ObjRaw</code> in <code>src/assets/meshData.h</code></td></tr>
-  <tr><td>The pool and the table row</td><td><code>GeometryPool::upload</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
+  <tr><td>The pool and the table row</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>The row in a shader</td><td><code>GeometryLod</code>, <code>GeometryData</code>, <code>MAX_MESH_LODS</code> in <code>shaders/lib/geometryTypes.slang</code></td></tr>
   <tr><td>Tests</td><td><code>tests/meshLodTests.cpp</code></td></tr>
 </table>

@@ -252,7 +252,7 @@ RasmLab.register("tile-budget", function (lab) {
             started += 1;
         });
 
-        fitFrames = waiting === 0 && used() <= budget.value ? fitFrames + 1 : 0;
+        fitFrames = waiting === 0 && Object.keys(wanted).length <= budget.value ? fitFrames + 1 : 0;
 
         // drawn: each wanted tile once ready, else its nearest ready ancestor in its place (replace refinement)
         function ready(key) { return state[key] && state[key].state === "ready"; }

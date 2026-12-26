@@ -832,7 +832,7 @@
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>One pack per backend</td><td><samp>--target spirv</samp> (Vulkan, the default), <samp>dxil</samp> (D3D12), <samp>wgsl</samp> (<a href="webgpu.html#web-page">WebGPU, web pages</a>) or <samp>msl</samp> (<a href="metal.html#in-rasm">Metal</a>). A renderer refuses a pack of another target. <code>{target}</code> in the pack's path becomes the backend's name, so one setting serves all.</td></tr>
-  <tr><td>Which shaders</td><td><code>listPackShaders</code>: the list of the <a href="shader-warmup.html#in-rasm">warm-up</a> with every device feature on. That is 216 shaders and 16 MB for SPIR-V. The WGSL pack has 211 shaders: 85 MB of text, 2.2 MB with brotli.</td></tr>
+  <tr><td>Which shaders</td><td><code>listPackShaders</code>: the list of the <a href="shader-warmup.html#in-rasm">warm-up</a> with every device feature on. That is 291 shaders and 25 MB for SPIR-V. The WGSL pack has 211 shaders: 85 MB of text, 2.2 MB with brotli.</td></tr>
   <tr><td>The application's shaders</td><td><samp>--list</samp> names a file with one line per shader. <samp>--record</samp> takes what a run with <code>RendererConfig::shaderRecord</code> wrote.</td></tr>
   <tr><td>No compiler in the game</td><td>The CMake option <samp>RASM_SLANG=OFF</samp> builds RASM without Slang. Then a pack is a must. A web page is always built like this.</td></tr>
   <tr><td>No shader text in the game</td><td><code>RendererConfig::shaderPackOnly</code> finds shaders by the <a href="#no-text">second key</a>. At start it checks the engine version and the struct layouts of the pack.</td></tr>

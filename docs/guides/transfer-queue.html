@@ -233,7 +233,7 @@
       <text x="135" y="20" class="small t-gpu">frames read</text>
     </svg>
     <h4>Buffers: concurrent</h4>
-    <p>A pool of geometry is copied into in one range while frames draw from the others. An ownership transfer moves the whole buffer, so copies and draws would have to take turns.</p>
+    <p>A pool of geometry is copied into in one range while frames draw from the others. An ownership transfer can move one range, but each new range would need its own release and acquire. A concurrent pool needs none.</p>
     <p class="cost"><b>Cost:</b> usually none: the compression that sharing can turn off is for images.</p>
   </div>
   <div class="vcard good">

@@ -339,7 +339,7 @@
       <text x="120" y="118" class="mid small">for the same bytes next time</text>
     </svg>
     <h4>Minus zero</h4>
-    <p>JSON reads <samp>-0</samp> as an integer, and integers have no −0. Written <samp>-0.0</samp>, it comes back as −0.</p>
+    <p>Many JSON readers take <samp>-0</samp> as an integer, and integers have no −0. Written <samp>-0.0</samp>, it comes back as −0.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="JSON has no infinity. A camera's far plane at infinity is written as 0, which the camera reads as the same thing. Other infinities and NaN are refused.">
@@ -389,7 +389,7 @@
       <text x="20" y="100" class="small t-ok">only the shortest is written</text>
     </svg>
     <h4>One text per number</h4>
-    <p>The shortest exact form is unique, so the same value always gives the same text, on every machine.</p>
+    <p>Of the shortest exact texts, the writer takes the nearest one. So the same value always gives the same text, on every machine.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Assets are numbered in the order entities first use them, and entities are written in the scene's order.">

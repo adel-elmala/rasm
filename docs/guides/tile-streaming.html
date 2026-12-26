@@ -53,7 +53,7 @@
 
 <h2 id="problem"><span class="n">1</span>The problem</h2>
 
-<p>A map of 32 × 32 km with 256 m tiles at its finest level has 16 384 tiles there, and 21 845 with the coarser levels above them. At 200 KiB each (a mesh and an image) that is over 4 GiB. The GPU has room for a few hundred.</p>
+<p>A map is about 32 × 32 km. Its finest level has 128 × 128 tiles of 256 m: 16 384 tiles, and 21 845 with the coarser levels above them. At 200 KiB each (a mesh and an image) that is over 4 GiB. The GPU has room for a few hundred.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="Left: the whole map from above, cut into small tiles everywhere; 4 GiB. Right: the same map with small tiles only near the camera and large tiles far away; they fit in the part of GPU memory that is the budget.">
