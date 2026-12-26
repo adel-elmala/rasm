@@ -6,7 +6,7 @@
 
 The pages come from the web preset (build/web/examples), and the shader pack from a build with Slang (its examples, or
 rasm-cook shaders --target wgsl). Each page gets its title, a text with its credits, the files it fetches with their
-licenses, and the pack, compressed: page.html unpacks it.
+licenses, the licenses of the libraries in the programs, and the pack, compressed: page.html unpacks it.
 """
 
 import argparse
@@ -22,6 +22,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCE = "https://github.com/adel-elmala/rasm/blob/main/examples"
 GLTF_SAMPLES = "https://github.com/KhronosGroup/glTF-Sample-Assets"
+CC_BY = '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>'
 
 # Each page: its title, what it shows, its credits, the folders of assets/ it fetches from, and its program's arguments.
 PAGES = {
@@ -29,7 +30,7 @@ PAGES = {
         "A map in the browser",
         "32 x 32 km of terrain with roads and lakes, streamed tile by tile under a 48 MB limit. The colors show each tile's level of detail.",
         f"""Models from the <a href="{GLTF_SAMPLES}">glTF sample assets</a>: Fox by PixelMannen (CC0), rigged and animated by tomkranis and converted to glTF by @AsoboStudio
-        and @scurest (both CC BY 4.0); Cesium Man and Box Animated by Cesium (CC BY 4.0); Lantern by Microsoft and Frank Galligan, and Animated Cube by UX3D (CC0).
+        and @scurest (both {CC_BY}); Cesium Man and Box Animated by Cesium ({CC_BY}); Lantern by Microsoft and Frank Galligan, and Animated Cube by UX3D (CC0).
         <a href="https://polyhaven.com/a/venice_sunset">Venice Sunset</a> by Greg Zaal, Poly Haven (CC0). Cesium's logo is its trademark.""",
         ["environments", "models/gltf/Fox", "models/gltf/CesiumMan", "models/gltf/LanternQuantized", "models/gltf/AnimatedCube", "models/gltf/BoxAnimated"], []),
     "28_point_cloud": (
@@ -39,7 +40,8 @@ PAGES = {
     "40_web_model": (
         "A model in the browser",
         "A glTF model with physically based materials.",
-        """<a href="https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273">Ancient Egyptian Pottery</a> by stef.bracke (CC BY 4.0).""",
+        f"""<a href="https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273">Ancient Egyptian Pottery</a> by
+        <a href="https://sketchfab.com/stef.bracke">stef.bracke</a> ({CC_BY}).""",
         ["models/gltf/ancient_egyptian_pottery"], []),
 }
 
@@ -57,6 +59,16 @@ def compress_pack(data):
     return gzip.compress(struct.pack("<III", len(data), len(numbers), len(lines)) + lines + steps.tobytes(), 9, mtime=0)
 
 
+def write_licenses(build, path):
+    """The licenses of everything in the programs, in one file: RASM's, the vcpkg packages' and Emscripten's libraries'."""
+    files = {"RASM": ROOT / "LICENSE"}
+    files.update({file.parent.name: file for file in build.glob("vcpkg_installed/wasm32-emscripten/share/*/copyright")})
+    files.update({file.stem: file for file in (ROOT / "tools/package_licenses/web").glob("*.txt")})
+    if len(files) < 10:
+        sys.exit(f"{build} has no vcpkg packages, whose licenses the site needs")
+    path.write_text("\n\n".join(f"{'=' * 20} {name}\n\n{files[name].read_text(encoding='utf-8', errors='replace')}" for name in sorted(files, key=str.lower)), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the pages")
@@ -66,9 +78,10 @@ def main():
 
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "shaders.wgsl.rpak").write_bytes(compress_pack(args.pack.read_bytes()))
+    write_licenses(args.page.parent, args.out / "licenses.txt")
     for name, (title, text, credits, assets, arguments) in PAGES.items():
         page = (args.page / f"{name}.html").read_text(encoding="utf-8")
-        about = f'<p>{text} Drawn by <a href="../index.html">RASM</a> with WebGPU. <a href="{SOURCE}/{name}/main.cpp">The program</a>.</p>\n'
+        about = f'<p>{text} Drawn by <a href="../index.html">RASM</a> with WebGPU. <a href="{SOURCE}/{name}/main.cpp">The program</a>. <a href="licenses.txt">Its licenses</a>.</p>\n'
         about += f"<p><small>{credits}</small></p>\n" if credits else ""
         # A Release build takes the quotes away.
         for old, new in (("<title>RASM in the browser</title>", f"<title>{title} - RASM</title>"), (r"var Module ?= ?\{", f"var Module = {{arguments: {json.dumps(arguments)},"),

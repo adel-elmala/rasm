@@ -23,21 +23,24 @@ EM_JS(void, startFetch, (const char* url, const char* path), {
     const target = UTF8ToString(path);
     Module.fetches = Module.fetches || {};
     if (Module.fetches[target] === 0) return;
-    const get = async (from, to) => {
+    const get = async (from) => {
         const response = await fetch(from);
         if (!response.ok) throw new Error("HTTP " + response.status + ": " + from);
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        return new Uint8Array(await response.arrayBuffer());
+    };
+    const write = (to, bytes) => {
         FS.mkdirTree(to.slice(0, to.lastIndexOf("/") + 1));
         FS.writeFile(to, bytes);
-        return bytes;
     };
     const getAll = async () => {
-        const bytes = await get(source, target);
-        if (!target.endsWith(".gltf")) return;
-        const gltf = JSON.parse(new TextDecoder().decode(bytes));
-        const folder = target.slice(0, target.lastIndexOf("/") + 1);
-        const files = [...(gltf.buffers || []), ...(gltf.images || [])].map((part) => part.uri).filter((uri) => uri && !uri.startsWith("data:"));
-        await Promise.all([...new Set(files)].map((uri) => get(new URL(uri, source).href, folder + decodeURIComponent(uri))));
+        const bytes = await get(source);
+        if (target.endsWith(".gltf")) {
+            const gltf = JSON.parse(new TextDecoder().decode(bytes));
+            const folder = target.slice(0, target.lastIndexOf("/") + 1);
+            const files = [...(gltf.buffers || []), ...(gltf.images || [])].map((part) => part.uri).filter((uri) => uri && !uri.startsWith("data:"));
+            await Promise.all([...new Set(files)].map(async (uri) => write(folder + decodeURIComponent(uri), await get(new URL(uri, source).href))));
+        }
+        write(target, bytes); // last: when a part failed there is no file, so its load fails at once
     };
     Module.fetches[target] = 0;
     getAll().then(() => { Module.fetches[target] = 1; }, (error) => { console.error("[error] fetch: " + error.message); Module.fetches[target] = -1; });
@@ -55,26 +58,31 @@ EM_JS(int, fitCanvas, (int* size), {
     const height = Math.max(canvas.clientHeight, 1);
     const scale = Math.min(devicePixelRatio, 1920 / width);
     const pixels = [Math.round(width * scale), Math.round(height * scale)];
-    if (Module.fitted === pixels.join()) return 0;
-    Module.fitted = pixels.join();
-    [canvas.width, canvas.height] = pixels;
-    HEAP32.set([width, height, ...pixels], size >> 2);
+    const sizes = [width, height, ...pixels];
+    if (Module.fitted === sizes.join()) return 0;
+    Module.fitted = sizes.join();
+    if (canvas.width !== pixels[0] || canvas.height !== pixels[1]) [canvas.width, canvas.height] = pixels;
+    HEAP32.set(sizes, size >> 2);
     return 1;
 });
 
-// The canvas' mouse, pen and touch events since the last call, one a call: type (1 button, 2 move, 3 wheel), x, y (the
+// The canvas' mouse, pen and touch events (one finger's) since the last call, one a call: type (1 button, 2 move, 3 wheel), x, y (the
 // page's units from the canvas' corner, or wheel steps), button (0 left, 1 middle, 2 right) and down. They wait in a list
 // because RASM must not be called while a frame waits for the GPU, which is when the browser sends them.
 EM_JS(int, takePointerEvent, (float* out), {
     if (!Module.pointerEvents) {
         const canvas = document.getElementById("canvas");
         const events = Module.pointerEvents = [];
-        const add = (type, event, down) => events.push([type, event.offsetX, event.offsetY, Math.max(event.button, 0), down]);
+        const add = (type, event, down) => { if (event.isPrimary) events.push([type, event.offsetX, event.offsetY, Math.max(event.button, 0), down]); };
         canvas.style.touchAction = "none";
         canvas.addEventListener("pointerdown", (event) => { canvas.setPointerCapture(event.pointerId); add(1, event, 1); });
         canvas.addEventListener("pointerup", (event) => add(1, event, 0));
         canvas.addEventListener("pointercancel", (event) => add(1, event, 0));
-        canvas.addEventListener("pointermove", (event) => add(2, event, 0));
+        canvas.addEventListener("pointermove", (event) => {
+            add(2, event, 0);
+            // A second button pressed or released while one is down comes as a move.
+            if (event.button >= 0) add(1, event, event.buttons & [1, 4, 2][event.button] ? 1 : 0);
+        });
         canvas.addEventListener("contextmenu", (event) => event.preventDefault());
         canvas.addEventListener("wheel", (event) => {
             event.preventDefault();

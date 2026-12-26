@@ -463,9 +463,11 @@ jobs:
           mkdir -p build/web-inputs
           $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --out build/web-inputs/shaders.wgsl.rpak
           export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          for example in 21_renderer 24_map_tiles 28_point_cloud 40_web_model; do
-            build/linux-release/examples/$example --backend vulkan --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/$example.png"
-          done
+          draw() { build/linux-release/examples/$1 --backend vulkan --headless --wait-for-loads --no-lods --out "$PWD/build/web-inputs/$1.png" --frames "${@:2}"; }
+          draw 21_renderer 30
+          draw 24_map_tiles 90
+          draw 28_point_cloud 30 --triangles # as WebGPU draws points
+          draw 40_web_model 30
 
       - name: Upload them
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

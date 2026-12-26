@@ -218,7 +218,7 @@ def main():
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
     parser.add_argument("--reference", type=pathlib.Path, help="the native program's frame (default: rendered here on its WebGPU backend)")
-    parser.add_argument("--frames", type=int, default=30)
+    parser.add_argument("--frames", type=int, help="default: 30, and 90 for 24_map_tiles, whose first tiles have come by then")
     parser.add_argument("--threshold", type=int, default=3)
     parser.add_argument("--max-pixels", type=float, default=0.05)
     parser.add_argument("--lavapipe", action="store_true", help="Chrome on the system's Vulkan driver, which VK_DRIVER_FILES names (Linux)")
@@ -226,6 +226,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=120, help="seconds for the page's run")
     parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build/web-test", help="gets page.png, canvas.png, native.png and console.txt")
     args = parser.parse_args()
+    args.frames = args.frames or (90 if args.example == "24_map_tiles" else 30)
 
     examples = ROOT / "build" / args.preset / "examples"
     args.out.mkdir(parents=True, exist_ok=True)
