@@ -27,7 +27,7 @@ env:
   EMSDK_VERSION: 7.0.5
 
 jobs:
-  # The jobs run side by side (only web-chrome waits, for linux and web), so a run takes about as long as its slowest job,
+  # The jobs run side by side (only web-chrome waits, for linux and web, and publish-site for it), so a run takes about as long as its slowest job,
   # not the sum of them:
   #   windows-debug     x64-debug: build, unit tests, the Vulkan loader check.
   #   windows-release   x64-release: build, unit tests, the image tests on lavapipe, the C UI example, the renderer
@@ -579,18 +579,20 @@ jobs:
           name: web-inputs
           path: build/web-inputs
 
+      # docs/ as it is, and the live pages in live/, built with Asyncify because Safari has no JSPI.
+      - name: Put the docs site together
+        run: |
+          cp -r docs build/site
+          python3 tools/web_site.py --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --out build/site/live
+
       - name: Draw the page in Chrome with JSPI
         run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/21_renderer.png --out build/web-test/jspi
 
-      - name: Draw the page that fetches a model
-        if: ${{ !cancelled() }}
-        run: python3 tools/web_test.py --example 40_web_model --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/40_web_model.png --out build/web-test/model
-
-      - name: Draw the map and the point cloud
+      - name: Draw the site's live pages
         if: ${{ !cancelled() }}
         run: |
-          for example in 24_map_tiles 28_point_cloud; do
-            python3 tools/web_test.py --example $example --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/$example.png --out build/web-test/$example
+          for example in 24_map_tiles 28_point_cloud 40_web_model; do
+            python3 tools/web_test.py --example $example --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$example.png --out build/web-test/$example
           done
 
       - name: Draw the page in Chrome with Asyncify
@@ -605,39 +607,16 @@ jobs:
           path: build/web-test
           retention-days: 7
 
-  # The docs site: docs/ as it is, and the live pages in live/ (tools/web_site.py), built with Asyncify because Safari has
-  # no JSPI. A pull request only puts it together.
-  site:
-    name: site
-    needs: [linux, web, web-chrome]
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-pages
-          path: build
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-inputs
-          path: build/web-inputs
-
-      - name: Put the site together
-        run: |
-          cp -r docs build/site
-          python3 tools/web_site.py --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --out build/site/live
-
-      - uses: actions/upload-pages-artifact@v5
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
         with:
           path: build/site
 
-  # Publishes it, from main only. The repository's Pages setting is "GitHub Actions".
+  # Publishes the site web-chrome made, from main only. The repository's Pages setting is "GitHub Actions".
   publish-site:
     name: publish-site
     if: ${{ github.ref == 'refs/heads/main' }}
-    needs: site
+    needs: [linux, web-chrome]
     runs-on: ubuntu-26.04
     permissions:
       pages: write

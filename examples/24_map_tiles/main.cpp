@@ -95,7 +95,7 @@ namespace
         {"models/gltf/CesiumMan/CesiumMan.glb", 26500.0, 20500.0, 90.0f},
         {"models/gltf/LanternQuantized/Lantern.gltf", 24900.0, 23200.0, 4.0f},
         {"models/gltf/AnimatedCube/AnimatedCube.gltf", 21300.0, 25400.0, 40.0f},
-        {"models/gltf/BoxAnimated/BoxAnimated.gltf", 17800.0, 26100.0, 40.0f},
+        {"models/gltf/BoxAnimated/BoxAnimated.glb", 17800.0, 26100.0, 40.0f},
 #if !defined(__EMSCRIPTEN__) // not on the docs site: its license forbids commercial use
         {"models/gltf/DamagedHelmet/DamagedHelmet.glb", 6500.0, 8200.0, 60.0f},
 #endif
