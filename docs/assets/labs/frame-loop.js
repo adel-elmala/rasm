@@ -274,7 +274,7 @@ RasmLab.register("frame-times", function (lab) {
         if (mode === "off" && fence > 0.05) note.set(`The GPU is the slower one. Each frame, the CPU waits ${ms(fence)} until the GPU gives the slot back, so a frame takes the GPU's ${g} ms.`);
         else if (mode === "off") note.set(`The CPU never waits: the slot is free each time it comes back to it. A frame takes the CPU's ${c} ms.`, "ok");
         else if (fence > 0.05) note.set("The GPU needs longer than a refresh, so it still uses the slot when the CPU comes back to it.", "bad");
-        else if (waits > 0.05) note.set(mode === "fifo" ? `The display is the slowest. The CPU waits ${ms(waits)} a frame in acquire, until the screen gives an image back.` : `After present, the page's program sleeps ${ms(waits)} a frame, until the browser asks for the next frame.`, "ok");
-        else note.set("The CPU is the slowest. It waits for nothing, and some refreshes show the same frame again.", "bad");
+        else if (waits > 0.05 && (mode !== "fifo" || c <= REFRESH)) note.set(mode === "fifo" ? `The display is the slowest. The CPU waits ${ms(waits)} a frame in acquire, until the screen gives an image back.` : `After present, the page's program sleeps ${ms(waits)} a frame, until the browser asks for the next frame.`, "ok");
+        else note.set("The CPU is the slowest: it needs longer than a refresh, so some refreshes show the same frame again.", "bad");
     });
 });

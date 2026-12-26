@@ -29,7 +29,7 @@ RasmLab.register("table-sync", function (lab) {
     let syncCount = 0;
     let frameCount = 0;
     let frame = 1;
-    let moves = 0;
+    let movedE2 = false;
     let last = null;                // the last frame: { frame, slot, rows, ranges, settled }
     let error = "";
     let hint = "";
@@ -91,7 +91,7 @@ RasmLab.register("table-sync", function (lab) {
         }
         const entity = entities.filter(function (e) { return e.name === shadow[row].entity; })[0];
         entity.x += 1;
-        moves += 1;
+        if (entity.name === "e2") movedE2 = true;
         writeInstanceRows(entity, true);
     }
 
@@ -232,7 +232,7 @@ RasmLab.register("table-sync", function (lab) {
         else sentOut.set(`${bytes} B in ${last.ranges.length} ranges`, "ok");
         dirtyOut.set(`${dirtyRows[0].length} / ${dirtyRows[1].length}`, clean ? "ok" : "");
 
-        taskClean.reach(moves > 0 && clean && !waiting.length);
+        taskClean.reach(movedE2 && clean && !waiting.length);
         taskRanges.reach(last.ranges.length > 1);
         taskFull.reach(error !== "");
 
