@@ -14,7 +14,10 @@
 #include <emscripten/emscripten.h>
 
 // The line under the canvas; page.html fills it until the program does.
-EM_JS(void, setPageStatus, (const char* text), { document.getElementById("status").textContent = UTF8ToString(text); });
+EM_JS(void, setPageStatus, (const char* text), {
+    document.getElementById("status").textContent = UTF8ToString(text);
+    Module.stopCause = null; // page.html's
+});
 
 // Starts to fetch url (relative to the page) into the file path, and returns at once. A .gltf file's buffers and images
 // are fetched too, into the same places beside path as they have beside url. Does nothing while path is being fetched.
@@ -43,7 +46,7 @@ EM_JS(void, startFetch, (const char* url, const char* path), {
         write(target, bytes); // last: when a part failed there is no file, so its load fails at once
     };
     Module.fetches[target] = 0;
-    getAll().then(() => { Module.fetches[target] = 1; }, (error) => { console.error("[error] fetch: " + error.message); Module.fetches[target] = -1; });
+    getAll().then(() => { Module.fetches[target] = 1; }, (error) => { Module.printErr("[error] fetch: " + error.message); Module.fetches[target] = -1; });
 });
 
 // 0 while startFetch's files are on their way, 1 when all are in the file system, -1 when one failed (the console says
