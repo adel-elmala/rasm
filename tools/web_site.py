@@ -43,7 +43,16 @@ PAGES = {
         f"""<a href="https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273">Ancient Egyptian Pottery</a> by
         <a href="https://sketchfab.com/stef.bracke">stef.bracke</a> ({CC_BY}).""",
         ["models/gltf/ancient_egyptian_pottery"], []),
+    "rasm_viewer": (
+        "Point cloud viewer",
+        "Open a LAS or LAZ file from your computer, or a COPC file from the web. The file stays on your computer. "
+        'No scan at hand? <a href="?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz">Open Autzen Stadium</a> (81 MB, only the parts in view are downloaded).',
+        "", [], []),
 }
+# A page's program, where it is not an example.
+PROGRAMS = {"rasm_viewer": "https://github.com/adel-elmala/rasm/tree/main/apps/viewer"}
+# The programs of a page's workers.
+WORKERS = {"rasm_viewer": ["rasm_viewer_reader"]}
 
 
 def compress_pack(data):
@@ -81,7 +90,8 @@ def main():
     write_licenses(args.page.parent, args.out / "licenses.txt")
     for name, (title, text, credits, assets, arguments) in PAGES.items():
         page = (args.page / f"{name}.html").read_text(encoding="utf-8")
-        about = f'<p>{text} Drawn by <a href="../index.html">RASM</a> with WebGPU. <a href="{SOURCE}/{name}/main.cpp">The program</a>. <a href="licenses.txt">Its licenses</a>.</p>\n'
+        program = PROGRAMS.get(name, f"{SOURCE}/{name}/main.cpp")
+        about = f'<p>{text} Drawn by <a href="../index.html">RASM</a> with WebGPU. <a href="{program}">The program</a>. <a href="licenses.txt">Its licenses</a>.</p>\n'
         about += f"<p><small>{credits}</small></p>\n" if credits else ""
         # A Release build takes the quotes away.
         for old, new in (("<title>RASM in the browser</title>", f"<title>{title} - RASM</title>"), (r"var Module ?= ?\{", f"var Module = {{arguments: {json.dumps(arguments)},"),
@@ -90,12 +100,13 @@ def main():
             if count != 1:
                 sys.exit(f"{name}.html has no {old}: is examples/page.html newer than the build?")
         (args.out / f"{name}.html").write_text(page, encoding="utf-8")
-        for end in (".js", ".wasm"):
-            shutil.copy(args.page / (name + end), args.out)
+        for program in [name, *WORKERS.get(name, [])]:
+            for end in (".js", ".wasm"):
+                shutil.copy(args.page / (program + end), args.out)
         for folder in assets:
             shutil.copytree(ROOT / "assets" / folder, args.out / "assets" / folder, dirs_exist_ok=True)
     for name in PAGES:
-        code = sum(len(gzip.compress((args.out / (name + end)).read_bytes(), 9)) for end in (".js", ".wasm"))
+        code = sum(len(gzip.compress((args.out / (program + end)).read_bytes(), 9)) for program in [name, *WORKERS.get(name, [])] for end in (".js", ".wasm"))
         print(f"{name}: program {code / 1e6:.2f} MB, shaders {(args.out / 'shaders.wgsl.rpak').stat().st_size / 1e6:.2f} MB")
     print(f"{args.out}: {sum(f.stat().st_size for f in args.out.rglob('*') if f.is_file()) / 1e6:.0f} MB in all")
 

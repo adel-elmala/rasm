@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <exception>
 #include <utility>
 #include <vector>
 
@@ -23,6 +22,14 @@ namespace viewer
         constexpr size_t MEASURED_NODES = 100;
         // The disk space that sorting a point takes, in the temporary file and the copy.
         constexpr uint64_t SORTING_BYTES = 70;
+#if defined(__EMSCRIPTEN__)
+        // The sorted copy, its temporary file and the points at hand share the page's memory: 3.5 GB for this many points.
+        constexpr uint64_t SORTING_MEMORY = 256ull << 20;
+        constexpr uint64_t MAX_SORTED_POINTS = 30000000;
+#else
+        constexpr uint64_t SORTING_MEMORY = 1ull << 30;
+        constexpr uint64_t MAX_SORTED_POINTS = UINT64_MAX;
+#endif
 
         enum class SystemKind
         {
@@ -187,51 +194,53 @@ namespace viewer
             }
             scan.coordinateSystem = getSystemName(info.coordinateSystem);
             scan.pointCount = info.pointCount;
+            scan.nodes = file->getNodes();
             measureScan(sample, kind == SystemKind::GEOCENTRIC, scan);
             scan.file = std::move(file);
             return true;
         }
-    }
 
-    namespace
-    {
-        bool readWebScan(const std::string &url, Scan &scan, ReadState &state, std::string &error)
+        bool readWebScan(const std::string &url, Scan &scan, const std::atomic<bool> &cancel, std::string &error)
         {
             scan.name = getAddressName(url);
-            scan.web = std::make_unique<HttpFile>();
             std::string reason;
-            scan.web->open(url, state.cancel, reason);
-            std::unique_ptr<rasm::CopcFile> file = std::make_unique<rasm::CopcFile>();
-            const auto read = [web = scan.web.get()](uint64_t offset, uint64_t size, char *bytes, std::string &failure)
-            {
-                return web->read(offset, size, bytes, failure);
-            };
-            const bool opened = scan.web->getFailure().empty() && file->open({.name = scan.name, .size = scan.web->getSize(), .read = read}, reason);
+            const bool opened = openWebScan(url, scan, cancel, reason);
             if (opened)
-                scan.format = "COPC from the web, point format " + std::to_string(file->getInfo().pointFormat);
-            const bool ready = opened && readCopc(std::move(file), scan, error);
+                scan.format = "COPC from the web, point format " + std::to_string(scan.file->getInfo().pointFormat);
+            const bool ready = opened && readCopc(std::move(scan.file), scan, error);
             // A scan measured from the points that came before the connection failed would look wrong until it is opened again.
             const std::string failure = scan.web->getFailure();
             if (!failure.empty())
                 error = "This address could not be opened: " + failure + ".";
             else if (!opened)
                 error = "This address could not be opened: " + reason + ". Only a COPC file opens from an address. Download any other LAS or LAZ file, and drop it here.";
-            if (!ready || !failure.empty() || state.cancel)
+            if (!ready || !failure.empty() || cancel)
                 return false;
             scan.web->setPatient(scan.closing);
             return true;
         }
     }
 
-    bool readScan(rasm::Engine &engine, const std::string &path, Scan &scan, ReadState &state, std::string &error)
+    bool openWebScan(const std::string &url, Scan &scan, const std::atomic<bool> &cancel, std::string &reason)
     {
-        scan.path = path;
-        if (isWebAddress(path))
-            return readWebScan(path, scan, state, error);
+        scan.web = std::make_unique<HttpFile>();
+        scan.file = std::make_unique<rasm::CopcFile>();
+        if (!scan.web->open(url, cancel, reason))
+            return false;
+        const auto read = [web = scan.web.get()](uint64_t offset, uint64_t size, char *bytes, std::string &failure)
+        {
+            return web->read(offset, size, bytes, failure);
+        };
+        return scan.file->open({.name = getAddressName(url), .size = scan.web->getSize(), .read = read}, reason);
+    }
+
+    bool readScan(const std::string &source, Scan &scan, const std::atomic<bool> &cancel, const std::function<void(float)> &sorting, std::string &error)
+    {
+        if (isWebAddress(source))
+            return readWebScan(source, scan, cancel, error);
         // Not through std::filesystem, which throws on Windows for a name that is not UTF-8 (argv's code page).
-        scan.name = path.substr(path.find_last_of("/\\") + 1);
+        scan.name = source.substr(source.find_last_of("/\\") + 1);
         // A COPC file is a LAZ file too: one whose tree is broken is sorted like any other.
-        const std::string source = engine.resolveAssetPath(path);
         std::unique_ptr<rasm::CopcFile> file = std::make_unique<rasm::CopcFile>();
         std::string reason;
         if (file->open(source, reason))
@@ -243,13 +252,19 @@ namespace viewer
         // What can be refused is refused before the long work.
         rasm::PointCloudData about;
         SystemKind kind = SystemKind::PROJECTED;
-        if (!engine.loadPointCloud(path, about, {.headerOnly = true}))
+        if (!rasm::readPointCloudFile(source, about, {.headerOnly = true}))
         {
             error = "This file could not be opened: " + about.error + ".";
             return false;
         }
         if (!isReadable(about.coordinateSystem, kind, error))
             return false;
+        if (about.pointCount > MAX_SORTED_POINTS)
+        {
+            error = "This scan has " + std::to_string(about.pointCount / 1000000) + " million points, and a web page can sort " + std::to_string(MAX_SORTED_POINTS / 1000000) +
+                    " million. The desktop app opens a scan of any size, and a COPC file of any size opens here.";
+            return false;
+        }
         scan.format = std::string(about.compressed ? "LAZ" : "LAS") + " 1." + std::to_string(about.versionMinor) + ", point format " + std::to_string(about.pointFormat);
         const std::string sorted = getSortedPath(source);
         if (sorted.empty())
@@ -260,9 +275,8 @@ namespace viewer
         if (!file->open(sorted, reason))
         {
             trimSortedFiles(about.pointCount * SORTING_BYTES);
-            state.sorting = true;
-            const bool written = rasm::writeCopcFile({.source = source, .target = sorted, .progress = &state.progress, .cancel = &state.cancel}, reason);
-            state.sorting = false;
+            sorting(0.0f);
+            const bool written = rasm::writeCopcFile({.source = source, .target = sorted, .memoryBudget = SORTING_MEMORY, .progress = sorting, .cancel = &cancel}, reason);
             // Another viewer may have written the same copy meanwhile; Windows does not replace a file that is open.
             std::string openError;
             if (!file->open(sorted, openError))
@@ -276,32 +290,41 @@ namespace viewer
         return readCopc(std::move(file), scan, error);
     }
 
-    bool buildNode(const Scan &scan, uint32_t node, std::vector<rasm::MeshBuild> &chunks)
+    bool readNodePoints(const Scan &scan, uint32_t node, NodePoints &points)
     {
-        chunks.clear();
         rasm::PointCloudData cloud;
         if (!scan.file->readNode(node, rasm::PointCloudScalar::NONE, cloud))
             return false;
         const auto count = static_cast<uint32_t>(cloud.positions.size());
-        const rasm::PointCloudNode &record = scan.file->getNodes()[node];
-        std::vector<glm::vec3> positions(count);
-        std::vector<float> heights(count);
+        const rasm::PointCloudNode &record = scan.nodes[node];
+        points.positions.resize(count);
+        points.heights.resize(count);
         for (uint32_t i = 0; i < count; ++i)
         {
-            positions[i] = glm::vec3(cloud.positions[i] - record.center);
-            heights[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
+            points.positions[i] = glm::vec3(cloud.positions[i] - record.center);
+            points.heights[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
         }
+        points.colors.clear();
+        if (scan.hasColors)
+            points.colors = std::move(cloud.colors);
         // Never sparser than its parent, whose points lie twice as far apart: a few points at the edge are no surface.
         const float parentSpacing = 2.0f * record.spacing;
-        const float measured = rasm::measurePointSpacing(positions.data(), count);
-        const float spacing = measured > 0.0f ? std::min(measured, parentSpacing) : parentSpacing;
+        const float measured = rasm::measurePointSpacing(points.positions.data(), count);
+        points.spacing = measured > 0.0f ? std::min(measured, parentSpacing) : parentSpacing;
+        return true;
+    }
+
+    bool buildChunks(const NodePoints &points, std::vector<rasm::MeshBuild> &chunks)
+    {
+        chunks.clear();
+        const auto count = static_cast<uint32_t>(points.positions.size());
         for (uint32_t first = 0; first < count; first += rasm::MAX_POINT_CHUNK_POINTS)
         {
-            chunks.push_back(rasm::buildPointCloudChunk({.positions = positions.data() + first,
-                                                         .colors = scan.hasColors ? cloud.colors.data() + first : nullptr,
-                                                         .scalars = heights.data() + first,
+            chunks.push_back(rasm::buildPointCloudChunk({.positions = points.positions.data() + first,
+                                                         .colors = points.colors.empty() ? nullptr : points.colors.data() + first,
+                                                         .scalars = points.heights.data() + first,
                                                          .count = std::min(count - first, rasm::MAX_POINT_CHUNK_POINTS),
-                                                         .spacing = spacing}));
+                                                         .spacing = points.spacing}));
             if (!chunks.back().isValid()) // points too far away to be offsets from the node
             {
                 chunks.clear();
@@ -309,90 +332,5 @@ namespace viewer
             }
         }
         return true;
-    }
-
-    ScanReader::ScanReader(rasm::Engine &engine) : engine(engine)
-    {
-    }
-
-    ScanReader::~ScanReader()
-    {
-        state.cancel = true;
-        if (thread.joinable())
-            thread.join();
-    }
-
-    void ScanReader::open(const std::string &file)
-    {
-        // The one that is being read already goes on, unless it is about to stop.
-        if (file.empty() || (file == getPath() && !(nextPath.empty() && state.cancel)))
-            return;
-        if (path.empty())
-            start(file);
-        else
-        {
-            nextPath = file;
-            state.cancel = true;
-        }
-    }
-
-    void ScanReader::cancel()
-    {
-        nextPath.clear();
-        state.cancel = true;
-    }
-
-    const std::string &ScanReader::getPath() const
-    {
-        return nextPath.empty() ? path : nextPath;
-    }
-
-    const ReadState &ScanReader::getState() const
-    {
-        return state;
-    }
-
-    bool ScanReader::update(std::unique_ptr<Scan> &scan, std::string &error)
-    {
-        if (path.empty() || !done)
-            return false;
-        thread.join();
-        path.clear();
-        if (!nextPath.empty())
-        {
-            start(std::exchange(nextPath, {}));
-            return false;
-        }
-        if (state.cancel && !result)
-            return false;
-        scan = std::move(result);
-        error = std::move(resultError);
-        return true;
-    }
-
-    void ScanReader::start(const std::string &file)
-    {
-        path = file;
-        done = false;
-        state.sorting = false;
-        state.progress = 0.0f;
-        state.cancel = false;
-        result.reset();
-        resultError.clear();
-        thread = std::thread([this]()
-                             {
-                                 rasm::lowerThreadPriority();
-                                 // A scan can ask for more memory than there is.
-                                 try
-                                 {
-                                     std::unique_ptr<Scan> scan = std::make_unique<Scan>();
-                                     if (readScan(engine, path, *scan, state, resultError))
-                                         result = std::move(scan);
-                                 }
-                                 catch (const std::exception &)
-                                 {
-                                     resultError = "This scan does not fit in this computer's memory.";
-                                 }
-                                 done = true; });
     }
 }

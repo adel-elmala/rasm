@@ -345,11 +345,11 @@ namespace rasm::rhi
         }
 
         // A copy's rows start at multiples of 256 bytes; a buffer shaders reach is at most a pool, the largest storage
-        // binding. Tier B binds each pass's textures and has no indirect draw count.
+        // binding in whole pool ranges. Tier B binds each pass's textures and has no indirect draw count.
         facts.copyOffsetAlignment = 16;
         facts.copyRowAlignment = 256;
         facts.indirectDrawStride = 20;
-        facts.maxStorageBufferBytes = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+        facts.maxStorageBufferBytes = std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) / POOL_ALIGNMENT * POOL_ALIGNMENT;
         facts.passTextures = true;
         facts.indirectDrawCount = false;
         facts.placedTextures = false;

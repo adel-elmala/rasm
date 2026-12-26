@@ -481,6 +481,12 @@ jobs:
           draw 24_map_tiles 90
           draw 28_point_cloud 30 --triangles # as WebGPU draws points
           draw 40_web_model 30
+          # A scan small enough that the viewer sorts it as a page does (D97), and its sorted copy.
+          build/linux-release/examples/29_point_streaming --points 1000000 --headless --frames 1
+          cp build/linux-release/examples/29_point_streaming_scan.las build/web-inputs/scan.las
+          XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
+            --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/rasm_viewer.png"
+          cp build/viewer-cache/rasm-viewer/sorted/*.laz build/web-inputs/scan.copc.laz
 
       - name: Upload them
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -557,6 +563,8 @@ jobs:
             build/web*/examples/24_map_tiles.*
             build/web*/examples/28_point_cloud.*
             build/web*/examples/40_web_model.*
+            build/web*/examples/rasm_viewer.*
+            build/web*/examples/rasm_viewer_reader.*
             build/web*/vcpkg_installed/wasm32-emscripten/share/*/copyright
           retention-days: 3
 
@@ -607,6 +615,13 @@ jobs:
           for example in 24_map_tiles 28_point_cloud 40_web_model; do
             python3 tools/web_test.py --example $example --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$example.png --out build/web-test/$example
           done
+
+      - name: Open a scan in the viewer's page, from an address and as a file
+        if: ${{ !cancelled() }}
+        run: |
+          view() { python3 tools/web_test.py --example rasm_viewer --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/rasm_viewer.png "$@"; }
+          view --scan build/web-inputs/scan.copc.laz --out build/web-test/viewer
+          view --scan build/web-inputs/scan.las --pick --out build/web-test/viewer-pick
 
       - name: Draw the page in Chrome with Asyncify
         if: ${{ !cancelled() }}

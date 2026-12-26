@@ -7,6 +7,9 @@
 <style>
   body { margin: 0; background: #14161a; color: #d8dce2; font: 15px system-ui, sans-serif; }
   canvas { display: block; margin: 0 auto; width: min(100vw, (100vh - 7rem) * 16 / 9); aspect-ratio: 16 / 9; }
+  body.full { display: flex; flex-direction: column; height: 100vh; }
+  body.full canvas { width: 100%; flex: 1; min-height: 0; aspect-ratio: auto; }
+  body.full p { margin: 6px 12px; font-size: 13px; }
   p { margin: 12px 16px; }
   a { color: #8ab4f8; }
 </style>

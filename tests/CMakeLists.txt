@@ -106,7 +106,7 @@ add_test(NAME rasm_tests COMMAND rasm_tests)
 if (RASM_BUILD_VIEWER AND RASM_IMGUI)
     find_package(CURL 7.87 REQUIRED)
     find_package(Python3 COMPONENTS Interpreter)
-    add_executable(rasm_viewer_http_tests "main.cpp" "viewer/httpFileTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/httpFile.cpp")
+    add_executable(rasm_viewer_http_tests "main.cpp" "viewer/httpFileTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/httpFile.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/webAddress.cpp")
     target_link_libraries(rasm_viewer_http_tests PRIVATE CURL::libcurl doctest::doctest)
     target_include_directories(rasm_viewer_http_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viewer")
     target_compile_definitions(rasm_viewer_http_tests PRIVATE _CRT_SECURE_NO_WARNINGS) # std::getenv on Windows

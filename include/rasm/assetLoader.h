@@ -64,6 +64,10 @@ namespace rasm
     // are not laid out. A file cut short is refused, but stb_truetype trusts what the tables hold: load only font files you trust.
     bool                            buildFontAtlas(const uint8_t* data, size_t size, const FontLoadOptions& options, FontAtlas& atlas);
 
+    // A LAS or LAZ file's points, without a loader or a renderer: a UTF-8 path, opened as given. Safe on any thread. False
+    // with an error in the log and in cloud.error.
+    bool                            readPointCloudFile(const std::string& path, PointCloudData& cloud, const PointCloudLoadOptions& options = {});
+
     // Loads files into a Renderer on worker threads (in a web page, on the main thread): glTF and OBJ meshes with their
     // materials and textures, PNG, JPEG and KTX2 textures, HDR environments. A load returns a handle at once; the renderer finishes the ready loads at the
     // start of each frame, within a budget, and Renderer::isLoaded says when one is in. The renderer must outlive its
@@ -88,6 +92,7 @@ namespace rasm
         // Reads a font file and builds its atlas (buildFontAtlas), on this thread: upload it with Renderer::createFont,
         // and lay labels out with it (addVectorLabels). False with an error when the file cannot be read or is no font.
         bool                        loadFont(const std::string& path, FontAtlas& atlas, const FontLoadOptions& options = {});
+        // readPointCloudFile for an asset's path.
         bool                        loadPointCloud(const std::string& path, PointCloudData& cloud, const PointCloudLoadOptions& options = {});
         // Blocks until every load is in, its copies included.
         void                        waitForLoads();

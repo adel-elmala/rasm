@@ -105,6 +105,7 @@ namespace rasm
         constexpr uint64_t MAX_LEAF_POINTS = 1u << 22; // CopcFile's
         constexpr uint32_t GRID_LEVELS = 8;
         constexpr uint64_t POINTS_PER_READ = 250000;
+        constexpr size_t SOURCE_BUFFER = 256 << 10;
         constexpr uint64_t MIN_BUCKET_POINTS = 4 * LEAF_POINTS;
         // A bucket's record, its two sorted points, and the copy that a node's compression makes.
         constexpr uint64_t BYTES_PER_BUCKET_POINT = 100;
@@ -135,6 +136,8 @@ namespace rasm
                            std::string &error);
 
         private:
+            // LASzip reads a few bytes at a time, and in a web page every read of a file goes through the browser.
+            std::vector<char> buffer = std::vector<char>(SOURCE_BUFFER);
             std::ifstream file;
             laszip_POINTER reader = nullptr;
             laszip_point *point = nullptr;
@@ -347,6 +350,7 @@ namespace rasm
             bool read = true;
             if (reader == nullptr)
             {
+                file.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
                 file.open(pathFromUtf8(path), std::ios::binary);
                 laszip_BOOL compressed = 0;
                 if (!file || laszip_create(&reader) != 0)
@@ -444,8 +448,8 @@ namespace rasm
         {
             const uint64_t total = 5 * header.pointCount;
             const uint64_t now = done.fetch_add(points) + points;
-            if (desc.progress != nullptr)
-                *desc.progress = std::min(1.0f, static_cast<float>(static_cast<double>(now) / static_cast<double>(total)));
+            if (desc.progress)
+                desc.progress(std::min(1.0f, static_cast<float>(static_cast<double>(now) / static_cast<double>(total))));
         }
 
         // Runs the jobs on up to workers threads, the caller's among them.

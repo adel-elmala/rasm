@@ -340,7 +340,7 @@ typedef struct rasm_renderer_config
     rasm_bool                       ui;
     rasm_anti_aliasing              anti_aliasing;
     uint32_t                        max_bindless_textures;                     /* 1.3: sampled textures at once, 16384 by default, lowered to the device's limit */
-    uint32_t                        geometry_pool_points;                      /* 1.10: point cloud chunks, 8 B units: a point takes 1 (1.5 with colors) */
+    uint32_t                        geometry_pool_points;                      /* 1.10: point cloud chunks, 8 B units: a point takes 1 (1.5 with colors); lowered to the device's largest buffer */
     rasm_bool                       compute_points;                            /* 1.11: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics (RASM_TRUE by default) */
     uint32_t                        shader_threads;                            /* 1.13: threads that compile shaders in the background; 0 (the default): half the hardware threads, at most 8. A cold shader cache costs about 100 MB a thread for about 1 s */
     const char*                     shader_pack;                               /* 1.21: rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder; "{target}" in it is the backend's code: spirv, dxil, wgsl or msl. NULL or "": none */

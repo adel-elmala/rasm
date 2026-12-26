@@ -82,7 +82,7 @@
                 "RASM_WEBGPU": "ON",
                 "RASM_VULKAN": "OFF",
                 "RASM_SLANG": "OFF",
-                "RASM_IMGUI": "OFF",
+                "RASM_IMGUI": "ON",
                 "RASM_C_API": "OFF",
                 "RASM_BUILD_EXAMPLES": "ON",
                 "RASM_BUILD_TESTS": "OFF",
