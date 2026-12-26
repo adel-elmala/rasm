@@ -82,7 +82,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
   | | Chrome | Safari |
   |---|---|---|
-  | Draws the scene | yes | not yet: it refuses the shaders (`B57`, `B58`, `D76`). With all three worked around in the page, yes, with Chrome's image |
+  | Draws the scene | yes | not yet: it refuses the shaders (`B57`, `B58`, and `D76`, fixed since). With all three worked around in the page, yes, with Chrome's image |
   | A frame (limit 16.7 ms) | **2.0 ms**; 8.3 ms on the screen, its 120 Hz (24 ms before `P55`) | **54 ms** with the workarounds, 22 ms with the best changes tried (`P56`) |
   | First download (limit 15 MB) | **2.7 MB** (JSPI) | **2.8 MB** (Asyncify) |
 
@@ -90,7 +90,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   |---|---|
   | Can the renderer wait for the GPU? | Yes. A frame pauses about three times (two waits for the GPU, one for the next frame) and the pauses cost nothing that shows. JSPI and Asyncify are equally fast in Chrome. Safari 26.6 has no JSPI, so a page for both browsers is built with Asyncify |
   | Do the worker threads run? | Not tried, and not needed: the page has none, so it works on a host without special headers, such as GitHub Pages |
-  | Which limits and features do the browsers give? | Chrome: 48 sampled textures and tier 2, all RASM asks for. Safari: 44 sampled textures, which is enough, and no tier 2 (`D76`) |
+  | Which limits and features do the browsers give? | Chrome: 48 sampled textures and tier 2, all RASM asks for. Safari: 44 sampled textures, which is enough, and no tier 2 (`D76`, fixed since: RASM no longer asks for it) |
   | How big is the download? | 2.2 MB of shaders and 0.44 MB of program with JSPI, 0.55 with Asyncify (brotli at its highest level) |
   | How fast is a frame, next to the Metal backend on the same Mac? | Chrome 2.0 ms, Dawn without a browser 1.7, RASM's Metal backend 1.4 |
 

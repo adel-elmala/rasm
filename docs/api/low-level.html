@@ -864,7 +864,7 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const De
     <pre><code class="lang-slang">#include "gpuPtr.slang"
 
 getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
-    <p>On WebGPU a shader can only write a storage image: reading one through <code>getStorageImage</code> does not compile there. A shader that runs on every backend reads the texture as a sampled one, in a later pass.</p>
+    <p>On WebGPU a shader can only write a storage image: reading one through <code>getStorageImage</code> does not compile there. A shader that runs on every backend reads the whole texture as a sampled one, in a pass that does not write it. So an application cannot build a mip chain this way on WebGPU, where each dispatch reads one mip and writes the next (<code>D91</code>).</p>
     <p>Move the texture to <code>STORAGE</code> with <code>transitionImageLayout</code> before the dispatches, and to <code>SAMPLED</code> after them. A dispatch that reads a mip another one wrote needs <code>memoryBarrier(COMPUTE, COMPUTE)</code> between them. The slot is overwritten even while earlier frames are on the GPU, so it must not be one they still use: wait for those frames (<code>getFenceValue</code>) before you reuse a slot.</p>
     <p><span class="tag">errors</span> A slot at or past the set layout's <code>storageImageCount</code> (<code>MAX_BINDLESS_STORAGE_IMAGES</code> for the engine's set; 0 for a layout without binding 1), a texture that is not <code>SAMPLED_STORAGE</code>, a mip it does not have, or an unknown set or texture logs an error and returns <code>false</code>.</p>
   </div>
