@@ -100,6 +100,8 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] Reads without a wait (`P43`): a buffer is mapped right after the submit that writes it. The CPU work of example 21 in Chrome went from 1.3 to 0.9 ms a frame.
 - [x] A tile budget that counts textures (`D86`): their size is computed from the format, the extent, the mips, the cube faces and the samples.
 - [ ] Three live examples on the docs site: a glTF model, a map, a point cloud.
+  - [x] The pages: examples 40, 24 and 28 with the visitor's mouse, 8.3 ms a frame in Chrome on the owner's Mac (its screen's 120 Hz), 15 for the point cloud, and `tools/web_site.py`, which puts them together.
+  - [ ] Published with the docs, and linked from the README.
 - [ ] Safari:
   - [ ] The shaders it refuses: push constants (`B57`) and variables (`B58`).
   - [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.

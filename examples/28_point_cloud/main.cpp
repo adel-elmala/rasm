@@ -339,23 +339,28 @@ int main(int argc, char **argv)
     if (!engine.running())
         return 1;
 
-    // The chunks are built on worker threads, then uploaded here.
+    // The chunks are built on worker threads, then uploaded here. A page has no threads: this one builds them all.
     std::vector<rasm::MeshBuild> builds(tileCount);
+#if defined(__EMSCRIPTEN__)
+    const uint32_t threads = 1;
+#else
     const uint32_t threads = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
-    std::vector<std::thread> workers;
-    for (uint32_t w = 0; w < threads; ++w)
+#endif
+    const auto build = [&](uint32_t w)
     {
-        workers.emplace_back([&, w]()
-                             {
-                                 for (uint32_t tile = w; tile < tileCount; tile += threads)
-                                 {
-                                     const TilePoints points = makeTilePoints(static_cast<int>(tile) % tilesPerSide, static_cast<int>(tile) / tilesPerSide, tilePoints, options.rgb);
-                                     builds[tile] = rasm::buildPointCloudChunk({.positions = points.positions.data(),
-                                                                                 .colors = options.rgb ? points.colors.data() : nullptr,
-                                                                                 .scalars = options.rgb ? nullptr : points.scalars.data(),
-                                                                                 .count = tilePoints});
-                                 } });
-    }
+        for (uint32_t tile = w; tile < tileCount; tile += threads)
+        {
+            const TilePoints points = makeTilePoints(static_cast<int>(tile) % tilesPerSide, static_cast<int>(tile) / tilesPerSide, tilePoints, options.rgb);
+            builds[tile] = rasm::buildPointCloudChunk({.positions = points.positions.data(),
+                                                       .colors = options.rgb ? points.colors.data() : nullptr,
+                                                       .scalars = options.rgb ? nullptr : points.scalars.data(),
+                                                       .count = tilePoints});
+        }
+    };
+    std::vector<std::thread> workers;
+    for (uint32_t w = 1; w < threads; ++w)
+        workers.emplace_back(build, w);
+    build(0);
     for (std::thread &worker : workers)
         worker.join();
 
@@ -410,6 +415,7 @@ int main(int argc, char **argv)
     uint32_t checksLeft = check ? 1 : 0;
     rasm::PickHandle pick;
     uint32_t frame = 0;
+    args.pageHint = "Left: drag to turn, right-drag to move. Right: drag to move. Wheel to zoom.";
     while (exampleRunning(engine, args))
     {
         ++frame;

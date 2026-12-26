@@ -1,15 +1,19 @@
 include(RasmExample)
 
-# The web preset's examples are pages: 21_renderer.html, the renderer alone, and 40_web_model.html, which also fetches a
-# model and loads it. Both fetch the WGSL shader pack beside them (page.html). The program waits for the GPU and for the next frame, so the browser must be able to suspend it: JSPI, or
-# ASYNCIFY for a browser without it, which makes the program larger.
+# The web preset's examples are pages: 21_renderer.html, the renderer alone, and three with an Engine, which the docs
+# site shows live: a map, a point cloud and a model. Each fetches the WGSL shader pack beside it (page.html) and its
+# files (webPage.h). The program waits for the GPU and for the next frame, so the browser must be able to suspend it:
+# JSPI, or ASYNCIFY for a browser without it, which makes the program larger.
 if (EMSCRIPTEN)
     set(RASM_WEB_SUSPEND JSPI CACHE STRING "How a page's program waits: JSPI or ASYNCIFY")
+    set(pages 21_renderer 24_map_tiles 28_point_cloud 40_web_model)
     rasm_add_example(21_renderer rasm::renderer)
+    rasm_add_example(24_map_tiles)
+    rasm_add_example(28_point_cloud)
     rasm_add_example(40_web_model)
     # EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
     # suspended calls in a stack of its own, 4 KB by default.
-    foreach (page 21_renderer 40_web_model)
+    foreach (page IN LISTS pages)
         set_target_properties(${page} PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
         if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
             target_link_options(${page} PRIVATE -sASYNCIFY_STACK_SIZE=65536)

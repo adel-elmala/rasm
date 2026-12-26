@@ -58,7 +58,7 @@ add_library(rasm_renderer STATIC)
 add_library(rasm::renderer ALIAS rasm_renderer)
 set_target_properties(rasm_renderer PROPERTIES EXPORT_NAME renderer)
 set(rasm_targets rasm_renderer)
-# For a page rasm::rasm is the AssetLoader without the Engine and SDL.
+# For a page rasm::rasm has no SDL: an Engine there draws into the page's canvas.
 add_library(rasm STATIC)
 add_library(rasm::rasm ALIAS rasm)
 list(APPEND rasm_targets rasm)
@@ -224,12 +224,10 @@ if (RASM_METAL)
 endif()
 
 if (NOT EMSCRIPTEN)
-    target_sources(rasm PRIVATE
-        "engine.cpp"
-        "platform/sdlPlatform.cpp"
-    )
+    target_sources(rasm PRIVATE "platform/sdlPlatform.cpp")
 endif()
 target_sources(rasm PRIVATE
+    "engine.cpp"
     "thirdparty_loaders_impl.cpp"
     "assets/assetLoader.cpp"
     "assets/fontLoad.cpp"
