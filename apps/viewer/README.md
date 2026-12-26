@@ -2,12 +2,15 @@
 
 Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
 
-*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. It opens files larger than memory: a COPC file streams as it is, and any other file is sorted into a COPC copy the first time. The rest of this page is what it will be.*
+*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. It opens files larger than memory: a COPC file streams as it is, and any other file is sorted into a COPC copy the first time. A COPC file also opens from a web address. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
 ./build/macOS-release/apps/viewer/rasm_viewer scan.laz          # or start it alone and drop a file on it
+./build/macOS-release/apps/viewer/rasm_viewer https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz
 ```
+
+From the web only the parts in view are downloaded, so the file must be COPC and its server must answer range requests, as cloud storage does. Any other LAS or LAZ file has to be downloaded first. On Linux the build needs `libcurl4-openssl-dev`.
 
 The sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
@@ -35,7 +38,7 @@ The file stays on the user's computer. Nothing is uploaded and there is no accou
 | For | A first look, and opening a link | Big files |
 | Runs on | Chrome first, then Safari | macOS and Windows; Linux from source |
 | COPC file (a LAZ file sorted for streaming) | Any size, from disk or a web address: only the parts in view are read | The same |
-| Other LAS or LAZ file | Up to a size we will measure, because it must fit in the page's memory | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
+| Other LAS or LAZ file, from disk | Up to a size we will measure, because it must fit in the page's memory | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
 
 A link holds the scan's web address and the view. For a scan that is only on the sender's computer, the link holds the view, and the other person opens their own copy of the file.
 

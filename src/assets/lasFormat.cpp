@@ -220,11 +220,10 @@ namespace rasm
         return true;
     }
 
-    void readLasRecords(std::istream &file, const LasHeader &header, LasRecords &records)
+    void readLasRecords(const LasReader &read, uint64_t fileSize, const LasHeader &header, LasRecords &records)
     {
         std::vector<uint8_t> block(header.pointOffset - header.headerSize);
-        file.seekg(header.headerSize);
-        if (!block.empty() && !file.read(reinterpret_cast<char *>(block.data()), static_cast<std::streamsize>(block.size())))
+        if (!block.empty() && !read(header.headerSize, block.size(), block.data()))
             return;
         size_t at = 0;
         for (uint32_t i = 0; i < header.vlrCount && at + LAS_VLR_HEADER <= block.size(); ++i)
@@ -250,30 +249,24 @@ namespace rasm
                 records.copcInfo.assign(record + LAS_VLR_HEADER, record + LAS_VLR_HEADER + length);
             at += LAS_VLR_HEADER + length;
         }
-        file.clear();
-        file.seekg(0, std::ios::end);
-        const auto fileSize = static_cast<uint64_t>(file.tellg());
         uint64_t evlr = header.evlrStart;
         for (uint32_t i = 0; i < header.evlrCount && evlr > 0; ++i)
         {
             uint8_t record[EVLR_HEADER] = {};
-            file.clear();
-            file.seekg(static_cast<std::streamoff>(evlr));
-            if (!file.read(reinterpret_cast<char *>(record), EVLR_HEADER))
+            if (evlr > fileSize || fileSize - evlr < EVLR_HEADER || !read(evlr, EVLR_HEADER, record))
                 break;
             const uint64_t length = readU64(record + 20);
-            if (isUser(record + 2, "LASF_Projection") && readU16(record + 18) == WKT_RECORD && length < (64u << 20))
-            {
-                std::string text(static_cast<size_t>(length), '\0');
-                if (file.read(text.data(), static_cast<std::streamsize>(length)))
-                    records.coordinateSystem.assign(text.c_str());
-            }
             // Past the end: a broken length, which could also wrap around to the same record for ever.
             if (length > fileSize - evlr - EVLR_HEADER)
                 break;
+            if (isUser(record + 2, "LASF_Projection") && readU16(record + 18) == WKT_RECORD && length < (64u << 20))
+            {
+                std::string text(static_cast<size_t>(length), '\0');
+                if (read(evlr + EVLR_HEADER, length, text.data()))
+                    records.coordinateSystem.assign(text.c_str());
+            }
             evlr += EVLR_HEADER + length;
         }
-        file.clear();
     }
 
     bool openLasFile(const std::string &path, std::ifstream &file, LasHeader &header, LasRecords &records, std::string &error)
@@ -302,7 +295,14 @@ namespace rasm
             error = "it ends before its point records start";
             return false;
         }
-        readLasRecords(file, header, records);
+        const LasReader read = [&file](uint64_t offset, uint64_t size, void *data)
+        {
+            file.clear();
+            file.seekg(static_cast<std::streamoff>(offset));
+            return static_cast<bool>(file.read(static_cast<char *>(data), static_cast<std::streamsize>(size)));
+        };
+        readLasRecords(read, fileSize, header, records);
+        file.clear();
         // LASzip marks a compressed file by its format's bit 7, or by a record of its own.
         header.compressed = header.compressed || !records.laszip.empty();
         if (!records.laszip.empty() && !isLaszipRecordValid(records.laszip, header))

@@ -18,8 +18,8 @@
 #include <utility>
 
 // The RASM viewer (apps/viewer/README.md): open a LAS or LAZ file by dropping it on the window, or by naming it on the
-// command line, and look around in it.
-//   rasm_viewer [file]     the file first, then the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
+// command line, and look around in it. A COPC file also opens from a web address.
+//   rasm_viewer [file]     the file, or the web address of a COPC file, first, then the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
 //   --heights              color by height, also a file with colors
@@ -33,6 +33,8 @@ namespace
     // still reads after they were dropped.
     constexpr uint64_t MEMORY_BUDGET = 256ull << 20;
     constexpr uint32_t POINT_UNIT = 8;
+    // A run without a window ends when the scan's server is away for this long.
+    constexpr double SERVER_SECONDS = 30.0;
 
     struct Viewer
     {
@@ -42,6 +44,7 @@ namespace
         rasm::MaterialHandle material;
         std::unique_ptr<viewer::ScanView> view;
         std::string error;
+        char address[2048] = {}; // the text field's
         bool byHeight = false;
     };
 }
@@ -79,6 +82,25 @@ namespace
         showAll(viewer);
     }
 
+    // The field for a web address and its button.
+    void drawAddress(Viewer &viewer, viewer::ScanReader &reader)
+    {
+        ImGui::SetNextItemWidth(300.0f * ImGui::GetStyle().FontScaleDpi);
+        bool open = ImGui::InputTextWithHint("##address", "https://... of a COPC file", viewer.address, sizeof(viewer.address), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        open = ImGui::Button("Open") || open;
+        std::string address = viewer.address;
+        address.erase(0, address.find_first_not_of(" \t\r\n"));
+        address.erase(address.find_last_not_of(" \t\r\n") + 1);
+        if (!open || address.empty())
+            return;
+        viewer.error.clear();
+        if (viewer::isWebAddress(address))
+            reader.open(address);
+        else
+            viewer.error = "A web address starts with https:// or http://.";
+    }
+
     // A text in the middle of the window, with a bar when there is a progress, and a button when one is named: true when it
     // was clicked.
     bool drawMessage(const char *text, const char *button, const float *progress = nullptr)
@@ -98,7 +120,16 @@ namespace
         return clicked;
     }
 
-    void drawScanPanel(Viewer &viewer)
+    void drawStart(Viewer &viewer, viewer::ScanReader &reader)
+    {
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::Begin("##start", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::TextUnformatted("Drop a LAS or LAZ file here, or open a COPC file from the web:");
+        drawAddress(viewer, reader);
+        ImGui::End();
+    }
+
+    void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
     {
         const viewer::Scan &scan = viewer.view->getScan();
         const float scale = ImGui::GetStyle().FontScaleDpi;
@@ -111,7 +142,9 @@ namespace
         ImGui::Text("%.1f x %.1f x %.1f", scan.size.x, scan.size.y, scan.size.z);
         ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
         if (viewer.view->getFailedNodes() > 0)
-            ImGui::Text("This file is damaged: %u of its parts could not be read.", viewer.view->getFailedNodes());
+            ImGui::Text("%u parts of this file could not be read.", viewer.view->getFailedNodes());
+        if (scan.web && scan.web->isWaiting())
+            ImGui::TextUnformatted("The connection was lost. Trying again...");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         if (scan.hasColors)
@@ -128,13 +161,15 @@ namespace
         }
         if (ImGui::Button("Show all"))
             showAll(viewer);
+        if (ImGui::CollapsingHeader("Open from the web"))
+            drawAddress(viewer, reader);
         ImGui::End();
     }
 
     void drawUi(Viewer &viewer, viewer::ScanReader &reader)
     {
         if (viewer.view)
-            drawScanPanel(viewer);
+            drawScanPanel(viewer, reader);
         if (!reader.getPath().empty() && reader.getState().sorting)
         {
             const float progress = reader.getState().progress;
@@ -142,11 +177,14 @@ namespace
                 reader.cancel();
         }
         else if (!reader.getPath().empty())
-            drawMessage("Opening the scan...", nullptr);
+        {
+            if (drawMessage("Opening the scan...", viewer::isWebAddress(reader.getPath()) ? "Cancel" : nullptr))
+                reader.cancel();
+        }
         else if (!viewer.error.empty() && drawMessage(viewer.error.c_str(), "OK"))
             viewer.error.clear();
         else if (viewer.error.empty() && !viewer.view)
-            drawMessage("Drop a LAS or LAZ file here.", nullptr);
+            drawStart(viewer, reader);
     }
 }
 
@@ -193,6 +231,7 @@ int main(int argc, char **argv)
         engine.setUiCallback([&viewer, &reader]()
                              { drawUi(viewer, reader); });
         bool waiting = args.waitForLoads && !file.empty();
+        double awaySeconds = 0.0;
         while (waiting ? engine.running() : exampleRunning(engine, args))
         {
             engine.pollEvents();
@@ -213,7 +252,16 @@ int main(int argc, char **argv)
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }
             if (viewer.view)
+            {
                 viewer.view->update(view, engine.getDeltaTime());
+                const std::unique_ptr<viewer::HttpFile> &web = viewer.view->getScan().web;
+                awaySeconds = web && web->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
+                if (args.headless && waiting && awaySeconds > SERVER_SECONDS)
+                {
+                    failed = true;
+                    std::fprintf(stderr, "error: the scan's server does not answer\n");
+                }
+            }
             waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete());
             engine.render(&view, 1);
         }

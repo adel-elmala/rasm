@@ -37,6 +37,13 @@ namespace rasm
 
         constexpr size_t COPC_INFO_BYTES = 160;
         constexpr size_t COPC_ENTRY_BYTES = 32;
+        // Pages of the hierarchy this close are read together, up to about this many bytes.
+        constexpr uint64_t PAGE_GAP = 64 << 10;
+        constexpr uint64_t PAGES_BYTES = 16 << 20;
+        // Also far above what programs write: a source's size is only a claim, so it limits no memory.
+        constexpr uint64_t MAX_PAGE_BYTES = 256 << 20;
+        constexpr uint64_t MAX_RECORDS_BYTES = 64 << 20;
+        constexpr int32_t MAX_NODE_BYTES = 256 << 20;
         constexpr uint32_t MAX_LEVEL = 19; // its keys fit packKey
         // Far above what programs write (about 100 000 at most). LASzip packs equal points into almost nothing, so without a
         // limit a small file could ask for all of the memory.
@@ -48,10 +55,7 @@ namespace rasm
 
     struct CopcFile::Impl
     {
-        std::string path;
-        mutable std::mutex mutex; // file
-        mutable std::ifstream file;
-        uint64_t fileSize = 0;
+        CopcSource source;
         LasHeader header;
         LasPointLayout layout;
         std::vector<uint8_t> laszip;
@@ -60,11 +64,11 @@ namespace rasm
         std::vector<PointCloudNode> nodes;
         std::vector<CopcEntry> entries; // the nodes', by index
 
-        bool readBytes(uint64_t offset, uint64_t size, char *bytes) const;
+        bool readPage(const uint8_t *bytes, uint64_t size, std::unordered_set<uint64_t> &keys, std::vector<CopcPage> &nextPages, uint64_t &pointTotal, uint64_t &named, std::string &error);
         bool readHierarchy(uint64_t offset, uint64_t size, std::string &error);
         void makeNodes(const glm::dvec3 &center, double halfSize, double spacing);
-        bool decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, std::string &error) const;
-        bool open(const std::string &filePath, std::string &error);
+        bool decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const;
+        bool open(CopcSource newSource, std::string &error);
     };
 
     namespace
@@ -74,6 +78,43 @@ namespace rasm
             return static_cast<uint64_t>(level) << 57 | static_cast<uint64_t>(key.x) << 38 | static_cast<uint64_t>(key.y) << 19 | static_cast<uint64_t>(key.z);
         }
 
+        bool isPageBefore(const CopcPage &a, const CopcPage &b)
+        {
+            return a.offset < b.offset;
+        }
+
+        // The file stays open for as long as the source.
+        bool openFile(const std::string &path, CopcSource &source)
+        {
+            struct OpenFile
+            {
+                std::mutex mutex;
+                std::ifstream stream;
+            };
+            const auto file = std::make_shared<OpenFile>();
+            file->stream.open(pathFromUtf8(path), std::ios::binary | std::ios::ate);
+            if (!file->stream)
+                return false;
+            source.name = path;
+            source.size = static_cast<uint64_t>(file->stream.tellg());
+            source.read = [file](uint64_t offset, uint64_t size, char *bytes, std::string &)
+            {
+                const std::lock_guard<std::mutex> lock(file->mutex);
+                file->stream.clear();
+                file->stream.seekg(static_cast<std::streamoff>(offset));
+                return static_cast<bool>(file->stream.read(bytes, static_cast<std::streamsize>(size)));
+            };
+            return true;
+        }
+
+        // reason, or the source's own when it gave one.
+        bool failRead(std::string &error, const char *reason)
+        {
+            if (error.empty())
+                error = reason;
+            return false;
+        }
+
         bool isBefore(const CopcEntry &a, const CopcEntry &b)
         {
             return packKey(a.level, a.key) < packKey(b.level, b.key);
@@ -81,70 +122,85 @@ namespace rasm
 
     }
 
-    bool CopcFile::Impl::readBytes(uint64_t offset, uint64_t size, char *bytes) const
+    // A page's entries, and the pages it names.
+    bool CopcFile::Impl::readPage(const uint8_t *bytes, uint64_t size, std::unordered_set<uint64_t> &keys, std::vector<CopcPage> &nextPages, uint64_t &pointTotal, uint64_t &named,
+                                  std::string &error)
     {
-        const std::lock_guard<std::mutex> lock(mutex);
-        file.clear();
-        file.seekg(static_cast<std::streamoff>(offset));
-        return static_cast<bool>(file.read(bytes, static_cast<std::streamsize>(size)));
+        const uint64_t fileSize = source.size;
+        for (size_t at = 0; at < size; at += COPC_ENTRY_BYTES)
+        {
+            const uint8_t *entry = bytes + at;
+            const int32_t level = readI32(entry);
+            const glm::ivec3 key(readI32(entry + 4), readI32(entry + 8), readI32(entry + 12));
+            const uint64_t entryOffset = readU64(entry + 16);
+            const int32_t entryBytes = readI32(entry + 24);
+            const int32_t points = readI32(entry + 28);
+            ++named;
+            if (points == 0)
+                continue; // made below when it has children
+            const bool isKey = level >= 0 && level <= static_cast<int32_t>(MAX_LEVEL) && std::min({key.x, key.y, key.z}) >= 0 && std::max({key.x, key.y, key.z}) < 1 << level;
+            if (!isKey || entryBytes <= 0 || entryBytes > MAX_NODE_BYTES || points < -1 || points > MAX_NODE_POINTS || entryOffset > fileSize || static_cast<uint64_t>(entryBytes) > fileSize - entryOffset)
+            {
+                error = "its COPC hierarchy has a broken entry";
+                return false;
+            }
+            if (points == -1)
+            {
+                nextPages.push_back({.offset = entryOffset, .bytes = static_cast<uint64_t>(entryBytes)});
+                continue;
+            }
+            const CopcEntry made = {.level = static_cast<uint32_t>(level), .key = glm::uvec3(key), .offset = entryOffset, .bytes = static_cast<uint32_t>(entryBytes), .points = static_cast<uint32_t>(points)};
+            if (!keys.insert(packKey(made.level, made.key)).second)
+            {
+                error = "its COPC hierarchy names a node twice";
+                return false;
+            }
+            entries.push_back(made);
+            pointTotal += made.points;
+        }
+        return true;
     }
 
     // The entries of every page of the hierarchy, and the ancestors that no page names.
     bool CopcFile::Impl::readHierarchy(uint64_t offset, uint64_t size, std::string &error)
     {
         std::vector<CopcPage> pages = {{.offset = offset, .bytes = size}};
+        std::vector<CopcPage> nextPages; // the ones these name
         std::unordered_set<uint64_t> seen;
         std::unordered_set<uint64_t> keys;
         uint64_t readTotal = 0;
         uint64_t pointTotal = 0;
         uint64_t named = 0;
-        while (!pages.empty())
+        const uint64_t fileSize = source.size;
+        for (; !pages.empty(); pages.swap(nextPages), nextPages.clear())
         {
-            const CopcPage page = pages.back();
-            pages.pop_back();
-            readTotal += page.bytes;
-            // A page is read once, and the pages together are no larger than the file: a broken one cannot loop.
-            if (page.offset > fileSize || page.bytes > fileSize - page.offset || page.bytes % COPC_ENTRY_BYTES != 0 || readTotal > fileSize || !seen.insert(page.offset).second)
+            std::sort(pages.begin(), pages.end(), isPageBefore);
+            // The ones that lie close together in one read: a large file has hundreds, and from the web each read takes a while.
+            for (size_t first = 0; first < pages.size();)
             {
-                error = "a page of its COPC hierarchy is not in the file";
-                return false;
-            }
-            std::vector<uint8_t> bytes(page.bytes);
-            if (!bytes.empty() && !readBytes(page.offset, page.bytes, reinterpret_cast<char *>(bytes.data())))
-            {
-                error = "its COPC hierarchy cannot be read";
-                return false;
-            }
-            for (size_t at = 0; at < bytes.size(); at += COPC_ENTRY_BYTES)
-            {
-                const uint8_t *entry = bytes.data() + at;
-                const int32_t level = readI32(entry);
-                const glm::ivec3 key(readI32(entry + 4), readI32(entry + 8), readI32(entry + 12));
-                const uint64_t entryOffset = readU64(entry + 16);
-                const int32_t entryBytes = readI32(entry + 24);
-                const int32_t points = readI32(entry + 28);
-                ++named;
-                if (points == 0)
-                    continue; // made below when it has children
-                const bool isKey = level >= 0 && level <= static_cast<int32_t>(MAX_LEVEL) && std::min({key.x, key.y, key.z}) >= 0 && std::max({key.x, key.y, key.z}) < 1 << level;
-                if (!isKey || entryBytes <= 0 || points < -1 || points > MAX_NODE_POINTS || entryOffset > fileSize || static_cast<uint64_t>(entryBytes) > fileSize - entryOffset)
+                const uint64_t start = pages[first].offset;
+                uint64_t end = start;
+                size_t last = first;
+                for (; last < pages.size() && (last == first || (pages[last].offset <= end + PAGE_GAP && pages[last].offset - start < PAGES_BYTES)); ++last)
                 {
-                    error = "its COPC hierarchy has a broken entry";
-                    return false;
+                    const CopcPage &page = pages[last];
+                    readTotal += page.bytes;
+                    // A page is read once, and the pages together are no larger than the file: a broken one cannot loop.
+                    if (page.offset > fileSize || page.bytes > fileSize - page.offset || page.bytes % COPC_ENTRY_BYTES != 0 || page.bytes > MAX_PAGE_BYTES || readTotal > fileSize || !seen.insert(page.offset).second)
+                    {
+                        error = "a page of its COPC hierarchy is not in the file";
+                        return false;
+                    }
+                    end = std::max(end, page.offset + page.bytes);
                 }
-                if (points == -1)
+                std::vector<uint8_t> bytes(end - start);
+                if (!bytes.empty() && !source.read(start, bytes.size(), reinterpret_cast<char *>(bytes.data()), error))
+                    return failRead(error, "its COPC hierarchy cannot be read");
+                for (; first < last; ++first)
                 {
-                    pages.push_back({.offset = entryOffset, .bytes = static_cast<uint64_t>(entryBytes)});
-                    continue;
+                    if (!readPage(bytes.data() + (pages[first].offset - start), pages[first].bytes, keys, nextPages, pointTotal, named, error))
+                        return false;
                 }
-                const CopcEntry made = {.level = static_cast<uint32_t>(level), .key = glm::uvec3(key), .offset = entryOffset, .bytes = static_cast<uint32_t>(entryBytes), .points = static_cast<uint32_t>(points)};
-                if (!keys.insert(packKey(made.level, made.key)).second)
-                {
-                    error = "its COPC hierarchy names a node twice";
-                    return false;
-                }
-                entries.push_back(made);
-                pointTotal += made.points;
             }
         }
         // A program that rewrote the file and kept the record would leave a tree of other points.
@@ -208,18 +264,17 @@ namespace rasm
         }
     }
 
-    bool CopcFile::Impl::decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, std::string &error) const
+    bool CopcFile::Impl::decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const
     {
+        damaged = false; // else its bytes did not come
         const CopcEntry &entry = entries[node];
         if (entry.points == 0)
             return true;
         size_t chunk = 0;
         std::string bytes = makeLazChunkFile(header, laszip, entry.points, entry.bytes, chunk);
-        if (!readBytes(entry.offset, entry.bytes, bytes.data() + chunk))
-        {
-            error = "its points cannot be read";
-            return false;
-        }
+        if (!source.read(entry.offset, entry.bytes, bytes.data() + chunk, error))
+            return failRead(error, "its points cannot be read");
+        damaged = true;
         if (!areLazLayersValid(reinterpret_cast<const uint8_t *>(bytes.data()) + chunk, entry.bytes, header))
         {
             error = "its points are damaged";
@@ -229,27 +284,26 @@ namespace rasm
         return readLazPoints(stream, header, layout, {.scalar = scalar}, entry.points, cloud, rgb16, error);
     }
 
-    bool CopcFile::Impl::open(const std::string &filePath, std::string &error)
+    bool CopcFile::Impl::open(CopcSource newSource, std::string &error)
     {
-        path = filePath;
-        file.open(pathFromUtf8(path), std::ios::binary | std::ios::ate);
-        if (!file)
-        {
-            error = "it cannot be read";
-            return false;
-        }
-        fileSize = static_cast<uint64_t>(file.tellg());
+        source = std::move(newSource);
         std::string headerBytes(LAS_HEADER_14, '\0');
-        if (fileSize < LAS_HEADER_14 || !readBytes(0, LAS_HEADER_14, headerBytes.data()))
-        {
-            error = "it is not a COPC file";
-            return false;
-        }
+        if (source.size < LAS_HEADER_14 || !source.read(0, LAS_HEADER_14, headerBytes.data(), error))
+            return failRead(error, "it is not a COPC file");
         if (!parseLasHeader(reinterpret_cast<const uint8_t *>(headerBytes.data()), headerBytes.size(), header, error))
             return false;
         LasRecords records;
-        if (header.pointOffset <= fileSize)
-            readLasRecords(file, header, records);
+        bool failed = false;
+        const LasReader read = [this, &failed, &error](uint64_t offset, uint64_t size, void *bytes)
+        {
+            failed = failed || !source.read(offset, size, static_cast<char *>(bytes), error);
+            return !failed;
+        };
+        if (header.pointOffset <= std::min(source.size, MAX_RECORDS_BYTES))
+            readLasRecords(read, source.size, header, records);
+        if (failed)
+            return failRead(error, "its records cannot be read");
+        error.clear();
         if (records.copcInfo.size() < COPC_INFO_BYTES || header.versionMinor != 4 || header.format < 6 || header.format > 8)
         {
             error = "it is not a COPC file";
@@ -282,8 +336,13 @@ namespace rasm
         const auto sampled = info.hasColors ? std::min(static_cast<uint32_t>(nodes.size()), COLOR_SAMPLE_NODES) : 0u;
         for (uint32_t n = 0; n < sampled && !wideColors && cloud.positions.size() < COLOR_SAMPLE; ++n)
         {
-            std::string damaged; // one node: the rest of the file still opens
-            decode(n, PointCloudScalar::NONE, cloud, rgb16, damaged);
+            bool damaged = false; // one node: the rest of the file still opens
+            std::string reason;
+            if (!decode(n, PointCloudScalar::NONE, cloud, rgb16, damaged, reason) && !damaged)
+            {
+                error = reason;
+                return false;
+            }
             wideColors = hasWideColors(rgb16);
         }
         return true;
@@ -298,9 +357,20 @@ namespace rasm
     bool CopcFile::open(const std::string &path, std::string &error)
     {
         ZoneScoped;
+        impl = std::make_unique<Impl>();
+        CopcSource source;
+        if (openFile(path, source))
+            return open(std::move(source), error);
+        error = "it cannot be read";
+        return false;
+    }
+
+    bool CopcFile::open(CopcSource source, std::string &error)
+    {
+        ZoneScoped;
         error.clear();
         impl = std::make_unique<Impl>();
-        if (impl->open(path, error))
+        if (impl->open(std::move(source), error))
             return true;
         impl = std::make_unique<Impl>();
         return false;
@@ -321,10 +391,11 @@ namespace rasm
         ZoneScoped;
         cloud = {};
         std::vector<uint16_t> rgb16;
+        bool damaged = false;
         std::string error = node < impl->nodes.size() ? "" : "the file has no such node";
-        if (!error.empty() || !impl->decode(node, scalar, cloud, rgb16, error))
+        if (!error.empty() || !impl->decode(node, scalar, cloud, rgb16, damaged, error))
         {
-            spdlog::error("CopcFile::readNode: node {} of '{}' was not read: {}.", node, impl->path, error);
+            spdlog::error("CopcFile::readNode: node {} of '{}' was not read: {}.", node, impl->source.name, error);
             cloud = {};
             cloud.error = error;
             return false;

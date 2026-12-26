@@ -1015,6 +1015,7 @@ public:
     CopcFile();
     ~CopcFile();
     bool                                open(const std::string&amp; path, std::string&amp; error);
+    bool                                open(CopcSource source, std::string&amp; error);
     const CopcInfo&amp;                     getInfo() const;
     const std::vector&lt;PointCloudNode&gt;&amp;  getNodes() const;
     bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData&amp; cloud) const;
@@ -1028,11 +1029,19 @@ struct CopcInfo
     uint64_t                            pointCount      = 0;
     uint32_t                            pointFormat     = 0;
     bool                                hasColors       = false;
+};
+
+struct CopcSource
+{
+    std::string                         name;
+    uint64_t                            size            = 0;
+    std::function&lt;bool(uint64_t offset, uint64_t size, char* bytes, std::string&amp; error)&gt; read;
 };</pre>
   <div class="body">
     <p>A <a href="../guides/point-octree.html#copc">COPC file</a>: a LAZ file whose points are already an octree, each node compressed on its own. <code>open</code> reads the tree and not the points, so a file larger than memory opens as fast as a small one, and <code>readNode</code> reads one node when the view needs it. It needs no renderer. <code>rasm/copcFile.h</code>, which <samp>rasm.h</samp> does not include; in <code>rasm::rasm</code>.</p>
     <dl>
       <dt>open</dt><dd>A UTF-8 path, opened as given: <code>resolveAssetPath</code> finds an asset's. False with the reason in <code>error</code>, in words a program can show. It is not logged, because "it is not a COPC file" is a normal answer: sort that file with <a href="#writeCopcFile"><code>writeCopcFile</code></a>, or read it whole with <a href="#loadPointCloud"><code>loadPointCloud</code></a>. A tree that does not hold as many points as the header says is refused too, and one with a node of more than 4 194 304 points. The file stays open until the object goes or opens another. <b>Call it while no other thread reads.</b></dd>
+      <dt>open, from a source</dt><dd>For a file that is not on the disk, such as one <a href="../guides/point-octree.html#web">on a web server</a>. RASM has no HTTP client: give a <code>CopcSource</code> with the file's <code>size</code>, a <code>name</code> for the log, and <code>read</code>, which fills <code>bytes</code> with <code>size</code> bytes from <code>offset</code>, always inside the file. Return false with a reason in <code>error</code> when it cannot: <code>open</code> and <code>readNode</code> pass the reason on. One read that fails makes <code>open</code> fail, so try again inside <code>read</code> when a connection can come back. <code>size</code> is only what the server claims, so no page of the tree or node of more than 256 MB is read. <code>open</code> asks for the header, the records, the tree (pages that lie close together in one read) and a few nodes, one after another. <code>readNode</code> asks once, for the node's bytes, from the thread that called it, so <b><code>read</code> must be safe on several threads at once</b>. <code>apps/viewer/httpFile.cpp</code> is one, on libcurl.</dd>
       <dt>getNodes</dt><dd><a href="scene.html#PointCloudNode"><code>PointCloudNode</code></a>s, the root first and each node before its children. <code>spacing</code> is the file's own for the node's level, half its parent's. <code>firstPoint</code> is 0, a node can have no points (its children still do), and it can have more than <code>MAX_POINT_CHUNK_POINTS</code>: split those into several chunks.</dd>
       <dt>readNode</dt><dd>The node's points in the file's coordinates, their colors, and the scalar asked for, as <a href="#PointCloudData"><code>PointCloudData</code></a>. Its bounds are those of these points, and its <code>coordinateSystem</code> is empty (<code>CopcInfo</code> has it). Any thread, several at once: about 4 M points a second on each in Release. False, with an error in the log and in <code>cloud.error</code>, for a node found damaged; the others still read. The check covers what LASzip would overrun by much, not every damaged byte (<samp>B61</samp> in the review).</dd>
       <dt>hasColors</dt><dd>The point format has colors. Many programs write such a format and leave them black.</dd>

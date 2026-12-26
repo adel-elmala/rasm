@@ -131,7 +131,8 @@ namespace viewer
         }
 
         // Whole levels of the file's tree until there are enough points: a level covers all of the scan, a part of one does not.
-        void readSample(const rasm::CopcFile &file, rasm::PointCloudData &sample)
+        // It stops when a read from the web fails, which readWebScan looks at.
+        void readSample(const rasm::CopcFile &file, const HttpFile *web, rasm::PointCloudData &sample)
         {
             const std::vector<rasm::PointCloudNode> &nodes = file.getNodes();
             for (size_t first = 0; first < nodes.size() && sample.positions.size() < MEASURED_POINTS;)
@@ -146,7 +147,11 @@ namespace viewer
                 {
                     rasm::PointCloudData node;
                     if (!file.readNode(static_cast<uint32_t>(n), rasm::PointCloudScalar::NONE, node))
+                    {
+                        if (web != nullptr && !web->getFailure().empty())
+                            return;
                         continue; // the rest may be fine
+                    }
                     for (size_t i = 0; i < node.positions.size(); i += pointStep)
                     {
                         sample.positions.push_back(node.positions[i]);
@@ -166,7 +171,7 @@ namespace viewer
             if (!isReadable(info.coordinateSystem, kind, error))
                 return false;
             rasm::PointCloudData sample;
-            readSample(*file, sample);
+            readSample(*file, scan.web.get(), sample);
             scan.size = info.boundsMax - info.boundsMin;
             if (sample.positions.empty())
             {
@@ -188,9 +193,41 @@ namespace viewer
         }
     }
 
+    namespace
+    {
+        bool readWebScan(const std::string &url, Scan &scan, ReadState &state, std::string &error)
+        {
+            scan.name = getAddressName(url);
+            scan.web = std::make_unique<HttpFile>();
+            std::string reason;
+            scan.web->open(url, state.cancel, reason);
+            std::unique_ptr<rasm::CopcFile> file = std::make_unique<rasm::CopcFile>();
+            const auto read = [web = scan.web.get()](uint64_t offset, uint64_t size, char *bytes, std::string &failure)
+            {
+                return web->read(offset, size, bytes, failure);
+            };
+            const bool opened = scan.web->getFailure().empty() && file->open({.name = scan.name, .size = scan.web->getSize(), .read = read}, reason);
+            if (opened)
+                scan.format = "COPC from the web, point format " + std::to_string(file->getInfo().pointFormat);
+            const bool ready = opened && readCopc(std::move(file), scan, error);
+            // A scan measured from the points that came before the connection failed would look wrong until it is opened again.
+            const std::string failure = scan.web->getFailure();
+            if (!failure.empty())
+                error = "This address could not be opened: " + failure + ".";
+            else if (!opened)
+                error = "This address could not be opened: " + reason + ". Only a COPC file opens from an address. Download any other LAS or LAZ file, and drop it here.";
+            if (!ready || !failure.empty() || state.cancel)
+                return false;
+            scan.web->setPatient(scan.closing);
+            return true;
+        }
+    }
+
     bool readScan(rasm::Engine &engine, const std::string &path, Scan &scan, ReadState &state, std::string &error)
     {
         scan.path = path;
+        if (isWebAddress(path))
+            return readWebScan(path, scan, state, error);
         // Not through std::filesystem, which throws on Windows for a name that is not UTF-8 (argv's code page).
         scan.name = path.substr(path.find_last_of("/\\") + 1);
         // A COPC file is a LAZ file too: one whose tree is broken is sorted like any other.

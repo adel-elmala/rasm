@@ -7,6 +7,7 @@
 #include "glm/glm.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -24,6 +25,16 @@ namespace rasm
         bool                                hasColors       = false;                // its point format has them: they can still all be black
     };
 
+    // A COPC file that is not on the disk, such as one on a web server: only the ranges that are needed are asked for.
+    struct CopcSource
+    {
+        std::string                         name;                                   // for the log
+        uint64_t                            size            = 0;                    // the whole file's
+        // Fills bytes with size bytes from offset, a range inside the file. False with the reason in error. open calls it,
+        // and then every thread that calls readNode, several at once.
+        std::function<bool(uint64_t offset, uint64_t size, char* bytes, std::string& error)> read;
+    };
+
     // A cloud optimized point cloud (COPC, copc.io): a LAZ 1.4 file whose points are sorted into an octree, each node
     // compressed on its own. Opening it reads the tree, not the points, and each node is read when it is needed, so a
     // file larger than memory opens as fast as a small one. A node's children add detail to its points.
@@ -37,6 +48,8 @@ namespace rasm
         // A UTF-8 path, opened as given (AssetLoader::resolveAssetPath finds an asset's). False with the reason in error,
         // which is not logged: a LAS or LAZ file that is not COPC is loadPointCloud's. The file stays open.
         bool                                open(const std::string& path, std::string& error);
+        // The same from a source. It takes a few reads, one after another, and a node one more.
+        bool                                open(CopcSource source, std::string& error);
         const CopcInfo&                     getInfo() const;
         // The root first, each node before its children. Their firstPoint is 0: a node's points come from readNode. A
         // node can have none, and more than MAX_POINT_CHUNK_POINTS.

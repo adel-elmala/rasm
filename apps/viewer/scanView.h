@@ -17,6 +17,7 @@ namespace viewer
 {
 
     constexpr uint32_t                      BUILD_THREADS   = 4;
+    constexpr uint32_t                      WEB_THREADS     = 8;            // most of their time they wait for the server
 
     // Draws a scan in a scene: the octree's nodes the view needs, streamed into GPU memory under a budget. Each node adds
     // detail to its parent, fades in once it is there, and out before it goes.
@@ -74,7 +75,7 @@ namespace viewer
         std::deque<uint32_t>                queued;
         std::vector<BuildJob>               built;
         bool                                stop            = false;
-        std::thread                         threads[BUILD_THREADS];
+        std::vector<std::thread>            threads;
     };
 
 }

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <istream>
 #include <string>
 #include <vector>
@@ -76,8 +77,9 @@ namespace rasm
 
     bool                    getLasPointLayout(uint32_t format, LasPointLayout& layout);
     bool                    parseLasHeader(const uint8_t* bytes, size_t size, LasHeader& header, std::string& error);
-    // header.pointOffset must lie inside the file.
-    void                    readLasRecords(std::istream& file, const LasHeader& header, LasRecords& records);
+    // header.pointOffset must lie inside the file, and read gives a range inside it.
+    using LasReader = std::function<bool(uint64_t offset, uint64_t size, void* bytes)>;
+    void                    readLasRecords(const LasReader& read, uint64_t fileSize, const LasHeader& header, LasRecords& records);
     // Opens a file and checks what its header promises: its records and, uncompressed, its points must fit in it, so a
     // broken header makes no reader allocate what the file cannot hold. header.compressed is right after it.
     bool                    openLasFile(const std::string& path, std::ifstream& file, LasHeader& header, LasRecords& records, std::string& error);

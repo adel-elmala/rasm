@@ -295,6 +295,120 @@ TEST_CASE("CopcFile opens a COPC file's tree, and reads each node alone")
     CHECK_FALSE(cloud.error.empty());
 }
 
+TEST_CASE("CopcFile opens a source, asks it for few ranges, and passes on why one failed")
+{
+    const std::string bytes = writeCopc(makeTree(1), 7);
+    uint32_t reads = 0;
+    std::string failure;
+    const auto read = [&bytes, &reads, &failure](uint64_t offset, uint64_t size, char *target, std::string &reason)
+    {
+        ++reads;
+        CHECK(offset + size <= bytes.size());
+        if (!failure.empty())
+        {
+            reason = failure;
+            return false;
+        }
+        std::memcpy(target, bytes.data() + offset, size);
+        return true;
+    };
+    rasm::CopcFile file;
+    std::string error;
+    REQUIRE(file.open({.name = "a source", .size = bytes.size(), .read = read}, error));
+    CHECK(file.getInfo().pointCount == 1000);
+    // The header, the records, the tree's two pages, and the three nodes that say whether the colors are 8 bits.
+    CHECK(reads == 7);
+    rasm::PointCloudData cloud;
+    REQUIRE(file.readNode(0, rasm::PointCloudScalar::NONE, cloud));
+    CHECK(cloud.positions.size() == 500);
+    CHECK(reads == 8);
+
+    failure = "the server is away";
+    CHECK_FALSE(file.readNode(0, rasm::PointCloudScalar::NONE, cloud));
+    CHECK(cloud.error == failure);
+    CHECK_FALSE(file.open({.name = "a source", .size = bytes.size(), .read = read}, error));
+    CHECK(error == failure);
+}
+
+TEST_CASE("CopcFile does not open without the nodes that say what its colors are")
+{
+    const std::vector<CopcNode> tree = makeTree(257);
+    const std::string bytes = writeCopc(tree, 7);
+    uint32_t reads = 0;
+    uint32_t failing = 0; // the read that fails
+    const auto read = [&bytes, &reads, &failing](uint64_t offset, uint64_t size, char *target, std::string &reason)
+    {
+        reason = "a try before this one failed"; // no failure while the read says true
+        if (++reads == failing)
+            return false;
+        std::memcpy(target, bytes.data() + offset, size);
+        return true;
+    };
+    for (failing = 0; failing <= 5; ++failing)
+    {
+        CAPTURE(failing);
+        reads = 0;
+        rasm::CopcFile file;
+        std::string error;
+        CHECK(file.open({.name = "a source", .size = bytes.size(), .read = read}, error) == (failing == 0));
+        rasm::PointCloudData cloud;
+        CHECK(file.getNodes().empty() == (failing != 0));
+        if (failing == 0 && file.readNode(0, rasm::PointCloudScalar::NONE, cloud))
+            CHECK(cloud.colors[100] == (100u | (300u % 256) << 8 | (500u % 256) << 16 | 0xFF000000u));
+    }
+}
+
+TEST_CASE("CopcFile takes no memory for what a source only claims to have")
+{
+    std::string bytes = writeCopc(makeTree(1), 7);
+    const auto read = [&bytes](uint64_t offset, uint64_t size, char *target, std::string &reason)
+    {
+        if (offset + size > bytes.size())
+            return false;
+        std::memcpy(target, bytes.data() + offset, size);
+        (void)reason;
+        return true;
+    };
+    putU64(bytes, INFO + 48, 6ull << 30); // the root page's size
+    rasm::CopcFile file;
+    std::string error;
+    CHECK_FALSE(file.open({.name = "a source", .size = 1ull << 42, .read = read}, error));
+    CHECK(error == "a page of its COPC hierarchy is not in the file");
+}
+
+TEST_CASE("CopcFile reads the pages of the tree that lie together at once")
+{
+    // The root's page names a page for each of its eight children, one after another in the file.
+    std::vector<CopcNode> tree = {makeNode(0, 0, 0, 0, 100, 1)};
+    for (int32_t c = 0; c < 8; ++c)
+        tree.push_back(makeNode(1, c & 1, c >> 1 & 1, c >> 2, 50, 1));
+    std::string bytes = writeCopc(tree, 7);
+    uint64_t page = 0;
+    std::memcpy(&page, bytes.data() + INFO + 40, 8);
+    const std::string entries = bytes.substr(page, 8 * 32); // the root's, and the first seven children's
+    const uint64_t children = bytes.size();
+    bytes += entries.substr(32) + bytes.substr(page - 32, 32);
+    putU64(bytes, INFO + 40, bytes.size());
+    putU64(bytes, INFO + 48, 9 * 32);
+    bytes += entries.substr(0, 32);
+    for (int32_t c = 0; c < 8; ++c)
+        putEntry(bytes, bytes.size(), tree[static_cast<size_t>(c) + 1].key, children + 32 * static_cast<uint64_t>(c), 32, -1);
+    uint32_t pageReads = 0;
+    const auto read = [&bytes, &pageReads, children](uint64_t offset, uint64_t size, char *target, std::string &)
+    {
+        pageReads += offset >= children ? 1 : 0;
+        std::memcpy(target, bytes.data() + offset, size);
+        return true;
+    };
+    rasm::CopcFile file;
+    std::string error;
+    const bool opened = file.open({.name = "a source", .size = bytes.size(), .read = read}, error);
+    CAPTURE(error);
+    REQUIRE(opened);
+    CHECK(file.getNodes().size() == 9);
+    CHECK(pageReads == 2);
+}
+
 TEST_CASE("CopcFile takes 8-bit colors as they are, and a format without colors")
 {
     const std::vector<CopcNode> tree = makeTree(1);

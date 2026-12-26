@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
 - `CopcFile` (`rasm/copcFile.h`): opens a COPC scan, a LAZ file sorted into an octree, without reading its points, and reads one node at a time on any thread. A scan larger than memory opens as fast as a small one. The viewer streams COPC files with it.
+- `CopcFile::open` with a `CopcSource`: a COPC scan from anywhere that can give a range of its bytes. The viewer opens one from a web address with it, and downloads only the parts in view: 26 MB of a 2 GB scan for its first picture.
 - `writeCopcFile` (`rasm/copcWriter.h`): sorts a LAS or LAZ file of any size into a COPC file, on all cores and in about 1 GB of memory, with progress and cancel (`D51`). The viewer sorts every other scan with it once, into the user's cache folder, and opens the copy from then on.
 - `PointCloudLoadOptions::headerOnly` and `PointCloudData::pointCount`: what a LAS or LAZ file says about itself, without reading its points.
 - `measurePointSpacing` is public: the spacing a point chunk gets by itself, to cap it for a node of your own octree.

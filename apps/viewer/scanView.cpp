@@ -34,13 +34,14 @@ namespace viewer
             nodeOfTile[nodes[n].tile.index] = n;
         }
         nodes[0].shown = true;
-        for (std::thread &thread : threads)
-            thread = std::thread([this]()
+        for (uint32_t t = 0; t < (scan->web ? WEB_THREADS : BUILD_THREADS); ++t)
+            threads.emplace_back([this]()
                                  { build(); });
     }
 
     ScanView::~ScanView()
     {
+        scan->closing = true;
         {
             const std::lock_guard<std::mutex> lock(mutex);
             stop = true;

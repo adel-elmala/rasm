@@ -137,12 +137,12 @@ CI builds and tests this on Ubuntu 26.04, on lavapipe (a software GPU) and witho
 
 ### 1. Install tools and dependencies
 
-On Ubuntu: the compiler, Ninja, and the packages vcpkg's SDL3 port needs to open windows on X11 and Wayland:
+On Ubuntu: the compiler, Ninja, the packages vcpkg's SDL3 port needs to open windows on X11 and Wayland, and libcurl (7.87 or later) for the point cloud viewer:
 
 ```bash
 sudo apt-get install git cmake ninja-build clang curl zip unzip tar pkg-config autoconf autoconf-archive automake libtool \
     libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev \
-    libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev
+    libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev libcurl4-openssl-dev
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 "$HOME/vcpkg/bootstrap-vcpkg.sh"
 export VCPKG_ROOT="$HOME/vcpkg"      # also in your shell's config file
@@ -170,7 +170,7 @@ ctest --preset x64-debug
 
 To see the test output, or to run a subset, run the executable directly, for example `.\build\x64-debug\tests\rasm_tests.exe -tc="*trackball*"`. The tests that build an `Engine` log an expected `Window dimensions must be positive` error, because that is how they skip the window and GPU setup.
 
-Pass `-DRASM_BUILD_TESTS=OFF` to leave them out, and `-DRASM_BUILD_VIEWER=OFF` for the point cloud viewer (`apps/viewer`).
+Pass `-DRASM_BUILD_TESTS=OFF` to leave them out, and `-DRASM_BUILD_VIEWER=OFF` for the point cloud viewer (`apps/viewer`), which is also the only part that needs libcurl. `rasm_viewer_http_tests` checks the viewer's web reader against a small server on your own computer (`tests/viewer/http_test.py`), so it needs Python 3 and no network.
 
 ## Image tests
 
