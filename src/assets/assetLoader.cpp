@@ -37,7 +37,7 @@ namespace rasm
             return;
         }
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-        const uint32_t loadThreads = 0; // a page has no threads: finishLoads runs the jobs, one a frame
+        const uint32_t loadThreads = 0; // a page has no threads: finishLoads runs the jobs
 #else
         const uint32_t hardwareThreads = std::thread::hardware_concurrency();
         const uint32_t loadThreads = config.loadThreads > 0 ? config.loadThreads : std::max(2u, hardwareThreads) - 1;
@@ -226,7 +226,11 @@ namespace rasm
     {
         if (!wait)
         {
-            workers->runNext(); // in a page, which has no workers
+            // In a page, which has no workers: at least one job, and more while they are short (a free, a small image).
+            const auto start = std::chrono::steady_clock::now();
+            while (workers->runNext() && std::chrono::steady_clock::now() - start < LOAD_BUDGET)
+            {
+            }
             finishReadyLoads(true);
             return;
         }

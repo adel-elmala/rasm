@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
 
 - `NativeWindowType::CANVAS` (C API 1.34 `RASM_NATIVE_WINDOW_TYPE_CANVAS`): a web page's canvas, named by its CSS selector, and the `web` preset, which builds RASM without the `Engine` and examples 21 and 40 as pages with Emscripten. It runs in Chrome. Safari refuses its shaders so far (`B57`, `B58`).
-- The `AssetLoader` in a web page: files are fetched from URLs into the page's in-memory file system and load as anywhere else (`examples/40_web_model`, `examples/webPage.h`). Without threads a load runs on the main thread, a job a frame.
+- The `AssetLoader` in a web page: files are fetched from URLs into the page's in-memory file system and load as anywhere else (`examples/40_web_model`, `examples/webPage.h`). Without threads a load runs on the main thread, jobs for about 4 ms a frame, at least one.
 - `-DRASM_VULKAN=OFF` builds RASM without the Vulkan backend and its libraries (volk, vk-bootstrap, VMA), for a program that runs on another backend only.
 
 ### Changed

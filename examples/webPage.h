@@ -10,10 +10,12 @@
 EM_JS(void, setPageStatus, (const char* text), { document.getElementById("status").textContent = UTF8ToString(text); });
 
 // Starts to fetch url (relative to the page) into the file path, and returns at once. A .gltf file's buffers and images
-// are fetched too, into the same places beside path as they have beside url.
+// are fetched too, into the same places beside path as they have beside url. Does nothing while path is being fetched.
 EM_JS(void, startFetch, (const char* url, const char* path), {
     const source = new URL(UTF8ToString(url), document.baseURI).href;
     const target = UTF8ToString(path);
+    Module.fetches = Module.fetches || {};
+    if (Module.fetches[target] === 0) return;
     const get = async (from, to) => {
         const response = await fetch(from);
         if (!response.ok) throw new Error("HTTP " + response.status + ": " + from);
@@ -30,7 +32,6 @@ EM_JS(void, startFetch, (const char* url, const char* path), {
         const files = [...(gltf.buffers || []), ...(gltf.images || [])].map((part) => part.uri).filter((uri) => uri && !uri.startsWith("data:"));
         await Promise.all([...new Set(files)].map((uri) => get(new URL(uri, source).href, folder + decodeURIComponent(uri))));
     };
-    Module.fetches = Module.fetches || {};
     Module.fetches[target] = 0;
     getAll().then(() => { Module.fetches[target] = 1; }, (error) => { console.error("[error] fetch: " + error.message); Module.fetches[target] = -1; });
 });

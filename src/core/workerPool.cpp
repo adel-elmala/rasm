@@ -189,11 +189,13 @@ namespace rasm
     // Runs one job of a pool of no threads. False when none may start, and always when the pool has threads.
     bool WorkerPool::runNext()
     {
+        if (!threads.empty())
+            return false;
         std::function<void()> run;
         std::vector<WorkerJob> dropped;
         {
             std::lock_guard lock(mutex);
-            if (!threads.empty() || !take(run, dropped))
+            if (!take(run, dropped))
                 return false;
             ++running;
         }

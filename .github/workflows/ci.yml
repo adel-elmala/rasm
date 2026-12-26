@@ -39,9 +39,9 @@ jobs:
   #   d3d12-warp-N      the D3D12 image tests on WARP, half each (--shard N/2), from example 34's DXIL shader pack.
   #   linux             both presets on Ubuntu: build and unit tests, then the image tests on Ubuntu's own lavapipe and the
   #                     install consumers. A job of its own below: it shares few steps with the others.
-  #   web               the web preset: the renderer without Vulkan and example 21 as a page, once per way to wait (JSPI and
+  #   web               the web preset: the renderer without Vulkan and examples 21 and 40 as pages, once per way to wait (JSPI and
   #                     Asyncify). It only builds.
-  #   web-chrome        both pages in headless Chrome on lavapipe, against the frame the linux job's native program drew.
+  #   web-chrome        the pages in headless Chrome on lavapipe, against the frames the linux job's native programs drew.
   # The image test jobs build only rasm_image_tests (and the DXIL pack). Every Windows job configures with the same
   # options, so they compile the same objects: the release jobs share windows-release's ccache, saved on main.
   build:

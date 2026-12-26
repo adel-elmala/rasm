@@ -1835,10 +1835,14 @@ namespace rasm
         Reader reader;
         try
         {
+#if defined(__EMSCRIPTEN__) // a page's program ends at a throw
+            const Json root = Json::parse(text, nullptr, false);
+#else
             const Json root = Json::parse(text);
-            if (readScene(root, data, reader))
+#endif
+            if (!root.is_discarded() && readScene(root, data, reader))
                 return true;
-            error = reader.error;
+            error = root.is_discarded() ? "it is not valid JSON" : reader.error;
         }
         catch (const std::exception &exception)
         {

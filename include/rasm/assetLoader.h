@@ -61,8 +61,8 @@ namespace rasm
     // are not laid out. A file cut short is refused, but stb_truetype trusts what the tables hold: load only font files you trust.
     bool                            buildFontAtlas(const uint8_t* data, size_t size, const FontLoadOptions& options, FontAtlas& atlas);
 
-    // Loads files into a Renderer on worker threads: glTF and OBJ meshes with their materials and textures, PNG, JPEG
-    // and KTX2 textures, HDR environments. A load returns a handle at once; the renderer finishes the ready loads at the
+    // Loads files into a Renderer on worker threads (in a web page, on the main thread): glTF and OBJ meshes with their
+    // materials and textures, PNG, JPEG and KTX2 textures, HDR environments. A load returns a handle at once; the renderer finishes the ready loads at the
     // start of each frame, within a budget, and Renderer::isLoaded says when one is in. The renderer must outlive its
     // loader: destroy the loader first (an Engine does). A renderer destroyed first logs an error and drops the loads,
     // and the loader refuses every call after that. A loader destroyed while its renderer lives fails the meshes and
