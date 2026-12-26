@@ -3,7 +3,7 @@
 # another process writes, which failed the build now and then.
 set(folder "${CMAKE_ARGV3}")
 file(MAKE_DIRECTORY "${folder}")
-file(LOCK "${folder}/.copyRuntimeDlls.lock" GUARD PROCESS TIMEOUT 300)
+file(LOCK "${folder}/.copyRuntimeDlls.lock" GUARD PROCESS) # no TIMEOUT: with one CMake asks once a second
 math(EXPR last "${CMAKE_ARGC} - 1")
 if (last GREATER 3)
     foreach (i RANGE 4 ${last})
