@@ -310,7 +310,7 @@ TEST_CASE("shutdown drops queued jobs and waits for running ones")
     CHECK(queuedRan == 0);
 }
 
-// Engine::freeOnWorker hands a load's result to a child job: what it holds is freed when the job runs, when shutdown
+// AssetLoader::Impl::freeOnWorker hands a load's result to a child job: what it holds is freed when the job runs, when shutdown
 // drops it from the queue, or at once when the pool is stopping, never leaked (P26).
 TEST_CASE("a child job's captures are freed whether it runs, is dropped by shutdown, or comes after it")
 {

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Heap Memory in the Frame · RASM</title>
-<meta name="description" content="Heap allocations in a real-time frame: what malloc and free cost for small and big blocks, where hidden allocations come from, keeping a container's capacity instead of moving it away, per-frame arenas and when they pay off, freeing big blocks on a worker, counting allocations to find them, and what RASM measured and changed.">
-<meta name="rasm-sources" content="src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/engineUi.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h src/renderer/renderer.cpp include/rasm/renderer.h src/assets/mesh.cpp src/assets/texture.cpp src/assets/environment.cpp src/core/workerPool.h src/core/workerPool.cpp tests/image/allocationCounter.cpp tests/image/allocationCounter.h tests/image/imageTests.cpp tests/workerPoolTests.cpp">
+<meta name="description" content="Heap allocations in a real-time frame: what malloc and free cost for small and big blocks, where hidden allocations come from, keeping a container's capacity instead of moving it away, per-frame arenas and when they pay off, freeing big blocks on a worker, counting allocations to find them, and how RASM keeps a steady frame free of them.">
+<meta name="rasm-sources" content="src/renderer/gpuScene.cpp src/renderer/gpuScene.h src/renderer/engineUi.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h src/renderer/renderer.cpp include/rasm/renderer.h src/assets/assetLoader.cpp src/assets/meshLoad.cpp src/core/workerPool.h src/core/workerPool.cpp tests/image/allocationCounter.cpp tests/image/allocationCounter.h tests/image/imageTests.cpp tests/workerPoolTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,18 +32,23 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Heap memory in the frame</h1>
-<p class="lead">A frame runs the same code many times a second. Each <samp>new</samp>, <samp>malloc</samp> or growing container in that code asks the heap for memory, every frame. This page explains what that costs, where such allocations hide, and the simple tools that remove them: keep a container's capacity, use an arena, free big blocks on another thread. And it shows why you measure before you build any of them. The <a href="#in-rasm">last part</a> shows what RASM measured and changed.</p>
+<p class="lead">A frame runs the same code many times a second. Each <samp>new</samp>, <samp>malloc</samp> or growing container in that code asks the heap for memory, every frame. This page explains what that costs, where such allocations hide, and three simple tools that remove them: keep a container's capacity, use an arena, free big blocks on another thread. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Why does a frame that does the same work every time still ask the heap for memory, and how do you stop it?</p>
+  <p><b>Read first</b> What <samp>std::vector</samp>'s size and capacity are is enough. For the part on big blocks: <a href="job-system.html">Job systems and worker pools</a>.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A <b>small</b> allocation is fast (about 0.1 µs), but takes a lock and has no fixed cost. Many of them every frame add up and make the frame time uneven.</li>
-    <li>A <b>big</b> block (above about half a MiB) comes from the operating system. <b>Freeing</b> it gives the pages back, which costs <b>0.15 to 0.3 ms</b> for a few MiB: a lot in a 16 ms frame.</li>
+    <li>A <b>small</b> allocation is fast (about 0.1 µs), but its cost is not fixed: it may wait for a lock or for the operating system. Many of them every frame add up and make the frame time uneven.</li>
+    <li>A <b>big</b> block (on Windows, above about 1 MiB) comes from the operating system. <b>Freeing</b> it gives the pages back, which costs <b>0.15 to 0.3 ms</b> for a few MiB: a lot in a 16 ms frame.</li>
     <li>Allocations hide in <b>containers that lose their capacity</b>, long <b>strings</b>, <b>copies</b> of structs with strings, <b>callbacks</b> with big captures and <b>map</b> inserts.</li>
     <li><b>Keep the capacity</b>: <samp>clear()</samp> or <samp>swap</samp> a list instead of moving it away. After the first frames, it allocates nothing.</li>
     <li>An <b>arena</b> (linear allocator) hands out memory by moving a pointer and forgets it all at the end of the frame. It pays off for many small temporary objects; not when the data already lives in reused containers.</li>
     <li><b>Free big blocks on a worker</b>, and count the memory as returned once it is freed.</li>
-    <li><b>Measure first</b>: count the allocations of a frame and find their call sites, then fix only those.</li>
+    <li><b>Measure first</b>: count the allocations of a frame, find the code that makes them, and fix only that.</li>
   </ul>
 </div>
 
@@ -79,7 +84,7 @@
     <text x="60" y="160" class="small">At the end of the frame the list is moved away, so the next frame starts again from 0.</text>
     <text x="60" y="186" class="small t-faint">22 allocations and 259 KB per frame; with 16-byte items</text>
   </svg>
-  <figcaption>Nothing here is wrong in a function that runs once. In a frame it runs over 700 times a second: about 17 000 allocations and 190 MB of heap traffic per second, for a list whose size hardly changes.</figcaption>
+  <figcaption>Nothing here is wrong in a function that runs once. In a frame it runs over 700 times a second: about 17,000 allocations and 190 MB of heap traffic per second, for a list whose size hardly changes.</figcaption>
 </figure>
 
 <p>Each allocation is cheap alone. The trouble is what they do together:</p>
@@ -101,7 +106,7 @@
       <text x="90" y="24" class="mid small t-bad">spike</text>
     </svg>
     <h4>Uneven frames</h4>
-    <p>Most calls are fast. Now and then one is slow: the heap asks the operating system for pages, or merges free blocks.</p>
+    <p>Most calls are fast. Sometimes one is slow: the heap asks the operating system for pages, or merges free blocks.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two threads waiting for one lock.">
@@ -113,7 +118,7 @@
       <text x="210" y="32" class="end small">worker</text>
     </svg>
     <h4>A shared lock</h4>
-    <p>The heap is shared by all threads. The frame's thread can wait for workers that allocate at the same time.</p>
+    <p>Many heaps keep a few free blocks per thread. When those are used up, it takes a lock, and the frame's thread can wait for a worker.</p>
   </div>
 </div>
 
@@ -122,7 +127,7 @@
 <p>A general heap treats sizes in two ways. Small blocks come from pages it already holds, through free lists. Big blocks come straight from the operating system, and go straight back to it when they are freed.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the heap's pages hold small blocks; a free list links the free ones; an allocation takes one from the list and a free puts it back, both in user space. Right: a big block is mapped from the operating system as fresh pages; its free unmaps the pages, and every core that runs the program must drop them from its address cache.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the heap's own pages hold small blocks; a free list links the free ones; an allocation takes one from the list and a free puts it back, both in user space. Right: a big block is mapped from the operating system as fresh pages; its free unmaps the pages, and every core that runs the program must drop them from its address cache.">
     <text x="20" y="24" class="title">Small: from the heap's own pages</text>
     <rect x="20" y="36" width="330" height="110" rx="6" class="zone"/>
     <rect x="34" y="50" width="40" height="24" rx="3" class="mem"/>
@@ -146,33 +151,32 @@
     <text x="414" y="134" class="small t-bad">0.15 to 0.3 ms per free</text>
 
     <text x="20" y="182" class="small">Where "big" starts depends on the heap:</text>
-    <text x="20" y="202" class="small">about 512 KiB in the Windows heap, 128 KiB by default in glibc's malloc (it grows with use).</text>
+    <text x="20" y="202" class="small">about 1 MiB in a 64-bit Windows program. In glibc (Linux) 128 KiB at first; it grows with the blocks you free, up to 32 MiB.</text>
     <text x="20" y="228" class="small t-faint">The first write to fresh pages also costs a page fault per page: whoever writes them first pays it.</text>
   </svg>
-  <figcaption>A big block is not slow to use, only to get and to give back. A thread that decodes an image into a new 5 MiB block pays the page faults; the thread that frees it pays the unmap.</figcaption>
+  <figcaption>A big block is not slow to use, only to get and to give back. A thread that decodes an image into a new 5 MiB block pays the page faults; the thread that frees it pays the unmap. When glibc has raised its limit, it keeps such a block: the free is cheap, but the memory stays with the program.</figcaption>
 </figure>
 
 <h2 id="cost"><span class="n">3</span>What it costs</h2>
 
-<p>Numbers from one machine (Windows, 24 threads, Release build), measured by timing every <samp>new</samp> and <samp>delete</samp> of a running program (section 8):</p>
+<p>Numbers from one machine (Windows, 24 threads, Release build), measured by timing every <samp>new</samp> and <samp>delete</samp> of a <a href="#measure">running program</a>:</p>
 
 <div class="stats">
   <div><b>≈ 0.1 µs</b><span>a small allocation or free</span><small>24 allocations + 24 frees took 5.4 µs a frame</small></div>
   <div><b>0.15–0.3 ms</b><span>freeing a big block of a few MiB</span><small>254 frees of 5.6 MiB on average: 67.6 ms</small></div>
-  <div><b>≈ 1.2 ms</b><span>a load frame's big frees</span><small>4 or 5 decoded images freed per frame</small></div>
-  <div><b>0.4 %</b><span>24 small allocations of a 1.36 ms frame</span><small>noise, until there are thousands</small></div>
+  <div><b>0.4 %</b><span>24 small allocations of a 1.36 ms frame</span><small>too little to see, until there are thousands</small></div>
 </div>
 
 <div class="callout">
   <strong>So two different problems</strong>
-  Small allocations in a steady frame cost little time but make the frame's cost depend on the heap. Big frees on the frame's thread cost a millisecond at once. They have different fixes.
+  Small allocations in a steady frame cost little time but make the frame's cost depend on the heap. A few big frees on the frame's thread cost a millisecond at once. They have different fixes.
 </div>
 
 <h2 id="hidden"><span class="n">4</span>Where allocations hide</h2>
 
 <p>Few frame allocations are a visible <samp>new</samp>. Most come from a container or a library type that allocates for you:</p>
 
-<div class="vgrid">
+<div class="vgrid three">
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="A list's buffer handed to another list, leaving the first with none.">
       <rect x="20" y="30" width="90" height="24" rx="3" class="mem"/>
@@ -271,16 +275,64 @@ moved.clear();</code></pre>
 <p>With a swap, the two lists trade buffers. Each one grows once, in the first two frames, and then both are big enough. Try it: change how many items a frame adds, and how the list is handed on.</p>
 
 <figure class="lab" data-lab="vector-growth" data-title="A list filled every frame">
-  <figcaption>Start with "moved away" and look at the allocations in frame 10. Then pick "swap + clear". Then change the growth factor: 1.5 is Microsoft's standard library, 2 is libstdc++ and libc++.</figcaption>
+  <figcaption>Each item is 16 bytes. The start values are the ones of the <a href="#example">worked example</a>. Growth by 1.5 is Microsoft's standard library; growth by 2 is libstdc++ and libc++.</figcaption>
 </figure>
 
-<dl class="pitfalls">
-  <div><dt>A list that never shrinks</dt><dd>A burst of 1 million items leaves 1 million items of capacity. That is the point; if memory matters, shrink it after the burst (<samp>shrink_to_fit</samp>), not every frame.</dd></div>
-  <div><dt>A local container in a frame function</dt><dd>It is freed at the end of the function and grows again next frame. Make it a member, or reserve its known size.</dd></div>
-  <div><dt><samp>reserve</samp> every frame</dt><dd>It is free when the capacity is already there. Without capacity it is still one allocation per frame: better than a ladder, worse than none.</dd></div>
-</dl>
+<h2 id="example"><span class="n">6</span>Worked example: 20 items per frame</h2>
 
-<h2 id="arena"><span class="n">6</span>Arenas: one pointer per frame</h2>
+<p>These are the start values of the lab: 20 items of 16 bytes, added one at a time, and growth by 1.5. A full list takes a new buffer of old + old / 2 items, rounded down, or of the size it needs when that is more.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 244" role="img" aria-label="Nine buffers, each longer than the one before: 1, 2, 3, 4, 6, 9, 13, 19 and 28 items. Items 1, 2, 3, 4, 5, 7, 10, 14 and 20 cause them. After each new buffer, the old items are copied into it.">
+    <text x="126" y="18" class="end small title">for</text>
+    <text x="136" y="18" class="small title">new buffer, in items</text>
+    <text x="740" y="18" class="end small title">then copy the old items</text>
+    <text x="126" y="42" class="end small">item 1</text>
+    <rect x="136" y="30" width="17" height="16" rx="2" class="mem"/><text x="161" y="42" class="small">1</text>
+    <text x="126" y="62" class="end small">item 2</text>
+    <rect x="136" y="50" width="34" height="16" rx="2" class="mem"/><text x="178" y="62" class="small">2</text>
+    <text x="740" y="62" class="end small t-faint">copy 1</text>
+    <text x="126" y="82" class="end small">item 3</text>
+    <rect x="136" y="70" width="51" height="16" rx="2" class="mem"/><text x="195" y="82" class="small">3</text>
+    <text x="740" y="82" class="end small t-faint">copy 2</text>
+    <text x="126" y="102" class="end small">item 4</text>
+    <rect x="136" y="90" width="68" height="16" rx="2" class="mem"/><text x="212" y="102" class="small">4</text>
+    <text x="740" y="102" class="end small t-faint">copy 3</text>
+    <text x="126" y="122" class="end small">item 5</text>
+    <rect x="136" y="110" width="102" height="16" rx="2" class="mem"/><text x="246" y="122" class="small">6</text>
+    <text x="740" y="122" class="end small t-faint">copy 4</text>
+    <text x="126" y="142" class="end small">item 7</text>
+    <rect x="136" y="130" width="153" height="16" rx="2" class="mem"/><text x="297" y="142" class="small">9</text>
+    <text x="740" y="142" class="end small t-faint">copy 6</text>
+    <text x="126" y="162" class="end small">item 10</text>
+    <rect x="136" y="150" width="221" height="16" rx="2" class="mem"/><text x="365" y="162" class="small">13</text>
+    <text x="740" y="162" class="end small t-faint">copy 9</text>
+    <text x="126" y="182" class="end small">item 14</text>
+    <rect x="136" y="170" width="323" height="16" rx="2" class="mem"/><text x="467" y="182" class="small">19</text>
+    <text x="740" y="182" class="end small t-faint">copy 13</text>
+    <text x="126" y="202" class="end small">item 20</text>
+    <rect x="136" y="190" width="476" height="16" rx="2" class="mem"/><text x="620" y="202" class="small">28</text>
+    <text x="740" y="202" class="end small t-faint">copy 19</text>
+    <text x="136" y="228" class="small">9 allocations, 85 items = 1,360 bytes, and 57 items copied, to store 20 items = 320 bytes</text>
+  </svg>
+  <figcaption>What one frame does when the list starts from 0. Item 20 does not fit in 19, so the last buffer has room for 28.</figcaption>
+</figure>
+
+<p>How the list is handed on decides whether the next frame does all of this again:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Allocations</th><th>frame 1</th><th>frame 2</th><th>frames 3 to 10</th><th>in all</th></tr>
+  <tr><td>moved away</td><td>9</td><td>9</td><td>9 each</td><td>90</td></tr>
+  <tr><td>moved away, then <samp>reserve(20)</samp></td><td>1</td><td>1</td><td>1 each</td><td>10</td></tr>
+  <tr><td>swap + clear</td><td>9, the first list</td><td>9, the second list</td><td>0</td><td>18</td></tr>
+  <tr><td>clear, nobody takes it</td><td>9</td><td>0</td><td>0</td><td>9</td></tr>
+</table>
+</div>
+
+<p>After 10 frames <samp>reserve</samp> looks better than the swap: 10 against 18. After 1,000 frames it is 1,000 against 18.</p>
+
+<h2 id="arena"><span class="n">7</span>Arenas: one pointer per frame</h2>
 
 <p>An <b>arena</b>, or <b>linear allocator</b>, owns one big block. To allocate, it moves a pointer forward. It never frees one object: at a known point, the end of the frame, it moves the pointer back to the start, and everything is gone at once.</p>
 
@@ -295,12 +347,23 @@ moved.clear();</code></pre>
     <text x="370" y="140" class="mid small t-hot">next = next + size</text>
     <path d="M370,50 C300,28 120,28 46,48" class="arrow cpu dashed" marker-end="url(#ah-cpu)"/>
     <text x="210" y="18" class="mid small t-cpu">end of frame: next = start</text>
-    <text x="40" y="170" class="small">No free list, no lock (one arena per thread), no per-object free. Each object's lifetime must end with the frame.</text>
+    <text x="40" y="170" class="small">No free list, no lock (one arena per thread), no free per object. Every object ends with the frame.</text>
   </svg>
-  <figcaption>An arena turns many allocations into one pointer move each. It also fixes the order of the bytes: objects made together lie together in memory.</figcaption>
+  <figcaption>Each allocation is one pointer move. Objects made together also lie together in memory, which is good for the cache.</figcaption>
 </figure>
 
-<div class="vgrid">
+<div class="formula">
+  <p class="eq">start = next, rounded up to the alignment<br>next = start + size</p>
+  <dl>
+    <dt>alignment</dt><dd>an object must start at a multiple of it: 8 for a <samp>double</samp>, 16 for a SIMD vector</dd>
+    <dt>example</dt><dd>next = 13, a <samp>double</samp>: start = 16, next = 24; 3 bytes stay empty</dd>
+    <dt>full</dt><dd>start + size is past the end: take a second block, and make the first one bigger for the next frame</dd>
+  </dl>
+</div>
+
+<p>C++ has one ready to use: <samp>std::pmr::monotonic_buffer_resource</samp>.</p>
+
+<div class="vgrid two">
   <div class="vcard good">
     <svg viewBox="0 0 240 130" role="img" aria-label="Many small objects of mixed sizes that live for one frame.">
       <rect x="20" y="50" width="20" height="24" class="mem"/><rect x="42" y="50" width="34" height="24" class="mem"/><rect x="78" y="50" width="12" height="24" class="mem"/><rect x="92" y="50" width="40" height="24" class="mem"/><rect x="134" y="50" width="18" height="24" class="mem"/><rect x="154" y="50" width="26" height="24" class="mem"/>
@@ -316,18 +379,9 @@ moved.clear();</code></pre>
     <h4>When it does not</h4>
     <p>The data already lives in a few containers that keep their capacity. They allocate nothing after the first frames; an arena would add code and nothing else.</p>
   </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A pointer into the arena used after the reset.">
-      <rect x="20" y="50" width="200" height="24" rx="3" class="paper"/>
-      <line x1="60" y1="100" x2="60" y2="80" class="arrow bad" marker-end="url(#ah-bad)"/>
-      <text x="70" y="104" class="small t-bad">used after the reset</text>
-    </svg>
-    <h4>The risk</h4>
-    <p>A pointer kept past the reset reads next frame's data. Nothing catches it: the memory is still valid, only wrong.</p>
-  </div>
 </div>
 
-<h2 id="big"><span class="n">7</span>Big blocks: free them on another thread</h2>
+<h2 id="big"><span class="n">8</span>Big blocks: free them on another thread</h2>
 
 <p>A loader decodes an image on a worker into a new block of several MiB. The frame's thread copies it into an upload buffer and frees it. The copy is the useful part; the free returns the pages and holds the frame's thread for a fraction of a millisecond. Move the free to a worker: hand it the last reference.</p>
 
@@ -383,15 +437,11 @@ moved.clear();</code></pre>
   </div>
 </div>
 
-<dl class="pitfalls">
-  <div><dt>The free job never runs at shutdown</dt><dd>A pool that stops drops its queue. The dropped job's captures must still be destroyed, which frees the memory then, on the thread that stops the pool. Never let a queued free leak.</dd></div>
-  <div><dt>The worker is not the last owner</dt><dd>With shared ownership, the memory goes when the last reference goes. Hand the worker the last one, or the free happens wherever the other reference dies.</dd></div>
-  <div><dt>Reuse instead of free</dt><dd>A pool of big buffers also saves the page faults of the next decode. It is more code, with its own budget; do it only if the faults show up in a profile.</dd></div>
-</dl>
+<p>Two details. A pool that stops drops the jobs in its queue: the data that a dropped job holds must still be freed. And a pool of big buffers that are used again is one step further: it also saves the page faults of the next decode, but it is more code with its own limit.</p>
 
-<h2 id="measure"><span class="n">8</span>Measure first</h2>
+<h2 id="measure"><span class="n">9</span>Measure first</h2>
 
-<p>Guessing where allocations come from fails often: they hide in library types (section 4). Count them instead.</p>
+<p>To guess where allocations come from often fails, because they <a href="#hidden">hide</a> in library types. Count them instead.</p>
 
 <ol class="flow">
   <li class="cpu"><b>count</b>Replace the global <samp>operator new</samp> and <samp>delete</samp> in a test build. Count calls, bytes and the time inside them, per thread and per frame.</li>
@@ -400,75 +450,136 @@ moved.clear();</code></pre>
   <li class="ok"><b>guard</b>Keep a test that renders a few steady frames and fails if the frame's thread allocates.</li>
 </ol>
 
-<div class="callout warn">
-  <strong>Count only your own thread</strong>
-  A replaced <samp>operator new</samp> on Linux and macOS also serves the shared libraries, such as the GPU driver and the validation layer. A test that counts their allocations fails for reasons outside your code. On Windows each DLL has its own <samp>operator new</samp>, so only the program's own code is counted. Count on one thread only, with a <samp>thread_local</samp> flag, so the workers do not count either.
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="In each of three calls a local list grows from empty and is freed at the end.">
+      <rect x="14" y="20" width="66" height="62" rx="4" class="cpu o-50"/><rect x="87" y="20" width="66" height="62" rx="4" class="cpu o-50"/><rect x="160" y="20" width="66" height="62" rx="4" class="cpu o-50"/>
+      <path d="M22,34H28M22,46H36M22,58H50M22,70H70M95,34H101M95,46H109M95,58H123M95,70H143M168,34H174M168,46H182M168,58H196M168,70H216" class="arrow hot thick"/>
+      <text x="47" y="98" class="mid small">call 1</text><text x="120" y="98" class="mid small">call 2</text><text x="193" y="98" class="mid small">call 3</text>
+      <text x="120" y="120" class="mid small t-bad">freed at each return</text>
+    </svg>
+    <h4>It allocates, but nothing changes</h4>
+    <p>The list is a local variable of a function that runs every frame. It is freed at the end and grows again.</p>
+    <p class="cost"><b>Fix:</b> make it a member, and clear it at the start.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The number of items has one short peak. The memory goes up with it and stays there.">
+      <path d="M20,96H220" class="arrow"/>
+      <path d="M20,86H80V30H220" class="arrow mem thick"/>
+      <path d="M20,90H84V36H100V90H220" class="arrow cpu"/>
+      <text x="160" y="22" class="mid small t-mem">capacity</text>
+      <text x="160" y="80" class="mid small t-cpu">items</text>
+      <text x="120" y="118" class="mid small t-bad">one burst, for ever</text>
+    </svg>
+    <h4>The memory never goes down</h4>
+    <p>One frame had a million items. A kept capacity keeps the biggest frame.</p>
+    <p class="cost"><b>Fix:</b> if the memory matters, call <samp>shrink_to_fit</samp> once after the burst, not every frame.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A pointer kept from frame 1 points into the arena, where frame 2 has written other objects.">
+      <rect x="20" y="58" width="200" height="26" rx="3" class="paper"/>
+      <rect x="20" y="58" width="74" height="26" class="mem"/><text x="57" y="75" class="mid small">X</text>
+      <rect x="94" y="58" width="60" height="26" class="mem"/><text x="124" y="75" class="mid small">Y</text>
+      <text x="57" y="24" class="mid small">pointer to A</text>
+      <line x1="57" y1="30" x2="57" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="110" class="mid small t-bad">A was here in the last frame</text>
+    </svg>
+    <h4>Wrong data, and no crash</h4>
+    <p>A pointer into an arena was kept past the reset. The memory is still valid, so nothing reports it.</p>
+    <p class="cost"><b>Fix:</b> copy what must live longer. In debug builds, fill the arena with a pattern at the reset.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The worker drops its reference first. The main thread drops the last one and pays for the free.">
+      <text x="14" y="36" class="small">worker</text>
+      <rect x="64" y="20" width="60" height="26" rx="3" class="ok"/><text x="94" y="37" class="mid small">2 → 1</text>
+      <text x="14" y="78" class="small">main</text>
+      <rect x="64" y="62" width="60" height="26" rx="3" class="cpu"/>
+      <rect x="126" y="62" width="94" height="26" rx="3" class="bad"/><text x="173" y="79" class="mid small">1 → 0: free</text>
+      <text x="120" y="114" class="mid small t-bad">the last owner pays</text>
+    </svg>
+    <h4>The frame still pays for the free</h4>
+    <p>The data went to a worker, but the main thread kept a <samp>shared_ptr</samp> to it. The last reference frees.</p>
+    <p class="cost"><b>Fix:</b> move the reference into the job; do not copy it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The counter gets calls from the program, and also from the GPU driver.">
+      <rect x="14" y="18" width="86" height="28" rx="4" class="cpu"/><text x="57" y="36" class="mid small">your code: 0</text>
+      <rect x="14" y="62" width="86" height="28" rx="4" class="gpu"/><text x="57" y="80" class="mid small">driver: 12</text>
+      <rect x="150" y="36" width="76" height="36" rx="4" class="bad"/><text x="188" y="58" class="mid small">new: 12</text>
+      <line x1="100" y1="32" x2="146" y2="48" class="arrow" marker-end="url(#ah)"/>
+      <line x1="100" y1="76" x2="146" y2="60" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="116" class="mid small t-bad">the test fails on Linux only</text>
+    </svg>
+    <h4>The count is not yours</h4>
+    <p>On Linux and macOS a replaced <samp>operator new</samp> also serves the shared libraries, such as the GPU driver. On Windows each DLL has its own.</p>
+    <p class="cost"><b>Fix:</b> count on one thread only, and run the check where the count is clean.</p>
+  </div>
 </div>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
 
-<p>RASM measured first, with a counting hook and Tracy (Release, headless, RTX 3060, 24 threads). Steady frames already allocated little: the render graph is built once, and the GPU tables and draw lists keep their vectors. Four causes made every steady allocation, and the big frees of loads cost a millisecond per load frame. Those were fixed. A per-frame arena and pool allocators for the registries were <b>not needed</b>: there was no transient data left for an arena, and the registries are already <a href="generational-handles.html">handle pools</a> over vectors.</p>
+<p>Answer first, then open.</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Steady frame (main thread)</th><th>allocations before → after</th><th>bytes per frame</th><th>where they came from</th></tr>
-  <tr><td><samp>05_city</samp></td><td>24 → 0</td><td>259 KB → 0</td><td>the moved-entity list lost its capacity in <code>syncGpuScene</code> (22); the "LOD draws" line of the RASM window (2)</td></tr>
-  <tr><td><samp>11_many_lights</samp></td><td>18 → 0</td><td>51 KB → 0</td><td>the moved-entity list</td></tr>
-  <tr><td><samp>07_lights</samp></td><td>6 → 0</td><td>176 B → 0</td><td><code>beginPass</code> copied a <code>TextureDesc</code> to read <code>cube</code> (5)</td></tr>
-  <tr><td><samp>15_debug_ui</samp> (UI on)</td><td>2 → 0</td><td>96 B → 0</td><td><code>getUiTexture</code> copied a <code>TextureDesc</code>; the moved-entity list</td></tr>
-  <tr><td>a debug view</td><td>1 → 0</td><td>32 B → 0</td><td><code>prepareSceneView</code> built its defines string every frame</td></tr>
-  <tr><td><samp>09</samp>, <samp>00</samp>, <samp>02</samp>, <samp>03</samp>, <samp>06</samp>, <samp>10</samp></td><td>1 to 7 → 0</td><td>tiny</td><td>the same sites</td></tr>
-  <tr><td><samp>01</samp>, <samp>04</samp>, <samp>08</samp>, <samp>12</samp>, <samp>13</samp>, <samp>14</samp></td><td>0 → 0</td><td>0</td><td>—</td></tr>
-</table>
-</div>
+<details class="quiz">
+  <summary>A list is swapped and cleared in every frame, always with 5,000 items. Then one frame has 100,000. Does the frame after it allocate? What is left an hour later?</summary>
+  <p>The burst frame grows its list 8 times, from room for 5,395 items to 138,255. The next frame fills the <b>other</b> list, which still has its 5,395, so it allocates nothing. An hour later the big buffer is still there: 138,255 · 16 bytes = 2.2 MB, for 5,000 items. A second burst may fall on the other list, which then grows once too.</p>
+</details>
 
-<p>The steady frame time did not change (05_city 1.36 → 1.35 ms, GPU bound): 5 µs of 1.36 ms is noise. The win is a frame whose cost does not depend on the heap. Two cases still allocate, both on purpose: Dear ImGui bakes a glyph the first time it draws it and grows its vertex buffers when the text gets longer; and creating or destroying objects allocates (in <samp>17_streaming</samp> about 40 a frame, most of them the example's own mesh building, about 7 in the engine's range allocators: a few µs a frame).</p>
+<details class="quiz">
+  <summary>You put small objects with a <samp>std::string</samp> name into an arena, and reset it after each frame. The arena stays at 1 MiB, but the program's memory grows without end. Why?</summary>
+  <p>A reset only moves the pointer. It runs no destructor. A long name has its text on the heap, and only the string's destructor frees it. Put the text into the arena too (a <samp>std::pmr::string</samp>, or plain characters), or allow only types that need no destructor.</p>
+</details>
+
+<details class="quiz">
+  <summary>Loading may take 4 ms of a frame. It copies images, and frees 5 of them at 0.25 ms each. You move the frees to a worker. Does the frame get shorter?</summary>
+  <p>No: the budget still lets loading run for 4 ms. But the copies now get all 4 ms in place of 2.75, about 45 % more, so everything is loaded sooner. Without a budget, the frame would be 1.25 ms shorter.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>In a <b>steady</b> frame nothing loads, and nothing is created or destroyed. Such a frame makes no heap allocation on the main thread: a list that is filled every frame is a member that keeps its capacity. When loads finish, workers free their decoded data:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 220" role="img" aria-label="A load frame of the 300-image burst. finishReadyLoads fills textures up to the 4 millisecond load budget. Before: after each texture, the decoded data was freed on the main thread, 1.2 milliseconds a frame. After: freeOnWorker pushes the last reference as a child job to the worker pool; a worker frees it and gives its bytes back to the load budget.">
-    <text x="10" y="24" class="small t-cpu">main</text>
+  <svg viewBox="0 0 760 220" role="img" aria-label="A frame in which loads finish. finishReadyLoads fills textures on the main thread, for up to 4 milliseconds. After each texture, freeOnWorker pushes the last reference to its decoded data as a child job. A worker frees the data, then gives its bytes back to the load budget.">
+    <text x="10" y="28" class="small t-cpu">main</text>
     <rect x="70" y="10" width="680" height="28" rx="4" class="zone"/>
     <rect x="76" y="14" width="120" height="20" rx="3" class="cpu"/><text x="136" y="28" class="mid small">fill texture</text>
     <rect x="200" y="14" width="120" height="20" rx="3" class="cpu"/><text x="260" y="28" class="mid small">fill texture</text>
     <rect x="324" y="14" width="120" height="20" rx="3" class="cpu"/><text x="384" y="28" class="mid small">fill texture</text>
     <rect x="448" y="14" width="120" height="20" rx="3" class="cpu"/><text x="508" y="28" class="mid small">fill texture</text>
-    <text x="660" y="28" class="mid small t-faint">frame</text>
+    <text x="660" y="28" class="mid small t-faint">the rest of the frame</text>
     <line x1="196" y1="40" x2="196" y2="84" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="320" y1="40" x2="320" y2="84" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="444" y1="40" x2="444" y2="84" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="568" y1="40" x2="568" y2="84" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <text x="606" y="66" class="small">freeOnWorker:</text>
-    <text x="606" y="82" class="small">last reference + bytes</text>
+    <text x="586" y="60" class="small mono">freeOnWorker</text>
+    <text x="586" y="77" class="small">the last reference + its bytes</text>
     <rect x="70" y="88" width="680" height="30" rx="4" class="paper"/>
-    <text x="410" y="108" class="mid small">WorkerPool children queue (runs before new loads)</text>
-    <line x1="300" y1="120" x2="300" y2="150" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <line x1="520" y1="120" x2="520" y2="150" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="410" y="108" class="mid small">the worker pool's children queue: runs before new loads</text>
+    <line x1="300" y1="120" x2="300" y2="150" class="arrow" marker-end="url(#ah)"/>
+    <line x1="520" y1="120" x2="520" y2="150" class="arrow" marker-end="url(#ah)"/>
     <text x="10" y="172" class="small">workers</text>
     <rect x="200" y="154" width="200" height="28" rx="3" class="ok"/><text x="300" y="173" class="mid small">free the decoded data</text>
     <rect x="420" y="154" width="200" height="28" rx="3" class="ok"/><text x="520" y="173" class="mid small">then releaseBytes(bytes)</text>
-    <text x="70" y="208" class="small">A pool that is stopping drops the job: its captures are destroyed then, so the memory is freed, never leaked.</text>
+    <text x="70" y="208" class="small">A pool that stops drops the job. The job's captures are destroyed then, so the data is still freed.</text>
   </svg>
-  <figcaption>The same path frees a finished mesh's CPU data (<code>MeshLoadJob</code>), an environment's image, a texture's own decode (<code>TextureLoadJob</code>) or a glTF texture's levels, and a finished load that is dropped (<code>dropPendingLoad</code>).</figcaption>
+  <figcaption>Meshes and environments go the same way, and so does a finished load that is dropped (<code>dropPendingLoad</code>). In a web page there are no workers: the main thread runs these jobs too, inside its <a href="job-system.html#in-rasm">4 ms</a>.</figcaption>
 </figure>
 
-<div class="stats">
-  <div><b>70.5 → 3.5 ms</b><span>main thread in new and delete, 300-image burst</span><small>big frees moved to the workers</small></div>
-  <div><b>1.1 → 0.05 ms</b><span><code>beginFrame</code> self time per burst frame</span><small>Tracy; the budget copies more instead</small></div>
-  <div><b>413 → 335 ms</b><span>burst load time</span><small><samp>tools/load_bench.py</samp>, median of 5</small></div>
-  <div><b>184 → 176 ms</b><span>Sponza load time</span><small>main thread: 12.9 → 0.7 ms in new and delete</small></div>
-</div>
-
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Keep the capacity</td><td>swap, then clear</td><td><code>syncGpuScene</code> swaps <code>settlingEntities</code> and <code>movedEntities</code>.</td></tr>
-  <tr><td>Strings</td><td>a stack buffer</td><td><code>drawCullingSection</code> writes the "LOD draws" line into a <samp>char[160]</samp>; <code>prepareSceneView</code> builds a debug view's defines only while a pipeline is missing.</td></tr>
-  <tr><td>Copies</td><td>return a reference</td><td><code>RenderContext::getTextureDesc</code> returns a <code>const TextureDesc&amp;</code>, valid until the texture is destroyed, its render target is resized or the swapchain is made again.</td></tr>
-  <tr><td>Arenas</td><td>for many small temporary objects</td><td>Not used: measured, nothing needs one.</td></tr>
-  <tr><td>Big frees</td><td>on a worker, bytes back after the free</td><td><code>AssetLoader::Impl::freeOnWorker</code> pushes a child job with the last reference; it frees, then calls <code>WorkerPool::releaseBytes</code>. A stopping pool frees on the caller. <code>WorkerPool::dropLoad</code> returns a dropped finished load's bytes, so they follow its free too. One exception: a glTF image that several textures share gives its bytes back with the first of them (<code>P26</code>).</td></tr>
-  <tr><td>Guard</td><td>a test of steady frames</td><td><code>rasm_image_tests</code> renders 2 more frames after each test's readback, then counts 4 frames: any allocation on the main thread fails the test, with the count, the bytes and the size of the first. Windows only, and not with AddressSanitizer (<code>allocationCountingWorks</code>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Lists</td><td>Swap, then clear: <code>syncGpuScene</code> trades <code>settlingEntities</code> (moved in the last frame) and <code>movedEntities</code>.</td></tr>
+  <tr><td>Text</td><td><code>drawCullingSection</code> writes its longest line into a buffer on the stack. <code>prepareSceneView</code> builds a debug view's defines only while a pipeline is missing.</td></tr>
+  <tr><td>Copies</td><td><code>RenderContext::getTextureDesc</code> returns a reference. It is good until the texture is destroyed, its render target is resized or the swapchain is made again.</td></tr>
+  <tr><td>Arena</td><td>None. A steady frame has no small temporary objects to put in one.</td></tr>
+  <tr><td>Big frees</td><td>On a worker, and the bytes go back after the free. One exception: when several textures share a glTF image, the first one gives the bytes back.</td></tr>
+  <tr><td>Allowed</td><td>Dear ImGui allocates when it draws a glyph for the first time or needs a bigger vertex buffer. To create or destroy an object may allocate too.</td></tr>
+  <tr><td>Guard</td><td><code>rasm_image_tests</code> counts 4 steady frames after each test. One allocation on the main thread fails it. It counts on Windows only, and not with AddressSanitizer. Debug builds report a few of 16 bytes (<code>P29</code>).</td></tr>
 </table>
 </div>
 
@@ -478,10 +589,9 @@ moved.clear();</code></pre>
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The moved-entity lists</td><td><code>Renderer::syncGpuScene</code>, <code>writeInstanceRows</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Freeing load results</td><td><code>AssetLoader::Impl::freeOnWorker</code>, <code>dropPendingLoad</code>, <code>finishReadyLoads</code> in <code>src/assets/assetLoader.cpp</code>; <code>finishMeshLoad</code> in <code>src/assets/mesh.cpp</code></td></tr>
-  <tr><td>The worker pool's child queue</td><td><code>WorkerPool::pushChild</code>, <code>shutdown</code> in <code>src/core/workerPool.cpp</code></td></tr>
-  <tr><td>The guard</td><td><code>startCountingAllocations</code>, <code>stopCountingAllocations</code> in <code>tests/image/allocationCounter.cpp</code>; <code>renderTest</code> in <code>tests/image/imageTests.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/workerPoolTests.cpp</code>: a child job's captures are freed whether it runs, is dropped or comes after shutdown</td></tr>
+  <tr><td>Freeing load results</td><td><code>AssetLoader::Impl::freeOnWorker</code>, <code>dropPendingLoad</code>, <code>finishReadyLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
+  <tr><td>The children queue</td><td><code>WorkerPool::pushChild</code>, <code>releaseBytes</code>, <code>shutdown</code> in <code>src/core/workerPool.cpp</code>; tests in <code>tests/workerPoolTests.cpp</code></td></tr>
+  <tr><td>The guard</td><td><code>startCountingAllocations</code> in <code>tests/image/allocationCounter.cpp</code>; <code>renderTest</code> in <code>tests/image/imageTests.cpp</code></td></tr>
 </table>
 </div>
 
@@ -491,15 +601,17 @@ moved.clear();</code></pre>
     <li>A steady frame makes no heap allocation on the main thread. A new per-frame list is a member that keeps its capacity, never a local or a moved-away one.</li>
     <li>Do not keep a <code>getTextureDesc</code> reference across a destroy, a resize or a new swapchain.</li>
     <li>A finished load's data is freed through <code>freeOnWorker</code>, and its budget bytes go back after the free.</li>
-    <li>Build an arena or a pool only when a measurement shows the need (<code>P27</code>, <code>P26</code> in the code review).</li>
+    <li>Build an arena or a pool only when a measurement shows the need.</li>
   </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Microsoft's documentation of the Windows heap (<samp>HeapAlloc</samp>, the low-fragmentation heap) and of <samp>VirtualAlloc</samp> and <samp>VirtualFree</samp>; the glibc manual on <samp>mallopt</samp> and <samp>M_MMAP_THRESHOLD</samp>.</li>
-  <li>The C++ standard on replacing the global <samp>operator new</samp>, and on <samp>std::vector</samp>'s capacity after <samp>clear</samp> and move.</li>
-  <li>Tracy's manual: memory profiling and call stacks.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapcreate">HeapCreate</a>: from which size a block comes from <samp>VirtualAlloc</samp>.</li>
+  <li>Linux manual, <a href="https://man7.org/linux/man-pages/man3/mallopt.3.html">mallopt</a>: <samp>M_MMAP_THRESHOLD</samp>, and how glibc raises it.</li>
+  <li>cppreference, <a href="https://en.cppreference.com/w/cpp/container/vector/clear">vector::clear</a> (the capacity stays), <a href="https://en.cppreference.com/w/cpp/memory/new/operator_new">replacing operator new</a> and <a href="https://en.cppreference.com/w/cpp/memory/monotonic_buffer_resource">monotonic_buffer_resource</a>.</li>
+  <li>Ginger Bill, <a href="https://www.gingerbill.org/article/2019/02/08/memory-allocation-strategies-002/">Memory Allocation Strategies: Linear Allocators</a>: an arena in C, with the alignment.</li>
+  <li><a href="https://github.com/wolfpld/tracy">Tracy</a>: its manual explains memory profiling and call stacks.</li>
   <li>Related guides: <a href="job-system.html">job systems and worker pools</a>, <a href="asset-streaming.html">streaming assets</a>, <a href="frame-loop.html">one frame, step by step</a>, <a href="gpu-timing.html">GPU timing and frame statistics</a>.</li>
 </ul>
 
