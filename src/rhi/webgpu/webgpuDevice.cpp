@@ -1097,7 +1097,8 @@ namespace rasm::rhi
     }
 
     // Asked for right after the submit that writes the buffer, so the mapping is there once that submit's fence is: a read
-    // then waits for no round trip (P43). It stays until the next submit that writes the buffer (endMapping).
+    // then waits for no round trip (P43). The read ends it (endMapping): a page keeps a copy of the mapped bytes until then,
+    // and gives them out once a mapping. One nobody read ends before the next submit that writes the buffer.
     void WebGPUDevice::beginMapping(WGPUBuffer buffer, ReadMapping &mapping)
     {
         if (mapping.state != MappingState::NONE)
@@ -1166,6 +1167,7 @@ namespace rasm::rhi
             std::memcpy(data, mapped + sourceOffset, size);
         else
             spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, mapping->message);
+        endMapping(source, *mapping);
         if (source != webgpuBuffer->buffer)
             wgpuBufferRelease(source);
         return mapped != nullptr;
@@ -1191,6 +1193,7 @@ namespace rasm::rhi
             const void *mapped = getMapped(webgpuPool->readback, webgpuPool->mapping);
             if (mapped != nullptr)
                 std::memcpy(webgpuPool->nanoseconds.data(), mapped, webgpuPool->nanoseconds.size() * sizeof(uint64_t));
+            endMapping(webgpuPool->readback, webgpuPool->mapping);
         }
         // An unwritten query resolves to 0: none yet, or a timer inside a render pass, left out (writeTimestamp). Such a
         // timer takes the time of the query before it, so it reads 0 and the frame's other timers still count (D82).

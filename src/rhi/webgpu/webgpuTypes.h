@@ -21,7 +21,7 @@ namespace rasm::rhi
     constexpr uint64_t                  NO_UNIFORM              = UINT64_MAX;
 
     // The mapping of a buffer the host reads, asked for right after the submit that writes the buffer (beginMapping), and
-    // there until the next such submit (endMapping).
+    // ended by the read, or before the next such submit when nobody read it (endMapping).
     enum class MappingState : uint8_t { NONE, ASKED, DONE };
 
     struct ReadMapping
