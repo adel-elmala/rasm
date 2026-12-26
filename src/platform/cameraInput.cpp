@@ -115,6 +115,7 @@ namespace rasm
             break;
         case InputEventType::TEXT:
         case InputEventType::WINDOW_CLOSE:
+        case InputEventType::FILE_DROP:
         case InputEventType::NONE:
             break;
         }

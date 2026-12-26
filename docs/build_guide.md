@@ -170,7 +170,7 @@ ctest --preset x64-debug
 
 To see the test output, or to run a subset, run the executable directly, for example `.\build\x64-debug\tests\rasm_tests.exe -tc="*trackball*"`. The tests that build an `Engine` log an expected `Window dimensions must be positive` error, because that is how they skip the window and GPU setup.
 
-Pass `-DRASM_BUILD_TESTS=OFF` to leave them out.
+Pass `-DRASM_BUILD_TESTS=OFF` to leave them out, and `-DRASM_BUILD_VIEWER=OFF` for the point cloud viewer (`apps/viewer`).
 
 ## Image tests
 

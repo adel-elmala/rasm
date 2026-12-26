@@ -286,15 +286,22 @@ TEST_CASE("pollEvents applies the events added before it, once per frame, and ge
     rasm::Engine engine(rasm::EngineConfig{.cacheDir = "", .fixedDeltaTime = 0.02f});
     engine.addInputEvent(key(Key::W, Key::W, true));
     engine.addInputEvent(move(10.0f, 20.0f));
+    {
+        // Gone before the poll: the event keeps a copy of its own.
+        const std::string path = "/scans/\xC3\xA9t\xC3\xA9, a name too long to fit inside a string object.laz";
+        engine.addInputEvent({.type = InputEventType::FILE_DROP, .x = 5.0f, .y = 6.0f, .path = path});
+    }
     uint32_t count = 0;
     CHECK(engine.getInputEvents(count) != nullptr);
     CHECK(count == 0);
 
     engine.pollEvents();
     const InputEvent *events = engine.getInputEvents(count);
-    REQUIRE(count == 2);
+    REQUIRE(count == 3);
     CHECK(events[0].type == InputEventType::KEY);
     CHECK(events[1].type == InputEventType::MOUSE_MOVE);
+    CHECK(events[2].type == InputEventType::FILE_DROP);
+    CHECK(events[2].path == "/scans/\xC3\xA9t\xC3\xA9, a name too long to fit inside a string object.laz");
     CHECK(engine.getCameraInput().forward);
     CHECK(engine.getCameraInput().deltaTime == doctest::Approx(0.02f));
     CHECK(engine.getDeltaTime() == doctest::Approx(0.02f));
@@ -304,6 +311,6 @@ TEST_CASE("pollEvents applies the events added before it, once per frame, and ge
     engine.addInputEvent(key(Key::W, Key::W, false));
     engine.pollEvents();
     engine.getInputEvents(count);
-    CHECK(count == 2);
+    CHECK(count == 3);
     CHECK(engine.getCameraInput().forward);
 }

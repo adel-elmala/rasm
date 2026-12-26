@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 30
+API_VERSION = (1 << 16) | 35
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -195,6 +195,12 @@ class ViewOutput(Structure):
     _fields_ = [("size", c_uint32), ("rect", ViewRect), ("target", Handle), ("window", Handle)]
 
 
+class InputEvent(Structure):
+    _fields_ = [("size", c_uint32), ("type", c_uint32), ("window", Handle), ("key", c_uint32), ("physical_key", c_uint32), ("down", c_uint32),
+                ("repeat", c_uint32), ("modifiers", c_uint32), ("button", c_uint32), ("x", c_float), ("y", c_float), ("codepoint", c_uint32),
+                ("dx", c_float), ("dy", c_float), ("path", c_char_p)]
+
+
 class PassResource(Structure):
     _fields_ = [("access", c_uint32), ("face", c_uint32), ("id", c_uint64)]
 
@@ -304,6 +310,11 @@ def declare(lib):
     signatures = {
         "rasm_get_version": (c_uint32, []),
         "rasm_get_last_error": (c_char_p, []),
+        "rasm_input_event_init": (c_int32, [POINTER(InputEvent), c_uint32]),
+        "rasm_add_input_event": (c_int32, [c_void_p, POINTER(InputEvent)]),
+        "rasm_poll_events": (None, [c_void_p]),
+        "rasm_get_input_event_count": (c_uint32, [c_void_p]),
+        "rasm_get_input_event": (c_int32, [c_void_p, c_uint32, POINTER(InputEvent)]),
         "rasm_set_log_callback": (None, [LogCallback, c_void_p]),
         "rasm_renderer_config_init": (c_int32, [POINTER(RendererConfig), c_uint32]),
         "rasm_light_desc_init": (c_int32, [POINTER(LightDesc), c_uint32]),
@@ -840,6 +851,21 @@ def main():
     check(lib.rasm_renderer_create(API_VERSION, byref(config), byref(renderer)) == OK, "rasm_renderer_create", lib)
 
     try:
+        # 1.35: a dropped file's path goes in and comes back; another event's is NULL.
+        dropped = InputEvent()
+        check(lib.rasm_input_event_init(byref(dropped), ctypes.sizeof(dropped)) == OK and dropped.path is None, "rasm_input_event_init's path is NULL", lib)
+        dropped.type = 9  # RASM_INPUT_EVENT_TYPE_FILE_DROP
+        dropped.path = "/scans/\u00e9t\u00e9.laz".encode("utf-8")
+        check(lib.rasm_add_input_event(renderer, byref(dropped)) == OK, "rasm_add_input_event, a dropped file", lib)
+        dropped.type = 7  # RASM_INPUT_EVENT_TYPE_FOCUS
+        dropped.path = None
+        check(lib.rasm_add_input_event(renderer, byref(dropped)) == OK, "rasm_add_input_event, the focus", lib)
+        lib.rasm_poll_events(renderer)
+        check(lib.rasm_get_input_event_count(renderer) == 2, "the two events come back", lib)
+        read = InputEvent(size=ctypes.sizeof(InputEvent))
+        check(lib.rasm_get_input_event(renderer, 0, byref(read)) == OK and read.path.decode("utf-8") == "/scans/\u00e9t\u00e9.laz", "the dropped file's path", lib)
+        check(lib.rasm_get_input_event(renderer, 1, byref(read)) == OK and read.path is None, "the focus event has no path", lib)
+
         scene = lib.rasm_create_scene(renderer)
         # A 2 x 2 quad at z = 0, facing the camera at z = 3.
         vertices = (Vertex * 4)()

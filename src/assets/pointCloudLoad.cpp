@@ -386,6 +386,7 @@ namespace rasm
         {
             spdlog::error("loadPointCloud: '{}' was not read: {}.", resolved, error);
             cloud = {};
+            cloud.error = error;
             return false;
         }
         return true;

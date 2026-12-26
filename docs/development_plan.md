@@ -119,7 +119,8 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 
 - [x] A one-page description first: who it is for, the one job it does, and what it leaves out. It is [apps/viewer/README.md](../apps/viewer/README.md), approved by the owner on 2026-12-26.
 - [ ] Opening a scan:
-  - [ ] Drop a LAS or LAZ file on the window.
+  - [x] Drop a LAS or LAZ file on the desktop app's window.
+  - [ ] The viewer as a web page: open a file from the page, and publish it with the live pages.
   - [ ] Clouds larger than RAM, from an octree on disk that streams (`D51`).
   - [ ] From a URL, a range of bytes at a time.
 - [ ] The map under the cloud:

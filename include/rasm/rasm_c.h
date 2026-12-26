@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    34
+#define RASM_C_API_VERSION_MINOR    35
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -718,6 +718,7 @@ enum
     RASM_INPUT_EVENT_TYPE_TEXT         = 6,
     RASM_INPUT_EVENT_TYPE_FOCUS        = 7,
     RASM_INPUT_EVENT_TYPE_WINDOW_CLOSE = 8,
+    RASM_INPUT_EVENT_TYPE_FILE_DROP    = 9,                                    /* 1.35: path, x and y: a file or a folder dropped on the window */
 };
 
 #define RASM_KEY_MOD_SHIFT          1u
@@ -826,6 +827,7 @@ typedef struct rasm_input_event
     uint32_t                        codepoint;
     float                           dx;                                        /* 1.8: a move's motion in window points; */
     float                           dy;                                        /* during a mouse grab only these move */
+    const char*                     path;                                      /* 1.35: a FILE_DROP's, UTF-8; NULL for other events. From rasm_get_input_event: valid until the next frame's rasm_poll_events */
 } rasm_input_event;
 
 typedef struct rasm_camera_input

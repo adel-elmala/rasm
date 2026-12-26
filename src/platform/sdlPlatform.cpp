@@ -238,6 +238,8 @@ namespace rasm
                 return event.motion.windowID;
             case SDL_EVENT_MOUSE_WHEEL:
                 return event.wheel.windowID;
+            case SDL_EVENT_DROP_FILE:
+                return event.drop.windowID;
             default:
                 return event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST ? event.window.windowID : 0;
             }
@@ -391,6 +393,11 @@ namespace rasm
                         break;
                     case SDL_EVENT_MOUSE_WHEEL:
                         events.push_back({.type = InputEventType::MOUSE_WHEEL, .window = target->handle, .x = event.wheel.x, .y = event.wheel.y});
+                        break;
+                    case SDL_EVENT_DROP_FILE:
+                        // Also a file the system opens the application with (macOS: a double click, or a drop on its icon).
+                        if (event.drop.data != nullptr)
+                            events.push_back({.type = InputEventType::FILE_DROP, .window = target->handle, .x = event.drop.x, .y = event.drop.y, .path = event.drop.data});
                         break;
                     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                         events.push_back({.type = InputEventType::MOUSE_LEAVE, .window = target->handle});

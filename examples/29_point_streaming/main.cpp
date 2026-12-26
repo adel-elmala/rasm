@@ -483,7 +483,7 @@ int main(int argc, char **argv)
     std::string path = options.file;
     if (path.empty())
     {
-        path = (std::filesystem::path(argv[0]).parent_path() / "29_point_streaming_scan.las").string();
+        path = (std::filesystem::absolute(argv[0]).parent_path() / "29_point_streaming_scan.las").string(); // absolute: a relative one is read from assetRoot
         const uint32_t cells = static_cast<uint32_t>(SCAN_SIDE / CELL) * static_cast<uint32_t>(SCAN_SIDE / CELL);
         if (readPointCount(path) != std::max(1u, options.points / cells) * cells)
         {

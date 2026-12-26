@@ -54,6 +54,7 @@ namespace rasm
         uint32_t                    pointFormat     = 0;                // 0 to 10
         uint32_t                    versionMinor    = 0;                // LAS 1.x
         bool                        compressed      = false;            // LAZ
+        std::string                 error;                              // why the file was not read, for a person; empty when it was
     };
 
     // A TrueType or OpenType font's signed distance field atlas, with stb_truetype: each codepoint's glyph, its metrics
