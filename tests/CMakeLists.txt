@@ -63,6 +63,7 @@ add_executable(rasm_tests
             "pointCloudOctreeTests.cpp"
             "pointCloudLoadTests.cpp"
             "copcFileTests.cpp"
+            "copcWriterTests.cpp"
             "glyphsTests.cpp"
             "tileResidencyTests.cpp"
             "transformTests.cpp"

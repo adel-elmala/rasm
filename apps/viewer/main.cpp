@@ -79,8 +79,9 @@ namespace
         showAll(viewer);
     }
 
-    // A text in the middle of the window, with a button when one is named: true when it was clicked.
-    bool drawMessage(const char *text, const char *button)
+    // A text in the middle of the window, with a bar when there is a progress, and a button when one is named: true when it
+    // was clicked.
+    bool drawMessage(const char *text, const char *button, const float *progress = nullptr)
     {
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
         if (button == nullptr)
@@ -90,6 +91,8 @@ namespace
         ImGui::PushTextWrapPos(420.0f * ImGui::GetStyle().FontScaleDpi);
         ImGui::TextUnformatted(text);
         ImGui::PopTextWrapPos();
+        if (progress != nullptr)
+            ImGui::ProgressBar(*progress, ImVec2(420.0f * ImGui::GetStyle().FontScaleDpi, 0.0f));
         const bool clicked = button != nullptr && ImGui::Button(button);
         ImGui::End();
         return clicked;
@@ -128,11 +131,17 @@ namespace
         ImGui::End();
     }
 
-    void drawUi(Viewer &viewer, const viewer::ScanReader &reader)
+    void drawUi(Viewer &viewer, viewer::ScanReader &reader)
     {
         if (viewer.view)
             drawScanPanel(viewer);
-        if (!reader.getPath().empty())
+        if (!reader.getPath().empty() && reader.getState().sorting)
+        {
+            const float progress = reader.getState().progress;
+            if (drawMessage("Sorting this scan. It is done once: the next time the scan opens at once.", "Cancel", &progress))
+                reader.cancel();
+        }
+        else if (!reader.getPath().empty())
             drawMessage("Opening the scan...", nullptr);
         else if (!viewer.error.empty() && drawMessage(viewer.error.c_str(), "OK"))
             viewer.error.clear();

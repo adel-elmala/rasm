@@ -2,12 +2,14 @@
 
 Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
 
-*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. A COPC file streams from disk, at any size; any other file is still read whole and sorted in memory. The rest of this page is what it will be.*
+*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. It opens files larger than memory: a COPC file streams as it is, and any other file is sorted into a COPC copy the first time. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
 ./build/macOS-release/apps/viewer/rasm_viewer scan.laz          # or start it alone and drop a file on it
 ```
+
+The sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back.
 

@@ -2,7 +2,7 @@
 # examples' run flags (examples/exampleArgs.h), so a script can run it without a window.
 include(RasmRuntimeDlls)
 
-add_executable(rasm_viewer main.cpp scan.cpp scanView.cpp)
+add_executable(rasm_viewer main.cpp scan.cpp scanView.cpp sortedFiles.cpp)
 target_link_libraries(rasm_viewer PRIVATE rasm::rasm)
 target_include_directories(rasm_viewer PRIVATE "${PROJECT_SOURCE_DIR}/examples")
 target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")

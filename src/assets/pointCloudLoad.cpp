@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rasm
@@ -15,8 +17,6 @@ namespace rasm
     namespace
     {
         constexpr uint64_t BYTES_PER_READ = 16ull << 20;
-        // The cloud is held in memory whole: a file that says more points than this is broken, or too large for it.
-        constexpr uint64_t MAX_POINTS = 0xFFFFFFFFull;
     }
 
     namespace
@@ -54,6 +54,34 @@ namespace rasm
             }
             return true;
         }
+
+        // A layered file's points, chunk after chunk.
+        bool readLayeredPoints(std::ifstream &file, const LasHeader &header, const LasRecords &records, const LasPointLayout &layout, const PointCloudLoadOptions &options, PointCloudData &cloud,
+                               std::vector<uint16_t> &rgb16, std::string &error)
+        {
+            std::vector<LazChunkPlace> chunks;
+            if (!findLazChunks(file, header, records.laszip, nullptr, chunks, error))
+                return false;
+            for (const LazChunkPlace &chunk : chunks)
+            {
+                std::string laz;
+                if (!readLazChunk(file, header, records.laszip, chunk, laz, error))
+                    return false;
+                std::istringstream stream(std::move(laz), std::ios::binary);
+                if (!readLazPoints(stream, header, layout, options, chunk.points, cloud, rgb16, error))
+                    return false;
+            }
+            return true;
+        }
+
+        bool readPoints(std::ifstream &file, const LasHeader &header, const LasRecords &records, const LasPointLayout &layout, const PointCloudLoadOptions &options, PointCloudData &cloud,
+                        std::vector<uint16_t> &rgb16, std::string &error)
+        {
+            if (!header.compressed)
+                return readLasPoints(file, header, layout, options, cloud, rgb16, error);
+            return isLazLayered(records.laszip) ? readLayeredPoints(file, header, records, layout, options, cloud, rgb16, error)
+                                                : readLazPoints(file, header, layout, options, header.pointCount, cloud, rgb16, error);
+        }
     }
 
     bool AssetLoader::loadPointCloud(const std::string &path, PointCloudData &cloud, const PointCloudLoadOptions &options)
@@ -61,58 +89,35 @@ namespace rasm
         ZoneScoped;
         cloud = {};
         const std::string resolved = resolveAssetPath(path);
-        std::ifstream file(pathFromUtf8(resolved), std::ios::binary);
-        uint8_t bytes[LAS_HEADER_14] = {};
-        file.read(reinterpret_cast<char *>(bytes), sizeof(bytes));
-        const auto size = static_cast<size_t>(file.gcount());
-        const bool opened = file.is_open();
-        file.clear();
+        std::ifstream file;
         LasHeader header;
-        std::string error = opened ? "" : "it cannot be read";
-        std::error_code sizeError;
-        const uint64_t fileSize = std::filesystem::file_size(pathFromUtf8(resolved), sizeError);
-        if (error.empty() && !parseLasHeader(bytes, size, header, error))
-            file.close();
-        if (error.empty() && header.pointCount > MAX_POINTS)
-            error = "it has " + std::to_string(header.pointCount) + " points, too many to load at once";
-        // A broken header must not make the reader allocate what the file cannot hold: its records and, uncompressed,
-        // its points must fit in it. LASzip marks a compressed file by its format's bit 7, or by a record of its own.
-        if (error.empty() && (sizeError || header.pointOffset > fileSize))
-            error = "it ends before its point records start";
         LasPointLayout layout;
         LasRecords records;
-        if (error.empty())
-            readLasRecords(file, header, records);
-        const bool compressed = header.compressed || !records.laszip.empty();
-        if (error.empty() && !records.laszip.empty() && !isLaszipRecordValid(records.laszip, header))
-            error = "its LASzip record is broken";
-        if (error.empty() && !compressed && header.pointOffset + header.pointCount * static_cast<uint64_t>(header.recordLength) > fileSize)
-            error = "it ends before the " + std::to_string(header.pointCount) + " points its header promises";
-        if (error.empty())
+        std::string error;
+        std::vector<uint16_t> rgb16;
+        if (openLasFile(resolved, file, header, records, error))
         {
             getLasPointLayout(header.format, layout);
+            cloud.pointCount = header.pointCount;
             cloud.pointFormat = header.format;
             cloud.versionMinor = header.versionMinor;
-            cloud.compressed = compressed;
+            cloud.compressed = header.compressed;
             cloud.coordinateSystem = records.coordinateSystem;
             const glm::dvec3 low = options.zUpToYUp ? glm::dvec3(header.boundsMin.x, header.boundsMin.z, -header.boundsMax.y) : header.boundsMin;
             const glm::dvec3 high = options.zUpToYUp ? glm::dvec3(header.boundsMax.x, header.boundsMax.z, -header.boundsMin.y) : header.boundsMax;
             cloud.boundsMin = low;
             cloud.boundsMax = high;
-            const auto count = static_cast<size_t>(std::min<uint64_t>(header.pointCount, fileSize));
+            if (options.headerOnly)
+                return true;
+            // A compressed file can promise more points than it holds: no more than its bytes are reserved.
+            std::error_code ignored;
+            const auto count = static_cast<size_t>(std::min<uint64_t>(header.pointCount, std::filesystem::file_size(pathFromUtf8(resolved), ignored)));
             cloud.positions.reserve(count);
             if (options.scalar != PointCloudScalar::NONE)
                 cloud.scalars.reserve(count);
-        }
-        std::vector<uint16_t> rgb16;
-        if (layout.rgb >= 0)
-            rgb16.reserve(static_cast<size_t>(std::min<uint64_t>(header.pointCount, fileSize)) * 3);
-        if (error.empty())
-        {
-            file.clear();
-            file.seekg(0);
-            const bool read = compressed ? readLazPoints(file, header, layout, options, header.pointCount, cloud, rgb16, error) : readLasPoints(file, header, layout, options, cloud, rgb16, error);
-            if (read)
+            if (layout.rgb >= 0)
+                rgb16.reserve(count * 3);
+            if (readPoints(file, header, records, layout, options, cloud, rgb16, error))
                 packLasColors(cloud, rgb16, hasWideColors(rgb16));
         }
         if (!error.empty())

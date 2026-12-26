@@ -1,4 +1,7 @@
 #include "scan.h"
+#include "sortedFiles.h"
+
+#include "rasm/copcWriter.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +21,8 @@ namespace viewer
         // The points that the box and the range are measured from, and the nodes they are read from in a level of a COPC file.
         constexpr size_t MEASURED_POINTS = 100000;
         constexpr size_t MEASURED_NODES = 100;
+        // The disk space that sorting a point takes, in the temporary file and the copy.
+        constexpr uint64_t SORTING_BYTES = 70;
 
         enum class SystemKind
         {
@@ -77,7 +82,7 @@ namespace viewer
             return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
         }
 
-        // What the view needs to know, measured from the points: all of them, or an even part of them.
+        // What the view needs to know, measured from an even part of the points.
         void measureScan(const rasm::PointCloudData &cloud, bool geocentric, Scan &scan)
         {
             // Many programs write a format with colors and leave them black.
@@ -85,15 +90,14 @@ namespace viewer
                                          { return (color & 0xFFFFFFu) != 0; });
             // The view's box without the outermost points. From the points, not from the octree's root: one stray point far
             // away leaves the root only a few points of the scan.
-            const size_t step = std::max<size_t>(1, cloud.positions.size() / MEASURED_POINTS);
             std::vector<double> values;
             glm::dvec3 low;
             glm::dvec3 high;
             for (int axis = 0; axis < 3; ++axis)
             {
                 values.clear();
-                for (size_t i = 0; i < cloud.positions.size(); i += step)
-                    values.push_back(cloud.positions[i][axis]);
+                for (const glm::dvec3 &position : cloud.positions)
+                    values.push_back(position[axis]);
                 getInnerRange(values, low[axis], high[axis]);
             }
             scan.viewCenter = 0.5 * (low + high);
@@ -110,8 +114,8 @@ namespace viewer
                 scan.north = glm::length(east) > 1e-6 ? glm::cross(scan.up, glm::normalize(east)) : glm::dvec3(1.0, 0.0, 0.0);
             }
             values.clear();
-            for (size_t i = 0; i < cloud.positions.size(); i += step)
-                values.push_back(getHeight(scan, cloud.positions[i]));
+            for (const glm::dvec3 &position : cloud.positions)
+                values.push_back(getHeight(scan, position));
             double lowest = 0.0;
             double highest = 0.0;
             getInnerRange(values, lowest, highest);
@@ -176,7 +180,6 @@ namespace viewer
                 error = "This file has points at impossible positions.";
                 return false;
             }
-            scan.format = "COPC, point format " + std::to_string(info.pointFormat);
             scan.coordinateSystem = getSystemName(info.coordinateSystem);
             scan.pointCount = info.pointCount;
             measureScan(sample, kind == SystemKind::GEOCENTRIC, scan);
@@ -185,81 +188,65 @@ namespace viewer
         }
     }
 
-    bool readScan(rasm::Engine &engine, const std::string &path, Scan &scan, std::string &error)
+    bool readScan(rasm::Engine &engine, const std::string &path, Scan &scan, ReadState &state, std::string &error)
     {
         scan.path = path;
         // Not through std::filesystem, which throws on Windows for a name that is not UTF-8 (argv's code page).
         scan.name = path.substr(path.find_last_of("/\\") + 1);
-        // A COPC file is a LAZ file too: one whose tree is broken is read like any other.
+        // A COPC file is a LAZ file too: one whose tree is broken is sorted like any other.
+        const std::string source = engine.resolveAssetPath(path);
         std::unique_ptr<rasm::CopcFile> file = std::make_unique<rasm::CopcFile>();
-        std::string notCopc;
-        if (file->open(engine.resolveAssetPath(path), notCopc))
+        std::string reason;
+        if (file->open(source, reason))
+        {
+            scan.format = "COPC, point format " + std::to_string(file->getInfo().pointFormat);
             return readCopc(std::move(file), scan, error);
+        }
 
-        rasm::PointCloudData cloud;
-        if (!engine.loadPointCloud(path, cloud, {.scalar = rasm::PointCloudScalar::ELEVATION}))
-        {
-            error = "This file could not be opened: " + cloud.error + ".";
-            return false;
-        }
-        if (cloud.positions.empty())
-        {
-            error = "This file has no points.";
-            return false;
-        }
+        // What can be refused is refused before the long work.
+        rasm::PointCloudData about;
         SystemKind kind = SystemKind::PROJECTED;
-        if (!isReadable(cloud.coordinateSystem, kind, error))
-            return false;
-        scan.format = std::string(cloud.compressed ? "LAZ" : "LAS") + " 1." + std::to_string(cloud.versionMinor) + ", point format " + std::to_string(cloud.pointFormat);
-        scan.coordinateSystem = getSystemName(cloud.coordinateSystem);
-        scan.pointCount = cloud.positions.size();
-        glm::dvec3 low = cloud.positions[0];
-        glm::dvec3 high = cloud.positions[0];
-        for (const glm::dvec3 &position : cloud.positions)
+        if (!engine.loadPointCloud(path, about, {.headerOnly = true}))
         {
-            low = glm::min(low, position);
-            high = glm::max(high, position);
-        }
-        scan.size = high - low;
-        if (!std::isfinite(scan.size.x + scan.size.y + scan.size.z))
-        {
-            error = "This file has points at impossible positions.";
+            error = "This file could not be opened: " + about.error + ".";
             return false;
         }
-        measureScan(cloud, kind == SystemKind::GEOCENTRIC, scan);
-        for (size_t i = 0; scan.earthCentered && i < cloud.positions.size(); ++i)
-            cloud.scalars[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
-
-        if (!rasm::buildPointCloudOctree({.positions = cloud.positions.data(),
-                                          .colors = scan.hasColors ? cloud.colors.data() : nullptr,
-                                          .scalars = cloud.scalars.data(),
-                                          .count = static_cast<uint32_t>(cloud.positions.size())},
-                                         scan.octree))
+        if (!isReadable(about.coordinateSystem, kind, error))
+            return false;
+        scan.format = std::string(about.compressed ? "LAZ" : "LAS") + " 1." + std::to_string(about.versionMinor) + ", point format " + std::to_string(about.pointFormat);
+        const std::string sorted = getSortedPath(source);
+        if (sorted.empty())
         {
-            error = "This file has points at impossible positions.";
+            error = "This file could not be opened: there is no folder for its sorted copy.";
             return false;
         }
-        return true;
-    }
-
-    const std::vector<rasm::PointCloudNode> &getNodes(const Scan &scan)
-    {
-        return scan.file ? scan.file->getNodes() : scan.octree.nodes;
+        if (!file->open(sorted, reason))
+        {
+            trimSortedFiles(about.pointCount * SORTING_BYTES);
+            state.sorting = true;
+            const bool written = rasm::writeCopcFile({.source = source, .target = sorted, .progress = &state.progress, .cancel = &state.cancel}, reason);
+            state.sorting = false;
+            // Another viewer may have written the same copy meanwhile; Windows does not replace a file that is open.
+            std::string openError;
+            if (!file->open(sorted, openError))
+            {
+                error = "This file could not be opened: " + (written ? openError : reason) + ".";
+                return false;
+            }
+        }
+        touchSortedFile(sorted);
+        trimSortedFiles(0);
+        return readCopc(std::move(file), scan, error);
     }
 
     bool buildNode(const Scan &scan, uint32_t node, std::vector<rasm::MeshBuild> &chunks)
     {
         chunks.clear();
-        if (!scan.file)
-        {
-            chunks.push_back(rasm::buildPointCloudChunk(rasm::getPointCloudNodeChunk(scan.octree, node)));
-            return true;
-        }
         rasm::PointCloudData cloud;
         if (!scan.file->readNode(node, rasm::PointCloudScalar::NONE, cloud))
             return false;
         const auto count = static_cast<uint32_t>(cloud.positions.size());
-        const rasm::PointCloudNode &record = getNodes(scan)[node];
+        const rasm::PointCloudNode &record = scan.file->getNodes()[node];
         std::vector<glm::vec3> positions(count);
         std::vector<float> heights(count);
         for (uint32_t i = 0; i < count; ++i)
@@ -293,23 +280,39 @@ namespace viewer
 
     ScanReader::~ScanReader()
     {
+        state.cancel = true;
         if (thread.joinable())
             thread.join();
     }
 
     void ScanReader::open(const std::string &file)
     {
-        if (file.empty())
+        // The one that is being read already goes on, unless it is about to stop.
+        if (file.empty() || (file == getPath() && !(nextPath.empty() && state.cancel)))
             return;
         if (path.empty())
             start(file);
         else
+        {
             nextPath = file;
+            state.cancel = true;
+        }
+    }
+
+    void ScanReader::cancel()
+    {
+        nextPath.clear();
+        state.cancel = true;
     }
 
     const std::string &ScanReader::getPath() const
     {
         return nextPath.empty() ? path : nextPath;
+    }
+
+    const ReadState &ScanReader::getState() const
+    {
+        return state;
     }
 
     bool ScanReader::update(std::unique_ptr<Scan> &scan, std::string &error)
@@ -323,6 +326,8 @@ namespace viewer
             start(std::exchange(nextPath, {}));
             return false;
         }
+        if (state.cancel && !result)
+            return false;
         scan = std::move(result);
         error = std::move(resultError);
         return true;
@@ -332,6 +337,9 @@ namespace viewer
     {
         path = file;
         done = false;
+        state.sorting = false;
+        state.progress = 0.0f;
+        state.cancel = false;
         result.reset();
         resultError.clear();
         thread = std::thread([this]()
@@ -341,7 +349,7 @@ namespace viewer
                                  try
                                  {
                                      std::unique_ptr<Scan> scan = std::make_unique<Scan>();
-                                     if (readScan(engine, path, *scan, resultError))
+                                     if (readScan(engine, path, *scan, state, resultError))
                                          result = std::move(scan);
                                  }
                                  catch (const std::exception &)

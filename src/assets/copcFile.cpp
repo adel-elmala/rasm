@@ -41,10 +41,6 @@ namespace rasm
         // Far above what programs write (about 100 000 at most). LASzip packs equal points into almost nothing, so without a
         // limit a small file could ask for all of the memory.
         constexpr int32_t MAX_NODE_POINTS = 1 << 22;
-        // LASzip's record: the compressor and the points per chunk, in bytes from the record's start.
-        constexpr size_t LASZIP_COMPRESSOR = LAS_VLR_HEADER;
-        constexpr size_t LASZIP_CHUNK_SIZE = LAS_VLR_HEADER + 12;
-        constexpr uint16_t LAYERED_CHUNKED = 3;
         // The points read to learn whether the colors are 8 or 16 bits.
         constexpr size_t COLOR_SAMPLE = 100000;
         constexpr uint32_t COLOR_SAMPLE_NODES = 100;
@@ -58,7 +54,6 @@ namespace rasm
         uint64_t fileSize = 0;
         LasHeader header;
         LasPointLayout layout;
-        std::string headerBytes;
         std::vector<uint8_t> laszip;
         bool wideColors = false;
         CopcInfo info;
@@ -84,10 +79,6 @@ namespace rasm
             return packKey(a.level, a.key) < packKey(b.level, b.key);
         }
 
-        void writeBytes(std::string &bytes, size_t at, const void *value, size_t size)
-        {
-            std::memcpy(bytes.data() + at, value, size);
-        }
     }
 
     bool CopcFile::Impl::readBytes(uint64_t offset, uint64_t size, char *bytes) const
@@ -217,31 +208,13 @@ namespace rasm
         }
     }
 
-    // LASzip reads whole files, so the node's chunk becomes one: the header with the node's count, LASzip's record with
-    // the count as its chunk size, the place of the chunk table, and the chunk.
     bool CopcFile::Impl::decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, std::string &error) const
     {
         const CopcEntry &entry = entries[node];
         if (entry.points == 0)
             return true;
-        const auto headerSize = static_cast<uint16_t>(LAS_HEADER_14);
-        const auto pointOffset = static_cast<uint32_t>(LAS_HEADER_14 + laszip.size());
-        const uint32_t vlrCount = 1;
-        const uint64_t points = entry.points;
-        // LASzip takes a table right where the points start as "there is none".
-        const auto noTable = static_cast<int64_t>(pointOffset);
-        const size_t chunk = pointOffset + sizeof(noTable);
-        std::string bytes(chunk + entry.bytes, '\0');
-        writeBytes(bytes, 0, headerBytes.data(), LAS_HEADER_14);
-        writeBytes(bytes, 94, &headerSize, sizeof(headerSize));
-        writeBytes(bytes, 96, &pointOffset, sizeof(pointOffset));
-        writeBytes(bytes, 100, &vlrCount, sizeof(vlrCount));
-        std::fill_n(bytes.begin() + 107, 24, '\0'); // the legacy counts
-        std::fill_n(bytes.begin() + 227, 20, '\0'); // waveforms and extended records
-        writeBytes(bytes, 247, &points, sizeof(points));
-        writeBytes(bytes, LAS_HEADER_14, laszip.data(), laszip.size());
-        writeBytes(bytes, LAS_HEADER_14 + LASZIP_CHUNK_SIZE, &entry.points, sizeof(entry.points));
-        writeBytes(bytes, pointOffset, &noTable, sizeof(noTable));
+        size_t chunk = 0;
+        std::string bytes = makeLazChunkFile(header, laszip, entry.points, entry.bytes, chunk);
         if (!readBytes(entry.offset, entry.bytes, bytes.data() + chunk))
         {
             error = "its points cannot be read";
@@ -253,7 +226,7 @@ namespace rasm
             return false;
         }
         std::istringstream stream(std::move(bytes), std::ios::binary);
-        return readLazPoints(stream, header, layout, {.scalar = scalar}, points, cloud, rgb16, error);
+        return readLazPoints(stream, header, layout, {.scalar = scalar}, entry.points, cloud, rgb16, error);
     }
 
     bool CopcFile::Impl::open(const std::string &filePath, std::string &error)
@@ -266,7 +239,7 @@ namespace rasm
             return false;
         }
         fileSize = static_cast<uint64_t>(file.tellg());
-        headerBytes.resize(LAS_HEADER_14);
+        std::string headerBytes(LAS_HEADER_14, '\0');
         if (fileSize < LAS_HEADER_14 || !readBytes(0, LAS_HEADER_14, headerBytes.data()))
         {
             error = "it is not a COPC file";
@@ -288,7 +261,7 @@ namespace rasm
         const double halfSize = readF64(copc + 24);
         const double spacing = readF64(copc + 32);
         const bool isCube = std::isfinite(center.x + center.y + center.z) && std::isfinite(halfSize) && halfSize > 0.0;
-        if (!isLaszipRecordValid(laszip, header) || readU16(laszip.data() + LASZIP_COMPRESSOR) != LAYERED_CHUNKED || !isCube || !(static_cast<float>(spacing) > 0.0f) || !std::isfinite(static_cast<float>(spacing)))
+        if (!isLaszipRecordValid(laszip, header) || !isLazLayered(laszip) || !isCube || !(static_cast<float>(spacing) > 0.0f) || !std::isfinite(static_cast<float>(spacing)))
         {
             error = "its COPC or LASzip record is broken";
             return false;
@@ -357,6 +330,7 @@ namespace rasm
             return false;
         }
         packLasColors(cloud, rgb16, impl->wideColors);
+        cloud.pointCount = cloud.positions.size();
         cloud.pointFormat = impl->header.format;
         cloud.versionMinor = impl->header.versionMinor;
         cloud.compressed = true;
