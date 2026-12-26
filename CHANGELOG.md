@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `29_point_streaming` started with a relative path could not read the scan it had just written.
+- A Windows build could fail now and then with "Permission denied" when several examples finished linking at once and copied the same DLL into one folder: they now copy one at a time.
 - On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
 - A tile that needs more room than `TileStreamerConfig::maxDropsPerFrame` drops give loads: its room is freed over several updates. Before, a large tile among small ones waited for ever once the budget was full, so `24_map_tiles` drew one of its landmarks on the flight (`B60`).
 
