@@ -454,6 +454,22 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/check_install.py --preset linux-release --ctypes --validation
 
+      # For the web-chrome job: the page's shaders, and the frame the page must draw, from the same driver.
+      - name: Cook the page's shaders and draw its reference
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p build/web-inputs
+          $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --out build/web-inputs/shaders.wgsl.rpak
+          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) build/linux-release/examples/21_renderer --backend vulkan --headless --frames 30 --out "$PWD/build/web-inputs/native.png"
+
+      - name: Upload them
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-inputs
+          path: build/web-inputs
+          retention-days: 3
+
       - name: Upload the image test failures
         if: ${{ failure() && steps.image-tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
@@ -509,5 +525,52 @@ jobs:
       - name: Build the page with Asyncify
         run: |
           source "$HOME/emsdk/emsdk_env.sh"
-          cmake --preset web -DRASM_WEB_SUSPEND=ASYNCIFY
-          cmake --build --preset web
+          cmake --preset web -B build/web-asyncify -DRASM_WEB_SUSPEND=ASYNCIFY
+          cmake --build build/web-asyncify
+
+      - name: Upload the pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-pages
+          path: build/web*/examples/21_renderer.*
+          retention-days: 3
+
+  # The page in headless Chrome, on lavapipe: a runner has no GPU, and Chrome's own SwiftShader has too few texture
+  # bindings (D79). Its frame is compared with the native program's on the same driver.
+  web-chrome:
+    name: web-chrome
+    needs: [linux, web]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-pages
+          path: build
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-inputs
+          path: build/web-inputs
+
+      - name: Draw the page in Chrome with JSPI
+        run: python3 tools/web_test.py --lavapipe --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/jspi
+
+      - name: Draw the page in Chrome with Asyncify
+        if: ${{ !cancelled() }}
+        run: python3 tools/web_test.py --lavapipe --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/asyncify
+
+      - name: Upload the page's frames
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-chrome-failures
+          path: build/web-test
+          retention-days: 7

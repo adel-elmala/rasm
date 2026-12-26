@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Run example 21's web page in headless Chrome and compare its frame with the native program's.
+
+    python tools/web_test.py                                          # the Mac's or PC's GPU
+    python tools/web_test.py --lavapipe --pack <file> --reference <png>   # CI: Chrome on lavapipe (Linux)
+
+The page comes from the web preset (build/web/examples), its shaders from a WGSL shader pack, and the reference is frame
+--frames of the native 21_renderer (--headless --frames N --out <png>), made here when --reference names none. The page
+is served by this script, which adds the run's arguments to it; the program then renders its frames and exits as a
+headless native run does, and the page sends back frame N and the console's text. The test fails when the program does
+not exit with 0, when it logs a warning or an error, when WebGPU reports an error, or when more than --max-pixels
+percent of the pixels differ by more than --threshold in a channel.
+
+Chrome runs with a profile of its own, in a temporary folder.
+"""
+
+import argparse
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "google-chrome-stable", "chromium",
+          r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
+
+# Before the page's script: WebGPU's errors, and the console's text.
+HEAD = """<script>
+const report = {console: [], errors: []};
+for (const kind of ["log", "warn", "error"]) {
+    const write = console[kind];
+    console[kind] = (...text) => { report.console.push(text.join(" ")); write.apply(console, text); };
+}
+const send = (path, body) => fetch(path, {method: "POST", body});
+const finish = () => send("/report", JSON.stringify(report));
+addEventListener("error", (event) => { report.errors.push(event.message); finish(); });
+addEventListener("unhandledrejection", (event) => { report.errors.push(String(event.reason?.stack ?? event.reason)); finish(); });
+if (navigator.gpu) {
+    const request = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (descriptor) {
+        report.adapter = [this.info.vendor, this.info.architecture, this.info.device, this.info.description].filter(Boolean).join(" ");
+        const device = await request.call(this, descriptor);
+        device.addEventListener("uncapturederror", (event) => report.errors.push(event.error.message));
+        return device;
+    };
+}
+</script>"""
+
+# After it: the run's arguments, and what the program leaves behind.
+TAIL = """
+Module.arguments = ARGUMENTS;
+Module.onAbort = (what) => { report.errors.push("abort: " + what); finish(); };
+Module.onExit = async (code) => {
+    report.exit = code;
+    try { await send("/frame", Module.FS.readFile("/frame.png")); } catch { report.errors.push("the program wrote no frame"); }
+    report.status = code == 0 ? "" : document.getElementById("status").textContent;
+    finish();
+};
+"""
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, body, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        name = self.path.split("?")[0].lstrip("/")
+        file = self.server.files.get(name)
+        if file is None:
+            self.send_error(404)
+            return
+        body = file.read_bytes()
+        if name.endswith(".html"):
+            text = body.decode()
+            end = text.index("</script>", text.index("var Module"))
+            text = text[:end] + TAIL.replace("ARGUMENTS", json.dumps(self.server.arguments)) + text[end:]
+            body = text.replace("<head>", "<head>" + HEAD, 1).encode()
+        self.reply(body, {".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm"}.get(file.suffix, "application/octet-stream"))
+
+    def do_POST(self):
+        self.server.results[self.path] = self.rfile.read(int(self.headers["Content-Length"]))
+        self.reply(b"", "text/plain")
+        if self.path == "/report":
+            self.server.done.set()
+
+
+def read_png(data):
+    """An 8-bit RGB or RGBA PNG, as RASM writes them: width, height, channels and the rows' bytes."""
+    at, packed = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            width, height, _, color = struct.unpack(">IIBB", data[at + 8:at + 18])
+        elif kind == b"IDAT":
+            packed += data[at + 8:at + 8 + size]
+        at += 12 + size
+    channels = {2: 3, 6: 4}[color]
+    raw, stride, rows = zlib.decompress(packed), width * channels, []
+    above = bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        mode, row = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        for x in range(stride if mode else 0):
+            left, up = row[x - channels] if x >= channels else 0, above[x]
+            corner = above[x - channels] if x >= channels else 0
+            if mode == 1:
+                add = left
+            elif mode == 2:
+                add = up
+            elif mode == 3:
+                add = (left + up) // 2
+            else:
+                near = sorted((abs(left + up - corner - value), order, value) for order, value in enumerate((left, up, corner)))
+                add = near[0][2]
+            row[x] = (row[x] + add) & 255
+        rows.append(row)
+        above = row
+    return width, height, channels, rows
+
+
+def compare(page, reference, threshold):
+    """The percent of pixels that differ by more than threshold in a color channel, and the largest difference."""
+    if page[:2] != reference[:2]:
+        sys.exit(f"The page's frame is {page[0]} x {page[1]}, the reference {reference[0]} x {reference[1]}.")
+    differ = largest = 0
+    for a, b in zip(page[3], reference[3]):
+        if a == b and page[2] == reference[2]:
+            continue
+        worst = [0] * page[0]
+        for channel in range(3):
+            worst = [max(w, abs(x - y)) for w, x, y in zip(worst, a[channel::page[2]], b[channel::reference[2]])]
+        differ += sum(value > threshold for value in worst)
+        largest = max(largest, *worst)
+    return 100.0 * differ / (page[0] * page[1]), largest
+
+
+def find_chrome(path):
+    for name in [path] if path else CHROME:
+        found = shutil.which(name)
+        if found:
+            return found
+    sys.exit("No Chrome found: pass --chrome <path>.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with 21_renderer.html")
+    parser.add_argument("--preset", default="macOS-release" if sys.platform == "darwin" else "linux-release", help="the native build that has the pack and 21_renderer")
+    parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
+    parser.add_argument("--reference", type=pathlib.Path, help="the native program's frame (default: rendered here on its WebGPU backend)")
+    parser.add_argument("--frames", type=int, default=30)
+    parser.add_argument("--threshold", type=int, default=16)
+    parser.add_argument("--max-pixels", type=float, default=0.5)
+    parser.add_argument("--lavapipe", action="store_true", help="Chrome on the system's Vulkan driver, which VK_DRIVER_FILES names (Linux)")
+    parser.add_argument("--chrome", help="Chrome's executable")
+    parser.add_argument("--timeout", type=int, default=120, help="seconds for the page's run")
+    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build/web-test", help="gets page.png, native.png and console.txt")
+    args = parser.parse_args()
+
+    examples = ROOT / "build" / args.preset / "examples"
+    args.out.mkdir(parents=True, exist_ok=True)
+    reference = args.reference
+    if reference is None:
+        reference = args.out / "native.png"
+        subprocess.run([str(examples / "21_renderer"), "--backend", "webgpu", "--headless", "--frames", str(args.frames), "--out", str(reference)],
+                       check=True, stdout=subprocess.DEVNULL)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    server.files = {file.name: file for file in args.page.glob("21_renderer.*")}
+    server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
+    server.arguments = ["--headless", "--frames", str(args.frames), "--out", "/frame.png"]
+    server.results, server.done = {}, threading.Event()
+    if "21_renderer.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
+        sys.exit("The page or its shader pack is missing: build the web preset, and a native build with RASM_WEBGPU for the pack.")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    flags = ["--headless=new", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-webgpu"]
+    if args.lavapipe:
+        flags += ["--enable-features=Vulkan", "--use-vulkan=native", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, open(args.out / "chrome.log", "wb") as log:
+        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *flags, f"http://localhost:{server.server_address[1]}/21_renderer.html"],
+                                  stdout=log, stderr=log, env=os.environ)
+        finished = server.done.wait(args.timeout)
+        chrome.terminate()
+        chrome.wait()
+    server.shutdown()
+
+    report = json.loads(server.results.get("/report", b"{}"))
+    text = report.get("console", [])
+    (args.out / "console.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
+    problems = list(report.get("errors", [])) + [line for line in text if "[error]" in line or "[warning]" in line]
+    if not finished:
+        problems.append(f"the page did not finish in {args.timeout} s (see {args.out / 'chrome.log'})")
+    elif report.get("exit") != 0:
+        problems.append(f"the program's exit code is {report.get('exit')}: {report.get('status', '')}")
+    print(f"Chrome's adapter: {report.get('adapter', 'none')}")
+    if "/frame" in server.results:
+        (args.out / "page.png").write_bytes(server.results["/frame"])
+        percent, largest = compare(read_png(server.results["/frame"]), read_png(reference.read_bytes()), args.threshold)
+        print(f"Frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
+        if percent > args.max_pixels:
+            problems.append(f"the page's frame differs from the native program's (compare page.png in {args.out} with {reference})")
+    for problem in problems:
+        print(f"error: {problem}")
+    print("FAILED" if problems else "The page's test passed.")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
