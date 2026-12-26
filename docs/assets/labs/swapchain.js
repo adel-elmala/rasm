@@ -1,16 +1,20 @@
 // Labs of docs/guides/swapchain.html.
 
 // A scrolling timeline of a GPU and a 60 Hz screen, stepped with the rules of the three present modes, and a
-// small screen that shows which frames the display draws in the current refresh.
+// small screen that shows which frames the display draws in the current refresh. The start values are the page's
+// worked example, and the view starts at its first frame.
 RasmLab.register("present-modes", function (lab) {
     const svg = lab.svg(760, 150, "A timeline with a GPU row and a screen row, with a vblank every 16.7 milliseconds, and a small screen on the right that shows the frames of the current refresh.");
     const mode = lab.choice({ label: "Mode", options: ["FIFO", "MAILBOX", "IMMEDIATE"], value: "FIFO" });
-    const gpuMs = lab.slider({ label: "GPU per frame", min: 4, max: 40, value: 10, format: function (v) { return `${v} ms`; } });
+    const gpuMs = lab.slider({ label: "GPU per frame", min: 4, max: 40, value: 20, format: function (v) { return `${v} ms`; } });
     const images = lab.choice({ label: "Images (FIFO)", options: [{ value: 2, label: "2" }, { value: 3, label: "3" }], value: 2 });
     const shownOut = lab.readout("frames shown per second");
     const lostOut = lab.readout("frames drawn and never shown, per second");
     const tearOut = lab.readout("tear lines per second");
     const note = lab.note();
+    const smoothTask = lab.task("Keep the GPU at 20 ms. Show more than 30 frames per second, with no tear lines.");
+    const edgeTask = lab.task("With FIFO and 2 images, reach 60 frames per second with the slowest GPU that can do it.");
+    const wasteTask = lab.task("Make the GPU draw frames that nobody ever sees.");
 
     const REFRESH = 1000 / 60;
     const EPS = 1e-6;
@@ -22,7 +26,7 @@ RasmLab.register("present-modes", function (lab) {
     const SPEED = 10;           // simulated milliseconds per second
     const SCREEN = { x: 628, y: 26, w: 112, h: 84 };
     const playX = X0 + BEFORE * PX;
-    let now = 40;
+    let now = BEFORE;
 
     lab.el(svg, "text", { x: 100, y: 54, class: "end small t-gpu", text: "GPU" });
     lab.el(svg, "text", { x: 100, y: 86, class: "end small", text: "screen" });
@@ -189,6 +193,9 @@ RasmLab.register("present-modes", function (lab) {
         shownOut.set(String(shown), shown >= 60 ? "ok" : "");
         lostOut.set(String(lost));
         tearOut.set(String(tears), tears ? "bad" : "ok");
+        smoothTask.reach(g === 20 && shown > 30 && tears === 0);
+        edgeTask.reach(mode.value === "FIFO" && images.value === 2 && shown >= 60 && g + 1 > REFRESH);
+        wasteTask.reach(lost > 0);
         if (mode.value === "IMMEDIATE") {
             note.set(`IMMEDIATE: each frame goes on screen when it is done, in the middle of a refresh. The screen shows parts of two or more frames: ${tears} tear lines per second.`, "bad");
         } else if (mode.value === "MAILBOX") {

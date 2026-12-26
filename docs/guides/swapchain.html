@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Swapchain · RASM</title>
-<meta name="description" content="How a program shows its frames: the swapchain's ring of images, acquire, render and present, the semaphores between them, present modes and vsync, out-of-date swapchains and resize, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/vulkan/vulkanSwapchain.h src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/vulkan/vulkanQueue.cpp src/rhi/device.h src/rhi/renderContext.cpp src/renderer/renderer.cpp include/rasm/types.h src/platform/sdlPlatform.cpp src/platform/platform.h src/rhi/offscreenSwapchain.cpp src/rhi/device.cpp">
+<meta name="description" content="How a program shows its frames: the swapchain's ring of images, acquire, render and present, the semaphores between them, present modes and vsync, a worked example of a GPU too slow for vsync, out-of-date swapchains and resize, what goes wrong, and how RASM does it.">
+<meta name="rasm-sources" content="src/rhi/vulkan/vulkanSwapchain.h src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/vulkan/vulkanQueue.cpp src/rhi/device.h src/rhi/renderContext.cpp src/renderer/renderer.cpp include/rasm/types.h src/platform/sdlPlatform.cpp src/platform/platform.h src/rhi/offscreenSwapchain.cpp src/rhi/device.cpp src/rhi/d3d12/d3d12Swapchain.cpp src/rhi/metal/metalSwapchain.cpp src/rhi/webgpu/webgpuSwapchain.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -34,10 +34,15 @@
 <h1>The swapchain and presenting</h1>
 <p class="lead">A program never draws straight onto the screen. It draws into an image, and hands the image to the system, which shows it at the next refresh. The <b>swapchain</b> is the small set of images that goes round between the two. This page explains the loop (acquire, render, present), the sync it needs, the present modes behind "vsync", and what to do when the window changes size. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How does a finished image reach the screen without a visible cut, what does "vsync" change, and what must happen when the window changes?</p>
+  <p><b>Read first</b> <a href="frames-in-flight.html">Frames in flight</a>: frame slots, and what a fence is.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A swapchain is a ring of 2 to 4 images owned by the <b>presentation engine</b> (the OS compositor or display).</li>
+    <li>A swapchain is a ring of 2 to 4 images owned by the <b>presentation engine</b>: the part of the system that shows windows on the display.</li>
     <li>Each frame: <b>acquire</b> an image, <b>render</b> into it, <b>present</b> it.</li>
     <li>Acquire returns before the image is really free. An <b>acquire semaphore</b> makes the GPU wait; a <b>present semaphore</b> makes the present wait for the rendering.</li>
     <li>The <b>present mode</b> decides what happens at the refresh: wait for it (FIFO, vsync), replace the waiting image (MAILBOX), or show at once and tear (IMMEDIATE).</li>
@@ -80,7 +85,7 @@
   </div>
 </div>
 
-<p>That is the old idea of <b>double buffering</b>, and a swapchain is its modern, explicit form.</p>
+<p>This is <b>double buffering</b>. A swapchain does it with 2 or more images:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Three swapchain images go round a cycle. A free image is acquired by the program, which draws into it. Present queues it for display. At the next refresh it goes on screen. When the next image replaces it, it is free again.">
@@ -173,7 +178,7 @@
 </table>
 </div>
 
-<p>Before present, the image must also be in the layout the display can read (in Vulkan: PRESENT_SRC). Its old contents do not matter at acquire, so the first barrier of the frame can discard them. See <a href="gpu-sync.html">GPU synchronization</a> for layouts and barriers.</p>
+<p>Before present, the image must also be in the layout the display can read (in Vulkan: PRESENT_SRC). A layout is how the pixels are arranged in memory. The image's old contents do not matter, so the first barrier of the frame can discard them. See <a href="gpu-sync.html">GPU synchronization</a> for layouts and barriers.</p>
 
 <h3>When may a semaphore be used again?</h3>
 
@@ -183,7 +188,7 @@
 <table>
   <tr><th>Semaphore</th><th>Free again when</th><th>So keep</th></tr>
   <tr><td>Acquire</td><td>the submission that waited on it has finished, which a fence tells the CPU</td><td>one per frame in flight, reused after that frame's fence wait</td></tr>
-  <tr><td>Present</td><td>the present has waited on it. The program cannot observe that directly (without an extension that gives present a fence).</td><td><b>one per swapchain image</b>. An image is acquired again only after its last present finished, so by then its semaphore is free.</td></tr>
+  <tr><td>Present</td><td>the present has waited on it. The program cannot observe that directly (without an extension that gives present a fence).</td><td><b>one per swapchain image</b></td></tr>
 </table>
 </div>
 
@@ -198,7 +203,7 @@
       <text x="16" y="130" class="small t-bad">S0 is used twice at once</text>
     </svg>
     <h4>One present semaphore per frame in flight</h4>
-    <p>It looks right and works on many machines, but the present of frame <var>n</var> may still hold it when frame <var>n</var> + 2 signals it again. Validation layers now report this.</p>
+    <p>It works on many machines, but the present of frame <var>n</var> may still hold it when frame <var>n</var> + 2 signals it again.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="Three swapchain images. Each has its own present semaphore.">
@@ -319,7 +324,7 @@
     <text x="620" y="354" class="mid small">83.3</text>
     <text x="720" y="354" class="mid small">100 ms</text>
   </svg>
-  <figcaption>A 60 Hz display and a GPU that needs 10 ms per frame, 6 pixels per millisecond. In FIFO with two images, the GPU starts the next frame only when a refresh frees an image. Orange lines: the screen switches images while the display is drawing it.</figcaption>
+  <figcaption>A 60 Hz display and a GPU that needs 10 ms per frame, 6 pixels per millisecond. In FIFO, with two images, the GPU starts the next frame only when a refresh frees an image. Orange lines: the screen switches images while the display is drawing it.</figcaption>
 </figure>
 
 <p>The four modes, by their Vulkan names:</p>
@@ -378,7 +383,7 @@
     </svg>
     <h4>MAILBOX</h4>
     <p>At a refresh, shows the newest image. A new present replaces the queued one.</p>
-    <p>"Triple buffering" in the classic sense. The GPU runs flat out; frames are wasted.</p>
+    <p>The GPU never rests, and draws frames that nobody sees.</p>
     <p class="cost">Tearing: no · Latency: low</p>
   </div>
   <div class="vcard">
@@ -395,20 +400,14 @@
     </svg>
     <h4>IMMEDIATE</h4>
     <p>Does not wait for a refresh.</p>
-    <p>"vsync off". Liked by competitive games.</p>
+    <p>"vsync off". Each image is as new as it can be.</p>
     <p class="cost">Tearing: yes · Latency: lowest</p>
   </div>
 </div>
 
-<h3>Worked example: when the GPU is too slow for FIFO</h3>
+<h2 id="example"><span class="n">4</span>Worked example: a GPU that is a little too slow</h2>
 
-<p>A 60 Hz display refreshes every 16.7 ms. With FIFO, a frame can only appear at a refresh. These numbers come from stepping the rules above with a fixed GPU time per frame:</p>
-
-<div class="stats">
-  <div><b>60</b><span>frames shown per second: GPU 10 ms per frame, 2 or 3 images</span><small>each stays 16.7 ms, every time</small></div>
-  <div><b>30</b><span>frames shown per second: GPU 20 ms per frame, 2 images</span><small>each stays 33.3 ms, every time</small></div>
-  <div><b>about 50</b><span>frames shown per second: GPU 20 ms per frame, 3 images</span><small>mostly 16.7 ms, every fifth 33.3 ms</small></div>
-</div>
+<p>The display refreshes at 60 Hz, every 16.7 ms. The GPU needs 20 ms per frame. The mode is FIFO, with 2 images. These are the start values of <a href="#lab">the lab</a>. When the example starts, one image is on the screen, so the GPU has one image to draw into.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="FIFO with two images and a GPU that needs 20 milliseconds per frame. The GPU finishes frame 0 at 20 milliseconds, then has no free image until the vblank at 33.3 milliseconds shows frame 0 and frees the other image. It then draws frame 1 until 53.3 and waits again until 66.7. Each frame stays on screen for 33.3 milliseconds.">
@@ -436,9 +435,25 @@
   <figcaption>Dashed: a vblank. A finished frame waits for the next refresh, and the GPU has no free image during that wait.</figcaption>
 </figure>
 
-<p>With 2 images and 20 ms frames, the GPU loses the rest of each refresh, so it drops all the way to 30. A third image lets the GPU start the next frame during the wait. The average is close to the GPU's own 50, but the timing is uneven, which the eye notices as <b>judder</b>.</p>
+<div class="table-wrap">
+<table>
+  <tr><th>Times in ms</th><th>Frame 0</th><th>Frame 1</th><th>Frame 2</th></tr>
+  <tr><td>The GPU gets a free image</td><td>0</td><td>33.3</td><td>66.7</td></tr>
+  <tr><td>The GPU is done (+ 20)</td><td>20</td><td>53.3</td><td>86.7</td></tr>
+  <tr><td>The next refresh shows it, and frees the other image</td><td>33.3</td><td>66.7</td><td>100</td></tr>
+  <tr><td>The GPU waited</td><td>13.3</td><td>13.3</td><td>13.3</td></tr>
+</table>
+</div>
 
-<p>Step the same rules yourself, for any GPU time. The display stays at 60 Hz.</p>
+<p>The GPU misses the refresh at 16.7 by only 3.3 ms, but it must wait for the next one. So the rate does not fall from 60 to 50. It falls to 30. Three ways to draw the same 20 ms frames:</p>
+
+<div class="stats">
+  <div><b>30</b><span>frames shown per second: FIFO, 2 images</span><small>each stays 33.3 ms</small></div>
+  <div><b>50</b><span>frames shown per second: FIFO, 3 images</span><small>four stay 16.7 ms, the fifth 33.3 ms</small></div>
+  <div><b>50</b><span>frames shown per second: IMMEDIATE</span><small>each stays 20 ms, with tear lines</small></div>
+</div>
+
+<p>A third image lets the GPU draw the next frame during the wait. But the frames do not stay equally long, which the eye sees as <b>judder</b>: motion that is not smooth.</p>
 
 <div class="legend">
   <span><i class="gpu"></i>the GPU draws a frame</span>
@@ -447,11 +462,11 @@
   <span><i class="hot"></i>a tear line</span>
 </div>
 
-<figure class="lab" data-lab="present-modes" data-title="Present modes against the GPU time">
-  <figcaption>In FIFO, raise the GPU time past 16.7 ms with 2 images, then with 3. Then try MAILBOX and IMMEDIATE at 10 ms and watch the small screen.</figcaption>
+<figure class="lab" data-lab="present-modes" data-title="Present modes against the GPU time" id="lab">
+  <figcaption>The small screen shows what the display draws in this refresh, from top to bottom. The display stays at 60 Hz.</figcaption>
 </figure>
 
-<h2 id="rebuild"><span class="n">4</span>When the swapchain no longer fits</h2>
+<h2 id="rebuild"><span class="n">5</span>When the swapchain no longer fits</h2>
 
 <p>A swapchain is built for one window size and one surface. When the window changes, acquire and present report it:</p>
 
@@ -496,8 +511,8 @@
 <p>Most programs also listen to the window system's own resize event, because not every platform reports out of date in time. Rebuilding works like this:</p>
 
 <ol class="steps">
-  <li><b>Wait for the GPU.</b> The old images may still be in use by frames in flight. The simple way is to wait until the device is idle; resize is rare, so the stall does not matter.</li>
-  <li><b>Build the new swapchain</b> with the new size, passing the old one as "old swapchain". That lets the system hand over smoothly, and retires the old one even if the build fails.</li>
+  <li><b>Wait for the GPU.</b> Frames in flight may still use the old images. The simple way is to wait until the device is idle: a resize is rare.</li>
+  <li><b>Build the new swapchain</b> with the new size, passing the old one as "old swapchain". The old one is retired even if the build fails.</li>
   <li><b>Destroy the old swapchain</b> and its image views.</li>
   <li><b>Rebuild what has the screen's size:</b> depth buffers, full-screen render targets, the viewport, and the camera's aspect ratio.</li>
   <li><b>Use the swapchain's size, not the window's.</b> The surface picks the final size, and on high-DPI screens it is in pixels, while the window size may be in points.</li>
@@ -505,12 +520,12 @@
 
 <div class="callout">
   <strong>Signaled semaphores across a rebuild</strong>
-  <p>A rebuild can happen between acquire and present. Then an acquire semaphore may be signaled and never waited on, and a binary semaphore in that state cannot be signaled again. A robust rebuild first makes sure every signaled semaphore is waited on (for example, with an empty submission that only waits), or destroys and recreates the semaphores.</p>
+  <p>A rebuild can happen between acquire and present. Then an acquire semaphore may be signaled and never waited on, and a binary semaphore in that state cannot be signaled again. A safe rebuild first submits work that only waits on it, or makes new semaphores.</p>
 </div>
 
-<h2 id="format"><span class="n">5</span>Format and color space</h2>
+<h2 id="format"><span class="n">6</span>Format and color space</h2>
 
-<p>The swapchain also fixes the pixel format and the color space the display expects. A common choice is an 8-bit BGRA or RGBA format with an <b>sRGB</b> encoding.</p>
+<p>The swapchain also fixes the pixel format and the color space. A common choice is an 8-bit BGRA or RGBA format with an <b>sRGB</b> encoding.</p>
 
 <ol class="flow">
   <li class="shader"><b>Shader</b><span>outputs linear color</span></li>
@@ -520,25 +535,109 @@
 
 <p>HDR displays need other color spaces and wider formats. See <a href="color-spaces.html">color spaces: sRGB and linear</a>.</p>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Drawing as soon as acquire returns, with no semaphore wait</dt><dd>The display may still read the image: flicker or garbage, on some machines only.</dd></div>
-  <div><dt>Present semaphores per frame in flight</dt><dd>A semaphore is signaled while a present still waits on it (section 2).</dd></div>
-  <div><dt>Treating the image index as the frame slot</dt><dd>The order of images is up to the swapchain, and their count is not the number of frames in flight. Index frame resources by the slot (see <a href="frames-in-flight.html">frames in flight</a>).</dd></div>
-  <div><dt>Ignoring suboptimal or out of date</dt><dd>A stretched picture after resize, or errors on every frame.</dd></div>
-  <div><dt>Forgetting the layout change to "present"</dt><dd>The display reads an image in a layout it does not understand.</dd></div>
-  <div><dt>Not presenting an acquired image</dt><dd>The image stays out of the ring. After a few such frames, acquire has no image left to give.</dd></div>
-</dl>
-
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
-
-<p><code>VulkanSwapchain</code> builds the swapchain with vk-bootstrap and owns all of its sync objects. No semaphore crosses the RHI: a submit only names the swapchains, to wait for their images (<code>SubmitDesc::acquireSwapchains</code>) or to present them (<code>SubmitDesc::presentSwapchains</code>), and each swapchain fills in its waits and signals. Each window has its own swapchain (<code>Renderer::addWindow</code>): the main window's uses the surface the device was chosen for, another makes a surface of its own, and the device checks that its graphics queue can present to it (<code>vkGetPhysicalDeviceSurfaceSupportKHR</code>). A frame is one submit, or with <a href="async-compute.html">async compute</a> a few (<a href="frame-loop.html">the frame loop</a>): the first graphics submit waits for every window's image, and the last one presents them all; each window is then presented with its own <code>vkQueuePresentKHR</code>. The engine's frame loop handles skipped frames and resize.</p>
-
-<div class="callout">
-  <strong>No window, no swapchain</strong>
-  <p>A headless engine (<code>PlatformType::HEADLESS</code>) has no surface. <code>RenderContext</code> then makes an <code>OffscreenSwapchain</code> instead: two readable <code>R8G8B8A8_SRGB</code> images on the device, handed out in turn, each after the frame fence of the last submit that drew into it. Submits name no swapchain, and <code>present</code> does nothing. The window's images also get copy-source usage when the surface allows it, so <code>readFrame</code> can read either. See <a href="headless-readback.html">Headless rendering and readback</a>.</p>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a time line, the display still reads the image while the GPU already draws into it.">
+      <text x="8" y="37" class="small">screen</text><text x="8" y="79" class="small t-gpu">GPU</text>
+      <rect x="50" y="22" width="110" height="22" rx="3" class="box"/><text x="80" y="37" class="mid small">reads it</text>
+      <rect x="110" y="64" width="120" height="22" rx="3" class="gpu"/><text x="195" y="79" class="mid small">draws it</text>
+      <rect x="110" y="16" width="50" height="76" class="arrow bad"/>
+      <text x="135" y="114" class="mid small t-bad">both at once</text>
+    </svg>
+    <h4>Flicker, on some machines only</h4>
+    <p>The GPU draws as soon as acquire returned an index. The display may still read that image.</p>
+    <p class="cost"><b>Fix:</b> the submit waits on the acquire semaphore.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Frames 7, 8, 9 and 10 use slots 1, 0, 1, 0, but get images 0, 2, 0, 1. The two numbers do not match.">
+      <text x="8" y="24" class="small">frame</text><text x="8" y="62" class="small">slot</text><text x="8" y="102" class="small">image</text>
+      <text x="78" y="24" class="mid mono">7</text><text x="122" y="24" class="mid mono">8</text><text x="166" y="24" class="mid mono">9</text><text x="210" y="24" class="mid mono">10</text>
+      <rect x="62" y="44" width="32" height="26" rx="3" class="cpu"/><text x="78" y="61" class="mid mono">1</text>
+      <rect x="106" y="44" width="32" height="26" rx="3" class="cpu"/><text x="122" y="61" class="mid mono">0</text>
+      <rect x="150" y="44" width="32" height="26" rx="3" class="cpu"/><text x="166" y="61" class="mid mono">1</text>
+      <rect x="194" y="44" width="32" height="26" rx="3" class="cpu"/><text x="210" y="61" class="mid mono">0</text>
+      <rect x="62" y="84" width="32" height="26" rx="3" class="mem"/><text x="78" y="101" class="mid mono">0</text>
+      <rect x="106" y="84" width="32" height="26" rx="3" class="mem"/><text x="122" y="101" class="mid mono">2</text>
+      <rect x="150" y="84" width="32" height="26" rx="3" class="mem"/><text x="166" y="101" class="mid mono">0</text>
+      <rect x="194" y="84" width="32" height="26" rx="3" class="mem"/><text x="210" y="101" class="mid mono">1</text>
+    </svg>
+    <h4>A buffer is overwritten too early</h4>
+    <p>The image index was used as the frame slot. The swapchain picks the image, in any order.</p>
+    <p class="cost"><b>Fix:</b> index a frame's buffers by its <a href="frames-in-flight.html#slots">slot</a>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="All three images are acquired and none was presented. The next acquire waits for ever.">
+      <rect x="20" y="16" width="56" height="40" rx="4" class="cpu"/><text x="48" y="40" class="mid small">held</text>
+      <rect x="92" y="16" width="56" height="40" rx="4" class="cpu"/><text x="120" y="40" class="mid small">held</text>
+      <rect x="164" y="16" width="56" height="40" rx="4" class="cpu"/><text x="192" y="40" class="mid small">held</text>
+      <rect x="70" y="76" width="100" height="26" rx="4" class="bad"/><text x="120" y="93" class="mid small">acquire waits</text>
+      <text x="120" y="121" class="mid small t-bad">nothing comes back</text>
+    </svg>
+    <h4>The program stops after a few frames</h4>
+    <p>Frames acquired an image and did not present it, so the ring is empty.</p>
+    <p class="cost"><b>Fix:</b> present every image you acquire, also when the frame drew nothing.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wide window shows a square image, which is stretched into a wide rectangle.">
+      <rect x="14" y="14" width="212" height="92" rx="4" class="paper"/>
+      <ellipse cx="120" cy="60" rx="74" ry="30" class="bad"/>
+      <text x="120" y="64" class="mid small">a ball?</text>
+      <text x="120" y="122" class="mid small t-bad">old size, stretched to the new window</text>
+    </svg>
+    <h4>A stretched picture after a resize</h4>
+    <p>"Suboptimal" was ignored, or the camera kept the old aspect ratio.</p>
+    <p class="cost"><b>Fix:</b> rebuild the swapchain and everything sized like it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same edge twice: as large blocks from a swapchain sized in points, and as fine steps from one sized in pixels.">
+      <text x="60" y="18" class="mid small">sized in points</text><text x="180" y="18" class="mid small">sized in pixels</text>
+      <rect x="14" y="28" width="92" height="76" class="paper"/><rect x="134" y="28" width="92" height="76" class="paper"/>
+      <path d="M14,104V85H37V66H60V47H83V28H106V104Z" class="bad"/>
+      <path d="M134,104V94.5H145.5V85H157V75.5H168.5V66H180V56.5H191.5V47H203V37.5H214.5V28H226V104Z" class="ok"/>
+      <text x="60" y="122" class="mid small">1280 × 720</text><text x="180" y="122" class="mid small">2560 × 1440</text>
+    </svg>
+    <h4>Blurry on a high-DPI screen</h4>
+    <p>The size came from the window in points, and one point is several pixels.</p>
+    <p class="cost"><b>Fix:</b> use the size in pixels (<a href="platform-layer.html#sizes">points and pixels</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The image is still in the layout for drawing when it is presented. The step to the present layout is missing.">
+      <rect x="10" y="44" width="68" height="36" rx="4" class="mem"/><text x="44" y="59" class="mid small">layout for</text><text x="44" y="73" class="mid small">drawing</text>
+      <rect x="92" y="44" width="56" height="36" rx="4" class="ghost"/><text x="120" y="66" class="mid small t-bad">missing</text>
+      <rect x="162" y="44" width="68" height="36" rx="4" class="box"/><text x="196" y="66" class="mid small">present</text>
+      <line x1="78" y1="62" x2="90" y2="62" class="arrow"/><line x1="148" y1="62" x2="160" y2="62" class="arrow" marker-end="url(#ah)"/>
+      <text x="120" y="108" class="mid small t-bad">the display cannot read it</text>
+    </svg>
+    <h4>Garbage, or a validation error at present</h4>
+    <p>The image never got the layout the display reads.</p>
+    <p class="cost"><b>Fix:</b> a last <a href="gpu-sync.html">barrier</a> into the present layout.</p>
+  </div>
 </div>
+
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A 144 Hz display (6.9 ms per refresh), FIFO, 2 images. The GPU needs 8 ms. How many frames per second does the player see, and what does a GPU time of 6 ms change?</summary>
+  <p>72. Each frame misses one refresh and is shown at the next, so it stays for two refreshes. At 6 ms every frame is done in time, and the rate is 144. Two milliseconds of work decide between 72 and 144. With a third image, the 8 ms GPU reaches about 125, with some judder.</p>
+</details>
+
+<details class="quiz">
+  <summary>Acquire returns "suboptimal". Why not skip the frame, as after "out of date"?</summary>
+  <p>Because you own an image now, and its acquire semaphore will be signaled. If you skip, the image does not go back into the ring, and nothing waits on the semaphore, so it cannot be used again. After "out of date" you got no image and no signal, so there is nothing to give back.</p>
+</details>
+
+<details class="quiz">
+  <summary>The submit waits for the acquire semaphore at the color output stage. Now a compute shader writes the image instead of a render pass. What must you change?</summary>
+  <p>The stage of the wait. Only color output waits, so the compute shader would start at once and write an image that the display may still read. The wait must be at the first stage that touches the image: now the compute stage.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>Each window has its own swapchain (<code>Renderer::addWindow</code>), and each backend has its own class for it. On Vulkan, <code>VulkanSwapchain</code> owns all the sync objects. A submit only names the swapchains it waits for (<code>SubmitDesc::acquireSwapchains</code>) and the ones it makes ready to present (<code>SubmitDesc::presentSwapchains</code>), so no code above the backend sees a semaphore.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 390" role="img" aria-label="acquireNextImage first waits on the CPU until releaseTimeline reaches the value stored for its acquire slot, then acquires with acquireSemaphores of that slot. The frame's first graphics submit waits on that semaphore at color attachment output. The last one, which presents, signals presentSemaphores of the image and releaseTimeline with the next value. Each graphics submit signals the frame fence. present waits on the image's present semaphore.">
@@ -570,8 +669,8 @@
 
     <rect x="130" y="250" width="180" height="34" rx="6" class="mem"/>
     <text x="220" y="272" class="mid mono small">acquireSemaphores[slot]</text>
-    <rect x="560" y="250" width="180" height="34" rx="6" class="mem"/>
-    <text x="650" y="272" class="mid mono small">presentSemaphores[image]</text>
+    <rect x="546" y="250" width="200" height="34" rx="6" class="mem"/>
+    <text x="646" y="272" class="mid mono small">presentSemaphores[image]</text>
     <rect x="130" y="110" width="180" height="34" rx="6" class="mem"/>
     <text x="220" y="132" class="mid mono small">releaseTimeline</text>
     <rect x="580" y="110" width="160" height="34" rx="6" class="mem"/>
@@ -582,7 +681,7 @@
     <line x1="310" y1="267" x2="400" y2="234" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="318" y="300" class="small">first graphics submit</text>
     <text x="318" y="314" class="small">waits at color output</text>
-    <line x1="480" y1="230" x2="560" y2="262" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="480" y1="230" x2="544" y2="258" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="528" y="240" class="small">last one signals</text>
     <line x1="650" y1="284" x2="650" y2="312" class="arrow mem" marker-end="url(#ah-mem)"/>
     <text x="658" y="302" class="small">wait</text>
@@ -594,49 +693,24 @@
     <line x1="220" y1="110" x2="220" y2="86" class="arrow hot" marker-end="url(#ah-hot)"/>
     <text x="228" y="102" class="small t-hot">a later acquire waits here (CPU)</text>
   </svg>
-  <figcaption>The frame's submits wait on one semaphore and signal three: the first graphics submit waits, the last one presents. With one submit, it does both. Every graphics submit names the image for the wait, but only the first one waits: the semaphore is binary, so a second wait would never end. The release timeline tells <code>acquireNextImage</code> when an acquire semaphore is free again, without depending on how the engine paces its frames.</figcaption>
+  <figcaption>A frame is one submit, or a few with <a href="async-compute.html">async compute</a> (<a href="frame-loop.html#batches">batches</a>). The first graphics submit waits for the image, and the last one makes it ready to present. A binary semaphore can be waited on only once, so the others skip the wait.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>Sync object</th><th>Kind</th><th>How many</th><th>Free again when</th></tr>
-  <tr><td><code>acquireSemaphores</code></td><td>binary</td><td><code>MAX_FRAMES_IN_FLIGHT</code> (2), used in turn by <code>nextAcquireSlot</code></td><td><code>releaseTimeline</code> reaches the value in <code>acquireReleaseValues</code> for that slot: the submit that waited on it is done</td></tr>
-  <tr><td><code>presentSemaphores</code></td><td>binary</td><td>one per swapchain image</td><td>the image is acquired again. They survive a resize; a swapchain with more images only adds more.</td></tr>
-  <tr><td><code>releaseTimeline</code></td><td>timeline</td><td>1</td><td>— (values only grow; <code>releaseValue</code> is the last one signaled)</td></tr>
+  <tr><td><code>acquireSemaphores</code></td><td>binary</td><td><code>MAX_FRAMES_IN_FLIGHT</code> (2), in turn</td><td><code>releaseTimeline</code> reaches the value of the submit that waited on it. So the swapchain does not depend on the renderer's frame fence.</td></tr>
+  <tr><td><code>presentSemaphores</code></td><td>binary</td><td>one per swapchain image</td><td>the image is acquired again. They outlive a resize, because a present may still wait on one when the device is idle.</td></tr>
+  <tr><td><code>releaseTimeline</code></td><td>timeline</td><td>1</td><td>always: its value only grows</td></tr>
 </table>
 </div>
 
-<h3>The order is enforced</h3>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 190" role="img" aria-label="Idle: acquire moves to Acquired. Acquired: a successful submit that presents moves to Submitted; acquiring again returns the same image. Submitted: present moves back to Idle, whatever its result.">
-    <rect x="20" y="56" width="200" height="64" rx="6" class="box"/>
-    <text x="120" y="80" class="mid title">Idle</text>
-    <text x="120" y="98" class="mid small mono">acquiredSlot = NO_ACQUIRE</text>
-    <text x="120" y="112" class="mid small mono">presentPending = false</text>
-    <rect x="300" y="56" width="160" height="64" rx="6" class="cpu"/>
-    <text x="380" y="80" class="mid title">Acquired</text>
-    <text x="380" y="100" class="mid small">acquiredSlot = the slot</text>
-    <rect x="560" y="56" width="160" height="64" rx="6" class="gpu"/>
-    <text x="640" y="80" class="mid title">Submitted</text>
-    <text x="640" y="100" class="mid small mono">presentPending = true</text>
-    <line x1="220" y1="76" x2="298" y2="76" class="arrow" marker-end="url(#ah)"/>
-    <text x="259" y="48" class="mid small">acquire: OK or</text>
-    <text x="259" y="62" class="mid small">SUBOPTIMAL</text>
-    <line x1="460" y1="76" x2="558" y2="76" class="arrow" marker-end="url(#ah)"/>
-    <text x="510" y="62" class="mid small mono">onSubmitted</text>
-    <path d="M640,120 V160 H120 V122" class="arrow" marker-end="url(#ah)"/>
-    <text x="380" y="178" class="mid small">present (any result)</text>
-    <path d="M350,56 C350,20 410,20 410,54" class="arrow" marker-end="url(#ah)"/>
-    <text x="380" y="16" class="mid small">acquire again → the same image</text>
-  </svg>
-  <figcaption>The first submit that waits for the image sets <code>acquireWaited</code> (<code>onAcquireWaited</code>), so later submits of the frame skip the wait; present clears it. A call in the wrong state logs an error and fails: a submit that waits for or presents the image while <i>Idle</i>, an acquire while <i>Submitted</i> (<code>FAILURE</code>), a present that does not follow a successful submit. "Acquire again" happens after a failed submit: the image is still acquired and its semaphore still signaled, so it is handed out again.</figcaption>
-</figure>
+<p>When a submit fails, the image is still acquired and its semaphore still signaled. So the next acquire returns the same image.</p>
 
 <h3>The frame loop around it</h3>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="beginFrame: a minimized or zero-size window skips the frame. A resized window or swapchainOutOfDate recreates the swapchain; failure skips the frame. After the fence wait, acquire: OUT_OF_DATE sets the flag and skips; SUBOPTIMAL sets the flag and goes on. endFrame moves the image to PRESENT_SRC, submits, presents; SUBOPTIMAL or OUT_OF_DATE from present sets the flag.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="beginFrame: a minimized or zero-size window skips the frame. A resized window, or one whose outOfDate flag is set, gets a new swapchain; failure skips the frame and keeps the flag. After the fence wait, acquire: OUT_OF_DATE and FAILURE set the flag and skip; SUBOPTIMAL sets the flag and goes on. endFrame moves the image to PRESENT_SRC, submits, presents; SUBOPTIMAL or OUT_OF_DATE from present sets the flag.">
     <text x="20" y="20" class="title t-cpu">beginFrame</text>
     <rect x="20" y="32" width="170" height="56" rx="6" class="cpu"/>
     <text x="105" y="54" class="mid small">minimized, or</text>
@@ -649,12 +723,12 @@
     <line x1="190" y1="60" x2="218" y2="60" class="arrow" marker-end="url(#ah)"/>
     <rect x="220" y="32" width="170" height="56" rx="6" class="cpu"/>
     <text x="305" y="54" class="mid small">resized, or</text>
-    <text x="305" y="70" class="mid small mono">swapchainOutOfDate?</text>
+    <text x="305" y="70" class="mid small mono">outOfDate set?</text>
     <line x1="305" y1="88" x2="305" y2="114" class="arrow" marker-end="url(#ah)"/>
     <text x="313" y="106" class="small">yes</text>
     <rect x="220" y="116" width="170" height="40" rx="6" class="cpu"/>
     <text x="305" y="140" class="mid mono small">recreateSwapchain</text>
-    <text x="305" y="174" class="mid small">fails → skip the frame</text>
+    <text x="305" y="174" class="mid small">fails → flag stays, skip</text>
 
     <line x1="390" y1="60" x2="418" y2="60" class="arrow" marker-end="url(#ah)"/>
     <rect x="420" y="32" width="150" height="56" rx="6" class="cpu"/>
@@ -665,9 +739,9 @@
     <text x="670" y="54" class="mid small">record passes</text>
     <text x="670" y="70" class="mid small">into the image</text>
     <line x1="495" y1="88" x2="495" y2="114" class="arrow" marker-end="url(#ah)"/>
-    <text x="420" y="132" class="small"><tspan class="mono">OUT_OF_DATE</tspan>: set the flag, skip</text>
-    <text x="420" y="150" class="small"><tspan class="mono">SUBOPTIMAL</tspan>: set the flag, go on</text>
-    <text x="420" y="168" class="small"><tspan class="mono">FAILURE</tspan>: skip</text>
+    <text x="420" y="132" class="small"><tspan class="mono">SUBOPTIMAL</tspan>: set the flag, go on</text>
+    <text x="420" y="150" class="small"><tspan class="mono">OUT_OF_DATE</tspan>: set the flag, skip</text>
+    <text x="420" y="168" class="small"><tspan class="mono">FAILURE</tspan>: set the flag, skip</text>
 
     <text x="20" y="220" class="title t-cpu">endFrame</text>
     <rect x="20" y="232" width="200" height="56" rx="6" class="cpu"/>
@@ -687,47 +761,41 @@
     <text x="670" y="270" class="mid small">if that submit worked</text>
     <text x="740" y="312" class="end small"><tspan class="mono">SUBOPTIMAL</tspan> or <tspan class="mono">OUT_OF_DATE</tspan>: set the flag, rebuild next frame</text>
   </svg>
-  <figcaption>The window's <code>WindowFrame::outOfDate</code> carries the news to the next <code>beginFrame</code>, for that window only. The window sets <code>resized</code> on SDL's pixel-size event, or when a <code>NATIVE</code> application calls <code>setWindowSize</code>, so the swapchain follows the size in pixels (<b>B17</b>).</figcaption>
+  <figcaption>Every window goes through this on its own, with its own flag, <code>WindowFrame::outOfDate</code>. The frame is skipped only when no window gets an image. The size is in pixels: from SDL's pixel-size event, or from <code>setWindowSize</code> when the application owns the window.</figcaption>
 </figure>
 
 <h3>The present mode on each backend</h3>
 <div class="table-wrap">
 <table>
-  <tr><th><code>PresentMode</code></th><th>Vulkan</th><th>D3D12</th><th>Metal</th><th>WebGPU</th></tr>
-  <tr><td><code>FIFO</code></td><td><code>VK_PRESENT_MODE_FIFO_KHR</code></td><td><samp>Present(1, 0)</samp></td><td><samp>displaySyncEnabled</samp> on</td><td><samp>Fifo</samp></td></tr>
-  <tr><td><code>MAILBOX</code></td><td><code>VK_PRESENT_MODE_MAILBOX_KHR</code></td><td><samp>Present(0, 0)</samp></td><td>none: <code>FIFO</code></td><td><samp>Mailbox</samp>; on a Mac none: <code>FIFO</code></td></tr>
-  <tr><td><code>IMMEDIATE</code></td><td><code>VK_PRESENT_MODE_IMMEDIATE_KHR</code></td><td><samp>Present(0, DXGI_PRESENT_ALLOW_TEARING)</samp></td><td><samp>displaySyncEnabled</samp> off</td><td><samp>Immediate</samp></td></tr>
+  <tr><th><code>PresentMode</code></th><th>D3D12</th><th>Metal</th><th>WebGPU</th></tr>
+  <tr><td><code>FIFO</code></td><td><samp>Present(1, 0)</samp></td><td><samp>displaySyncEnabled</samp> on</td><td><samp>Fifo</samp></td></tr>
+  <tr><td><code>MAILBOX</code></td><td><samp>Present(0, 0)</samp></td><td>none: <code>FIFO</code></td><td><samp>Mailbox</samp>; on a Mac none: <code>FIFO</code></td></tr>
+  <tr><td><code>IMMEDIATE</code></td><td><samp>Present(0, DXGI_PRESENT_ALLOW_TEARING)</samp></td><td><samp>displaySyncEnabled</samp> off</td><td><samp>Immediate</samp></td></tr>
 </table>
 </div>
-<p>Try them with any example: <code class="lang-text">02_gltf --present-mode immediate</code>.</p>
+<p>The names are Vulkan's. <code>EngineConfig::presentMode</code> picks the mode, <code>FIFO</code> by default. Try them with any example: <code class="lang-text">02_gltf --present-mode immediate</code>. A window without <code>IMMEDIATE</code> gets <code>MAILBOX</code>, and one without <code>MAILBOX</code> gets <code>FIFO</code>, with a warning (<code>choosePresentMode</code>).</p>
 
 <h3>Resize, step by step</h3>
 <ol class="steps">
-  <li><b>Ask the surface.</b> <code>VulkanSwapchain::resize</code> reads the surface size. A 0 × 0 surface returns <code>OUT_OF_DATE</code> and keeps the old swapchain (<b>B5</b>). A failed query returns <code>FAILURE</code> and keeps it too.</li>
-  <li><b>Consume pending signals.</b> <code>releasePendingSemaphores</code> submits a wait-only batch for an image that was acquired but not submitted, and for one submitted but not presented.</li>
-  <li><b>Go idle and rebuild.</b> The device waits idle, the old image views go, and the new swapchain is built with the old one as <code>oldSwapchain</code>. The old one is destroyed either way. If the build fails, there is no swapchain, and acquire reports <code>OUT_OF_DATE</code> until a rebuild works.</li>
+  <li><b>Ask the surface.</b> <code>VulkanSwapchain::resize</code> reads its size. A 0 × 0 surface returns <code>OUT_OF_DATE</code> and keeps the old swapchain.</li>
+  <li><b>Use up pending signals.</b> <code>releasePendingSemaphores</code> submits a wait for an image that was acquired and never submitted, or submitted and never presented.</li>
+  <li><b>Go idle and rebuild.</b> The new swapchain is built with the old one as <code>oldSwapchain</code>. If that fails there is none, and every next frame tries again.</li>
   <li><b>New handles.</b> <code>RenderContext::recreateSwapchain</code> registers the new images under new texture handles.</li>
-  <li><b>Screen-sized resources.</b> <code>Renderer::createSwapchainResources</code> rebuilds the render targets sized from the swapchain (<code>RenderContext::resizeRenderTargets</code>), which keep their bindless slots, and sets the camera aspect ratio from the swapchain's extent.</li>
+  <li><b>Screen-sized resources.</b> <code>Renderer::createSwapchainResources</code> rebuilds the render targets sized from the swapchain, which keep their bindless slots, and sets the cameras' aspect ratio. Both follow the main window.</li>
 </ol>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Present mode</td><td>a choice: FIFO, MAILBOX, IMMEDIATE</td><td><code>EngineConfig::presentMode</code>, <code>FIFO</code> by default, so the frame rate is capped at the refresh rate. Where the window lacks a mode, <code>IMMEDIATE</code> becomes <code>MAILBOX</code> and <code>MAILBOX</code> becomes <code>FIFO</code>, with a warning (<code>choosePresentMode</code>). <code>MAILBOX</code> and <code>IMMEDIATE</code> crashed <code>vkDestroyDevice</code> on an NVIDIA GPU with NVIDIA's overlay on, when the window filled the screen; the cause is not known (<b>B21</b>).</td></tr>
-  <tr><td>Image count</td><td>2 to 4</td><td>vk-bootstrap's default; RASM does not ask for a count.</td></tr>
-  <tr><td>Format</td><td>sRGB or HDR</td><td>Asks for <code>VK_FORMAT_B8G8R8A8_SRGB</code> with <code>VK_COLOR_SPACE_SRGB_NONLINEAR_KHR</code>, then for <code>VK_FORMAT_R8G8B8A8_SRGB</code>. A window with neither gets the UNORM format of one of them, a warning and an image that is too dark. No HDR.</td></tr>
-  <tr><td>Acquire semaphores</td><td>one per frame in flight, freed by the frame fence</td><td>One per frame in flight, but the swapchain tracks their reuse with its own <code>releaseTimeline</code>, so it does not rely on the engine's frame fence.</td></tr>
-  <tr><td>Present semaphores</td><td>one per image</td><td>The same (<code>presentSemaphores</code>), kept across resizes.</td></tr>
-  <tr><td>Wait stage</td><td>color output</td><td>Color attachment output. The barrier that moves the image out of <code>UNKNOWN</code> waits at the same stage, so the layout change comes after the acquire.</td></tr>
-  <tr><td>Layout</td><td>discard at acquire, "present" before present</td><td><code>RenderContext::acquireNextImage</code> sets the image's state to <code>UNKNOWN</code>; <code>beginPass</code> moves it to <code>COLOR_ATTACHMENT</code>, discarding; <code>endFrame</code> moves it to <code>PRESENT_SRC</code>.</td></tr>
-  <tr><td>Every acquired image is presented</td><td>yes</td><td>Yes. A frame that only drew into render targets gets a "Clear" pass in <code>endFrame</code>. A failed submit keeps the image acquired for the next frame.</td></tr>
-  <tr><td>Suboptimal</td><td>finish the frame, rebuild</td><td>The same, through the window's <code>WindowFrame::outOfDate</code>.</td></tr>
-  <tr><td>Minimized window</td><td>skip frames, sleep</td><td>The same: <code>beginFrame</code> skips, and with SDL <code>pollEvents</code> waits up to 100 ms for an event while minimized. A <code>NATIVE</code> application reports a size of 0 with <code>setWindowSize</code> and sleeps in its own loop.</td></tr>
-  <tr><td>Rebuild</td><td>wait idle, old swapchain, release signals</td><td>All three.</td></tr>
-  <tr><td>Present queue</td><td>any queue that can present</td><td>The graphics queue. Compute queue submits never wait for the image or present it.</td></tr>
-  <tr><td>Submits per frame</td><td>one</td><td>One, or a few with <code>EngineConfig::asyncCompute</code>: the first graphics submit waits for the image, the last one presents.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Image count</td><td>On Vulkan the surface's minimum plus one, the default of the vk-bootstrap library; the driver may give more. Three on D3D12.</td></tr>
+  <tr><td>Format</td><td>8-bit sRGB, BGRA first. A window with no sRGB format gets a UNORM one, a warning and an image that is too dark. No HDR.</td></tr>
+  <tr><td>Layouts</td><td><code>RenderContext::acquireNextImage</code> marks the image <code>UNKNOWN</code>, so the first pass discards its contents. That barrier waits at color output, the stage of the acquire wait, so the layout changes after the image is free.</td></tr>
+  <tr><td>Nothing drew to the window</td><td><code>endFrame</code> adds a <code>Clear</code> pass, so every acquired image is presented.</td></tr>
+  <tr><td>Minimized window</td><td>The frame is skipped. With SDL, <code>pollEvents</code> then sleeps up to 100 ms for an event.</td></tr>
+  <tr><td>No window</td><td>A headless engine draws into an <code>OffscreenSwapchain</code>: two images of its own, and a present that does nothing (<a href="headless-readback.html">headless rendering</a>).</td></tr>
+  <tr><td>Known problem</td><td>With NVIDIA's overlay on, closing a window that fills the screen crashes the driver on Vulkan in <code>MAILBOX</code> and <code>IMMEDIATE</code> (<b>B21</b>).</td></tr>
 </table>
 </div>
 
@@ -736,13 +804,13 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Building, acquire, present, resize</td><td><code>VulkanSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code></td></tr>
+  <tr><td>Building, acquire, present, resize</td><td><code>VulkanSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code>; <code>d3d12Swapchain.cpp</code>, <code>metalSwapchain.cpp</code> and <code>webgpuSwapchain.cpp</code> in their backend's folder</td></tr>
   <tr><td>The image wait, the present signals</td><td><code>getAcquireWait</code>, <code>onAcquireWaited</code>, <code>getPresentSignals</code>, <code>onSubmitted</code>; used by <code>VulkanQueue::submit</code> in <code>src/rhi/vulkan/vulkanQueue.cpp</code></td></tr>
   <tr><td>Present mode</td><td><code>PresentMode</code> in <code>include/rasm/types.h</code>, <code>choosePresentMode</code> in <code>src/rhi/device.cpp</code></td></tr>
   <tr><td>Result codes</td><td><code>SwapchainStatus</code> in <code>include/rasm/types.h</code></td></tr>
   <tr><td>Image handles, layout at acquire</td><td><code>RenderContext::acquireNextImage</code>, <code>recreateSwapchain</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Skips, resize, present</td><td><code>Renderer::beginFrame</code>, <code>endFrame</code>, <code>submitBatches</code>, <code>recreateSwapchain</code>, <code>createSwapchainResources</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Resize and minimize events</td><td><code>pollEvents</code> in <code>src/platform/sdlPlatform.cpp src/platform/platform.h</code></td></tr>
+  <tr><td>Skips, resize, present</td><td><code>Renderer::updateSwapchain</code>, <code>beginFrame</code>, <code>endFrame</code>, <code>createSwapchainResources</code> in <code>src/renderer/renderer.cpp</code></td></tr>
+  <tr><td>Resize and minimize events</td><td><code>pollEvents</code> in <code>src/platform/sdlPlatform.cpp</code></td></tr>
 </table>
 </div>
 
@@ -758,9 +826,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>Vulkan Specification</i>: the chapter "Window System Integration (WSI)", and the extension VK_EXT_swapchain_maintenance1 (fences for present).</li>
-  <li>Alexander Overvoorde, <i>Vulkan Tutorial</i>: the chapters "Swap chain" and "Swap chain recreation".</li>
-  <li>Microsoft, <i>DXGI flip model</i> documentation, for the same ideas on Windows and Direct3D; <a href="d3d12.html#swapchain">Direct3D 12</a> draws them: UNORM buffers with an sRGB view, the frame-latency object.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html">Window system integration</a>: acquire, present and the exact rules of each present mode.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html">Swapchain semaphore reuse</a>: why a present semaphore belongs to an image.</li>
+  <li>Khronos, the Vulkan tutorial on the <a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/01_Presentation/01_Swap_chain.html">swap chain</a> and its <a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/04_Swap_chain_recreation.html">recreation</a>, and the sample <a href="https://docs.vulkan.org/samples/latest/samples/performance/swapchain_images/README.html">Choosing the right number of swapchain images</a>.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model">For best performance, use DXGI flip model</a>: the same ideas on Windows. <a href="d3d12.html#swapchain">Direct3D 12</a> draws them.</li>
 </ul>
 
 </main>

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Frames in Flight · RASM</title>
-<meta name="description" content="How the CPU and the GPU work on different frames at the same time: frame slots, fences (binary and timeline), what to keep one copy of per slot, latency against throughput, where to wait, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/renderer.cpp include/rasm/renderer.h include/rasm/types.h src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp src/renderer/frameStats.h src/renderer/frameStats.cpp src/renderer/statsOverlay.h src/rhi/device.h src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanQueue.cpp">
+<meta name="description" content="How the CPU and the GPU work on different frames at the same time: frame slots, fences (binary and timeline), a worked example with times, what to keep one copy of per slot, latency against throughput, what goes wrong, and how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/renderer.cpp include/rasm/renderer.h include/rasm/types.h src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp src/renderer/frameStats.h src/renderer/frameStats.cpp src/renderer/statsOverlay.h src/renderer/lightClusters.h src/renderer/decals.h src/renderer/animation.h src/renderer/particles.h src/renderer/picking.h src/renderer/export.h src/renderer/ui.h src/renderer/inspector.h src/rhi/device.h src/rhi/renderContext.cpp src/rhi/uploadManager.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanQueue.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -34,6 +34,11 @@
 <h1>Frames in flight</h1>
 <p class="lead">The CPU and the GPU are two processors. If each waits for the other, each sits idle half the time. With <b>frames in flight</b>, the CPU prepares the next frame while the GPU still draws the last one. That needs a few copies of the data that changes every frame, and a <b>fence</b> that says when a copy is free again. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How can the CPU and the GPU both work all the time without damaging each other's data, and why not let the CPU run far ahead?</p>
+  <p><b>Read first</b> Nothing, if you know that the CPU records commands and the GPU runs them later. If not, start with <a href="graphics-apis-rhi.html">Graphics APIs</a>.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -41,7 +46,7 @@
     <li>Data the CPU writes every frame gets one copy per <b>frame slot</b>. Frame <var>n</var> uses slot <var>n</var> mod <var>N</var>.</li>
     <li>Before the CPU reuses a slot, it <b>waits on a fence</b> until the GPU has finished the last frame that used it.</li>
     <li>A <b>timeline fence</b> is one growing counter. Each submit signals the next value; each slot remembers its value.</li>
-    <li>More slots hide more spikes, but add <b>latency</b>. When the GPU is the slow side, a third slot adds latency and no speed.</li>
+    <li>More slots hide a slow CPU frame, but add <b>latency</b>, the age of the image. When the GPU is the slow side, a third slot adds latency and no speed.</li>
     <li>Data that never changes, or that only the GPU writes and reads within a frame, needs no copies.</li>
   </ul>
 </div>
@@ -157,10 +162,10 @@
 
 <div class="callout warn">
   <strong>Nothing stops the race</strong>
-  <p>The GPU does not notice a CPU write to mapped memory. Nothing in the API stops the race; the program has to avoid it.</p>
+  <p>The GPU does not notice a CPU write to memory it reads, and the API does not stop it. The program has to avoid it.</p>
 </div>
 
-<p>There are only two ways out: wait until the GPU is done before writing (the "one slot" picture, slow), or write somewhere else. Frames in flight do the second, and wait only when the other place is still in use.</p>
+<p>There are two ways out: wait until the GPU is done before you write (the "one slot" picture, slow), or write somewhere else. Frames in flight do the second, and wait only when the other place is still in use.</p>
 
 <h2 id="slots"><span class="n">3</span>Frame slots</h2>
 
@@ -200,7 +205,7 @@
   <figcaption>A slot is a set of resources, not a frame. The frame number keeps growing; the slot number goes round.</figcaption>
 </figure>
 
-<p>With <var>N</var> slots, the CPU can be at most <var>N</var> − 1 frames ahead of the GPU: frame <var>n</var> must wait for frame <var>n</var> − <var>N</var>, which used the same slot. That wait is the only one the CPU needs.</p>
+<p>With <var>N</var> slots, the CPU can be at most <var>N</var> − 1 frames ahead of the GPU: frame <var>n</var> must wait for frame <var>n</var> − <var>N</var>, which used the same slot. That is the only wait the shared data needs.</p>
 
 <h2 id="fences"><span class="n">4</span>Fences: how the CPU knows</h2>
 
@@ -256,11 +261,11 @@
 </table>
 </div>
 
-<p>Do not confuse a fence with a <b>semaphore</b> in the binary sense. A binary semaphore orders work <i>between GPU submissions</i> (for example, "draw only after the swapchain image is free"); the CPU cannot wait on it. See <a href="swapchain.html">the swapchain</a> and <a href="gpu-sync.html">GPU synchronization</a>.</p>
+<p>Do not confuse a fence with a <b>semaphore</b> in the binary sense. A binary semaphore makes <i>GPU work</i> wait for a signal (for example, "draw only after the window's image is free"); the CPU cannot wait on it. See <a href="swapchain.html">the swapchain</a> and <a href="gpu-sync.html">GPU synchronization</a>.</p>
 
-<h2 id="example"><span class="n">5</span>Worked example: the fence, frame by frame</h2>
+<h2 id="example"><span class="n">5</span>Worked example: four frames, two slots</h2>
 
-<p>Two slots and one timeline fence that starts at 0. Each slot starts with the value 0, so the first wait on each slot returns at once. Click through the steps (or use the arrow keys).</p>
+<p>The costs are those of section 1, and the start values of <a href="#lab">the lab</a>: the CPU needs 6 ms per frame, the GPU 10 ms, and there are two slots. One timeline fence starts at 0. Each slot starts with the value 0 too, so the first wait on each slot returns at once. Click through the steps, or use the arrow keys.</p>
 
 <div class="stepper">
   <div class="step">
@@ -281,10 +286,10 @@
       <text x="295" y="134" class="mid title">slot 1</text>
       <text x="295" y="154" class="mid small">0</text>
       <text x="430" y="40" class="small">wait(0): returns at once</text>
-      <text x="430" y="62" class="small">write slot 0's buffers, record</text>
-      <text x="430" y="84" class="small">submit, signal 1</text>
+      <text x="430" y="62" class="small">0 to 6 ms: write slot 0's buffers, record</text>
+      <text x="430" y="84" class="small">6 ms: submit, signal 1</text>
       <text x="430" y="106" class="small">slot 0 remembers 1</text>
-      <text x="430" y="150" class="small t-gpu">GPU: starts frame 0</text>
+      <text x="430" y="150" class="small t-gpu">GPU: starts frame 0 at 6 ms</text>
     </svg>
     <p>The submit names the value it will signal. The slot stores it, so the next frame that uses slot 0 knows what to wait for.</p>
   </div>
@@ -306,10 +311,10 @@
       <text x="295" y="134" class="mid title">slot 1</text>
       <text x="295" y="154" class="mid small">0 → 2</text>
       <text x="430" y="40" class="small">wait(0): returns at once</text>
-      <text x="430" y="62" class="small">write slot 1's buffers, record</text>
-      <text x="430" y="84" class="small">submit, signal 2</text>
+      <text x="430" y="62" class="small">6 to 12 ms: write slot 1's buffers, record</text>
+      <text x="430" y="84" class="small">12 ms: submit, signal 2</text>
       <text x="430" y="106" class="small">slot 1 remembers 2</text>
-      <text x="430" y="150" class="small t-gpu">GPU: still on frame 0</text>
+      <text x="430" y="150" class="small t-gpu">GPU: on frame 0 until 16 ms,</text>
       <text x="430" y="168" class="small t-gpu">frame 1 is queued behind it</text>
     </svg>
     <p>The CPU is now one frame ahead. Slot 0 is still in use by the GPU, but the CPU did not touch it.</p>
@@ -332,14 +337,14 @@
       <rect x="210" y="110" width="170" height="60" rx="6" class="zone"/>
       <text x="295" y="134" class="mid title">slot 1</text>
       <text x="295" y="154" class="mid small">2</text>
-      <text x="430" y="40" class="small t-hot">wait(1): blocks until frame 0 is done</text>
-      <text x="430" y="62" class="small">now slot 0 is free: rewrite it, record</text>
-      <text x="430" y="84" class="small">submit, signal 3</text>
+      <text x="430" y="40" class="small t-hot">wait(1): blocks from 12 to 16 ms</text>
+      <text x="430" y="62" class="small">16 to 22 ms: rewrite slot 0, record</text>
+      <text x="430" y="84" class="small">22 ms: submit, signal 3</text>
       <text x="430" y="106" class="small">slot 0 remembers 3</text>
-      <text x="430" y="150" class="small t-gpu">GPU: finished frame 0,</text>
-      <text x="430" y="168" class="small t-gpu">runs frame 1</text>
+      <text x="430" y="150" class="small t-gpu">GPU: finished frame 0 at 16 ms,</text>
+      <text x="430" y="168" class="small t-gpu">runs frame 1 until 26 ms</text>
     </svg>
-    <p>This is the wait that keeps the race away. It sits at the <b>start</b> of the frame, right before the slot is touched, so the CPU did as much work as possible before it.</p>
+    <p>This is the wait that keeps the race away. It sits at the <b>start</b> of the frame, right before the CPU touches the slot.</p>
   </div>
   <div class="step">
     <h4>4. Frame 3, slot 1</h4>
@@ -359,20 +364,35 @@
       <rect x="210" y="110" width="170" height="60" rx="6" class="hot"/>
       <text x="295" y="134" class="mid title">slot 1</text>
       <text x="295" y="154" class="mid small">2 → 4</text>
-      <text x="430" y="40" class="small">wait(2): blocks until frame 1 is done</text>
-      <text x="430" y="62" class="small">rewrite slot 1, record</text>
-      <text x="430" y="84" class="small">submit, signal 4</text>
+      <text x="430" y="40" class="small t-hot">wait(2): blocks from 22 to 26 ms</text>
+      <text x="430" y="62" class="small">26 to 32 ms: rewrite slot 1, record</text>
+      <text x="430" y="84" class="small">32 ms: submit, signal 4</text>
       <text x="430" y="128" class="small">The rule: frame n signals n + 1,</text>
       <text x="430" y="146" class="small">and waits for n + 1 − N, the value</text>
       <text x="430" y="164" class="small">of frame n − N.</text>
     </svg>
-    <p>With a timeline, the bookkeeping is one number per slot and one counter. Nothing is ever reset.</p>
+    <p>From here on every frame is the same: a wait of 4 ms, then 6 ms of work.</p>
   </div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Times in ms</th><th>Frame 0 · slot 0</th><th>Frame 1 · slot 1</th><th>Frame 2 · slot 0</th><th>Frame 3 · slot 1</th></tr>
+  <tr><td>Waits for the value</td><td>0: no wait</td><td>0: no wait</td><td><b>1</b>: 12 to 16</td><td><b>2</b>: 22 to 26</td></tr>
+  <tr><td>The CPU works</td><td>0 to 6</td><td>6 to 12</td><td>16 to 22</td><td>26 to 32</td></tr>
+  <tr><td>The GPU runs it, then signals</td><td>6 to 16, signals 1</td><td>16 to 26, signals 2</td><td>26 to 36, signals 3</td><td>36 to 46, signals 4</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>10 ms</b><span>from one finished frame to the next</span><small>46 − 36: the GPU never stops</small></div>
+  <div><b>4 ms</b><span>the CPU waits in each frame</span><small>10 − 6</small></div>
+  <div><b>20 ms</b><span>from the start of frame 3 to its finished image</span><small>46 − 26 = 2 · 10</small></div>
 </div>
 
 <h2 id="copies"><span class="n">6</span>What gets a copy per slot, and what does not</h2>
 
-<p>The rule is simple: a resource needs one copy per slot when the <b>CPU changes it</b> every frame (or the CPU reads it back), and the GPU may still be using the old contents.</p>
+<p>A resource needs one copy per slot when the <b>CPU changes it</b>, or reads it back, while the GPU may still use the old contents.</p>
 
 <h3>One copy per slot</h3>
 
@@ -413,7 +433,7 @@
       <text x="184" y="98" class="small">slot 1</text>
     </svg>
     <h4>Per-object data the CPU updates (transforms)</h4>
-    <p>The same reason. A change must reach every copy, each in its own frame.</p>
+    <p>A change must reach every copy, each in its own frame.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two result buffers. The GPU writes slot 1 now. The CPU reads slot 0, after its fence.">
@@ -475,7 +495,7 @@
 
 <h3>Changing a resource that has one copy</h3>
 
-<p>It is still possible. Either write only to parts no running frame reads (a new row, a new descriptor slot), or <b>defer</b> the change: remember the fence value of the current frame, and apply the change once the counter has passed it. Deleting works the same way: a destroyed object is put in a queue with the current value, and really freed later.</p>
+<p>Write only to parts that no running frame reads (a new row, a new descriptor slot), or <b>defer</b> the change: remember the fence value of the current frame, and make the change once the counter has reached it. Deleting works the same way:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 150" role="img" aria-label="A counter on a number line from 4 to 8. The GPU has reached 5. An object is destroyed while the frame that signals 6 is recorded, so it goes into a queue with the value 6. When the counter reaches 6, no running frame uses it and it is freed.">
@@ -493,12 +513,12 @@
     <line x1="440" y1="118" x2="498" y2="118" class="arrow ok" marker-end="url(#ah-ok)"/>
     <rect x="500" y="100" width="230" height="36" rx="6" class="ok"/><text x="615" y="122" class="mid small">counter reaches 6: really freed</text>
   </svg>
-  <figcaption>A deferred delete is a wait that nobody blocks on: the object stays alive until the counter has passed its value.</figcaption>
+  <figcaption>A deferred delete is a wait that nobody blocks on: the object stays alive until the counter reaches its value.</figcaption>
 </figure>
 
 <h2 id="how-many"><span class="n">7</span>How many slots: throughput against latency</h2>
 
-<p><b>Latency</b> here means the time from the start of a frame on the CPU (when input is read) to the end of its GPU work. A simple model, with fixed costs per frame, shows the trade-off. The numbers come from stepping the rule "frame <var>n</var> may start when the CPU is free and frame <var>n</var> − <var>N</var> is done on the GPU":</p>
+<p><b>Latency</b> here means the time from the start of a frame on the CPU (when input is read) to the end of its GPU work. In a simple model every frame costs the same, and frame <var>n</var> starts when the CPU is free and frame <var>n</var> − <var>N</var> is done on the GPU:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="Two timelines with a CPU that needs 6 milliseconds and a GPU that needs 10. With two slots, frame 4 starts on the CPU at 36 milliseconds and ends on the GPU at 56: a latency of 20 milliseconds. With three slots, frame 4 starts at 26 and ends at 56: a latency of 30 milliseconds. The GPU finishes each frame at the same time in both.">
@@ -564,7 +584,7 @@
 </table>
 </div>
 
-<p>The same rule, stepped live for any costs. The middle row shows the frames that are recorded but not yet on the GPU.</p>
+<p>The lab runs the same rule for any costs. It starts at the worked example. The middle row shows the frames that are recorded but not yet on the GPU.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the CPU records a frame</span>
@@ -573,8 +593,8 @@
   <span><i></i>dashed: the CPU waits for its slot, or the GPU is idle</span>
 </div>
 
-<figure class="lab" data-lab="slots-timeline" data-title="Slots against latency">
-  <figcaption>Go from 2 slots to 3 and 4: the time per frame stays, the latency grows. Then make the CPU slower than the GPU, and change the slots again.</figcaption>
+<figure class="lab" data-lab="slots-timeline" data-title="Slots against latency" id="lab">
+  <figcaption>Change the slots first, then the costs. Watch the middle row: when it is empty, more slots change nothing.</figcaption>
 </figure>
 
 <div class="split">
@@ -583,7 +603,7 @@
       <text x="56" y="20" class="mid small t-cpu">CPU</text>
       <text x="160" y="20" class="mid small">queue</text>
       <text x="264" y="20" class="mid small t-gpu">GPU</text>
-      <rect x="8" y="30" width="96" height="40" rx="6" class="ghost"/><text x="56" y="54" class="mid small t-faint">waits at the fence</text>
+      <rect x="8" y="30" width="96" height="40" rx="6" class="ghost"/><text x="56" y="54" class="mid small t-faint">waits: fence</text>
       <rect x="112" y="30" width="96" height="40" rx="6" class="accent"/><text x="160" y="54" class="mid small">F5 waits</text>
       <rect x="216" y="30" width="96" height="40" rx="6" class="gpu"/><text x="264" y="54" class="mid small">runs F4</text>
       <line x1="208" y1="50" x2="214" y2="50" class="arrow"/>
@@ -607,26 +627,123 @@
   </div>
 </div>
 
-<p>That is why 2 is the common default, and 3 is used when frame costs jump around. Games that care about input lag go further: they limit how far the CPU may run ahead, or delay the start of the CPU frame so it finishes just in time.</p>
+<p>That is why 2 is a common choice, and 3 is used when frame costs jump around. Input read <b>before</b> the wait is older still: here by the 4 ms of the wait. Games that care about input lag read it late, or delay the start of the CPU frame so that it finishes just in time.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Where to wait, and other pitfalls</h2>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Waiting right after submit</dt><dd>Back to "one slot": no overlap. <b>Instead:</b> wait at the start of the frame that reuses the slot.</dd></div>
-  <div><dt>Writing the slot before the wait</dt><dd>The race from section 2 comes back, but only sometimes. <b>Instead:</b> everything that writes a slot's resources runs after its wait.</dd></div>
-  <div><dt>Remembering a value nothing signals</dt><dd>A submit failed, but the slot stored its value anyway. The next wait on that slot never returns. <b>Instead:</b> store the value only after the submit succeeded.</dd></div>
-  <div><dt>Mixing up frame number and slot</dt><dd>Two frames in flight share one slot. <b>Instead:</b> keep both, and index per-frame resources by the slot.</dd></div>
-  <div><dt>Readback "now"</dt><dd>The CPU reads a result the GPU has not written yet. <b>Instead:</b> read a slot's results after its wait: they are <var>N</var> frames old, and that is fine for statistics.</dd></div>
-  <div><dt>Waiting forever</dt><dd>A GPU hang (device lost) freezes the program. <b>Instead:</b> a timeout, or at least an error on a failed wait.</dd></div>
-  <div><dt>Resize or shutdown with frames in flight</dt><dd>Resources are freed while the GPU still uses them. <b>Instead:</b> wait for the device to go idle first; it is rare, so the cost does not matter.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU works, then waits for the GPU, then works again. The GPU is idle while the CPU works.">
+      <text x="8" y="39" class="small t-cpu">CPU</text><text x="8" y="81" class="small t-gpu">GPU</text>
+      <rect x="40" y="24" width="36" height="22" rx="3" class="cpu"/><text x="58" y="39" class="mid small">F0</text>
+      <rect x="76" y="24" width="60" height="22" rx="3" class="ghost"/><text x="106" y="39" class="mid small t-bad">waits</text>
+      <rect x="136" y="24" width="36" height="22" rx="3" class="cpu"/><text x="154" y="39" class="mid small">F1</text>
+      <rect x="172" y="24" width="60" height="22" rx="3" class="ghost"/><text x="202" y="39" class="mid small t-bad">waits</text>
+      <rect x="40" y="66" width="36" height="22" rx="3" class="ghost"/><text x="58" y="81" class="mid small t-bad">idle</text>
+      <rect x="76" y="66" width="60" height="22" rx="3" class="gpu"/><text x="106" y="81" class="mid small">F0</text>
+      <rect x="136" y="66" width="36" height="22" rx="3" class="ghost"/><text x="154" y="81" class="mid small t-bad">idle</text>
+      <rect x="172" y="66" width="60" height="22" rx="3" class="gpu"/><text x="202" y="81" class="mid small">F1</text>
+      <text x="136" y="114" class="mid small t-bad">never both at work</text>
+    </svg>
+    <h4>The frame takes CPU + GPU time</h4>
+    <p>The CPU waits right after the submit, so nothing overlaps.</p>
+    <p class="cost"><b>Fix:</b> wait at the start of the frame that uses the slot again.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU writes the slot, then waits, then records. The GPU still reads the slot during the write.">
+      <rect x="10" y="16" width="146" height="28" rx="4" class="gpu"/><text x="83" y="34" class="mid small">GPU still reads slot 0</text>
+      <line x1="45" y1="72" x2="45" y2="46" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="54" y="63" class="small t-bad">too early</text>
+      <rect x="10" y="74" width="70" height="28" rx="4" class="bad"/><text x="45" y="92" class="mid small">write</text>
+      <rect x="86" y="74" width="70" height="28" rx="4" class="cpu"/><text x="121" y="92" class="mid small">wait</text>
+      <rect x="162" y="74" width="70" height="28" rx="4" class="cpu"/><text x="197" y="92" class="mid small">record</text>
+      <text x="10" y="120" class="small t-cpu">CPU, in this order</text>
+    </svg>
+    <h4>Rare flicker, only on some machines</h4>
+    <p>A slot is written before its wait. It goes wrong only when the GPU is late.</p>
+    <p class="cost"><b>Fix:</b> put every write to a slot after its wait.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four frames in a row. The object is at its new place in frames 8 and 10, and at its old place in frames 9 and 11.">
+      <rect x="8"   y="16" width="52" height="66" class="paper"/><rect x="66"  y="16" width="52" height="66" class="paper"/>
+      <rect x="124" y="16" width="52" height="66" class="paper"/><rect x="182" y="16" width="52" height="66" class="paper"/>
+      <rect x="38"  y="24" width="16" height="16" class="solid"/><rect x="72"  y="58" width="16" height="16" class="bad"/>
+      <rect x="154" y="24" width="16" height="16" class="solid"/><rect x="188" y="58" width="16" height="16" class="bad"/>
+      <text x="34" y="98" class="mid small">F8</text><text x="92" y="98" class="mid small">F9</text><text x="150" y="98" class="mid small">F10</text><text x="208" y="98" class="mid small">F11</text>
+      <text x="34" y="116" class="mid small">slot 0</text><text x="92" y="116" class="mid small t-bad">slot 1</text><text x="150" y="116" class="mid small">slot 0</text><text x="208" y="116" class="mid small t-bad">slot 1</text>
+    </svg>
+    <h4>An object jumps between two places</h4>
+    <p>It moved once, and the change was written into only one slot's copy.</p>
+    <p class="cost"><b>Fix:</b> mark the change for every slot; each writes it in its own frame.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The counter has reached 5. The slot waits for 6, but the submit that should signal 6 failed.">
+      <line x1="14" y1="58" x2="226" y2="58" class="arrow" marker-end="url(#ah)"/>
+      <line x1="14" y1="58" x2="100" y2="58" class="arrow gpu thick"/>
+      <circle cx="50" cy="58" r="4" class="gpu"/><text x="50" y="82" class="mid mono">4</text>
+      <circle cx="100" cy="58" r="4" class="gpu"/><text x="100" y="82" class="mid mono">5</text>
+      <circle cx="150" cy="58" r="4" class="ghost"/><text x="150" y="82" class="mid mono">6</text>
+      <text x="150" y="22" class="mid small t-bad">wait(6)</text>
+      <line x1="150" y1="28" x2="150" y2="50" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="112" class="mid small t-bad">the submit failed: 6 never comes</text>
+    </svg>
+    <h4>The program hangs</h4>
+    <p>The slot stored a value, but the submit that signals it failed.</p>
+    <p class="cost"><b>Fix:</b> store the value only after the submit succeeded, and check what the wait returns: a lost device ends it with an error.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a time line, the CPU submits and reads the result at once. The GPU writes the result later.">
+      <text x="8" y="37" class="small t-cpu">CPU</text><text x="8" y="81" class="small t-gpu">GPU</text>
+      <rect x="40" y="22" width="56" height="22" rx="3" class="cpu"/><text x="68" y="37" class="mid small">submit</text>
+      <rect x="100" y="22" width="50" height="22" rx="3" class="bad"/><text x="125" y="37" class="mid small">read</text>
+      <rect x="100" y="66" width="84" height="22" rx="3" class="gpu"/><text x="142" y="81" class="mid small">draws F9</text>
+      <rect x="184" y="66" width="48" height="22" rx="3" class="mem"/><text x="208" y="81" class="mid small">result</text>
+      <path d="M208,64V33H154" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="136" y="114" class="mid small t-bad">read before it is written</text>
+    </svg>
+    <h4>A result is empty or old</h4>
+    <p>The CPU reads a GPU result right after the submit.</p>
+    <p class="cost"><b>Fix:</b> read a slot's results after its next wait. They are <var>N</var> frames old, which is fine for statistics.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The GPU runs a frame that reads a texture. The CPU has freed the texture.">
+      <rect x="20" y="16" width="200" height="28" rx="4" class="gpu"/><text x="120" y="34" class="mid small">GPU runs F9, which reads it</text>
+      <line x1="120" y1="44" x2="120" y2="70" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="84" y="72" width="72" height="30" class="ghost"/>
+      <path d="M84,72L156,102M156,72L84,102" class="arrow bad"/>
+      <text x="120" y="120" class="mid small t-bad">freed too early</text>
+    </svg>
+    <h4>A crash on resize, delete or exit</h4>
+    <p>A resource is freed while a frame in flight still uses it.</p>
+    <p class="cost"><b>Fix:</b> defer the delete. For a rare event, wait until the GPU is idle.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
 
-<p>RASM uses two slots (<code>MAX_FRAMES_IN_FLIGHT</code> = 2) and one timeline fence per queue: <code>Renderer::frameFence</code> for the graphics queue, and <code>Renderer::computeFence</code> for the compute queue when <a href="async-compute.html">async compute</a> is on. A slot remembers the last value of each (<code>FrameResources::fenceValue</code>, <code>FrameResources::computeFenceValue</code>), and <code>beginFrame</code> waits for both. <code>frameCount</code> is the slot, 0 or 1, not a frame counter. Everything that writes a slot's resources runs right after the wait in <code>beginFrame</code>.</p>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The GPU needs 10 ms for each frame. The CPU needs 5 ms, but 18 ms in every tenth frame. Is a third slot worth it?</summary>
+  <p>It hides the slow frame. When the CPU starts a frame with two slots, the GPU has one frame left to run: 10 ms of work. After that it is idle for 8 ms, and the player sees a hitch. With three slots it has two frames left, 20 ms of work, which is more than 18. The price is one more frame in the queue: about 30 ms of latency instead of 20.</p>
+</details>
+
+<details class="quiz">
+  <summary>An effect mixes this frame's image with the image of the frame before. Only the GPU writes and reads them. You go from two slots to three. How many images do you need now?</summary>
+  <p>Still two. The effect needs the old image while it draws the new one, so it needs two images with any number of slots, even with one. The CPU never touches them, and the GPU runs the frames in order, so the slots do not matter here.</p>
+</details>
+
+<details class="quiz">
+  <summary>Two slots. Frame 20 was the last one to use a texture. Frame 21 starts, and its wait has just returned. Can you free the texture now?</summary>
+  <p>No. Frame 21 waited for frame 19, which used the same slot. Frame 20 may still be on the GPU. The wait of frame 22 covers it, or a deferred delete that remembers the value frame 20 signals.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p>RASM uses two slots (<code>MAX_FRAMES_IN_FLIGHT</code> = 2) and one timeline fence per queue: <code>frameFence</code> for the graphics queue, and <code>computeFence</code> for the compute queue when <a href="async-compute.html">async compute</a> is on. A slot remembers the last value of each. <code>frameCount</code> is the slot, 0 or 1. It is not a frame counter.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 360" role="img" aria-label="beginFrame waits on frameFence for the slot's fenceValue, and on computeFence for its computeFenceValue with async compute, then runs updateFrameStats, updateStatsOverlay (or buildUi, with the UI on) and syncGpuScene, which write only this slot's buffers, then acquires an image and opens the graphics batch. endFrame submits the frame's batches; each signals the next value of its queue's fence. Only when a submit succeeds do the last value and the slot's value of that fence take the new value. Then frameCount flips.">
+  <svg viewBox="0 0 760 360" role="img" aria-label="beginFrame waits on frameFence for the slot's fenceValue, and on computeFence for its computeFenceValue with async compute, then reads the slot's finished picks and exports and runs updateFrameStats, updateStatsOverlay (or buildUi, with the UI on) and syncGpuScene, which write only this slot's buffers, then acquires an image and opens the graphics batch. endFrame submits the frame's batches; each signals the next value of its queue's fence. Only when a submit succeeds do the last value and the slot's value of that fence take the new value. Then frameCount flips.">
     <text x="20" y="22" class="title t-cpu">beginFrame</text>
     <rect x="20" y="34" width="170" height="66" rx="6" class="cpu"/>
     <rect x="20" y="34" width="170" height="66" rx="6" class="hot"/>
@@ -637,7 +754,7 @@
     <rect x="220" y="34" width="310" height="66" rx="6" class="cpu"/>
     <text x="375" y="54" class="mid mono">updateFrameStats, updateStatsOverlay</text>
     <text x="375" y="72" class="mid mono">or buildUi, syncGpuScene</text>
-    <text x="375" y="90" class="mid small">write only this slot's buffers</text>
+    <text x="375" y="90" class="mid small">read and write only this slot's buffers</text>
     <line x1="530" y1="67" x2="558" y2="67" class="arrow" marker-end="url(#ah)"/>
     <rect x="560" y="34" width="180" height="66" rx="6" class="cpu"/>
     <text x="650" y="60" class="mid mono">acquireNextImage</text>
@@ -670,7 +787,7 @@
     <text x="20" y="328" class="small">The slot flips after every frame that reached endFrame, submitted or not.</text>
     <text x="20" y="346" class="small">A frame that beginFrame skipped (minimized window, failed acquire) does not flip it.</text>
   </svg>
-  <figcaption>The present after a successful submit is left out here; see <a href="swapchain.html#in-rasm">the swapchain</a>. For the whole frame and its batches, see <a href="frame-loop.html#batches">one frame, step by step</a>. The frame's last graphics submit waits for all of its compute work, so the graphics value alone already covers the whole frame; <code>beginFrame</code> still waits for both.</figcaption>
+  <figcaption>The present is left out; see <a href="swapchain.html#in-rasm">the swapchain</a>. For the whole frame and its batches, see <a href="frame-loop.html#batches">one frame, step by step</a>. The frame's last graphics submit waits for all of its compute work, so <code>fenceValue</code> alone covers the whole frame; <code>beginFrame</code> still waits for both.</figcaption>
 </figure>
 
 <h3>What has one copy per slot</h3>
@@ -678,26 +795,21 @@
 <div class="table-wrap">
 <table>
   <tr><th>Per slot</th><th>Where</th><th>Written by</th></tr>
-  <tr><td>Fence values</td><td><code>FrameResources</code> in <code>Renderer::frameResources</code></td><td><code>submitBatches</code>; <code>beginFrame</code> waits for them</td></tr>
-  <tr><td>Command buffers, one per batch and queue</td><td><code>Renderer::batchCommandBuffers</code></td><td>the passes; <code>FrameResources::commandBuffer</code> names the one being recorded</td></tr>
-  <tr><td>GPU tables: instances, materials, lights, animated entities, morph weight overrides</td><td><code>GpuTable::buffers</code></td><td><code>syncGpuScene</code>, through <code>GpuTable::upload</code></td></tr>
-  <tr><td>Draw lists, one per scene</td><td><code>SceneDrawList::buffers</code></td><td><code>syncGpuScene</code>, through <code>uploadDrawList</code></td></tr>
-  <tr><td>Scene data, one per scene view</td><td><code>GpuScene::sceneData</code> (host-visible)</td><td><code>prepareSceneView</code>, at the start of the view's <code>Cull</code> pass</td></tr>
-  <tr><td>Culling: visible lists with their counts, Hi-Z, cull stats</td><td><code>cullStats</code> in <code>GpuScene</code>; <code>visibleDraws</code>, <code>hiz</code> in each <code>SceneView</code></td><td>the culling and Hi-Z passes; the CPU reads <code>cullStats</code> back</td></tr>
-  <tr><td>Light clusters of a shaded view</td><td><code>ViewClusters::buffers</code></td><td>the <code>Light Clusters</code> pass (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>)</td></tr>
-  <tr><td>Posed transforms, joint matrices, morph weights, skinned vertices</td><td><code>transforms</code>, <code>joints</code>, <code>weights</code>, <code>skinnedVertices</code> in <code>GpuAnimation</code></td><td>the <code>Animate</code> and <code>Skin</code> passes; motion vectors read the other slot's skinned vertices, the frame before's (<a href="skinning.html#in-rasm">skinning</a>)</td></tr>
-  <tr><td>Attachments of a render target with <code>history</code></td><td><code>RenderTarget::attachments</code></td><td>passes that draw into the target; the next frame reads the copy</td></tr>
-  <tr><td>Timestamp queries</td><td><code>FrameStatsSlot::timestamps</code></td><td>the GPU timers; read in <code>updateFrameStats</code></td></tr>
-  <tr><td>Stats overlay text</td><td><code>StatsOverlaySlot::text</code></td><td><code>updateStatsOverlay</code>, with the UI off</td></tr>
-  <tr><td>Dear ImGui's vertices and indices</td><td><code>UiSlot</code> in <code>Ui::slots</code></td><td><code>buildUi</code>, with <code>EngineConfig::ui</code> (<a href="immediate-mode-ui.html">immediate-mode UI</a>)</td></tr>
-  <tr><td>The Inspect pass's parameters</td><td><code>Inspector::params</code></td><td><code>recordInspect</code> (<a href="inspecting-gpu-resources.html#in-rasm">inspecting GPU resources</a>)</td></tr>
+  <tr><td>Fence values, and the command buffer being recorded</td><td><code>FrameResources</code> in <code>Renderer::frameResources</code></td><td><code>submitBatches</code>, <code>useQueue</code></td></tr>
+  <tr><td>Command buffers, one per batch and queue</td><td><code>Renderer::batchCommandBuffers</code></td><td>the passes</td></tr>
+  <tr><td>GPU tables: instances, materials, lights, decals, animated entities, attachments, particle emitters</td><td><code>GpuTable::buffers</code></td><td><code>syncGpuScene</code>, through <code>GpuTable::upload</code></td></tr>
+  <tr><td>Lists per scene: draws, lights, decals</td><td><code>buffers</code> in <code>SceneDrawList</code>, <code>SceneLightList</code>, <code>SceneDecalList</code></td><td><code>syncGpuScene</code></td></tr>
+  <tr><td>Scene data, one part per scene view, and the parameters of the animation and particle passes</td><td><code>GpuScene::sceneData</code>; <code>frames</code> in <code>GpuAnimation</code> and <code>GpuParticles</code></td><td>the CPU, straight into host-visible memory; scene data in <code>prepareSceneView</code>, at the start of the view's <code>Cull</code> pass</td></tr>
+  <tr><td>What a view's passes make for its draws: visible draws, Hi-Z, light clusters, sorted, point, glyph and particle draws, label depth tests</td><td><code>SceneView</code> (<code>visibleDraws</code>, <code>hiz</code>, <code>sortBuffers</code>, <code>pointRaster</code>, <code>glyphCull</code>, <code>particleDraws</code>, <code>labelProbes</code>), <code>ViewClusters::buffers</code></td><td>the view's passes; for the labels, <code>prepareSceneView</code></td></tr>
+  <tr><td>Animation: transforms, joint matrices, morph weights, skinned vertices</td><td><code>transforms</code>, <code>joints</code>, <code>weights</code>, <code>skinnedVertices</code> in <code>GpuAnimation</code></td><td>the <code>Animate</code> and <code>Skin</code> passes; motion vectors read the other slot's vertices, the frame before's (<a href="skinning.html#in-rasm">skinning</a>)</td></tr>
+  <tr><td>Particles</td><td><code>pools</code> in <code>GpuParticles</code></td><td>the particle simulation, from the other slot's pool</td></tr>
+  <tr><td>Attachments of a render target with <code>history</code></td><td><code>RenderTarget::attachments</code></td><td>passes that draw into it; the next frame reads the copy</td></tr>
+  <tr><td>Results the CPU reads: counters, GPU timers, picks, exports</td><td><code>GpuScene::cullStatsRead</code>, <code>FrameStatsSlot::timestamps</code>, <code>Picks::slots</code>, <code>ExportJob::outputs</code></td><td>the GPU; read after the slot's next wait</td></tr>
+  <tr><td>2D drawing: the stats overlay, Dear ImGui, the Inspect pass</td><td><code>StatsOverlaySlot</code>, <code>UiSlot</code>, <code>Inspector::params</code></td><td><code>updateStatsOverlay</code>, <code>buildUi</code>, <code>recordInspect</code></td></tr>
 </table>
 </div>
 
-<div class="callout">
-  <strong>A change reaches both slots</strong>
-  <p>A changed table row is marked dirty in <b>every</b> slot (<code>GpuTable::setRow</code>). Each slot then uploads it once, in its own frame, after its own wait. That is why <code>EngineConfig::maxInstances</code> costs its memory twice.</p>
-</div>
+<p>A changed table row is marked dirty in <b>every</b> slot (<code>GpuTable::setRow</code>), and each slot uploads it once, after its own wait. The visible draws and the Hi-Z are written by the GPU alone, but they have two copies too: with async compute, <code>Cull 1</code> of the next frame can then run next to this frame's draws.</p>
 
 <h3>What has one copy</h3>
 
@@ -711,9 +823,8 @@
       <line x1="58" y1="52" x2="92" y2="88" class="hot" marker-end="url(#ah-hot)"/>
       <line x1="148" y1="90" x2="181" y2="54" class="arrow" marker-end="url(#ah)"/>
     </svg>
-    <h4>The visibility buffer</h4>
-    <p>One GPU-only buffer per scene view is shared on purpose: <code>SceneView::visibility</code>, what the last frame's occlusion culling saw. The next frame reads it, so it must survive the frame.</p>
-    <p>Only compute passes use it, and they run on one queue in frame order, and the <code>Cull 1</code> pass declares it with <code>readPrevious</code>, so the graph puts a compute-to-compute barrier before it: one copy is safe (see <a href="occlusion-culling.html#in-rasm">occlusion culling</a>).</p>
+    <h4>What a view remembers</h4>
+    <p><code>SceneView::visibility</code> holds what the last frame saw, and the next frame must read it. Only the GPU uses it, in frame order, behind a barrier (<a href="occlusion-culling.html#in-rasm">occlusion culling</a>). <code>meshletVisibility</code> and <code>labelFades</code> are the same kind.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two frames in queue order. Each draws the same render target and then reads it.">
@@ -725,8 +836,7 @@
       <line x1="181" y1="54" x2="148" y2="88" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
     </svg>
     <h4>A render target without <code>history</code></h4>
-    <p>It has one copy that both slots share. Each frame draws it before it reads it, and the queue runs the frames in order, so the next frame's draw waits behind the barriers of this one (see <a href="temporal-history.html#in-rasm">temporal history</a>).</p>
-    <p>A use on the other queue waits for it instead (<a href="render-graphs.html#rasm-queues">render graphs</a>).</p>
+    <p>Each frame draws it before it reads it, and the queue runs the frames in order (<a href="temporal-history.html#in-rasm">temporal history</a>). A use on the other queue waits (<a href="render-graphs.html#rasm-queues">render graphs</a>).</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A row of filled cells. New cells are added at the end. The filled cells do not change.">
@@ -740,29 +850,20 @@
       <text x="224" y="104" class="end small t-hot">new: only added</text>
     </svg>
     <h4>Geometry, textures, pipelines, the bindless set</h4>
-    <p>The geometry pool, textures, pipelines and the one bindless descriptor set have a single copy. They are only added to: new ranges, new textures, new bindless slots, never a change to something a running frame reads.</p>
-    <p>The bindless set's layout uses update-after-bind, which allows writing new slots while earlier frames still run.</p>
+    <p>Writes go only to new ranges and slots, or to ranges the release queue gave back, never to what a running frame reads. The bindless set's layout allows that while frames run (update-after-bind).</p>
   </div>
 </div>
 
-<p>The visible-draw lists and the Hi-Z have one copy per slot for a second reason: with async compute, <code>Cull 1</code> of the next frame then does not wait for this frame's draws, and can run next to them.</p>
-
-<p>A destroyed object is freed once the frames in flight that may use it are done, through a release queue tied to these fences (<a href="resource-lifetime.html">deferred destruction</a>). Resize waits for the device to go idle instead, then rebuilds the render targets sized from the window (<code>RenderContext::resizeRenderTargets</code>).</p>
-
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Slots</td><td><var>N</var> = 2 or 3</td><td>2, fixed at compile time (<code>MAX_FRAMES_IN_FLIGHT</code> in <code>include/rasm/types.h</code>).</td></tr>
-  <tr><td>Slot index</td><td>frame number mod <var>N</var></td><td><code>frameCount</code> holds only the slot; there is no frame number. It flips in <code>endFrame</code>.</td></tr>
-  <tr><td>Fence</td><td>binary per slot, or one timeline</td><td>One timeline per queue: <code>frameFence</code>, a Vulkan timeline semaphore. <code>frameFenceValue</code> is the last value signaled; <code>FrameResources::fenceValue</code> is the slot's. With async compute, <code>computeFence</code>, <code>computeFenceValue</code> and <code>FrameResources::computeFenceValue</code> do the same for the compute queue. A frame may signal several values of each, one per batch.</td></tr>
-  <tr><td>Where to wait</td><td>start of the frame</td><td>In <code>beginFrame</code>, after input, finished loads and swapchain recreation, before anything writes the slot.</td></tr>
-  <tr><td>Value only on success</td><td>store it after the submit</td><td>The same: a failed submit leaves both values, and calls <code>discardRecording</code>.</td></tr>
-  <tr><td>Wait timeout</td><td>a timeout</td><td>None: <code>waitForFence</code> waits with <code>UINT64_MAX</code>. A failed wait skips the frame.</td></tr>
-  <tr><td>Readback</td><td><var>N</var> frames late</td><td>The cull stats and GPU timers of a slot are read after its wait, so the overlay and the RASM window show the frame from two frames ago. <code>FrameStatsSlot::readFenceValue</code> skips a slot whose frame was never submitted. An image copy (<code>Renderer::readFrame</code>, <code>Renderer::readTexture</code>) rides in a frame's last graphics batch and keeps that frame's fence value, so <code>isReadbackReady</code> turns true about two frames later, and nothing waits (<a href="headless-readback.html">readback</a>).</td></tr>
-  <tr><td>Other users of the timeline idea</td><td>uploads, deletes</td><td><code>UploadManager</code> has its own timeline, "Upload Fence" (and the loads' "Load Upload Fence" on the transfer queue), to free staging space. The release queue waits for the frame, compute and both upload fences before it frees a destroyed object (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
-  <tr><td>Swapchain images</td><td>separate from slots</td><td>Separate. The swapchain also keeps its own acquire semaphores and its own release timeline, so it does not depend on the frame fence. See <a href="swapchain.html#in-rasm">the swapchain</a>.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Where to wait</td><td>In <code>beginFrame</code>, after the input, the finished loads and the window's resize, and before anything touches the slot.</td></tr>
+  <tr><td>A wait that fails</td><td>There is no timeout (<code>waitForFence</code> waits with <code>UINT64_MAX</code>). A wait fails only when the GPU device is lost, and then the renderer stops: <code>running</code> returns false.</td></tr>
+  <tr><td>Readback</td><td>The stats overlay shows the frame from two frames ago. An image copy (<code>Renderer::readFrame</code>, <code>Renderer::readTexture</code>) keeps its frame's fence value, and <code>isReadbackReady</code> turns true about two frames later (<a href="headless-readback.html">readback</a>).</td></tr>
+  <tr><td>Uploads</td><td>They have timelines of their own, which free the staging memory (<a href="gpu-memory.html#in-rasm">GPU memory</a>).</td></tr>
+  <tr><td>Deletes</td><td>A release queue compares each destroyed object with the frame, compute and upload fences (<a href="resource-lifetime.html#in-rasm">deferred destruction</a>). A window resize waits for the idle device instead.</td></tr>
 </table>
 </div>
 
@@ -772,7 +873,7 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The slot count</td><td><code>MAX_FRAMES_IN_FLIGHT</code> in <code>include/rasm/types.h</code></td></tr>
-  <tr><td>Slot state</td><td><code>FrameResources</code> in <code>include/rasm/types.h</code>; <code>frameResources</code>, <code>frameFence</code>, <code>frameFenceValue</code>, <code>computeFence</code>, <code>computeFenceValue</code>, <code>batchCommandBuffers</code> in <code>include/rasm/renderer.h</code></td></tr>
+  <tr><td>Slot state</td><td><code>FrameResources</code> in <code>include/rasm/types.h</code>; <code>frameResources</code>, <code>frameFence</code>, <code>computeFence</code>, <code>batchCommandBuffers</code> in <code>include/rasm/renderer.h</code></td></tr>
   <tr><td>The wait, the submits, the flip</td><td><code>Renderer::beginFrame</code>, <code>Renderer::endFrame</code> and <code>Renderer::submitBatches</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>Per-slot tables</td><td><code>GpuTable</code> in <code>src/renderer/gpuTable.cpp</code></td></tr>
   <tr><td>Timeline fence</td><td><code>VulkanDevice::createFence</code>, <code>waitForFence</code>, <code>getFenceValue</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; signaled in <code>VulkanQueue::submit</code></td></tr>
@@ -792,10 +893,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>Vulkan Specification</i>: the chapter "Synchronization and Cache Control", on fences and timeline semaphores.</li>
-  <li>Alexander Overvoorde, <i>Vulkan Tutorial</i>: the chapter "Frames in flight".</li>
-  <li>Microsoft, <i>Direct3D 12 Programming Guide</i>: "Multi-engine synchronization", on ID3D12Fence.</li>
-  <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: the chapter on the graphics pipeline and parallel CPU–GPU work.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/synchronization.html">Synchronization and cache control</a>: fences and timeline semaphores.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html">Frames in flight</a> in the Vulkan tutorial, and the <a href="https://docs.vulkan.org/samples/latest/samples/extensions/timeline_semaphore/README.html">timeline semaphore sample</a>.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management">Fence-based resource management</a>: the same idea with a Direct3D 12 fence.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/synchronizing-cpu-and-gpu-work">Synchronizing CPU and GPU work</a>: a ring of buffers in Metal.</li>
 </ul>
 
 </main>
