@@ -11,6 +11,7 @@
 #include <limits>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -29,6 +30,21 @@ namespace
         std::vector<CopcPoint> points;
         uint64_t offset = 0;
         int32_t bytes = 0;
+    };
+
+    // Deletes the file at the end of its scope. Made before the CopcFile that opens it, so that one is closed first:
+    // Windows does not delete an open file.
+    struct RemovedFile
+    {
+        explicit RemovedFile(const std::string &path) : path(path) {}
+        ~RemovedFile()
+        {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+        RemovedFile(const RemovedFile &) = delete;
+        RemovedFile &operator=(const RemovedFile &) = delete;
+        std::string path;
     };
 
     constexpr size_t HEADER = 375;
@@ -211,6 +227,7 @@ TEST_CASE("CopcFile opens a COPC file's tree, and reads each node alone")
     // The root's colors are 16 bits, so its children's small values are too.
     const std::vector<CopcNode> tree = makeTree(257);
     const std::string path = writeFile("tree.copc.laz", writeCopc(tree, 7));
+    const RemovedFile removed(path);
     rasm::CopcFile file;
     std::string error;
     const bool opened = file.open(path, error);
@@ -276,7 +293,6 @@ TEST_CASE("CopcFile opens a COPC file's tree, and reads each node alone")
     rasm::PointCloudData cloud;
     CHECK_FALSE(file.readNode(4, rasm::PointCloudScalar::NONE, cloud));
     CHECK_FALSE(cloud.error.empty());
-    std::filesystem::remove(path);
 }
 
 TEST_CASE("CopcFile takes 8-bit colors as they are, and a format without colors")
@@ -286,6 +302,7 @@ TEST_CASE("CopcFile takes 8-bit colors as they are, and a format without colors"
     {
         CAPTURE(format);
         const std::string path = writeFile("narrow.copc.laz", writeCopc(tree, format));
+        const RemovedFile removed(path);
         rasm::CopcFile file;
         std::string error;
         REQUIRE(file.open(path, error));
@@ -297,7 +314,6 @@ TEST_CASE("CopcFile takes 8-bit colors as they are, and a format without colors"
         CHECK(cloud.colors.size() == (format == 7 ? 500 : 0));
         if (format == 7)
             CHECK(cloud.colors[100] == (100u | (300u % 256) << 8 | (500u % 256) << 16 | 0xFF000000u));
-        std::filesystem::remove(path);
     }
 }
 
@@ -355,8 +371,11 @@ TEST_CASE("CopcFile refuses a file that is not COPC, and a broken one")
     bytes.resize(good.size() + 60, '\0');
     putU64(bytes, good.size() + 20, 0ull - 60);
     const std::string loop = writeFile("records.copc.laz", bytes);
-    CHECK(file.open(loop, error));
-    std::filesystem::remove(loop);
+    {
+        const RemovedFile removed(loop);
+        rasm::CopcFile looped;
+        CHECK(looped.open(loop, error));
+    }
 
     // The sizes of a node's layers, which LASzip adds in 32 bits, must fit in its chunk.
     bytes = good;
@@ -365,22 +384,26 @@ TEST_CASE("CopcFile refuses a file that is not COPC, and a broken one")
     putU32(bytes, chunk + 36 + 4, 32);
     putU32(bytes, chunk + 36 + 8, 0xFFFFFFF0u);
     const std::string layers = writeFile("layers.copc.laz", bytes);
-    REQUIRE(file.open(layers, error));
-    rasm::PointCloudData damaged;
-    CHECK_FALSE(file.readNode(0, rasm::PointCloudScalar::NONE, damaged));
-    CHECK(damaged.error == "its points are damaged");
-    std::filesystem::remove(layers);
+    {
+        const RemovedFile removed(layers);
+        rasm::CopcFile layered;
+        REQUIRE(layered.open(layers, error));
+        rasm::PointCloudData damaged;
+        CHECK_FALSE(layered.readNode(0, rasm::PointCloudScalar::NONE, damaged));
+        CHECK(damaged.error == "its points are damaged");
+    }
 
     // A node whose bytes are cut fails alone.
     bytes = good;
     putI32(bytes, first + 32 + 24, 40);
     const std::string path = writeFile("cutnode.copc.laz", bytes);
-    REQUIRE(file.open(path, error));
+    const RemovedFile removed(path);
+    rasm::CopcFile cut;
+    REQUIRE(cut.open(path, error));
     rasm::PointCloudData cloud;
-    CHECK_FALSE(file.readNode(1, rasm::PointCloudScalar::NONE, cloud));
+    CHECK_FALSE(cut.readNode(1, rasm::PointCloudScalar::NONE, cloud));
     CHECK(cloud.error == "its points are damaged");
     CHECK(cloud.positions.empty());
-    CHECK(file.readNode(0, rasm::PointCloudScalar::NONE, cloud));
+    CHECK(cut.readNode(0, rasm::PointCloudScalar::NONE, cloud));
     CHECK(cloud.positions.size() == 500);
-    std::filesystem::remove(path);
 }
