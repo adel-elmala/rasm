@@ -128,7 +128,7 @@
     <text x="130" y="368" class="mid">Geometry Vertex Pool</text>
     <text x="130" y="383" class="mid small">pulled by vertMain</text>
   </svg>
-  <figcaption>The draw itself carries the index range and the vertex offset, so drawing does not read the geometry table. Only <code>cull.slang</code> reads it, for the bounding sphere and the LOD ranges: culling swaps the draw's <code>firstIndex</code> and <code>indexCount</code> for the chosen LOD's (<a href="lod-selection.html#in-rasm">LOD selection</a>). <code>vertMain</code> pulls its vertices from the pool by index (<a href="vertex-pulling.html">vertex pulling</a>). A material row holds <a href="bindless.html">bindless</a> slot numbers, not textures.</figcaption>
+  <figcaption>The draw itself carries the index range and the vertex offset, so the vertex shader reads the geometry table only to find the vertex colors. Culling reads the bounding sphere and the LOD ranges from it: <code>cull.slang</code> swaps the draw's <code>firstIndex</code> and <code>indexCount</code> for the chosen LOD's (<a href="lod-selection.html#in-rasm">LOD selection</a>). <code>vertMain</code> pulls its vertices from the pool by index (<a href="vertex-pulling.html">vertex pulling</a>). A material row holds <a href="bindless.html">bindless</a> slot numbers, not textures.</figcaption>
 </figure>
 
 <p>The next picture shows how many buffers each table has, and who writes it. The table under it gives the sizes.</p>
@@ -603,7 +603,7 @@
     <text x="689" y="196" class="mid small">run 4</text><text x="689" y="212" class="mid small">first 5, count 1</text>
     <text x="20" y="232" class="small">A BLEND draw always has cull mode NONE, so the sorted ones stay in one run, with one order.</text>
   </svg>
-  <figcaption>The sort order is the order of the <code>AlphaMode</code> values, then of the <code>CullMode</code> values. Within a run, draws keep their scene order. <code>drawSceneView</code> sets each run's pipeline and cull mode, and on Vulkan and D3D12 issues one indirect draw for it. WebGPU and Metal cannot read a draw count from the GPU, so there a run is cut further, into <a href="metal.html">draw slots</a>.</figcaption>
+  <figcaption>The sort order is the order of the <code>AlphaMode</code> values, then of the <code>CullMode</code> values. Within a run, draws keep their scene order. <code>drawSceneView</code> sets each run's pipeline and cull mode, and on Vulkan and D3D12 issues one indirect draw for it, and a second one for its <a href="meshlets.html">meshlets</a>, if it has any. WebGPU and Metal cannot read a draw count from the GPU, so there a run is cut further, into <a href="metal.html">draw slots</a>.</figcaption>
 </figure>
 
 <p>These are all the runs a draw list can have, in their order. A run with no draws is left out.</p>
@@ -643,7 +643,7 @@
   <li><b>An entity leaves.</b> It is removed from the scene or destroyed, or it starts to wait for a texture again.</li>
   <li><b>A row changes its run.</b> Its cull mode, alpha mode or blend method changes.</li>
 </ul>
-<p>Only the scenes that hold the entity rebuild (its <code>scenes</code> bits, in <code>markDrawListsDirty</code>). A move by itself rebuilds nothing.</p>
+<p>Only the scenes that hold the entity rebuild (its <code>scenes</code> bits, in <code>markDrawListsDirty</code>). A move by itself rebuilds nothing. On WebGPU, a material that gets other textures rebuilds the lists of all scenes, because a list there also says which textures its draws use.</p>
 
 <h3>How a draw list reaches the GPU</h3>
 
@@ -714,7 +714,7 @@
   <tr><td><code>updateTransform</code></td><td><code>writeInstanceRows</code>: a <code>setRow</code> per sub-mesh</td><td>Only that entity's rows, and once more after it stops. Draw lists only if a cull mode changed.</td></tr>
   <tr><td><code>destroyEntity</code></td><td><code>releaseEntityRows</code>: its rows are free</td><td>No row. The draw lists of its scenes, without it.</td></tr>
   <tr><td><code>createMaterial</code></td><td><code>writeMaterialRow</code></td><td>One material row.</td></tr>
-  <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>. If the run changes or a texture still loads, it checks every entity.</td><td>The material row. It keeps its index, so no instance row changes. Draw lists of entities that change run or start to wait.</td></tr>
+  <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>. If the run changes or a texture still loads, it checks every entity.</td><td>The material row. It keeps its index, so no instance row changes. Draw lists of entities that change run or start to wait; on WebGPU also all lists, if its textures changed.</td></tr>
   <tr><td>a texture load finishes</td><td><code>finishLoads</code> sets <code>texturesFinished</code></td><td>Draw lists of entities that become drawable.</td></tr>
   <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::upload</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
   <tr><td><code>createLight</code>, <code>updateLight</code></td><td><code>writeLightRow</code></td><td>One light row. The light lists only when a light gains or loses its range (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>).</td></tr>
@@ -847,7 +847,7 @@
   <ul>
     <li>Change table rows only through <code>GpuTable::setRow</code> (or set a draw list's <code>rebuild</code>). Slot buffers are written only in <code>syncGpuScene</code>, after that slot's fence wait.</li>
     <li>Code outside <code>gpuScene.cpp</code> does not write rows itself. It calls <code>writeInstanceRows</code>, <code>writeMaterialRow</code> or <code>markDrawListsDirty</code>.</li>
-    <li>An entity joins a draw list only with rows and all textures loaded. Keep that check in both <code>addEntityToDrawList</code> and <code>rebuildDrawList</code>.</li>
+    <li>An entity joins a draw list only with rows, all textures loaded, and, if it is <a href="attachments-root-motion.html">attached</a> to another entity, a parent that is ready. <code>rebuildDrawList</code> checks all three, so a new condition goes there.</li>
     <li><code>EntityDrawState::scenes</code> has one bit per scene, so <code>MAX_SCENES</code> must stay at most 16 (a <code>static_assert</code> checks it).</li>
     <li>A new kind of run needs a place in <code>getRunKey</code> and a larger <code>MAX_DRAW_RUNS</code>, in C++ and in <code>core.slang</code>. A <code>static_assert</code> ties it to 2 × the cull modes + 4. The sorted blend run stays last.</li>
     <li>Changing <code>InstanceData</code>, <code>MaterialData</code>, <code>GeometryData</code> or <code>DrawInfo</code> is a CPU↔GPU struct change: follow <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
