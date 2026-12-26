@@ -50,15 +50,46 @@ setInterval(() => {
     report.status = document.getElementById("status")?.textContent;
     send("/progress", JSON.stringify(report));
 }, 1000);
-// The canvas holds a frame only until the task that drew it ends, so each frame is kept in a microtask of that task.
+// The canvas holds a frame only until the task that drew it ends, so each frame is copied in a microtask of that task.
+// WebGPU copies it: Chrome on lavapipe cannot (toBlob gives a black picture there).
 let shown = null;
-const current = globalThis.GPUCanvasContext?.prototype.getCurrentTexture;
-if (current) {
-    GPUCanvasContext.prototype.getCurrentTexture = function () {
-        queueMicrotask(() => { shown = new Promise((done) => this.canvas.toBlob(done)); });
-        return current.call(this);
+if (globalThis.GPUCanvasContext) {
+    const canvasClass = GPUCanvasContext.prototype;
+    const {configure, getCurrentTexture} = canvasClass;
+    let device = null;
+    GPUDevice.prototype.destroy = () => {}; // the copy is read after the program ended
+    canvasClass.configure = function (setup) {
+        device = setup.device;
+        shown = null;
+        return configure.call(this, {...setup, usage: (setup.usage ?? GPUTextureUsage.RENDER_ATTACHMENT) | GPUTextureUsage.COPY_SRC});
+    };
+    canvasClass.getCurrentTexture = function () {
+        const texture = getCurrentTexture.call(this);
+        queueMicrotask(() => {
+            const {width, height, format} = texture;
+            const bytesPerRow = Math.ceil(width * 4 / 256) * 256;
+            shown ??= {width, height, format, bytesPerRow, buffer: device.createBuffer({size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ})};
+            const encoder = device.createCommandEncoder();
+            encoder.copyTextureToBuffer({texture}, {buffer: shown.buffer, bytesPerRow}, [width, height]);
+            device.queue.submit([encoder.finish()]);
+        });
+        return texture;
     };
 }
+const getShown = async () => {
+    const {width, height, format, bytesPerRow, buffer} = shown;
+    await buffer.mapAsync(GPUMapMode.READ);
+    const bytes = new Uint8Array(buffer.getMappedRange());
+    const image = new ImageData(width, height);
+    const [red, blue] = format.startsWith("bgra") ? [2, 0] : [0, 2];
+    for (let y = 0, to = 0; y < height; ++y) {
+        for (let from = y * bytesPerRow, end = from + width * 4; from < end; from += 4, to += 4)
+            image.data.set([bytes[from + red], bytes[from + 1], bytes[from + blue], 255], to);
+    }
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext("2d", {willReadFrequently: true}).putImageData(image, 0, 0);
+    return canvas.convertToBlob();
+};
 addEventListener("error", (event) => { report.errors.push(event.message); finish(); });
 addEventListener("unhandledrejection", (event) => { report.errors.push(String(event.reason?.stack ?? event.reason)); finish(); });
 if (navigator.gpu) {
@@ -79,7 +110,7 @@ Module.onAbort = (what) => { report.errors.push("abort: " + what); finish(); };
 Module.onExit = async (code) => {
     report.exit = code;
     try { await send("/frame", Module.FS.readFile("/frame.png")); } catch { report.errors.push("the program wrote no frame"); }
-    if (shown) await send("/canvas", await shown);
+    if (shown) await send("/canvas", await getShown());
     else report.errors.push("the program drew nothing into the canvas");
     report.status = code == 0 ? "" : document.getElementById("status").textContent;
     finish();
