@@ -102,7 +102,7 @@ Vulkan is the default backend. The others are build options, picked at run time 
 | Vulkan | on by default (`-DRASM_VULKAN=OFF` leaves it out) | A driver with Vulkan 1.4 |
 | Direct3D 12 | `-DRASM_D3D12=ON` | Windows, and a GPU with shader model 6.6, resource binding tier 3 and enhanced barriers |
 | Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
-| WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). It does not run in a browser yet |
+| WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, a first page runs in Chrome, not yet in Safari |
 
 On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal. RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 

@@ -230,7 +230,7 @@ On a Mac (`cmake --preset macOS-release -DRASM_WEBGPU=ON`, with or without `RASM
 
 `rasm-cook shaders --target wgsl --shaders shaders --out <file.rpak>` writes WebGPU's shader pack, which a page needs, as it has no Slang: 211 shaders in 16 s on an M4 Pro, 85 MB, 3.4 MB compressed with brotli. A build with `RASM_WEBGPU` cooks it for example 34 (unless `-DRASM_EXAMPLE_WGSL_PACK=OFF`; CI cooks it in `windows-release` only), into `build/<preset>/examples/cooked/shaders.wgsl.rpak`, and `tools/image_tests.py --backend webgpu` reads its shaders from it while it is newer than `shaders/`. With the pack the first start of `02_gltf` with no cache takes 4 s on the Mac in place of 12.
 
-**For a web page** the `web` preset builds `rasm::renderer` alone with [Emscripten](https://emscripten.org), on the browser's WebGPU: no Vulkan, no Slang, no SDL, no file loaders and no worker threads, so the page needs no special server headers. It compiles and links, but no browser has run it yet (development plan, phase 8).
+**For a web page** the `web` preset builds `rasm::renderer` alone with [Emscripten](https://emscripten.org), on the browser's WebGPU: no Vulkan, no Slang, no SDL, no file loaders and no worker threads, so the page needs no special server headers. It runs in Chrome (159, on a Mac); Safari refuses its shaders so far (`B57`, `B58`, `D76`). Serve the folder over HTTP, for example `python3 -m http.server`: a page opened as a file cannot fetch its shaders.
 
 ```bash
 source <emsdk>/emsdk_env.sh          # Emscripten 7.0.5 was used
@@ -239,7 +239,7 @@ cmake --build --preset web           # build/web/examples/21_renderer.html, .js 
 cp build/macOS-release/examples/cooked/shaders.wgsl.rpak build/web/examples/   # its shaders, from a build with RASM_WEBGPU
 ```
 
-The program draws into the page's canvas (`NativeWindowType::CANVAS`). It waits for the GPU and for the next frame, and a page must not block, so the browser suspends it: `-DRASM_WEB_SUSPEND=JSPI` (the default) or `ASYNCIFY`. Example 21 is 0.44 MB with brotli (0.41 the program, 0.03 its JavaScript), and the pack with every shader 3.4 MB. An application links with the options of `examples/CMakeLists.txt`.
+The program draws into the page's canvas (`NativeWindowType::CANVAS`). It waits for the GPU and for the next frame, and a page must not block, so the browser suspends it: `-DRASM_WEB_SUSPEND=JSPI` (the default) or `ASYNCIFY`. Example 21 is 0.44 MB with brotli (0.41 the program, 0.03 its JavaScript), and the pack with every shader 2.2 MB (at brotli's highest level). Safari 26.6 has no JSPI, so a page for it needs `ASYNCIFY`. An application links with the options of `examples/CMakeLists.txt`.
 
 What is different in a page:
 

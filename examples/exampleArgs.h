@@ -203,9 +203,9 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
     if (args.stats != nullptr && args.headless)
     {
         const rasm::FrameStats& stats = engine.getFrameStats();
-        // Frame 0 and the frames before the first readback have no times yet. WebGPU on a Mac has no GPU timers (D82), so
-        // there the list of GPU times stays empty.
-#if defined(__APPLE__)
+        // Frame 0 and the frames before the first readback have no times yet. WebGPU on a Mac and in a page has no GPU
+        // timers (D82), so there the list of GPU times stays empty.
+#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
         const bool hasGpuTimers = args.backend != static_cast<int>(rasm::Backend::WEBGPU);
 #else
         const bool hasGpuTimers = true;
