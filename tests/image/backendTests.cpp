@@ -304,6 +304,12 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
         objects.textureCount = 2;
         if (!objects.textures[0].isValid() || !objects.textures[1].isValid() || !context.fillTexture(objects.textures[0], CHECKER_TEXELS) || !context.fillTexture(objects.textures[1], CORNER_TEXELS))
             return false;
+        // At least its texels, on every backend: a tile streamer's budget counts them (D86).
+        if (context.getTextureMemoryBytes(objects.textures[0]) < sizeof(CHECKER_TEXELS))
+        {
+            std::fprintf(stderr, "error: the checker texture reports %llu bytes of memory.\n", static_cast<unsigned long long>(context.getTextureMemoryBytes(objects.textures[0])));
+            return false;
+        }
         objects.pushConstants.first = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[0], rasm::SamplerType::NEAREST_REPEAT);
         objects.pushConstants.second = context.updateBindlessDescriptorSet(bindlessSet, objects.textures[1], rasm::SamplerType::LINEAR_CLAMP);
         return objects.pushConstants.first != UINT32_MAX && objects.pushConstants.second != UINT32_MAX;

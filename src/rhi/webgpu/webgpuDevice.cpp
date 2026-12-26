@@ -634,6 +634,10 @@ namespace rasm::rhi
             destroyTexture(texture);
             return nullptr;
         }
+        // WebGPU tells no allocation size: the texels', without the driver's padding or compression (D86).
+        for (uint32_t mip = 0; mip < texture->mipLevels; ++mip)
+            texture->memoryBytes += getTextureLevelSize(desc.format, std::max(desc.width >> mip, 1u), std::max(desc.height >> mip, 1u));
+        texture->memoryBytes *= uint64_t{textureDesc.size.depthOrArrayLayers} * textureDesc.sampleCount;
         return texture;
     }
 
