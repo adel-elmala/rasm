@@ -544,11 +544,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install lavapipe
+      # Chrome's own software driver has too few textures for RASM: a small library in its place leads to lavapipe
+      # (tools/web_lavapipe.c).
+      - name: Install lavapipe and lead Chrome to it
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libvulkan-dev
           echo "VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+          cc -shared -fPIC -Wall -o libvk_swiftshader.so tools/web_lavapipe.c
+          sudo cp libvk_swiftshader.so /opt/google/chrome/libvk_swiftshader.so
 
       - uses: actions/download-artifact@v4
         with:
@@ -561,11 +565,11 @@ jobs:
           path: build/web-inputs
 
       - name: Draw the page in Chrome with JSPI
-        run: python3 tools/web_test.py --lavapipe --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/jspi
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/jspi
 
       - name: Draw the page in Chrome with Asyncify
         if: ${{ !cancelled() }}
-        run: python3 tools/web_test.py --lavapipe --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/asyncify
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/asyncify
 
       - name: Upload the page's frames
         if: ${{ failure() }}

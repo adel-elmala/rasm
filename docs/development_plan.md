@@ -94,15 +94,17 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   | How big is the download? | 2.2 MB of shaders and 0.44 MB of program with JSPI, 0.55 with Asyncify (brotli at its highest level) |
   | How fast is a frame, next to the Metal backend on the same Mac? | Chrome 2.0 ms, Dawn without a browser 1.7, RASM's Metal backend 1.4 |
 
-- [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.
-- [ ] Safari: push constants (`B57`), variables (`B58`), and the material's reads (`P56`).
-- [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.
-- [ ] Binding counts that follow the adapter (`D79`).
+- [x] **The decision** (2026-12-26): go on, Chrome first and then Safari.
+- [x] A CI job that draws the page in headless Chrome and compares the frame with the native program's (`tools/web_test.py`). **[CI]**
 - [ ] Assets loaded from URLs in a page.
 - [ ] Reads without a wait (`P43`).
 - [ ] A tile budget that counts textures (`D86`).
-- [ ] A CI job that builds for the web and compares a frame in headless Chrome. **[CI]**
 - [ ] Three live examples on the docs site: a glTF model, a map, a point cloud.
+- [ ] Safari:
+  - [ ] The shaders it refuses: push constants (`B57`) and variables (`B58`).
+  - [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.
+  - [ ] A frame within the limit: the material's reads (`P56`).
+- [ ] Binding counts that follow the adapter (`D79`), for browsers and GPUs with fewer than 39 sampled textures.
 
 **Done when:** the README's first link opens a live scene in Chrome and Safari on the Mac, or the decision to stop is written here with its reasons.
 
