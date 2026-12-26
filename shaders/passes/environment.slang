@@ -59,8 +59,8 @@ void downsampleMain(uint3 id : SV_DispatchThreadID)
     if (id.x >= pc.size || id.y >= pc.size)
         return;
     uint3 s         = uint3(id.xy * 2, id.z);
-    float4 sum      = getStorageImage(pc.source)[s] + getStorageImage(pc.source)[s + uint3(1, 0, 0)] +
-                      getStorageImage(pc.source)[s + uint3(0, 1, 0)] + getStorageImage(pc.source)[s + uint3(1, 1, 0)];
+    float4 sum      = getStorageSource(pc.source)[s] + getStorageSource(pc.source)[s + uint3(1, 0, 0)] +
+                      getStorageSource(pc.source)[s + uint3(0, 1, 0)] + getStorageSource(pc.source)[s + uint3(1, 1, 0)];
     getStorageImage(pc.target)[id] = sum * 0.25;
 }
 
