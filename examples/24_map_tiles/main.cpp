@@ -591,8 +591,11 @@ namespace
     // The fetch came in: the tile's heights, image, material and entity, handed to the streamer, which owns them now.
     void makeTerrainContent(rasm::Engine &engine, rasm::TileStreamer &streamer, const Node &node, TileData &data, rasm::MaterialHandle roadMaterial, rasm::MaterialHandle lakeMaterial)
     {
-        rasm::TextureHandle heights = engine.createTexture({.name = "Tile Heights", .width = HEIGHTS_WIDTH, .height = HEIGHTS_WIDTH, .format = rasm::Format::R16_UNORM, .usage = rasm::TextureUsage::SAMPLED});
-        if (heights.isValid() && !engine.getRenderContext().fillTexture(heights, data.heights.data()))
+        // A browser may have no R16_UNORM (WebGPU's texture-formats-tier1): then the same steps as 32-bit floats.
+        const bool unorm16 = engine.getRenderContext().supportsTextureFormat(rasm::Format::R16_UNORM);
+        const std::vector<float> floats(data.heights.begin(), unorm16 ? data.heights.begin() : data.heights.end());
+        rasm::TextureHandle heights = engine.createTexture({.name = "Tile Heights", .width = HEIGHTS_WIDTH, .height = HEIGHTS_WIDTH, .format = unorm16 ? rasm::Format::R16_UNORM : rasm::Format::R32_SFLOAT, .usage = rasm::TextureUsage::SAMPLED});
+        if (heights.isValid() && !engine.getRenderContext().fillTexture(heights, unorm16 ? static_cast<const void *>(data.heights.data()) : floats.data()))
         {
             engine.destroyTexture(heights);
             heights = {};
