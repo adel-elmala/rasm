@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Direct3D 12 · RASM</title>
-<meta name="description" content="How Direct3D 12 works for a contributor who knows Vulkan: the runtime and the Agility SDK, adapters and WARP, queues, command lists and fences, descriptor heaps, root signatures and direct heap indexing, enhanced barriers, pipeline states, ExecuteIndirect and its command signatures, the DXGI flip-model swapchain, validation, and RASM's D3D12 backend.">
+<meta name="description" content="How Direct3D 12 works for a reader who knows Vulkan or C++: the runtime and the Agility SDK, adapters and WARP, command lists and fences, descriptor heaps and the root signature, buffer views and memory heaps, enhanced barriers, pipeline states, ExecuteIndirect, the DXGI swapchain, validation, and RASM's D3D12 backend.">
 <meta name="rasm-sources" content="src/rhi/d3d12/d3d12Types.h src/rhi/d3d12/d3d12Device.h src/rhi/d3d12/d3d12Device.cpp src/rhi/d3d12/d3d12CommandBuffer.h src/rhi/d3d12/d3d12CommandBuffer.cpp src/rhi/d3d12/d3d12Queue.h src/rhi/d3d12/d3d12Queue.cpp src/rhi/d3d12/d3d12Swapchain.h src/rhi/d3d12/d3d12Swapchain.cpp src/rhi/d3d12/d3d12DescriptorHeap.h src/rhi/d3d12/d3d12DescriptorHeap.cpp src/rhi/d3d12/d3d12PipelineCache.h src/rhi/d3d12/d3d12PipelineCache.cpp src/rhi/d3d12/d3d12Utils.h src/rhi/d3d12/d3d12Utils.cpp src/rhi/device.h src/rhi/device.cpp src/rhi/renderContext.cpp shaders/lib/gpuPtr.slang CMakeLists.txt src/CMakeLists.txt cmake/RasmRuntimeDlls.cmake cmake/RasmInstall.cmake cmake/rasmConfig.cmake.in vcpkg.json tests/image/backendTests.cpp tests/image/imageTests.cpp tools/image_tests.py">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -33,26 +33,28 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Direct3D 12</h1>
-<p class="lead">Direct3D 12 (D3D12) is Microsoft's explicit graphics API, on Windows and Xbox. It has the same parts as Vulkan, with other names and a few real differences: how a program gets the runtime, how shaders find their resources, and how barriers are written. This page explains D3D12 for a reader who knows Vulkan. The <a href="#in-rasm">last part</a> shows RASM's D3D12 backend.</p>
+<p class="lead">Direct3D 12 (D3D12) is Microsoft's explicit graphics API, for Windows and Xbox. It has the same parts as Vulkan, with other names and a few real differences: how a program gets the runtime, how shaders find their resources, and how a GPU buffer of draws is described. This page explains it for a reader who knows Vulkan or C++. The <a href="#in-rasm">last part</a> shows RASM's D3D12 backend.</p>
+
+<div class="before">
+  <p><b>This page answers</b> If you know the ideas of a modern graphics API, what do you have to learn anew for D3D12, and which mistakes wait there for a program that comes from Vulkan?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, for the parts that all graphics APIs share. <a href="bindless.html">Bindless</a> and <a href="gpu-sync.html">GPU synchronization</a> explain the two ideas that this page translates most.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>The runtime is two DLLs. <samp>d3d12.dll</samp> comes with Windows; the real work is in <samp>D3D12Core.dll</samp>. A program can bring a newer one, the <b>Agility SDK</b>, beside its files.</li>
-    <li><b>DXGI</b> lists the adapters: GPUs, and <b>WARP</b>, a D3D12 rasterizer that runs on the CPU.</li>
-    <li>A <b>command list</b> records into a <b>command allocator</b>'s memory. A queue runs lists. A <b>fence</b> is a 64-bit counter, like a Vulkan timeline semaphore.</li>
-    <li>Shaders find resources through <b>descriptor heaps</b>: big arrays of small records. With shader model 6.6 a shader indexes the heap directly. The <b>root signature</b> holds the few values a draw passes, such as root constants.</li>
-    <li><b>Enhanced barriers</b> name layout, sync and access, like Vulkan's barriers. The older <b>resource states</b> mixed all three into one name.</li>
-    <li><b>ExecuteIndirect</b> runs draws or dispatches that a buffer holds. A <b>command signature</b> says what one record holds; an <b>incrementing constant</b> gives each draw its index in the call.</li>
-    <li>The window gets a <b>DXGI flip-model swapchain</b>. Its buffers are UNORM; an <b>sRGB view</b> does the sRGB encoding.</li>
+    <li>The runtime is a DLL that a program can bring with it: the <b>Agility SDK</b>.</li>
+    <li>A <b>command list</b> records into a <b>command allocator</b>. A <b>fence</b> is a counter that grows, like a Vulkan timeline semaphore.</li>
+    <li>Shaders find resources in <b>descriptor heaps</b>: arrays of small records, read by index. The <b>root signature</b> lists the few values that a draw passes itself.</li>
+    <li><b>Enhanced barriers</b> name layout, sync and access, as Vulkan does.</li>
+    <li><b>ExecuteIndirect</b> runs draws or dispatches from a buffer. A <b>command signature</b> says what one record in the buffer holds.</li>
+    <li>The window's images come from <b>DXGI</b>. They are UNORM memory, and an <b>sRGB view</b> encodes the colors.</li>
   </ul>
 </div>
 
 <h2 id="runtime"><span class="n">1</span>Getting a runtime</h2>
 
-<p>A Vulkan program finds the driver through the loader (see <a href="vulkan-loader.html">the Vulkan loader</a>). D3D12 has a similar split. <samp>d3d12.dll</samp> in the system folder is only a small front. It loads <samp>D3D12Core.dll</samp>, which holds the runtime: the API's checks, the shader model rules, the barrier code. The GPU driver sits below that.</p>
-
-<p>Windows updates bring a new <samp>D3D12Core.dll</samp> only now and then. New features (enhanced barriers, new shader models) come first in the <b>Agility SDK</b>: a <samp>D3D12Core.dll</samp> the program ships in its own folder. The question is how <samp>d3d12.dll</samp> learns to load that copy instead of the system's.</p>
+<p>The file <samp>d3d12.dll</samp> in Windows is only a small front. It loads <samp>D3D12Core.dll</samp>, which holds the runtime: the checks, the rules for shaders, the barrier code. The GPU's driver sits below that. Windows gets a new runtime only now and then. New features come first in the <b>Agility SDK</b>: a <samp>D3D12Core.dll</samp> that a program ships in its own folder. How does <samp>d3d12.dll</samp> know which one to load?</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 320" role="img" aria-label="A program calls d3d12.dll in the system folder. d3d12.dll loads one D3D12Core.dll, in one of three ways. With nothing asked, the system's copy, the runtime this Windows has. When the .exe exports D3D12SDKVersion and D3D12SDKPath, the copy in the exe's D3D12 folder. Through a device factory made with D3D12GetInterface and CreateDeviceFactory, the copy in any folder the code names, from any module.">
@@ -81,33 +83,17 @@
     <rect x="420" y="224" width="320" height="68" rx="6" class="gpu"/>
     <rect x="420" y="224" width="320" height="68" rx="6" class="hot"/>
     <text x="436" y="246" class="title">&lt;any folder&gt;\D3D12Core.dll</text>
-    <text x="436" y="266" class="small">a device factory: D3D12GetInterface, CreateDeviceFactory</text>
+    <text x="436" y="266" class="small">a device factory: CreateDeviceFactory</text>
     <text x="436" y="282" class="small t-faint">from any module, at run time, with a path</text>
   </svg>
   <figcaption>One <samp>d3d12.dll</samp>, three ways to pick the runtime under it. The version number in the export or the factory call must match the <samp>D3D12Core.dll</samp> in the folder, or the device is not made.</figcaption>
 </figure>
 
-<div class="split">
-  <div>
-    <h4>The export</h4>
-    <p>The program's <samp>.exe</samp> exports two variables: <code>D3D12SDKVersion</code> (the SDK's number, such as 619) and <samp>D3D12SDKPath</samp> (a folder, such as <samp>.\D3D12\</samp>). <samp>d3d12.dll</samp> reads them from the process's executable when it loads.</p>
-    <p class="cost"><b>But:</b> a DLL or a static library can't do it for the program that uses it. The application must add the exports itself.</p>
-  </div>
-  <div>
-    <h4>The device factory</h4>
-    <p>The code asks <code>D3D12GetInterface</code> for <code>CLSID_D3D12SDKConfiguration</code>, then calls <code>ID3D12SDKConfiguration1::CreateDeviceFactory</code> with the version and a folder. Devices made by that factory use that runtime.</p>
-    <p class="cost"><b>Needs:</b> a Windows new enough to have the call (Windows 11, or Windows 10 with its 2023 updates).</p>
-  </div>
-</div>
-
-<div class="callout">
-  <strong>The debug layer comes with it</strong>
-  <p>The Agility SDK has its own debug layer, <samp>d3d12SDKLayers.dll</samp>, in the same folder. With a factory, the debug settings are the factory's too: they are set on it before the device is made.</p>
-</div>
+<p>The <b>export</b> is a pair of variables in the <samp>.exe</samp>: the SDK's number (such as 619) and a folder. It is simple, but a library cannot do it for the program that uses it. The <b>device factory</b> is code: any DLL or library can ask for a runtime by its number and folder. It needs Windows 11, or a Windows 10 with its 2023 updates.</p>
 
 <h2 id="adapters"><span class="n">2</span>Adapters and WARP</h2>
 
-<p>D3D12 makes a device on an <b>adapter</b>, and <b>DXGI</b> (DirectX Graphics Infrastructure) lists the adapters. DXGI is the part of Windows that knows the GPUs, the screens and the swapchains. <code>EnumAdapterByGpuPreference</code> lists them fastest first. A program tries each one, makes a device, and asks it what it has with <code>CheckFeatureSupport</code>.</p>
+<p>An <b>adapter</b> is a GPU, or a program that acts like one. <b>DXGI</b>, the part of Windows that knows the GPUs and the screens, lists them. D3D12 asks questions in another order than Vulkan: the program first makes a <b>device</b> on an adapter, and then asks the device what it can do. If a needed feature is missing, it tries the next adapter.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="A table of four adapters against four checks. A discrete GPU with a new driver passes feature level 12.0, shader model 6.6, resource binding tier 3 and enhanced barriers, and is used. An integrated GPU with an old driver lacks enhanced barriers and is skipped. Windows' own WARP lacks shader model 6.6 and enhanced barriers. WARP from the NuGet package passes all four, when asked for.">
@@ -150,19 +136,14 @@
     <rect x="605" y="198" width="70" height="28" rx="4" class="ok"/><text x="640" y="217" class="mid small">yes</text>
     <text x="740" y="217" class="end small t-hot">for tests</text>
   </svg>
-  <figcaption>A device is made first, then asked. An adapter that lacks a feature the program needs is skipped, and the program says which feature it lacked. <code>EnumWarpAdapter</code> gives the WARP adapter.</figcaption>
+  <figcaption>A device is made first, then asked. An adapter that lacks a feature the program needs is skipped, and the program says which feature it lacked.</figcaption>
 </figure>
 
-<p><b>WARP</b> (Windows Advanced Rasterization Platform) is a full D3D12 device that runs on the CPU. Like Mesa's lavapipe for Vulkan, it gives the same pixels on any machine, and test machines with no GPU can run it (see <a href="image-tests.html">image tests</a>). Windows has a WARP in <samp>System32</samp>, but it is as old as the Windows. A newer one comes as the <samp>Microsoft.Direct3D.WARP</samp> NuGet package. D3D12 uses whichever <samp>d3d10warp.dll</samp> is already loaded, so a program that wants the package's copy loads it by its full path before it makes the device.</p>
+<p><b>WARP</b> is Microsoft's D3D12 device that runs on the CPU. It gives test machines without a GPU a way to run the program (<a href="image-tests.html">image tests</a>). The WARP inside Windows is as old as that Windows. A newer one comes as a NuGet package, for tests only. D3D12 uses the <samp>d3d10warp.dll</samp> that is already loaded, so the program loads the package's file first.</p>
 
-<div class="callout warn">
-  <strong>WARP is for tests</strong>
-  <p>The NuGet package's license allows it for testing, not for shipping with a product. A test script downloads it and checks its hash, as it would any tool.</p>
-</div>
+<h2 id="timeline"><span class="n">3</span>Command lists and fences</h2>
 
-<h2 id="timeline"><span class="n">3</span>Queues, command lists and fences</h2>
-
-<p>Commands are recorded and run the same way as in Vulkan. Only the names change, and one thing moves: a D3D12 submit does not carry its waits and its signal. They are separate calls on the queue, in order.</p>
+<p>Commands are recorded and run as in Vulkan. One thing moves: a submit does not carry its waits and signals. They are calls of their own on the queue, in order.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the CPU</span>
@@ -219,21 +200,18 @@
 <div class="table-wrap">
 <table>
   <tr><th>Job</th><th>Vulkan</th><th>Direct3D 12</th></tr>
-  <tr><td>Memory that commands are recorded into</td><td><code>VkCommandPool</code></td><td><code>ID3D12CommandAllocator</code>: reset as a whole, only when the GPU is done with every list recorded into it</td></tr>
-  <tr><td>The recorder</td><td><code>VkCommandBuffer</code></td><td><samp>ID3D12GraphicsCommandList</samp> (newest: <code>ID3D12GraphicsCommandList7</code>): <code>Reset</code> with an allocator, record, <code>Close</code></td></tr>
-  <tr><td>Run it</td><td><code>vkQueueSubmit2</code>, with waits and signals inside</td><td><code>ExecuteCommandLists</code>; then <code>Signal</code> on the queue, as its own call</td></tr>
-  <tr><td>A counter that grows</td><td>timeline semaphore</td><td><code>ID3D12Fence</code>; every D3D12 fence is a counter</td></tr>
-  <tr><td>The CPU waits</td><td><code>vkWaitSemaphores</code></td><td><code>SetEventOnCompletion</code> (with an event, or none to block), <code>GetCompletedValue</code> to look</td></tr>
-  <tr><td>A queue waits</td><td>a wait in the submit</td><td><code>ID3D12CommandQueue::Wait</code>, before the <code>ExecuteCommandLists</code> it holds back</td></tr>
-  <tr><td>A lost device</td><td><samp>VK_ERROR_DEVICE_LOST</samp></td><td><code>DXGI_ERROR_DEVICE_REMOVED</code>; every fence then reads <samp>UINT64_MAX</samp>; <code>GetDeviceRemovedReason</code> says why</td></tr>
+  <tr><td>The memory behind the commands</td><td><code>VkCommandPool</code></td><td><code>ID3D12CommandAllocator</code>. Reset it only when the GPU is done with every list in it</td></tr>
+  <tr><td>The recorder</td><td><code>VkCommandBuffer</code></td><td>a command list, such as <code>ID3D12GraphicsCommandList7</code></td></tr>
+  <tr><td>Run it</td><td><code>vkQueueSubmit2</code></td><td><code>Wait</code>, <code>ExecuteCommandLists</code>, <code>Signal</code> on the queue</td></tr>
+  <tr><td>The CPU waits</td><td><code>vkWaitSemaphores</code></td><td><code>SetEventOnCompletion</code> on an <code>ID3D12Fence</code></td></tr>
 </table>
 </div>
 
-<p>The queue types are the same three: <b>direct</b> (graphics, compute and copy), <b>compute</b>, and <b>copy</b>. See <a href="frames-in-flight.html">frames in flight</a> for the counter idea, and <a href="async-compute.html">async compute</a> for more queues.</p>
+<p>There are three kinds of queue: <b>direct</b> (everything), <b>compute</b> and <b>copy</b>. <a href="frames-in-flight.html">Frames in flight</a> explains the counter idea, and <a href="async-compute.html">async compute</a> why you may want more queues.</p>
 
 <h2 id="heaps"><span class="n">4</span>Descriptor heaps and the root signature</h2>
 
-<p>A shader needs to know where a texture is, its format and its size. A <b>descriptor</b> is that small record: a <b>view</b> of a resource (a shader resource view, SRV; an unordered access view, UAV, for writes; a constant buffer view, CBV) or a sampler. D3D12 keeps descriptors in <b>descriptor heaps</b>: plain arrays of slots, each slot one descriptor, found by its index.</p>
+<p>A shader must know where a texture is, its format and its size. A <b>descriptor</b> is that small record. D3D12 has four kinds that a shader uses: an <b>SRV</b> (shader resource view, to read), a <b>UAV</b> (unordered access view, to read and write), a <b>CBV</b> (constant buffer view) and a <b>sampler</b>. They live in <b>descriptor heaps</b>, which are plain arrays. A slot is found by its number.</p>
 
 <div class="legend">
   <span><i class="mem"></i>a slot that holds a descriptor</span>
@@ -242,13 +220,13 @@
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 390" role="img" aria-label="Four descriptor heaps drawn as rows of numbered slots. The CBV, SRV and UAV heap and the sampler heap are shader-visible; the render target view heap and the depth stencil view heap are not. A shader reads ResourceDescriptorHeap at index 5, a texture's view, and SamplerDescriptorHeap at index 1, a sampler. On the left, the root signature: 4 root constants at b0, 2 root constants at b1, and the two flags that let the shader index both heaps directly.">
+  <svg viewBox="0 0 760 390" role="img" aria-label="Four descriptor heaps drawn as rows of numbered slots. The CBV, SRV and UAV heap and the sampler heap are shader-visible; the render target view heap and the depth stencil view heap are not. A shader reads ResourceDescriptorHeap at index 5, a texture's view, and SamplerDescriptorHeap at index 1, a sampler. On the left, the root signature: 4 root constants, a root descriptor, and the two flags that let the shader index both heaps directly.">
     <rect x="20" y="20" width="200" height="150" rx="6" class="cpu"/>
     <text x="120" y="42" class="mid title">root signature</text>
     <rect x="34" y="54" width="172" height="28" rx="4" class="box"/>
-    <text x="120" y="73" class="mid small">b0: 4 root constants (16 B)</text>
+    <text x="120" y="73" class="mid small">4 root constants (16 bytes)</text>
     <rect x="34" y="88" width="172" height="28" rx="4" class="box"/>
-    <text x="120" y="107" class="mid small">b1: 2 root constants (8 B)</text>
+    <text x="120" y="107" class="mid small">a root descriptor (address)</text>
     <text x="120" y="136" class="mid small">flags: both heaps</text>
     <text x="120" y="152" class="mid small">directly indexed</text>
 
@@ -279,8 +257,8 @@
     <rect x="250" y="232" width="490" height="62" rx="31" class="shader"/>
     <text x="495" y="258" class="mid mono">ResourceDescriptorHeap[5]</text>
     <text x="495" y="278" class="mid mono">SamplerDescriptorHeap[1]</text>
-    <line x1="528" y1="232" x2="528" y2="84" class="arrow shader" marker-end="url(#ah-shader)"/>
-    <line x1="334" y1="236" x2="334" y2="178" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <line x1="532" y1="232" x2="532" y2="84" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <line x1="340" y1="232" x2="340" y2="178" class="arrow shader" marker-end="url(#ah-shader)"/>
     <text x="320" y="216" class="end small t-shader">shader model 6.6: the shader indexes the heap</text>
 
     <text x="20" y="318" class="title">render target views</text>
@@ -292,37 +270,61 @@
     <text x="510" y="342" class="small">a render pass names these by</text>
     <text x="510" y="358" class="small">their CPU address</text>
   </svg>
-  <figcaption>A command list has one CBV/SRV/UAV heap and one sampler heap set at a time (<code>SetDescriptorHeaps</code>). Render target and depth views never reach a shader, so their heaps stay on the CPU.</figcaption>
+  <figcaption>A command list uses one resource heap and one sampler heap at a time. Render target and depth views never reach a shader, so their heaps stay on the CPU.</figcaption>
 </figure>
 
-<p>The <b>root signature</b> is a pipeline's list of inputs. It can hold <b>root constants</b> (32-bit values set on the command list, like Vulkan's push constants), <b>root descriptors</b> (one buffer's GPU address) and <b>descriptor tables</b> (a range of heap slots). Its whole size is at most 64 words, so it holds only what changes per draw.</p>
+<p>The <b>root signature</b> is the list of what a draw passes itself, at most 64 words of 32 bits. It can hold <b>root constants</b> (like push constants), <b>root descriptors</b> (the address of one buffer) and <b>descriptor tables</b> (a range of heap slots).</p>
 
-<p>Before shader model 6.6, a shader saw only the tables its root signature named. Since 6.6, with the flags <code>D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED</code> and its sampler twin, a shader reads any slot as <code>ResourceDescriptorHeap</code>[<var>i</var>] and <code>SamplerDescriptorHeap</code>[<var>j</var>]. That is full <a href="bindless.html">bindless</a>: one root signature for every pipeline, and the indices travel in buffers or root constants. It needs <b>resource binding tier 3</b>.</p>
+<p>Since shader model 6.6, a shader does not need the tables. It reads any slot as <samp>ResourceDescriptorHeap[i]</samp> and <samp>SamplerDescriptorHeap[j]</samp>. That is <a href="bindless.html">bindless</a>: one root signature serves every pipeline, and the numbers travel in buffers or root constants.</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Idea</th><th>Vulkan</th><th>Direct3D 12</th></tr>
-  <tr><td>Where descriptors live</td><td>descriptor sets, from a pool</td><td>descriptor heaps; slots by index</td></tr>
-  <tr><td>Their shape</td><td>a set layout per set, a pipeline layout of sets</td><td>the root signature</td></tr>
-  <tr><td>Bind for a draw</td><td><code>vkCmdBindDescriptorSets</code>, per set</td><td><code>SetDescriptorHeaps</code> once per command list; tables or nothing per draw</td></tr>
-  <tr><td>Small per-draw values</td><td>push constants, <code>vkCmdPushConstants</code></td><td>root constants, <code>SetGraphicsRoot32BitConstants</code></td></tr>
-  <tr><td>Bindless</td><td>a large array binding, descriptor indexing</td><td><code>ResourceDescriptorHeap</code>, shader model 6.6</td></tr>
-  <tr><td>Sampler with texture</td><td>can be one combined descriptor</td><td>always two: a view and a sampler, in two heaps</td></tr>
-  <tr><td>Buffers in shaders</td><td>can be raw addresses (<a href="device-addresses.html">device addresses</a>)</td><td>a view in the heap; a raw view reads bytes at an offset (<a href="portable-gpu-references.html">portable GPU references</a>)</td></tr>
+  <tr><td>Where descriptors live</td><td>descriptor sets, from a pool</td><td>descriptor heaps, slots by number</td></tr>
+  <tr><td>What a pipeline expects</td><td>a pipeline layout</td><td>a root signature</td></tr>
+  <tr><td>Small values per draw</td><td>push constants</td><td>root constants</td></tr>
+  <tr><td>A texture and its sampler</td><td>can be one descriptor</td><td>always two, in two heaps</td></tr>
+  <tr><td>A buffer in a shader</td><td>can be a plain address (<a href="device-addresses.html">device addresses</a>)</td><td>a descriptor, and a byte offset in it</td></tr>
 </table>
 </div>
 
-<h3>One index for a texture and its sampler</h3>
+<h2 id="example"><span class="n">5</span>Worked example: two slots in one number</h2>
 
-<p>A material stores one 32-bit number per texture. D3D12 needs two slots: the texture's view and its sampler. A sampler heap holds at most 2048 samplers, so the two fit in one number: the texture's heap slot in bits 0 to 15, the sampler's in bits 16 to 31. The shader splits it again with <samp>index &amp; 0xFFFF</samp> and <samp>index &gt;&gt; 16</samp>.</p>
+<p>A material stores one 32-bit number for each texture. D3D12 needs two: the slot of the texture and the slot of its sampler. A sampler heap has at most 2048 slots, so a common trick puts both into one number. Say that the texture is in slot 5 and its sampler in slot 2:</p>
 
-<figure class="lab" data-lab="d3d12-texture-index" data-title="Pack a texture and its sampler into one index">
-  <figcaption>Move the texture's slot and the sampler's slot and watch the 32 bits. Then give the texture a slot above 65535: it needs a 17th bit, which lands in the sampler's half, and the shader reads the wrong texture with the wrong sampler.</figcaption>
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="The CPU packs texture slot 5 and sampler slot 2 into one number: 2 times 65,536 plus 5 is 131,077, or 0x00020005. The shader takes the low 16 bits, 5, for the resource heap, and the high 16 bits, 2, for the sampler heap.">
+    <text x="20" y="24" class="small title">the CPU packs</text>
+    <rect x="20" y="36" width="170" height="38" rx="4" class="accent"/><text x="105" y="60" class="mid small">sampler slot 2</text>
+    <rect x="20" y="84" width="170" height="38" rx="4" class="mem"/><text x="105" y="108" class="mid small">texture slot 5</text>
+    <path d="M190,55L246,72" class="arrow" marker-end="url(#ah)"/><path d="M190,103L246,87" class="arrow" marker-end="url(#ah)"/>
+    <text x="250" y="24" class="small title">one 32-bit number</text>
+    <rect x="250" y="60" width="130" height="38" class="accent"/><text x="315" y="84" class="mid mono">0002</text>
+    <rect x="380" y="60" width="130" height="38" class="mem"/><text x="445" y="84" class="mid mono">0005</text>
+    <text x="315" y="118" class="mid small">bits 31 to 16</text><text x="445" y="118" class="mid small">bits 15 to 0</text>
+    <text x="380" y="150" class="mid small mono">2 × 65,536 + 5 = 131,077</text>
+    <path d="M510,70H566" class="arrow shader" marker-end="url(#ah-shader)"/><path d="M510,90L566,116" class="arrow shader" marker-end="url(#ah-shader)"/>
+    <text x="570" y="24" class="small title">the shader splits</text>
+    <rect x="570" y="44" width="170" height="44" rx="4" class="shader"/><text x="655" y="62" class="mid small mono">index &gt;&gt; 16</text><text x="655" y="79" class="mid small">= 2, the sampler</text>
+    <rect x="570" y="98" width="170" height="44" rx="4" class="shader"/><text x="655" y="116" class="mid small mono">index &amp; 0xFFFF</text><text x="655" y="133" class="mid small">= 5, the texture</text>
+    <text x="380" y="192" class="mid small">each half has 16 bits, so each slot must be less than 65,536</text>
+  </svg>
+  <figcaption>One number in the material, two heaps in the shader.</figcaption>
 </figure>
 
-<h3>Buffers: two views, and a read after a write</h3>
+<ol class="steps">
+  <li><b>Pack.</b> 2 × 65,536 + 5 = 131,077, or <samp>0x00020005</samp> in hexadecimal. There you can read both halves.</li>
+  <li><b>Split.</b> The low 16 bits give 5, and the high 16 bits give 2.</li>
+  <li><b>The limit.</b> Texture slot 65,541 needs a 17th bit. That bit falls into the sampler's half. The shader then reads texture 5 again, and with sampler 3.</li>
+</ol>
 
-<p>A shader reaches a buffer through a <b>raw view</b>, which reads and writes bytes at an offset. There are two kinds. An <b>SRV</b> is read-only, and its loads may go through a read-only cache path. A <b>UAV</b> also stores and runs atomics. A buffer a shader both reads and writes gets both, in two slots side by side, so one heap index names the pair (<a href="portable-gpu-references.html">portable GPU references</a>).</p>
+<figure class="lab" data-lab="d3d12-texture-index" data-title="Pack a texture and its sampler">
+  <figcaption>The lab starts with slots 5 and 2. Move both slots, and look at the bits and at what the shader reads.</figcaption>
+</figure>
+
+<h2 id="buffers"><span class="n">6</span>Buffers: two views, four kinds of memory</h2>
+
+<p>A shader that computes its own offsets uses a <b>raw view</b> of a buffer: bytes, read at an offset. A buffer that shaders also write often has two, an SRV and a UAV. They look at the same memory, but the GPU may read them through different caches. That matters inside one dispatch:</p>
 
 <div class="split">
   <div class="bad">
@@ -336,7 +338,7 @@
       <text x="160" y="134" class="mid small t-bad">the read-only path missed the write</text>
     </svg>
     <h4>Load through the SRV</h4>
-    <p>Fine for what an earlier dispatch wrote, past a barrier. Not for what this one wrote: the SRV's loads need not see the UAV's stores of the same dispatch, by the same thread or another.</p>
+    <p>Right for what an earlier dispatch wrote, after a barrier. Wrong for what this dispatch wrote: the read-only path need not see it.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 150" role="img" aria-label="The same dispatch, but the load goes through the UAV too, and reads 7.">
@@ -349,17 +351,30 @@
       <text x="160" y="134" class="mid small t-ok">one view for the write and the read</text>
     </svg>
     <h4>Load through the UAV</h4>
-    <p>A load of data the same dispatch wrote goes through the writable view, which sees its stores (with a barrier between threads, as on any API).</p>
+    <p>One path for the write and the read. Between threads you still need a barrier in the shader, as on any API.</p>
   </div>
 </div>
 
-<p>The read-only path is not always the fast one either. On NVIDIA's D3D12 driver, a loop whose loads depend on each other (a cluster's light index, then that light) ran 3 times as long through the SRV as through the UAV. A shader that reads every buffer through its UAV sees every write and loses nothing; one that reads data every thread reads alike, such as a frame's constants, reads it fastest from a <b>constant buffer</b>.</p>
+<p>When you make a buffer, you choose its memory by a <b>heap type</b>. This is a <i>memory</i> heap: it has nothing to do with a descriptor heap.</p>
 
-<p>Not every heap takes a UAV. A buffer the CPU writes lives in an <b>upload heap</b>, one it reads in a <b>readback heap</b>, and neither allows unordered access. A <b>custom heap</b> names the same memory (write-combined or cached system memory) and allows it, so a compute pass can write a buffer the CPU then reads. GPUs whose whole video memory the CPU can reach also offer a <b>GPU upload heap</b>: video memory the CPU writes.</p>
+<figure class="diagram">
+  <svg viewBox="0 0 760 178" role="img" aria-label="Four heap types. Upload and readback heaps are system memory: the CPU writes the first and reads the second, and the GPU reaches both over the PCIe bus. The default heap is video memory that only the GPU reaches. The GPU upload heap is video memory that the CPU can write, on machines with resizable BAR.">
+    <rect x="20" y="24" width="336" height="136" rx="6" class="zone"/><text x="188" y="46" class="mid small title">system memory</text>
+    <rect x="404" y="24" width="336" height="136" rx="6" class="zone"/><text x="572" y="46" class="mid small title">video memory</text>
+    <line x1="380" y1="20" x2="380" y2="146" class="grid dashed"/><text x="380" y="166" class="mid small t-faint">PCIe</text>
+    <rect x="34" y="60" width="150" height="84" rx="6" class="cpu"/><text x="109" y="86" class="mid title">upload</text><text x="109" y="108" class="mid small">the CPU writes,</text><text x="109" y="124" class="mid small">the GPU copies</text>
+    <rect x="192" y="60" width="150" height="84" rx="6" class="cpu"/><text x="267" y="86" class="mid title">readback</text><text x="267" y="108" class="mid small">the GPU copies,</text><text x="267" y="124" class="mid small">the CPU reads</text>
+    <rect x="418" y="60" width="150" height="84" rx="6" class="gpu"/><text x="493" y="86" class="mid title">default</text><text x="493" y="108" class="mid small">only the GPU,</text><text x="493" y="124" class="mid small">the fastest</text>
+    <rect x="576" y="60" width="150" height="84" rx="6" class="gpu"/><text x="651" y="86" class="mid title">GPU upload</text><text x="651" y="108" class="mid small">the CPU writes here;</text><text x="651" y="124" class="mid small">needs resizable BAR</text>
+  </svg>
+  <figcaption><b>Resizable BAR</b> is a setting of the PC that lets the CPU reach all of the video memory (<a href="gpu-memory.html">GPU memory</a>). Without it, D3D12 has no GPU upload heap.</figcaption>
+</figure>
 
-<h2 id="barriers"><span class="n">5</span>Barriers: resource states and enhanced barriers</h2>
+<p>Shaders cannot write to an upload or a readback heap. A <b>custom heap</b> names the same system memory and allows it.</p>
 
-<p>D3D12 has two barrier APIs. The old one names a <b>resource state</b> before and after, such as <samp>D3D12_RESOURCE_STATE_RENDER_TARGET</samp> to <samp>D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE</samp>. One state stands for three things at once, and the runtime guesses the rest. <b>Enhanced barriers</b> (<code>Barrier</code>, from the Agility SDK) write the three things out, like Vulkan's <code>VkImageMemoryBarrier2</code>.</p>
+<h2 id="barriers"><span class="n">7</span>Barriers: old states and enhanced barriers</h2>
+
+<p>A barrier answers three questions: which work waits for which, which caches must be emptied, and how is the texture arranged in memory? D3D12's older barrier hides all three behind one name, a <b>resource state</b>. <b>Enhanced barriers</b> write them out, as Vulkan does.</p>
 
 <div class="split">
   <div class="bad">
@@ -373,7 +388,7 @@
       <text x="160" y="122" class="mid small t-bad">the runtime decides</text>
     </svg>
     <h4>Resource states (legacy)</h4>
-    <p><samp>ResourceBarrier</samp> with a state before and after. Short to write. But the runtime picks the wait and the cache work from the two names, and may do more than needed: there is no way to say "only this stage waits".</p>
+    <p>Short to write. But the runtime chooses the wait and the cache work from two names, and may do more than you need.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="An enhanced barrier: three rows, layout, sync and access, each with a before and an after value.">
@@ -390,16 +405,16 @@
       <text x="160" y="134" class="mid small t-ok">each part said, nothing guessed</text>
     </svg>
     <h4>Enhanced barriers</h4>
-    <p><code>Barrier</code> takes groups of <code>D3D12_TEXTURE_BARRIER</code>, buffer and global barriers. A program that already writes Vulkan barriers maps each field one to one.</p>
+    <p>A program that already writes Vulkan barriers can translate them field by field.</p>
   </div>
 </div>
 
-<p>Follow one texture through a frame: a pass draws into it, the next pass samples it. The barrier sits between them on the command list.</p>
+<p>One texture in a frame: a pass draws into it, and the next pass samples it.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="Time goes right. Pass 1 draws into the texture. A barrier follows, then pass 2 samples it. Below the barrier, two boxes: before, with layout RENDER_TARGET, sync RENDER_TARGET and access RENDER_TARGET; after, with layout SHADER_RESOURCE, sync ALL_SHADING and access SHADER_RESOURCE. Pass 2's shading waits for pass 1's render target writes, the writes are made visible, and the texture's memory is put in the layout for sampling.">
     <line x1="20" y1="104" x2="740" y2="104" class="arrow" marker-end="url(#ah)"/>
-    <text x="740" y="96" class="end small t-faint">command list order</text>
+    <text x="740" y="20" class="end small t-faint">command list order →</text>
     <rect x="20" y="30" width="250" height="56" rx="6" class="gpu"/>
     <text x="145" y="54" class="mid title">pass 1</text>
     <text x="145" y="72" class="mid small">draws into the texture</text>
@@ -424,36 +439,14 @@
     <text x="406" y="228" class="small">AccessAfter</text><text x="520" y="228" class="mono">SHADER_RESOURCE</text>
     <text x="380" y="278" class="mid small">layout: how the memory is arranged · sync: which work waits for which · access: which caches</text>
   </svg>
-  <figcaption>The same three questions as a Vulkan image barrier (<a href="gpu-sync.html">GPU synchronization</a>). Every name above starts with <samp>D3D12_BARRIER_LAYOUT_</samp>, <samp>D3D12_BARRIER_SYNC_</samp> or <samp>D3D12_BARRIER_ACCESS_</samp>.</figcaption>
+  <figcaption>Sync is Vulkan's stage mask, access is its access mask, and layout is its image layout.</figcaption>
 </figure>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Part</th><th>Vulkan (synchronization 2)</th><th>D3D12 enhanced barrier</th></tr>
-  <tr><td>The call</td><td><code>vkCmdPipelineBarrier2</code></td><td><code>Barrier</code> with barrier groups</td></tr>
-  <tr><td>Wait for, block</td><td>src / dst stage mask</td><td><samp>SyncBefore</samp> / <samp>SyncAfter</samp></td></tr>
-  <tr><td>Caches</td><td>src / dst access mask</td><td><samp>AccessBefore</samp> / <samp>AccessAfter</samp>; <samp>NO_ACCESS</samp> for none</td></tr>
-  <tr><td>Image layout</td><td>old / new layout</td><td><samp>LayoutBefore</samp> / <samp>LayoutAfter</samp></td></tr>
-  <tr><td>Throw the contents away</td><td>old layout <code>VK_IMAGE_LAYOUT_UNDEFINED</code></td><td><samp>LayoutBefore</samp> <samp>UNDEFINED</samp></td></tr>
-  <tr><td>Which mips and layers</td><td>subresource range</td><td><samp>Subresources</samp>: first mip, mip count, first slice, slice count, planes</td></tr>
-  <tr><td>Ready for the screen</td><td><samp>PRESENT_SRC_KHR</samp> layout</td><td><samp>PRESENT</samp> layout, sync <samp>NONE</samp></td></tr>
-</table>
-</div>
+<p>A <b>texture barrier</b> has all three parts. A buffer has no layout, so a <b>global barrier</b> with only sync and access is enough for it, like <code>VkMemoryBarrier2</code>. When a texture takes over the memory of another one (<a href="memory-aliasing.html">memory aliasing</a>), its first barrier starts from the layout <samp>UNDEFINED</samp>. A render target must then also be cleared or discarded, because the old bytes mean nothing to it.</p>
 
-<div class="callout">
-  <strong>A resource starts in a layout</strong>
-  <p>With enhanced barriers, a texture is made with its first layout named (<samp>CreateCommittedResource3</samp> and its siblings take one). A buffer has no layout, only sync and access.</p>
-</div>
+<h2 id="pipelines"><span class="n">8</span>Pipeline states</h2>
 
-<h3>Global barriers, and textures placed over others</h3>
-
-<p>A buffer has no layout, so a barrier between two passes that write and read buffers needs no resource: a <b>global barrier</b> (<samp>D3D12_GLOBAL_BARRIER</samp>) names only the sync and the access, like Vulkan's <code>VkMemoryBarrier2</code>. It can't name a layout, so render target and depth accesses, which need one, go in texture barriers.</p>
-
-<p>A <b>placed resource</b> lives at an offset in a heap the program made, so two textures used at different times can share memory (<a href="memory-aliasing.html">memory aliasing</a>). The new one's first barrier comes from <samp>LayoutBefore</samp> <samp>UNDEFINED</samp>, after the old one's work (<samp>SyncBefore</samp>), and a render target, depth or UAV texture must start with a clear, a copy, or a barrier with <samp>D3D12_TEXTURE_BARRIER_FLAG_DISCARD</samp>: the memory holds the old texture's bytes, which mean nothing to the new one.</p>
-
-<h2 id="pipelines"><span class="n">6</span>Pipeline states and render passes</h2>
-
-<p>A <b>pipeline state object</b> (PSO, <code>CreateGraphicsPipelineState</code>) holds the shaders, the root signature, the blend, depth and rasterizer state, and the render target formats. D3D12 sets less state on the command list than Vulkan 1.3+: no command sets the <b>cull mode</b>, for example. An engine that picks the cull mode per draw makes a PSO per cull mode up front, and binds the one that fits.</p>
+<p>A <b>pipeline state object</b> (PSO) holds the shaders and almost all of the fixed state. Vulkan can set more of it per draw. The <b>cull mode</b> is an example: in D3D12 it is part of the PSO. An engine that changes it per draw makes one PSO for each mode, early, and picks one later:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 200" role="img" aria-label="One pipeline description makes three pipeline state objects, one with no culling, one that culls front faces and one that culls back faces. At draw time the command list binds the one for the current cull mode with SetPipelineState.">
@@ -472,16 +465,14 @@
     <text x="640" y="94" class="mid small">cull mode is back:</text>
     <text x="640" y="114" class="mid mono">SetPipelineState</text>
   </svg>
-  <figcaption>Three PSOs cost three compiles, but most of the work is the shaders, and the driver can share it. The primitive topology is half in the PSO (its type: triangles, lines, points) and half on the command list (list or strip).</figcaption>
+  <figcaption>Three PSOs do not cost three times as much: most of the work is the shaders, and a driver can share it.</figcaption>
 </figure>
 
-<p><b>Render passes</b> are optional in D3D12. <code>BeginRenderPass</code> names each target with a <b>beginning access</b> (<samp>PRESERVE</samp>, <samp>CLEAR</samp>, <samp>DISCARD</samp>) and an <b>ending access</b> (<samp>PRESERVE</samp>, <samp>DISCARD</samp>, <samp>RESOLVE</samp>): Vulkan's load and store ops by other names (see <a href="load-store-ops.html">load and store ops</a>). A pass names its targets by their render target and depth views, from the CPU heaps above.</p>
+<p>To make a PSO can take milliseconds. A <b>pipeline library</b> keeps the compiled ones for the next run, like a Vulkan pipeline cache (<a href="shader-caching.html">shader caching</a>). D3D12 also has <b>render passes</b>. They are optional, and give each target a beginning and an ending access: the <a href="load-store-ops.html">load and store ops</a> under other names.</p>
 
-<p>A PSO's compile can take milliseconds. A <b>pipeline library</b> (<samp>ID3D12PipelineLibrary</samp>) keeps compiled PSOs under names: <code>LoadGraphicsPipeline</code> returns a stored one whose description matches, <code>StorePipeline</code> adds a new one, and <code>Serialize</code> writes them all to bytes a later run loads. A library from another driver does not load, and the program starts an empty one: the same rules as a Vulkan pipeline cache (<a href="shader-caching.html">shader caching</a>).</p>
+<h2 id="indirect"><span class="n">9</span>Indirect work: ExecuteIndirect</h2>
 
-<h2 id="indirect"><span class="n">7</span>Indirect work: ExecuteIndirect</h2>
-
-<p>A GPU-driven renderer writes its draws on the GPU: a culling pass fills a buffer with draw records and a count (<a href="gpu-driven.html">GPU-driven rendering</a>). Vulkan draws them with <code>vkCmdDrawIndexedIndirectCount</code>. D3D12 has one call for every kind of indirect work, <code>ExecuteIndirect</code>, and a <b>command signature</b> says what one record holds: a list of <b>arguments</b>, the last one the work (a draw, an indexed draw, a dispatch, a mesh dispatch), the ones before it state to set first (a root constant, a vertex or index buffer view, a root descriptor).</p>
+<p>In a <a href="gpu-driven.html">GPU-driven</a> renderer the GPU writes the draws itself: records in a buffer, and a count. Vulkan has a command for each kind of indirect work. D3D12 has only one, <code>ExecuteIndirect</code>. A <b>command signature</b> tells it what one record holds: first state to set, if any, and last the work, such as an indexed draw or a dispatch.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the command signature, made once</span>
@@ -519,31 +510,16 @@
     <text x="610" y="236" class="mid mono small">ExecuteIndirect(signature, 4,</text>
     <text x="610" y="254" class="mid mono small">args, offset, count, 0)</text>
   </svg>
-  <figcaption>The count buffer caps how many records run, up to the call's maximum, like Vulkan's draw count. The incrementing constant is an argument with no bytes in the record: <code>ExecuteIndirect</code> counts it from 0 in each call.</figcaption>
+  <figcaption>The count buffer says how many records run, up to the call's maximum. The incrementing constant takes no bytes in the record: the GPU counts it from 0 in each call.</figcaption>
 </figure>
 
-<p>A shader often needs to know <b>which draw of the call</b> it belongs to, to find its record. Vulkan has a built-in for it, <var>DrawIndex</var>; HLSL does not. A root constant can carry it, set by the signature. Before <code>ExecuteIndirect</code> tier 1.1 the constant had to be written in each record by whoever wrote the record, so every record grew by a word. With tier 1.1 (Agility SDK 1.613 on) an <b>incrementing constant</b> argument counts it instead, and the records stay the 20 bytes of Vulkan's <code>VkDrawIndexedIndirectCommand</code>.</p>
+<p>Why the constant? A shader often asks "which draw of this call am I?", to find its data. Vulkan has a built-in value for this, <var>DrawIndex</var>. HLSL has none. With an <b>incrementing constant</b> (<code>ExecuteIndirect</code> tier 1.1) the GPU writes the number into a root constant before each draw. Without that tier, every record must carry its own number, and grows by 4 bytes.</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Idea</th><th>Vulkan</th><th>Direct3D 12</th></tr>
-  <tr><td>Indexed draws from a buffer</td><td><code>vkCmdDrawIndexedIndirect</code></td><td><code>ExecuteIndirect</code> with a signature of an indexed draw</td></tr>
-  <tr><td>With a count from a buffer</td><td><code>vkCmdDrawIndexedIndirectCount</code></td><td>the same call, with a count buffer and offset</td></tr>
-  <tr><td>A dispatch from a buffer</td><td><code>vkCmdDispatchIndirect</code></td><td><code>ExecuteIndirect</code> with a signature of a dispatch</td></tr>
-  <tr><td>The record's stride</td><td>a parameter of each call</td><td>the signature's <samp>ByteStride</samp>: one signature per stride</td></tr>
-  <tr><td>The draw's index in its call</td><td>the built-in <var>DrawIndex</var></td><td>a root constant: an incrementing constant (tier 1.1), or a word of each record</td></tr>
-  <tr><td>The draw's first instance</td><td>in <var>InstanceIndex</var></td><td><var>SV_InstanceID</var> starts at 0; shader model 6.8's <var>SV_StartInstanceLocation</var> holds it</td></tr>
-</table>
-</div>
+<p>The <b>first instance</b> of a draw is a second trap. In Vulkan <var>InstanceIndex</var> starts at it. In HLSL <var>SV_InstanceID</var> always starts at 0, and only shader model 6.8 has a second value with the first instance. An older shader must get it in another way, for example from the draw's record.</p>
 
-<div class="callout">
-  <strong>State after the call</strong>
-  <p>An argument that sets state (a root constant, a buffer view) leaves that state unknown after <code>ExecuteIndirect</code>: the next direct draw that reads it sets it again.</p>
-</div>
+<h2 id="swapchain"><span class="n">10</span>The DXGI swapchain</h2>
 
-<h2 id="swapchain"><span class="n">8</span>The DXGI swapchain</h2>
-
-<p>On Windows the window's images come from DXGI, not from D3D12 (the idea is in <a href="swapchain.html">the swapchain</a>). The modern kind is the <b>flip model</b> (<code>DXGI_SWAP_EFFECT_FLIP_DISCARD</code>): the window's compositor shows the program's buffer itself, with no copy. Flip-model buffers can't have an sRGB format. The program makes them UNORM and draws through an <b>sRGB view</b> of the same memory.</p>
+<p>The images of a window come from DXGI, not from D3D12 (<a href="swapchain.html">the swapchain</a> explains the idea). In the modern kind, the <b>flip model</b>, Windows can show the program's buffer itself, with no copy. Such a buffer cannot have an sRGB format. So the memory is UNORM, and the program draws through an <b>sRGB view</b> of it:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Three swapchain buffers in a ring, each B8G8R8A8_UNORM memory. The shader outputs a linear color, 0.5. Through the sRGB render target view the hardware encodes it and stores 188. Through a UNORM view a value is stored as it is. The compositor reads the bytes as sRGB and shows them. A frame-latency waitable object is signaled when DXGI can take another frame.">
@@ -585,18 +561,18 @@
 </figure>
 
 <ol class="flow">
-  <li class="cpu"><b>Wait</b> on the frame-latency waitable object (<code>GetFrameLatencyWaitableObject</code>; <code>SetMaximumFrameLatency</code> sets how many frames may queue). It stops the CPU from running ahead of the screen.</li>
-  <li class="cpu"><b>Pick</b> the buffer: <code>GetCurrentBackBufferIndex</code>. There is no acquire call and no semaphore: DXGI orders the buffers on the queue it was made with.</li>
-  <li class="gpu"><b>Draw</b>: a barrier from <samp>PRESENT</samp> to <samp>RENDER_TARGET</samp>, the passes, a barrier back to <samp>PRESENT</samp>; <code>ExecuteCommandLists</code>.</li>
-  <li class="gpu"><b>Present</b>: <code>Present</code> with sync interval 1 waits for the screen's vertical blank, like Vulkan's FIFO. With interval 0 a newer frame replaces the one that waits (MAILBOX), and with <samp>DXGI_PRESENT_ALLOW_TEARING</samp> too it is shown at once (IMMEDIATE). <code>EngineConfig::presentMode</code> picks one.</li>
-  <li><b>Resize</b>: <code>ResizeBuffers</code> only after the GPU is idle and every reference to the old buffers is gone.</li>
+  <li class="cpu"><b>Wait</b> on the frame-latency object, so that the CPU does not run ahead of the screen.</li>
+  <li class="cpu"><b>Ask</b> which buffer is next: <code>GetCurrentBackBufferIndex</code>. There is no acquire call and no semaphore.</li>
+  <li class="gpu"><b>Draw</b> with a barrier from the layout <samp>PRESENT</samp> before it and one back to it after it.</li>
+  <li class="gpu"><b>Present</b> the buffer. The interval 1 waits for the screen, like Vulkan's FIFO.</li>
 </ol>
 
-<h2 id="validation"><span class="n">9</span>Validation and lost devices</h2>
+<h2 id="validation"><span class="n">11</span>Validation and lost devices</h2>
 
-<p>D3D12's checks are off by default and cost nothing then. Turned on, they report mistakes as messages, like Vulkan's validation layer.</p>
+<p>D3D12's checks are off by default. There are two levels:</p>
 
-<div class="vgrid">
+<div class="vgrid two">
+
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="The debug layer sits between the program and the runtime and checks each call on the CPU.">
       <rect x="20" y="14" width="200" height="28" rx="4" class="cpu"/><text x="120" y="33" class="mid small">program</text>
@@ -604,7 +580,7 @@
       <rect x="20" y="90" width="200" height="28" rx="4" class="gpu"/><text x="120" y="109" class="mid small">runtime, driver</text>
     </svg>
     <h4>The debug layer</h4>
-    <p><code>EnableDebugLayer</code>, before the device is made. Checks arguments, states and lifetimes on the CPU.</p>
+    <p>Checks each call on the CPU: arguments, lifetimes, barriers. Turn it on before you make the device.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="GPU-based validation adds checks inside the shaders, which see the real indices and resource states while they run.">
@@ -614,399 +590,209 @@
       <text x="120" y="90" class="mid small">is it in the right layout?</text>
     </svg>
     <h4>GPU-based validation</h4>
-    <p><code>SetEnableGPUBasedValidation</code>. Checks what only the shader knows, such as a heap index it computed. Much slower.</p>
+    <p>Adds checks to the shaders. It sees what only the shader knows, such as a computed heap slot. Much slower.</p>
   </div>
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Messages go from the info queue to a callback the program registered, and from there into the program's log.">
-      <rect x="14" y="40" width="96" height="44" rx="4" class="box"/><text x="62" y="58" class="mid small">info queue</text><text x="62" y="74" class="mid small">messages</text>
-      <line x1="110" y1="62" x2="128" y2="62" class="arrow" marker-end="url(#ah)"/>
-      <rect x="130" y="40" width="96" height="44" rx="4" class="cpu"/><text x="178" y="58" class="mid small">callback</text><text x="178" y="74" class="mid small">→ the log</text>
+</div>
+
+<p>When the GPU crashes or hangs, Windows <b>removes</b> the device. From then on calls fail with <code>DXGI_ERROR_DEVICE_REMOVED</code>, and every fence jumps to its largest value, so no wait hangs. <code>GetDeviceRemovedReason</code> tells the cause.</p>
+
+<h2 id="pitfalls"><span class="n">12</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program asks for SDK 619 in its D3D12 folder, but the folder holds version 616.">
+      <rect x="16" y="14" width="208" height="30" rx="4" class="cpu"/><text x="120" y="33" class="mid small">program: "SDK 619, please"</text>
+      <path d="M120,44V78" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="16" y="82" width="208" height="34" rx="4" class="bad"/><text x="120" y="103" class="mid small">D3D12\D3D12Core.dll: 616</text>
     </svg>
-    <h4>Reading the messages</h4>
-    <p><code>ID3D12InfoQueue1</code>'s <code>RegisterMessageCallback</code> hands each message to the program. Without it, they go only to an attached debugger.</p>
+    <h4>No device on some machines</h4>
+    <p>The Agility DLL is missing beside the program, or has another version than the program asks for.</p>
+    <p class="cost"><b>Fix:</b> ship the DLL of the SDK you built with, and log the folder where you looked.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Heap slot 5 held the wall's texture. It was freed and now holds the sky. A material still says 5 and shows the sky on the wall.">
+      <rect x="16" y="16" width="80" height="32" rx="4" class="cpu"/><text x="56" y="36" class="mid small">wall: slot 5</text>
+      <path d="M96,32H136V66" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="16" y="70" width="48" height="32" class="mem"/><rect x="64" y="70" width="48" height="32" class="mem"/><rect x="112" y="70" width="48" height="32" class="bad"/><rect x="160" y="70" width="48" height="32" class="mem"/>
+      <text x="136" y="90" class="mid small">sky</text><text x="88" y="118" class="mid small mono">4</text><text x="136" y="118" class="mid small mono">5</text>
+    </svg>
+    <h4>A wall shows the sky</h4>
+    <p>A heap slot was freed and used again while a material, or a frame on the GPU, still had its number.</p>
+    <p class="cost"><b>Fix:</b> free a slot only when the GPU is past the last frame that used it (<a href="resource-lifetime.html">deferred destruction</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="In C++ an array of two words takes 8 bytes. In a constant buffer each element starts a new row of 16 bytes, so the second word is at byte 16.">
+      <text x="12" y="22" class="small">C++: uint pad[2]</text>
+      <rect x="12" y="28" width="52" height="22" class="ok"/><rect x="64" y="28" width="52" height="22" class="ok"/>
+      <text x="12" y="76" class="small">constant buffer</text>
+      <rect x="12" y="82" width="52" height="22" class="bad"/><rect x="64" y="82" width="104" height="22" class="ghost"/><rect x="168" y="82" width="52" height="22" class="bad"/>
+      <text x="38" y="120" class="mid small mono">0</text><text x="194" y="120" class="mid small mono">16</text>
+    </svg>
+    <h4>An array grows in a constant buffer</h4>
+    <p>In a constant buffer each element of an array starts at a multiple of 16 bytes. All fields after it move.</p>
+    <p class="cost"><b>Fix:</b> use a vector, such as <samp>uint2</samp>, in place of a small array (<a href="struct-layout.html">struct layout</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three draws with first instance 0, 10 and 20. In HLSL the instance ID starts at 0 in each, so all three read the data of object 0.">
+      <text x="12" y="22" class="small">first instance</text><text x="228" y="22" class="end small">the shader reads</text>
+      <rect x="12" y="30" width="80" height="24" rx="3" class="box"/><text x="52" y="46" class="mid small mono">0</text>
+      <rect x="12" y="60" width="80" height="24" rx="3" class="box"/><text x="52" y="76" class="mid small mono">10</text>
+      <rect x="12" y="90" width="80" height="24" rx="3" class="box"/><text x="52" y="106" class="mid small mono">20</text>
+      <rect x="158" y="60" width="70" height="24" rx="3" class="bad"/><text x="193" y="76" class="mid small">object 0</text>
+      <path d="M92,42L154,66M92,72H154M92,102L154,78" class="arrow bad"/>
+    </svg>
+    <h4>Every object in the same place</h4>
+    <p>The program finds its object with the first instance, as in Vulkan. <var>SV_InstanceID</var> does not contain it.</p>
+    <p class="cost"><b>Fix:</b> pass the first instance in a root constant, or read it from the draw's record.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A linear 0.5 is encoded in the shader and stored as if it were 188, then the sRGB view encodes it again to 223. The right byte is 188.">
+      <rect x="12" y="20" width="60" height="30" rx="4" class="shader"/><text x="42" y="39" class="mid small mono">0.5</text>
+      <path d="M72,35H94" class="arrow" marker-end="url(#ah)"/>
+      <rect x="98" y="20" width="60" height="30" rx="4" class="ok"/><text x="128" y="39" class="mid small mono">188</text>
+      <path d="M158,35H180" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="184" y="20" width="46" height="30" rx="4" class="bad"/><text x="207" y="39" class="mid small mono">223</text>
+      <text x="128" y="72" class="mid small">the shader encodes</text><text x="228" y="92" class="end small">the sRGB view encodes again</text>
+    </svg>
+    <h4>The picture is too bright</h4>
+    <p>The colors were encoded twice: once by the shader and once by the sRGB view. With no encoding at all it is too dark.</p>
+    <p class="cost"><b>Fix:</b> let one of the two encode, never both (<a href="color-spaces.html">color spaces</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The window wants new buffers, but a render target view and a command list still hold the old ones.">
+      <rect x="70" y="14" width="100" height="30" rx="4" class="mem"/><text x="120" y="33" class="mid small">old buffer</text>
+      <path d="M52,82L96,48" class="arrow bad" marker-end="url(#ah-bad)"/><path d="M188,82L144,48" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="10" y="84" width="100" height="30" rx="4" class="box"/><text x="60" y="103" class="mid small">a variable</text>
+      <rect x="130" y="84" width="100" height="30" rx="4" class="box"/><text x="180" y="103" class="mid small">a command list</text>
+    </svg>
+    <h4>The window cannot resize</h4>
+    <p><samp>ResizeBuffers</samp> fails while anything still holds one of the old buffers.</p>
+    <p class="cost"><b>Fix:</b> wait until the GPU is idle, drop every reference to the buffers, and then resize.</p>
   </div>
 </div>
 
-<p>When the GPU faults or hangs, Windows <b>removes</b> the device. Calls then fail with <code>DXGI_ERROR_DEVICE_REMOVED</code> (or <code>DXGI_ERROR_DEVICE_HUNG</code>, <code>DXGI_ERROR_DEVICE_RESET</code>), fences jump to <samp>UINT64_MAX</samp>, and <code>GetDeviceRemovedReason</code> gives the cause. A program reports it once and stops.</p>
+<h2 id="check"><span class="n">13</span>Check yourself</h2>
 
-<h2 id="pitfalls"><span class="n">10</span>Pitfalls</h2>
+<details class="quiz">
+  <summary>An engine packs texture and sampler as in the example. Its resource heap has 262,144 slots, for textures and for the views of buffers. Which slots do you give to the textures, and can the rest be used at all?</summary>
+  <p>The textures get the first 65,536 slots, because their number has only 16 bits. The rest is good for buffer views: a buffer has no sampler, so its slot is not packed and can use all 32 bits.</p>
+</details>
 
-<dl class="pitfalls">
-  <div><dt>Creating the device fails only on some machines</dt><dd>The Agility <samp>D3D12Core.dll</samp> is missing beside the program, or its version is not the one the export or the factory asks for. Ship the DLL in the folder you name, and log the folder you looked in.</dd></div>
-  <div><dt>Tests on WARP fail with "feature not supported"</dt><dd>D3D12 took Windows' own <samp>d3d10warp.dll</samp>, which is older. Load the package's DLL by its full path before making the device, and log which file the adapter uses.</dd></div>
-  <div><dt>A texture shows another texture, or garbage</dt><dd>The shader read a heap slot that was freed and reused, or a packed index whose texture slot overflowed into the sampler bits. With GPU-based validation on, the runtime names the bad index.</dd></div>
-  <div><dt>Root constants hold old values</dt><dd>Root arguments are not reset when a pipeline changes, and are undefined at the start of a command list. Set every root constant a shader reads, at least once per list.</dd></div>
-  <div><dt>A readback copy is refused</dt><dd>A copy between a buffer and a texture needs each row at a multiple of 256 bytes (<code>D3D12_TEXTURE_DATA_PITCH_ALIGNMENT</code>) and the start at a multiple of 512, unless the device reports <code>UnrestrictedBufferTextureCopyPitchSupported</code>. A 10-pixel RGBA8 row is 40 bytes, so it must be padded to 256.</dd></div>
-  <div><dt>An array in push constants grows</dt><dd>HLSL's constant buffer rules put each array element in a 16-byte row, so <samp>uint pad[2]</samp> takes 32 bytes, not 8. Use vectors (<samp>uint2</samp>), as <a href="struct-layout.html">struct layout</a> explains.</dd></div>
-  <div><dt>ResizeBuffers fails</dt><dd>A view, a command list or a variable still holds one of the old buffers. Wait for the GPU, drop every reference, then resize.</dd></div>
-  <div><dt>Things drawn after a pass restarts fail the depth test</dt><dd>A render pass that ends with <samp>DISCARD</samp> on its depth really drops it on some GPUs, and a pass that begins again with <samp>PRESERVE</samp> then reads garbage. Vulkan drivers that ignore <samp>DONT_CARE</samp> hide the bug. A pass that ends and begins again must store its depth.</dd></div>
-  <div><dt>A value is wrong only on D3D12</dt><dd>The shader compiler that makes the HLSL may have moved a load. Read the generated HLSL (<samp>slangc -target hlsl</samp>): a value read from an array before a loop may be read again after it, with the loop's index.</dd></div>
-  <div><dt>The GPU reads the CPU's data across the bus</dt><dd>An upload heap is system memory: each GPU read of it crosses PCIe. Video memory the CPU writes needs a GPU upload heap, which needs resizable BAR (<code>GPUUploadHeapSupported</code>); without it, data the GPU reads many times is better copied to the default heap.</dd></div>
-  <div><dt>A compute pass is many times slower than on Vulkan</dt><dd>Its atomics may add to a buffer the CPU reads in cached system memory (a readback heap, or a custom heap with <samp>WRITE_BACK</samp> pages). Each atomic then crosses the bus and keeps the CPU's caches coherent. Put counters the GPU adds to all frame in write-combined memory, or in video memory with a copy to a readback buffer after the pass.</dd></div>
-  <div><dt>A loop of loads is slow</dt><dd>Loads through a raw SRV that depend on each other can run much slower than through the UAV of the same buffer. Time both before choosing; one view for every access also sees every write.</dd></div>
-  <div><dt>Every vertex reads the frame's constants</dt><dd>A struct every thread reads alike (the camera, the view's settings) costs a load per word per thread from a raw buffer. In a constant buffer the GPU reads it once into a shared cache. A root constant buffer view needs a 256-byte aligned address.</dd></div>
-  <div><dt>The colors are too bright, or too dark</dt><dd>The sRGB encoding was done twice (an sRGB view and a shader that encodes too) or never (a UNORM view for linear colors). One of the two, never both.</dd></div>
-</dl>
+<details class="quiz">
+  <summary>A compute pass writes a buffer, and the next compute pass reads it. Then a pass samples a depth texture that an earlier pass drew. For each of the two, which of layout, sync and access do you need?</summary>
+  <p>For the buffer: sync and access. It has no layout, so a global barrier does it, also for ten buffers at once. For the depth texture: all three. The GPU may keep depth in a compressed form that the texture units cannot read, and only a barrier with a layout for that one texture changes it.</p>
+</details>
 
-<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<details class="quiz">
+  <summary>A culling shader works on Vulkan and writes records of 20 bytes. On D3D12 the draws need their index in the call. A colleague adds the index to each record. What else has to change, and what is the better way?</summary>
+  <p>Everything that knows the record: the struct in the culling shader, the size of the buffer, the stride and the command signature. And on Vulkan the draw must now start 4 bytes later in each record, or it takes the new number for its first field. An incrementing constant avoids all of this: it is in the signature only, the records stay as they are, and the same shader works on both APIs.</p>
+</details>
 
-<p>RASM's D3D12 backend is <code>D3D12Device</code> and its parts under <code>src/rhi/d3d12/</code>, built with the CMake option <code>RASM_D3D12</code> (Windows) and picked at run time by <code>EngineConfig::preferredBackend</code> (<code>Backend::DX12</code>; the examples' <samp>--backend d3d12</samp>). The whole renderer runs on it, mesh shaders, 64-bit atomics and the compute and copy queues included. Every example draws Vulkan's frame on the same GPU up to texture filtering, and every image test runs on WARP in CI (<a href="#vs-vulkan">below</a>).</p>
+<h2 id="in-rasm"><span class="n">14</span>In RASM</h2>
+
+<p>The backend is <code>D3D12Device</code> and its parts in <code>src/rhi/d3d12/</code>, in a Windows build with the option <code>RASM_D3D12</code>. An application picks it with <code>EngineConfig::preferredBackend</code> = <code>Backend::DX12</code>. It runs the whole renderer and every example. The images match Vulkan's, but not bit for bit: each driver filters textures at a slant, and covers thin edges, in its own way.</p>
 
 <div class="legend">
-  <span><i class="cpu"></i>made once, with the device</span>
-  <span><i class="mem"></i>descriptor heaps</span>
-  <span><i class="ok"></i>works today</span>
+  <span><i class="cpu"></i>the root signature: what a draw passes</span>
+  <span><i class="mem"></i>slots of a descriptor heap</span>
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 500" role="img" aria-label="D3D12Device. createFactory loads Agility SDK 1.619 from the D3D12 folder beside the module, with the debug layer and GPU-based validation when validation is on. The adapter is the first GPU with shader model 6.6, resource binding tier 3, enhanced barriers and ExecuteIndirect tier 1.1, or WARP. The device has a D3D12MA allocator with two custom pools for the host's buffers, a pipeline library, up to three queues, three command signatures, and four heaps. The Resource Heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and the buffers' SRV and UAV pairs from 66,560. One root signature: 4 root constants at b0, the push constants; 2 at b1, the draw constants; a root constant buffer view at b2, the view's scene data. On the right, what works: buffers, textures, placed textures, uploads, readbacks, graphics, compute and mesh pipelines, indirect draws, dispatches and mesh dispatches, 64-bit atomics, timestamps, the swapchain, and three queues: direct, compute and copy; since PR 8b every example and every image test.">
-    <rect x="20" y="16" width="440" height="470" rx="8" class="zone"/>
-    <text x="240" y="38" class="mid mono title">D3D12Device</text>
-
-    <rect x="36" y="50" width="408" height="44" rx="6" class="cpu"/>
-    <text x="52" y="68" class="small mono">createFactory · createDeviceOnAdapter</text>
-    <text x="52" y="85" class="small">Agility 1.619 · SM 6.6, tier 3, enhanced barriers, EI 1.1</text>
-
-    <rect x="36" y="104" width="196" height="44" rx="6" class="cpu o-50"/>
-    <text x="134" y="122" class="mid small">D3D12MA allocator</text>
-    <text x="134" y="139" class="mid small">+ 2 custom pools</text>
-    <rect x="248" y="104" width="196" height="44" rx="6" class="cpu o-50"/>
-    <text x="346" y="122" class="mid small">pipeline library</text>
-    <text x="346" y="139" class="mid small">D3D12PipelineCache</text>
-
-    <rect x="36" y="158" width="196" height="40" rx="6" class="gpu o-50"/>
-    <text x="134" y="176" class="mid small">queues: direct,</text>
-    <text x="134" y="191" class="mid small">compute, copy</text>
-    <rect x="248" y="158" width="196" height="40" rx="6" class="cpu o-50"/>
-    <text x="346" y="176" class="mid small">3 command signatures</text>
-    <text x="346" y="191" class="mid small">draw · dispatch · mesh</text>
-
-    <rect x="36" y="208" width="408" height="148" rx="6" class="paper"/>
-    <text x="52" y="226" class="small t-faint">Resource Heap · 262,144 slots · shader-visible</text>
-    <rect x="52" y="234" width="120" height="44" rx="4" class="mem"/>
-    <text x="112" y="252" class="mid small">textures</text><text x="112" y="268" class="mid small">from 0</text>
-    <rect x="176" y="234" width="80" height="44" rx="4" class="mem o-50"/>
-    <text x="216" y="252" class="mid small">storage</text><text x="216" y="268" class="mid small">65,536</text>
-    <rect x="260" y="234" width="168" height="44" rx="4" class="mem"/>
-    <text x="344" y="252" class="mid small">buffers: SRV, UAV</text><text x="344" y="268" class="mid small">from 66,560</text>
-    <rect x="52" y="290" width="120" height="54" rx="4" class="mem"/>
-    <text x="112" y="312" class="mid small">Sampler Heap</text><text x="112" y="330" class="mid small">2048</text>
-    <rect x="176" y="290" width="252" height="54" rx="4" class="mem o-50"/>
-    <text x="302" y="312" class="mid small">Render Target, Depth Stencil</text><text x="302" y="330" class="mid small">Views · 4096 each · CPU only</text>
-
-    <rect x="36" y="366" width="408" height="108" rx="6" class="cpu"/>
-    <text x="240" y="386" class="mid small mono title">RASM Root Signature</text>
-    <rect x="44" y="394" width="126" height="40" rx="4" class="box"/>
-    <text x="107" y="410" class="mid small">0 · b0 · 4 words</text><text x="107" y="426" class="mid small">push constants</text>
-    <rect x="176" y="394" width="126" height="40" rx="4" class="box"/>
-    <text x="239" y="410" class="mid small">1 · b1 · 2 words</text><text x="239" y="426" class="mid small">draw index, instance</text>
-    <rect x="308" y="394" width="126" height="40" rx="4" class="box"/>
-    <text x="371" y="410" class="mid small">2 · b2 · root CBV</text><text x="371" y="426" class="mid small">the scene data</text>
-    <text x="240" y="456" class="mid small">both heaps directly indexed; set in every begin()</text>
-
-    <text x="480" y="38" class="title t-ok">works today</text>
-    <rect x="480" y="48" width="260" height="256" rx="6" class="ok"/>
-    <text x="496" y="70" class="small">· buffers with raw SRV and UAV views</text>
-    <text x="496" y="92" class="small">· sampled, storage, cube, MSAA textures</text>
-    <text x="496" y="114" class="small">· placed textures (transient targets)</text>
-    <text x="496" y="136" class="small">· uploads, 256-byte rows; readbacks</text>
-    <text x="496" y="158" class="small">· graphics and mesh PSOs; compute</text>
-    <text x="496" y="180" class="small">· enhanced texture and global barriers</text>
-    <text x="496" y="202" class="small">· ExecuteIndirect: draws with a count,</text>
-    <text x="496" y="218" class="small">  dispatches, DispatchMesh</text>
-    <text x="496" y="240" class="small">· timestamps, DXGI swapchain, offscreen</text>
-    <text x="496" y="262" class="small">· the GPU-driven scene and its shadows:</text>
-    <text x="496" y="278" class="small">  culling, Hi-Z, cascades, local lights</text>
-
-    <text x="480" y="334" class="title t-ok">GPU features</text>
-    <rect x="480" y="344" width="260" height="76" rx="6" class="ok"/>
-    <text x="496" y="366" class="small">· mesh shaders, 64-bit atomics</text>
-    <text x="496" y="388" class="small">· async compute, the copy queue</text>
-    <text x="496" y="410" class="small">· instanced glyphs</text>
-
-    <text x="480" y="444" class="title t-ok">coverage</text>
-    <rect x="480" y="452" width="260" height="34" rx="6" class="ok"/>
-    <text x="496" y="474" class="small">· every example, every image test</text>
+  <svg viewBox="0 0 760 296" role="img" aria-label="RASM's one root signature has three parameters: b0, 4 root constants, the 16 bytes of push constants; b1, 2 root constants, the draw's index in its call and its first instance; b2, a root constant buffer view of the view's scene data. The resource heap of 262,144 slots holds the bindless textures from slot 0, the storage images from 65,536 and an SRV and UAV pair for each buffer from 66,560. The sampler heap has 2048 slots.">
+    <text x="20" y="24" class="small title">one root signature for every pipeline</text>
+    <rect x="20" y="34" width="232" height="56" rx="6" class="cpu"/><text x="136" y="57" class="mid small title">b0: 4 root constants</text><text x="136" y="76" class="mid small">the 16 bytes of push constants</text>
+    <rect x="264" y="34" width="232" height="56" rx="6" class="cpu"/><text x="380" y="57" class="mid small title">b1: 2 root constants</text><text x="380" y="76" class="mid small">draw index, first instance</text>
+    <rect x="508" y="34" width="232" height="56" rx="6" class="cpu"/><text x="624" y="57" class="mid small title">b2: a constant buffer</text><text x="624" y="76" class="mid small">the view's scene data</text>
+    <text x="20" y="126" class="small title">the resource heap: 262,144 slots</text>
+    <rect x="20" y="136" width="230" height="56" class="mem"/><text x="135" y="159" class="mid small title">textures</text><text x="135" y="178" class="mid small">slot = bindless index</text>
+    <rect x="250" y="136" width="130" height="56" class="mem"/><text x="315" y="159" class="mid small title">storage images</text><text x="315" y="178" class="mid small">1024</text>
+    <rect x="380" y="136" width="360" height="56" class="mem"/><text x="560" y="159" class="mid small title">buffers</text><text x="560" y="178" class="mid small">an SRV and a UAV each, side by side</text>
+    <text x="20" y="208" class="small mono">0</text><text x="250" y="208" class="small mono">65,536</text><text x="380" y="208" class="small mono">66,560</text>
+    <text x="20" y="246" class="small title">the sampler heap: 2048 slots</text>
+    <rect x="20" y="256" width="230" height="30" class="mem"/><text x="135" y="275" class="mid small">one for each sampler</text>
+    <text x="266" y="275" class="small">its slot is in the high half of a texture's index, as in the example</text>
   </svg>
-  <figcaption>Everything is made in <code>D3D12Device::initialize</code>. Where the device lacks mesh shaders or 64-bit atomics, <code>hasMeshShaders</code> or <code>hasBufferInt64Atomics</code> says so and the renderer takes its fallback path (vertex pulling, points by triangles).</figcaption>
+  <figcaption>A draw never binds a texture or a buffer. The numbers are in <code>src/rhi/d3d12/d3d12Types.h</code>.</figcaption>
 </figure>
 
-<p>The numbers the engine reads from the device (<code>DeviceFacts</code>, see <a href="graphics-apis-rhi.html#in-rasm">the RHI</a>) are D3D12's own:</p>
-
-<div class="stats">
-  <div><b>512</b><span><code>copyOffsetAlignment</code></span><small>where a copy between a buffer and a texture starts</small></div>
-  <div><b>256</b><span><code>copyRowAlignment</code></span><small>each row of such a copy</small></div>
-  <div><b>20</b><span><code>indirectDrawStride</code></span><small>Vulkan's record: the draw index is an incrementing constant</small></div>
-  <div><b>512 MiB</b><span><code>maxStorageBufferBytes</code></span><small>a raw view counts at most 2<sup>27</sup> words</small></div>
-</div>
-
-<p>The first two are <code>D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT</code> and <code>D3D12_TEXTURE_DATA_PITCH_ALIGNMENT</code>; the draw is a <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>. The last is <code>D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP</code> words of 4 bytes: <code>createBuffer</code> refuses a larger buffer, and an export keeps its tiles small enough that a tile's sum fits (<code>RenderContext::getMaxStorageBufferSize</code>, <code>D72</code>), 5760 pixels square.</p>
-
-<p>A pipeline is three PSOs, one per cull mode, all made with it. Measured on the RTX 3060 with example 01's graphics pipelines: with no library the first PSO of a pipeline costs about 3.1 ms and each of the other two about 0.06 ms, since the driver reuses the compiled shaders; from the library the first costs about 0.35 ms and the others 0.06 ms each. The two extra PSOs add about 0.12 ms to a pipeline (4 % of a cold one) and nothing to a frame, so they are made up front, never in the middle of a frame.</p>
-
-<h3>Mesh shaders, 64-bit atomics, queues and the first instance</h3>
-
-<p>Four GPU features are optional. Each is a device fact, asked once when the device is made, and each has a fallback the renderer already had for Vulkan devices without it.</p>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Feature</th><th>What the device needs</th><th>How RASM uses it</th><th>Without it</th></tr>
-  <tr><td>Mesh shaders</td><td>mesh shader tier 1 (<samp>D3D12_FEATURE_DATA_D3D12_OPTIONS7</samp>)</td><td>A mesh pipeline is a <b>pipeline state stream</b> (an amplification, a mesh and a pixel shader, and the graphics state), one per cull mode as a graphics pipeline. A task draw is <code>ExecuteIndirect</code> with a third command signature, <samp>DISPATCH_MESH</samp>: three group counts, Vulkan's record.</td><td>vertex pulling</td></tr>
-  <tr><td>64-bit atomics</td><td><samp>AtomicInt64OnDescriptorHeapResourceSupported</samp> (<samp>OPTIONS11</samp>) and <samp>Int64ShaderOps</samp>: the shaders take every buffer from the heap, so the plain SM 6.6 rule for raw buffers is not enough</td><td>The compute point rasterizer's <samp>InterlockedMax64</samp> on a pixel's depth and id</td><td>points by triangles</td></tr>
-  <tr><td>Async compute</td><td>a compute queue (every device has one)</td><td>The renderer's async passes record into a compute list. Its barriers keep only the stages a compute queue has (<code>fitSync</code>, <code>fitAccess</code>: any shading becomes compute shading, draw stages go)</td><td>the direct queue</td></tr>
-  <tr><td>The copy queue</td><td>a copy queue (every device has one)</td><td>The loads' uploads (<code>UploadManager</code> on <code>QueueType::TRANSFER</code>), next to the frames' work, on the GPU's copy engine</td><td>the direct queue</td></tr>
+  <tr><th>Question</th><th>RASM's answer</th></tr>
+  <tr><td>Which runtime?</td><td>The Agility SDK, through a device factory, from the folder <samp>D3D12</samp> beside the program. So a program that uses RASM exports nothing.</td></tr>
+  <tr><td>Which adapter?</td><td>The fastest GPU with shader model 6.6, resource binding tier 3, enhanced barriers and <code>ExecuteIndirect</code> tier 1.1. Tests take WARP with the environment variable <code>RASM_D3D12_WARP</code>.</td></tr>
+  <tr><td>What is a buffer's reference?</td><td>The heap slot of its SRV, in the upper half of 64 bits (<a href="portable-gpu-references.html">portable GPU references</a>). Shaders load and store through the UAV in the next slot.</td></tr>
+  <tr><td>How are frame constants read?</td><td>Every thread reads the view's <code>SceneData</code>, so it is a constant buffer, which the GPU reads once into a cache. <code>pushConstants</code> binds it at <samp>b2</samp> from the first 8 bytes it gets.</td></tr>
+  <tr><td>Where does the CPU's data live?</td><td>In the GPU upload heap where there is one. Otherwise in system memory, and changed table rows are copied to video memory (<a href="gpu-memory.html">GPU memory</a>).</td></tr>
+  <tr><td>Which barriers?</td><td>Enhanced ones only. <code>getTextureState</code> gives the layout, sync and access of each <code>TextureUsage</code>.</td></tr>
+  <tr><td>How many PSOs?</td><td>One for each cull mode, made together. <code>D3D12PipelineCache</code> keeps them in a pipeline library on disk.</td></tr>
+  <tr><td>What does an indirect draw hold?</td><td>Vulkan's 20 bytes. The draw's index is an incrementing constant in <samp>b1</samp>.</td></tr>
 </table>
 </div>
 
-<p>A texture a load fills moves between queues. A copy queue knows only one texture layout, <samp>COMMON</samp>, which every queue shares: the texture leaves <samp>UNDEFINED</samp> for it, takes its copies in it, and stays there. That is the <b>release</b>. The direct queue waits for the copy queue's fence, then moves the texture from <samp>COMMON</samp> to <samp>SHADER_RESOURCE</samp> (<code>acquireTextures</code>): the <b>acquire</b>. It is Vulkan's queue ownership transfer, with the layout <samp>COMMON</samp> in the place of the queue family indices. Buffers need nothing: they have no layout, and the fence orders their writes.</p>
-
-<div class="legend">
-  <span><i class="cpu"></i>the copy queue</span>
-  <span><i class="gpu"></i>the direct queue</span>
-  <span><i class="mem"></i>the texture's layout</span>
+<div class="callout warn">
+  <strong>Counters that the GPU adds to and the CPU reads</strong>
+  <p>A buffer that the CPU reads is normally in <b>cached</b> system memory. When thousands of GPU atomics hit such memory, each one crosses the bus. On an RTX 3060 a culling pass then took 3.3 ms, where Vulkan took 0.25. So a buffer with <code>BufferDesc::gpuAtomics</code> gets other memory: <b>write-combined</b>, or the GPU upload heap.</p>
 </div>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Two queues on a time line. The copy queue: a barrier from UNDEFINED to COMMON, the copies from the staging ring into the texture, then a signal of the copy fence to 7. The direct queue: it draws frame N, then waits for the copy fence to reach 7, then a barrier from COMMON to SHADER_RESOURCE, then the frame's draws sample the texture. Below, the texture's layout over time: COMMON while the copy queue owns it, SHADER_RESOURCE after the acquire.">
-    <text x="20" y="54" class="small title">copy queue</text>
-    <rect x="130" y="34" width="150" height="34" rx="5" class="cpu"/>
-    <text x="205" y="55" class="mid small">UNDEFINED → COMMON</text>
-    <rect x="290" y="34" width="190" height="34" rx="5" class="cpu"/>
-    <text x="385" y="55" class="mid small">copies from the ring</text>
-    <rect x="490" y="34" width="90" height="34" rx="5" class="cpu"/>
-    <text x="535" y="55" class="mid small">Signal 7</text>
-
-    <text x="20" y="134" class="small title">direct queue</text>
-    <rect x="130" y="114" width="330" height="34" rx="5" class="gpu o-50"/>
-    <text x="295" y="135" class="mid small">frame N (does not touch the texture)</text>
-    <rect x="590" y="114" width="56" height="34" rx="5" class="gpu"/>
-    <text x="618" y="135" class="mid small">Wait 7</text>
-    <rect x="652" y="114" width="96" height="34" rx="5" class="gpu"/>
-    <text x="700" y="129" class="mid small">COMMON →</text>
-    <text x="700" y="143" class="mid small">SHADER_RES.</text>
-    <path d="M580,60 C600,80 610,90 616,110" class="arrow" marker-end="url(#ah)"/>
-    <text x="628" y="88" class="small t-faint">fence</text>
-
-    <text x="20" y="200" class="small title">layout</text>
-    <rect x="130" y="184" width="150" height="26" rx="4" class="ghost"/>
-    <text x="205" y="201" class="mid small">UNDEFINED</text>
-    <rect x="280" y="184" width="372" height="26" rx="4" class="mem"/>
-    <text x="466" y="201" class="mid small">COMMON: the copy queue's, then free to take</text>
-    <rect x="652" y="184" width="96" height="26" rx="4" class="ok"/>
-    <text x="700" y="201" class="mid small">sampled</text>
-    <text x="440" y="236" class="mid small t-faint">the acquire runs in the frame after the CPU saw the fence reach 7 (isLoadUploadDone)</text>
-  </svg>
-  <figcaption>A texture of a load, from the copy queue to the direct queue: release to <samp>COMMON</samp> on the copy queue, acquire from it on the direct queue after the fence. <code>D3D12CommandBuffer::copyToTextures</code> and <code>acquireTextures</code>; the texture's <code>ownershipTransfer</code> is set wherever the device has a copy queue.</figcaption>
-</figure>
-
-<p>Two more rules came from the compute queue. It has no depth or render target layouts, so it cannot move a depth out of one: the render graph moves a depth an async pass reads (the Hi-Z's) to <samp>SHADER_RESOURCE</samp> on the direct queue, where it was drawn, before the queues switch, and the pass waits for that. And the debug layer warns about a submit of a list with only barriers, a hint for drivers: an async culling pass with nothing to cull in a frame still records its barriers, so that one message is not logged.</p>
-
-<p><b>The first instance.</b> <samp>SV_InstanceID</samp> starts at 0 in every draw, so a shader that needs the draw's first instance must get it some other way. A direct draw puts it in the draw constants. An indirect draw's record has it, but <code>ExecuteIndirect</code> does not hand it to the shader (only shader model 6.8's <samp>SV_StartInstanceLocation</samp> does, and RASM's DXIL is 6.6). The glyphs are the one indirect draw whose shader needs it: each glyph draw's first instance is where its glyphs start in the view's list. On DXIL, <code>core.slang</code>'s <code>getIndirectInstanceIndex</code> reads it from the draw's own record, which the draw's index in its call finds; on SPIR-V it is Vulkan's <samp>InstanceIndex</samp>, the same code as before (<code>D71</code>). One uniform load a vertex, on every device with shader model 6.6.</p>
-
-<pre><code>DrawInfo record = glyphCommandsPtr[pc.firstDraw + drawIndexInCall]; // 20 bytes
-uint glyph = glyphListPtr[record.firstInstance + instanceId];</code></pre>
-
-<h3>Where the CPU's data lives</h3>
-
-<p>Every frame the CPU writes the scene's per-frame data (the camera, the views) and the rows of the GPU tables that changed (instances that moved), and it reads back a few counters the GPU's culling added up (the frame's stats). Vulkan maps the first two in video memory through the <b>BAR</b> window, the part of video memory the CPU can write across PCIe: 256 MB of it on most GPUs, all of it with <b>resizable BAR</b>. D3D12 shows that memory only as the <b>GPU upload heap</b>, and only with resizable BAR. Without it, RASM puts the per-frame data in system memory, which the GPU reads across the bus, and copies the table rows through the staging ring. The shaders read the per-frame data as a constant buffer, so each draw fetches it once into a cache (below): putting it in video memory too, through the staging ring, changed no frame's time.</p>
-
-<p>The counters are a trap of their own. A buffer the CPU reads is normally in <b>cached</b> system memory (a readback heap), which the CPU reads fast. But thousands of GPU atomics a frame on cached system memory each cross the bus and keep the CPU's caches coherent: example 05's culling took 3.3 ms instead of 0.16. Counters (<code>BufferDesc::gpuAtomics</code>) go to <b>write-combined</b> system memory instead, where the GPU's atomics are fast and the CPU's one read of a few words a frame is slow but short. Vulkan has the same trap, more mildly: its counters in the BAR window made 05's culling 0.25 → 0.16 ms there too.</p>
-
-<div class="legend">
-  <span><i class="cpu"></i>system memory</span>
-  <span><i class="mem"></i>video memory</span>
-  <span><i class="hot"></i>slow: each access crosses PCIe, cached</span>
-</div>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="Three rows. Vulkan on an RTX 3060: the frame data, the tables and the counters are in the 256 MB BAR window of video memory, written or read by the CPU across PCIe. D3D12 on the same GPU without resizable BAR: the frame data is in write-combined system memory, which the GPU reads across PCIe, once a draw as a constant buffer; the table rows go to the staging ring in system memory and a copy per range brings them to the tables in video memory; the counters are in write-combined system memory, which the GPU's atomics reach fast. Before, they were in cached system memory, where each atomic was slow. D3D12 with resizable BAR: the GPU upload heap holds the frame data, the tables and the counters in video memory, as on Vulkan.">
-    <text x="300" y="22" class="mid title">system memory</text>
-    <text x="600" y="22" class="mid title">video memory</text>
-    <line x1="450" y1="34" x2="450" y2="312" class="grid dashed"/>
-    <text x="450" y="326" class="mid small t-faint">PCIe</text>
-
-    <text x="20" y="66" class="small title">Vulkan</text>
-    <text x="20" y="82" class="small">RTX 3060</text>
-    <rect x="480" y="44" width="250" height="56" rx="6" class="mem"/>
-    <text x="605" y="64" class="mid small">BAR window: frame data, tables,</text>
-    <text x="605" y="84" class="mid small">counters (gpuAtomics)</text>
-
-    <text x="20" y="146" class="small title">D3D12</text>
-    <text x="20" y="162" class="small">RTX 3060, no ReBAR</text>
-    <rect x="170" y="110" width="250" height="26" rx="6" class="cpu"/>
-    <text x="295" y="127" class="mid small">frame data (write-combined)</text>
-    <path d="M602,123 H424" class="arrow" marker-end="url(#ah)"/>
-    <text x="610" y="127" class="small">read once a draw (b2)</text>
-    <rect x="170" y="142" width="250" height="26" rx="6" class="cpu"/>
-    <text x="295" y="159" class="mid small">staging ring: changed rows</text>
-    <path d="M422,155 H476" class="arrow" marker-end="url(#ah)"/>
-    <rect x="480" y="142" width="250" height="26" rx="6" class="mem"/>
-    <text x="605" y="159" class="mid small">tables</text>
-    <rect x="170" y="174" width="250" height="26" rx="6" class="cpu"/>
-    <text x="295" y="191" class="mid small">counters (write-combined)</text>
-    <path d="M602,187 H424" class="arrow" marker-end="url(#ah)"/>
-    <text x="610" y="191" class="small">GPU atomics: fast</text>
-    <rect x="170" y="206" width="250" height="26" rx="6" class="hot o-50"/>
-    <text x="295" y="223" class="mid small">was: counters (cached)</text>
-    <text x="610" y="223" class="small t-hot">5.3 ms of culling</text>
-
-    <text x="20" y="276" class="small title">D3D12</text>
-    <text x="20" y="292" class="small">resizable BAR</text>
-    <rect x="480" y="256" width="250" height="56" rx="6" class="mem"/>
-    <text x="605" y="276" class="mid small">GPU upload heap: frame data,</text>
-    <text x="605" y="296" class="mid small">tables, counters, as on Vulkan</text>
-  </svg>
-  <figcaption><code>D3D12Device::createBuffer</code> asks <code>GPUUploadHeapSupported</code> once, when the device is made. The RTX 3060 here has resizable BAR off, so it takes the middle row. Giving Vulkan that row costs it 1 to 3 % of the GPU frame (<code>P38</code>); on D3D12 the frame data is a constant buffer, and copying it to video memory as well changed no frame's time (<code>P39</code>).</figcaption>
-</figure>
-
-<h3>The GPU frame against Vulkan's</h3>
-
-<p>D3D12 and Vulkan draw the same frames, so their GPU frames differ only in where the data lives and how the hardware runs each API's code. Timing each pass on both (<samp>perf_compare.py --backend d3d12 --timers</samp>), then changing one thing at a time, found five costs. Four were RASM's and are gone; the last is how a raw buffer's loads run:</p>
+<h3>Optional features and queues</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>What cost</th><th>Where</th><th>Now</th></tr>
-  <tr><td>An array in a struct copied to scratch memory: <code>(*scene).shadowMaps[i]</code> put 1 KiB in each pixel's scratch memory to read one map</td><td>09's Scene 1: 4.7 ms (Vulkan 0.3)</td><td><code>loadArrayField</code> loads the one element (PR 7)</td></tr>
-  <tr><td>The culling's atomics on counters in cached system memory</td><td>05's culling: 5.3 ms (Vulkan 0.4)</td><td>write-combined memory (<code>gpuAtomics</code>, above): 0.31 ms, and Vulkan's own fell to 0.31</td></tr>
-  <tr><td>The scene data read through a raw buffer by every vertex and pixel, about 100 words each, and again in every pass of a light loop</td><td>05's Scene 1: 2.6 ms (Vulkan 1.9)</td><td>a constant buffer at <samp>b2</samp> (below): 1.7 ms, faster than Vulkan</td></tr>
-  <tr><td>Loads through the raw SRV: in a loop whose loads depend on each other (a cluster's light index, then the light) they run much slower than the same loads through the UAV</td><td>11's Scene 1: 4.4 ms (Vulkan 1.6)</td><td>every load goes through the UAV: 3.1 ms, and 2.3 with the scene data above</td></tr>
-  <tr><td>A raw buffer's loads themselves: a light's 17 words, through a descriptor whose bounds every load checks, where Vulkan reads a pointer</td><td>11's light loop: 1.1 ms (Vulkan 0.46)</td><td>left: with the loop's loads replaced by one light, D3D12's pass takes Vulkan's time (1.18 against 1.13 ms)</td></tr>
+  <tr><th>Feature</th><th>Without it</th></tr>
+  <tr><td>Mesh shaders (<code>hasMeshShaders</code>)</td><td><a href="meshlets.html">meshlets</a> are drawn by vertex pulling</td></tr>
+  <tr><td>64-bit atomics on heap buffers (<code>hasBufferInt64Atomics</code>)</td><td><a href="point-clouds.html">points</a> are drawn as triangles</td></tr>
+  <tr><td>A compute queue (<code>hasAsyncCompute</code>)</td><td>its passes run on the direct queue</td></tr>
+  <tr><td>A copy queue (<code>hasTransferQueue</code>)</td><td>the uploads of a load run on the direct queue</td></tr>
 </table>
 </div>
 
-<p>Not a cost: Slang writes a load of a struct as one 32-bit load per word on DXIL, where SPIR-V reads vectors. Reading every struct 16 bytes at a time (<samp>Load4</samp>, then <samp>reinterpret</samp>) changed no pass's time, and took DXC 13 times as long on the shaders that read the scene data.</p>
-
-<p>The scene data is the one struct every thread of a draw reads alike, which is what a constant buffer is for: the GPU reads it once into a cache all threads share. <code>pc.scene</code>, the first 8 bytes of the push constants, names it; <code>D3D12CommandBuffer::pushConstants</code> turns that reference into the buffer's GPU address and binds it as a root constant buffer view, and <code>core.slang</code> reads <code>(*scene)</code> from there on DXIL. A constant buffer starts at a multiple of 256 bytes, so each view's scene data does too (<code>SCENE_DATA_STRIDE</code>). Its fields are laid out as on Vulkan: the buffer is read as rows of 16 bytes, which a constant buffer keeps in order, and <code>reinterpret</code> puts them in the struct.</p>
-
-<h3 id="vs-vulkan">Every example against Vulkan</h3>
-
-<p>Every example runs on D3D12 with the debug layer and GPU-based validation, with no message, and every image test runs on WARP in CI. Each example's frame 60 was compared with Vulkan's on the same GPU (an RTX 3060), and so were frames 40 and 41 of examples that move under TAA and MSAA. Two runs told the causes apart: one as the examples are, and one with anisotropic filtering off and no UI.</p>
-
-<div class="stats">
-  <div><b>21 of 39</b><span>examples equal to 2 levels</span><small>anisotropy off, no UI (19, with two windows, ran with its UI only)</small></div>
-  <div><b>37 of 39</b><span>within 0.06 % of the pixels</span><small>more than 3 levels off, anisotropy off; the others: 29's streaming, 30's thin glyphs</small></div>
-  <div><b>0</b><span>validation messages</span><small>debug layer and GPU-based validation, 40 examples</small></div>
-</div>
-
-<div class="table-wrap">
-<table>
-  <tr><th>What differs</th><th>Examples</th><th>Why</th></tr>
-  <tr><td>Textures seen at a slant</td><td>most: the city's windows (05: 3 % of the pixels past 16 levels), the IBL and glTF scenes, the UI's own font</td><td>Each driver filters anisotropically its own way, within the API's rules. With anisotropy off the two match to 1 level.</td></tr>
-  <tr><td>The UI's numbers</td><td>every example with the stats window</td><td>The frame times differ between runs and backends.</td></tr>
-  <tr><td>MSAA's alpha-to-coverage</td><td>02 and 09 with <samp>--aa msaa4</samp>, the cut-out leaves of Sponza</td><td>The driver spreads a coverage over the samples its own way for each API: 0.3 to 0.5 % of the pixels, at the cut-outs' edges.</td></tr>
-  <tr><td>Particles of 1 to 2 pixels</td><td>04, 33</td><td>Their corners come from <samp>sin</samp> and <samp>cos</samp>, which each compiler rounds its own way: 0.06 % of the pixels flip.</td></tr>
-  <tr><td>Thin shapes and text edges</td><td>24, 25, 27, 30, 32</td><td>Glyphs, lines and labels a pixel wide: 0.01 to 0.7 % of their edge pixels land on the other side.</td></tr>
-  <tr><td>Streaming</td><td>29</td><td>What is in by frame 60 depends on timing, on any backend.</td></tr>
-</table>
-</div>
-
-<p>TAA on D3D12 now samples its history with the history's own sampler. Its push constants had kept 16 bits of each texture's index, which on D3D12 dropped the sampler's heap slot (<a href="#heaps">above</a>); they now hold the history's whole index and only the slots of the textures it loads texels from. The frames of the TAA examples moved toward Vulkan's (28: 0.024 % of the pixels more than 3 off, now 0.001 %).</p>
-
-<h3 id="final-standing">Speed against Vulkan</h3>
-
-<p>The same examples on the same GPU, each frame's time on both APIs (<samp>perf_compare.py --backend d3d12 --timers</samp>, RTX 3060, Release, 1920 × 1080, 8 rounds, milliseconds; measured before the counters were copied to host-cached memory at the frame's end, <code>P42</code>, which changes no GPU frame):</p>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Example</th><th>GPU frame, Vulkan</th><th>GPU frame, D3D12</th><th>D3D12 vs Vulkan</th><th>CPU work, Vulkan</th><th>CPU work, D3D12</th></tr>
-  <tr><td>02_gltf</td><td>0.486</td><td>0.501</td><td>+3.1 %</td><td>0.041</td><td>0.065</td></tr>
-  <tr><td>05_city</td><td>2.378</td><td>2.188</td><td>-8.0 %</td><td>0.716</td><td>0.730</td></tr>
-  <tr><td>09_gltf_materials</td><td>1.174</td><td>1.105</td><td>-5.9 %</td><td>0.073</td><td>0.090</td></tr>
-  <tr><td>11_many_lights</td><td>2.890</td><td>3.692</td><td>+27.8 %</td><td>0.299</td><td>0.346</td></tr>
-  <tr><td>18_meshlets</td><td>2.029</td><td>1.886</td><td>-7.0 %</td><td>0.095</td><td>0.125</td></tr>
-  <tr><td>20_views</td><td>4.210</td><td>3.867</td><td>-8.2 %</td><td>0.431</td><td>0.387</td></tr>
-  <tr><td>28_point_cloud</td><td>1.781</td><td>1.520</td><td>-14.7 %</td><td>0.064</td><td>0.069</td></tr>
-  <tr><td>30_glyphs</td><td>6.286</td><td>6.300</td><td>+0.2 %</td><td>0.124</td><td>0.141</td></tr>
-  <tr><td>31_oit</td><td>1.545</td><td>1.339</td><td>-13.4 %</td><td>0.082</td><td>0.087</td></tr>
-  <tr><td>36_animation_player</td><td>1.238</td><td>1.193</td><td>-3.6 %</td><td>0.094</td><td>0.114</td></tr>
-  <tr><td>38_particles</td><td>2.223</td><td>2.339</td><td>+5.2 %</td><td>0.113</td><td>0.163</td></tr>
-  <tr><td>39_decals</td><td>1.425</td><td>1.398</td><td>-1.8 %</td><td>0.098</td><td>0.117</td></tr>
-</table>
-</div>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Gap</th><th>Where</th><th>Why</th></tr>
-  <tr><td>D3D12 faster</td><td>compute passes: Hi-Z 0.65 to 0.77 times Vulkan's, the shadow maps' Hi-Z 0.71 to 0.78, TAA 0.75; the frames of 28 and 31 0.85 and 0.87</td><td>the same shaders and dispatches on both: the difference is in each API's driver</td></tr>
-  <tr><td>D3D12 slower in the draws</td><td>Scene 1 1.08 to 1.17 times Vulkan's; 11's light loop 1.44, its Transparent 1.51</td><td>pixels that read lights and materials from raw buffers: each load goes through a descriptor that checks its bounds, where Vulkan reads a pointer (<code>P39</code>)</td></tr>
-  <tr><td>Particles</td><td>38's passes 1.16 times (were 1.55)</td><td>each pixel read its emitter's row; the vertex shader now passes the texture and softness on (<code>P39</code>, fixed in PR 8b)</td></tr>
-  <tr><td>CPU work</td><td>5 to 50 us more a frame on the small scenes, less on 20</td><td>a submit's cost (PR 5), and the CPU slowing down while it waits for the GPU (<code>P41</code>)</td></tr>
-</table>
-</div>
-
-<h3>This page and RASM</h3>
-
-<div class="table-wrap">
-<table>
-  <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Getting a runtime</td><td>A device factory: <code>D3D12GetInterface</code>, then <code>CreateDeviceFactory</code> with <code>D3D12_SDK_VERSION</code> (Agility 1.619) and the <samp>D3D12</samp> folder beside the module RASM is linked into (the executable, or <samp>rasm_c.dll</samp> under a binding). No executable needs a <code>D3D12SDKVersion</code> export. <code>rasm_copy_runtime_dlls</code> copies <samp>D3D12Core.dll</samp> and <samp>d3d12SDKLayers.dll</samp> there; <samp>cmake --install</samp> puts them beside the C API's libraries.</td></tr>
-  <tr><td>Adapters and WARP</td><td>The first hardware adapter, fastest first, that makes a feature level 12.0 device with shader model 6.6, resource binding tier 3, enhanced barriers and <code>ExecuteIndirect</code> tier 1.1; otherwise one error naming what each GPU lacks. The environment variable <code>RASM_D3D12_WARP</code> picks WARP; when it is a path to a <samp>d3d10warp.dll</samp>, that file is loaded first. The log's <samp>D3D12 adapter:</samp> line names the adapter and the WARP file.</td></tr>
-  <tr><td>Queues and fences</td><td>A direct queue, a compute queue with <code>DeviceDesc::asyncCompute</code> and a copy queue with <code>DeviceDesc::transferQueue</code> (<code>createQueues</code>); <code>getQueue</code> and <code>createCommandBuffer</code> give the direct one for a queue the device did not make (<code>getListType</code>). The compute queue's timestamps count only when its ticks are the direct queue's; the copy queue has none (they need a query heap of their own). A <code>D3D12Fence</code> holds an <code>ID3D12Fence</code>: an <code>rhi::Fence</code> is a timeline on both backends. <code>D3D12Queue::submit</code> calls <code>Wait</code> for each wait, <code>ExecuteCommandLists</code>, then <code>Signal</code>.</td></tr>
-  <tr><td>Command lists</td><td>A <code>D3D12CommandBuffer</code> owns one allocator and one <code>ID3D12GraphicsCommandList7</code>, both reset in <code>begin</code>, like a Vulkan command buffer with its own pool. <code>begin</code> also sets the two heaps, the root signature and zeros in every root constant (a compute list only the compute side, a copy list none). A compute or copy list keeps its barriers to the stages and accesses its queue has (<code>fitSync</code>, <code>fitAccess</code>). A list has one pipeline state for draws and dispatches, so a draw after a dispatch (or the other way round) sets its own again.</td></tr>
-  <tr><td>Descriptor heaps</td><td><code>D3D12DescriptorHeap</code>: a fixed-size heap with a free list, under a mutex, that hands out runs of slots (the resource heap: SRV and UAV pairs from <code>BUFFER_VIEW_HEAP_BASE</code>). The bindless set is the two shader-visible heaps, so <code>D3D12DescriptorSetLayout</code>, <code>D3D12DescriptorPool</code> and <code>D3D12DescriptorSet</code> hold nothing, and <code>bindDescriptorSet</code> records nothing.</td></tr>
-  <tr><td>Root signature</td><td>One for every pipeline (<code>createRootSignature</code>): <code>PUSH_CONSTANTS_ROOT</code> (4 constants, the 16 bytes of <code>PUSH_CONSTANTS_SIZE</code>, which Slang gives <code>[[vk::push_constant]]</code> on DXIL), <code>DRAW_CONSTANTS_ROOT</code> (<code>DRAW_CONSTANTS_WORDS</code>, the draw's index in its call and a direct draw's first instance, which <code>gpuPtr.slang</code> reads as <code>DrawConstants</code>) and <code>SCENE_CONSTANTS_ROOT</code> (a root constant buffer view at <samp>b2</samp>, which <code>core.slang</code> reads as <code>gSceneData</code>). <code>pushConstants</code> sets the graphics or the compute root arguments, by the pipeline's kind, and binds the buffer the push constants' first 8 bytes point to at <samp>b2</samp> when it is a live buffer at a 256-byte aligned address (<code>getBufferAddress</code>), and 4 KiB of zeros otherwise (<code>createZeroConstants</code>), which <code>begin</code> binds too: <samp>b2</samp> is never unbound.</td></tr>
-  <tr><td>Buffers</td><td><code>createBuffer</code> gives every buffer but a <code>TRANSFER</code> one a raw SRV and UAV pair (<code>createBufferViews</code>), and its <code>gpuReference</code> is the SRV's index in the high 32 bits. Device-only buffers are in the default heap; host-visible ones and counters (<code>gpuAtomics</code>) in a custom pool of write-combined system memory with unordered access, host-readable ones in one of cached system memory (<code>createPools</code>), since shaders write some of them. Where the device has a GPU upload heap (<code>GPUUploadHeapSupported</code>, resizable BAR), every buffer the CPU writes but a staged one, and the counters, are mapped video memory there instead, as on Vulkan (below). Shaders load, store and run atomics through the UAV.</td></tr>
-  <tr><td>Texture and sampler index</td><td>A texture's bindless slot is its heap index: <code>updateBindlessTexture</code> writes its SRV there (a sampled depth is typeless, viewed as <samp>R32_FLOAT</samp>). A sampler is a slot of the Sampler Heap; <code>createSampler</code> sets <code>Sampler::textureIndexBits</code> to that slot shifted up 16 bits, and <code>getBindlessTextureIndex</code> ORs it into the texture's slot. DXIL's <code>getTexture</code> splits it again. A storage image is a UAV at <code>STORAGE_IMAGE_HEAP_BASE</code> + its slot (<code>updateBindlessStorageImage</code>), which <code>getStorageImage</code> adds.</td></tr>
-  <tr><td>Barriers</td><td>Enhanced barriers only. <code>getTextureState</code> maps each <code>TextureUsage</code> to a layout, sync and access (<code>D3D12TextureState</code>), and <code>transitionTexture</code> records one texture barrier over all subresources; from <code>TextureUsage::UNKNOWN</code> it is <samp>UNDEFINED</samp>, and a render target, depth or storage texture is discarded. <code>memoryBarrier</code> and <code>aliasingBarrier</code> are global barriers; <code>copyBuffers</code> puts one on each side of its copies.</td></tr>
-  <tr><td>Placed resources</td><td><code>getTextureMemoryRequirements</code> asks <code>GetResourceAllocationInfo2</code>; the heap kind is 0 with resource heap tier 2. <code>createHeap</code> is D3D12MA's <code>AllocateMemory</code>, <code>createPlacedTexture</code> its <code>CreateAliasingResource2</code>.</td></tr>
-  <tr><td>Pipelines</td><td><code>D3D12Pipeline</code> holds a PSO per <code>CullMode</code>, made in <code>createGraphicsPipeline</code> or <code>createMeshPipeline</code> (a pipeline state stream, <code>D3D12PipelineCache::createMesh</code>), or one for a compute pipeline; the next draw sets the one for the current cull mode. Each comes from <code>D3D12PipelineCache</code>, a pipeline library in the cache folder named <samp>d3d12-&lt;vendor&gt;-&lt;device&gt;.pipelines</samp>, under a name hashed from the shaders' DXIL and the state; it is saved when the device goes. The state matches Vulkan's: no vertex input, reversed-Z (<samp>GREATER_EQUAL</samp>), counter-clockwise front faces. D3D12's clip space is Y-up like RASM's, so the viewport is not flipped.</td></tr>
-  <tr><td>Indirect work</td><td><code>drawIndexedIndirect</code> and <code>drawIndexedIndirectCount</code> call <code>ExecuteIndirect</code> with the draw signature: an incrementing constant into the draw constants' first word, then an indexed draw, 20 bytes a record (<code>getDrawSignature</code> makes one for any other stride when first asked). <code>dispatchIndirect</code> uses the dispatch signature, <code>drawMeshTasksIndirect</code> the mesh one (<samp>DISPATCH_MESH</samp>, 12 bytes a record; records further apart are dispatched one at a time). After an indirect draw the next direct draw sets the draw constants again.</td></tr>
-  <tr><td>Render passes</td><td><code>beginRendering</code> calls <code>BeginRenderPass</code> with Vulkan's load and store ops; depth clears to 0 (reversed-Z). Through the UNORM view, the clear color is sRGB-encoded first (<code>encodeSrgb</code>), as the blend there works on sRGB numbers.</td></tr>
-  <tr><td>Swapchain</td><td><code>D3D12Swapchain</code>: flip-discard, <code>BUFFER_COUNT</code> = <code>MAX_FRAMES_IN_FLIGHT</code> + 1 = 3 buffers of <code>DXGI_FORMAT_B8G8R8A8_UNORM</code>, an sRGB render target view (<code>Format::B8G8R8A8_SRGB</code> to the code above) and a UNORM one (<code>getEncodedFormat</code>, for the UI). <code>acquireNextImage</code> waits on the frame-latency object (1 s at most), <code>present</code> calls <code>Present(1, 0)</code>, and DXGI's Alt+Enter is off. Headless, <code>RenderContext</code> uses its <code>OffscreenSwapchain</code>.</td></tr>
-  <tr><td>Validation</td><td><code>enableValidation</code> turns on the debug layer and GPU-based validation on the factory. <code>onDebugMessage</code>, registered with <code>RegisterMessageCallback</code>, logs errors and warnings as <samp>[D3D12 validation]</samp>, but a pipeline library's miss, which is expected, and the hint about a list with only barriers (above). A removed device is reported once (<code>checkDeviceRemoved</code>).</td></tr>
-  <tr><td>Copies</td><td><code>copyToTextures</code> copies the staging ring's chunks into each mip with their 256-byte row pitch, from <samp>UNDEFINED</samp> to <samp>COPY_DEST</samp> and on to <samp>SHADER_RESOURCE</samp>, or on the copy queue in <samp>COMMON</samp>, which <code>acquireTextures</code> takes on (above); no texture is copied on the host. <code>copyFromTexture</code> writes packed rows: straight into the buffer on a device with <code>UnrestrictedBufferTextureCopyPitchSupported</code> (<code>hasUnrestrictedCopyPitch</code>) or when a row is a multiple of 256 bytes at a 512-byte offset, otherwise through a buffer of padded rows and a copy per row.</td></tr>
-</table>
-</div>
+<p>A copy queue knows only one texture layout, <samp>COMMON</samp>. So a loaded texture is filled in <samp>COMMON</samp> on the copy queue. After the fence, the direct queue moves it to <samp>SHADER_RESOURCE</samp> (<code>acquireTextures</code>). This is D3D12's form of Vulkan's ownership transfer (<a href="transfer-queue.html">transfer queues</a>).</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Native structs, root parameter numbers, the resource heap's layout</td><td><code>src/rhi/d3d12/d3d12Types.h</code></td></tr>
-  <tr><td>Agility, adapter, device, heaps, root signature, resources, pipelines, command signatures</td><td><code>D3D12Device</code> in <code>src/rhi/d3d12/d3d12Device.cpp</code>: <code>createFactory</code>, <code>createDeviceOnAdapter</code>, <code>createRootSignature</code>, <code>createBuffer</code>, <code>createTexture</code>, <code>createDrawSignature</code></td></tr>
-  <tr><td>Recording, barriers, render passes, copies, indirect work</td><td><code>D3D12CommandBuffer</code> in <code>src/rhi/d3d12/d3d12CommandBuffer.cpp</code></td></tr>
-  <tr><td>The pipeline library</td><td><code>D3D12PipelineCache</code> in <code>src/rhi/d3d12/d3d12PipelineCache.cpp</code></td></tr>
-  <tr><td>Submit, waits, signals</td><td><code>D3D12Queue::submit</code> in <code>src/rhi/d3d12/d3d12Queue.cpp</code></td></tr>
-  <tr><td>Swapchain</td><td><code>D3D12Swapchain</code> in <code>src/rhi/d3d12/d3d12Swapchain.cpp</code></td></tr>
-  <tr><td>Descriptor slots</td><td><code>D3D12DescriptorHeap</code> in <code>src/rhi/d3d12/d3d12DescriptorHeap.cpp</code></td></tr>
-  <tr><td>Formats, texture states, errors</td><td><code>src/rhi/d3d12/d3d12Utils.cpp</code>: <code>toDxgiFormat</code>, <code>getTextureState</code>, <code>toHresultString</code></td></tr>
-  <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createD3D12Device</code> in a <code>RASM_D3D12</code> build</td></tr>
-  <tr><td>DXIL's side of the heaps and root constants</td><td><code>getBuffer</code>, <code>getTexture</code>, <code>getTextureNonUniform</code>, <code>getStorageImage</code>, <code>loadArrayField</code>, <code>DXIL_UNROLL</code>, <code>loadElementArrayField</code>, <code>DrawConstants</code> in <code>shaders/lib/gpuPtr.slang</code>; the scene data's constant buffer, <code>gSceneData</code>, and <code>getIndirectInstanceIndex</code> in <code>shaders/lib/core.slang</code></td></tr>
-  <tr><td>Build: the option, the DLLs</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>cmake/RasmRuntimeDlls.cmake</code>, <code>cmake/RasmInstall.cmake</code>, <code>vcpkg.json</code> (feature <samp>d3d12</samp>)</td></tr>
-  <tr><td>Tests on D3D12</td><td><code>tests/image/backendTests.cpp</code> and every test of <code>tests/image/imageTests.cpp</code>, each with its D3D12 tolerance and its reason where it needs one; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp> (<a href="image-tests.html#in-rasm">image tests</a>)</td></tr>
-  <tr><td>Shader packs per backend</td><td><samp>{target}</samp> in <code>RendererConfig::shaderPack</code> (<code>getPackFile</code> in <code>src/renderer/shaderCompiler.cpp</code>); <code>rasm_cook_shaders(... TARGET dxil JOBS &lt;n&gt;)</code> in <code>cmake/RasmCook.cmake</code>; example 34's two packs in <code>examples/CMakeLists.txt</code></td></tr>
+  <tr><td>Heap layout, root parameters</td><td><code>src/rhi/d3d12/d3d12Types.h</code></td></tr>
+  <tr><td>Device, resources, queues</td><td><code>src/rhi/d3d12/d3d12Device.cpp</code>: <code>createFactory</code>, <code>createRootSignature</code>, <code>createBuffer</code>, <code>createDrawSignature</code></td></tr>
+  <tr><td>Recording, barriers, copies</td><td><code>src/rhi/d3d12/d3d12CommandBuffer.cpp</code></td></tr>
+  <tr><td>Submits; the window</td><td><code>src/rhi/d3d12/d3d12Queue.cpp</code>, <code>src/rhi/d3d12/d3d12Swapchain.cpp</code></td></tr>
+  <tr><td>Heap slots; PSOs</td><td><code>src/rhi/d3d12/d3d12DescriptorHeap.cpp</code>, <code>src/rhi/d3d12/d3d12PipelineCache.cpp</code></td></tr>
+  <tr><td>Formats, texture states</td><td><code>src/rhi/d3d12/d3d12Utils.cpp</code></td></tr>
+  <tr><td>The shaders' side</td><td>the <code>RASM_DXIL</code> parts of <code>shaders/lib/gpuPtr.slang</code> and <code>shaders/lib/core.slang</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code>; <code>tools/image_tests.py</code> <samp>--backend d3d12 --warp</samp></td></tr>
 </table>
 </div>
+
+<p>The details of each part are in <samp>docs/architecture.md</samp>, section 12.</p>
 
 <div class="callout rule">
   <strong>Rules to keep</strong>
   <ul>
-    <li>D3D12 and DXGI types stay under <code>src/rhi/d3d12/</code>. Only <code>src/rhi/device.cpp</code> includes its header, inside <samp>#if defined(RASM_D3D12)</samp>.</li>
-    <li>Check every <samp>HRESULT</samp>, log it with <code>toHresultString</code>, and pass a failure that may mean a lost device to <code>checkDeviceRemoved</code>. Name every object (<samp>SetName</samp>).</li>
-    <li>One root signature for every pipeline. A new per-draw value goes into the push constants or the draw constants, not into a new root parameter per pipeline.</li>
-    <li>A shader reaches textures through <code>getTexture</code> and storage images through <code>getStorageImage</code>: never index <code>ResourceDescriptorHeap</code> with a raw bindless index, which carries the sampler in its high bits.</li>
-    <li>Data every thread of a draw reads alike belongs in a constant buffer, and data the GPU's atomics add up and the CPU reads in write-combined memory (<code>gpuAtomics</code>), not in cached system memory.</li>
-    <li>A barrier's sync and access bits must fit each other (the debug layer checks): <samp>NO_ACCESS</samp> is a bit of its own, not 0.</li>
-    <li>A feature the device lacks is a device fact (<code>hasMeshShaders</code>, <code>hasBufferInt64Atomics</code>, <code>hasAsyncCompute</code>, <code>hasTransferQueue</code>) that the renderer's fallback reads, never a crash or a silent no-op. A feature the backend would draw wrong is refused where the application asks for it, with one error.</li>
-    <li>A compute or copy list's barriers name only what its queue has; a texture crosses queues through <samp>COMMON</samp>.</li>
-    <li>Shaders index an array inside a struct with a variable only through <code>loadArrayField</code> (<a href="portable-gpu-references.html">portable GPU references</a>): <samp>(*p).array[i]</samp> copies the whole struct into scratch memory on DXIL. A small loop over a local array or a vector's components gets <code>DXIL_UNROLL</code>, and a struct is not passed whole to a function that reads one element of its array.</li>
-    <li>Test with <code>enableValidation</code>, on WARP and on a GPU. A change that adds <samp>[D3D12 validation]</samp> messages is not done.</li>
+    <li>There is one root signature. A new value per draw goes into the push constants, not into a new parameter.</li>
+    <li>A shader takes a texture with <code>getTexture</code> and a storage image with <code>getStorageImage</code>. Never use a texture's index on the heap directly: it has the sampler in its high bits.</li>
+    <li>Read one element of an array in a struct with <code>loadArrayField</code>. <samp>(*p).array[i]</samp> copies the whole array on DXIL.</li>
+    <li>A barrier's sync and access must fit each other, and the queue. <samp>NO_ACCESS</samp> is a bit of its own, not 0.</li>
+    <li>Check every <samp>HRESULT</samp>, and give a failure that may mean a lost device to <code>checkDeviceRemoved</code>.</li>
+    <li>A missing feature is a question to the device, such as <code>hasMeshShaders</code>, and the renderer has a second path. Never test for the backend.</li>
+    <li>Test with <code>enableValidation</code>, on a GPU and on WARP. It turns on the debug layer and the GPU-based validation, and their messages start with <samp>[D3D12 validation]</samp>.</li>
   </ul>
 </div>
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>The GPU upload heap path (<code>P38</code>) waits for a device with resizable BAR to be measured on. 11's light loop reads its lights through raw buffers at 1.3 times Vulkan's cost (<code>P39</code>). WARP 1.0.22's shader compiler overflows its stack on a large kernel once GPU-based validation patches it (<code>B45</code>, worked around in the animation blend kernel).</p>
+  <p>While meshes load on the copy queue, the debug layer sometimes reports that two queues write one buffer at once. They write different ranges of it (<code>B51</code>).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Microsoft, <i>Direct3D 12 programming guide</i>: "Descriptor heaps", "Root signatures", "Using resource barriers", "Render passes".</li>
-  <li>Microsoft, <i>DirectX Developer Blog</i>: "Getting started with the Agility SDK", "Enhanced barriers", "HLSL shader model 6.6" (dynamic resources), and the <i>D3D12 Enhanced Barriers</i> specification.</li>
-  <li>Microsoft, <i>DXGI flip model</i> and "Reduce latency with DXGI 1.3 swap chains" (the frame-latency waitable object).</li>
-  <li>AMD GPUOpen, <i>D3D12 Memory Allocator</i> documentation.</li>
-  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="vulkan-loader.html">The Vulkan loader</a>, <a href="bindless.html">Bindless resources</a>, <a href="gpu-sync.html">GPU synchronization</a>, <a href="swapchain.html">The swapchain</a>.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide">Direct3D 12 programming guide</a>, and in it <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signatures">Root signatures</a>.</li>
+  <li>Microsoft, the DirectX specifications: <a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html">Enhanced barriers</a>, <a href="https://microsoft.github.io/DirectX-Specs/d3d/IndirectDrawing.html">Indirect drawing</a> (with the incrementing constant) and <a href="https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html">Dynamic resources</a> (heaps indexed by the shader).</li>
+  <li>Microsoft, <a href="https://devblogs.microsoft.com/directx/directx12agility/">The Agility SDK</a>.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model">For best performance, use DXGI flip model</a>.</li>
+  <li>AMD, <a href="https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator">D3D12 Memory Allocator</a>: the library that RASM uses for memory.</li>
 </ul>
 
 </main>

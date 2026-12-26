@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Graphics APIs and the RHI · RASM</title>
-<meta name="description" content="What the explicit graphics APIs (Vulkan, Direct3D 12, Metal, WebGPU) share and where they differ, why engines put a render hardware interface on top, the design choices of such a layer, how to add a backend, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/device.h src/rhi/device.cpp src/rhi/webgpu/webgpuDevice.h src/rhi/resource.cpp src/rhi/renderContext.cpp src/rhi/textureStates.h src/rhi/uploadManager.h src/rhi/vulkan/vulkanTypes.h src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.h src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanQueue.cpp src/rhi/vulkan/vulkanSwapchain.h include/rasm/render/resource.h include/rasm/render/renderContext.h include/rasm/types.h src/renderer/renderer.cpp src/rhi/vulkan/vulkanSurface.cpp src/rhi/d3d12/d3d12Types.h src/rhi/d3d12/d3d12Device.h src/rhi/d3d12/d3d12Device.cpp src/rhi/d3d12/d3d12CommandBuffer.h src/rhi/d3d12/d3d12CommandBuffer.cpp src/rhi/d3d12/d3d12Queue.cpp src/rhi/d3d12/d3d12Swapchain.h src/rhi/d3d12/d3d12Swapchain.cpp tests/uploadManagerTests.cpp tests/textureStatesTests.cpp">
+<meta name="description" content="What the explicit graphics APIs (Vulkan, Direct3D 12, Metal, WebGPU) share and where they differ, why engines put a render hardware interface on top, the design choices of such a layer, the numbers it must ask each API for, how to add a backend, and how RASM does it.">
+<meta name="rasm-sources" content="src/rhi/device.h src/rhi/device.cpp src/rhi/webgpu/webgpuDevice.h src/rhi/resource.cpp src/rhi/renderContext.cpp src/rhi/textureStates.h src/rhi/uploadManager.h src/rhi/uploadManager.cpp src/rhi/metal/metalDevice.cpp src/rhi/webgpu/webgpuDevice.cpp src/rhi/vulkan/vulkanTypes.h src/rhi/vulkan/vulkanDevice.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.h src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanQueue.cpp src/rhi/vulkan/vulkanSwapchain.h include/rasm/render/resource.h include/rasm/render/renderContext.h include/rasm/types.h src/renderer/renderer.cpp src/rhi/vulkan/vulkanSurface.cpp src/rhi/d3d12/d3d12Types.h src/rhi/d3d12/d3d12Device.h src/rhi/d3d12/d3d12Device.cpp src/rhi/d3d12/d3d12CommandBuffer.h src/rhi/d3d12/d3d12CommandBuffer.cpp src/rhi/d3d12/d3d12Queue.cpp src/rhi/d3d12/d3d12Swapchain.h src/rhi/d3d12/d3d12Swapchain.cpp tests/uploadManagerTests.cpp tests/textureStatesTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,17 +32,22 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Graphics APIs and the RHI</h1>
-<p class="lead">A graphics API is how a program talks to the GPU. The modern ones (Vulkan, Direct3D 12, Metal, WebGPU) share one model, with different names and different details. An engine that wants to run on several of them puts its own thin layer on top: a <b>render hardware interface</b>, or RHI. This page explains the shared model, the differences, and the choices an RHI has to make. The <a href="#in-rasm">last part</a> shows RASM's RHI.</p>
+<p class="lead">A graphics API is how a program talks to the GPU. The modern ones (Vulkan, Direct3D 12, Metal, WebGPU) share one model, with different names and different details. An engine that wants to run on several of them puts its own thin layer on top: a <b>render hardware interface</b>, or RHI.</p>
+
+<div class="before">
+  <p><b>This page answers</b> What do the four graphics APIs have in common, where do they differ, and what must a layer above them decide so that the engine is written only once?</p>
+  <p><b>Read first</b> Nothing. It helps to know what a shader, a texture and a draw call are. <a href="gpu-sync.html">GPU synchronization</a> explains barriers, which come up often here.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li><b>Explicit APIs</b> move work from the driver to the application: memory, synchronization, pipeline creation and command recording.</li>
-    <li>All four have the same pieces: a <b>device</b>, <b>queues</b>, <b>command buffers</b>, <b>pipelines</b>, <b>resources</b>, a <b>binding model</b>, <b>sync objects</b> and a <b>swapchain</b>.</li>
+    <li>All four have the same parts: a <b>device</b>, <b>queues</b>, <b>command buffers</b>, <b>pipelines</b>, <b>resources</b>, a <b>binding model</b>, <b>sync objects</b> and a <b>swapchain</b>.</li>
     <li>They differ most in binding, barriers, shader language and the platforms they run on.</li>
     <li>An <b>RHI</b> is one interface above all of them. The engine is written once, against it. Each API gets a <b>backend</b> below it.</li>
-    <li>The main choices: how <b>thin</b> the layer is, <b>virtual interfaces</b> or a <b>compile-time</b> backend, how resources are named (handles or pointers), and who places the <b>barriers</b>.</li>
-    <li>A good RHI exposes what every planned backend can do, and never lets native types leak above it.</li>
+    <li>The main choices: how <b>thin</b> the layer is, how the backend is chosen, how resources are named, and who places the <b>barriers</b>.</li>
+    <li>The engine <b>asks</b> the backend for the API's numbers (alignments, sizes, limits). It never assumes them.</li>
   </ul>
 </div>
 
@@ -93,9 +98,7 @@
   <figcaption>The same work has to happen in both. Explicit APIs only move it to the side that knows what the program will do next.</figcaption>
 </figure>
 
-<p>An older driver has to guess. When a texture is drawn into and then sampled, it must notice that, and flush caches in between. It does not know which shader combinations will be used, so it compiles them on the first draw, and the frame stutters.</p>
-
-<p>Explicit APIs remove the guessing: the application says what it needs, when it needs it. That makes the driver smaller and faster, and it makes the application longer. An engine absorbs that extra code once, so games and tools built on it do not have to.</p>
+<p>An older driver has to guess. It does not know which shader combinations will be used, so it compiles them on the first draw, and the frame stutters. An explicit API removes the guessing: the application says what it needs, and when. The driver gets smaller and faster, and the application gets longer. An engine writes that extra code once, for every game and tool built on it.</p>
 
 <h2 id="shared-model"><span class="n">2</span>The shared model</h2>
 
@@ -154,6 +157,8 @@
   <figcaption>The CPU creates objects once and records commands every frame. The GPU only sees command buffers that were submitted to a queue.</figcaption>
 </figure>
 
+<p>The names, for when you read code or documentation of one of them:</p>
+
 <div class="table-wrap">
 <table>
   <tr><th>Concept</th><th>Vulkan</th><th>Direct3D 12</th><th>Metal</th><th>WebGPU</th></tr>
@@ -161,28 +166,14 @@
   <tr><td>Queue</td><td>VkQueue</td><td>ID3D12CommandQueue</td><td>MTLCommandQueue</td><td>GPUQueue</td></tr>
   <tr><td>Command recording</td><td>VkCommandBuffer, from a VkCommandPool</td><td>ID3D12GraphicsCommandList, from an allocator</td><td>MTLCommandBuffer with encoders</td><td>GPUCommandEncoder with pass encoders</td></tr>
   <tr><td>Pipeline</td><td>VkPipeline + pipeline layout</td><td>pipeline state object + root signature</td><td>MTLRenderPipelineState</td><td>GPURenderPipeline</td></tr>
-  <tr><td>Binding</td><td>descriptor sets</td><td>descriptor heaps and tables</td><td>argument buffers, or direct set calls</td><td>bind groups</td></tr>
+  <tr><td>Binding</td><td>descriptor sets</td><td>descriptor heaps and tables</td><td>argument buffers and tables</td><td>bind groups</td></tr>
   <tr><td>Resources</td><td>VkBuffer, VkImage + memory</td><td>ID3D12Resource in heaps</td><td>MTLBuffer, MTLTexture</td><td>GPUBuffer, GPUTexture</td></tr>
   <tr><td>CPU waits for GPU</td><td>VkFence, timeline semaphore</td><td>ID3D12Fence (a counter)</td><td>MTLSharedEvent, completion handlers</td><td>onSubmittedWorkDone (a promise)</td></tr>
-  <tr><td>Ordering between uses</td><td>pipeline barriers, image layouts</td><td>resource barriers, resource states</td><td>automatic by default</td><td>automatic, always</td></tr>
+  <tr><td>Ordering between uses</td><td>pipeline barriers, image layouts</td><td>resource barriers, resource states</td><td>3: automatic, 4: barriers</td><td>automatic, always</td></tr>
   <tr><td>Window output</td><td>VkSwapchainKHR</td><td>DXGI swap chain</td><td>CAMetalLayer drawables</td><td>canvas context</td></tr>
   <tr><td>Shader format</td><td>SPIR-V</td><td>DXIL (from HLSL)</td><td>MSL, or compiled metallib</td><td>WGSL</td></tr>
 </table>
 </div>
-
-<p>The same picture, read in one API at a time. The parts and the arrows stay; only the names change, and one box.</p>
-
-<div class="legend">
-  <span><i class="cpu"></i>the application does it</span>
-  <span><i class="gpu"></i>the GPU</span>
-  <span><i class="mem"></i>memory and sync objects</span>
-  <span><i class="shader"></i>shaders</span>
-  <span><i></i>bindings; in the box "Ordering between uses": the API does it</span>
-</div>
-
-<figure class="lab" data-lab="api-names" data-title="One model, four sets of names">
-  <figcaption>Choose each API and watch the box "Ordering between uses". On two of them the application does that work, on the other two the API does.</figcaption>
-</figure>
 
 <h3>One frame, in any of them</h3>
 <ol class="steps">
@@ -195,7 +186,7 @@
 
 <h2 id="differences"><span class="n">3</span>Where they differ</h2>
 
-<p>The shared model hides real differences. Four of them at a glance:</p>
+<p>The shared model hides real differences. These four decide the most:</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the application does it</span>
@@ -234,21 +225,19 @@
     <rect x="470" y="184" width="127" height="46" rx="6" class="box"/><text x="533" y="211" class="mid small">Apple only</text>
     <rect x="605" y="184" width="127" height="46" rx="6" class="box"/><text x="668" y="203" class="mid small">browsers,</text><text x="668" y="218" class="mid small">native libraries</text>
   </svg>
-  <figcaption>No column is the same as another. The table below has every area, and what each one means for an engine.</figcaption>
+  <figcaption>No column is the same as another. So shaders are written once and cross-compiled, and covering every platform natively needs more than one backend.</figcaption>
 </figure>
 
-<p>These are the ones an engine feels most:</p>
+<p>And what the differences mean for an engine:</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Area</th><th>How they differ</th><th>What it means for an engine</th></tr>
   <tr><td>Binding model</td><td>Vulkan has descriptor sets and layouts. D3D12 has one big descriptor heap and a root signature. Metal binds by slot or through argument buffers. WebGPU has fixed bind groups with strict limits.</td><td>The hardest part to abstract. Many engines go <a href="bindless.html">bindless</a> on the APIs that allow it, so there is little to bind per draw.</td></tr>
-  <tr><td>Synchronization</td><td>Vulkan and D3D12 make the application place every barrier. Metal 3 tracks hazards itself unless a resource opts out; Metal 4 leaves every barrier to the application. WebGPU always tracks them.</td><td>The interface needs barriers, and a backend whose API tracks hazards can ignore them.</td></tr>
+  <tr><td>Synchronization</td><td>On Vulkan, D3D12 and Metal 4 the application places every barrier. Metal 3 finds these hazards itself unless a resource opts out, and WebGPU always does.</td><td>The interface needs barriers, and a backend whose API finds the hazards can ignore them.</td></tr>
   <tr><td>GPU pointers</td><td>Vulkan (buffer device address) and Metal let a shader follow a raw 64-bit buffer address. HLSL on D3D12 and WGSL on WebGPU have no pointers: buffers are reached through descriptors or bindings.</td><td>A data layout built on pointers needs another way to reach buffers on D3D12 and WebGPU, such as indices into a bindless array.</td></tr>
-  <tr><td>Shader language</td><td>Four different formats.</td><td>Write shaders once and cross-compile (Slang, HLSL with a converter, or similar).</td></tr>
   <tr><td>Render passes</td><td>Metal and WebGPU need explicit pass objects with load and store actions. Vulkan has render pass objects and, since 1.3, the simpler dynamic rendering. D3D12 has optional render passes.</td><td>Model passes with load and store actions: that maps to every API.</td></tr>
   <tr><td>Memory</td><td>Vulkan lists memory types and heaps. D3D12 has heap types. Metal has storage modes. WebGPU hides memory.</td><td>Ask for intent ("GPU only", "CPU writes often", "CPU reads back") and let each backend pick.</td></tr>
-  <tr><td>Platforms</td><td>Vulkan: Windows, Linux, Android (macOS through a layer). D3D12: Windows, Xbox. Metal: Apple only. WebGPU: browsers and native libraries.</td><td>Covering every platform natively needs more than one backend.</td></tr>
 </table>
 </div>
 
@@ -285,37 +274,6 @@
   </div>
 </div>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="Renderer, passes and the scene sit above an RHI interface. Below it are four backends, one for each API, each talking to its own native API.">
-    <rect x="20" y="20" width="720" height="56" rx="6" class="cpu"/>
-    <text x="380" y="44" class="mid title">Engine code</text>
-    <text x="380" y="62" class="mid small">renderer, passes, scene, uploads: written once, with neutral types</text>
-    <line x1="380" y1="76" x2="380" y2="98" class="arrow" marker-end="url(#ah)"/>
-    <rect x="20" y="100" width="720" height="44" rx="6" class="box"/>
-    <rect x="20" y="100" width="720" height="44" rx="6" class="hot"/>
-    <text x="380" y="120" class="mid title">RHI interface</text>
-    <text x="380" y="136" class="mid small">device, buffer, texture, pipeline, command buffer, queue, fence, swapchain</text>
-
-    <line x1="110" y1="144" x2="110" y2="168" class="arrow" marker-end="url(#ah)"/>
-    <line x1="290" y1="144" x2="290" y2="168" class="arrow" marker-end="url(#ah)"/>
-    <line x1="470" y1="144" x2="470" y2="168" class="arrow" marker-end="url(#ah)"/>
-    <line x1="650" y1="144" x2="650" y2="168" class="arrow" marker-end="url(#ah)"/>
-    <rect x="30"  y="170" width="160" height="40" rx="6" class="box"/><text x="110" y="195" class="mid">Vulkan backend</text>
-    <rect x="210" y="170" width="160" height="40" rx="6" class="box"/><text x="290" y="195" class="mid">D3D12 backend</text>
-    <rect x="390" y="170" width="160" height="40" rx="6" class="box"/><text x="470" y="195" class="mid">Metal backend</text>
-    <rect x="570" y="170" width="160" height="40" rx="6" class="box"/><text x="650" y="195" class="mid">WebGPU backend</text>
-    <line x1="110" y1="210" x2="110" y2="228" class="arrow" marker-end="url(#ah)"/>
-    <line x1="290" y1="210" x2="290" y2="228" class="arrow" marker-end="url(#ah)"/>
-    <line x1="470" y1="210" x2="470" y2="228" class="arrow" marker-end="url(#ah)"/>
-    <line x1="650" y1="210" x2="650" y2="228" class="arrow" marker-end="url(#ah)"/>
-    <rect x="30"  y="230" width="160" height="30" rx="6" class="gpu"/><text x="110" y="250" class="mid small">vkCmd…, VkImage</text>
-    <rect x="210" y="230" width="160" height="30" rx="6" class="gpu"/><text x="290" y="250" class="mid small">ID3D12…</text>
-    <rect x="390" y="230" width="160" height="30" rx="6" class="gpu"/><text x="470" y="250" class="mid small">MTL…</text>
-    <rect x="570" y="230" width="160" height="30" rx="6" class="gpu"/><text x="650" y="250" class="mid small">GPU…, WGSL</text>
-  </svg>
-  <figcaption>Native types appear only below the line. Adding an API means writing one more box at the bottom, not touching the engine.</figcaption>
-</figure>
-
 <div class="split">
   <div>
     <h4>What an RHI gives</h4>
@@ -332,7 +290,7 @@
       <li>A feature can only be used once every backend can implement it, or behind a "supported?" check.</li>
       <li>Each backend is real code to write, test and keep in step.</li>
       <li>A bad split (Vulkan ideas in the interface) makes the next backend hard.</li>
-      <li>A small cost per call, usually much less than the driver's.</li>
+      <li>A small cost per call.</li>
     </ul>
   </div>
 </div>
@@ -392,9 +350,7 @@
   </div>
 </div>
 
-<p>Most engines pick the thin end or the middle. The thick end is a renderer per API, which is exactly the duplication an RHI should avoid.</p>
-
-<p>A common mix: a thin RHI with explicit barriers, and above it a <a href="render-graphs.html">render graph</a> that turns "reads" and "writes" into those barriers. The RHI stays simple, and passes still do not write barriers by hand.</p>
+<p>Most engines pick the thin end or the middle. A common mix is a thin RHI with explicit barriers, and above it a <a href="render-graphs.html">render graph</a> that turns "reads" and "writes" into those barriers.</p>
 
 <h3>Virtual interfaces or a compile-time backend?</h3>
 
@@ -422,12 +378,12 @@
     <text x="570" y="196" class="mid small">the build links one; calls can be inlined</text>
     <text x="570" y="212" class="mid small">switching API means another build</text>
   </svg>
-  <figcaption>A virtual call costs a few nanoseconds. A frame makes thousands of calls at most, so either choice is fast enough. The real question is whether one program must carry several backends.</figcaption>
+  <figcaption>A virtual call costs a few nanoseconds. A frame makes thousands of calls at most, so either choice is fast enough. The real question is if one program must carry several backends.</figcaption>
 </figure>
 
 <h3>Describing and naming resources</h3>
 
-<p>Almost every RHI creates objects from a plain <b>descriptor struct</b>: a list of fields such as size, format and usage. It is easy to read, easy to hash (for caches) and easy to store for debugging. The object it creates can be named in two ways:</p>
+<p>Almost every RHI creates objects from a plain <b>descriptor struct</b>: a list of fields such as size, format and usage. It is easy to read and easy to hash, for caches. The object it creates can be named in two ways:</p>
 
 <div class="split">
   <div>
@@ -487,6 +443,8 @@
 
 <h3>Recording commands</h3>
 
+<p>A call to the RHI's command buffer can become a native command now or later:</p>
+
 <div class="split">
   <div>
     <svg viewBox="0 0 320 124" role="img" aria-label="Three RHI calls. Each one records its native command at once.">
@@ -500,7 +458,7 @@
       <text x="160" y="118" class="mid small">each call records at once</text>
     </svg>
     <h4>Direct</h4>
-    <p>Each RHI call records the native command at once: <var>draw</var> becomes the API's draw. Simple and fast. The RHI's command buffer is a thin wrapper around the native one.</p>
+    <p>Each RHI call records the native command at once: <var>draw</var> becomes the API's draw. Simple and fast.</p>
   </div>
   <div>
     <svg viewBox="0 0 320 124" role="img" aria-label="Three RHI calls write into the engine's own command list. Later, the backend translates the list into native commands.">
@@ -517,11 +475,13 @@
       <text x="160" y="118" class="mid small">the list can be sorted, merged, replayed</text>
     </svg>
     <h4>Deferred</h4>
-    <p>RHI calls write a compact list of the engine's own commands. Later, often on another thread, the backend translates the list. Costs a second pass, but the list can be sorted, merged, or replayed, and the engine does not depend on the API's threading rules.</p>
+    <p>RHI calls write a list of the engine's own commands, and the backend translates it later, often on another thread. It costs a second pass, but the list can be sorted, merged or replayed.</p>
   </div>
 </div>
 
 <h3>Who places the barriers?</h3>
+
+<p>A <b>barrier</b> makes one use of memory wait for another. Three parts of an engine can place it:</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -569,11 +529,94 @@
   </div>
 </div>
 
-<h2 id="add-backend"><span class="n">6</span>How to add a backend</h2>
+<h2 id="numbers"><span class="n">6</span>Numbers the engine must ask for</h2>
+
+<p>Two APIs can have the same call and still want different bytes. The usual example is a texture upload. The CPU writes the rows of the picture into a <b>staging buffer</b>, memory that both sides can reach. A copy command then moves them into the texture. The copy has to know where each row starts:</p>
+
+<div class="legend">
+  <span><i class="mem"></i>a row of the picture</span>
+  <span><i></i>unused bytes</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="The staging buffer for a picture whose rows are 240 bytes. On Vulkan and Metal the rows may follow each other directly: they start at 0, 240, 480. On Direct3D 12 and WebGPU a row must start at a multiple of 256 bytes: 0, 256, 512, with 16 unused bytes after each row. The distance between two row starts is the row pitch.">
+    <text x="20" y="22" class="title">Vulkan, Metal: rows may be packed</text>
+    <rect x="20"  y="34" width="216" height="36" class="mem"/><text x="128" y="56" class="mid small">row 0: 240 bytes</text>
+    <rect x="236" y="34" width="216" height="36" class="mem"/><text x="344" y="56" class="mid small">row 1</text>
+    <rect x="452" y="34" width="216" height="36" class="mem"/><text x="560" y="56" class="mid small">row 2</text>
+    <text x="20"  y="86" class="small mono">0</text><text x="236" y="86" class="small mono">240</text><text x="452" y="86" class="small mono">480</text>
+
+    <text x="20" y="122" class="title">Direct3D 12, WebGPU: every row starts at a multiple of 256</text>
+    <rect x="20"  y="134" width="216" height="36" class="mem"/><text x="128" y="156" class="mid small">row 0: 240 bytes</text>
+    <rect x="236" y="134" width="14" height="36" class="ghost"/>
+    <rect x="250" y="134" width="216" height="36" class="mem"/><text x="358" y="156" class="mid small">row 1</text>
+    <rect x="466" y="134" width="14" height="36" class="ghost"/>
+    <rect x="480" y="134" width="216" height="36" class="mem"/><text x="588" y="156" class="mid small">row 2</text>
+    <rect x="696" y="134" width="14" height="36" class="ghost"/>
+    <text x="20"  y="186" class="small mono">0</text><text x="250" y="186" class="small mono">256</text><text x="480" y="186" class="small mono">512</text>
+    <line x1="22" y1="200" x2="248" y2="200" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <text x="258" y="204" class="small">the row pitch: from one row's start to the next</text>
+  </svg>
+  <figcaption>The call is the same, "copy this buffer into that texture". Only the distance between two rows differs.</figcaption>
+</figure>
+
+<p>So the engine asks the backend for two numbers, and one formula fits every API:</p>
+
+<div class="formula">
+  <p class="eq">pitch = roundUp(width · texel, R)</p>
+  <p class="eq">start = roundUp(end of the last picture, S)</p>
+  <dl>
+    <dt>texel</dt><dd>bytes in one texel: 4 for 8-bit red, green, blue and alpha</dd>
+    <dt>R</dt><dd>a row's pitch is a multiple of it: 1 (packed) on Vulkan, 256 bytes on Direct3D 12 and WebGPU</dd>
+    <dt>S</dt><dd>a copy starts at a multiple of it: 512 bytes on Direct3D 12, a few bytes elsewhere</dd>
+    <dt>roundUp(a, b)</dt><dd>the first multiple of <var>b</var> that is not less than <var>a</var></dd>
+  </dl>
+</div>
+
+<p>The same is true for the size of an indirect draw record, the largest buffer, and what an index of a texture holds. A backend can give all of them once, when the device is made. Then no draw has to ask, and no engine code says "if this is Direct3D 12".</p>
+
+<h2 id="example"><span class="n">7</span>Worked example: one picture, two APIs</h2>
+
+<p>A picture of 60 × 45 texels, 4 bytes each. These are the start values of <a href="#example-lab">the lab</a> below. A second picture follows it in the staging buffer.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Vulkan (R = 1, S = 16)</th><th>Direct3D 12 (R = 256, S = 512)</th></tr>
+  <tr><td>1. Bytes in one row</td><td>60 · 4 = 240</td><td>240</td></tr>
+  <tr><td>2. The row pitch</td><td><b>240</b></td><td><b>256</b>: 16 unused bytes a row</td></tr>
+  <tr><td>3. Row 2 starts at</td><td>2 · 240 = 480</td><td>2 · 256 = 512</td></tr>
+  <tr><td>4. All 45 rows</td><td>45 · 240 = 10,800 bytes</td><td>45 · 256 = 11,520 bytes</td></tr>
+  <tr><td>5. The next picture starts at</td><td>10,800 = 675 · 16</td><td>11,520 is 22.5 · 512, so <b>11,776</b> = 23 · 512</td></tr>
+</table>
+</div>
+
+<p>Now the mistake. An engine that was written on Vulkan packs the rows, 240 bytes apart. The Direct3D 12 copy reads a row every 256 bytes:</p>
+
+<div class="stats">
+  <div><b>16 bytes</b><span>row 1 is read too far</span><small>256 − 240</small></div>
+  <div><b>4 texels</b><span>the picture moves left, again on each row</span><small>16 / 4</small></div>
+  <div><b>row 16</b><span>is what row 15 shows</span><small>15 · 256 = 16 · 240</small></div>
+  <div><b>row 42</b><span>runs out of picture after 12 texels</span><small>(10,800 − 42 · 256) / 4</small></div>
+</div>
+
+<p id="example-lab">The lab does both sides: it writes the rows, then copies each texel from the byte where the API looks for it.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>bytes the engine wrote</span>
+  <span><i></i>unused bytes</span>
+  <span><i class="hot"></i>where the API reads a row</span>
+</div>
+
+<figure class="lab" data-lab="row-pitch" data-title="Upload a picture">
+  <figcaption>The gray noise is memory after the picture: old bytes of something else. The second task shows why this mistake can hide for months.</figcaption>
+</figure>
+
+<h2 id="add-backend"><span class="n">8</span>How to add a backend</h2>
 
 <ol class="steps">
   <li><b>Check the shaders first.</b> Can the shader compiler target the new API, and does the shader code use only features it has (pointers, bindless arrays, subgroup operations)? This is usually the biggest job.</li>
   <li><b>Implement each interface.</b> Device, command buffer, queue, swapchain, and one derived struct per resource. Keep native types in the backend's own files.</li>
+  <li><b>Give the numbers.</b> Alignments, record sizes and limits, read from the API's documentation or its device. The engine above must need no change.</li>
   <li><b>Map the enums.</b> Formats, usages, stages, filter modes: one function per enum, in one file, with an error for values the API does not have.</li>
   <li><b>Keep the contracts.</b> The interface promises things the native API may not: for example "a fence is a growing 64-bit value". Build that from what the API has.</li>
   <li><b>Hook up the window.</b> Each API connects to a window in its own way (a surface, a swap chain, a layer).</li>
@@ -581,22 +624,112 @@
   <li><b>Compare images.</b> Render the same frames on the old and the new backend and diff them. Run each API's validation layer.</li>
 </ol>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>One API's shape in the interface</dt><dd>Vulkan's layouts or descriptor sets appear above the line. The next backend has to fake them. <b>Instead:</b> design each call from what all planned APIs can do. Ask "how would Metal do this?"</dd></div>
-  <div><dt>Native types leak up</dt><dd>A <var>VkImage</var> in an engine header. Now the engine depends on Vulkan again. <b>Instead:</b> native types only in the backend's files.</dd></div>
-  <div><dt>Lowest common denominator</dt><dd>The engine cannot use a feature because one API lacks it. <b>Instead:</b> capability tiers: a "supported?" query, and a fallback path.</dd></div>
-  <div><dt>Hidden work in the RHI</dt><dd>A simple-looking call allocates, waits or flushes. <b>Instead:</b> make expensive things look expensive: separate calls, clear names.</dd></div>
-  <div><dt>Only one backend tested</dt><dd>The interface "works", but only for the API that exists. <b>Instead:</b> a fake backend in unit tests, image tests per backend.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The interface has a call named setImageLayout. The Vulkan backend can implement it. Metal has nothing like it.">
+      <rect x="12" y="10" width="216" height="28" rx="4" class="cpu"/><text x="120" y="28" class="mid small">engine</text>
+      <rect x="12" y="46" width="216" height="28" rx="4" class="bad"/><text x="120" y="64" class="mid small">RHI: setImageLayout(...)</text>
+      <rect x="12" y="86" width="100" height="28" rx="4" class="box"/><text x="62" y="104" class="mid small">Vulkan</text>
+      <rect x="128" y="86" width="100" height="28" rx="4" class="ghost"/><text x="178" y="104" class="mid small t-faint">Metal: ???</text>
+      <path d="M62,74V84" class="arrow"/><path d="M178,74V84" class="arrow bad"/>
+    </svg>
+    <h4>One API's idea in the interface</h4>
+    <p>Image layouts or descriptor sets of Vulkan appear above the line. The next backend has to fake them.</p>
+    <p class="cost"><b>Fix:</b> before you add a call, ask "how would Metal do this?".</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A native Vulkan type goes from the backend, past the RHI, into an engine header.">
+      <rect x="12" y="10" width="216" height="36" rx="4" class="cpu"/><text x="120" y="32" class="mid small">engine: a header with a VkImage</text>
+      <rect x="12" y="56" width="216" height="20" rx="4" class="accent"/><text x="120" y="70" class="mid small">RHI</text>
+      <rect x="12" y="88" width="216" height="28" rx="4" class="box"/><text x="120" y="106" class="mid small">backend</text>
+      <path d="M190,88V48" class="arrow bad" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>Native types leak up</h4>
+    <p>An engine header needs a <var>VkImage</var>, so the engine depends on Vulkan again, and a build without Vulkan fails.</p>
+    <p class="cost"><b>Fix:</b> native types only in the backend's files. The engine passes the neutral type.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The rows of a picture, each moved a bit more to the left than the row above: the picture leans.">
+      <path d="M115,20h100" class="arrow mem thick"/>
+      <path d="M106,34h100" class="arrow mem thick"/>
+      <path d="M97,48h100" class="arrow mem thick"/>
+      <path d="M88,62h100" class="arrow mem thick"/>
+      <path d="M79,76h100" class="arrow mem thick"/>
+      <path d="M70,90h100" class="arrow mem thick"/>
+      <path d="M115,14V96" class="arrow dashed"/>
+      <text x="120" y="118" class="mid small t-bad">each row moves a bit more</text>
+    </svg>
+    <h4>The uploaded picture leans</h4>
+    <p>The engine packs the rows, but this API reads them at a larger pitch. The same happens to any size or alignment that was true on the first API.</p>
+    <p class="cost"><b>Fix:</b> ask the backend for its numbers (<a href="#numbers">section 6</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three APIs as columns of different height. A line at the height of the lowest one marks what the engine uses.">
+      <rect x="14" y="28" width="60" height="82" rx="4" class="ok"/>
+      <rect x="90" y="28" width="60" height="82" rx="4" class="ok"/>
+      <rect x="166" y="74" width="60" height="36" rx="4" class="ok"/>
+      <text x="44" y="98" class="mid small">API A</text><text x="120" y="98" class="mid small">API B</text><text x="196" y="98" class="mid small">API C</text>
+      <line x1="8" y1="74" x2="232" y2="74" class="hot"/>
+      <text x="120" y="18" class="mid small t-hot">the engine uses only this much</text>
+      <path d="M194,24V70" class="arrow hot" marker-end="url(#ah-hot)"/>
+    </svg>
+    <h4>Only what every API has</h4>
+    <p>One API lacks a feature, so the engine never uses it on any.</p>
+    <p class="cost"><b>Fix:</b> a "do you have it?" question, and another path for the API that says no.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A call named setData does three slow things inside: it allocates, waits for the GPU and flushes.">
+      <rect x="8" y="14" width="96" height="30" rx="4" class="cpu"/><text x="56" y="33" class="mid small">setData(buffer)</text>
+      <path d="M104,29H124" class="arrow" marker-end="url(#ah)"/>
+      <rect x="126" y="14" width="106" height="22" rx="4" class="bad"/><text x="179" y="29" class="mid small">allocate</text>
+      <rect x="126" y="42" width="106" height="22" rx="4" class="bad"/><text x="179" y="57" class="mid small">wait for the GPU</text>
+      <rect x="126" y="70" width="106" height="22" rx="4" class="bad"/><text x="179" y="85" class="mid small">flush</text>
+      <text x="120" y="116" class="mid small t-bad">a long call with a short name</text>
+    </svg>
+    <h4>Hidden work</h4>
+    <p>A call with a harmless name allocates, waits or flushes. Then a frame is slow, and its code looks fine.</p>
+    <p class="cost"><b>Fix:</b> separate calls for slow work, with names that say what they do.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two backends. The first is tested daily, the second is not and breaks without a sign. Below: the same frame of both should be compared.">
+      <rect x="20" y="20" width="90" height="34" rx="4" class="ok"/><text x="65" y="41" class="mid small">backend 1</text>
+      <text x="65" y="74" class="mid small t-ok">tested daily</text>
+      <rect x="130" y="20" width="90" height="34" rx="4" class="ghost"/><text x="175" y="41" class="mid small t-faint">backend 2</text>
+      <text x="175" y="74" class="mid small t-bad">breaks in silence</text>
+      <path d="M20,96H220" class="grid"/>
+      <text x="120" y="116" class="mid small">the same frame, compared</text>
+    </svg>
+    <h4>Only one backend is tested</h4>
+    <p>The interface works for the API that everybody uses. A change breaks the other one, and nobody sees it for weeks.</p>
+    <p class="cost"><b>Fix:</b> <a href="image-tests.html">image tests</a> on every backend, and a fake backend in the unit tests.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
 
-<p>RASM has a thin RHI with virtual interfaces and four backends: Vulkan 1.4 (unless <code>RASM_VULKAN</code> is off), Direct3D 12 in a build with <code>RASM_D3D12</code> (<a href="d3d12.html">Direct3D 12</a>), WebGPU through Dawn in a build with <code>RASM_WEBGPU</code> (<a href="webgpu.html">WebGPU</a>), and Metal 4 in a build with <code>RASM_METAL</code> (<a href="metal.html">Metal</a>). Above it sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call. The engine and the render graph use only <code>RenderContext</code>.</p>
+<details class="quiz">
+  <summary>An engine packs its rows on every API. Its test texture is 1024 × 1024 with a full chain of <a href="mipmaps-sampling.html">mips</a>, 4 bytes a texel, on Direct3D 12. Where does the picture look wrong?</summary>
+  <p>Only in the distance. A row of the full image is 4,096 bytes, a multiple of 256, so packed rows are right by luck. Each mip has half the width. Down to the mip of 64 texels (256 bytes) all is well. The mip of 32 texels has rows of 128 bytes, and it and all smaller ones are wrong. The GPU samples those only when the surface is small on the screen.</p>
+</details>
+
+<details class="quiz">
+  <summary>You write a WebGPU backend for an RHI with explicit barriers. What does its barrier call do? And why is it a bad idea to develop new passes on this backend only?</summary>
+  <p>It does nothing: WebGPU orders the uses itself. So a pass that forgets a barrier still draws the right image there. On Vulkan the same pass reads memory that is not ready, perhaps only on some GPUs. Develop on a backend that needs the barriers, with its validation on.</p>
+</details>
+
+<details class="quiz">
+  <summary>A new API arrives. It has no way to draw with a count that the GPU wrote. Should the RHI drop that call, or should the new backend imitate it?</summary>
+  <p>Neither is good. Without the call, every other API loses a fast path. To imitate it, the backend must read the count on the CPU: a wait for the GPU, hidden in a call that looks cheap. Or it runs every record up to the maximum, and those after the count hold old data. Better: the backend says that it does not have the feature, and the engine has a second path for this case. That choice belongs above the RHI, because only the engine knows what else would give the same image.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>RASM has a thin RHI with virtual interfaces and four backends. Each is a build option, and each runs every example: Vulkan 1.4 (<code>RASM_VULKAN</code>, on by default), <a href="d3d12.html">Direct3D 12</a> (<code>RASM_D3D12</code>), <a href="metal.html">Metal 4</a> (<code>RASM_METAL</code>) and <a href="webgpu.html">WebGPU</a> (<code>RASM_WEBGPU</code>). Above the RHI sits <code>RenderContext</code>, which turns handles into RHI pointers and checks every call.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice picks VulkanDevice, unless RASM was built with RASM_VULKAN off, D3D12Device in a build with RASM_D3D12, WebGPUDevice through Dawn in a build with RASM_WEBGPU, or MetalDevice (Metal 4 through metal-cpp) in a build with RASM_METAL. Without the option a backend logs an error and returns null. The Vulkan backend uses Vulkan 1.4, VMA and vk-bootstrap; the D3D12 backend the Agility SDK and D3D12MA.">
+  <svg viewBox="0 0 760 416" role="img" aria-label="The application calls Engine and RenderGraph. They call RenderContext, which maps handles to rhi pointers, checks arguments, deduplicates shaders and pipelines, owns render targets, tracks texture states, batches uploads and, with no window, makes an OffscreenSwapchain from plain Device textures. Below it is the rhi interface in src/rhi/device.h: Device, CommandBuffer, Queue and Swapchain with virtual functions. createDevice makes one of four devices: VulkanDevice, D3D12Device, MetalDevice or WebGPUDevice.">
     <rect x="20" y="16" width="720" height="40" rx="6" class="cpu"/>
     <text x="380" y="34" class="mid title">Application</text>
     <text x="380" y="49" class="mid small">examples, games, tools</text>
@@ -644,12 +777,12 @@
     <rect x="590" y="328" width="150" height="74" rx="6" class="box"/>
     <text x="665" y="350" class="mid mono">WebGPUDevice ...</text>
     <text x="665" y="368" class="mid small">src/rhi/webgpu/</text>
-    <text x="665" y="386" class="mid small">RASM_WEBGPU · Dawn</text>
+    <text x="665" y="386" class="mid small">RASM_WEBGPU</text>
   </svg>
-  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. Vulkan headers stay in the Vulkan files, with three exceptions: <code>src/rhi/device.cpp</code>, the KTX2 format constants in <code>src/assets/ktxImage.cpp</code>, and <code>src/thirdparty_impl.cpp</code>. D3D12 and DXGI headers stay under <code>src/rhi/d3d12/</code>, Dawn's under <code>src/rhi/webgpu/</code>, metal-cpp's under <code>src/rhi/metal/</code> (its implementation in <code>src/thirdparty_impl.cpp</code>); only <code>src/rhi/device.cpp</code> includes the devices' headers. The platform layer hands the device a <code>NativeWindow</code>, which has no Vulkan type.</figcaption>
+  <figcaption><code>EngineConfig::preferredBackend</code> picks the backend when the engine starts. A backend that was not built logs an error, and the engine does not start.</figcaption>
 </figure>
 
-<p>Here is one buffer, from creation to use. The handle lives above the line; the native buffer lives below it.</p>
+<p>One buffer, from creation to use. The handle lives above the line, the native buffer below it:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 200" role="img" aria-label="Create: RenderContext::createBuffer calls the virtual Device::createBuffer, VulkanDevice makes a VulkanBuffer, and RenderContext stores its pointer under a new BufferHandle. Use: bindIndexBuffer looks the handle up, passes the rhi::Buffer pointer to VulkanCommandBuffer, which casts it to VulkanBuffer and records vkCmdBindIndexBuffer.">
@@ -683,150 +816,86 @@
     <text x="480" y="148" class="mid mono small">VulkanCommandBuffer</text>
     <text x="480" y="166" class="mid small">static_cast to VulkanBuffer</text>
     <line x1="560" y1="151" x2="588" y2="151" class="arrow" marker-end="url(#ah)"/>
-    <rect x="590" y="126" width="150" height="50" rx="6" class="gpu"/>
+    <rect x="586" y="126" width="158" height="50" rx="6" class="gpu"/>
     <text x="665" y="148" class="mid mono small">vkCmdBindIndexBuffer</text>
     <text x="665" y="166" class="mid small">recorded at once</text>
   </svg>
-  <figcaption>Recording is direct: each call records its Vulkan command right away. There is no RASM command list in between.</figcaption>
+  <figcaption>The other backends do the same with their own types. Recording is direct: there is no RASM command list in between.</figcaption>
 </figure>
 
-<h3>What a backend tells the engine</h3>
-
-<p>Some numbers differ per API, and the code above the RHI must follow them. The device gives them once, when it is made (<code>rhi::DeviceFacts</code>, read with <code>Device::getFacts</code>), or puts them in each object when it makes it. So Vulkan's path asks nothing per draw. The picture shows three of them, with Vulkan's value and Direct3D 12's.</p>
-
-<div class="legend">
-  <span><i class="mem"></i>bytes of data</span>
-  <span><i class="gpu"></i>the draw's five words</span>
-  <span><i class="accent"></i>what Direct3D 12 adds</span>
-</div>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 350" role="img" aria-label="Three facts. One: a 10 by 6 RGBA8 mip has rows of 40 bytes. On Vulkan they sit packed one after another in the staging ring; on Direct3D 12 each row starts 256 bytes after the last, with unused bytes between. Two: an indexed indirect draw record. On Vulkan it is the five words indexCount, instanceCount, firstIndex, vertexOffset, firstInstance, 20 bytes. On Direct3D 12 it is the same 20 bytes: ExecuteIndirect counts the draw's index into a root constant itself. Three: a texture's 32-bit bindless index. On Vulkan the high 16 bits are 0 and the low 16 bits are the slot; on Direct3D 12 the high 16 bits are the sampler's heap slot.">
-    <text x="20" y="30" class="title">1 · a texture's rows in the staging ring</text>
-    <text x="440" y="30" class="small">a 10 × 6 RGBA8 mip: 40 bytes a row</text>
-    <text x="20" y="67" class="small">Vulkan</text>
-    <rect x="160" y="52" width="28" height="22" rx="2" class="mem"/>
-    <rect x="188" y="52" width="28" height="22" rx="2" class="mem"/>
-    <rect x="216" y="52" width="28" height="22" rx="2" class="mem"/>
-    <text x="260" y="67" class="small">rows packed: copyRowAlignment 1</text>
-    <text x="20" y="101" class="small">Direct3D 12</text>
-    <rect x="160" y="86" width="28" height="22" rx="2" class="mem"/><rect x="188" y="86" width="152" height="22" rx="2" class="ghost"/>
-    <rect x="340" y="86" width="28" height="22" rx="2" class="mem"/><rect x="368" y="86" width="152" height="22" rx="2" class="ghost"/>
-    <rect x="520" y="86" width="28" height="22" rx="2" class="mem"/><rect x="548" y="86" width="152" height="22" rx="2" class="ghost"/>
-    <text x="20" y="128" class="small t-faint">copyOffsetAlignment, where a copy starts: Vulkan 16 bytes, Direct3D 12 512</text>
-
-    <text x="20" y="158" class="title">2 · one indexed indirect draw record</text>
-    <text x="20" y="183" class="small">Vulkan</text>
-    <rect x="160" y="166" width="76" height="26" rx="3" class="gpu"/><text x="198" y="183" class="mid small">indexCount</text>
-    <rect x="236" y="166" width="76" height="26" rx="3" class="gpu"/><text x="274" y="183" class="mid small">instances</text>
-    <rect x="312" y="166" width="76" height="26" rx="3" class="gpu"/><text x="350" y="183" class="mid small">firstIndex</text>
-    <rect x="388" y="166" width="76" height="26" rx="3" class="gpu"/><text x="426" y="183" class="mid small">vertexOffset</text>
-    <rect x="464" y="166" width="76" height="26" rx="3" class="gpu"/><text x="502" y="183" class="mid small">firstInst.</text>
-    <text x="550" y="183" class="small">20 bytes</text>
-    <text x="20" y="219" class="small">Direct3D 12</text>
-    <rect x="160" y="202" width="76" height="26" rx="3" class="gpu"/><text x="198" y="219" class="mid small">indexCount</text>
-    <rect x="236" y="202" width="76" height="26" rx="3" class="gpu"/><text x="274" y="219" class="mid small">instances</text>
-    <rect x="312" y="202" width="76" height="26" rx="3" class="gpu"/><text x="350" y="219" class="mid small">firstIndex</text>
-    <rect x="388" y="202" width="76" height="26" rx="3" class="gpu"/><text x="426" y="219" class="mid small">vertexOffset</text>
-    <rect x="464" y="202" width="76" height="26" rx="3" class="gpu"/><text x="502" y="219" class="mid small">firstInst.</text>
-    <text x="550" y="219" class="small">20 bytes too; drawIndex is</text>
-    <text x="550" y="233" class="small">counted by ExecuteIndirect</text>
-    <text x="20" y="252" class="small t-faint">indirectDrawStride: the engine sizes and draws every list with it; the five words are always last</text>
-
-    <text x="20" y="274" class="title">3 · a texture's bindless index, 32 bits</text>
-    <text x="20" y="299" class="small">Vulkan</text>
-    <rect x="160" y="284" width="270" height="24" rx="3" class="ghost"/><text x="295" y="300" class="mid small t-faint">bits 31..16: 0</text>
-    <rect x="430" y="284" width="270" height="24" rx="3" class="mem"/><text x="565" y="300" class="mid small">bits 15..0: the slot</text>
-    <text x="20" y="333" class="small">Direct3D 12</text>
-    <rect x="160" y="318" width="270" height="24" rx="3" class="accent"/><text x="295" y="334" class="mid small">the sampler's heap slot</text>
-    <rect x="430" y="318" width="270" height="24" rx="3" class="mem"/><text x="565" y="334" class="mid small">the slot</text>
-  </svg>
-  <figcaption>Vulkan's numbers are the ones the engine always used, so its buffers, copies and draws stay the same. The Direct3D 12 values are the ones <code>D3D12Device</code> sets. A backend whose records needed more words would put them first, and the engine would follow the stride.</figcaption>
-</figure>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Fact or hook</th><th>Where the engine reads it</th><th>Vulkan</th><th>Direct3D 12</th></tr>
-  <tr><td><code>DeviceFacts::copyOffsetAlignment</code>, <code>copyRowAlignment</code></td><td><code>UploadManager::initialize</code>; each copy's <code>TextureCopy::rowPitch</code></td><td>16, 1 (rows packed)</td><td>512, 256</td></tr>
-  <tr><td><code>DeviceFacts::indirectDrawStride</code></td><td><code>RenderContext::getIndirectDrawStride</code>, for every buffer of draw records</td><td>20 (<code>VkDrawIndexedIndirectCommand</code>)</td><td>20: <code>D3D12_DRAW_INDEXED_ARGUMENTS</code>; the draw's index is an incrementing constant of the command signature</td></tr>
-  <tr><td><code>DeviceFacts::maxStorageBufferBytes</code></td><td><code>RenderContext::getMaxStorageBufferSize</code>; an export's tile size (<code>getExportLayout</code>)</td><td>the smaller of <code>maxBufferSize</code> (terabytes) and <code>maxMemoryAllocationSize</code> (2 to 4 GiB on many drivers)</td><td>512 MiB: a raw view's 2<sup>27</sup> words</td></tr>
-  <tr><td><code>DeviceFacts::indirectDrawCount</code>, <code>placedTextures</code>, <code>passTextures</code></td><td>where the renderer picks a path: culling (a draw count, or draw slots), the transient targets' heaps, a pass's and a material's texture groups (<code>RenderContext::setPassTextures</code>, <code>setMaterialTextures</code>)</td><td>true, true, false</td><td>the same; WebGPU (tier B): false, false, true; Metal: false, true, false (draw slots, textures by ID)</td></tr>
-  <tr><td><code>CommandBuffer::setPassTextures</code>, <code>setMaterialTextures</code></td><td>virtual hooks with an empty default, called only where <code>passTextures</code> is true: the render graph per pass, the scene per draw slot</td><td>not called</td><td>not called; WebGPU: bind groups 1 and 2</td></tr>
-  <tr><td><code>Buffer::gpuReference</code></td><td>set when the buffer is made; <code>getBufferDeviceAddress</code> returns it</td><td>the buffer device address</td><td>0 so far: only staging and readback buffers (a heap index and an offset from PR 6)</td></tr>
-  <tr><td><code>Sampler::textureIndexBits</code></td><td>ORed into each texture's index by <code>getBindlessTextureIndex</code></td><td>0</td><td>the sampler's slot in the sampler heap, shifted up 16 bits</td></tr>
-  <tr><td><code>MemoryRequirements::heapKind</code></td><td><code>packAliased</code>: one heap per kind; <code>createHeap</code></td><td>the memory type bits</td><td>none yet: placed textures come with PR 6</td></tr>
-  <tr><td><code>Texture::ownershipTransfer</code>, <code>CommandBuffer::acquireTextures</code></td><td><code>UploadManager</code>; the base <code>acquireTextures</code> does nothing</td><td>a queue family transfer (<a href="transfer-queue.html">transfer queues</a>)</td><td>none: one queue so far (a copy queue in PR 8)</td></tr>
+  <tr><th>Choice</th><th>RASM</th></tr>
+  <tr><td>Thickness</td><td>Thin, shaped like Vulkan with dynamic rendering, but simpler: a barrier names three coarse <code>PipelineStage</code> sets, and a texture has a <code>TextureUsage</code> instead of a layout.</td></tr>
+  <tr><td>Backend choice</td><td>At run time, through virtual functions: <code>rhi::createDevice</code>.</td></tr>
+  <tr><td>Names</td><td>Handles above <code>RenderContext</code>, pointers below. A backend derives its struct from the neutral one (<code>VulkanBuffer</code> from <code>rhi::Buffer</code>) and casts back with <code>static_cast</code>.</td></tr>
+  <tr><td>Barriers</td><td>All three ways, in layers: the RHI has explicit calls, <code>RenderContext</code> tracks each texture's state (<code>TextureStates</code>), and <code>RenderGraph</code> makes the barriers from the passes' reads and writes. See <a href="gpu-sync.html#in-rasm">GPU synchronization</a>.</td></tr>
+  <tr><td>Fences and swapchain</td><td>A fence is a growing 64-bit value on every backend. The swapchain keeps its semaphores to itself: a submit only names the swapchains (<code>SubmitDesc</code>). See <a href="frames-in-flight.html#in-rasm">frames in flight</a> and <a href="swapchain.html#in-rasm">the swapchain</a>.</td></tr>
+  <tr><td>Shaders</td><td>Slang, compiled to SPIR-V, DXIL, MSL or WGSL (<code>getShaderCompilerTarget</code>). They reach memory and textures through <a href="portable-gpu-references.html">portable GPU references</a>.</td></tr>
+  <tr><td>Window</td><td>The device gets a neutral <code>NativeWindow</code> from <a href="platform-layer.html">the platform layer</a>. Without a window, <code>RenderContext</code> draws into an <code>OffscreenSwapchain</code> made of plain textures.</td></tr>
+  <tr><td>Checks</td><td><code>RenderContext</code> checks the caller's mistakes with <code>checkArgument</code>: an error in the log, an assert in debug builds, and the call does nothing.</td></tr>
 </table>
 </div>
 
-<p>Readbacks are the exception: <code>copyTextureToBuffer</code> promises packed rows on every backend, and a backend with a row pitch repacks them itself. Readbacks are few, so the extra copy costs little.</p>
+<h3>The numbers of each backend</h3>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<p>The device gives most of them once, when it is made: <code>rhi::DeviceFacts</code>, read with <code>Device::getFacts</code>. The last two are part of each object. So Vulkan's path asks nothing per draw.</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Thickness</td><td>thin, middle or thick</td><td>Thin, shaped like Vulkan 1.3+ with dynamic rendering. Two things are simpler than Vulkan: barriers name three coarse <code>PipelineStage</code> sets, and textures name a <code>TextureUsage</code> instead of a layout.</td></tr>
-  <tr><td>Polymorphism</td><td>virtual or compile time</td><td>Virtual: <code>Device</code>, <code>CommandBuffer</code>, <code>Queue</code> and <code>Swapchain</code> are abstract classes. <code>rhi::createDevice</code> switches on <code>Backend</code> at runtime: <code>createVulkanDevice</code>, or <code>createD3D12Device</code> in a <code>RASM_D3D12</code> build.</td></tr>
-  <tr><td>Resources</td><td>descriptor struct, derived backend struct</td><td>The same. <code>rhi::Buffer</code> keeps its <code>BufferDesc</code>; <code>VulkanBuffer</code> adds <code>VkBuffer</code> and its <code>VmaAllocation</code>; <code>D3D12Buffer</code> adds an <code>ID3D12Resource</code> and its D3D12MA allocation. The backend casts back with <code>static_cast</code>.</td></tr>
-  <tr><td>Naming</td><td>pointers or handles</td><td>Both: handles (<code>BufferHandle</code>) above <code>RenderContext</code>, pointers below it. A destroyed object's handle is invalid at once, and the object is freed after the frames in flight (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
-  <tr><td>Recording</td><td>direct or deferred</td><td>Direct. Each <code>VulkanCommandBuffer</code> owns its own command pool, and each <code>D3D12CommandBuffer</code> its own command allocator, reset in <code>begin</code>.</td></tr>
-  <tr><td>Barriers</td><td>caller, state tracking, or graph</td><td>All three, in layers. The RHI has explicit <code>memoryBarrier</code> and <code>transitionTexture</code>. <code>RenderContext</code> tracks each texture's state (<code>TextureStates</code>). <code>RenderGraph</code> derives barriers from declared reads and writes. See <a href="gpu-sync.html#in-rasm">GPU synchronization</a>.</td></tr>
-  <tr><td>CPU–GPU sync</td><td>fences or counters</td><td>Only counters: an <code>rhi::Fence</code> is a timeline, a Vulkan timeline semaphore or an <code>ID3D12Fence</code>; on WebGPU, which has no fence, a list of the queue's work-done futures (<code>WebGPUFence</code>). A submit signals one and can wait for up to four others, three on the compute queue, which keeps one for the uploads (<code>SubmitInfo::waits</code>, <code>FenceValue</code>, <code>MAX_SUBMIT_WAITS</code>), which is how the two queues wait for each other. See <a href="frames-in-flight.html#in-rasm">frames in flight</a>.</td></tr>
-  <tr><td>Swapchain sync</td><td>semaphores in the interface</td><td>None cross it. <code>VulkanSwapchain</code> owns its semaphores, and a <code>SubmitDesc</code> just names the swapchains: <code>acquireSwapchains</code> to wait for their images, <code>presentSwapchains</code> to present them, one per window. <code>D3D12Swapchain</code> needs no semaphore: DXGI orders its buffers on the queue, and <code>acquireNextImage</code> waits on DXGI's frame-latency object. <code>WebGPUSwapchain</code> needs none either: the surface's current texture is ready, and the present follows the queue's work. See <a href="swapchain.html#in-rasm">the swapchain</a>.</td></tr>
-  <tr><td>Queues</td><td>graphics, compute, transfer</td><td>Graphics, and compute when asked. <code>QueueType</code> has <code>GRAPHICS</code>, <code>COMPUTE</code> and <code>TRANSFER</code>. With <code>EngineConfig::asyncCompute</code>, <code>VulkanDevice</code> takes a compute queue from a family without graphics, and <code>hasAsyncCompute</code> says whether it found one. Without one, compute command buffers and submits use the graphics queue. With one, every buffer and image is shared by both families, so no ownership moves. With <code>EngineConfig::transferQueue</code> it also takes a queue of a family that only copies, for the loads' copies (<a href="transfer-queue.html">transfer queues</a>). See <a href="async-compute.html">async compute</a>. <code>D3D12Device</code> has one direct queue so far, which <code>getQueue</code> returns for every type (its compute and copy queues: phase 6 PR 8).</td></tr>
-  <tr><td>Shaders</td><td>one language, cross-compiled</td><td>Slang, compiled at runtime and kept in a <a href="shader-caching.html">shader cache</a>. <code>getShaderCompilerTarget</code> in <code>src/renderer/renderer.cpp</code> maps each backend to SPIR-V, DXIL, MSL or WGSL. Every shader reads GPU memory, the draw index and textures through <a href="portable-gpu-references.html">portable GPU references</a>, so it compiles to SPIR-V and to DXIL (checked in CI by <code>tools/dxil_check.py</code>). The D3D12 device runs DXIL, every renderer shader. The WebGPU device runs WGSL, tier B's forms of the same shaders (<a href="webgpu.html#in-rasm">WebGPU</a>): the compiler binds Slang's push-constant uniform at group 0, binding 0, and <code>tools/wgsl_check.py</code> gives every warm-up shader to Dawn's Tint.</td></tr>
-  <tr><td>Window</td><td>one hook per API</td><td>The window and its input are behind a private <code>Platform</code> interface (<code>src/platform/platform.h</code>): SDL, the application's own window, or headless (<code>EngineConfig::platform</code>). Every window reaches the device as the same API-neutral <code>NativeWindow</code> (<code>DeviceDesc::window</code>): an <code>HWND</code>, a <code>CAMetalLayer</code>, an X11 window or a Wayland surface. The Vulkan backend makes its surface from it in <code>createVulkanSurface</code> (<code>src/rhi/vulkan/vulkanSurface.cpp</code>); <code>D3D12Swapchain</code> makes its DXGI swapchain from the same <code>HWND</code>, and a Metal backend would read its layer (<a href="platform-layer.html">The platform layer</a>). A headless engine has no surface: <code>RenderContext</code> renders into an <code>OffscreenSwapchain</code>, a <code>Swapchain</code> made of plain <code>Device</code> textures, so every backend gets it for free (<a href="headless-readback.html">headless rendering</a>).</td></tr>
-  <tr><td>Checks</td><td>one place for the rules</td><td><code>RenderContext</code> checks public API misuse with <code>checkArgument</code>: an error log, an assert in debug builds, and the call does nothing. For example, no draw outside a rendering scope and no barrier or dispatch inside one.</td></tr>
-  <tr><td>Tests</td><td>a fake backend</td><td><code>tests/uploadManagerTests.cpp</code> and <code>tests/textureStatesTests.cpp</code> implement a fake <code>Device</code> or <code>CommandBuffer</code>, with no GPU.</td></tr>
+  <tr><th>Fact</th><th>Vulkan</th><th>Direct3D 12</th><th>Metal</th><th>WebGPU</th></tr>
+  <tr><td><code>copyOffsetAlignment</code>, <code>copyRowAlignment</code></td><td>16, 1</td><td>512, 256</td><td>16, 1</td><td>16, 256</td></tr>
+  <tr><td><code>indirectDrawStride</code></td><td>20 bytes</td><td>20</td><td>20</td><td>20</td></tr>
+  <tr><td><code>indirectDrawCount</code>: the GPU can write how many draws</td><td>yes</td><td>yes</td><td>no</td><td>no</td></tr>
+  <tr><td><code>placedTextures</code>: textures can share memory</td><td>yes</td><td>yes</td><td>yes</td><td>no</td></tr>
+  <tr><td><code>passTextures</code>: a pass must name its textures</td><td>no</td><td>no</td><td>no</td><td>yes</td></tr>
+  <tr><td><code>maxStorageBufferBytes</code></td><td>the device's limit</td><td>512 MiB</td><td>the device's limit, at most 4 GiB</td><td>the device's limit</td></tr>
+  <tr><td><code>Buffer::gpuReference</code>, what a shader holds</td><td>the buffer's address</td><td>a heap index</td><td>the buffer's address</td><td>a pool's number and an offset</td></tr>
+  <tr><td><code>Sampler::textureIndexBits</code>, added to a texture's index</td><td>0</td><td>the sampler's slot</td><td>the sampler's slot</td><td>0</td></tr>
 </table>
 </div>
+
+<p><code>UploadManager::uploadTexture</code> is the code of the worked example. Where a backend has no <code>indirectDrawCount</code>, the scene is culled into fixed slots with one record each (<a href="gpu-driven.html">GPU-driven rendering</a>).</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The interface</td><td><code>src/rhi/device.h</code></td></tr>
-  <tr><td>Descriptor structs, <code>TextureUsage</code>, <code>PipelineStage</code></td><td><code>include/rasm/render/resource.h</code>; their hashes in <code>src/rhi/resource.cpp</code></td></tr>
+  <tr><td>The interface, <code>DeviceFacts</code></td><td><code>src/rhi/device.h</code></td></tr>
+  <tr><td>Descriptor structs</td><td><code>include/rasm/render/resource.h</code>; their hashes in <code>src/rhi/resource.cpp</code></td></tr>
   <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code></td></tr>
-  <tr><td>Backend facts and hooks</td><td><code>DeviceFacts</code>, <code>Device::getFacts</code> in <code>src/rhi/device.h</code>; set in <code>VulkanDevice::initialize</code></td></tr>
-  <tr><td>Handle tables, checks, caches</td><td><code>RenderContext</code> in <code>src/rhi/renderContext.cpp</code>, public header <code>include/rasm/render/renderContext.h</code></td></tr>
-  <tr><td>Native structs</td><td><code>src/rhi/vulkan/vulkanTypes.h</code></td></tr>
-  <tr><td>Device and resources</td><td><code>VulkanDevice</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>Loading Vulkan, the device's function table</td><td><code>loadVulkan</code> and <code>VulkanDevice::initialize</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; see <a href="vulkan-loader.html">the Vulkan loader</a></td></tr>
-  <tr><td>Recording</td><td><code>VulkanCommandBuffer</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
-  <tr><td>Queue types</td><td><code>QueueType</code>, <code>QUEUE_COUNT</code> in <code>include/rasm/render/resource.h</code>; the compute queue in <code>VulkanDevice::initialize</code></td></tr>
-  <tr><td>Submit</td><td><code>SubmitInfo</code>, <code>RenderContext::submit</code> in <code>include/rasm/render/renderContext.h</code>; <code>SubmitDesc</code> in <code>src/rhi/device.h</code>; <code>VulkanQueue::submit</code> in <code>src/rhi/vulkan/vulkanQueue.cpp</code></td></tr>
-  <tr><td>Shader target per backend</td><td><code>getShaderCompilerTarget</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>The WebGPU backend</td><td><code>src/rhi/webgpu/</code>: <code>WebGPUDevice</code>, <code>WebGPUCommandBuffer</code>, <code>WebGPUQueue</code>, <code>WebGPUSwapchain</code>; native structs in <code>webgpuTypes.h</code>; see <a href="webgpu.html#in-rasm">WebGPU</a></td></tr>
-  <tr><td>The D3D12 backend</td><td><code>src/rhi/d3d12/</code>: <code>D3D12Device</code>, <code>D3D12CommandBuffer</code>, <code>D3D12Queue</code>, <code>D3D12Swapchain</code>, <code>D3D12DescriptorHeap</code>; native structs in <code>d3d12Types.h</code>, formats and texture states in <code>d3d12Utils.cpp</code>; see <a href="d3d12.html#in-rasm">Direct3D 12</a></td></tr>
+  <tr><td>Handles, checks, caches</td><td><code>RenderContext</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Uploads</td><td><code>UploadManager</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
+  <tr><td>The backends</td><td><code>src/rhi/vulkan/</code>, <code>src/rhi/d3d12/</code>, <code>src/rhi/metal/</code>, <code>src/rhi/webgpu/</code></td></tr>
+  <tr><td>Fake backends for tests</td><td><code>tests/uploadManagerTests.cpp</code>, <code>tests/textureStatesTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Vulkan calls and types stay under <code>src/rhi/vulkan/</code>, D3D12 and DXGI ones under <code>src/rhi/d3d12/</code>, and WebGPU's under <code>src/rhi/webgpu/</code>. From outside, only <code>src/rhi/device.cpp</code>, the surface hook in <code>src/platform/</code>, the KTX2 reader <code>src/assets/ktxImage.cpp</code> (for the file's <code>VkFormat</code> numbers) and <code>src/thirdparty_impl.cpp</code> (the VMA implementation) include them.</li>
-    <li>A new GPU feature goes into <code>src/rhi/device.h</code> in terms that Vulkan, D3D12, Metal and WebGPU can all implement, never as a Vulkan-only path above the RHI.</li>
-    <li>No Vulkan number above the backend: copies follow <code>DeviceFacts</code>, draw records are <code>getIndirectDrawStride()</code> bytes (never <code>sizeof(gfx::DrawInfo)</code> as a stride), and a texture's shader index comes from <code>getBindlessTextureIndex</code>, not from its slot.</li>
-    <li>Public API misuse is checked in <code>RenderContext</code> with <code>checkArgument</code>. Inside the backend, use plain <code>assert</code>.</li>
-    <li>Check every <code>VkResult</code> and log it with <code>toVkResultString</code>. Every Vulkan object gets a debug name (<code>setObjectName</code>).</li>
-    <li>Test with <code>enableValidation</code> on. A change that adds validation messages is not done.</li>
+    <li>Native types stay in their backend's folder. Only <code>src/rhi/device.cpp</code> includes the backends' headers. The KTX2 reader <code>src/assets/ktxImage.cpp</code> uses Vulkan's format numbers, because the file format does, and <code>src/thirdparty_impl.cpp</code> holds the libraries' code.</li>
+    <li>A new GPU feature goes into <code>src/rhi/device.h</code> in terms that all four APIs can implement, or with a fact that says who has it.</li>
+    <li>No backend's number above the RHI: a draw record is <code>getIndirectDrawStride()</code> bytes, never <code>sizeof(gfx::DrawInfo)</code>, and a texture's index comes from <code>getBindlessTextureIndex</code>, not from its slot.</li>
+    <li>No new virtual call per draw, dispatch or barrier on Vulkan's path, and no question about the backend in a hot loop.</li>
+    <li>The caller's mistakes are checked in <code>RenderContext</code>. Inside a backend, use plain <code>assert</code>.</li>
   </ul>
 </div>
 
 <div class="callout">
-  <strong>Not done yet</strong>
-  <p>All four backends run every example and every image test. Still open: the low-level API's Vulkan names (<b>D69</b>).</p>
+  <strong>Known issue</strong>
+  <p>The public low-level API still has some of Vulkan's names and its descriptor pools (<b>D69</b>): the first card of <a href="#pitfalls">What goes wrong</a>, in RASM itself.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>Vulkan 1.4 Specification</i>; Microsoft, <i>Direct3D 12 Programming Guide</i>; Apple, <i>Metal Programming Guide</i>; W3C, <i>WebGPU</i> specification.</li>
-  <li>Branimir Karadžić, <i>bgfx</i>: an open-source, cross-API rendering library with a deferred command model.</li>
-  <li>NVIDIA, <i>NVRHI</i>: an open-source RHI over Vulkan and D3D12 with automatic state tracking.</li>
-  <li>Epic Games, <i>Unreal Engine</i> documentation on its RHI and render dependency graph.</li>
+  <li>The specifications: <a href="https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html">Vulkan</a>, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide">Direct3D 12</a>, <a href="https://developer.apple.com/documentation/metal">Metal</a>, <a href="https://www.w3.org/TR/webgpu/">WebGPU</a>.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data">Uploading texture data</a>: the 256 and 512 byte rules. Khronos, <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VkBufferImageCopy.html">VkBufferImageCopy</a>: the same copy on Vulkan.</li>
+  <li><a href="https://github.com/NVIDIA-RTX/NVRHI">NVRHI</a>: an open-source RHI that tracks states and places barriers itself.</li>
+  <li><a href="https://bkaradzic.github.io/bgfx/overview.html">bgfx</a>: an open-source library with deferred recording over many APIs.</li>
 </ul>
 
 </main>
