@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
+- `InputEventType::FILE_DROP` and `InputEvent::path` (C API 1.35 `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
+- `PointCloudData::error` says why `loadPointCloud` could not read a file.
 - WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`). `RASM_WEBGPU_BACKEND` also takes `metal`.
 
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
@@ -32,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `29_point_streaming` started with a relative path could not read the scan it had just written.
 - On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
 - A tile that needs more room than `TileStreamerConfig::maxDropsPerFrame` drops give loads: its room is freed over several updates. Before, a large tile among small ones waited for ever once the budget was full, so `24_map_tiles` drew one of its landmarks on the flight (`B60`).
 

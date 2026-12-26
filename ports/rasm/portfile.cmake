@@ -27,6 +27,7 @@ vcpkg_cmake_configure(
         -DRASM_C_API=OFF
         -DRASM_BUILD_EXAMPLES=OFF
         -DRASM_BUILD_TESTS=OFF
+        -DRASM_BUILD_VIEWER=OFF
         -DRASM_BUILD_TOOLS=OFF
         -DRASM_INSTALL=ON
 )

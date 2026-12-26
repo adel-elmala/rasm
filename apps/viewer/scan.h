@@ -1,0 +1,65 @@
+// clang-format off
+#pragma once
+
+#include "rasm/rasm.h"
+
+#include "glm/glm.hpp"
+
+#include <atomic>
+#include <memory>
+#include <string>
+#include <thread>
+
+namespace viewer
+{
+
+    // A scan read from a file and sorted into an octree. Its coordinates stay the file's: the world is the file's space,
+    // and up says which way is up in it.
+    struct Scan
+    {
+        std::string                         path;
+        std::string                         name;                               // the path's last part
+        std::string                         format;                             // "LAZ 1.4, point format 7"
+        std::string                         coordinateSystem;                   // its name, empty when the file has none
+        rasm::PointCloudOctree              octree;                             // its scalars: the heights in the file's unit
+        uint64_t                            pointCount      = 0;
+        bool                                hasColors       = false;
+        glm::dvec3                          up              = glm::dvec3(0.0, 0.0, 1.0);
+        glm::dvec3                          north           = glm::dvec3(0.0, 1.0, 0.0);
+        glm::dvec3                          size            = glm::dvec3(0.0);  // of its bounds, along the file's axes
+        glm::dvec3                          viewCenter      = glm::dvec3(0.0);  // the middle of its points without the outermost ones (a bird, a stray return)
+        double                              viewRadius      = 1.0;
+        rasm::ScalarRange                   heights         = {};               // the same, of the heights
+    };
+
+    // Reads and sorts a LAS or LAZ file. False with the reason in error, a sentence for the user.
+    bool                                    readScan(rasm::Engine& engine, const std::string& path, Scan& scan, std::string& error);
+
+    // Reads scans on a thread of its own, one at a time. A file asked for while another is read replaces it.
+    class ScanReader
+    {
+    public:
+        explicit                            ScanReader(rasm::Engine& engine);
+                                            ~ScanReader();                      // waits for the file it reads
+                                            ScanReader(const ScanReader&) = delete;
+        ScanReader&                         operator=(const ScanReader&) = delete;
+        void                                open(const std::string& path);
+        // The file being read, empty when there is none.
+        const std::string&                  getPath() const;
+        // Once a frame. True when a file ended: scan holds it, or is null and error says why.
+        bool                                update(std::unique_ptr<Scan>& scan, std::string& error);
+
+    private:
+        void                                start(const std::string& path);
+
+        rasm::Engine&                       engine;
+        std::thread                         thread;
+        std::atomic<bool>                   done            = false;
+        std::string                         path;
+        std::string                         nextPath;
+        std::unique_ptr<Scan>               result;                             // the thread's until done
+        std::string                         resultError;
+    };
+
+}
+// clang-format on

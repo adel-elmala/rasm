@@ -786,7 +786,7 @@ if (rasm::readPng("golden.png", golden) &amp;&amp; golden.width == image.width)
 
 <h2 id="input"><span class="n">4</span>Input events in <code>rasm/input.h</code></h2>
 
-<p>What an application that owns its window sends with <a href="engine.html#addInputEvent"><code>Renderer::addInputEvent</code></a>. RASM's SDL platform makes the same events from its window, so every input reaches the camera, Dear ImGui and the built-in keys the same way (<a href="../guides/platform-layer.html">The platform layer</a>). The types are plain: an enum for the kind and plain fields, so a C API can copy them as they are.</p>
+<p>What an application that owns its window sends with <a href="engine.html#addInputEvent"><code>Renderer::addInputEvent</code></a>. RASM's SDL platform makes the same events from its window, so every input reaches the camera, Dear ImGui and the built-in keys the same way (<a href="../guides/platform-layer.html">The platform layer</a>). The types are plain: an enum for the kind and simple fields, which the C API copies.</p>
 
 <div class="api" id="InputEvent">
   <pre class="sig">struct InputEvent
@@ -804,6 +804,7 @@ if (rasm::readPng("golden.png", golden) &amp;&amp; golden.width == image.width)
     uint32_t        codepoint       = 0;
     float           dx              = 0.0f;
     float           dy              = 0.0f;
+    std::string     path            = {};
 };</pre>
   <div class="body">
     <p>One input event. Only the fields its <code>type</code> names are read:</p>
@@ -818,6 +819,7 @@ if (rasm::readPng("golden.png", golden) &amp;&amp; golden.width == image.width)
       <tr><td><code>TEXT</code></td><td><code>codepoint</code>: one Unicode character</td><td>ImGui's text fields</td></tr>
       <tr><td><code>FOCUS</code></td><td><code>down</code>: gained, else lost</td><td>ImGui; losing it lets go of every held key and ends the camera's drag</td></tr>
       <tr><td><code>WINDOW_CLOSE</code></td><td>none</td><td>the application: the user closed a window other than the main one (the SDL platform sends it; closing the main window quits). Remove it with <a href="engine.html#removeWindow"><code>removeWindow</code></a>.</td></tr>
+      <tr id="FILE_DROP"><td><code>FILE_DROP</code></td><td><code>path</code>, <code>x</code>, <code>y</code></td><td>the application: a file or a folder was dropped on the window, one event for each. On macOS the SDL platform also sends it for a file the system opens the application with.</td></tr>
     </table>
     </div>
     <p>Only the main window's events (an invalid <code>window</code>, or the main window's handle) reach ImGui, the built-in keys and the engine's camera input; <a href="camera.html#getInputEvents"><code>getInputEvents</code></a> gives every window's.</p>
@@ -827,6 +829,7 @@ if (rasm::readPng("golden.png", golden) &amp;&amp; golden.width == image.width)
       <dt>physicalKey</dt><dd>Where the key is, named after the US layout: the same key is <code>Key::W</code>, so the camera's W/A/S/D keep their places. <code>Key::NONE</code>: the same as <code>key</code>, for an application that knows only one of the two.</dd>
       <dt>x, y</dt><dd>Mouse positions in window points from the top-left corner, the units of <code>EngineConfig::windowWidth</code>.</dd>
       <dt>dx, dy</dt><dd>A move's motion since the last move, in window points. During a mouse grab (<a href="camera.html#setMouseGrab"><code>setMouseGrab</code></a>) the pointer stands still and only these move. Both 0: the camera's drag moves by the change of <code>x</code> and <code>y</code>, so a script needs only positions.</dd>
+      <dt>path</dt><dd>The dropped file, absolute and in UTF-8. The event owns its text, so a copy of the event can be kept.</dd>
     </dl>
     <pre><code>engine.addInputEvent({.type = rasm::InputEventType::KEY, .key = rasm::Key::Z, .physicalKey = rasm::Key::W, .down = true});
 engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::LEFT, .x = 400.0f, .y = 300.0f});
@@ -846,6 +849,7 @@ engine.addInputEvent({.type = rasm::InputEventType::TEXT, .codepoint = 0x00E9});
     TEXT,
     FOCUS,
     WINDOW_CLOSE,
+    FILE_DROP,
 };</pre>
   <div class="body">
     <p>The kind of an <a href="#InputEvent"><code>InputEvent</code></a>, which says which of its fields are read.</p>

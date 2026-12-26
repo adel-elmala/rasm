@@ -4,6 +4,7 @@
 #include "rasm/handle.h"
 
 #include <cstdint>
+#include <string>
 
 namespace rasm
 {
@@ -46,6 +47,7 @@ namespace rasm
         TEXT,           // codepoint: one character of typed text
         FOCUS,          // down: the window got the keyboard focus, else lost it
         WINDOW_CLOSE,   // the user closed a window other than the main one: the application decides (Engine::removeWindow)
+        FILE_DROP,      // path, x, y: a file or a folder dropped on the window, one event each
     };
 
     // InputEvent::modifiers: the modifier keys held during a key event.
@@ -72,6 +74,7 @@ namespace rasm
         uint32_t        codepoint       = 0;                    // Unicode
         float           dx              = 0.0f;                 // MOUSE_MOVE: the motion since the last move, in window points;
         float           dy              = 0.0f;                 // during a mouse grab x and y stay, and only these move
+        std::string     path            = {};                   // FILE_DROP: absolute, UTF-8
     };
 
     // What Dear ImGui took from the last UI frame (Engine::getUiInputCapture). All false without a UI.
