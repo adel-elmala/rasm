@@ -213,7 +213,7 @@
       <path d="M20,104H220V120H20ZM45,104V120M70,104V120M95,104V120M120,104V120M145,104V120M170,104V120M195,104V120" class="mem"/>
     </svg>
     <h4>Mitchell–Netravali, Kaiser, Lanczos</h4>
-    <p>4 to 8 texels per output, with small negative weights at the sides.</p>
+    <p>8 to 12 texels per output, with small negative weights at the sides.</p>
     <p class="cost">Sharper, less aliasing; Lanczos can add faint halos</p>
   </div>
 </div>
@@ -634,7 +634,7 @@ y = 0.6 · 4 − 0.5 = 1.9     between texels 1 and 2, 90% of the way
   <tr><th>Min filter</th><th>Mip filter</th><th>Common name</th><th>Reads</th><th>Look</th></tr>
   <tr><td>nearest</td><td>none (level 0 only)</td><td>point</td><td>1</td><td>sharp, aliases when far</td></tr>
   <tr><td>linear</td><td>none</td><td>bilinear, no mips</td><td>4</td><td>smooth up close, aliases when far</td></tr>
-  <tr><td>nearest</td><td>nearest</td><td>point, mipmapped</td><td>1</td><td>blocky, no shimmer</td></tr>
+  <tr><td>nearest</td><td>nearest</td><td>point, mipmapped</td><td>1</td><td>blocky, very little shimmer</td></tr>
   <tr><td>linear</td><td>nearest</td><td>bilinear</td><td>4</td><td>smooth, visible lines between levels</td></tr>
   <tr><td>linear</td><td>linear</td><td><b>trilinear</b></td><td>8</td><td>smooth, no lines, blurry at a slant</td></tr>
 </table>
@@ -680,7 +680,7 @@ y = 0.6 · 4 − 0.5 = 1.9     between texels 1 and 2, 90% of the way
 N    = min( ceil(ρmax / ρmin), maxAnisotropy )     number of samples
 λ    = log2( ρmax / N )                            level of each sample</code></pre>
 
-<p>Each of the <var>N</var> samples is itself trilinear, so 8× anisotropy can mean 64 texel reads. Where a pixel is nearly square, <var>N</var> is 1 and it costs nothing more.</p>
+<p>Each of the <var>N</var> samples is itself trilinear, so 8× anisotropy can mean 64 texel reads. Where a pixel is square, <var>N</var> is 1 and it costs nothing more. The longer it gets, the more samples it takes.</p>
 
 <h3>Try the filters</h3>
 

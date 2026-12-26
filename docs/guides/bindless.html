@@ -278,7 +278,7 @@
   <tr><th>Feature (Vulkan name)</th><th>What it allows</th><th>Why bindless needs it</th></tr>
   <tr><td><b>1 · Runtime array</b><br><small>runtimeDescriptorArray</small></td><td>A shader array with no size: <samp>Sampler2D textures[]</samp>.</td><td>The shader should not hard-code how many textures exist.</td></tr>
   <tr><td><b>2 · Partially bound</b><br><small>descriptorBindingPartiallyBound</small></td><td>Slots that were never written are allowed, as long as no shader reads them.</td><td>The array is big (thousands of slots) and mostly empty at the start.</td></tr>
-  <tr><td><b>3 · Update after bind</b><br><small>descriptorBindingSampledImageUpdateAfterBind</small></td><td>Writing slots of a set that is bound, or used by work on the GPU, without breaking that work.</td><td>Textures arrive while frames are recorded and run.</td></tr>
+  <tr><td><b>3 · Update after bind</b><br><small>descriptorBindingSampledImageUpdateAfterBind</small></td><td>Writing slots of a set that is bound, or used by work on the GPU, as long as that work does not read these slots.</td><td>Textures arrive while frames are recorded and run.</td></tr>
   <tr><td><b>4 · Variable count</b><br><small>descriptorBindingVariableDescriptorCount</small></td><td>The last binding's size is chosen when the set is allocated, not when the layout is made.</td><td>One layout can serve sets of different sizes. Optional.</td></tr>
   <tr><td><b>5 · Non-uniform indexing</b><br><small>shaderSampledImageArrayNonUniformIndexing</small></td><td>Index values that differ between the threads of one wave.</td><td>Neighbouring pixels may belong to different materials. See below.</td></tr>
 </table>

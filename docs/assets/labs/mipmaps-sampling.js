@@ -209,7 +209,7 @@ RasmLab.register("floor-filter", function (lab) {
         taskFar.reach(f.mips !== "none" && mark.value === 0 && level < 2);
         const covered = `${far.rhoX.toFixed(0)} × ${far.rhoY.toFixed(0)}`;
         if (f.mips === "none") note.set(`Aliasing: a far pixel covers about ${covered} texels of level 0 but reads only ${f.linear ? 4 : 1}. The far pattern is false (moiré), and it flickers when the camera moves.`, "bad");
-        else if (!f.linear) note.set("No flicker: far pixels read a small level, where one texel is already the average. But each pixel returns one texel, so the floor is blocky, and the level jumps.", "");
+        else if (!f.linear) note.set("Almost no flicker: far pixels read a small level, where one texel is already the average. But each pixel returns one texel, so the floor is blocky, and the level jumps.", "");
         else if (f.mips === "nearest") note.set("Smooth and steady. But the level is a whole number, so a line shows on the floor where it jumps. Color the levels to see the lines.", "");
         else if (f.samples) note.set("Up to 8 trilinear samples in a row along the pixel. Each one is short, so it reads a sharper level, and the pattern stays visible farther away.", "ok");
         else note.set("Trilinear: two levels around λ, blended by its fraction. No flicker, no blocks, no lines.", "ok");

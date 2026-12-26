@@ -153,7 +153,8 @@ RasmLab.register("mix-colors", function (lab) {
         lab.set(marker, { d: `M${x.toFixed(1)},34V${ROWS[1].y + BAR.height + 6}` });
         lab.set(markerText, { x: x.toFixed(1), text: `${mix.value} %` });
 
-        const share = 100 * light(ROWS[0].result) / light(ROWS[1].result);
+        const rightLight = light(ROWS[1].result);
+        const share = rightLight > 0 ? 100 * light(ROWS[0].result) / rightLight : 100;       // both black: no light to lose
         codesOut.set(bytesText(ROWS[0].result), share < 90 ? "bad" : "");
         linearOut.set(bytesText(ROWS[1].result), "ok");
         lossOut.set(`${share.toFixed(0)} %`, share < 90 ? "bad" : "ok");

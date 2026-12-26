@@ -152,7 +152,7 @@ RasmLab.register("slot-lifetime", function (lab) {
             wrongs += 1;
             message = { text: `Wrong: slot ${slot} now holds ${s.texture}, but frame ${frame - 1} (on the GPU) and frame ${frame} may still read slot ${slot} for the old texture. They draw with the new image.`, cls: "bad" };
         } else {
-            reused = reused || (retire.value && s.freed >= 0);
+            reused = reused || s.freed >= 0;
             message = { text: `${s.texture} takes slot ${slot}. No frame in flight reads that slot, so writing it is safe.`, cls: "ok" };
         }
     });

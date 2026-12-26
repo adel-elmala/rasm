@@ -180,7 +180,7 @@
 
 <h3>Write-combined memory</h3>
 
-<p>Host-visible memory that is not cached is usually <b>write-combined</b>: the CPU collects writes in a small buffer and sends them over the bus in big pieces.</p>
+<p>Host-visible memory that is not cached is usually <b>write-combined</b>: the CPU collects writes in a small buffer and sends them to the memory in big pieces.</p>
 
 <div class="split">
   <div class="good">
@@ -189,21 +189,21 @@
       <line x1="14" y1="46" x2="306" y2="46" class="arrow ok flowing" marker-end="url(#ah-ok)"/>
       <text x="160" y="32" class="mid small t-ok">one pass, in order</text>
       <path d="M12,104H128M132,104H248M252,104H308" class="arrow ok thick"/>
-      <text x="160" y="126" class="mid small">sent over the bus in big pieces</text>
+      <text x="160" y="126" class="mid small">sent to the memory in big pieces</text>
     </svg>
     <h4>Write once, in order</h4>
     <p>Writing it in order, once, with <var>memcpy</var>, is fast.</p>
   </div>
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="Short arrows jump in and out of the mapped bytes at scattered places. Each read crosses the bus by itself.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Short arrows jump in and out of the mapped bytes at scattered places. Each read goes to the memory by itself.">
       <path d="M10,62h30v30h-30zM40,62h30v30h-30zM70,62h30v30h-30zM100,62h30v30h-30zM130,62h30v30h-30zM160,62h30v30h-30zM190,62h30v30h-30zM220,62h30v30h-30zM250,62h30v30h-30zM280,62h30v30h-30z" class="mem"/>
       <line x1="55" y1="60" x2="55" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="145" y1="60" x2="145" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="265" y1="60" x2="265" y2="38" class="arrow bad" marker-end="url(#ah-bad)"/>
       <line x1="85" y1="38" x2="85" y2="60" class="arrow" marker-end="url(#ah)"/><line x1="205" y1="38" x2="205" y2="60" class="arrow" marker-end="url(#ah)"/>
       <text x="160" y="24" class="mid small t-bad">reads, and writes at scattered places</text>
-      <text x="160" y="118" class="mid small t-bad">each read crosses the bus</text>
+      <text x="160" y="118" class="mid small t-bad">each read goes to the memory</text>
     </svg>
     <h4>Read, or write here and there</h4>
-    <p>Reading it, or writing scattered bytes, or doing <var>x</var> += 1 on it, is very slow, because each read crosses the bus.</p>
+    <p>Reading it, or writing scattered bytes, or doing <var>x</var> += 1 on it, is very slow, because each read goes to the memory itself, often over the bus.</p>
   </div>
 </div>
 
@@ -252,7 +252,7 @@
     <text x="20" y="22" class="title">576 MiB allocated, then an empty submit at once</text>
     <text x="20" y="62" class="small">device-local only</text>
     <rect x="230" y="46" width="34" height="26" rx="4" class="gpu"/>
-    <text x="274" y="64" class="small">13 ms · 0.024 ms a MiB</text>
+    <text x="274" y="64" class="small">13 ms · about 0.023 ms a MiB</text>
     <text x="20" y="112" class="small">device-local + host-visible</text>
     <text x="20" y="128" class="small t-faint">(resizable BAR)</text>
     <rect x="230" y="96" width="290" height="26" rx="4" class="hot"/>
@@ -437,7 +437,7 @@
       <text x="40" y="156" class="small">If fence value 1 is not reached, tail is still 0, and 56 + 8 + 12 − 0 = 76 MiB &gt; 64 MiB. So A is submitted as batch 2,</text>
       <text x="40" y="172" class="small">the CPU waits for value 2, and tail jumps to head (56 MiB). Then B goes at 0.</text>
     </svg>
-    <p>This wait stalls the CPU. It only happens when more than a ring's worth of data is uploaded before the GPU catches up, for example a big level loaded in one frame.</p>
+    <p>This wait stalls the CPU. It happens when the new piece does not fit beside the bytes that the GPU still reads and the skipped ones, for example when a big level loads in one frame.</p>
   </div>
 </div>
 
