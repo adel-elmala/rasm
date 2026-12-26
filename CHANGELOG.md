@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - On WebGPU a shader only writes storage images: reading one through `getStorageImage` no longer compiles there, so RASM does not need the `texture-formats-tier2` feature, which Safari lacks (`D76`). Read the texture as a sampled one in a later pass.
+- On WebGPU the frame's reads of GPU results (stats, picks, readbacks) no longer wait for a mapping of their own: in Chrome on a Mac the CPU work of example 21 is 0.9 ms a frame in place of 1.3 (`P43`).
 - `rasm-cook shaders --target wgsl|msl` writes a pack. The report it wrote before needs `--check`.
 - In Chrome on a Mac the scene's pixels take a tenth of the time (example 21: a frame 2 ms in place of 24), because a texture lookup's cases no longer return from inside a switch (`P55`).
 - WebGPU reads only the scene data a shader uses, not all of it for each field: on a Mac the first start of `02_gltf` with no cache takes 12 s in place of 61, and a frame 8 to 11 % less (`P54`).

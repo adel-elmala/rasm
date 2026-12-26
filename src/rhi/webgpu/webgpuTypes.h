@@ -6,6 +6,7 @@
 #include <webgpu/webgpu.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace rasm::rhi
@@ -19,11 +20,23 @@ namespace rasm::rhi
     constexpr uint32_t                  NO_POOL                 = UINT32_MAX;
     constexpr uint64_t                  NO_UNIFORM              = UINT64_MAX;
 
+    // The mapping of a buffer the host reads, asked for right after the submit that writes the buffer (beginMapping), and
+    // there until the next such submit (endMapping).
+    enum class MappingState : uint8_t { NONE, ASKED, DONE };
+
+    struct ReadMapping
+    {
+        MappingState                    state                   = MappingState::NONE;
+        WGPUFuture                      future                  = {};
+        WGPUMapAsyncStatus              status                  = WGPUMapAsyncStatus_Error;
+        std::string                     message;
+    };
+
     // A buffer shaders reach is a range of a storage pool (WebGPUBindings): buffer is the pool's, at offset. A TRANSFER
     // buffer is a buffer of its own (pool NO_POOL, offset 0). A buffer the host fills keeps a copy of its bytes: WebGPU
     // maps no buffer while the GPU may use it, so fillBuffer writes the copy and hands the 4-byte-aligned range around it
-    // to wgpuQueueWriteBuffer, which the queue runs before the next submit. A TRANSFER buffer the host reads is mapped for
-    // each read; a pool's range is copied out first (readBuffer).
+    // to wgpuQueueWriteBuffer, which the queue runs before the next submit. A TRANSFER buffer the host reads is mapped
+    // after each submit that writes it (ReadMapping); a pool's range is copied out first (readBuffer).
     struct WebGPUBuffer : Buffer
     {
         WGPUBuffer                      buffer                  = nullptr;
@@ -32,6 +45,7 @@ namespace rasm::rhi
         uint32_t                        pool                    = NO_POOL;  // the pool's slot, ATOMIC_POOL_SLOT for the atomic pool
         uint64_t                        uniformOffset           = NO_UNIFORM;   // a UNIFORM buffer's copy in the uniform pool, which fillBuffer also writes
         std::vector<uint8_t>            hostCopy;
+        ReadMapping                     mapping;                            // a hostReadable TRANSFER buffer's
     };
 
     // view: what render passes and copies see (the sRGB view of a swapchain image); sampledView: every mip, as a pass's
@@ -112,12 +126,13 @@ namespace rasm::rhi
 
     // Timestamps are written at pass boundaries only (core WebGPU): a timestamp outside a pass is the start of an empty
     // compute pass. A command buffer resolves its pool's queries into resolve and copies them to readback when it ends;
-    // getTimestamps maps readback.
+    // getTimestamps reads it.
     struct WebGPUQueryPool : QueryPool
     {
         WGPUQuerySet                    querySet                = nullptr;
         WGPUBuffer                      resolve                 = nullptr;
         WGPUBuffer                      readback                = nullptr;
+        ReadMapping                     mapping;                            // readback's
         std::vector<uint64_t>           nanoseconds;                        // 0 until read back
         bool                            written                 = false;    // resolved by a command buffer since the last read
     };

@@ -58,12 +58,6 @@ namespace rasm::rhi
             std::string message;
         };
 
-        struct MapRequest
-        {
-            WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
-            std::string message;
-        };
-
         struct ErrorScope
         {
             WGPUErrorType type = WGPUErrorType_NoError;
@@ -89,9 +83,9 @@ namespace rasm::rhi
 
         void onMapped(WGPUMapAsyncStatus status, WGPUStringView message, void *userdata1, void * /*userdata2*/)
         {
-            auto *request = static_cast<MapRequest *>(userdata1);
-            request->status = status;
-            request->message = fromStringView(message);
+            auto *mapping = static_cast<ReadMapping *>(userdata1);
+            mapping->status = status;
+            mapping->message = fromStringView(message);
         }
 
         void onErrorScope(WGPUPopErrorScopeStatus /*status*/, WGPUErrorType type, WGPUStringView message, void *userdata1, void * /*userdata2*/)
@@ -894,6 +888,7 @@ namespace rasm::rhi
             bindings->free(*webgpuBuffer);
         else if (webgpuBuffer->buffer != nullptr)
         {
+            endMapping(webgpuBuffer->buffer, webgpuBuffer->mapping);
             wgpuBufferDestroy(webgpuBuffer->buffer);
             wgpuBufferRelease(webgpuBuffer->buffer);
         }
@@ -1025,7 +1020,10 @@ namespace rasm::rhi
         if (webgpuPool->resolve != nullptr)
             wgpuBufferRelease(webgpuPool->resolve);
         if (webgpuPool->readback != nullptr)
+        {
+            endMapping(webgpuPool->readback, webgpuPool->mapping);
             wgpuBufferRelease(webgpuPool->readback);
+        }
         delete webgpuPool;
     }
 
@@ -1098,8 +1096,42 @@ namespace rasm::rhi
         return true;
     }
 
-    // After the fence of the submit that wrote it: mapped, read and unmapped again, so the next copy can write it. A
-    // pool's range is copied to a buffer of its own first, in a submit the read waits for.
+    // Asked for right after the submit that writes the buffer, so the mapping is there once that submit's fence is: a read
+    // then waits for no round trip (P43). It stays until the next submit that writes the buffer (endMapping).
+    void WebGPUDevice::beginMapping(WGPUBuffer buffer, ReadMapping &mapping)
+    {
+        if (mapping.state != MappingState::NONE)
+            return;
+        const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &mapping};
+        mapping.status = WGPUMapAsyncStatus_Error;
+        mapping.future = wgpuBufferMapAsync(buffer, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback);
+        mapping.state = MappingState::ASKED;
+    }
+
+    void WebGPUDevice::endMapping(WGPUBuffer buffer, ReadMapping &mapping)
+    {
+        if (mapping.state == MappingState::NONE)
+            return;
+        wgpuBufferUnmap(buffer);
+        // A mapping nobody read: the unmap ends it, and the wait takes its future out of the instance.
+        if (mapping.state == MappingState::ASKED)
+            wait(mapping.future, NO_TIMEOUT);
+        mapping.state = MappingState::NONE;
+    }
+
+    const void *WebGPUDevice::getMapped(WGPUBuffer buffer, ReadMapping &mapping)
+    {
+        beginMapping(buffer, mapping);
+        if (mapping.state == MappingState::ASKED)
+        {
+            wait(mapping.future, NO_TIMEOUT);
+            mapping.state = MappingState::DONE;
+        }
+        return mapping.status == WGPUMapAsyncStatus_Success ? wgpuBufferGetConstMappedRange(buffer, 0, WGPU_WHOLE_MAP_SIZE) : nullptr;
+    }
+
+    // After the fence of the submit that wrote it. A pool's range is copied to a buffer of its own first, in a submit the
+    // read waits for.
     bool WebGPUDevice::readBuffer(Buffer *buffer, void *data, size_t size, size_t offset)
     {
         auto *webgpuBuffer = static_cast<WebGPUBuffer *>(buffer);
@@ -1110,6 +1142,8 @@ namespace rasm::rhi
             return false;
         }
         WGPUBuffer source = webgpuBuffer->buffer;
+        ReadMapping copyMapping;
+        ReadMapping *mapping = &webgpuBuffer->mapping;
         uint64_t sourceOffset = offset;
         const uint64_t start = offset & ~uint64_t{3};
         const uint64_t bytes = ((offset + size + 3) & ~uint64_t{3}) - start;
@@ -1125,18 +1159,13 @@ namespace rasm::rhi
             wgpuCommandBufferRelease(commands);
             wgpuCommandEncoderRelease(encoder);
             sourceOffset = offset - start;
+            mapping = &copyMapping;
         }
-        MapRequest request;
-        const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &request};
-        const bool waited = wait(wgpuBufferMapAsync(source, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT);
-        const auto *mapped = waited && request.status == WGPUMapAsyncStatus_Success ? static_cast<const uint8_t *>(wgpuBufferGetConstMappedRange(source, 0, WGPU_WHOLE_MAP_SIZE)) : nullptr;
+        const auto *mapped = static_cast<const uint8_t *>(getMapped(source, *mapping));
         if (mapped != nullptr)
-        {
             std::memcpy(data, mapped + sourceOffset, size);
-            wgpuBufferUnmap(source);
-        }
         else
-            spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, request.message);
+            spdlog::error("WebGPU: failed to map '{}' to read it: {}", webgpuBuffer->desc.name, mapping->message);
         if (source != webgpuBuffer->buffer)
             wgpuBufferRelease(source);
         return mapped != nullptr;
@@ -1159,15 +1188,9 @@ namespace rasm::rhi
         if (webgpuPool->written && webgpuPool->readback != nullptr)
         {
             webgpuPool->written = false;
-            MapRequest request;
-            const WGPUBufferMapCallbackInfo callback = {.mode = WGPUCallbackMode_WaitAnyOnly, .callback = onMapped, .userdata1 = &request};
-            if (wait(wgpuBufferMapAsync(webgpuPool->readback, WGPUMapMode_Read, 0, WGPU_WHOLE_MAP_SIZE, callback), NO_TIMEOUT) && request.status == WGPUMapAsyncStatus_Success)
-            {
-                const void *mapped = wgpuBufferGetConstMappedRange(webgpuPool->readback, 0, WGPU_WHOLE_MAP_SIZE);
-                if (mapped != nullptr)
-                    std::memcpy(webgpuPool->nanoseconds.data(), mapped, webgpuPool->nanoseconds.size() * sizeof(uint64_t));
-                wgpuBufferUnmap(webgpuPool->readback);
-            }
+            const void *mapped = getMapped(webgpuPool->readback, webgpuPool->mapping);
+            if (mapped != nullptr)
+                std::memcpy(webgpuPool->nanoseconds.data(), mapped, webgpuPool->nanoseconds.size() * sizeof(uint64_t));
         }
         // An unwritten query resolves to 0: none yet, or a timer inside a render pass, left out (writeTimestamp). Such a
         // timer takes the time of the query before it, so it reads 0 and the frame's other timers still count (D82).

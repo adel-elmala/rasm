@@ -103,6 +103,7 @@ namespace rasm::rhi
         viewportSet = false;
         scissorSet = false;
         timestampPools.clear();
+        readTargets.clear();
         return encoder != nullptr;
     }
 
@@ -133,6 +134,31 @@ namespace rasm::rhi
         finished = wgpuCommandEncoderFinish(encoder, &commandBufferDesc);
         releaseEncoder();
         return finished != nullptr;
+    }
+
+    // A buffer the host maps to read (not a pool's range, which a read copies out).
+    void WebGPUCommandBuffer::addReadTarget(WebGPUBuffer *buffer)
+    {
+        if (buffer->desc.hostReadable && buffer->pool == NO_POOL && std::find(readTargets.begin(), readTargets.end(), buffer) == readTargets.end())
+            readTargets.push_back(buffer);
+    }
+
+    // The queue takes no command buffer that writes a mapped buffer: the mappings end before the submit, and new ones are
+    // asked for after it, before its fence's future, so they are there when the fence is.
+    void WebGPUCommandBuffer::endMappings()
+    {
+        for (WebGPUBuffer *buffer : readTargets)
+            device.endMapping(buffer->buffer, buffer->mapping);
+        for (WebGPUQueryPool *pool : timestampPools)
+            device.endMapping(pool->readback, pool->mapping);
+    }
+
+    void WebGPUCommandBuffer::beginMappings()
+    {
+        for (WebGPUBuffer *buffer : readTargets)
+            device.beginMapping(buffer->buffer, buffer->mapping);
+        for (WebGPUQueryPool *pool : timestampPools)
+            device.beginMapping(pool->readback, pool->mapping);
     }
 
     WGPUCommandBuffer WebGPUCommandBuffer::takeFinished()
@@ -545,7 +571,8 @@ namespace rasm::rhi
         for (uint32_t i = 0; i < copyCount; ++i)
         {
             const BufferCopy &copy = copies[i];
-            const auto *destination = static_cast<WebGPUBuffer *>(copy.dst);
+            auto *destination = static_cast<WebGPUBuffer *>(copy.dst);
+            addReadTarget(destination);
             if (source->buffer != destination->buffer)
             {
                 wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, source->offset + copy.srcOffset, destination->buffer, destination->offset + copy.dstOffset, copy.size);
@@ -588,7 +615,8 @@ namespace rasm::rhi
     {
         endComputePass();
         auto *texture = static_cast<WebGPUTexture *>(src);
-        const auto *destinationBuffer = static_cast<WebGPUBuffer *>(dst);
+        auto *destinationBuffer = static_cast<WebGPUBuffer *>(dst);
+        addReadTarget(destinationBuffer);
         WGPUBuffer destination = destinationBuffer->buffer;
         dstOffset += destinationBuffer->offset;
         const uint32_t rowBytes = width * getFormatBlock(texture->desc.format).bytes;

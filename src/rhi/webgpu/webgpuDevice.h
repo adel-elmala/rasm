@@ -86,6 +86,9 @@ namespace rasm::rhi
         bool                        hasTimestampsInPasses() const;
         WGPUBackendType             getBackendType() const;                                         // the API under Dawn
         bool                        wait(WGPUFuture future, uint64_t timeout);
+        void                        beginMapping(WGPUBuffer buffer, ReadMapping& mapping);
+        void                        endMapping(WGPUBuffer buffer, ReadMapping& mapping);
+        const void*                 getMapped(WGPUBuffer buffer, ReadMapping& mapping);             // null when it failed
         void                        pushErrorScope();
         bool                        popErrorScope(const char* what, const std::string& name);
         WGPUTextureView             createView(WGPUTexture texture, WGPUTextureFormat format, WGPUTextureViewDimension dimension, uint32_t layer, const std::string& name);
