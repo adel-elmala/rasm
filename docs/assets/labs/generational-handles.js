@@ -1,7 +1,7 @@
 // Labs of docs/guides/generational-handles.html.
 
 // A table of slots with a free list (a stack), and every handle that was ever given out. Each handle is looked up
-// all the time, with or without the generation compare.
+// all the time, with or without the generation compare. A generation that runs out of bits starts again at 1.
 RasmLab.register("slot-reuse", function (lab) {
     const svg = lab.svg(760, 246, "A table of up to six slots, its free list, and the handles given out so far. Each handle shows what a lookup returns now.");
     const MAX_SLOTS = 6;
@@ -11,11 +11,22 @@ RasmLab.register("slot-reuse", function (lab) {
     const SLOT_STEP = 102;
     const CHIP_STEP = 90;
 
-    const slots = [];        // { generation, object (a name or null), nextFree }
-    const handles = [];      // { name, index, generation }
+    let slots = [];          // { generation, object (a name or null), id, nextFree }
+    let handles = [];        // { name, id, index, generation }
     let firstFree = -1;
     let made = 0;
-    let last = "Start: three objects, three handles. Each handle copies its slot's generation.";
+    let last = "";
+
+    lab.button("Create an object", create);
+    const check = lab.toggle({ label: "Lookup compares the generation", value: true });
+    const bits = lab.choice({ label: "Generation", options: [{ value: 32, label: "32 bits" }, { value: 2, label: "2 bits" }], value: 32 });
+    const slotsOut = lab.readout("slots in the table");
+    const staleOut = lab.readout("handles of destroyed objects");
+    const wrongOut = lab.readout("lookups that return the wrong thing");
+    const note = lab.note();
+    const taskReuse = lab.task("Destroy B, then get a new object into its slot. What does B's handle return?");
+    const taskNoCheck = lab.task("Turn the compare off, and make an old handle return a wrong object.");
+    const taskWrap = lab.task("Do the same with the compare on. You need a 2-bit generation.");
 
     function create() {
         if (firstFree < 0 && slots.length === MAX_SLOTS) {
@@ -27,38 +38,43 @@ RasmLab.register("slot-reuse", function (lab) {
         let index = firstFree;
         if (index >= 0) {
             firstFree = slots[index].nextFree;
-            last = `create ${name}: slot ${index} comes off the free list and keeps its generation ${slots[index].generation}.`;
+            last = `create ${name}: slot ${index} comes off the free list, with its generation ${slots[index].generation}.`;
         } else {
             index = slots.length;
-            slots.push({ generation: 1, object: null, nextFree: -1 });
+            slots.push({ generation: 1, object: null, id: 0, nextFree: -1 });
             last = `create ${name}: the free list is empty, so the table grows by slot ${index}.`;
         }
         slots[index].object = name;
-        handles.push({ name: name, index: index, generation: slots[index].generation });
+        slots[index].id = made;
+        handles.push({ name: name, id: made, index: index, generation: slots[index].generation });
         if (handles.length > MAX_CHIPS) handles.shift();
     }
 
     function destroy(index) {
         const slot = slots[index];
         if (!slot || slot.object === null) return;
-        last = `destroy ${slot.object}: slot ${index} goes from generation ${slot.generation} to ${slot.generation + 1} and joins the free list.`;
+        const before = slot.generation;
+        slot.generation = before === 2 ** bits.value - 1 ? 1 : before + 1;
+        last = `destroy ${slot.object}: slot ${index} goes from generation ${before} to ${slot.generation} and joins the free list.`;
+        if (slot.generation === 1) last += " The generation has wrapped.";
         slot.object = null;
-        slot.generation += 1;
         slot.nextFree = firstFree;
         firstFree = index;
     }
 
-    create();
-    create();
-    create();
-    last = "Start: three objects, three handles. Each handle copies its slot's generation.";
-
-    lab.button("Create an object", create);
-    const check = lab.toggle({ label: "Lookup compares the generation", value: true });
-    const slotsOut = lab.readout("slots in the table");
-    const staleOut = lab.readout("handles of destroyed objects");
-    const wrongOut = lab.readout("lookups that return the wrong thing");
-    const note = lab.note();
+    // A generation that no longer fits its bits would be wrong, so another size starts a new table.
+    let tableBits = 0;
+    function restart() {
+        tableBits = bits.value;
+        slots = [];
+        handles = [];
+        firstFree = -1;
+        made = 0;
+        create();
+        create();
+        create();
+        last = "Start: three objects, three handles. Each handle copies its slot's generation.";
+    }
 
     lab.el(svg, "text", { x: 20, y: 52, class: "title", text: "slots" });
     lab.el(svg, "text", { x: 20, y: 92, class: "small", text: "index" });
@@ -91,6 +107,8 @@ RasmLab.register("slot-reuse", function (lab) {
     }
 
     lab.draw(function () {
+        if (tableBits !== bits.value) restart();
+
         slotParts.forEach(function (part, i) {
             const slot = slots[i];
             if (!slot) {
@@ -115,8 +133,9 @@ RasmLab.register("slot-reuse", function (lab) {
         });
         lab.set(lastText, { text: last });
 
-        let stale = 0;
+        let gone = 0;
         let wrong = 0;
+        let wrongObject = false;
         let wrongText = "";
         chipParts.forEach(function (part, k) {
             const h = handles[k];
@@ -127,22 +146,30 @@ RasmLab.register("slot-reuse", function (lab) {
                 return;
             }
             const slot = slots[h.index];
+            const alive = slot.object !== null && slot.id === h.id;
+            if (!alive) gone += 1;
             const match = slot.generation === h.generation;
-            if (!match) stale += 1;
             let kind = "ok";
-            let result = `→ ${h.name}: ${h.generation} = ${slot.generation}`;
-            if (!check.value) {
-                result = `→ ${h.name}`;
-                if (!match) {
-                    kind = "bad";
-                    wrong += 1;
-                    result = slot.object === null ? "→ freed memory" : `→ ${slot.object}, not ${h.name}`;
-                    if (slot.object !== null) wrongText = `The handle of ${h.name} returns ${slot.object}: the code changes the wrong object, and nothing fails.`;
-                    else if (!wrongText) wrongText = `The handle of ${h.name} reads slot ${h.index}, which holds no object: a use after free.`;
-                }
-            } else if (!match) {
+            let result = check.value ? `→ ${h.name}: ${h.generation} = ${slot.generation}` : `→ ${h.name}`;
+            if (check.value && !match) {
                 kind = "ghost";
                 result = `→ null: ${h.generation} ≠ ${slot.generation}`;
+            } else if (check.value && slot.object === null) {
+                kind = "ghost";
+                result = "→ null: free";
+            } else if (!alive) {
+                kind = "bad";
+                wrong += 1;
+                if (slot.object !== null) {
+                    wrongObject = true;
+                    result = `→ ${slot.object}, not ${h.name}`;
+                    wrongText = check.value
+                        ? `The generation of slot ${h.index} went around to ${slot.generation} again, so the handle of ${h.name} matches, and returns ${slot.object}.`
+                        : `Without the compare, a lookup is only slots[index]. The handle of ${h.name} returns ${slot.object}: the code changes the wrong object, and nothing fails.`;
+                } else {
+                    result = "→ freed memory";
+                    if (!wrongText) wrongText = `Without the compare, a lookup is only slots[index]. The handle of ${h.name} reads slot ${h.index}, which holds no object: a use after free.`;
+                }
             }
             lab.set(part.rect, { class: kind });
             lab.set(part.text, { text: `${h.name} = {${h.index}, ${h.generation}}` });
@@ -150,11 +177,15 @@ RasmLab.register("slot-reuse", function (lab) {
         });
 
         slotsOut.set(String(slots.length));
-        staleOut.set(String(stale));
+        staleOut.set(String(gone));
         wrongOut.set(String(wrong), wrong ? "bad" : "ok");
-        if (wrong) note.set(`Without the compare, a lookup is only slots[index]. ${wrongText}`, "bad");
-        else if (stale === 1) note.set("One handle is stale: its generation is not the slot's generation, so the lookup returns null. Nobody had to find the handle.", "ok");
-        else if (stale) note.set(`${stale} handles are stale: each has a generation that is not its slot's generation, so its lookup returns null. Nobody had to find them.`, "ok");
+        if (wrong) note.set(wrongText, "bad");
+        else if (gone === 1) note.set("One handle is stale: its lookup returns null. Nobody had to find the handle.", "ok");
+        else if (gone) note.set(`${gone} handles are stale: their lookups return null. Nobody had to find the handles.`, "ok");
         else note.set("Every handle matches its slot, so every lookup returns its object.", "ok");
+
+        taskReuse.reach(check.value && slots[1].object !== null && slots[1].id !== 2 && wrong === 0);
+        taskNoCheck.reach(!check.value && wrongObject);
+        taskWrap.reach(check.value && wrongObject);
     });
 });

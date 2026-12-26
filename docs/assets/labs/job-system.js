@@ -2,7 +2,7 @@
 
 // 24 images are asked for at once. The run is computed up front in steps of 1 ms: free workers take the next job
 // from a FIFO queue when its bytes fit the budget next to what is held (or nothing is held), a finished job's
-// result waits, and every frame the main thread uploads waiting results in order, up to 48 MiB (at least one),
+// result waits, and every frame the main thread uploads waiting results in order, up to 32 MiB (at least one),
 // which gives their bytes back. The picture plays the run back: a lane per worker, and the memory held over time.
 RasmLab.register("pool-budget", function (lab) {
     const svg = lab.svg(760, 330, "Top: a lane per worker with the jobs it ran, colored by size. Bottom: the memory held over time, against the budget line.");
@@ -13,24 +13,18 @@ RasmLab.register("pool-budget", function (lab) {
     const peakOut = lab.readout("most memory held");
     const idleOut = lab.readout("workers idle while jobs wait");
     const note = lab.note();
+    const taskSmallest = lab.task("With 4 workers, find the smallest budget that is as fast as no budget.");
+    const taskIdle = lab.task("Make the workers idle for more than half of the time, although jobs wait.");
 
-    const COUNT = 24;
     const FRAME = 1000 / 60;
     const UPLOAD = 32;            // MiB the main thread uploads per frame
     const MS_PER_MIB = 1.5;       // decode time: 1.5 ms per MiB of result
 
-    // Sizes from a fixed seed: 8 to 64 MiB, like 1024² to 2048² images with their mips (and the decode buffer).
-    let seed = 7;
-    function random() {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-        return seed / 2147483648;
-    }
-    const sizes = [];
-    for (let i = 0; i < COUNT; i++) sizes.push(8 + Math.round(random() * 7) * 8);
+    // MiB of each decoded image. The worked example of the page follows the first eight.
+    const sizes = [40, 24, 24, 48, 64, 16, 64, 64, 24, 24, 24, 48, 56, 56, 8, 8, 32, 48, 40, 24, 8, 40, 16, 56];
+    const COUNT = sizes.length;
 
-    function simulate() {
-        const n = workers.value;
-        const limit = useBudget.value ? budget.value : Infinity;
+    function simulate(n, limit) {
         const jobs = sizes.map(function (size) { return { size: size, worker: -1, start: Infinity, end: Infinity, uploaded: Infinity }; });
         const busyUntil = [];
         for (let w = 0; w < n; w++) busyUntil.push(0);
@@ -79,7 +73,7 @@ RasmLab.register("pool-budget", function (lab) {
             memory.push(held);
             t += 1;
         }
-        return { jobs: jobs, memory: memory, end: t, peak: peak, idle: idle / (n * allStarted), limit: limit };
+        return { jobs: jobs, memory: memory, end: t, peak: peak, idle: idle / (n * allStarted) };
     }
 
     // ---- the picture
@@ -100,8 +94,8 @@ RasmLab.register("pool-budget", function (lab) {
     lab.el(svg, "text", { x: MEM.x, y: 320, class: "small", text: "0 ms" });
 
     lab.draw(function () {
-        const run = simulate();
         const n = workers.value;
+        const run = simulate(n, useBudget.value ? budget.value : Infinity);
         const span = Math.max(run.end, 1);
         const xAt = function (ms) { return LANES.x + ms / span * LANES.width; };
         lab.clear(laneLabels);
@@ -147,11 +141,15 @@ RasmLab.register("pool-budget", function (lab) {
         if (!useBudget.value) {
             note.set(`No budget: every worker starts its next image at once, and results pile up while the main thread uploads ${UPLOAD} MiB a frame.`, "bad");
         } else if (over) {
-            note.set("One image is bigger than what is left of the budget with nothing else held, so it runs alone, over the line.", "bad");
+            note.set("One image is bigger than the whole budget, so it runs alone, over the line. The rest of the workers wait.", "bad");
         } else if (run.idle > 0.5) {
             note.set("The budget is so small that workers wait for the main thread most of the time: memory is low, but the uploads end late.", "bad");
         } else {
             note.set("The memory stays under the budget: a job that does not fit waits in the queue, and starts once an upload gives bytes back.", "ok");
         }
+
+        const best = simulate(n, Infinity).end;
+        taskSmallest.reach(n === 4 && useBudget.value && run.end <= best && simulate(n, budget.value - 16).end > best);
+        taskIdle.reach(useBudget.value && run.idle > 0.5);
     });
 });

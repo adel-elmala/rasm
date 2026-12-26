@@ -1,18 +1,21 @@
 // Labs of docs/guides/frame-allocations.html.
 
 // A list is filled with the same number of 16-byte items in each of 10 frames, by adding one item at a time, and then
-// handed on: moved into a second list (which leaves the first with no buffer), swapped with the second list and
-// cleared, or only cleared. Growth follows the standard libraries: Microsoft's grows to old + old / 2, libstdc++ and
+// handed on: moved into a second list (which leaves the first with no buffer), moved and then given the whole size at
+// once with reserve, swapped with the second list and cleared, or only cleared. Growth follows the standard libraries: Microsoft's grows to old + old / 2, libstdc++ and
 // libc++ to twice the old capacity, and both to at least the size asked for. Each growth is one allocation.
 RasmLab.register("vector-growth", function (lab) {
     const svg = lab.svg(760, 300, "Top: the allocations of each of 10 frames as bars. Bottom: the buffers one frame's growth allocates, to scale.");
-    const items = lab.slider({ label: "Items per frame", min: 1, max: 8000, step: 1, value: 5000 });
-    const policy = lab.choice({ label: "Handed on by", options: [{ value: "move", label: "moved away" }, { value: "swap", label: "swap + clear" }, { value: "clear", label: "clear" }], value: "move" });
+    const COUNTS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 8000];
+    const items = lab.slider({ label: "Items per frame", min: 0, max: COUNTS.length - 1, step: 1, value: 4, format: function (v) { return String(COUNTS[v]); } });
+    const policy = lab.choice({ label: "Then", options: [{ value: "move", label: "move away" }, { value: "reserve", label: "move + reserve" }, { value: "swap", label: "swap + clear" }, { value: "clear", label: "clear" }], value: "move" });
     const growth = lab.choice({ label: "Growth", options: [{ value: "1.5", label: "1.5×" }, { value: "2", label: "2×" }], value: "1.5" });
     const lastOut = lab.readout("allocations in frame 10");
     const bytesOut = lab.readout("bytes allocated in frame 10");
     const totalOut = lab.readout("allocations in 10 frames");
     const note = lab.note();
+    const taskSwap = lab.task("Hand the list on in every frame, and still allocate nothing in frame 10.");
+    const taskReserve = lab.task("Move a list of 5000 items away in every frame, with only one allocation per frame.");
 
     const FRAMES = 10;
     const ITEM = 16;
@@ -46,13 +49,15 @@ RasmLab.register("vector-growth", function (lab) {
     }
 
     lab.draw(function () {
-        const n = items.value;
+        const n = COUNTS[items.value];
         let a = { capacity: 0 };
         let b = { capacity: 0 };
         const frames = [];
         for (let f = 0; f < FRAMES; f++) {
-            frames.push(fill(a, n, growth.value));
-            if (policy.value === "move") {
+            const reserved = policy.value === "reserve";
+            if (reserved) a.capacity = n;
+            frames.push(reserved ? [n] : fill(a, n, growth.value));
+            if (policy.value === "move" || reserved) {
                 b = a;
                 a = { capacity: 0 };
             } else if (policy.value === "swap") {
@@ -87,7 +92,7 @@ RasmLab.register("vector-growth", function (lab) {
             x += w + gap;
         });
         const finalCapacity = first.length > 0 ? first[first.length - 1] : 0;
-        lab.set(chainText, { text: `${first.length} buffers, ${(sum * ITEM / 1000).toFixed(1)} KB in all; the last one holds ${finalCapacity} items, the others are copied and freed.` });
+        lab.set(chainText, { text: `${first.length} ${first.length === 1 ? "buffer" : "buffers"}, ${(sum * ITEM / 1000).toFixed(1)} KB in all; the last one has room for ${finalCapacity} items${first.length > 1 ? ", the others are copied and freed" : ""}.` });
 
         const last = frames[FRAMES - 1];
         const lastBytes = last.reduce(function (s, c) { return s + c * ITEM; }, 0);
@@ -95,8 +100,11 @@ RasmLab.register("vector-growth", function (lab) {
         lastOut.set(String(last.length), last.length === 0 ? "ok" : "bad");
         bytesOut.set(lastBytes >= 1000 ? `${(lastBytes / 1000).toFixed(1)} KB` : `${lastBytes} B`, last.length === 0 ? "ok" : "bad");
         totalOut.set(String(total));
-        if (last.length > 0) note.set(`Every frame grows the list again from empty: ${last.length} allocations, each with a copy of the items so far, and a free of the old buffer.`, "bad");
-        else if (policy.value === "swap") note.set("Each of the two lists grows once, in frame 1 or 2. Then both have the capacity, and no frame allocates.", "ok");
-        else note.set("The list grows in frame 1 only. Its buffer stays, so no later frame allocates.", "ok");
+        taskSwap.reach(policy.value === "swap");
+        taskReserve.reach(policy.value === "reserve" && n === 5000);
+        if (policy.value === "reserve") note.set("One allocation of the right size, and no copies. But it is made again in every frame.", "bad");
+        else if (last.length > 0) note.set(`Every frame grows the list again from empty: ${last.length} ${last.length === 1 ? "allocation" : "allocations, and a copy of the items so far for each new buffer"}.`, "bad");
+        else if (policy.value === "swap") note.set("One list grows in frame 1, the other in frame 2. Then both have the capacity, and no frame allocates.", "ok");
+        else note.set("The list grows in frame 1 only. Its buffer stays, so no later frame allocates. But nobody else gets the items.", "ok");
     });
 });

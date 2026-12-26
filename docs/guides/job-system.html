@@ -32,7 +32,12 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Job systems and worker pools</h1>
-<p class="lead">An engine has many small tasks that can run beside the frame: decode an image, build a mesh's LODs, transcode a texture. Starting a thread for each one does not scale. A <b>job system</b> runs them as <b>jobs</b> on a few <b>worker</b> threads that take them from a <b>queue</b>. This page explains how: the pool and its queue, splitting work into jobs, waiting without blocking a worker, holding jobs back when memory runs out, order, cancel and shutdown, and results that do not depend on the order. The <a href="#in-rasm">last part</a> shows how RASM loads assets with it.</p>
+<p class="lead">An engine has many small tasks that can run beside the frame: decode an image, simplify a mesh, compile a shader. A <b>job system</b> runs them as <b>jobs</b> on a few <b>worker</b> threads, which take them from a <b>queue</b>. This page explains how to split work into jobs, how to wait without blocking a worker, and how to stop the results from filling the memory. The <a href="#in-rasm">last part</a> shows how RASM loads assets with it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does an engine run hundreds of background tasks on a few cores, without a deadlock and without running out of memory?</p>
+  <p><b>Read first</b> What a thread and a mutex are in C++ is enough. <a href="asset-streaming.html">Streaming assets in the background</a> shows what most of these jobs are for.</p>
+</div>
 
 <div class="legend">
   <span><i class="cpu"></i>CPU work: a thread, a job</span>
@@ -47,7 +52,7 @@
     <li>A big task is split into <b>child jobs</b> (one per image, one per mesh part), so it runs on every free core at once.</li>
     <li>A job must <b>never wait</b> for another job: with all workers waiting, nobody runs the jobs they wait for. Use a <b>counter</b>: the child that finishes last runs what comes next (a <b>continuation</b>).</li>
     <li>Results that wait for the main thread take memory. A <b>budget</b> lets a job start only when its bytes fit: jobs wait in the queue as a few bytes, not in memory as decoded data. This is <b>backpressure</b>.</li>
-    <li>Children run before new top-level jobs, so started work ends first. A <b>priority</b> is a sort key of the queue.</li>
+    <li>Children run before new top-level jobs, so started work ends first.</li>
     <li>A <b>ticket</b> per task lets the caller cancel it: a queued job is skipped, a running one gives its result up. <b>Shutdown</b> drops the queue and joins the threads.</li>
     <li>Each job writes only its own output, so the result is the same in any order.</li>
   </ul>
@@ -55,7 +60,7 @@
 
 <h2 id="problem"><span class="n">1</span>The problem: one thread per task</h2>
 
-<p>The simple way to run a task in the background is a new thread, or a library task like <samp>std::async</samp>, per task. That is fine for three tasks. Look at 300 of them on a machine with 4 cores.</p>
+<p>The simple way to run a task in the background is a new thread for each one. That is fine for three tasks. Look at 300 of them on a machine with 4 cores.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="Left: 300 threads share 4 cores. Each core switches between many threads, so each thread runs a small slice of the time, and all 300 tasks hold their memory until the slow end. Right: a pool of 4 workers runs the same 300 tasks from a queue, one after another on each core; at any moment only 4 tasks hold memory.">
@@ -88,37 +93,13 @@
   <figcaption>Both sides do the same work on the same 4 cores. The left side starts all 300 tasks at once, so they all run slowly and all hold their data. The right side runs 4 at a time.</figcaption>
 </figure>
 
-<div class="vgrid">
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Many threads queue for one core.">
-      <rect x="90" y="40" width="60" height="50" rx="4" class="box"/>
-      <text x="120" y="70" class="mid small">core</text>
-      <rect x="20" y="30" width="44" height="14" class="cpu"/><rect x="20" y="50" width="44" height="14" class="cpu"/><rect x="20" y="70" width="44" height="14" class="cpu"/><rect x="20" y="90" width="44" height="14" class="cpu"/>
-      <line x1="64" y1="65" x2="88" y2="65" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <text x="196" y="70" class="mid small t-bad">switch, switch</text>
-    </svg>
-    <h4>More threads than cores</h4>
-    <p>The OS switches between them. Each switch costs time and fills the caches with another thread's data. The work does not end sooner.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Three hundred results stacked up, each a block of memory, reaching over a limit line.">
-      <rect x="40" y="30" width="160" height="80" class="zone"/>
-      <rect x="50" y="70" width="20" height="40" class="mem"/><rect x="74" y="60" width="20" height="50" class="mem"/><rect x="98" y="40" width="20" height="70" class="mem"/><rect x="122" y="22" width="20" height="88" class="mem"/><rect x="146" y="14" width="20" height="96" class="mem"/><rect x="170" y="8" width="20" height="102" class="mem"/>
-      <line x1="40" y1="44" x2="200" y2="44" class="arrow bad dashed"/>
-      <text x="206" y="48" class="small t-bad">limit</text>
-    </svg>
-    <h4>All the memory at once</h4>
-    <p>Every running task holds its file and its decoded data. 300 decoded images of 21 MiB each need over 6 GiB at the same time.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Threads with no order and no way to stop them.">
-      <rect x="30" y="34" width="40" height="22" class="cpu"/><rect x="100" y="58" width="40" height="22" class="cpu"/><rect x="170" y="34" width="40" height="22" class="cpu"/><rect x="70" y="82" width="40" height="22" class="cpu"/><rect x="140" y="82" width="40" height="22" class="cpu"/>
-      <text x="120" y="122" class="mid small t-bad">no order, no cancel</text>
-    </svg>
-    <h4>No order, no cancel</h4>
-    <p>Started threads all run. A near object cannot go first, and a task the program no longer needs still runs to the end.</p>
-  </div>
-</div>
+<p>So one thread per task has three problems:</p>
+
+<ul>
+  <li><b>Switching.</b> The OS switches between the threads. Each switch costs time and fills the caches with another thread's data. The work does not end sooner.</li>
+  <li><b>Memory.</b> Every started task holds its data. 300 decoded images of 21 MiB each need over 6 GiB at the same time.</li>
+  <li><b>No order, no cancel.</b> Started threads all run. A near object cannot go first, and a task that the program no longer needs still runs to its end.</li>
+</ul>
 
 <h2 id="pool"><span class="n">2</span>A pool and a queue</h2>
 
@@ -161,8 +142,8 @@
 </div>
 
 <div class="callout">
-  <strong>Workers that wait on the disk</strong>
-  <p>A worker that reads a file waits for the disk part of the time, and the core is free then. Some pools have a few more workers than cores for that, or a separate thread for file reads. Decoding is pure CPU work, so for decode-heavy jobs, one worker per free core is right.</p>
+  <strong>A pool with no workers</strong>
+  <p>Some places have no threads, such as many web pages. The same queue still works there: the main thread takes jobs from it, for a few milliseconds in each frame. A job cannot be stopped in the middle, so there a long job makes a long frame.</p>
 </div>
 
 <h2 id="split"><span class="n">3</span>Split big tasks into jobs</h2>
@@ -248,65 +229,9 @@
   </div>
 </div>
 
-<p>Click through the counter on a pool of one worker.</p>
+<p>This is a <b>continuation</b>: the next step belongs to the work it depends on, not to a thread that waits for it. Two other ways are common:</p>
 
-<div class="stepper">
-  <div class="step">
-    <h4>1. The parent splits the work</h4>
-    <svg viewBox="0 0 760 170" role="img" aria-label="The only worker runs the parent job. It sets the counter to 3, pushes children A, B and C into the queue, and ends.">
-      <text x="20" y="40" class="title">worker</text>
-      <rect x="110" y="20" width="200" height="34" rx="4" class="cpu"/><text x="210" y="42" class="mid small">parent: read, n = 3, push A B C</text>
-      <text x="20" y="100" class="title">queue</text>
-      <rect x="110" y="80" width="56" height="30" rx="3" class="mem"/><text x="138" y="100" class="mid mono">A</text>
-      <rect x="172" y="80" width="56" height="30" rx="3" class="mem"/><text x="200" y="100" class="mid mono">B</text>
-      <rect x="234" y="80" width="56" height="30" rx="3" class="mem"/><text x="262" y="100" class="mid mono">C</text>
-      <rect x="560" y="60" width="120" height="50" rx="6" class="box"/><text x="620" y="82" class="mid small">counter n</text><text x="620" y="102" class="mid big">3</text>
-      <text x="20" y="150" class="small">The parent job ends here. The worker is free.</text>
-    </svg>
-    <p>The parent does not wait. It only leaves a counter and three jobs.</p>
-  </div>
-  <div class="step">
-    <h4>2. Children run and count down</h4>
-    <svg viewBox="0 0 760 170" role="img" aria-label="The worker runs A, then B. After each, the counter goes down: 3 to 2, then 2 to 1. Neither is the last.">
-      <text x="20" y="40" class="title">worker</text>
-      <rect x="110" y="20" width="200" height="34" rx="4" class="cpu o-25"/><text x="210" y="42" class="mid small t-faint">parent</text>
-      <rect x="316" y="20" width="80" height="34" rx="4" class="mem"/><text x="356" y="42" class="mid small">A: n 3 → 2</text>
-      <rect x="402" y="20" width="80" height="34" rx="4" class="mem"/><text x="442" y="42" class="mid small">B: n 2 → 1</text>
-      <text x="20" y="100" class="title">queue</text>
-      <rect x="110" y="80" width="56" height="30" rx="3" class="mem"/><text x="138" y="100" class="mid mono">C</text>
-      <rect x="560" y="60" width="120" height="50" rx="6" class="box"/><text x="620" y="82" class="mid small">counter n</text><text x="620" y="102" class="mid big">1</text>
-      <text x="20" y="150" class="small">A and B are not the last: they write their own result and end.</text>
-    </svg>
-    <p>Each child writes only its own result, then counts down. The order does not matter.</p>
-  </div>
-  <div class="step">
-    <h4>3. The last child finishes the task</h4>
-    <svg viewBox="0 0 760 170" role="img" aria-label="The worker runs C. The counter goes from 1 to 0, so C runs the finish step and hands the model over.">
-      <text x="20" y="40" class="title">worker</text>
-      <rect x="110" y="20" width="200" height="34" rx="4" class="cpu o-25"/><text x="210" y="42" class="mid small t-faint">parent</text>
-      <rect x="316" y="20" width="80" height="34" rx="4" class="mem o-50"/><text x="356" y="42" class="mid small">A</text>
-      <rect x="402" y="20" width="80" height="34" rx="4" class="mem o-50"/><text x="442" y="42" class="mid small">B</text>
-      <rect x="488" y="20" width="80" height="34" rx="4" class="mem"/><text x="528" y="42" class="mid small">C: n 1 → 0</text>
-      <rect x="574" y="20" width="160" height="34" rx="4" class="ok"/><text x="654" y="42" class="mid small">finish, hand over</text>
-      <rect x="560" y="80" width="120" height="50" rx="6" class="box"/><text x="620" y="102" class="mid small">counter n</text><text x="620" y="122" class="mid big">0</text>
-      <text x="20" y="150" class="small">One worker ran everything, and no job ever waited.</text>
-    </svg>
-    <p>This is a <b>continuation</b>: the next step is attached to the work it depends on, instead of a thread that waits for it.</p>
-  </div>
-</div>
-
-<p>Two other ways out are common:</p>
-
-<div class="vgrid">
-  <div class="vcard good">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A counter that the last child brings to zero.">
-      <rect x="80" y="30" width="80" height="50" rx="6" class="box"/><text x="120" y="62" class="mid big">n → 0</text>
-      <text x="120" y="108" class="mid small">the last one runs the next step</text>
-    </svg>
-    <h4>Continuation</h4>
-    <p>A counter per task. Needs no help from the pool, and works with any number of workers.</p>
-    <p class="cost">Cost: the next step is a function, not the rest of the parent's code</p>
-  </div>
+<div class="vgrid two">
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A waiting worker takes jobs from the queue and runs them while it waits.">
       <rect x="20" y="40" width="90" height="40" rx="6" class="cpu"/><text x="65" y="64" class="mid small">wait: help</text>
@@ -325,29 +250,14 @@
       <text x="120" y="118" class="mid small">a paused job keeps its stack</text>
     </svg>
     <h4>Fibers</h4>
-    <p>A waiting job's stack is parked and the worker takes another job, like Naughty Dog's engine. Waits look normal.</p>
+    <p>A waiting job's stack is put aside, and the worker takes another job. The wait looks like normal code.</p>
     <p class="cost">Cost: platform code, care with thread-local data</p>
   </div>
 </div>
 
 <h2 id="budget"><span class="n">5</span>Backpressure: a memory budget</h2>
 
-<p>Workers decode faster than the main thread can upload. A frame uploads a few textures, but 23 workers decode 23 at once. The decoded results pile up and wait, each one many MiB. <b>Backpressure</b> pushes back on the producer: a job starts only when its bytes fit in a budget.</p>
-
-<div class="formula">
-  <p class="eq">start the next job  if  held + its bytes ≤ budget,  or  held = 0</p>
-  <dl>
-    <dt>held</dt><dd>the bytes of the jobs that run, plus the results that wait for the main thread to use them</dd>
-    <dt>its bytes</dt><dd>an estimate, from the file's header: a 2048 × 2048 RGBA image with its mips is 21.3 MiB</dd>
-    <dt>held = 0</dt><dd>a job bigger than the whole budget still runs, alone, or it would never run</dd>
-  </dl>
-</div>
-
-<p>A job that does not fit stays in the queue. There it is a file name: a few bytes, not 21 MiB. The main thread gives bytes back when it has used a result, and the next jobs start. Try it: 24 images of different sizes, decoded by the workers, uploaded by the main thread at 32 MiB per frame.</p>
-
-<figure class="lab" data-lab="pool-budget" data-title="Workers, a queue and a budget">
-  <figcaption>Turn the budget off and look at the memory curve. Then turn it on and lower it: find a budget that keeps the memory low while all 24 images are in almost as soon. Then set one worker.</figcaption>
-</figure>
+<p>Workers make results faster than the main thread can use them. A frame uploads a few images to the GPU, but 8 workers decode 8 at once. The results pile up and wait, each one many MiB. <b>Backpressure</b> pushes back on the producer: a job starts only when its bytes fit in a budget. The curve is the memory held over time:</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -378,13 +288,76 @@
   </div>
 </div>
 
-<dl class="pitfalls">
-  <div><dt>A job that waits for the budget inside the job</dt><dd>It blocks a worker, and with every worker blocked, nothing gives bytes back: the same deadlock as section 4. Check the budget in the queue, before the job starts.</dd></div>
-  <div><dt>Child jobs held back by the budget</dt><dd>A parent already holds its bytes, and its children need to run to give them back. Do not gate children; count their bytes in the parent's estimate.</dd></div>
-  <div><dt>The main thread waits for a job behind the budget</dt><dd>A loading screen that waits for one load while results sit unused never frees the budget. Before each wait, use what is ready.</dd></div>
-</dl>
+<div class="formula">
+  <p class="eq">start the next job  if  held + its bytes ≤ budget,  or  held = 0</p>
+  <dl>
+    <dt>held</dt><dd>the bytes of the jobs that run, plus the results that wait for the main thread to use them</dd>
+    <dt>its bytes</dt><dd>an estimate, from the file's header: a 2048 × 2048 RGBA image with its mips is 21.3 MiB</dd>
+    <dt>held = 0</dt><dd>a job bigger than the whole budget still runs, alone, or it would never run</dd>
+  </dl>
+</div>
 
-<h2 id="order"><span class="n">6</span>Order and priority</h2>
+<p>A job that does not fit stays in the queue. There it is a file name: a few bytes, not 21 MiB. The main thread gives bytes back when it has used a result, and the next jobs start.</p>
+
+<figure class="lab" data-lab="pool-budget" data-title="Workers, a queue and a budget">
+  <figcaption>24 images of 8 to 64 MiB are asked for at once. Decoding takes 1.5 ms per MiB. The main thread uploads up to 32 MiB per frame, and at least one image. The start values are the ones of the <a href="#example">worked example</a>.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">6</span>Worked example: the first 84 ms</h2>
+
+<p>These are the start values of the lab: 4 workers and a budget of 192 MiB. The first eight images have 40, 24, 24, 48, 64, 16, 64 and 64 MiB. A frame starts every 16.7 ms, and there the main thread uploads.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>memory held</span>
+  <span><i class="hot"></i>the budget</span>
+  <span><i class="bad"></i>a job that does not fit</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="The memory held in the first 100 milliseconds. It is 136 MiB from the start. At 36 milliseconds image 5 would make it 200, over the budget of 192, so it waits. At 50 milliseconds an upload gives 24 back, and images 5 and 6 start: 192. At 67 milliseconds an upload gives 40 back: 152. Image 7 still does not fit. At 84 milliseconds an upload gives 24 back and image 7 starts: 192 again.">
+    <path d="M60,20V200H700" class="arrow"/>
+    <line x1="60" y1="56" x2="700" y2="56" class="arrow hot dashed"/>
+    <text x="694" y="48" class="end small t-hot">budget: 192 MiB</text>
+    <path d="M60,98H360V116V56H462V86H564V104V56H672" class="arrow mem thick"/>
+    <line x1="276" y1="98" x2="276" y2="50" class="arrow bad thick"/>
+    <text x="276" y="38" class="mid small t-bad">image 5: 136 + 64 = 200</text>
+    <line x1="516" y1="86" x2="516" y2="38" class="arrow bad thick"/>
+    <text x="516" y="28" class="mid small t-bad">image 7: 152 + 64 = 216</text>
+    <text x="72" y="118" class="small">images 1 to 4 run: 136 MiB</text>
+    <text x="368" y="76" class="small">− 24 + 64 + 16</text>
+    <text x="470" y="104" class="small">− 40</text>
+    <text x="572" y="76" class="small">− 24 + 64</text>
+    <text x="52" y="204" class="end small">0</text>
+    <text x="52" y="102" class="end small">136</text>
+    <text x="60"  y="220" class="mid small">0 ms</text>
+    <text x="276" y="220" class="mid small">36</text>
+    <text x="360" y="220" class="mid small">50</text>
+    <text x="462" y="220" class="mid small">67</text>
+    <text x="564" y="220" class="mid small">84</text>
+  </svg>
+  <figcaption>Between 36 and 50 ms two workers have nothing to do, although 20 images wait. That is the price of the budget.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Time</th><th>What happens</th><th>Held</th></tr>
+  <tr><td>0&nbsp;ms</td><td>Each worker takes one image: 40 + 24 + 24 + 48.</td><td>136&nbsp;MiB</td></tr>
+  <tr><td>36&nbsp;ms</td><td>Images 2 and 3 are decoded (24 · 1.5 = 36). Their bytes stay held until the upload. Image 5 needs 64: 136 + 64 = 200 is more than 192, so it waits.</td><td>136&nbsp;MiB</td></tr>
+  <tr><td>50&nbsp;ms</td><td>The frame uploads image 2. Image 3 has to wait: 24 + 24 is more than 32. Now image 5 fits (112 + 64 = 176), and image 6 too (176 + 16 = 192).</td><td>192&nbsp;MiB</td></tr>
+  <tr><td>67&nbsp;ms</td><td>The frame uploads image 1, alone. Image 7 needs 64: 152 + 64 = 216, so it waits.</td><td>152&nbsp;MiB</td></tr>
+  <tr><td>84&nbsp;ms</td><td>The frame uploads image 3, and image 7 starts: 128 + 64 = 192.</td><td>192&nbsp;MiB</td></tr>
+</table>
+</div>
+
+<p>The whole run, for the same 856 MiB of images:</p>
+
+<div class="stats">
+  <div><b>468 ms</b><span>until all are uploaded, with 192 MiB</span><small>at most 192 MiB held</small></div>
+  <div><b>402 ms</b><span>with no budget</span><small>at most 336 MiB held</small></div>
+  <div><b>651 ms</b><span>with 128 MiB</span><small>at most 128 MiB held</small></div>
+</div>
+
+<h2 id="order"><span class="n">7</span>Order and priority</h2>
 
 <div class="vgrid">
   <div class="vcard">
@@ -422,8 +395,8 @@
   </div>
 </div>
 
-<h2 id="priority"><span class="n">7</span>Workers below the main thread</h2>
-<p>The main thread wakes a worker when it queues a job. On Windows a thread that wakes gets a short boost above its priority. If the worker runs at the main thread's priority, the boost puts it above, and it can take the main thread's own core: the main thread then waits inside <code class="lang-text">notify_all</code> for the whole job.</p>
+<h2 id="priority"><span class="n">8</span>Workers below the main thread</h2>
+<p>The main thread wakes a worker when it queues a job. On Windows a thread that wakes gets a short boost above its priority. If the worker runs at the main thread's priority, the boost puts it above, and it can take the main thread's own core. The main thread then stops in the middle of its call, for the whole job.</p>
 <div class="split">
   <div class="bad">
     <h4>Worker at the main thread's priority</h4>
@@ -434,7 +407,7 @@
       <rect x="244" y="22" width="60" height="22" rx="3" class="cpu"/><text x="274" y="37" class="mid small">main</text>
       <text x="10" y="80" class="small">core 2</text>
       <rect x="54" y="66" width="250" height="22" rx="3" class="zone"/><text x="179" y="81" class="mid small t-faint">idle</text>
-      <text x="169" y="114" class="mid small t-bad">the frame waits 2 to 4 ms in notify_all</text>
+      <text x="169" y="114" class="mid small t-bad">the frame waits for the whole job</text>
     </svg>
   </div>
   <div class="good">
@@ -450,7 +423,7 @@
 </div>
 <p>A lower priority does not slow a worker on a free core: it only loses a core that a higher thread wants. Linux has the same idea in a thread's nice value, macOS in a relative priority inside a QoS class.</p>
 
-<h2 id="cancel"><span class="n">8</span>Cancel and shut down</h2>
+<h2 id="cancel"><span class="n">9</span>Cancel and shut down</h2>
 
 <p>A map viewer scrolls: tiles it asked for a second ago are off screen now. Their jobs should not run, or at least their results should not be used. Each task gets a small shared <b>ticket</b>: a "cancelled" flag, and a state that says who owns the result.</p>
 
@@ -512,14 +485,9 @@
   <li class="cpu"><b>join</b>Wait for each thread to end. Only then free what the jobs use.</li>
 </ol>
 
-<div class="callout warn">
-  <strong>A job must not hold the engine</strong>
-  <p>If a job keeps a pointer to the engine and the engine is destroyed first, the job writes freed memory. Give a job its own data, shared with the main thread by reference count, and join the workers before anything they read goes.</p>
-</div>
+<h2 id="same-result"><span class="n">10</span>The same result in any order</h2>
 
-<h2 id="same-result"><span class="n">9</span>The same result in any order</h2>
-
-<p>The workers finish in a different order on every run, and on every machine. The result must not change: the tests compare images to the pixel. The rule: <b>each job writes only its own output</b>, made from its own input.</p>
+<p>The workers finish in a different order on every run, and on every machine. The result must not change, or a bug shows up only on some runs. The rule: <b>each job writes only its own output</b>, made from its own input.</p>
 
 <div class="split">
   <div class="bad">
@@ -548,17 +516,95 @@
   </div>
 </div>
 
-<div class="callout">
-  <strong>What may still differ</strong>
-  <p>The log: two jobs that print at the same time print in any order. Timings, of course. Neither changes a pixel.</p>
+<h2 id="pitfalls"><span class="n">11</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two workers both stand still inside a job. The queue is full, and nothing moves.">
+      <rect x="14" y="18" width="96" height="30" rx="4" class="bad"/><text x="62" y="37" class="mid small">worker 1: waits</text>
+      <rect x="14" y="58" width="96" height="30" rx="4" class="bad"/><text x="62" y="77" class="mid small">worker 2: waits</text>
+      <rect x="136" y="38" width="26" height="30" rx="3" class="mem"/><rect x="166" y="38" width="26" height="30" rx="3" class="mem"/><rect x="196" y="38" width="26" height="30" rx="3" class="mem"/>
+      <text x="179" y="86" class="mid small">nobody runs these</text>
+      <text x="120" y="116" class="mid small t-bad">0 % CPU, for ever</text>
+    </svg>
+    <h4>All loading stops</h4>
+    <p>Jobs wait inside a job: for a child, or for room in the budget. When every worker waits, nobody is left to end the wait.</p>
+    <p class="cost"><b>Fix:</b> use a counter, and check the budget in the queue, before the job starts.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The budget is full. The parent holds 150 of 192. Its child asks for 64 and is held back, so the parent never ends.">
+      <rect x="20" y="20" width="200" height="28" class="zone"/>
+      <rect x="20" y="20" width="156" height="28" class="mem"/><text x="98" y="38" class="mid small">parent: 150 MiB</text>
+      <rect x="130" y="66" width="68" height="28" rx="3" class="bad"/><text x="164" y="84" class="mid small">child: 64</text>
+      <line x1="196" y1="64" x2="196" y2="52" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="118" class="mid small t-bad">the parent waits for its own bytes</text>
+    </svg>
+    <h4>One big model never finishes</h4>
+    <p>The budget holds back the children of a job that already holds bytes. It gives them back only when the children are done.</p>
+    <p class="cost"><b>Fix:</b> count the children's bytes in the parent's estimate, and let children always start.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The main thread waits for load 9. Finished results fill the budget, and load 9 is still in the queue.">
+      <rect x="14" y="18" width="100" height="30" rx="4" class="cpu"/><text x="64" y="37" class="mid small">main: wait for 9</text>
+      <rect x="134" y="18" width="92" height="30" rx="4" class="mem"/><text x="180" y="37" class="mid small">budget is full</text>
+      <rect x="150" y="66" width="60" height="28" rx="3" class="ghost"/><text x="180" y="84" class="mid small">9, queued</text>
+      <line x1="180" y1="64" x2="180" y2="52" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="118" class="mid small t-bad">nobody uses the finished results</text>
+    </svg>
+    <h4>The loading screen hangs</h4>
+    <p>The main thread waits for one load. Only the main thread could give bytes back, so that load never starts.</p>
+    <p class="cost"><b>Fix:</b> before each wait, use every result that is ready.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The engine is destroyed while a job still runs. The job then writes into freed memory.">
+      <text x="8" y="37" class="small">engine</text><text x="8" y="77" class="small">job</text>
+      <rect x="52" y="20" width="74" height="26" rx="3" class="cpu"/><rect x="126" y="20" width="100" height="26" rx="3" class="ghost"/><text x="176" y="37" class="mid small t-faint">destroyed</text>
+      <rect x="80" y="60" width="124" height="26" rx="3" class="cpu"/>
+      <line x1="190" y1="60" x2="190" y2="48" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="112" class="mid small t-bad">the job writes freed memory</text>
+    </svg>
+    <h4>A crash on exit, sometimes</h4>
+    <p>A job holds a pointer to the engine, and the engine dies first.</p>
+    <p class="cost"><b>Fix:</b> give a job its own data, with a reference count. Join the workers before anything else goes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Thousands of tiny jobs. For each, the time in the queue's lock is longer than the work.">
+      <path d="M20,40h14v24h-14zM54,40h14v24h-14zM88,40h14v24h-14zM122,40h14v24h-14zM156,40h14v24h-14zM190,40h14v24h-14z" class="cpu"/>
+      <path d="M34,40h20v24h-20zM68,40h20v24h-20zM102,40h20v24h-20zM136,40h20v24h-20zM170,40h20v24h-20zM204,40h20v24h-20z" class="bad"/>
+      <text x="20" y="30" class="small">work</text><text x="224" y="30" class="end small t-bad">lock, wake, take</text>
+      <text x="120" y="96" class="mid small t-bad">more queue than work</text>
+    </svg>
+    <h4>More workers, but slower</h4>
+    <p>The jobs are too small, for example one per pixel row. The workers mostly wait for the queue's lock.</p>
+    <p class="cost"><b>Fix:</b> put many small steps into one job, until it takes about a millisecond or more.</p>
+  </div>
 </div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="check"><span class="n">12</span>Check yourself</h2>
 
-<p>The engine owns one <code>WorkerPool</code>. Every <code>loadMesh</code>, <code>loadTexture</code> and <code>loadEnvironment</code> is a load job on it; a glTF import splits into a child job per image and per sub-mesh's LODs. The main thread picks up done loads in <code>finishLoads</code> (<a href="asset-streaming.html#in-rasm">streaming assets</a>).</p>
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>In the lab, keep the budget at 192 MiB and go from 4 workers to 8. The run takes 452 ms instead of 468. Why so little? What would help?</summary>
+  <p>The workers are not the limit. Most of the time the budget is full, so the new workers find no job that may start. The bytes come back only as fast as the main thread uploads. A larger budget helps a little. After that, only more MiB per frame would help: uploads in smaller parts, or smaller images.</p>
+</details>
+
+<details class="quiz">
+  <summary>A parent job waits inside for its 3 children. It works on your PC with 16 workers. On a laptop with 3 workers, the game sometimes stops at the loading screen. Why only sometimes?</summary>
+  <p>It stops when 3 parents run at the same moment: then all 3 workers wait, and no child can run. With 16 workers it needs 16 parents at once, which is rare but possible. The bug is on both machines, and more workers only hide it. The counter removes it.</p>
+</details>
+
+<details class="quiz">
+  <summary>The same program runs in a web page without threads, and the main thread runs jobs for 4 ms per frame. One image needs 30 ms to decode. What does the user see, and what can you change?</summary>
+  <p>One frame that takes at least 30 ms: a small hang. The 4 ms only decide whether another job starts, and a running job cannot be stopped. So the job itself must get smaller: decode the image in parts, or do the slow work before, when the files are made, so that loading only copies.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
+
+<p>The <code>AssetLoader</code> owns one <code>WorkerPool</code>. Every <code>loadMesh</code>, <code>loadTexture</code> and <code>loadEnvironment</code> is a load job on it. A glTF import splits into a child job per image and per sub-mesh. The main thread takes the results in <code>finishLoads</code>, once per frame (<a href="asset-streaming.html#in-rasm">Streaming assets</a>).</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="loadMesh pushes a load job with a ticket and an estimate of its bytes. A worker starts it when the bytes fit the 512 MiB budget. runMeshImport parses the file and plans the images; a next step, queued first and gated by the budget like a load, sets the counter to the number of children and pushes a runImageWork job per image and a buildMeshLods job per sub-mesh. Workers take children first. The child that brings the counter to zero runs completeMeshLoad, which finishes the images and sets the ticket to done. finishLoads on the main thread uses the result, and a worker frees it and gives the bytes back.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="loadMesh pushes a load job with a ticket and an estimate of its bytes. A worker starts it when the bytes fit the 512 MiB budget. runMeshImport parses the file and plans the images; a next step, queued first and gated by the budget like a load, sets the counter to the number of children and pushes a runImageWork job per image and a job per sub-mesh that builds its LODs and meshlets. Workers take children first. The child that brings the counter to zero runs completeMeshLoad, which finishes the images and sets the ticket to done. finishLoads on the main thread uses the result, and a worker frees it and gives the bytes back.">
     <text x="20" y="22" class="title t-cpu">main thread</text>
     <rect x="20" y="32" width="190" height="56" rx="6" class="cpu"/>
     <text x="115" y="55" class="mid mono">loadMesh(path)</text>
@@ -577,7 +623,7 @@
     <line x1="630" y1="88" x2="630" y2="118" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="300" y="120" width="140" height="44" rx="6" class="mem"/><text x="370" y="138" class="mid mono small">runImageWork</text><text x="370" y="155" class="mid small">image 1</text>
     <rect x="450" y="120" width="140" height="44" rx="6" class="mem"/><text x="520" y="138" class="mid mono small">runImageWork</text><text x="520" y="155" class="mid small">image 2 …</text>
-    <rect x="600" y="120" width="140" height="44" rx="6" class="mem"/><text x="670" y="138" class="mid mono small">buildMeshLods</text><text x="670" y="155" class="mid small">per sub-mesh</text>
+    <rect x="600" y="120" width="140" height="44" rx="6" class="mem"/><text x="670" y="138" class="mid small">LODs, meshlets</text><text x="670" y="155" class="mid small">per sub-mesh</text>
     <text x="290" y="146" class="end small">each: n − 1</text>
 
     <line x1="520" y1="164" x2="520" y2="196" class="arrow ok" marker-end="url(#ah-ok)"/>
@@ -595,51 +641,64 @@
   <figcaption>No job waits for another, so the pool works with one thread. A worker thread is named <samp>RASM loader N</samp> in Tracy.</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>Where the jobs run</h3>
+
+<p>On a desktop, on the workers. In a web page, RASM has no worker threads, so the main thread runs the jobs itself, at the start of each frame:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="With threads, the main thread runs one frame after another, and a worker runs jobs beside them. In a web page there is only the main thread. Before each frame's work it runs jobs, for about 4 milliseconds. A job of 30 milliseconds makes that frame long.">
+    <text x="20" y="22" class="title">Desktop</text>
+    <text x="96" y="50" class="end small">main thread</text>
+    <rect x="104" y="34" width="150" height="26" rx="3" class="cpu"/><text x="179" y="51" class="mid small">frame 1</text>
+    <rect x="260" y="34" width="150" height="26" rx="3" class="cpu"/><text x="335" y="51" class="mid small">frame 2</text>
+    <rect x="416" y="34" width="150" height="26" rx="3" class="cpu"/><text x="491" y="51" class="mid small">frame 3</text>
+    <rect x="572" y="34" width="150" height="26" rx="3" class="cpu"/><text x="647" y="51" class="mid small">frame 4</text>
+    <text x="96" y="82" class="end small">worker</text>
+    <rect x="104" y="66" width="36" height="26" rx="3" class="mem"/><text x="122" y="83" class="mid small">a</text>
+    <rect x="144" y="66" width="36" height="26" rx="3" class="mem"/><text x="162" y="83" class="mid small">b</text>
+    <rect x="184" y="66" width="270" height="26" rx="3" class="mem"/><text x="319" y="83" class="mid small">c: a long decode</text>
+    <rect x="458" y="66" width="36" height="26" rx="3" class="mem"/><text x="476" y="83" class="mid small">d</text>
+
+    <text x="20" y="130" class="title">Web page</text>
+    <text x="96" y="158" class="end small">main thread</text>
+    <rect x="104" y="142" width="18" height="26" rx="3" class="mem"/><text x="113" y="159" class="mid small">a</text>
+    <rect x="124" y="142" width="18" height="26" rx="3" class="mem"/><text x="133" y="159" class="mid small">b</text>
+    <rect x="144" y="142" width="110" height="26" rx="3" class="cpu"/><text x="199" y="159" class="mid small">frame 1</text>
+    <rect x="260" y="142" width="270" height="26" rx="3" class="mem"/><text x="395" y="159" class="mid small">c: a long decode</text>
+    <rect x="532" y="142" width="110" height="26" rx="3" class="cpu"/><text x="587" y="159" class="mid small">frame 2</text>
+    <rect x="648" y="142" width="18" height="26" rx="3" class="mem"/><text x="657" y="159" class="mid small">d</text>
+    <rect x="668" y="142" width="54" height="26" rx="3" class="cpu"/>
+    <path d="M104,174V180H142V174" class="arrow"/><text x="104" y="196" class="small">jobs for about 4 ms</text>
+    <path d="M260,174V180H642V174" class="arrow bad"/><text x="451" y="196" class="mid small t-bad">c is not split, so frame 2 comes late</text>
+  </svg>
+  <figcaption>In a page, <code>finishLoads</code> calls <code>WorkerPool::runNext</code>: at least one job per frame, and more until 4 ms have passed (<code>LOAD_BUDGET</code>). The queue, the budget and the jobs are the same code. Files made by the <a href="asset-cooking.html">cook tool</a> have their LODs and compressed textures already, so less work is left for a job.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Workers</td><td>hardware threads minus the busy ones</td><td><code>EngineConfig::loadThreads</code>; 0 (the default) takes <code>std::thread::hardware_concurrency</code> minus one, for the main thread, at least 1. A game with threads of its own sets fewer. The pool starts first in the <code>Engine</code> constructor. A web page has no threads, so its pool has none: the main thread runs the jobs (<code>WorkerPool::runNext</code>): for about 4 ms a frame, and at least one.</td></tr>
-  <tr><td>Priority</td><td>workers below the main thread</td><td>Each <code>WorkerPool</code> thread calls <code>lowerThreadPriority</code> when it starts. The same pool class runs the shader workers of the <code>ShaderCompiler</code>, named <samp>RASM shaders N</samp> (<a href="shader-warmup.html">Shader warm-up</a>).</td></tr>
-  <tr><td>Queue</td><td>FIFO, children first, priority</td><td>Two FIFO queues of <code>std::function</code> jobs under one mutex: <code>pushChild</code>, and <code>push</code> (<code>pushNext</code> puts a started load's next step at the front); children are taken first. No priority yet: it would be a sort key of the load queue.</td></tr>
-  <tr><td>Split</td><td>a child job per part</td><td><code>spawnMeshChildJobs</code> pushes a <code>runImageWork</code> job per image (decode once, mips per kind of slot, or a KTX2 transcode per format) and a <code>buildMeshLods</code> job per sub-mesh.</td></tr>
-  <tr><td>Waiting</td><td>continuation, help, fibers</td><td>Continuation: <code>MeshLoadJob::remaining</code>, and the last child runs <code>completeMeshLoad</code>. The main thread's <code>waitForLoads</code> finishes what is ready, then sleeps in <code>waitForCompletion</code> until another load ends.</td></tr>
-  <tr><td>Budget</td><td>a job starts if its bytes fit, or nothing is held</td><td><code>EngineConfig::loadMemoryBudget</code>, 512 MiB. Estimates from headers; a mesh starts with its file size; after the parse it holds its geometry and its images' file bytes, and its decoded images are a next step (<code>pushNext</code>, first in the load queue) that waits for the budget too, never held back by the load's own bytes. When the main thread has used a result, a worker frees it, and its bytes go back once it is freed (<code>AssetLoader::Impl::freeOnWorker</code>, see <a href="frame-allocations.html">heap memory in the frame</a>); a glTF texture's levels keep their share until that texture is filled. Children are not gated.</td></tr>
-  <tr><td>Cancel</td><td>ticket: flag and state</td><td><code>LoadTicket</code>: <code>cancelled</code>, <code>state</code> (<code>RUNNING</code>, <code>DONE</code>, <code>DROPPED</code>), <code>bytes</code>. <code>destroyMesh</code>, <code>destroyTexture</code> and <code>destroyEnvironment</code> call <code>dropLoad</code> (through <code>AssetLoader::Impl::dropPendingLoad</code>) and erase the pending entry at once. For a finished load, <code>dropLoad</code> returns its bytes, which go back once a worker has freed the result.</td></tr>
-  <tr><td>Shutdown</td><td>cancel, stop, wake, join</td><td><code>~AssetLoader</code> drops every pending load, then <code>WorkerPool::shutdown</code> empties the queues and joins the threads, before anything else is destroyed.</td></tr>
-  <tr><td>Same result</td><td>each job its own slot</td><td>The plan makes every <code>GltfImageTarget</code>'s empty <code>TextureRaw</code> before the jobs start, already in <code>GLTFRaw::ktxImages</code> or <code>imageLevels</code>; a LOD job writes only its own sub-mesh. The images and examples are the same as with one thread.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Threads</td><td><code>EngineConfig::loadThreads</code>. 0, the default, takes the hardware threads minus one, at least 1. Each thread calls <code>lowerThreadPriority</code> when it starts. A game with threads of its own sets fewer.</td></tr>
+  <tr><td>Queue</td><td>Two FIFO queues under one mutex: children (<code>pushChild</code>), then loads (<code>push</code>). There is no priority per load.</td></tr>
+  <tr><td>Waiting</td><td>A continuation. <code>MeshLoadJob::remaining</code> is the counter, and the last child runs <code>completeMeshLoad</code>.</td></tr>
+  <tr><td>Budget</td><td><code>EngineConfig::loadMemoryBudget</code>, 512 MiB. A mesh starts with its file size. Its decoded images are a second step, which goes to the front of the queue (<code>pushNext</code>) and waits for the budget too. The bytes go back once a worker has freed the used result.</td></tr>
+  <tr><td>Cancel</td><td><code>destroyMesh</code>, <code>destroyTexture</code> and <code>destroyEnvironment</code> drop a load that is not finished, through its <code>LoadTicket</code>.</td></tr>
+  <tr><td>Loading screen</td><td><code>waitForLoads</code> uses what is ready, then sleeps in <code>waitForCompletion</code> until another load ends. In a page it runs the jobs.</td></tr>
+  <tr><td>Shaders</td><td>The <code>ShaderCompiler</code> has a pool of its own, the same class without a budget (<a href="shader-warmup.html">Shader warm-up</a>).</td></tr>
 </table>
 </div>
-
-<h3>Measured</h3>
-
-<p><samp>python tools/load_bench.py</samp>: Release, headless, RTX 3060, i7-13700KF (24 hardware threads, so 23 workers), the median of three runs, before and after the pool.</p>
-
-<div class="stats">
-  <div><b>535 → 110 ms</b><span>Flight Helmet KTX2, whole load</span><small>15 images transcoded on several workers</small></div>
-  <div><b>931 → 191 ms</b><span>Flight Helmet PNG</span><small>decode and mips of each image in its own job</small></div>
-  <div><b>1052 → 200 ms</b><span>Sponza</span><small>69 JPEG and PNG images</small></div>
-  <div><b>3519 → 2964 MiB</b><span>300 images asked in one frame</span><small>peak private memory; at most 512 MiB decoded at once</small></div>
-</div>
-
-<p>The main thread does the same work, so the longest frame while a model loads stays about the same (5 to 9 ms); Sponza's is sometimes up to 16 ms, because 23 busy workers and the driver leave the main thread less of the CPU. (Measured before the workers ran below the main thread's priority.) The burst (<samp>17_streaming --burst</samp>) ends in 453 ms against 501, and its longest frame is 22.2 ms against 37.2. On Windows the old <samp>std::async</samp> used the system's thread pool, so it had 44 threads at most, not 300; libc++ on macOS starts one thread per call.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The pool, tickets</td><td><code>WorkerPool</code>, <code>WorkerJob</code>, <code>LoadTicket</code> in <code>src/core/workerPool.h</code>, <code>src/core/workerPool.cpp</code></td></tr>
-  <tr><td>A load's shared data</td><td><code>MeshLoadJob</code>, <code>TextureLoadJob</code>, <code>EnvironmentLoadJob</code> in <code>src/assets/loadJobs.h</code></td></tr>
-  <tr><td>Mesh load jobs</td><td><code>runMeshImport</code>, <code>endMeshChildJob</code>, <code>completeMeshLoad</code>, <code>AssetLoader::Impl::loadMesh</code> in <code>src/assets/meshLoad.cpp</code></td></tr>
-  <tr><td>Image jobs</td><td><code>parseMeshFile</code>, <code>runImageWork</code>, <code>finishImageWork</code>, <code>GltfImageWork</code> in <code>src/assets/meshImport.cpp</code></td></tr>
-  <tr><td>Texture and environment jobs</td><td><code>AssetLoader::Impl::loadTexture</code> in <code>src/assets/textureLoad.cpp</code>; <code>AssetLoader::Impl::loadEnvironment</code> in <code>src/assets/environmentLoad.cpp</code>; a destroyed object's load is dropped by <code>AssetLoader::Impl::forget</code>, which the renderer calls through <code>LoadHooks</code></td></tr>
-  <tr><td>Pick-up, budget give-back, shutdown</td><td><code>finishLoads</code>, <code>finishReadyLoads</code>, <code>getLoadStats</code>, <code>dropAll</code> (from <code>~AssetLoader</code>) in <code>src/assets/assetLoader.cpp</code></td></tr>
-  <tr><td>Settings and stats</td><td><code>AssetLoaderConfig::loadThreads</code>, <code>loadMemoryBudget</code> (also in <code>EngineConfig</code>), <code>LoadStats</code> in <code>include/rasm/types.h</code>; the RASM window's Loads line</td></tr>
-  <tr><td>Tests</td><td><code>tests/workerPoolTests.cpp</code>: order, children first, one worker with nested children, cancel, budget, shutdown</td></tr>
-  <tr><td>Examples, numbers</td><td><code>examples/17_streaming</code> (<samp>--burst</samp>), <code>examples/10_ktx2_textures</code> (<samp>--measure</samp>), <code>tools/load_bench.py</code></td></tr>
-  <tr><td>API</td><td><a href="../api/engine.html#getLoadStats">getLoadStats</a>, <a href="../api/types.html#LoadStats">LoadStats</a>, <a href="../api/engine.html#EngineConfig">EngineConfig</a></td></tr>
+  <tr><td>The pool and its tickets</td><td><code>WorkerPool</code>, <code>WorkerJob</code>, <code>LoadTicket</code> in <code>src/core/workerPool.cpp</code>; tests in <code>tests/workerPoolTests.cpp</code></td></tr>
+  <tr><td>What a load's jobs share</td><td><code>MeshLoadJob</code>, <code>TextureLoadJob</code>, <code>EnvironmentLoadJob</code> in <code>src/assets/loadJobs.h</code></td></tr>
+  <tr><td>The jobs</td><td><code>runMeshImport</code>, <code>spawnMeshChildJobs</code>, <code>completeMeshLoad</code> in <code>src/assets/meshLoad.cpp</code>; <code>runImageWork</code> in <code>src/assets/meshImport.cpp</code>; <code>src/assets/textureLoad.cpp</code>, <code>src/assets/environmentLoad.cpp</code></td></tr>
+  <tr><td>Start, results, shutdown</td><td><code>finishLoads</code>, <code>finishReadyLoads</code>, <code>freeOnWorker</code>, <code>dropAll</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
+  <tr><td>Numbers while it runs</td><td><a href="../api/engine.html#getLoadStats">getLoadStats</a>; <code>tools/load_bench.py</code> measures whole loads</td></tr>
 </table>
 </div>
 
@@ -647,26 +706,20 @@
   <strong>Keep these true</strong>
   <ul>
     <li>No job waits for another job, or for the budget. Split, count down, and let the last one go on.</li>
-    <li>A job holds its load's data by <code>shared_ptr</code> and never the engine, the registry or the device.</li>
-    <li>Every byte a load takes from the budget goes back once: what the main thread used or dropped while <code>DONE</code> goes back from the worker that frees it; the job gives back what it held when it ends <code>DROPPED</code>.</li>
-    <li>Each job writes only its own output, made before the jobs start; the finish step reads in a fixed order.</li>
-    <li>A running job checks its ticket between steps, and every child still counts down when it skips its work.</li>
-    <li>The basis transcoder's first use runs alone (<code>decodeKtx</code>): libktx sets up its tables then, with no lock.</li>
+    <li>A job holds its load's data by <code>shared_ptr</code>, and never the engine, the registry or the device.</li>
+    <li>A running job checks its ticket between steps. A child that skips its work still counts down.</li>
+    <li>Every byte that a load takes from the budget goes back exactly once.</li>
+    <li>Each job writes only its own output, made before the jobs start.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>No priority per load: the load queue is FIFO. Files are read by the same workers that decode. A load's steps on the main thread are not split (<code>P24</code>).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Christian Gyrling, <i>Parallelizing the Naughty Dog Engine Using Fibers</i>, GDC 2015: jobs, counters and fibers for a whole engine.</li>
-  <li>Jason Gregory, <i>Game Engine Architecture</i>, 3rd edition: the chapter on parallelism and concurrent programming.</li>
+  <li>Christian Gyrling, <a href="https://www.gdcvault.com/play/1022186/Parallelizing-the-Naughty-Dog-Engine">Parallelizing the Naughty Dog Engine Using Fibers</a>, GDC 2015: jobs, counters and fibers for a whole engine.</li>
+  <li>Sean Parent, <a href="https://sean-parent.stlab.cc/papers-and-presentations/">Better Code: Concurrency</a>: tasks without waits, and continuations.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/procthread/priority-boosts">Priority boosts</a>: why a thread that wakes can run before the one that woke it.</li>
+  <li>Emscripten, <a href="https://emscripten.org/docs/porting/pthreads.html">Pthreads support</a>: what a web page needs before it can have threads.</li>
   <li>Anthony Williams, <i>C++ Concurrency in Action</i>, 2nd edition: thread pools, atomics and memory order.</li>
-  <li>Sean Parent, <i>Better Code: Concurrency</i>, 2016: tasks without waits, and continuations.</li>
-  <li><a href="asset-streaming.html">Streaming assets in the background</a>, <a href="texture-uploads.html">Texture uploads</a>, <a href="resource-lifetime.html">Deferred destruction</a>.</li>
 </ul>
 
 </main>

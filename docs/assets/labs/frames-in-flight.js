@@ -1,7 +1,8 @@
 // Labs of docs/guides/frames-in-flight.html.
 
 // A scrolling timeline of the CPU, the queue and the GPU. It steps the rule of section 7: frame n may start when
-// the CPU is free and frame n - N is done on the GPU.
+// the CPU is free and frame n - N is done on the GPU. The start values are the page's worked example, and the view
+// starts at its first frames.
 RasmLab.register("slots-timeline", function (lab) {
     const svg = lab.svg(760, 214, "A timeline with three rows: the CPU records frames, recorded frames wait in a queue, the GPU runs them. An arrow shows the latency of one frame.");
     const cpuMs = lab.slider({ label: "CPU per frame", min: 2, max: 16, value: 6, format: function (v) { return `${v} ms`; } });
@@ -11,6 +12,9 @@ RasmLab.register("slots-timeline", function (lab) {
     const fpsOut = lab.readout("frames per second");
     const latencyOut = lab.readout("latency: CPU start to GPU end");
     const note = lab.note();
+    const longTask = lab.task("Let each image get older, with no more frames per second: a latency of 30 ms or more at 100 frames per second.");
+    const oneTask = lab.task("Reach 100 frames per second with one slot.");
+    const emptyTask = lab.task("Keep the queue empty with 4 slots, so that the extra slots change nothing.");
 
     const X0 = 80;
     const X1 = 740;
@@ -18,7 +22,7 @@ RasmLab.register("slots-timeline", function (lab) {
     const BEFORE = 22;          // milliseconds of the past that stay in view
     const FRAMES = 400;
     const SPEED = 8;            // simulated milliseconds per second
-    let now = 200;
+    let now = BEFORE;
 
     lab.el(svg, "text", { x: 70, y: 45, class: "end small t-cpu", text: "CPU" });
     lab.el(svg, "text", { x: 70, y: 77, class: "end small", text: "queue" });
@@ -70,7 +74,7 @@ RasmLab.register("slots-timeline", function (lab) {
             key = `${c}/${g}/${n}`;
             sim = simulate(c, g, n);
         }
-        if (now > sim.gpuEnd[FRAMES - 40]) now = sim.start[20];
+        if (now > sim.gpuEnd[FRAMES - 40]) now = BEFORE;
 
         lab.clear(moving);
         const from = now - BEFORE;
@@ -134,9 +138,12 @@ RasmLab.register("slots-timeline", function (lab) {
         frameOut.set(`${perFrame} ms`);
         fpsOut.set(1000 % perFrame === 0 ? String(1000 / perFrame) : (1000 / perFrame).toFixed(1));
         latencyOut.set(`${latency} ms`, g > c && n > 2 ? "bad" : "");
+        longTask.reach(perFrame === 10 && latency >= 30);
+        oneTask.reach(n === 1 && perFrame <= 10);
+        emptyTask.reach(n === 4 && sim.gpuStart[late] - sim.cpuEnd[late] < 0.01);
         if (n === 1) note.set(`One slot: the CPU waits for the GPU in every frame, so they never work at the same time. A frame takes CPU + GPU = ${c + g} ms.`, "bad");
         else if (g > c && n === 2) note.set(`GPU-bound: the CPU runs ahead, then waits for its slot. A frame takes ${g} ms, and the latency is 2 × ${g} ms.`, "ok");
         else if (g > c) note.set(`GPU-bound with ${n} slots: no faster than with 2, but each frame waits longer in the queue. The latency is ${n} × ${g} ms.`, "bad");
-        else note.set(`CPU-bound: the GPU waits for the CPU and the queue stays empty. More slots change nothing: the latency stays CPU + GPU = ${c + g} ms.`, "ok");
+        else note.set(`${g === c ? "Balanced: neither side waits" : "CPU-bound: the GPU waits for the CPU"}, and the queue stays empty. More slots change nothing: the latency stays CPU + GPU = ${c + g} ms.`, "ok");
     });
 });

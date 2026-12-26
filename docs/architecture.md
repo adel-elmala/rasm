@@ -145,8 +145,8 @@ sequenceDiagram
             E->>C: endPass: endRendering (a render target's color → SAMPLED)
         end
     end
-    E->>C: endFrame: an empty "Clear" pass on each acquired window no pass drew, on the main window a "UI" pass if the UI has draws and no UI pass ran and the stats overlay pass (without the UI), the picks waiting (`recordPicks`), the readbacks asked for since the last frame (`recordReadbacks`), each acquired window's image → PRESENT_SRC (not headless), COMPUTE → HOST barrier (cull stats; without a compute queue), close the batches
-    E->>C: submitBatches: end every batch (the last compute one after a COMPUTE → HOST barrier), then one submit per batch in the order they were closed, each signals its queue's fence; the first graphics one waits for every acquired window's image, the last presents them all; a failed one or a dropped frame → discardRecording
+    E->>C: endFrame: an empty "Clear" pass on each acquired window no pass drew, on the main window a "UI" pass if the UI has draws and no UI pass ran and the stats overlay pass (without the UI), the picks waiting (`recordPicks`), the readbacks asked for since the last frame (`recordReadbacks`), each acquired window's image → PRESENT_SRC (not headless), the frame timer's end, with a compute queue a wait for its work, a copy of the frame's counters into the slot's host-cached buffer (`GpuScene::cullStatsRead`), close the batches
+    E->>C: submitBatches: end every batch, then one submit per batch in the order they were closed, each signals its queue's fence; the first graphics one waits for every acquired window's image, the last presents them all; a failed one or a dropped frame → discardRecording
     E->>C: tagReleases(frameFenceValue, computeFenceValue): what was destroyed since waits for them (§2)
     E->>E: finishEnvironmentBakes: a bake whose textures stayed SAMPLED went out (READY), one in a dropped frame waits again
     E->>C: present(window) for each acquired window (SUBOPTIMAL / OUT_OF_DATE → recreate that window next frame)

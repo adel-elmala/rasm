@@ -15,12 +15,15 @@ RasmLab.register("layout-chain", function (lab) {
         WAR: "It may also draw while the last frame's passes still sample the target: a write after read.",
         WAW: "It may also draw while the last frame's draw still runs: a write after write.",
     };
-    const barriers = [true, true, false];
+    const barriers = [false, false, false];   // the worked example starts with none
 
     const countOut = lab.readout("barriers per frame");
     const layoutOut = lab.readout("passes that find a wrong layout");
     const hazardOut = lab.readout("hazards: uses that nothing ordered");
     const note = lab.note();
+    const safeTask = lab.task("Make all three passes safe with as few barriers as possible.");
+    const orderTask = lab.task("Find a pass that has the right layout and still a hazard.");
+    const uselessTask = lab.task("Keep every pass safe, and add a barrier that is not needed.");
 
     lab.el(svg, "text", { x: 70, y: 108, class: "small", text: "its layout during the pass:" });
     lab.el(svg, "text", { x: 20, y: 222, class: "small", text: "Every frame runs the same three passes, so the first barrier comes after the post pass of the frame before." });
@@ -93,6 +96,9 @@ RasmLab.register("layout-chain", function (lab) {
         countOut.set(String(barriers.filter(Boolean).length));
         layoutOut.set(String(wrong), wrong ? "bad" : "ok");
         hazardOut.set(String(hazards), hazards ? "bad" : "ok");
+        safeTask.reach(firstBad < 0 && useless < 0);
+        orderTask.reach(results.some(function (r) { return !r.wrong && r.hazard; }));
+        uselessTask.reach(firstBad < 0 && useless >= 0);
         if (firstBad >= 0) {
             const r = results[firstBad];
             const step = STEPS[firstBad];

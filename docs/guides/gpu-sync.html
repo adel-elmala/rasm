@@ -34,6 +34,11 @@
 <h1>GPU synchronization: barriers, stages, layouts</h1>
 <p class="lead">A GPU runs the commands of a command buffer in order, but not one after the other: they overlap, and their results sit in caches for a while. When one command reads what another wrote, the program has to say so, with a <b>barrier</b>. This page explains what a barrier does, how to write one well, and how images add <b>layouts</b> on top. The <a href="#in-rasm">last part</a> shows RASM's barriers.</p>
 
+<div class="before">
+  <p><b>This page answers</b> When one GPU command uses what another one wrote, what exactly must the program say, and how does it say no more than needed?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs</a>: command buffers and queues. <a href="frames-in-flight.html">Frames in flight</a>: what a fence is.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -54,9 +59,9 @@
   <svg viewBox="0 0 760 270" role="img" aria-label="Top: without a barrier, dispatch B starts while dispatch A still writes the buffer, so B reads old data. Bottom: with a barrier between them, B starts only after A has finished and its writes were flushed, so B reads the new data.">
     <text x="20" y="22" class="title t-bad">No barrier</text>
     <rect x="120" y="36" width="300" height="30" rx="4" class="shader"/>
-    <text x="270" y="56" class="mid small">dispatch A: writes buffer X</text>
+    <text x="190" y="56" class="mid small">A: writes buffer X</text>
     <rect x="260" y="74" width="300" height="30" rx="4" class="bad"/>
-    <text x="410" y="94" class="mid small">dispatch B: reads buffer X</text>
+    <text x="490" y="94" class="mid small">B: reads buffer X</text>
     <rect x="260" y="30" width="160" height="80" rx="4" class="arrow bad dashed"/>
     <text x="340" y="24" class="mid small t-bad">both run here: a race</text>
     <text x="580" y="94" class="small t-bad">reads half-old data</text>
@@ -75,11 +80,11 @@
   <figcaption>The barrier costs the overlap between A and B. That is the price of correct data, and the reason to make barriers no wider than needed.</figcaption>
 </figure>
 
-<p>Older APIs found these cases themselves. Vulkan and Direct3D 12 do not: the program says where they are.</p>
+<p>Vulkan, Direct3D 12 and Metal 4 do not look for these cases: the program says where they are.</p>
 
 <div class="callout warn">
   <strong>A missing barrier is silent</strong>
-  <p>A missing barrier is not an error the driver reports. It is a race, and it may only show up on another GPU, another driver, or under more load.</p>
+  <p>The driver does not report it. It is a race, so it may only show on another GPU, on another driver, or under more load.</p>
 </div>
 
 <h2 id="hazards"><span class="n">2</span>Hazards</h2>
@@ -280,7 +285,7 @@
 </table>
 </div>
 
-<p>One barrier, read from left to right. This one is the example of section 6:</p>
+<p>One barrier, read from left to right. It is for the draw list of section 2, and section 6 writes it as code:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 184" role="img" aria-label="The four fields of a barrier. On the left, the source scope, for commands before the barrier: a source stage, compute shader, and a source access, shader storage write. On the right, the destination scope, for commands after it: a destination stage, draw indirect, and a destination access, indirect command read. The stages form the execution dependency. The accesses form the memory dependency.">
@@ -321,7 +326,7 @@
 
 <h2 id="sync2"><span class="n">6</span>Writing a barrier: Vulkan synchronization2</h2>
 
-<p>Vulkan 1.3 made <b>synchronization2</b> core. It packs stage and access together for each side of each barrier, which is easier to read than the original call. One call, <var>vkCmdPipelineBarrier2</var>, takes a list of barriers of three kinds:</p>
+<p>In Vulkan, one call, <var>vkCmdPipelineBarrier2</var>, takes a list of barriers. It is part of <b>synchronization2</b>, in the core since Vulkan 1.3. There are three kinds of barrier:</p>
 
 <div class="vgrid">
   <div class="vcard">
@@ -370,7 +375,7 @@
   </div>
 </div>
 
-<p>A memory barrier for the example on this page's first picture, where a compute shader writes the draw commands of a later indirect draw:</p>
+<p>The memory barrier for the draw list: a compute shader writes the draw commands of a later indirect draw.</p>
 
 <pre><code>// A compute pass wrote draw commands; the next draw reads them as indirect arguments.
 VkMemoryBarrier2 barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -381,7 +386,7 @@ VkMemoryBarrier2 barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
 VkDependencyInfo dependency = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &barrier};
 vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 
-<p>Put several barriers into one call when they sit at the same point: the driver can then do one wait instead of several. And never put a barrier between two draws "just in case": every barrier drains part of the pipeline.</p>
+<p>Put several barriers into one call when they sit at the same point: the driver can then do one wait instead of several. And place none "just in case": every barrier empties a part of the pipeline.</p>
 
 <h2 id="layouts"><span class="n">7</span>Image layouts</h2>
 
@@ -423,21 +428,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <figcaption>Each orange arrow is one image barrier. "Discard" means the old layout is UNDEFINED: a free way to tell the GPU the old contents can go, which also saves the work of decompressing them.</figcaption>
 </figure>
 
-<p>Place the barriers of such a target yourself. Here two passes sample it after the draw.</p>
-
-<div class="legend">
-  <span><i class="hot"></i>a barrier (click a tall bar to add or remove it)</span>
-  <span><i class="gpu"></i>layout for drawing into the image</span>
-  <span><i class="shader"></i>layout for sampling</span>
-  <span><i class="ok"></i>a pass that is safe</span>
-  <span><i class="bad"></i>a pass with a wrong layout or a hazard</span>
-</div>
-
-<figure class="lab" data-lab="layout-chain" data-title="Place the barriers">
-  <figcaption>Remove the barrier before the blur pass and read what goes wrong. Put it back, then add the third one: is it needed? Last, remove all three.</figcaption>
-</figure>
-
-<p>Two details catch people out:</p>
+<p>Two details are easy to miss:</p>
 
 <div class="vgrid two">
   <div class="vcard">
@@ -469,86 +460,119 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   </div>
 </div>
 
-<h2 id="example"><span class="n">8</span>Worked example: the barriers of a small frame</h2>
+<h2 id="example"><span class="n">8</span>Worked example: one target, three passes</h2>
 
-<p>A frame with four steps: a compute pass builds a draw list, a pass draws the scene into an offscreen target using that list, a post pass samples the target and draws into the swapchain image, and the image is presented. Click through the barriers (or use the arrow keys).</p>
+<p>In every frame, a scene pass draws into an offscreen target, and then a blur pass and a post pass sample it. The example starts with no barriers, as <a href="#lab">the lab</a> does. Step through it, or use the arrow keys.</p>
 
 <div class="stepper">
   <div class="step">
-    <h4>1. Draw list: compute writes, the draw reads</h4>
-    <svg viewBox="0 0 730 220" role="img" aria-label="A compute pass writes the draw list buffer. Before the scene draw reads it as indirect arguments, a memory barrier: source compute shader with shader storage write, destination draw indirect with indirect command read.">
-      <rect x="20" y="40" width="170" height="50" rx="6" class="shader"/><text x="105" y="62" class="mid">cull (compute)</text><text x="105" y="80" class="mid small">writes the draw list</text>
-      <rect x="20" y="130" width="170" height="50" rx="6" class="mem"/><text x="105" y="160" class="mid">draw list buffer</text>
-      <line x1="105" y1="90" x2="105" y2="128" class="arrow mem" marker-end="url(#ah-mem)"/>
-      <rect x="230" y="40" width="20" height="140" rx="3" class="hot"/>
-      <rect x="290" y="40" width="170" height="50" rx="6" class="gpu"/><text x="375" y="62" class="mid">scene draw</text><text x="375" y="80" class="mid small">reads it as indirect args</text>
-      <line x1="190" y1="155" x2="300" y2="92" class="arrow mem" marker-end="url(#ah-mem)"/>
-      <text x="490" y="40" class="title">Memory barrier (RAW)</text>
-      <text x="490" y="66" class="mono small">src stage   COMPUTE_SHADER</text>
-      <text x="490" y="84" class="mono small">src access  SHADER_STORAGE_WRITE</text>
-      <text x="490" y="110" class="mono small">dst stage   DRAW_INDIRECT</text>
-      <text x="490" y="128" class="mono small">dst access  INDIRECT_COMMAND_READ</text>
-      <text x="490" y="162" class="small">If the vertex shader also reads the list,</text>
-      <text x="490" y="178" class="small">add VERTEX_SHADER + SHADER_STORAGE_READ</text>
-      <text x="490" y="194" class="small">to the destination.</text>
+    <h4>Start: no barrier. 3 wrong layouts, 3 hazards</h4>
+    <svg viewBox="0 0 730 236" role="img" aria-label="No barrier before any pass. The target stays in the UNDEFINED layout. The scene pass has a write after write hazard, the blur and post passes a read after write hazard, and all three find a wrong layout.">
+      <rect x="10" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="36" y="26" width="200" height="50" rx="6" class="bad"/><text x="136" y="47" class="mid">scene pass</text><text x="136" y="65" class="mid small">draws into the target</text>
+      <rect x="36" y="94" width="200" height="36" rx="6" class="ghost"/><text x="136" y="117" class="mid mono">UNDEFINED</text>
+      <text x="136" y="150" class="mid small t-bad">wrong layout · WAW</text>
+      <rect x="252" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="278" y="26" width="200" height="50" rx="6" class="bad"/><text x="378" y="47" class="mid">blur pass</text><text x="378" y="65" class="mid small">samples the target</text>
+      <rect x="278" y="94" width="200" height="36" rx="6" class="ghost"/><text x="378" y="117" class="mid mono">UNDEFINED</text>
+      <text x="378" y="150" class="mid small t-bad">wrong layout · RAW</text>
+      <rect x="494" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="520" y="26" width="200" height="50" rx="6" class="bad"/><text x="620" y="47" class="mid">post pass</text><text x="620" y="65" class="mid small">samples the target</text>
+      <rect x="520" y="94" width="200" height="36" rx="6" class="ghost"/><text x="620" y="117" class="mid mono">UNDEFINED</text>
+      <text x="620" y="150" class="mid small t-bad">wrong layout · RAW</text>
+      <text x="36" y="184" class="small">The next frame runs the same three passes again, so the scene pass also follows</text>
+      <text x="36" y="204" class="small">the post pass of the frame before.</text>
     </svg>
-    <p>A global memory barrier is enough: no layout is involved. The destination is the earliest stage that reads the list.</p>
+    <p>Nothing changes the layout, so no pass finds the one it needs. Nothing waits either: the blur and post passes may sample before the draw is done, and the draw of the next frame may start before this one ends.</p>
   </div>
   <div class="step">
-    <h4>2. Offscreen target: discard, then draw</h4>
-    <svg viewBox="0 0 730 220" role="img" aria-label="Before drawing into the offscreen target, an image barrier from UNDEFINED to color attachment. Source: the stage that last used it, the post pass's fragment shader of the previous frame, with no access. Destination: color output, color attachment read and write.">
-      <rect x="20" y="40" width="170" height="50" rx="6" class="ghost"/><text x="105" y="62" class="mid small">last frame's post pass</text><text x="105" y="80" class="mid small">sampled the target</text>
-      <rect x="230" y="40" width="20" height="140" rx="3" class="hot"/>
-      <rect x="290" y="40" width="170" height="50" rx="6" class="gpu"/><text x="375" y="62" class="mid">scene draw</text><text x="375" y="80" class="mid small">draws into the target</text>
-      <rect x="290" y="130" width="170" height="50" rx="6" class="mem"/><text x="375" y="152" class="mid">offscreen target</text><text x="375" y="170" class="mid mono small">UNDEFINED → COLOR</text>
-      <text x="490" y="40" class="title">Image barrier (WAR + discard)</text>
-      <text x="490" y="66" class="mono small">src stage   FRAGMENT_SHADER</text>
-      <text x="490" y="84" class="mono small">src access  NONE</text>
-      <text x="490" y="110" class="mono small">dst stage   COLOR_ATTACHMENT_OUTPUT</text>
-      <text x="490" y="128" class="mono small">dst access  COLOR_ATTACHMENT_WRITE</text>
-      <text x="490" y="146" class="mono small">layout      UNDEFINED → COLOR_ATT.</text>
-      <text x="490" y="178" class="small">The source is a read: no access to flush,</text>
-      <text x="490" y="194" class="small">only a stage to wait for.</text>
+    <h4>A barrier before the scene pass: 2 wrong layouts, 2 hazards</h4>
+    <svg viewBox="0 0 730 236" role="img" aria-label="A barrier before the scene pass, from UNDEFINED to color attachment. Its source is the fragment shader stage with no access. Its destination is color output with color attachment write. The scene pass is right now. The blur and post passes still find the color attachment layout and have a read after write hazard.">
+      <rect x="10" y="26" width="16" height="104" rx="3" class="accent"/>
+      <text x="10" y="18" class="small t-hot">barrier</text>
+      <rect x="36" y="26" width="200" height="50" rx="6" class="ok"/><text x="136" y="47" class="mid">scene pass</text><text x="136" y="65" class="mid small">draws into the target</text>
+      <rect x="36" y="94" width="200" height="36" rx="6" class="gpu"/><text x="136" y="117" class="mid mono">COLOR_ATTACHMENT</text>
+      <text x="136" y="150" class="mid small t-ok">layout and order are right</text>
+      <rect x="252" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="278" y="26" width="200" height="50" rx="6" class="bad"/><text x="378" y="47" class="mid">blur pass</text><text x="378" y="65" class="mid small">samples the target</text>
+      <rect x="278" y="94" width="200" height="36" rx="6" class="gpu"/><text x="378" y="117" class="mid mono">COLOR_ATTACHMENT</text>
+      <text x="378" y="150" class="mid small t-bad">wrong layout · RAW</text>
+      <rect x="494" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="520" y="26" width="200" height="50" rx="6" class="bad"/><text x="620" y="47" class="mid">post pass</text><text x="620" y="65" class="mid small">samples the target</text>
+      <rect x="520" y="94" width="200" height="36" rx="6" class="gpu"/><text x="620" y="117" class="mid mono">COLOR_ATTACHMENT</text>
+      <text x="620" y="150" class="mid small t-bad">wrong layout · RAW</text>
+      <text x="36" y="184" class="small">source</text><text x="110" y="184" class="mono small">FRAGMENT_SHADER, NONE</text>
+      <text x="36" y="204" class="small">destination</text><text x="110" y="204" class="mono small">COLOR_ATTACHMENT_OUTPUT, COLOR_ATTACHMENT_WRITE</text>
+      <text x="36" y="224" class="small">layout</text><text x="110" y="224" class="mono small">UNDEFINED → COLOR_ATTACHMENT</text>
     </svg>
-    <p>The pass clears the target, so the old contents can go: the old layout is UNDEFINED. The source stage still makes the draw wait for last frame's samples.</p>
+    <p>The last users were the samples of the frame before. They only read, so there is nothing to flush: a stage and no access. The pass clears the target, so the old layout is UNDEFINED, and the old picture is dropped.</p>
   </div>
   <div class="step">
-    <h4>3. Post pass: the target becomes a texture</h4>
-    <svg viewBox="0 0 730 220" role="img" aria-label="Before the post pass samples the target, an image barrier from color attachment to shader read only. Source: color output with color attachment write. Destination: fragment shader with shader sampled read.">
-      <rect x="20" y="40" width="170" height="50" rx="6" class="gpu"/><text x="105" y="62" class="mid">scene draw</text><text x="105" y="80" class="mid small">wrote the target</text>
-      <rect x="230" y="40" width="20" height="140" rx="3" class="hot"/>
-      <rect x="290" y="40" width="170" height="50" rx="6" class="gpu"/><text x="375" y="62" class="mid">post pass</text><text x="375" y="80" class="mid small">samples the target</text>
-      <rect x="20" y="130" width="440" height="50" rx="6" class="mem"/><text x="240" y="152" class="mid">offscreen target</text><text x="240" y="170" class="mid mono small">COLOR_ATTACHMENT → SHADER_READ_ONLY</text>
-      <text x="490" y="40" class="title">Image barrier (RAW)</text>
-      <text x="490" y="66" class="mono small">src stage   COLOR_ATTACHMENT_OUTPUT</text>
-      <text x="490" y="84" class="mono small">src access  COLOR_ATTACHMENT_WRITE</text>
-      <text x="490" y="110" class="mono small">dst stage   FRAGMENT_SHADER</text>
-      <text x="490" y="128" class="mono small">dst access  SHADER_SAMPLED_READ</text>
-      <text x="490" y="146" class="mono small">layout      COLOR → SHADER_READ</text>
-      <text x="490" y="178" class="small">The post pass's vertex shader may</text>
-      <text x="490" y="194" class="small">already run during the scene draw.</text>
+    <h4>A barrier before the blur pass: 0 wrong layouts, 0 hazards</h4>
+    <svg viewBox="0 0 730 236" role="img" aria-label="A second barrier, before the blur pass, from color attachment to shader read only. Its source is color output with color attachment write. Its destination is the fragment shader stage with shader sampled read. All three passes are right, with no barrier before the post pass.">
+      <rect x="10" y="26" width="16" height="104" rx="3" class="accent"/>
+      <text x="10" y="18" class="small t-hot">barrier</text>
+      <rect x="36" y="26" width="200" height="50" rx="6" class="ok"/><text x="136" y="47" class="mid">scene pass</text><text x="136" y="65" class="mid small">draws into the target</text>
+      <rect x="36" y="94" width="200" height="36" rx="6" class="gpu"/><text x="136" y="117" class="mid mono">COLOR_ATTACHMENT</text>
+      <text x="136" y="150" class="mid small t-ok">layout and order are right</text>
+      <rect x="252" y="26" width="16" height="104" rx="3" class="accent"/>
+      <text x="252" y="18" class="small t-hot">barrier</text>
+      <rect x="278" y="26" width="200" height="50" rx="6" class="ok"/><text x="378" y="47" class="mid">blur pass</text><text x="378" y="65" class="mid small">samples the target</text>
+      <rect x="278" y="94" width="200" height="36" rx="6" class="shader"/><text x="378" y="117" class="mid mono">SHADER_READ_ONLY</text>
+      <text x="378" y="150" class="mid small t-ok">layout and order are right</text>
+      <rect x="494" y="26" width="16" height="104" rx="3" class="ghost"/>
+      <rect x="520" y="26" width="200" height="50" rx="6" class="ok"/><text x="620" y="47" class="mid">post pass</text><text x="620" y="65" class="mid small">samples the target</text>
+      <rect x="520" y="94" width="200" height="36" rx="6" class="shader"/><text x="620" y="117" class="mid mono">SHADER_READ_ONLY</text>
+      <text x="620" y="150" class="mid small t-ok">layout and order are right</text>
+      <text x="36" y="184" class="small">source</text><text x="110" y="184" class="mono small">COLOR_ATTACHMENT_OUTPUT, COLOR_ATTACHMENT_WRITE</text>
+      <text x="36" y="204" class="small">destination</text><text x="110" y="204" class="mono small">FRAGMENT_SHADER, SHADER_SAMPLED_READ</text>
+      <text x="36" y="224" class="small">layout</text><text x="110" y="224" class="mono small">COLOR_ATTACHMENT → SHADER_READ_ONLY</text>
     </svg>
-    <p>This is the code snippet's twin, for an image. In the same call goes the barrier for the swapchain image: UNDEFINED to color attachment, waiting at color output, where the acquire semaphore waits too (see <a href="swapchain.html">the swapchain</a>).</p>
+    <p>Now the source is a write, so its access is named. The post pass needs no barrier of its own. The destination covers <b>all</b> later commands, and the post pass samples in the same stage and in the same layout. The vertex shaders of both passes may run during the scene pass.</p>
   </div>
   <div class="step">
-    <h4>4. Present</h4>
-    <svg viewBox="0 0 730 220" role="img" aria-label="Before present, an image barrier from color attachment to present. Source: color output with color attachment write. Destination: none. The present semaphore of the submission does the rest.">
-      <rect x="20" y="40" width="170" height="50" rx="6" class="gpu"/><text x="105" y="62" class="mid">post pass</text><text x="105" y="80" class="mid small">wrote the swapchain image</text>
-      <rect x="230" y="40" width="20" height="140" rx="3" class="hot"/>
-      <rect x="290" y="40" width="170" height="50" rx="6" class="cpu"/><text x="375" y="62" class="mid">present</text><text x="375" y="80" class="mid small">after the semaphore</text>
-      <rect x="20" y="130" width="440" height="50" rx="6" class="mem"/><text x="240" y="152" class="mid">swapchain image</text><text x="240" y="170" class="mid mono small">COLOR_ATTACHMENT → PRESENT_SRC</text>
-      <text x="490" y="40" class="title">Image barrier</text>
-      <text x="490" y="66" class="mono small">src stage   COLOR_ATTACHMENT_OUTPUT</text>
-      <text x="490" y="84" class="mono small">src access  COLOR_ATTACHMENT_WRITE</text>
-      <text x="490" y="110" class="mono small">dst stage   NONE</text>
-      <text x="490" y="128" class="mono small">dst access  NONE</text>
-      <text x="490" y="146" class="mono small">layout      COLOR → PRESENT_SRC</text>
-      <text x="490" y="178" class="small">Nothing on this queue waits: the</text>
-      <text x="490" y="194" class="small">semaphore signal at submit end covers it.</text>
+    <h4>The swapchain image has two more</h4>
+    <svg viewBox="0 0 730 236" role="img" aria-label="The post pass draws into the swapchain image. Before it, a barrier from UNDEFINED to color attachment: source color output with no access, destination color output with color attachment write. After it, a barrier from color attachment to present: source color output with color attachment write, destination none.">
+      <rect x="10" y="30" width="180" height="50" rx="6" class="mem"/><text x="100" y="51" class="mid">acquire semaphore</text><text x="100" y="69" class="mid small">the image is free</text>
+      <rect x="212" y="26" width="16" height="104" rx="3" class="accent"/><text x="220" y="18" class="mid small t-hot">barrier 1</text>
+      <rect x="250" y="30" width="180" height="50" rx="6" class="gpu"/><text x="340" y="51" class="mid">post pass</text><text x="340" y="69" class="mid small">draws into the image</text>
+      <rect x="452" y="26" width="16" height="104" rx="3" class="accent"/><text x="460" y="18" class="mid small t-hot">barrier 2</text>
+      <rect x="490" y="30" width="180" height="50" rx="6" class="cpu"/><text x="580" y="51" class="mid">present</text><text x="580" y="69" class="mid small">waits for a semaphore</text>
+      <rect x="10" y="94" width="180" height="36" rx="6" class="ghost"/><text x="100" y="117" class="mid mono">UNDEFINED</text>
+      <rect x="250" y="94" width="180" height="36" rx="6" class="gpu"/><text x="340" y="117" class="mid mono">COLOR_ATTACHMENT</text>
+      <rect x="490" y="94" width="180" height="36" rx="6" class="cpu"/><text x="580" y="117" class="mid mono">PRESENT_SRC</text>
+      <text x="100" y="164" class="small t-hot">barrier 1</text><text x="430" y="164" class="small t-hot">barrier 2</text>
+      <text x="20" y="188" class="small">source</text><text x="100" y="188" class="mono small">COLOR_ATTACHMENT_OUTPUT, NONE</text>
+      <text x="20" y="208" class="small">destination</text><text x="100" y="208" class="mono small">COLOR_ATTACHMENT_OUTPUT,</text><text x="100" y="224" class="mono small">COLOR_ATTACHMENT_WRITE</text>
+      <text x="430" y="188" class="mono small">COLOR_ATTACHMENT_OUTPUT,</text><text x="430" y="204" class="mono small">COLOR_ATTACHMENT_WRITE</text>
+      <text x="430" y="224" class="mono small">NONE, NONE</text>
     </svg>
-    <p>Four barriers for four uses. In a bigger frame, the same reasoning repeats per resource: who wrote it last, who reads it next, which layout.</p>
+    <p>Barrier 1 starts at color output, because the submit waits for the acquire semaphore at that stage (<a href="swapchain.html">the swapchain</a>). So the layout changes only after the image is free. Barrier 2 has no destination: no later command on this queue uses the image, and the semaphore that the submit signals at its end does the rest.</p>
   </div>
 </div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Barriers for the target</th><th>Per frame</th><th>Wrong layouts</th><th>Hazards</th></tr>
+  <tr><td>none</td><td>0</td><td>3</td><td>3</td></tr>
+  <tr><td>before the scene pass</td><td>1</td><td>2</td><td>2</td></tr>
+  <tr><td>before the scene and the blur pass</td><td>2</td><td>0</td><td>0</td></tr>
+</table>
+</div>
+
+<p>The same questions work for every resource: who used it last, who uses it next, and in which layout.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>a barrier (click a tall bar to add or remove it)</span>
+  <span><i class="gpu"></i>layout for drawing into the image</span>
+  <span><i class="shader"></i>layout for sampling</span>
+  <span><i class="ok"></i>a pass that is safe</span>
+  <span><i class="bad"></i>a pass with a wrong layout or a hazard</span>
+</div>
+
+<figure class="lab" data-lab="layout-chain" data-title="Place the barriers" id="lab">
+  <figcaption>Each barrier here waits for all earlier uses of the target, and moves it to the layout that the next pass needs.</figcaption>
+</figure>
 
 <h2 id="beyond"><span class="n">9</span>Beyond one command buffer</h2>
 
@@ -649,13 +673,14 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <table>
   <tr><th>API</th><th>Who places barriers</th><th>How</th></tr>
   <tr><td>Vulkan</td><td>the program</td><td>pipeline barriers with stages, accesses and layouts; events for split barriers</td></tr>
-  <tr><td>Direct3D 12</td><td>the program</td><td>resource barriers between <b>resource states</b> (a state is roughly layout + access); "enhanced barriers" add Vulkan-like stages and accesses (<a href="d3d12.html#barriers">Direct3D 12</a>); split barriers with begin and end</td></tr>
-  <tr><td>Metal</td><td>the driver, by default</td><td>tracks hazards per resource; resources can opt out ("untracked") and use fences or events instead</td></tr>
+  <tr><td>Direct3D 12</td><td>the program</td><td>resource barriers between <b>resource states</b> (a state is roughly layout + access); "enhanced barriers" have stages, accesses and layouts like Vulkan's (<a href="d3d12.html#barriers">Direct3D 12</a>); split barriers with begin and end</td></tr>
+  <tr><td>Metal 4</td><td>the program</td><td>barriers between stages, after earlier work of the queue or of the same encoder; no layouts (<a href="metal.html">Metal 4</a>)</td></tr>
+  <tr><td>Metal, the older command queues</td><td>the driver, by default</td><td>tracks hazards per resource; a resource can opt out ("untracked")</td></tr>
   <tr><td>WebGPU</td><td>the implementation, always</td><td>tracks every use inside and between passes; the program never writes a barrier</td></tr>
 </table>
 </div>
 
-<h2 id="automating"><span class="n">11</span>Automating it, and pitfalls</h2>
+<h2 id="automating"><span class="n">11</span>Letting code place the barriers</h2>
 
 <p>Writing every barrier by hand does not scale. Two common helpers:</p>
 
@@ -693,18 +718,109 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   </div>
 </div>
 
-<p>The usual mistakes:</p>
+<h2 id="pitfalls"><span class="n">12</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Read access in the source mask</dt><dd>Does nothing. The intended write is not flushed if it was left out.</dd></div>
-  <div><dt>Forgetting write after read</dt><dd>A pass overwrites a texture while the previous pass still samples it.</dd></div>
-  <div><dt>ALL_COMMANDS on both sides, everywhere</dt><dd>Correct but slow: the GPU drains at every barrier.</dd></div>
-  <div><dt>Wrong old layout</dt><dd>Undefined contents, or a validation error. UNDEFINED as old layout when the contents are needed loses them.</dd></div>
-  <div><dt>A barrier inside a render pass</dt><dd>Not allowed in Vulkan's dynamic rendering, except for special self-dependencies. End the pass first.</dd></div>
-  <div><dt>Testing on one GPU</dt><dd>Some GPUs flush caches anyway, and hide the missing barrier. Use the validation layer's <b>synchronization validation</b>.</dd></div>
-</dl>
+<p>All of these can look right on your own GPU. The validation layer finds most of them, if its <b>synchronization validation</b> is on.</p>
 
-<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wrote 7. The value stays in the cache of A. The cache of B keeps the old value 3, and B reads it.">
+      <rect x="12" y="34" width="84" height="46" rx="4" class="mem"/><text x="54" y="52" class="mid small">cache of A</text><text x="54" y="71" class="mid mono">7</text>
+      <rect x="144" y="34" width="84" height="46" rx="4" class="bad"/><text x="186" y="52" class="mid small">cache of B</text><text x="186" y="71" class="mid mono">3 (old)</text>
+      <line x1="96" y1="57" x2="142" y2="57" class="arrow bad dashed"/>
+      <text x="120" y="20" class="mid mono small">src access = SHADER_READ</text>
+      <text x="120" y="108" class="mid small t-bad">B waited, and still reads 3</text>
+    </svg>
+    <h4>Old data, in spite of a barrier</h4>
+    <p>The source access names a read. That flushes nothing, so the write stays in its cache.</p>
+    <p class="cost"><b>Fix:</b> name the write that came before.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a time line, the last frame still samples the target while the new frame already draws into it.">
+      <text x="8" y="37" class="small">frame 1</text><text x="8" y="79" class="small">frame 2</text>
+      <rect x="56" y="22" width="110" height="22" rx="3" class="shader"/><text x="86" y="37" class="mid small">samples</text>
+      <rect x="116" y="64" width="114" height="22" rx="3" class="gpu"/><text x="198" y="79" class="mid small">draws</text>
+      <rect x="116" y="16" width="50" height="76" class="arrow bad"/>
+      <text x="141" y="114" class="mid small t-bad">both at once</text>
+    </svg>
+    <h4>Parts of the next frame show through</h4>
+    <p>The write after read was forgotten: it goes from one frame to the next, so the code of one frame does not show it.</p>
+    <p class="cost"><b>Fix:</b> wait for the stage that read. No access is needed.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Culling writes the draw list. The barrier names the vertex shader. The draw indirect stage comes earlier and does not wait, so it reads the old draw count.">
+      <rect x="10" y="16" width="100" height="24" rx="3" class="shader"/><text x="60" y="32" class="mid small">cull writes list</text>
+      <line x1="118" y1="10" x2="118" y2="96" class="hot dashed"/>
+      <rect x="30" y="58" width="78" height="24" rx="3" class="bad"/><text x="69" y="74" class="mid small">indirect</text>
+      <rect x="128" y="58" width="94" height="24" rx="3" class="shader"/><text x="175" y="74" class="mid small">vertex shader</text>
+      <text x="128" y="32" class="mono small">dst = VERTEX</text>
+      <text x="120" y="114" class="mid small t-bad">the draw count is read too early</text>
+    </svg>
+    <h4>Objects flicker after GPU culling</h4>
+    <p>The destination stage is too late. An earlier stage reads the list too, and does not wait.</p>
+    <p class="cost"><b>Fix:</b> name every stage that reads, here DRAW_INDIRECT too.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Pass 1 drew a picture. A barrier from UNDEFINED drops it, so pass 2, which wanted to draw on top, starts from noise.">
+      <rect x="12" y="24" width="72" height="54" rx="3" class="gpu"/><circle cx="48" cy="51" r="16" class="mem"/>
+      <rect x="112" y="18" width="14" height="66" rx="2" class="accent"/>
+      <rect x="154" y="24" width="72" height="54" rx="3" class="bad"/><text x="190" y="55" class="mid">?</text>
+      <line x1="84" y1="51" x2="110" y2="51" class="arrow"/><line x1="126" y1="51" x2="152" y2="51" class="arrow" marker-end="url(#ah)"/>
+      <text x="48" y="94" class="mid small">pass 1</text><text x="190" y="94" class="mid small">pass 2</text>
+      <text x="119" y="116" class="mid small t-bad">old layout = UNDEFINED</text>
+    </svg>
+    <h4>The first pass's picture is lost</h4>
+    <p>The barrier drops the contents, but the next pass loads them. Some GPUs keep them by luck.</p>
+    <p class="cost"><b>Fix:</b> give the real old layout. Use UNDEFINED only before a clear or a full overwrite.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three short pieces of work with long idle gaps between them. Each gap is at a barrier that waits for everything.">
+      <rect x="10" y="40" width="42" height="28" rx="3" class="gpu"/><rect x="92" y="40" width="42" height="28" rx="3" class="gpu"/><rect x="174" y="40" width="42" height="28" rx="3" class="gpu"/>
+      <text x="72" y="58" class="mid small t-bad">idle</text><text x="154" y="58" class="mid small t-bad">idle</text>
+      <line x1="90" y1="26" x2="90" y2="82" class="hot dashed"/><line x1="172" y1="26" x2="172" y2="82" class="hot dashed"/>
+      <text x="120" y="17" class="mid mono small">ALL_COMMANDS twice</text>
+      <line x1="10" y1="96" x2="228" y2="96" class="arrow" marker-end="url(#ah)"/><text x="228" y="114" class="end small">time</text>
+    </svg>
+    <h4>A correct frame that is slow</h4>
+    <p>Every barrier waits for everything, so passes that could overlap run one by one.</p>
+    <p class="cost"><b>Fix:</b> the latest stage that writes, the earliest that reads, and no barrier between reads.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A render pass with a barrier in its middle, which is not allowed. The place for it is before the pass begins.">
+      <rect x="54" y="28" width="176" height="52" rx="6" class="zone"/>
+      <rect x="64" y="40" width="54" height="28" rx="3" class="gpu"/><text x="91" y="58" class="mid small">draw</text>
+      <rect x="166" y="40" width="54" height="28" rx="3" class="gpu"/><text x="193" y="58" class="mid small">draw</text>
+      <rect x="135" y="34" width="14" height="40" rx="2" class="bad"/>
+      <rect x="24" y="34" width="14" height="40" rx="2" class="ok"/>
+      <text x="142" y="18" class="mid small">render pass</text>
+      <text x="31" y="100" class="mid small t-ok">here</text><text x="142" y="100" class="mid small t-bad">not here</text>
+    </svg>
+    <h4>An error inside a render pass</h4>
+    <p>Only a few special barriers are allowed between the begin and the end of a pass.</p>
+    <p class="cost"><b>Fix:</b> place all of a pass's barriers before it begins.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">13</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>Dispatch A writes the first half of a buffer, dispatch B writes the second half, and dispatch C reads all of it. How many barriers do you need, and where?</summary>
+  <p>One, between B and C. A and B touch different bytes, so they are no hazard and may overlap. The barrier's source scope covers everything before it, so it waits for both and flushes both: compute shader, storage write → compute shader, storage read.</p>
+</details>
+
+<details class="quiz">
+  <summary>A compute pass writes an index buffer that the next draw uses. How much of that draw can run before the compute pass is done? And if the pass writes a texture that only the draw's fragment shader samples?</summary>
+  <p>For the index buffer, almost nothing. Reading indices is one of the first stages of a draw, and every later stage needs its result. For the texture, the vertex work can already run, because only the fragment shader stage waits. If the first case costs too much, put other work between the two.</p>
+</details>
+
+<details class="quiz">
+  <summary>Before it submits a frame, the CPU waits on a fence until the whole last frame is done. Can you now remove the barrier before the scene pass in the worked example?</summary>
+  <p>No. The wait has removed the hazard: nobody samples the target any more, so the source stage can be NONE. But the target is still in the layout for sampling, and only a barrier changes it. A barrier does two jobs for an image, order and layout, and the fence did one of them.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">14</span>In RASM</h2>
 
 <p>RASM uses synchronization2, a graphics queue and, with <a href="async-compute.html">async compute</a> on, a compute queue. The RHI offers two barrier calls, deliberately coarse: a global <code>memoryBarrier</code> between sets of <code>PipelineStage</code>, and an image transition between two <code>TextureUsage</code> values. <code>RenderContext</code> remembers each texture's usage, and the <code>RenderGraph</code> derives barriers from what passes declare.</p>
 
@@ -742,7 +858,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <text x="400" y="174" class="mid small">copyBuffers: barrier, copies, barrier</text>
     <rect x="550" y="160" width="190" height="44" rx="6" class="gpu"/>
     <text x="645" y="180" class="mid small">ALL_COMMANDS → COPY,</text>
-    <text x="645" y="196" class="mid small">COPY → ALL_COMMANDS</text>
+    <text x="645" y="196" class="mid small">COPY → ALL_COMMANDS, HOST</text>
 
     <rect x="20" y="224" width="240" height="44" rx="6" class="cpu"/>
     <text x="140" y="244" class="mid mono small">submit(SubmitInfo)</text>
@@ -754,7 +870,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <text x="645" y="260" class="mid small">acquire wait at color output</text>
     <text x="20" y="292" class="small">RenderContext refuses memoryBarrier and transitionImageLayout between beginRendering and endRendering.</text>
   </svg>
-  <figcaption>Every <code>vkCmdPipelineBarrier2</code> in RASM comes from <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code>. Three more calls there record barriers of their own: <code>aliasingBarrier</code> (a global barrier before the first pass of a transient target, <a href="memory-aliasing.html">memory aliasing</a>), <code>copyToTextures</code> (staged texture uploads: every texture of the batch to the copy layout in one call, then back to <code>SAMPLED</code>) and <code>copyFromTexture</code> (a readback: the one mip and layer to the copy layout and back, then the buffer to the host). Textures filled from the CPU in a format with host image copy skip the GPU entirely: <code>fillTexture</code> changes their layout on the host (<code>vkTransitionImageLayout</code>) and leaves them <code>SAMPLED</code>.</figcaption>
+  <figcaption>Every <code>vkCmdPipelineBarrier2</code> in RASM comes from <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code>. Four more calls there record barriers of their own: <code>aliasingBarrier</code> (a global barrier before the first pass of a transient target, <a href="memory-aliasing.html">memory aliasing</a>), <code>copyToTextures</code> (staged texture uploads: every texture of the batch to the copy layout in one call, then back to <code>SAMPLED</code>), <code>acquireTextures</code> (textures a load filled on the <a href="transfer-queue.html">transfer queue</a>) and <code>copyFromTexture</code> (a readback: the one mip and layer to the copy layout and back, and the buffer to the host). Textures that the CPU fills with host image copy need no GPU barrier: <code>fillTexture</code> changes their layout on the host.</figcaption>
 </figure>
 
 <h3>The three stage sets</h3>
@@ -762,19 +878,19 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th><code>PipelineStage</code></th><th>Vulkan stages</th><th>Accesses as <i>before</i> (writes only)</th><th>Accesses as <i>after</i></th></tr>
-  <tr><td><code>COMPUTE</code></td><td>compute shader</td><td>shader storage write</td><td>shader storage read and write, uniform read</td></tr>
-  <tr><td><code>GRAPHICS</code></td><td>draw indirect, index input, vertex shader, fragment shader</td><td>shader storage write</td><td>indirect command, index, shader storage and uniform read; shader storage write</td></tr>
+  <tr><td><code>COMPUTE</code></td><td>compute shader; draw indirect, where an indirect dispatch reads its group counts</td><td>shader storage write</td><td>indirect command, shader storage and uniform read; shader storage write</td></tr>
+  <tr><td><code>GRAPHICS</code></td><td>draw indirect, index input, vertex shader, fragment shader; with mesh shaders also task and mesh shader</td><td>shader storage write</td><td>indirect command, index, shader storage and uniform read; shader storage write</td></tr>
   <tr><td><code>HOST</code></td><td>host</td><td>host write</td><td>host read and write</td></tr>
 </table>
 </div>
 
-<p><code>PipelineStage</code> is a set of flags, so one barrier can name several with <code>|</code>. Before the late culling the graph records <code>GRAPHICS | COMPUTE</code> → <code>COMPUTE</code>: the early draws read the lists that it rewrites, and the Hi-Z build wrote what it reads. <code>endFrame</code> ends with <code>COMPUTE</code> → <code>HOST</code>, so the CPU reads the cull stats after the fence.</p>
+<p><code>PipelineStage</code> is a set of flags, so one barrier can name several with <code>|</code>. Before the late culling the graph records <code>GRAPHICS | COMPUTE</code> → <code>COMPUTE</code>: the early draws read the lists that it rewrites, and the Hi-Z build wrote what it reads. Only an image export uses <code>HOST</code>: its compute pass writes the buffer that the CPU reads. All other data for the CPU goes through a copy, whose last barrier already names the host.</p>
 
 <h3>Texture usages and their scopes</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th><code>TextureUsage</code></th><th>Vulkan layout</th><th>As old usage, waits for</th><th>As new usage, blocks</th></tr>
+  <tr><th><code>TextureUsage</code></th><th>Vulkan layout</th><th>As old usage, waits for</th><th>As new usage, makes wait</th></tr>
   <tr><td><code>UNKNOWN</code></td><td>undefined</td><td>color output, depth tests, fragment and compute shaders; flushes color, depth and storage writes</td><td>— (not a target)</td></tr>
   <tr><td><code>COLOR_ATTACHMENT</code></td><td>color attachment</td><td>color output writes</td><td>color output reads and writes</td></tr>
   <tr><td><code>DEPTH_STENCIL_ATTACHMENT</code></td><td>depth attachment</td><td>depth test writes</td><td>depth test reads and writes</td></tr>
@@ -784,7 +900,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 </table>
 </div>
 
-<p>Any other usage has no scope: the transition logs an error, records nothing and returns false. The source scope comes only from the old usage and the destination only from the new one, so each table row is written once. <code>UNKNOWN</code> as the old usage is the "discard" of section 7: it waits for every stage that could have used the image, because the last use is not known. Its color output stage also chains the barrier to the swapchain's acquire semaphore.</p>
+<p>Any other usage has no scope: the transition logs an error, records nothing and returns false. <code>UNKNOWN</code> as the old usage is the "discard" of section 7: it waits for every stage that could have used the image, because the last use is not known. Its color output stage also chains the barrier to the swapchain's acquire semaphore.</p>
 
 <h3>Remembering texture states</h3>
 
@@ -807,59 +923,62 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <text x="645" y="120" class="mid mono small">discardUnsubmitted</text>
     <text x="645" y="138" class="mid small">put the rest back, last first</text>
   </svg>
-  <figcaption><code>SAMPLED</code> → <code>SAMPLED</code> records nothing (read after read). Any other same-usage transition is still recorded, because attachments are written: <code>COLOR_ATTACHMENT</code> → <code>COLOR_ATTACHMENT</code> orders earlier draws before a pass that loads the image. <code>submitBatches</code> calls <code>discardRecording</code> when a submit fails or the frame is dropped, so the next frame starts from the layouts the GPU really has. With async compute a frame is several submits, so each submit forgets only its own command buffers' changes: the batches that went out keep theirs.</figcaption>
+  <figcaption><code>SAMPLED</code> → <code>SAMPLED</code> records nothing (read after read). Any other same-usage transition is still recorded, because attachments are written: <code>COLOR_ATTACHMENT</code> → <code>COLOR_ATTACHMENT</code> orders earlier draws before a pass that loads the image. <code>submitBatches</code> calls <code>discardRecording</code> when a submit fails or the frame is dropped, so the next frame starts from the layouts the GPU really has.</figcaption>
 </figure>
 
 <h3>The barriers of one frame</h3>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 716" role="img" aria-label="The barriers of one frame of Renderer::render with occlusion culling, all in one command buffer. Animate and Skin: graphics or compute to compute for last frame's uses, then Animate, a barrier and Skin. Cull 1: graphics or compute to compute, early countMain, compute to compute, early writeMain. Scene 1: the aliasing barrier of a transient target's first pass, compute to graphics, the scene_hdr color and depth from unknown to attachments, early draws. Hi-Z: compute to compute, depth to sampled, one dispatch per level with compute to compute after each. Cull 2: graphics or compute to compute, late countMain, compute to compute, late writeMain. Scene 2: compute to graphics, color and depth back to attachments without discard, late draws with load; endPass leaves the color sampled. Transparent: compute to graphics for the visibility, color and depth to attachments again, see-through draws with load. Tone Map: the swapchain image from unknown to attachment, no depth, one triangle. endFrame: image to present, compute to host for the cull stats.">
-    <text x="20" y="22" class="title">frame command buffer · left column, then right</text>
+  <svg viewBox="0 0 760 788" role="img" aria-label="The barriers of one frame with occlusion culling, all in one command buffer. Animate and Skin: graphics or compute to compute before each. Cull 1: graphics or compute to compute, early countMain, compute to compute, early writeMain. Scene 1: the aliasing barrier of a transient target's first pass, compute to graphics, color and depth from unknown to attachments, early draws, then the color to sampled. Hi-Z: compute to compute, depth to sampled, one dispatch per level with compute to compute between them. Cull 2: graphics or compute to compute, late countMain, compute to compute, late writeMain. Scene 2: compute to graphics, color and depth back to attachments with their contents kept, late draws, color to sampled. Label Depth: graphics or compute to compute, depth to sampled, the label tests. Transparent: compute to graphics, color and depth to attachments again, see-through draws, color to sampled. Tone Map: the swapchain image from unknown to attachment, one triangle. endFrame: the image to present, then the copy of the counters, with a barrier from all commands to copy before it, and one from copy to all commands and the host after it.">
+    <text x="20" y="22" class="title">The frame's command buffer: left column, then right</text>
     <text x="20" y="48" class="small title">Animate, Skin · compute</text>
-    <rect x="20" y="56" width="340" height="28" rx="4" class="hot"/><text x="30" y="75" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="350" y="75" class="end small">last frame's uses</text>
-    <rect x="20" y="92" width="340" height="28" rx="4" class="shader"/><text x="30" y="111" class="small">Animate, a barrier, Skin</text><text x="350" y="111" class="end small">poses, vertices</text>
-    <text x="20" y="140" class="small title">Cull 1 · compute</text>
-    <rect x="20" y="148" width="340" height="28" rx="4" class="hot"/><text x="30" y="167" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="350" y="167" class="end small">last frame's passes</text>
-    <rect x="20" y="184" width="340" height="28" rx="4" class="shader"/><text x="30" y="203" class="small">countMain, early</text>
-    <rect x="20" y="220" width="340" height="28" rx="4" class="hot"/><text x="30" y="239" class="small mono">COMPUTE → COMPUTE</text><text x="350" y="239" class="end small">inside the pass</text>
-    <rect x="20" y="256" width="340" height="28" rx="4" class="shader"/><text x="30" y="275" class="small">writeMain, early</text>
-    <text x="20" y="304" class="small title">Scene 1 · graphics</text>
-    <rect x="20" y="312" width="340" height="28" rx="4" class="hot"/><text x="30" y="331" class="small mono">aliasingBarrier</text><text x="350" y="331" class="end small">first pass of a transient target</text>
-    <rect x="20" y="348" width="340" height="28" rx="4" class="hot"/><text x="30" y="367" class="small mono">COMPUTE → GRAPHICS</text><text x="350" y="367" class="end small">lists, vertices for the draws</text>
-    <rect x="20" y="384" width="340" height="28" rx="4" class="mem"/><text x="30" y="403" class="small mono">scene_hdr: UNKNOWN → attachment</text>
-    <rect x="20" y="420" width="340" height="28" rx="4" class="gpu"/><text x="30" y="439" class="small">beginRendering (clear), early draws, endRendering</text>
-    <text x="20" y="468" class="small title">Hi-Z · compute</text>
-    <rect x="20" y="476" width="340" height="28" rx="4" class="hot"/><text x="30" y="495" class="small mono">COMPUTE → COMPUTE</text><text x="350" y="495" class="end small">last frame's Cull 2</text>
-    <rect x="20" y="512" width="340" height="28" rx="4" class="mem"/><text x="30" y="531" class="small mono">depth → SAMPLED</text><text x="350" y="531" class="end small">readDepth</text>
-    <rect x="20" y="548" width="340" height="28" rx="4" class="shader"/><text x="30" y="567" class="small">Hi-Z: one dispatch per level</text><text x="350" y="567" class="end small mono">+ C → C each</text>
-    <text x="20" y="606" class="small">Uploads go out before it, in their own submit,</text>
-    <text x="20" y="622" class="small">with the copyBuffers barriers.</text>
-    <text x="20" y="656" class="small">Legend:</text>
-    <rect x="20" y="666" width="20" height="14" rx="3" class="hot"/><text x="48" y="677" class="small">memory barrier (global)</text>
-    <rect x="200" y="666" width="20" height="14" rx="3" class="mem"/><text x="228" y="677" class="small">image transition</text>
-    <rect x="20" y="690" width="20" height="14" rx="3" class="shader"/><text x="48" y="701" class="small">compute work</text>
-    <rect x="200" y="690" width="20" height="14" rx="3" class="gpu"/><text x="228" y="701" class="small">rendering</text>
-    <text x="400" y="48" class="small title">Cull 2 · compute</text>
-    <rect x="400" y="56" width="340" height="28" rx="4" class="hot"/><text x="410" y="75" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="730" y="75" class="end small">after Scene 1</text>
-    <rect x="400" y="92" width="340" height="28" rx="4" class="shader"/><text x="410" y="111" class="small">countMain, late</text>
-    <rect x="400" y="128" width="340" height="28" rx="4" class="hot"/><text x="410" y="147" class="small mono">COMPUTE → COMPUTE</text><text x="730" y="147" class="end small">inside the pass</text>
-    <rect x="400" y="164" width="340" height="28" rx="4" class="shader"/><text x="410" y="183" class="small">writeMain, late</text>
-    <text x="400" y="212" class="small title">Scene 2 · graphics</text>
-    <rect x="400" y="220" width="340" height="28" rx="4" class="hot"/><text x="410" y="239" class="small mono">COMPUTE → GRAPHICS</text><text x="730" y="239" class="end small">lists for the draws</text>
-    <rect x="400" y="256" width="340" height="28" rx="4" class="mem"/><text x="410" y="275" class="small mono">color, depth → attachment, kept</text>
-    <rect x="400" y="292" width="340" height="28" rx="4" class="gpu"/><text x="410" y="311" class="small">beginRendering (load), late draws, endRendering</text>
-    <text x="400" y="340" class="small title">Transparent · graphics</text>
-    <rect x="400" y="348" width="340" height="28" rx="4" class="hot"/><text x="410" y="367" class="small mono">COMPUTE → GRAPHICS</text><text x="730" y="367" class="end small">visibility, for ghosts</text>
-    <rect x="400" y="384" width="340" height="28" rx="4" class="mem"/><text x="410" y="403" class="small mono">color, depth → attachment, kept</text>
-    <rect x="400" y="420" width="340" height="28" rx="4" class="gpu"/><text x="410" y="439" class="small">beginRendering (load), see-through draws</text>
-    <text x="400" y="468" class="small title">Tone Map · graphics</text>
-    <rect x="400" y="476" width="340" height="28" rx="4" class="mem"/><text x="410" y="495" class="small mono">image: UNKNOWN → attachment</text><text x="730" y="495" class="end small">no depth</text>
-    <rect x="400" y="512" width="340" height="28" rx="4" class="gpu"/><text x="410" y="531" class="small">beginRendering (clear), one triangle</text>
-    <text x="400" y="560" class="small title">endFrame</text>
-    <rect x="400" y="568" width="340" height="28" rx="4" class="mem"/><text x="410" y="587" class="small mono">image → PRESENT_SRC</text><text x="730" y="587" class="end small">with a window</text>
-    <rect x="400" y="604" width="340" height="28" rx="4" class="hot"/><text x="410" y="623" class="small mono">COMPUTE → HOST</text><text x="730" y="623" class="end small">cull stats for the CPU</text>
+    <rect x="20" y="56" width="340" height="28" rx="4" class="hot"/><text x="30" y="75" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="350" y="75" class="end small">earlier frames' uses</text>
+    <rect x="20" y="92" width="340" height="28" rx="4" class="shader"/><text x="30" y="111" class="small">Animate, the same barrier again, Skin</text>
+    <text x="20" y="148" class="small title">Cull 1 · compute</text>
+    <rect x="20" y="156" width="340" height="28" rx="4" class="hot"/><text x="30" y="175" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="350" y="175" class="end small">earlier frames' uses</text>
+    <rect x="20" y="192" width="340" height="28" rx="4" class="shader"/><text x="30" y="211" class="small">countMain, early</text>
+    <rect x="20" y="228" width="340" height="28" rx="4" class="hot"/><text x="30" y="247" class="small mono">COMPUTE → COMPUTE</text><text x="350" y="247" class="end small">inside the pass</text>
+    <rect x="20" y="264" width="340" height="28" rx="4" class="shader"/><text x="30" y="283" class="small">writeMain, early</text>
+    <text x="20" y="320" class="small title">Scene 1 · graphics</text>
+    <rect x="20" y="328" width="340" height="28" rx="4" class="hot"/><text x="30" y="347" class="small mono">aliasingBarrier</text><text x="350" y="347" class="end small">first pass of a transient target</text>
+    <rect x="20" y="364" width="340" height="28" rx="4" class="hot"/><text x="30" y="383" class="small mono">COMPUTE → GRAPHICS</text><text x="350" y="383" class="end small">lists, vertices</text>
+    <rect x="20" y="400" width="340" height="28" rx="4" class="mem"/><text x="30" y="419" class="small mono">color, depth: UNKNOWN → attachment</text>
+    <rect x="20" y="436" width="340" height="28" rx="4" class="gpu"/><text x="30" y="455" class="small">clear, early draws</text><text x="350" y="455" class="end small"><tspan class="mono">then color → SAMPLED</tspan></text>
+    <text x="20" y="492" class="small title">Hi-Z · compute</text>
+    <rect x="20" y="500" width="340" height="28" rx="4" class="hot"/><text x="30" y="519" class="small mono">COMPUTE → COMPUTE</text><text x="350" y="519" class="end small">this slot's last use</text>
+    <rect x="20" y="536" width="340" height="28" rx="4" class="mem"/><text x="30" y="555" class="small mono">depth → SAMPLED</text>
+    <rect x="20" y="572" width="340" height="28" rx="4" class="shader"/><text x="30" y="591" class="small">one dispatch per level</text><text x="350" y="591" class="end small"><tspan class="mono">C → C</tspan> between them</text>
+    <text x="20" y="628" class="small title">Cull 2 · compute</text>
+    <rect x="20" y="636" width="340" height="28" rx="4" class="hot"/><text x="30" y="655" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="350" y="655" class="end small">after Scene 1, Hi-Z</text>
+    <rect x="20" y="672" width="340" height="28" rx="4" class="shader"/><text x="30" y="691" class="small">countMain, late</text>
+    <rect x="20" y="708" width="340" height="28" rx="4" class="hot"/><text x="30" y="727" class="small mono">COMPUTE → COMPUTE</text><text x="350" y="727" class="end small">inside the pass</text>
+    <rect x="20" y="744" width="340" height="28" rx="4" class="shader"/><text x="30" y="763" class="small">writeMain, late</text>
+    <text x="400" y="48" class="small title">Scene 2 · graphics</text>
+    <rect x="400" y="56" width="340" height="28" rx="4" class="hot"/><text x="410" y="75" class="small mono">COMPUTE → GRAPHICS</text><text x="730" y="75" class="end small">lists for the draws</text>
+    <rect x="400" y="92" width="340" height="28" rx="4" class="mem"/><text x="410" y="111" class="small mono">color, depth → attachment, kept</text>
+    <rect x="400" y="128" width="340" height="28" rx="4" class="gpu"/><text x="410" y="147" class="small">load, late draws</text><text x="730" y="147" class="end small"><tspan class="mono">then color → SAMPLED</tspan></text>
+    <text x="400" y="184" class="small title">Label Depth · compute</text>
+    <rect x="400" y="192" width="340" height="28" rx="4" class="hot"/><text x="410" y="211" class="small mono">GRAPHICS | COMPUTE → COMPUTE</text><text x="730" y="211" class="end small">earlier frames' uses</text>
+    <rect x="400" y="228" width="340" height="28" rx="4" class="mem"/><text x="410" y="247" class="small mono">depth → SAMPLED</text>
+    <rect x="400" y="264" width="340" height="28" rx="4" class="shader"/><text x="410" y="283" class="small">tests the labels against the depth</text>
+    <text x="400" y="320" class="small title">Transparent · graphics</text>
+    <rect x="400" y="328" width="340" height="28" rx="4" class="hot"/><text x="410" y="347" class="small mono">COMPUTE → GRAPHICS</text><text x="730" y="347" class="end small">label visibility</text>
+    <rect x="400" y="364" width="340" height="28" rx="4" class="mem"/><text x="410" y="383" class="small mono">color, depth → attachment, kept</text>
+    <rect x="400" y="400" width="340" height="28" rx="4" class="gpu"/><text x="410" y="419" class="small">load, see-through draws</text><text x="730" y="419" class="end small"><tspan class="mono">then color → SAMPLED</tspan></text>
+    <text x="400" y="456" class="small title">Tone Map · graphics</text>
+    <rect x="400" y="464" width="340" height="28" rx="4" class="mem"/><text x="410" y="483" class="small mono">image: UNKNOWN → attachment</text><text x="730" y="483" class="end small">no depth</text>
+    <rect x="400" y="500" width="340" height="28" rx="4" class="gpu"/><text x="410" y="519" class="small">clear, one triangle</text>
+    <text x="400" y="556" class="small title">endFrame</text>
+    <rect x="400" y="564" width="340" height="28" rx="4" class="mem"/><text x="410" y="583" class="small mono">image → PRESENT_SRC</text><text x="730" y="583" class="end small">with a window</text>
+    <rect x="400" y="600" width="340" height="28" rx="4" class="hot"/><text x="410" y="619" class="small mono">ALL → COPY, copy, COPY → ALL | HOST</text><text x="730" y="619" class="end small">counters</text>
+    <text x="400" y="662" class="small">The uploads go out before all this, in a submit of their own,</text>
+    <text x="400" y="678" class="small">with the barriers of copyBuffers and copyToTextures.</text>
+    <rect x="400" y="702" width="20" height="14" rx="3" class="hot"/><text x="428" y="713" class="small">memory barrier (global)</text>
+    <rect x="580" y="702" width="20" height="14" rx="3" class="mem"/><text x="608" y="713" class="small">image transition</text>
+    <rect x="400" y="726" width="20" height="14" rx="3" class="shader"/><text x="428" y="737" class="small">compute work</text>
+    <rect x="580" y="726" width="20" height="14" rx="3" class="gpu"/><text x="608" y="737" class="small">rendering</text>
   </svg>
-  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: <code>occlusionCulling</code> on; async compute, anti-aliasing, bloom and the UI off. Every pass is a graph pass in the one frame command buffer, so no barrier sits inside a rendering scope. With async compute on, the barriers between the two queues become waits (next section). The graph records the barrier before each pass from what the pass declares; the <code>COMPUTE → COMPUTE</code> barriers between dispatches inside a pass come from the pass itself (<code>recordSceneCulling</code>, <code>recordHiz</code>). With <code>EngineConfig::ui</code>, a <code>UI</code> pass after the tone map loads the image. A readback asked for this frame is copied in <code>endFrame</code>, before the move to <code>PRESENT_SRC</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
+  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: occlusion culling on; async compute, shadows, anti-aliasing, bloom and the UI off, and no mesh shaders. The graph records the barriers before each pass from what the pass declares. A pass that runs several dispatches records the <code>COMPUTE → COMPUTE</code> barriers between them itself (<code>recordSceneCulling</code>, <code>recordHiz</code>); the picture leaves out those of light clusters, attached meshes, point clouds, particles and sorted draws. <code>endFrame</code> copies the culling counters to a buffer that the CPU reads fast (<code>GpuScene::cullStatsRead</code>), after the slot's fence. A readback asked for this frame is copied there too, before the move to <code>PRESENT_SRC</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
 </figure>
 
 <h3>Across queues</h3>
@@ -894,7 +1013,6 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Between</th><th>RASM uses</th></tr>
-  <tr><td>passes on one queue</td><td>a barrier, as without async compute</td></tr>
   <tr><td>a compute batch and a graphics batch</td><td>a timeline fence wait at all commands (<code>VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT</code>), since a batch often starts with a layout transition that must come after it</td></tr>
   <tr><td>uploads and the compute queue</td><td>the upload submit waits for the last compute submit, and a compute submit waits for the last upload (<code>UploadManager::lastSubmit</code>)</td></tr>
   <tr><td>barriers in a compute-queue command buffer</td><td><code>fitToComputeQueue</code>: graphics source stages become all commands, which chains to the submit's wait; graphics destination stages and graphics-only accesses are dropped</td></tr>
@@ -904,24 +1022,19 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 
 <h3>The render graph's part</h3>
 
-<p>Before each pass, <code>RenderGraph::execute</code> records at most one <code>memoryBarrier</code>, moves the textures the pass reads to <code>SAMPLED</code> and, for a compute pass, the storage target it writes to <code>STORAGE</code> (<a href="bloom.html#in-rasm">bloom</a>). Before the first pass of a transient target it records the <code>aliasingBarrier</code>. <code>bufferBarrier</code> keeps, per buffer and per queue, the stages of the last write and of the reads since. Its rules are the hazards of section 2: a read after a write waits for the write (once per reading stage), and a write waits for every use since the last write. A use on the other queue gets a wait instead (<code>RenderGraph::waitForOtherQueue</code>). The state carries over to the next frame. See <a href="render-graphs.html#in-rasm">render graphs</a>.</p>
+<p>Before each pass, <code>RenderGraph::execute</code> records at most one <code>memoryBarrier</code>, moves the textures the pass reads to <code>SAMPLED</code> and, for a compute pass, the storage target it writes to <code>STORAGE</code> (<a href="bloom.html#in-rasm">bloom</a>). Before the first pass of a transient target it records the <code>aliasingBarrier</code>. <code>bufferBarrier</code> keeps, per buffer and per queue, the stages of the last write and of the reads since. Its rules are the hazards of section 2. A use on the other queue gets a wait instead (<code>RenderGraph::waitForOtherQueue</code>). The state carries over to the next frame.</p>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Stages</td><td>name the latest source and earliest destination</td><td>Three coarse sets. <code>GRAPHICS</code> always means four stages, so a barrier into <code>GRAPHICS</code> waits from draw indirect on: correct, sometimes wider than needed.</td></tr>
-  <tr><td>Access rule</td><td>source: writes; destination: reads and writes</td><td>The same, in <code>memoryBarrier</code>.</td></tr>
-  <tr><td>Buffer barriers</td><td>global memory barriers are fine</td><td>Global ones. Shaders reach buffers through device addresses, which a per-buffer barrier could not name anyway. The one buffer barrier is a readback's: copy → host, on the buffer the image was copied into.</td></tr>
-  <tr><td>Image barriers</td><td>per mip and layer</td><td>Always the whole mip chain and every layer. No per-mip tracking. Only a readback's copy moves the one mip and layer it copies, and puts it back.</td></tr>
-  <tr><td>Batching</td><td>several barriers per call</td><td>One barrier per <code>vkCmdPipelineBarrier2</code> call, except two: <code>copyToTextures</code> moves all the textures of an upload batch in one call, and <code>copyFromTexture</code> ends with the image and the buffer barrier in one call.</td></tr>
-  <tr><td>State tracking</td><td>per resource, or a render graph</td><td>Both: <code>TextureStates</code> for textures, <code>RenderGraph::bufferAccess</code> for buffers used by graph passes, the scene passes included, per queue. <code>RenderGraph::textureAccess</code> tracks textures across queues only. Only the barriers between dispatches inside one pass are placed by the pass itself.</td></tr>
-  <tr><td>Discard</td><td>UNDEFINED as old layout</td><td>The <code>discard</code> flag, or <code>UNKNOWN</code> as the state. <code>beginPass</code> discards the attachments a pass clears, and keeps the ones it loads.</td></tr>
-  <tr><td>Split barriers, events</td><td>possible</td><td>None.</td></tr>
-  <tr><td>Queues</td><td>semaphores, ownership transfers</td><td>A graphics queue, and a compute queue when <code>EngineConfig::asyncCompute</code> is on and the GPU has one. Timeline fence waits between them, and concurrent sharing instead of ownership transfers (<b>P11</b>). The frames' uploads go on the graphics queue and need no semaphore there: <code>copyBuffers</code> brackets them with all-commands barriers. The loads' copies go on a transfer queue (<code>EngineConfig::transferQueue</code>); a frame waits only for load values the CPU saw reached, and a texture filled there is released by the transfer queue and acquired by the graphics queue (<a href="transfer-queue.html">transfer queues</a>).</td></tr>
-  <tr><td>Host reads</td><td>barrier to host, fence, invalidate</td><td>All three: <code>COMPUTE</code> → <code>HOST</code> at the end of the frame, or of its last compute batch with async compute, the slot's fences, and <code>readBuffer</code> invalidates the range. A readback has its own copy → host barrier, and <code>takeReadback</code> waits for the fence of the frame that copied it (<a href="headless-readback.html">readbacks</a>).</td></tr>
-  <tr><td>Host-side layout change</td><td>—</td><td>Loaded textures use host image copy where it costs the GPU nothing for their format (on lavapipe, not on the RTX 3060): <code>fillTexture</code> transitions and fills them on the CPU, with no GPU barrier. The others go through the staging ring, with the barriers of <code>copyToTextures</code>.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Stages</td><td>Three coarse sets. A barrier into <code>GRAPHICS</code> makes everything wait from the draw indirect stage on: correct, sometimes wider than needed.</td></tr>
+  <tr><td>Buffers</td><td>Global memory barriers. Shaders reach buffers through GPU addresses, which a barrier for one buffer could not name.</td></tr>
+  <tr><td>Images</td><td>Always all mips and layers. Only a readback moves the one mip and layer it copies, and puts it back.</td></tr>
+  <tr><td>Discard</td><td>The <code>discard</code> flag, or <code>UNKNOWN</code> as the state. <code>beginPass</code> discards the attachments that a pass clears, and keeps the ones it loads.</td></tr>
+  <tr><td>Reads by the CPU</td><td>A copy whose last barrier names the host, then the slot's fence. <code>readBuffer</code> also invalidates the range (<a href="headless-readback.html">readbacks</a>).</td></tr>
+  <tr><td>Other backends</td><td>D3D12 records the same calls as enhanced barriers. On Metal 4, every encoder starts after all earlier work of its queue, so <code>memoryBarrier</code> records nothing. WebGPU places its own.</td></tr>
 </table>
 </div>
 
@@ -931,12 +1044,12 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td><code>PipelineStage</code>, <code>TextureUsage</code></td><td><code>include/rasm/render/resource.h</code></td></tr>
-  <tr><td>Stage and access masks, image scopes, upload barriers, compute-queue barriers</td><td><code>toVkStageMask</code>, <code>getSrcScope</code>, <code>getDstScope</code>, <code>copyBuffers</code>, <code>copyToTextures</code>, <code>copyFromTexture</code>, <code>aliasingBarrier</code>, <code>fitToComputeQueue</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
+  <tr><td>Masks, scopes, copies</td><td><code>toVkStageMask</code>, <code>getSrcScope</code>, <code>getDstScope</code>, <code>copyBuffers</code>, <code>copyToTextures</code>, <code>copyFromTexture</code>, <code>acquireTextures</code>, <code>aliasingBarrier</code>, <code>fitToComputeQueue</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
   <tr><td>Fence waits of a submit</td><td><code>VulkanQueue::submit</code> in <code>src/rhi/vulkan/vulkanQueue.cpp</code>; <code>RenderContext::submit</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Texture state tracking</td><td><code>TextureStates</code> in <code>src/rhi/textureStates.cpp</code></td></tr>
-  <tr><td>Checks: no barrier inside a pass</td><td><code>RenderContext::memoryBarrier</code>, <code>transitionImageLayout</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Check: outside rendering</td><td><code>RenderContext::memoryBarrier</code>, <code>transitionImageLayout</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Graph barriers and queue waits</td><td><code>RenderGraph::bufferBarrier</code>, <code>RenderGraph::waitForOtherQueue</code>, <code>RenderGraph::textureWaits</code> in <code>src/renderer/renderGraph.cpp</code>; <code>Renderer::waitForQueue</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Barriers inside the culling and Hi-Z passes</td><td><code>recordSceneCulling</code>, <code>recordHiz</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Barriers inside a pass</td><td><code>recordSceneCulling</code>, <code>recordHiz</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Pass and frame transitions</td><td><code>Renderer::beginPass</code>, <code>endPass</code>, <code>endFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
 </table>
 </div>
@@ -944,28 +1057,24 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Use synchronization2 (<code>vkCmdPipelineBarrier2</code>) and dynamic rendering; no render pass objects.</li>
     <li>No barrier, dispatch or layout change between <code>beginRendering</code> and <code>endRendering</code>; <code>RenderContext</code> checks it.</li>
     <li>A texture's layout changes only through <code>transitionImageLayout</code>, so <code>Texture::state</code> stays true. A frame that is not submitted calls <code>discardRecording</code>.</li>
     <li>A new <code>TextureUsage</code> that textures move into needs a source and a destination scope in <code>getSrcScope</code> and <code>getDstScope</code>.</li>
     <li>A graph pass declares every buffer and texture it uses, or the graph cannot place its barriers or its waits across queues.</li>
     <li>Waits between queues stay at all commands, because the first commands of a batch are often layout transitions.</li>
-    <li>Test with <code>enableValidation</code> and <code>enableSyncValidation</code> on (or <code>verify.py --sync</code>); a change that adds validation messages is not done.</li>
+    <li>Test with <code>enableValidation</code> and <code>enableSyncValidation</code> on; a change that adds validation messages is not done.</li>
   </ul>
 </div>
 
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>With async compute every resource is shared by both queue families instead of moving ownership (<b>P11</b>); only a texture a load fills on the transfer queue moves ownership, once (<a href="transfer-queue.html">transfer queues</a>). The render graph places barriers and aliases transient render targets, but does not cull passes. Aliasing needs its own global barrier: see <a href="memory-aliasing.html">Transient memory and aliasing</a>.</p>
-</div>
+<p><b>Open:</b> async compute does not make the scene passes faster yet, so it is off by default (<b>P11</b>).</p>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Khronos Group, <i>Vulkan Specification</i>: the chapter "Synchronization and Cache Control".</li>
-  <li>The Khronos Group, <i>Synchronization Examples</i>, on the Vulkan-Docs wiki: barriers for common cases.</li>
-  <li>Hans-Kristian Arntzen, <i>Yet another blog explaining Vulkan synchronization</i> (2019).</li>
-  <li>Matthäus Chajdas, <i>Vulkan barriers explained</i>, GPUOpen (2017).</li>
-  <li>Microsoft, <i>Direct3D 12</i> documentation: "Using resource barriers to synchronize resource states", and "Enhanced barriers". <a href="d3d12.html#barriers">Direct3D 12</a> maps each field to Vulkan's.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/synchronization.html">Vulkan Specification: Synchronization and Cache Control</a>. The table of access types and their stages is here.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/synchronization_examples.html">Synchronization Examples</a>: ready barriers for common cases.</li>
+  <li>Khronos, <a href="https://www.khronos.org/blog/understanding-vulkan-synchronization">Understanding Vulkan Synchronization</a>.</li>
+  <li>Microsoft, <a href="https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html">Enhanced Barriers</a>, the Direct3D 12 specification. <a href="d3d12.html#barriers">Direct3D 12</a> maps each field to Vulkan's.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/resource-synchronization">Resource synchronization</a> in Metal.</li>
 </ul>
 
 </main>

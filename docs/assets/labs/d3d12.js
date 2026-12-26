@@ -1,8 +1,8 @@
 // Labs of docs/guides/d3d12.html.
 
-// Section 4: one 32-bit index carries a texture's heap slot in bits 15..0 and its sampler's heap slot in bits 31..16.
+// Section 5: one 32-bit index carries a texture's heap slot in bits 15..0 and its sampler's heap slot in bits 31..16.
 // The shader splits it with index & 0xFFFF and index >> 16. The reader picks both slots; a texture slot above 65535
-// spills its 17th bit into the sampler's half.
+// spills its 17th bit into the sampler's half. The start values are the page's worked example.
 RasmLab.register("d3d12-texture-index", function (lab) {
     const svg = lab.svg(760, 270, "The 32 bits of the index, the sampler's slot in the high half and the texture's slot in the low half. Under them, a window of the resource heap and of the sampler heap, with the slot the shader reads marked.");
     const CELL = 20;
@@ -44,6 +44,8 @@ RasmLab.register("d3d12-texture-index", function (lab) {
     const textureOut = lab.readout("shader reads texture");
     const samplerOut = lab.readout("shader reads sampler");
     const note = lab.note();
+    const taskOne = lab.task("Make the number exactly 65,536, with slots that the shader reads right.");
+    const taskSpill = lab.task("Keep the sampler on slot 2, and make the shader read sampler 3.");
 
     function drawRow(cells, read, wanted) {
         const first = Math.max(0, read - 3);
@@ -69,7 +71,7 @@ RasmLab.register("d3d12-texture-index", function (lab) {
             lab.set(bit.text, { text: String(value), class: value ? "mid mono" : "mid mono t-faint" });
         });
         const hexText = index.toString(16).toUpperCase().padStart(8, "0");
-        lab.set(hex, { text: `= 0x${hexText.slice(0, 4)}_${hexText.slice(4)} = ${index}` });
+        lab.set(hex, { text: `= 0x${hexText.slice(0, 4)}_${hexText.slice(4)} = ${index.toLocaleString("en-US")}` });
         drawRow(resourceCells, readTexture, texture);
         drawRow(samplerCells, readSampler, sampler);
 
@@ -78,6 +80,8 @@ RasmLab.register("d3d12-texture-index", function (lab) {
         indexOut.set(`0x${hexText}`);
         textureOut.set(String(readTexture), readTexture === texture ? "ok" : "bad");
         samplerOut.set(String(readSampler), readSampler === sampler ? "ok" : "bad");
+        taskOne.reach(index === 65536 && right);
+        taskSpill.reach(sampler === 2 && readSampler === 3);
         if (right)
             note.set(`Right: both slots fit their 16 bits, so the shader gets back texture ${texture} and sampler ${sampler}.`, "ok");
         else

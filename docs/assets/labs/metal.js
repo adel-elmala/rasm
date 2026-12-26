@@ -49,6 +49,9 @@ RasmLab.register("metal-struct-layout", function (lab) {
     const mslOut = lab.readout("MSL size (bytes)");
     const movedOut = lab.readout("fields moved");
     const note = lab.note();
+    const sameTask = lab.task("Make both rows the same: no field moved, and equal sizes.");
+    const notEnoughTask = lab.task("Find the struct that packed_float3 does not repair.");
+    const farTask = lab.task("Make MSL look for the 64-bit address 24 bytes too far.");
 
     function layout(fields, rule) {
         let offset = 0;
@@ -89,6 +92,9 @@ RasmLab.register("metal-struct-layout", function (lab) {
                 ++moved;
             lab.el(links, "line", { x1: LEFT + from.offset * BYTE + 3, y1: 86, x2: LEFT + field.offset * BYTE + 3, y2: 148, class: "arrow dashed" + (from.offset !== field.offset ? " bad" : "") });
         });
+        sameTask.reach(moved === 0 && msl.size === scalar.size);
+        notEnoughTask.reach(packed.value && moved > 0);
+        farTask.reach(msl.fields.some(function (field, i) { return field.type === "uint64" && field.offset - scalar.fields[i].offset === 24; }));
         scalarOut.set(String(scalar.size));
         mslOut.set(String(msl.size), msl.size === scalar.size ? "ok" : "bad");
         movedOut.set(String(moved), moved === 0 ? "ok" : "bad");

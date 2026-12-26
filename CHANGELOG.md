@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In Chrome on a Mac the scene's pixels take a tenth of the time (example 21: a frame 2 ms in place of 24), because a texture lookup's cases no longer return from inside a switch (`P55`).
 - WebGPU reads only the scene data a shader uses, not all of it for each field: on a Mac the first start of `02_gltf` with no cache takes 12 s in place of 61, and a frame 8 to 11 % less (`P54`).
 - The three pages of the engine tour (the big picture, one frame, the GPU scene) have worked examples with real numbers, labs with tasks, common mistakes and questions, and describe all four backends and the web page.
+- The other 15 foundations guides (graphics APIs, the swapchain, synchronization, memory, jobs, caches, the C ABI, and Direct3D 12, WebGPU and Metal) have the same parts. The three backend pages explain their API first, and no longer tell how RASM's backends were built.
 
 ### Fixed
 

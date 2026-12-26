@@ -1,16 +1,20 @@
 // Labs of docs/guides/headless-readback.html.
 
 // A timeline of the CPU and the GPU over eight frames. Frame 2 records a copy; the program takes it at the start of
-// a later frame, before that frame's slot wait. The rule is the frame loop's: frame n starts when the CPU is free and
-// frame n - N is done on the GPU, and taking the copy first waits for frame 2's fence.
+// a later frame, before that frame's slot wait; frame 3's start is right after the submit of frame 2. The rule is the
+// frame loop's: frame n starts when the CPU is free and frame n - N is done on the GPU, and taking the copy first
+// waits for frame 2's fence.
 RasmLab.register("readback-timeline", function (lab) {
     const svg = lab.svg(760, 200, "A timeline with a CPU row and a GPU row for eight frames. Frame 2 carries a copy. A red box on the CPU row shows how long taking the copy waits.");
-    const takeFrame = lab.slider({ label: "take in frame", min: 2, max: 6, value: 2 });
+    const takeFrame = lab.slider({ label: "take at the start of frame", min: 3, max: 6, value: 3 });
     const slots = lab.choice({ label: "frames in flight", options: ["1", "2", "3"], value: "2" });
     const gpuMs = lab.slider({ label: "GPU per frame", min: 4, max: 16, value: 10, format: function (v) { return `${v} ms`; } });
     const waitOut = lab.readout("the take waits");
     const lostOut = lab.readout("frame 7 ends later by");
     const note = lab.note();
+    const earlyTask = lab.task("With 2 frames in flight, take the copy as early as you can without making frame 7 later.");
+    const readyTask = lab.task("Take it at a moment when it is ready, so that the take waits 0 ms.");
+    const oneTask = lab.task("Use 1 frame in flight and take the copy at the start of frame 3. Compare the red wait with the last number.");
 
     const CPU_MS = 6;
     const FRAMES = 8;
@@ -22,7 +26,7 @@ RasmLab.register("readback-timeline", function (lab) {
     lab.el(svg, "text", { x: 60, y: 109, class: "end small t-gpu", text: "GPU" });
     const layer = lab.el(svg, "g");
 
-    // take < 0: nobody takes the copy. A take in the copy's own frame comes after its submit, at the frame's end.
+    // take < 0: nobody takes the copy.
     function simulate(n, g, take) {
         const start = [];
         const cpuEnd = [];
@@ -33,12 +37,7 @@ RasmLab.register("readback-timeline", function (lab) {
         let takeWait = 0;
         for (let f = 0; f < FRAMES; f++) {
             let cpuFree = f > 0 ? cpuEnd[f - 1] : 0;
-            if (f === take + 1 && take === COPY) {
-                takeAt = cpuFree;
-                takeWait = Math.max(0, gpuEnd[COPY] - cpuFree);
-                cpuFree += takeWait;
-            }
-            if (f === take && take > COPY) {
+            if (f === take) {
                 takeAt = cpuFree;
                 takeWait = Math.max(0, gpuEnd[COPY] - cpuFree);
                 cpuFree += takeWait;
@@ -97,8 +96,11 @@ RasmLab.register("readback-timeline", function (lab) {
         const lost = sim.gpuEnd[FRAMES - 1] - free.gpuEnd[FRAMES - 1];
         waitOut.set(`${sim.takeWait} ms`, sim.takeWait > 0 ? "bad" : "ok");
         lostOut.set(`${lost} ms`, lost > 0 ? "bad" : "ok");
-        if (sim.takeWait === 0) note.set(`Frame 2's fence was reached before the take, so the pixels are ready and nobody waits. With ${n} frame${n > 1 ? "s" : ""} in flight that is ${take - COPY} frame${take - COPY === 1 ? "" : "s"} after the copy.`, "ok");
+        earlyTask.reach(n === 2 && take === COPY + 2 && lost === 0);
+        readyTask.reach(sim.takeWait === 0);
+        oneTask.reach(n === 1 && take === COPY + 1);
+        if (sim.takeWait === 0) note.set(`Frame 2's fence was reached before the take, so the pixels are ready and nobody waits.`, "ok");
         else if (lost === 0) note.set(`The take waits ${sim.takeWait} ms for frame 2, but the frame would have waited for its slot as long anyway: nothing is lost.`, "ok");
-        else note.set(`The take waits ${sim.takeWait} ms for the GPU to finish frame 2, and the frames after it start that much later. Take it later, or poll the fence first.`, "bad");
+        else note.set(`The take waits ${sim.takeWait} ms for the GPU to finish frame 2, and the GPU then has no next frame to run: frame 7 ends ${lost} ms later. Take it later, or poll the fence first.`, "bad");
     });
 });
