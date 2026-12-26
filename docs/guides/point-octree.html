@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming Point Clouds · RASM</title>
 <meta name="description" content="A point cloud larger than GPU memory, streamed as an octree of samples: each node a sample of its cube and its children the detail it lacks, a cut by the spacing on screen, nodes that fade in and out, points that grow where the sample is sparse, and LAS and LAZ files. Then how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
+<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/copcFile.h src/assets/copcFile.cpp src/assets/lasFormat.cpp tests/copcFileTests.cpp apps/viewer/scan.cpp include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -350,6 +350,35 @@
 
 <p>Colors are 16 bits a channel by the specification, but many files store 8-bit values in them: a reader takes the high byte, or the values as they are when none passes 255. A projected file (UTM and the like) has <var>z</var> up; an Earth-centred one (ECEF) has the Earth's axis as <var>z</var>.</p>
 
+<h3 id="copc">COPC: the octree inside the file</h3>
+
+<p>An octree in memory still needs every point read and sorted first. A <b>cloud optimized point cloud</b> (COPC) moves that work to whoever wrote the file: it is a normal LAZ file, but its points are stored node by node, each node compressed on its own, and a small table says where each node is. A program reads the table, then only the nodes the view needs. The file can be larger than memory.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A COPC file: the header and the info record that points to the hierarchy at the end, then the nodes' chunks one after the other. The hierarchy has 32 bytes for each node: its key, the place and size of its chunk, and its number of points. The view reads the hierarchy once and then three chunks out of many.">
+    <rect x="20" y="40" width="120" height="46" rx="4" class="mem"/><text x="80" y="60" class="mid small title">header, info</text><text x="80" y="76" class="mid small">cube, spacing</text>
+    <rect x="140" y="40" width="70" height="46" rx="0" class="gpu"/><text x="175" y="67" class="mid small">node</text>
+    <rect x="210" y="40" width="70" height="46" rx="0" class="cpu"/><text x="245" y="67" class="mid small">node</text>
+    <rect x="280" y="40" width="70" height="46" rx="0" class="gpu"/><text x="315" y="67" class="mid small">node</text>
+    <rect x="350" y="40" width="70" height="46" rx="0" class="cpu"/><text x="385" y="67" class="mid small">node</text>
+    <rect x="420" y="40" width="70" height="46" rx="0" class="cpu"/><text x="455" y="67" class="mid small">node</text>
+    <rect x="490" y="40" width="70" height="46" rx="0" class="gpu"/><text x="525" y="67" class="mid small">node</text>
+    <rect x="560" y="40" width="180" height="46" rx="4" class="mem"/><text x="650" y="60" class="mid small title">hierarchy</text><text x="650" y="76" class="mid small">32 B a node</text>
+    <path d="M80,40 C80,8 650,8 650,38" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="365" y="12" class="mid small t-faint">1. where the hierarchy is</text>
+    <path d="M650,86 C650,130 525,130 525,90" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M650,86 C650,150 315,150 315,90" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <path d="M650,86 C650,172 175,172 175,90" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="400" y="176" class="mid small">2. where each node is: read the ones the view needs (green), leave the rest</text>
+    <text x="380" y="200" class="mid small t-faint">an entry: the node's level and place (x, y, z), its chunk's offset and size, its points</text>
+  </svg>
+  <figcaption>A COPC file. The table is small, so opening is fast however many points there are.</figcaption>
+</figure>
+
+<p>A real one, the <samp>autzen</samp> sample of the format's authors: 10.65 million points in 81 MB. Its hierarchy has 278 entries of 32 bytes, 8896 bytes. The root is 61 201 points in 0.76 MB, and that alone shows the whole site, coarsely. RASM's viewer has its first complete picture of this file in 0.9 seconds with 0.36 GB of memory, start of the program included. The same points read whole and sorted in memory take 5 seconds and 1.6 GB, and both grow with the file.</p>
+
+<p>A node's place in the tree is its <b>key</b>: the level, and <var>x</var>, <var>y</var>, <var>z</var> counted in cubes of that level. Its parent is found by halving: (2; 3, 2, 3) is inside (1; 1, 1, 1), and the last bits (1, 0, 1) name the octant, 5. The distance between points halves with each level, so the cut of section 4 needs no measuring.</p>
+
 <h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
 
 <dl class="pitfalls">
@@ -404,6 +433,7 @@
   <tr><td>Adaptive size</td><td><code>PointSizeMode::ADAPTIVE</code> with <code>PointMaterial::maxSize</code>; the chunk's spacing is in its header, times the entity's scale. <code>POINT_ADAPTIVE_COVER</code> (4) is the cover near the camera.</td></tr>
   <tr><td>Shrink per octant</td><td><code>PointChunkLod::finer</code>, per octant of the entity's space, which is the node's cube around its centre.</td></tr>
   <tr><td>LAS and LAZ</td><td><code>AssetLoader::loadPointCloud</code>: RASM's own reader for LAS 1.0 to 1.4, formats 0 to 10; LAZ through LASzip (Apache-2.0, vcpkg's <samp>laszip</samp>).</td></tr>
+  <tr><td>COPC</td><td><a href="../api/engine.html#CopcFile"><code>CopcFile</code></a>: <code>open</code> reads the hierarchy, <code>readNode</code> one node, on any thread. LASzip reads whole files only, so a node's chunk is put in memory behind a header of its own. <code>apps/viewer</code> streams with it.</td></tr>
 </table>
 </div>
 
@@ -423,18 +453,19 @@
 <table>
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The octree and its build</td><td><code>include/rasm/pointCloudOctree.h</code>, <code>src/scene/pointCloudOctree.cpp</code></td></tr>
-  <tr><td>Spacing, Morton codes</td><td><code>measurePointSpacing</code>, <code>spreadMortonBits</code> in <code>src/scene/pointCloud.cpp</code> (<code>src/scene/pointCloudInternal.h</code>)</td></tr>
+  <tr><td>Spacing, Morton codes</td><td><code>measurePointSpacing</code>, <code>spreadMortonBits</code> in <code>src/scene/pointCloud.cpp</code> (<code>include/rasm/pointCloud.h</code>, <code>src/scene/pointCloudInternal.h</code>)</td></tr>
   <tr><td>Fades and finer shares</td><td><code>Renderer::setPointChunkLod</code> (<code>src/scene/entity.cpp</code>), read by <code>getPointDrawnShare</code> and <code>getPointFinerShare</code> in <code>shaders/lib/points.slang</code></td></tr>
   <tr><td>Adaptive size</td><td><code>getPointDiameter</code> in <code>shaders/lib/points.slang</code>, used by <code>shaders/passes/points.slang</code>, <code>shaders/passes/pointRaster.slang</code> and the cull (<code>isRasterChunk</code>)</td></tr>
   <tr><td>The point pool in the budget</td><td><code>TileUnit::POINTS</code> in <code>src/scene/tileResidency.h</code>, <code>src/scene/tileStreamer.cpp</code></td></tr>
-  <tr><td>LAS and LAZ</td><td><code>src/assets/pointCloudLoad.cpp</code>, <code>cmake/Findlaszip.cmake</code></td></tr>
+  <tr><td>LAS and LAZ</td><td><code>src/assets/lasFormat.cpp</code> (the header, records and LASzip), <code>src/assets/pointCloudLoad.cpp</code>, <code>cmake/Findlaszip.cmake</code></td></tr>
+  <tr><td>COPC</td><td><code>include/rasm/copcFile.h</code>, <code>src/assets/copcFile.cpp</code></td></tr>
   <tr><td>The example</td><td><code>examples/29_point_streaming/main.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule"><strong>Rules to keep</strong> A node's points are offsets from its cube's centre and its entity sits there: the octants of <code>PointChunkLod::finer</code> are that space's. The octree must outlive every chunk built from it. The streamer's budget must stay under <code>RendererConfig::geometryPoolPoints</code>: the pool is fixed. A change to how a point is sized goes through <code>getPointDiameter</code> alone, so the cull, the triangles and the compute path agree.</div>
 
-<p>Further reading: M. Schütz, S. Ohrhallinger, M. Wimmer, <em>Fast Out-of-Core Octree Generation for Massive Point Clouds</em> (2020); ASPRS, <em>LAS Specification 1.4 R15</em> (2019); M. Isenburg, <em>LASzip: lossless compression of LiDAR data</em> (2013).</p>
+<p>Further reading: M. Schütz, S. Ohrhallinger, M. Wimmer, <em>Fast Out-of-Core Octree Generation for Massive Point Clouds</em> (2020); ASPRS, <em>LAS Specification 1.4 R15</em> (2019); M. Isenburg, <em>LASzip: lossless compression of LiDAR data</em> (2013); Hobu, <a href="https://copc.io/"><em>COPC specification 1.0</em></a> (2021).</p>
 
 </main>
 </div>

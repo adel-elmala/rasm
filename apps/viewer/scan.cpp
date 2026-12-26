@@ -15,8 +15,9 @@ namespace viewer
         constexpr double POLAR_RADIUS = 6356752.314245;
         // The part of the points left out at each end of the view's box and of the height range.
         constexpr double OUTLIERS = 0.01;
-        // The points that the box and the range are measured from.
+        // The points that the box and the range are measured from, and the nodes they are read from in a level of a COPC file.
         constexpr size_t MEASURED_POINTS = 100000;
+        constexpr size_t MEASURED_NODES = 100;
 
         enum class SystemKind
         {
@@ -70,18 +71,131 @@ namespace viewer
             high = *highest;
         }
 
-        // Every step-th point's coordinate along axis, which may be any direction.
-        void getHeights(const rasm::PointCloudData &cloud, const glm::dvec3 &origin, const glm::dvec3 &axis, std::vector<double> &values)
+        // Along the scan's up: above the middle of an Earth-centered scan, else z as the file has it.
+        double getHeight(const Scan &scan, const glm::dvec3 &position)
         {
+            return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
+        }
+
+        // What the view needs to know, measured from the points: all of them, or an even part of them.
+        void measureScan(const rasm::PointCloudData &cloud, bool geocentric, Scan &scan)
+        {
+            // Many programs write a format with colors and leave them black.
+            scan.hasColors = std::any_of(cloud.colors.begin(), cloud.colors.end(), [](uint32_t color)
+                                         { return (color & 0xFFFFFFu) != 0; });
+            // The view's box without the outermost points. From the points, not from the octree's root: one stray point far
+            // away leaves the root only a few points of the scan.
             const size_t step = std::max<size_t>(1, cloud.positions.size() / MEASURED_POINTS);
+            std::vector<double> values;
+            glm::dvec3 low;
+            glm::dvec3 high;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                values.clear();
+                for (size_t i = 0; i < cloud.positions.size(); i += step)
+                    values.push_back(cloud.positions[i][axis]);
+                getInnerRange(values, low[axis], high[axis]);
+            }
+            scan.viewCenter = 0.5 * (low + high);
+            scan.viewRadius = std::max(0.5 * glm::length(high - low), 0.5);
+
+            // Earth-centered coordinates: up is the ellipsoid's normal at the scan, and a height is measured along it.
+            scan.earthCentered = geocentric && glm::length(scan.viewCenter) > 0.5 * POLAR_RADIUS;
+            if (scan.earthCentered)
+            {
+                const glm::dvec3 center = scan.viewCenter;
+                const double equator = EQUATOR_RADIUS * EQUATOR_RADIUS;
+                scan.up = glm::normalize(glm::dvec3(center.x / equator, center.y / equator, center.z / (POLAR_RADIUS * POLAR_RADIUS)));
+                const glm::dvec3 east = glm::cross(glm::dvec3(0.0, 0.0, 1.0), scan.up);
+                scan.north = glm::length(east) > 1e-6 ? glm::cross(scan.up, glm::normalize(east)) : glm::dvec3(1.0, 0.0, 0.0);
+            }
             values.clear();
             for (size_t i = 0; i < cloud.positions.size(); i += step)
-                values.push_back(glm::dot(cloud.positions[i] - origin, axis));
+                values.push_back(getHeight(scan, cloud.positions[i]));
+            double lowest = 0.0;
+            double highest = 0.0;
+            getInnerRange(values, lowest, highest);
+            scan.heights = {.min = static_cast<float>(lowest), .max = static_cast<float>(std::max(highest, lowest + 0.01))};
+        }
+
+        bool isReadable(const std::string &coordinateSystem, SystemKind &kind, std::string &error)
+        {
+            kind = getSystemKind(coordinateSystem);
+            if (kind == SystemKind::DEGREES)
+                error = "This file's positions are longitudes and latitudes in degrees, which the viewer does not convert yet.";
+            return kind != SystemKind::DEGREES;
+        }
+
+        // Whole levels of the file's tree until there are enough points: a level covers all of the scan, a part of one does not.
+        void readSample(const rasm::CopcFile &file, rasm::PointCloudData &sample)
+        {
+            const std::vector<rasm::PointCloudNode> &nodes = file.getNodes();
+            for (size_t first = 0; first < nodes.size() && sample.positions.size() < MEASURED_POINTS;)
+            {
+                size_t end = first;
+                uint64_t levelPoints = 0;
+                for (; end < nodes.size() && nodes[end].level == nodes[first].level; ++end)
+                    levelPoints += nodes[end].pointCount;
+                const size_t nodeStep = 1 + (end - first) / MEASURED_NODES;
+                const auto pointStep = static_cast<size_t>(1 + levelPoints / nodeStep / MEASURED_POINTS);
+                for (size_t n = first; n < end; n += nodeStep)
+                {
+                    rasm::PointCloudData node;
+                    if (!file.readNode(static_cast<uint32_t>(n), rasm::PointCloudScalar::NONE, node))
+                        continue; // the rest may be fine
+                    for (size_t i = 0; i < node.positions.size(); i += pointStep)
+                    {
+                        sample.positions.push_back(node.positions[i]);
+                        if (!node.colors.empty())
+                            sample.colors.push_back(node.colors[i]);
+                    }
+                }
+                first = end;
+            }
+        }
+
+        // The file stays open in scan.file.
+        bool readCopc(std::unique_ptr<rasm::CopcFile> file, Scan &scan, std::string &error)
+        {
+            const rasm::CopcInfo &info = file->getInfo();
+            SystemKind kind = SystemKind::PROJECTED;
+            if (!isReadable(info.coordinateSystem, kind, error))
+                return false;
+            rasm::PointCloudData sample;
+            readSample(*file, sample);
+            scan.size = info.boundsMax - info.boundsMin;
+            if (sample.positions.empty())
+            {
+                error = "This file is damaged: its points could not be read.";
+                return false;
+            }
+            const bool finite = std::all_of(sample.positions.begin(), sample.positions.end(), [](const glm::dvec3 &p)
+                                            { return std::isfinite(p.x + p.y + p.z); });
+            if (!finite || !std::isfinite(scan.size.x + scan.size.y + scan.size.z))
+            {
+                error = "This file has points at impossible positions.";
+                return false;
+            }
+            scan.format = "COPC, point format " + std::to_string(info.pointFormat);
+            scan.coordinateSystem = getSystemName(info.coordinateSystem);
+            scan.pointCount = info.pointCount;
+            measureScan(sample, kind == SystemKind::GEOCENTRIC, scan);
+            scan.file = std::move(file);
+            return true;
         }
     }
 
     bool readScan(rasm::Engine &engine, const std::string &path, Scan &scan, std::string &error)
     {
+        scan.path = path;
+        // Not through std::filesystem, which throws on Windows for a name that is not UTF-8 (argv's code page).
+        scan.name = path.substr(path.find_last_of("/\\") + 1);
+        // A COPC file is a LAZ file too: one whose tree is broken is read like any other.
+        std::unique_ptr<rasm::CopcFile> file = std::make_unique<rasm::CopcFile>();
+        std::string notCopc;
+        if (file->open(engine.resolveAssetPath(path), notCopc))
+            return readCopc(std::move(file), scan, error);
+
         rasm::PointCloudData cloud;
         if (!engine.loadPointCloud(path, cloud, {.scalar = rasm::PointCloudScalar::ELEVATION}))
         {
@@ -93,22 +207,12 @@ namespace viewer
             error = "This file has no points.";
             return false;
         }
-        const SystemKind kind = getSystemKind(cloud.coordinateSystem);
-        if (kind == SystemKind::DEGREES)
-        {
-            error = "This file's positions are longitudes and latitudes in degrees, which the viewer does not convert yet.";
+        SystemKind kind = SystemKind::PROJECTED;
+        if (!isReadable(cloud.coordinateSystem, kind, error))
             return false;
-        }
-
-        scan.path = path;
-        // Not through std::filesystem, which throws on Windows for a name that is not UTF-8 (argv's code page).
-        scan.name = path.substr(path.find_last_of("/\\") + 1);
         scan.format = std::string(cloud.compressed ? "LAZ" : "LAS") + " 1." + std::to_string(cloud.versionMinor) + ", point format " + std::to_string(cloud.pointFormat);
         scan.coordinateSystem = getSystemName(cloud.coordinateSystem);
         scan.pointCount = cloud.positions.size();
-        // Many programs write a format with colors and leave them black.
-        scan.hasColors = std::any_of(cloud.colors.begin(), cloud.colors.end(), [](uint32_t color)
-                                     { return (color & 0xFFFFFFu) != 0; });
         glm::dvec3 low = cloud.positions[0];
         glm::dvec3 high = cloud.positions[0];
         for (const glm::dvec3 &position : cloud.positions)
@@ -122,36 +226,9 @@ namespace viewer
             error = "This file has points at impossible positions.";
             return false;
         }
-
-        // The view's box without the outermost points. From the points, not from the octree's root: one stray point far
-        // away leaves the root only a few points of the scan.
-        std::vector<double> values;
-        for (int axis = 0; axis < 3; ++axis)
-        {
-            glm::dvec3 direction(0.0);
-            direction[axis] = 1.0;
-            getHeights(cloud, glm::dvec3(0.0), direction, values);
-            getInnerRange(values, low[axis], high[axis]);
-        }
-        scan.viewCenter = 0.5 * (low + high);
-        scan.viewRadius = std::max(0.5 * glm::length(high - low), 0.5);
-
-        // Earth-centered coordinates: up is the ellipsoid's normal at the scan, and a height is measured along it.
-        if (kind == SystemKind::GEOCENTRIC && glm::length(scan.viewCenter) > 0.5 * POLAR_RADIUS)
-        {
-            const glm::dvec3 center = scan.viewCenter;
-            const double equator = EQUATOR_RADIUS * EQUATOR_RADIUS;
-            scan.up = glm::normalize(glm::dvec3(center.x / equator, center.y / equator, center.z / (POLAR_RADIUS * POLAR_RADIUS)));
-            const glm::dvec3 east = glm::cross(glm::dvec3(0.0, 0.0, 1.0), scan.up);
-            scan.north = glm::length(east) > 1e-6 ? glm::cross(scan.up, glm::normalize(east)) : glm::dvec3(1.0, 0.0, 0.0);
-            for (size_t i = 0; i < cloud.positions.size(); ++i)
-                cloud.scalars[i] = static_cast<float>(glm::dot(cloud.positions[i] - center, scan.up));
-            getHeights(cloud, center, scan.up, values);
-        }
-        double lowest = 0.0;
-        double highest = 0.0;
-        getInnerRange(values, lowest, highest); // the last axis' values are z, or the heights above
-        scan.heights = {.min = static_cast<float>(lowest), .max = static_cast<float>(std::max(highest, lowest + 0.01))};
+        measureScan(cloud, kind == SystemKind::GEOCENTRIC, scan);
+        for (size_t i = 0; scan.earthCentered && i < cloud.positions.size(); ++i)
+            cloud.scalars[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
 
         if (!rasm::buildPointCloudOctree({.positions = cloud.positions.data(),
                                           .colors = scan.hasColors ? cloud.colors.data() : nullptr,
@@ -161,6 +238,51 @@ namespace viewer
         {
             error = "This file has points at impossible positions.";
             return false;
+        }
+        return true;
+    }
+
+    const std::vector<rasm::PointCloudNode> &getNodes(const Scan &scan)
+    {
+        return scan.file ? scan.file->getNodes() : scan.octree.nodes;
+    }
+
+    bool buildNode(const Scan &scan, uint32_t node, std::vector<rasm::MeshBuild> &chunks)
+    {
+        chunks.clear();
+        if (!scan.file)
+        {
+            chunks.push_back(rasm::buildPointCloudChunk(rasm::getPointCloudNodeChunk(scan.octree, node)));
+            return true;
+        }
+        rasm::PointCloudData cloud;
+        if (!scan.file->readNode(node, rasm::PointCloudScalar::NONE, cloud))
+            return false;
+        const auto count = static_cast<uint32_t>(cloud.positions.size());
+        const rasm::PointCloudNode &record = getNodes(scan)[node];
+        std::vector<glm::vec3> positions(count);
+        std::vector<float> heights(count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            positions[i] = glm::vec3(cloud.positions[i] - record.center);
+            heights[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
+        }
+        // Never sparser than its parent, whose points lie twice as far apart: a few points at the edge are no surface.
+        const float parentSpacing = 2.0f * record.spacing;
+        const float measured = rasm::measurePointSpacing(positions.data(), count);
+        const float spacing = measured > 0.0f ? std::min(measured, parentSpacing) : parentSpacing;
+        for (uint32_t first = 0; first < count; first += rasm::MAX_POINT_CHUNK_POINTS)
+        {
+            chunks.push_back(rasm::buildPointCloudChunk({.positions = positions.data() + first,
+                                                         .colors = scan.hasColors ? cloud.colors.data() + first : nullptr,
+                                                         .scalars = heights.data() + first,
+                                                         .count = std::min(count - first, rasm::MAX_POINT_CHUNK_POINTS),
+                                                         .spacing = spacing}));
+            if (!chunks.back().isValid()) // points too far away to be offsets from the node
+            {
+                chunks.clear();
+                return false;
+            }
         }
         return true;
     }

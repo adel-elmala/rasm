@@ -2,7 +2,7 @@
 
 Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
 
-*Status: started. The desktop app opens a LAS or LAZ file, sorts it in memory, and shows it by its own colors or by height. The rest of this page is what it will be.*
+*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. A COPC file streams from disk, at any size; any other file is still read whole and sorted in memory. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release

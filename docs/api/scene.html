@@ -987,6 +987,11 @@ renderer.addEntityToScene(scene, chunk);</code></pre>
   <div class="body"><p>Sets an entity's <code>PointChunkLod</code> (7 bits for <code>drawn</code>, 3 for each <code>finer</code>, in its instance row); an entity starts with all its points and no finer chunk. A value that did not change writes nothing; one that did rewrites the entity's rows, which the next frame draws. An octree's streamer sets it each frame for the nodes it fades (<a href="../guides/point-octree.html#fades">Fades</a>).</p></div>
 </div>
 
+<div class="api" id="measurePointSpacing">
+  <pre class="sig">float               measurePointSpacing(const glm::vec3* positions, uint32_t count);</pre>
+  <div class="body"><p>The spacing a chunk gets when <code>PointCloudChunkDesc::spacing</code> is 0: about 1.2 times the mean distance between neighbours for a random sample of a surface, 1.4 times the step of a grid. 0 for fewer than 2 points. Any thread. Measure it yourself for a node of an octree that did not come from <code>buildPointCloudOctree</code>, and cap it at the parent's: a few points at the edge of the data measure far apart, and would be drawn as huge discs.</p></div>
+</div>
+
 <h3 id="point-octree">Octrees of points</h3>
 
 <p>A point cloud larger than GPU memory streams as an octree (<a href="../guides/point-octree.html">Streaming point clouds</a>): each node a sample of its cube, its children the detail it lacks, each node a chunk on an entity at its cube's centre, and a <a href="engine.html#TileStreamer"><code>TileStreamer</code></a> tile with <code>TileRefine::ADD</code>. <code>rasm/pointCloudOctree.h</code>.</p>
