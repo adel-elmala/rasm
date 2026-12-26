@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In Chrome on a Mac the scene's pixels take a tenth of the time (example 21: a frame 2 ms in place of 24), because a texture lookup's cases no longer return from inside a switch (`P55`).
 - WebGPU reads only the scene data a shader uses, not all of it for each field: on a Mac the first start of `02_gltf` with no cache takes 12 s in place of 61, and a frame 8 to 11 % less (`P54`).
 
+### Fixed
+
+- On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
+
 ## [0.2.0] - 2026-12-25
 
 Four backends in one release: Vulkan, Direct3D 12, Metal 4 and WebGPU. Linux builds, glTF models load as the specification asks, and RASM comes as a vcpkg port and as prebuilt examples.

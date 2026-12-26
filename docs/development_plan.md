@@ -98,7 +98,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A CI job that draws the page in headless Chrome and compares the frame with the native program's (`tools/web_test.py`). **[CI]**
 - [x] Assets loaded from URLs in a page (`examples/40_web_model`): the page fetches them into the in-memory file system, and the `AssetLoader` loads them on the main thread, jobs for about 4 ms a frame, at least one.
 - [x] Reads without a wait (`P43`): a buffer is mapped right after the submit that writes it. The CPU work of example 21 in Chrome went from 1.3 to 0.9 ms a frame.
-- [ ] A tile budget that counts textures (`D86`).
+- [x] A tile budget that counts textures (`D86`): their size is computed from the format, the extent, the mips, the cube faces and the samples.
 - [ ] Three live examples on the docs site: a glTF model, a map, a point cloud.
 - [ ] Safari:
   - [ ] The shaders it refuses: push constants (`B57`) and variables (`B58`).
