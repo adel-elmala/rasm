@@ -43,7 +43,7 @@ RasmLab.register("scene-digits", function (lab) {
     const PLACES = [
         { value: "room", label: "a room", x: 1.2345678901234567, what: "1.2 m from the origin" },
         { value: "town", label: "a town", x: 1234.5678901234567, what: "1.2 km from the origin" },
-        { value: "earth", label: "Earth's radius", x: 6378137.123456789, what: "6,378 km from the centre" },
+        { value: "earth", label: "Earth's radius", x: 6378137.123456789, what: "6,378 km from the center" },
         { value: "moon", label: "the Moon", x: 384400000.12345678, what: "384,400 km away" },
     ];
     const place = lab.choice({ label: "Where", options: PLACES.map(function (p) { return { value: p.value, label: p.label }; }), value: "earth" });
@@ -52,8 +52,11 @@ RasmLab.register("scene-digits", function (lab) {
     const errorOut = lab.readout("read back off by");
     const needOut = lab.readout("digits for exact");
     const note = lab.note();
+    const taskMillimeter = lab.task("At Earth's radius, find the fewest digits that keep the object within 1 mm.");
+    const taskExact = lab.task("At Earth's radius, read the same double back.");
+    const taskSixteen = lab.task("Find a place where 16 digits are not enough.");
 
-    const svg = lab.svg(760, 250, "The position in memory, the text written with the chosen number of digits, the value read back and the shortest exact text. Below, a log scale of distances from a nanometre to a thousand kilometres, with the read-back error, a float's step and a double's step at this distance.");
+    const svg = lab.svg(760, 250, "The position in memory, the text written with the chosen number of digits, the value read back and the shortest exact text. Below, a log scale of distances from a nanometer to a thousand kilometers, with the read-back error, a float's step and a double's step at this distance.");
     const ROWS = [["in memory (a double)", 30], ["written", 58], ["read back", 86], ["shortest exact text", 114]];
     const texts = ROWS.map(function (row) {
         lab.el(svg, "text", { x: 20, y: row[1], class: "small t-faint", text: row[0] });
@@ -65,9 +68,9 @@ RasmLab.register("scene-digits", function (lab) {
     const RIGHT = 730;
     const MIN_LOG = -10;
     const MAX_LOG = 7;
-    function axisX(metres) {
-        if (metres <= 0) return LEFT - 40;
-        const t = (Math.log10(metres) - MIN_LOG) / (MAX_LOG - MIN_LOG);
+    function axisX(meters) {
+        if (meters <= 0) return LEFT - 40;
+        const t = (Math.log10(meters) - MIN_LOG) / (MAX_LOG - MIN_LOG);
         return LEFT + Math.max(0, Math.min(1, t)) * (RIGHT - LEFT);
     }
     lab.el(svg, "line", { x1: LEFT, y1: AXIS_Y, x2: RIGHT, y2: AXIS_Y, class: "surface" });
@@ -84,14 +87,14 @@ RasmLab.register("scene-digits", function (lab) {
     const errorDot = lab.el(svg, "circle", { r: 7 });
     const errorText = lab.el(svg, "text", { class: "mid small" });
 
-    function length(metres) {
-        if (metres === 0) return "0 m";
-        if (metres >= 1000) return `${(metres / 1000).toPrecision(3)} km`;
-        if (metres >= 1) return `${metres.toPrecision(3)} m`;
-        if (metres >= 1e-3) return `${(metres * 1e3).toPrecision(3)} mm`;
-        if (metres >= 1e-6) return `${(metres * 1e6).toPrecision(3)} µm`;
-        if (metres >= 1e-9) return `${(metres * 1e9).toPrecision(3)} nm`;
-        return `${metres.toExponential(2)} m`;
+    function length(meters) {
+        if (meters === 0) return "0 m";
+        if (meters >= 1000) return `${(meters / 1000).toPrecision(3)} km`;
+        if (meters >= 1) return `${meters.toPrecision(3)} m`;
+        if (meters >= 1e-3) return `${(meters * 1e3).toPrecision(3)} mm`;
+        if (meters >= 1e-6) return `${(meters * 1e6).toPrecision(3)} µm`;
+        if (meters >= 1e-9) return `${(meters * 1e9).toPrecision(3)} nm`;
+        return `${meters.toExponential(2)} m`;
     }
     function significant(text) {
         const mantissa = text.replace(/^-/, "").split(/e/i)[0].replace(".", "").replace(/^0+/, "");
@@ -123,6 +126,10 @@ RasmLab.register("scene-digits", function (lab) {
         lab.set(errorDot, { cx: ex, cy: AXIS_Y, class: error === 0 ? "ok" : "bad" });
         lab.set(errorText, { x: Math.max(70, Math.min(690, ex)), y: AXIS_Y - 16, text: error === 0 ? "read back: exact" : `read back off by ${length(error)}`, class: error === 0 ? "mid small t-ok" : "mid small t-bad" });
 
+        taskMillimeter.reach(place.value === "earth" && digits.value === 10);
+        taskExact.reach(place.value === "earth" && error === 0);
+        taskSixteen.reach(digits.value === 16 && error > 0);
+
         writtenOut.set(written, error === 0 ? "ok" : "bad");
         errorOut.set(length(error), error === 0 ? "ok" : "bad");
         needOut.set(String(significant(shortest)), "gpu");
@@ -131,12 +138,12 @@ RasmLab.register("scene-digits", function (lab) {
         else if (error >= floatStep)
             note.set(`Off by ${length(error)}: more than a float's step here. The saved object comes back somewhere else.`, "bad");
         else
-            note.set(`Off by ${length(error)}: small, but not the same double. A second save writes other text, and the error grows with each save and load.`, "bad");
+            note.set(`Off by ${length(error)}: small, but not the same double. The saved level is not the one in memory.`, "bad");
     });
 });
 
 // Section 5: a float is written in its shortest float text, then read the way a JSON reader reads it: as the nearest
-// double, then rounded to the nearest float (ties to even). For two floats out of 2^32 that lands on a neighbour.
+// double, then rounded to the nearest float (ties to even). For two floats out of 2^32 that lands on a neighbor.
 RasmLab.register("scene-floats", function (lab) {
     function floatBits(x) {
         const view = new DataView(new ArrayBuffer(4));
@@ -155,11 +162,13 @@ RasmLab.register("scene-floats", function (lab) {
         { value: "7.038531e-26", bits: 0x15ae43fd },
     ];
     const preset = lab.choice({ label: "Float", options: PRESETS.map(function (p) { return p.value; }), value: "7.038531e-26" });
-    const step = lab.slider({ label: "Neighbour", min: -3, max: 3, step: 1, value: 0, format: function (v) { return v > 0 ? `+${v}` : String(v); } });
+    const step = lab.slider({ label: "Neighbor", min: -3, max: 3, step: 1, value: 0, format: function (v) { return v > 0 ? `+${v}` : String(v); } });
     const textOut = lab.readout("shortest float text");
     const backOut = lab.readout("double, then float");
     const writtenOut = lab.readout("written to the file");
     const note = lab.note();
+    const taskNext = lab.task("Stay at 7.038531e-26, and find a neighbor that reads back right.");
+    const taskSafe = lab.task("Pick a float whose double is not exactly the float, but still rounds to it.");
 
     // Does the decimal text round straight to the float with these bits (nearest, ties to even)?
     function roundsTo(exact, below, here, above, bits) {
@@ -207,7 +216,7 @@ RasmLab.register("scene-floats", function (lab) {
         return `${digitsText.slice(0, point)}.${digitsText.slice(point)}`;
     }
 
-    const svg = lab.svg(760, 272, "A number line with three neighbouring floats: the one below, this float and the one above. The band between the two midpoints rounds to this float. A marker shows where the decimal text is, and a dot where the double read from it is. The float it then rounds to is marked, and the text the writer puts in the file.");
+    const svg = lab.svg(760, 272, "A number line with three neighboring floats: the one below, this float and the one above. The band between the two midpoints rounds to this float. A marker shows where the decimal text is, and a dot where the double read from it is. The float it then rounds to is marked, and the text the writer puts in the file.");
     const AXIS_Y = 130;
     const XS = [110, 380, 650];
     const MIDS = [245, 515];
@@ -232,7 +241,7 @@ RasmLab.register("scene-floats", function (lab) {
     const writtenText = lab.el(svg, "text", { x: 20, y: 264, class: "small mono" });
     const valueText = lab.el(svg, "text", { x: 20, y: 24, class: "small mono" });
 
-    // Where an exact value sits on the line: this float at 380, a neighbour at 110 or 650.
+    // Where an exact value sits on the line: this float at 380, a neighbor at 110 or 650.
     function lineX(exact, below, here, above) {
         const side = sceneCompare(exact, here);
         if (side === 0) return XS[1];
@@ -271,6 +280,8 @@ RasmLab.register("scene-floats", function (lab) {
         lab.set(doubleDot, { cx: dx, cy: AXIS_Y });
         lab.set(doubleLabel, { x: Math.max(80, Math.min(680, dx)), y: AXIS_Y - 18, text: "as a double" });
 
+        taskNext.reach(preset.value === "7.038531e-26" && same);
+        taskSafe.reach(same && asDouble !== value && preset.value !== "7.038531e-26");
         textOut.set(text, "gpu");
         backOut.set(same ? "the same float" : "the float above", same ? "ok" : "bad");
         writtenOut.set(same ? "the float text" : "the double's text", same ? "ok" : "hot");

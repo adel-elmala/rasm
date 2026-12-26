@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming Assets · RASM</title>
-<meta name="description" content="How to load meshes and textures without freezing the frame: worker threads and job queues, the hand-off to the main thread, per-frame upload budgets, placeholders, caching by path, failures and freeing the CPU copy, and how RASM does it.">
-<meta name="rasm-sources" content="src/assets/environment.cpp src/assets/mesh.cpp src/assets/texture.cpp src/rhi/mipChain.cpp src/assets/ktxImage.cpp src/assets/material.cpp src/assets/meshImport.cpp src/renderer/renderer.cpp include/rasm/renderer.h include/rasm/mesh.h src/renderer/geometryPool.cpp src/renderer/gpuScene.cpp src/rhi/uploadManager.cpp src/core/workerPool.cpp src/assets/loadJobs.h include/rasm/assetLoader.h src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshLoad.cpp src/assets/textureLoad.cpp src/assets/environmentLoad.cpp src/assets/materialImport.cpp src/assets/meshData.h src/renderer/loadHooks.h src/assets/cookedAssets.cpp src/assets/cookedMesh.cpp">
+<meta name="description" content="How to load meshes and textures without freezing the frame: worker threads, the hand-off to the main thread, a budget per frame, placeholders, caching by path, failures and freeing the CPU copy, and how RASM does it.">
+<meta name="rasm-sources" content="src/assets/environment.cpp src/assets/mesh.cpp src/assets/texture.cpp src/rhi/mipChain.cpp src/assets/meshImport.cpp src/renderer/renderer.cpp include/rasm/renderer.h include/rasm/mesh.h src/renderer/geometryPool.cpp src/renderer/gpuScene.cpp src/core/workerPool.cpp src/assets/loadJobs.h include/rasm/assetLoader.h src/assets/assetLoader.cpp src/assets/assetLoaderImpl.h src/assets/meshLoad.cpp src/assets/textureLoad.cpp src/assets/environmentLoad.cpp src/assets/materialImport.cpp src/assets/meshData.h src/renderer/loadHooks.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,7 +32,12 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Streaming assets in the background</h1>
-<p class="lead">Reading a model or a texture from disk can take hundreds of milliseconds. A frame has about 16. So an engine loads assets on other threads, while it keeps drawing, and brings each one in when it is ready. This page explains how that works: workers, the hand-off to the main thread, a time budget per frame, what to show until the data arrives, caching, failures, and when to free memory. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">Reading a model or a texture from disk can take hundreds of milliseconds. A frame has about 16. So an engine loads assets on other threads, while it keeps drawing, and brings each one in when it is ready. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> A player walks into a new area, and 30 large textures must load. How do they get into the scene while every frame stays on time?</p>
+  <p><b>Read first</b> <a href="frame-loop.html">The frame loop</a> (what the main thread does in a frame) and <a href="gpu-memory.html">GPU memory</a> (how data gets to the GPU through staging memory).</p>
+</div>
 
 <div class="legend">
   <span><i class="cpu"></i>CPU work (main thread or worker)</span>
@@ -205,10 +210,10 @@
 
 <h2 id="workers"><span class="n">3</span>Worker threads and job queues</h2>
 
-<p>A <b>worker</b> is a thread that runs jobs given to it by another thread. A <b>job</b> here is "load this file": it gets a path and returns the decoded data. There are three common ways to run them.</p>
+<p>A <b>worker</b> is a thread that runs jobs given to it by another thread. A <b>job</b> here is "load this file": it gets a path and returns the decoded data.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 230" role="img" aria-label="The main thread pushes jobs into a job queue. Three worker threads take jobs from the queue and put results into a done queue. Once per frame, the main thread takes the results out of the done queue.">
+  <svg viewBox="0 0 760 230" role="img" aria-label="The main thread pushes jobs into a job queue. Three worker threads take jobs from the queue. Finished results go into a done queue. Once per frame, the main thread takes the results out of the done queue.">
     <rect x="20" y="80" width="130" height="56" rx="6" class="cpu"/>
     <text x="85" y="103" class="mid title">Main thread</text>
     <text x="85" y="121" class="mid small">load(a), load(b), …</text>
@@ -229,7 +234,7 @@
     <rect x="380" y="86"  width="130" height="44" rx="6" class="cpu"/>
     <text x="445" y="113" class="mid">worker 2: job b</text>
     <rect x="380" y="142" width="130" height="44" rx="6" class="cpu"/>
-    <text x="445" y="169" class="mid">worker 3: idle</text>
+    <text x="445" y="169" class="mid">worker 3: takes c</text>
     <line x1="510" y1="52"  x2="568" y2="100" class="arrow" marker-end="url(#ah)"/>
     <line x1="510" y1="108" x2="568" y2="108" class="arrow" marker-end="url(#ah)"/>
 
@@ -242,61 +247,14 @@
   <figcaption>A thread pool with two queues. The queues are the only things both sides touch, so only they need a lock.</figcaption>
 </figure>
 
-<div class="vgrid">
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Twenty small threads crowd above only four CPU cores.">
-      <path d="M22,12h14v14h-14zM42,12h14v14h-14zM62,12h14v14h-14zM82,12h14v14h-14zM102,12h14v14h-14zM122,12h14v14h-14zM142,12h14v14h-14zM162,12h14v14h-14zM182,12h14v14h-14zM202,12h14v14h-14zM22,32h14v14h-14zM42,32h14v14h-14zM62,32h14v14h-14zM82,32h14v14h-14zM102,32h14v14h-14zM122,32h14v14h-14zM142,32h14v14h-14zM162,32h14v14h-14zM182,32h14v14h-14zM202,32h14v14h-14z" class="cpu"/>
-      <text x="120" y="66" class="mid small t-bad">100 loads: up to 100 threads</text>
-      <rect x="30"  y="78" width="36" height="26" rx="3" class="box"/>
-      <rect x="78"  y="78" width="36" height="26" rx="3" class="box"/>
-      <rect x="126" y="78" width="36" height="26" rx="3" class="box"/>
-      <rect x="174" y="78" width="36" height="26" rx="3" class="box"/>
-      <text x="120" y="122" class="mid small">4 CPU cores</text>
-    </svg>
-    <h4>One task per load</h4>
-    <p>Start a new task (a thread, or a library task like a <b>future</b>) for each load. The task's result is the hand-off.</p>
-    <p><b class="c-ok">Good:</b> very little code. No queue to write.</p>
-    <p><b class="c-bad">Bad:</b> 100 loads at once start up to 100 threads, which fight for the CPU and the disk. No order, no priorities, hard to cancel.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A queue of four jobs feeds three worker threads.">
-      <rect x="14" y="53" width="22" height="24" class="mem"/>
-      <rect x="36" y="53" width="22" height="24" class="mem"/>
-      <rect x="58" y="53" width="22" height="24" class="mem"/>
-      <rect x="80" y="53" width="22" height="24" class="mem"/>
-      <text x="58" y="98" class="mid small">job queue</text>
-      <line x1="106" y1="60" x2="146" y2="28" class="arrow" marker-end="url(#ah)"/>
-      <line x1="106" y1="65" x2="146" y2="65" class="arrow" marker-end="url(#ah)"/>
-      <line x1="106" y1="70" x2="146" y2="102" class="arrow" marker-end="url(#ah)"/>
-      <rect x="148" y="14" width="78" height="26" rx="4" class="cpu"/><text x="187" y="31" class="mid small">worker</text>
-      <rect x="148" y="52" width="78" height="26" rx="4" class="cpu"/><text x="187" y="69" class="mid small">worker</text>
-      <rect x="148" y="90" width="78" height="26" rx="4" class="cpu"/><text x="187" y="107" class="mid small">worker</text>
-    </svg>
-    <h4>Fixed thread pool with a job queue</h4>
-    <p>A few threads (often the core count minus one or two) take jobs from a shared queue.</p>
-    <p><b class="c-ok">Good:</b> the CPU is never oversubscribed. The queue can be sorted by priority (near objects first), and a job can be removed before it starts.</p>
-    <p><b class="c-bad">Bad:</b> more code: the queue, its lock, and shutting the threads down.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="The operating system reads the file in the background and hands the bytes to a worker, which only decodes.">
-      <rect x="14" y="36" width="86" height="48" rx="6" class="box"/>
-      <text x="57" y="57" class="mid title">OS</text>
-      <text x="57" y="74" class="mid small">reads the file</text>
-      <line x1="100" y1="60" x2="138" y2="60" class="arrow flowing" marker-end="url(#ah)"/>
-      <text x="119" y="50" class="mid small">bytes</text>
-      <rect x="140" y="36" width="86" height="48" rx="6" class="cpu"/>
-      <text x="183" y="57" class="mid title">worker</text>
-      <text x="183" y="74" class="mid small">decodes only</text>
-      <text x="120" y="110" class="mid small t-ok">no thread waits on the disk</text>
-    </svg>
-    <h4>Asynchronous I/O plus a pool</h4>
-    <p>The OS reads the file in the background (overlapped I/O, io_uring); only decoding uses a worker.</p>
-    <p><b class="c-ok">Good:</b> no thread waits on the disk.</p>
-    <p><b class="c-bad">Bad:</b> platform-specific code.</p>
-  </div>
-</div>
+<p>The group of workers is a <b>thread pool</b>. It has a fixed size, often the number of CPU threads minus one. A new thread for each load needs less code, but then 100 loads start 100 threads, and they fight for the CPU and the disk.</p>
 
-<p>A pool also lets one load split into smaller jobs (one per image of a model), and hold loads back when their decoded data would not fit in memory. <a href="job-system.html">Job systems and worker pools</a> explains both, and how a job waits for its parts without blocking a worker.</p>
+<p><a href="job-system.html">Job systems and worker pools</a> explains the rest: how one load splits into smaller jobs, and how loads wait when their decoded data would not fit in memory.</p>
+
+<div class="callout">
+  <strong>Without threads</strong>
+  <p>Some platforms give the program only one thread, for example many web pages. Then the main thread runs the jobs itself, a few milliseconds of them in each frame. Everything below stays the same, but a job that takes 100 ms makes one frame of 100 ms.</p>
+</div>
 
 <h2 id="handoff"><span class="n">4</span>The hand-off between threads</h2>
 
@@ -436,7 +394,7 @@
       <rect x="654" y="192" width="88" height="40" rx="4" class="gpu"/>
       <text x="698" y="216" class="mid small t-gpu">draws, with it</text>
     </svg>
-    <p>The copies are recorded before the draws that use them, with a barrier between, so the same frame can already draw the asset. See <a href="gpu-memory.html">GPU memory</a> and <a href="gpu-sync.html">GPU synchronization</a>.</p>
+    <p>The copies run before the draws that use them, with a barrier between, so the same frame can already draw the asset. An engine can also wait with "ready" until the GPU has finished the copies. Then no frame waits for them (<a href="transfer-queue.html">transfer queues</a>). See also <a href="gpu-memory.html">GPU memory</a> and <a href="gpu-sync.html">GPU synchronization</a>.</p>
   </div>
 </div>
 
@@ -472,24 +430,14 @@
   </div>
 </div>
 
-<div class="callout warn">
-  <strong>Libraries with global settings</strong>
-  <p>Careful with libraries that keep <b>global settings</b>: an image loader with a global "flip vertically" switch gives different results depending on which thread set it last.</p>
-</div>
-
-<div class="callout">
-  <strong>Shutting down</strong>
-  <p>When the program exits while a load runs, the worker still writes into memory that the program is about to free. So shutdown must first wait for (or cancel) every running job, and then free what the finished ones returned.</p>
-</div>
-
 <h2 id="budget"><span class="n">5</span>A budget per frame</h2>
 
 <p>Workers finish at random times. Often many finish together, for example when a level starts. If the main thread picked them all up in one frame, that frame would be long again: the freeze from section 1, only shorter. So the main thread works under a <b>budget</b>: it picks up results until the budget is used, and leaves the rest for the next frame.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 180" role="img" aria-label="Four results are ready. In frame A, the main thread finishes result 1, then starts result 2 before the 4 millisecond line, so result 2 finishes past the line. Results 3 and 4 wait for frame B.">
-    <text x="320" y="20" class="mid small t-hot">budget: 4 ms</text>
-    <line x1="320" y1="28" x2="320" y2="178" class="hot dashed"/>
+    <text x="300" y="20" class="mid small t-hot">budget: 4 ms</text>
+    <line x1="300" y1="28" x2="300" y2="178" class="hot dashed"/>
     <text x="140" y="20" class="small">0 ms</text>
     <line x1="140" y1="28" x2="140" y2="178" class="arrow dashed"/>
 
@@ -499,7 +447,7 @@
     <text x="200" y="64" class="mid">result 1</text>
     <rect x="260" y="40" width="120" height="40" rx="4" class="cpu"/>
     <text x="320" y="58" class="mid">result 2</text>
-    <text x="320" y="73" class="mid small">started before the line</text>
+    <text x="320" y="73" class="mid small">starts in time</text>
     <rect x="390" y="40" width="350" height="40" rx="4" class="ghost"/>
     <text x="565" y="64" class="mid small t-faint">over budget: 3 and 4 wait · the rest of the frame</text>
 
@@ -513,8 +461,20 @@
     <text x="565" y="144" class="mid small t-faint">nothing left · the rest of the frame</text>
 
   </svg>
-  <figcaption>A <b>time budget</b> of a few milliseconds per frame. Each result here takes 3 ms to finish on the main thread. Before each result the main thread asks: is the budget used up? Then it stops. A result that has started always finishes, so a frame can go a little over.</figcaption>
+  <figcaption>A <b>time budget</b> of 4 ms per frame. Each result here takes 3 ms on the main thread. Before each result, the main thread asks: is the budget used up? If yes, it stops. A result that has started always finishes.</figcaption>
 </figure>
+
+<p>So a frame can go over its budget, but by less than one result:</p>
+
+<div class="formula">
+  <p class="eq">loading time in a frame &lt; budget + the longest result</p>
+  <dl>
+    <dt>budget</dt><dd>the time after which no new result starts</dd>
+    <dt>longest result</dt><dd>the main thread's time for one result. A result that can be large, such as a huge texture, is cut into parts (some rows of one mip level at a time), and each part counts as one result</dd>
+  </dl>
+</div>
+
+<p>A smaller budget gives shorter frames. It can also make the scene fill more slowly, when more results get ready than the budget lets in.</p>
 
 <p>The budget can count different things:</p>
 
@@ -524,14 +484,14 @@
       <rect x="14" y="46" width="212" height="34" rx="3" class="ghost"/>
       <rect x="14" y="46" width="44" height="34" rx="3" class="cpu"/>
       <rect x="58" y="46" width="44" height="34" rx="3" class="cpu"/>
-      <line x1="80" y1="30" x2="80" y2="96" class="hot dashed"/>
-      <text x="80" y="22" class="mid small t-hot">4 ms</text>
+      <line x1="73" y1="30" x2="73" y2="96" class="hot dashed"/>
+      <text x="73" y="22" class="mid small t-hot">4 ms</text>
       <text x="164" y="67" class="mid small t-faint">the rest waits</text>
       <text x="120" y="118" class="mid small">time in the frame →</text>
     </svg>
     <h4>Time</h4>
     <p>Stop when the clock passes the limit.</p>
-    <p>Follows the real cost. One big item can still go over, because work is not split.</p>
+    <p>It follows the real cost. One big item can still go over.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A bar of bytes. Three uploads of different sizes fill it up to a limit line.">
@@ -545,7 +505,7 @@
     </svg>
     <h4>Bytes</h4>
     <p>Stop after <var>N</var> MiB of uploads.</p>
-    <p>Predictable for the bus and the staging memory. Ignores CPU work such as building mips.</p>
+    <p>Good for the bus and the staging memory. It does not see CPU work.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Three items of very different sizes. Each one counts as one.">
@@ -560,7 +520,7 @@
     </svg>
     <h4>Count</h4>
     <p>Stop after <var>N</var> items.</p>
-    <p>Simplest. A large and a small texture count the same.</p>
+    <p>The simplest. A large and a small texture count the same.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Six results are all taken in one go, and only then the first frame is drawn.">
@@ -576,35 +536,52 @@
   </div>
 </div>
 
-<h3>Worked example</h3>
+<h2 id="example"><span class="n">6</span>Worked example: 30 textures, three ways to load</h2>
 
-<p>30 textures finish at the same moment. Finishing one on the main thread (creating it, copying it, building its mips) takes 3 ms. The frame rate is 60 Hz, so a frame is 16.7 ms.</p>
+<p>These are the start values of the lab below. A game asks for 30 textures at once. To read and decode one takes 100 ms. To finish one on the main thread (create it, copy its pixels) takes 3 ms. A frame's own work takes 10 ms, and at 60 Hz a frame has 16.7 ms. So 6.7 ms are free. There are 4 workers, and the budget is 4 ms.</p>
 
-<div class="split">
-  <div class="bad">
-    <svg viewBox="0 0 320 120" role="img" aria-label="A row of frames. Two short frames, then one frame more than six times as long, then short frames again.">
-      <path d="M10,44h16v36h-16zM28,44h16v36h-16zM163,44h16v36h-16zM181,44h16v36h-16zM199,44h16v36h-16zM217,44h16v36h-16zM235,44h16v36h-16zM253,44h16v36h-16zM271,44h16v36h-16zM289,44h16v36h-16z" class="cpu"/>
-      <rect x="46" y="44" width="115" height="36" class="bad"/>
-      <text x="103" y="67" class="mid small">90 ms of loading</text>
-      <text x="103" y="34" class="mid small t-bad">one frame: over 100 ms</text>
-      <text x="160" y="106" class="mid small">each box is one frame; its width is its time</text>
-    </svg>
-    <h4>No budget</h4>
-    <p>30 × 3 = 90 ms of main-thread work, in one frame. One frame takes over 100 ms: a visible hitch of about 5 frames.</p>
-  </div>
-  <div class="good">
-    <svg viewBox="0 0 320 120" role="img" aria-label="Fifteen frames of equal length. Each one has a small slice of loading work at its start.">
-      <path d="M10,44h18v36h-18zM30,44h18v36h-18zM50,44h18v36h-18zM70,44h18v36h-18zM90,44h18v36h-18zM110,44h18v36h-18zM130,44h18v36h-18zM150,44h18v36h-18zM170,44h18v36h-18zM190,44h18v36h-18zM210,44h18v36h-18zM230,44h18v36h-18zM250,44h18v36h-18zM270,44h18v36h-18zM290,44h18v36h-18z" class="cpu"/>
-      <path d="M10,44h6v36h-6zM30,44h6v36h-6zM50,44h6v36h-6zM70,44h6v36h-6zM90,44h6v36h-6zM110,44h6v36h-6zM130,44h6v36h-6zM150,44h6v36h-6zM170,44h6v36h-6zM190,44h6v36h-6zM210,44h6v36h-6zM230,44h6v36h-6zM250,44h6v36h-6zM270,44h6v36h-6zM290,44h6v36h-6z" class="accent"/>
-      <text x="160" y="34" class="mid small t-ok">15 frames, 6 ms of loading in each</text>
-      <text x="160" y="106" class="mid small">all 30 are in after 0.25 s</text>
-    </svg>
-    <h4>4 ms, checked before each texture</h4>
-    <p>A texture starts at 0 ms and at 3 ms, so 2 textures = 6 ms per frame. Every frame stays smooth. All 30 are in after 15 frames, 0.25 s.</p>
-  </div>
+<p>The workers start 4 textures together, so 4 results are ready together, about every 100 ms. Look at the frame that finds them:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Two ways to finish 4 ready textures. Without a budget, one frame has 10 milliseconds of its own work and 4 times 3 milliseconds of loading, 22 milliseconds, past the 16.7 millisecond line. With a 4 millisecond budget, two frames have 10 milliseconds of work and 2 times 3 milliseconds of loading each, 16 milliseconds, before the line.">
+    <text x="120" y="22" class="small">0 ms</text>
+    <line x1="120" y1="30" x2="120" y2="236" class="arrow dashed"/>
+    <text x="454" y="22" class="mid small t-hot">16.7 ms</text>
+    <line x1="454" y1="30" x2="454" y2="236" class="hot dashed"/>
+
+    <text x="20" y="58" class="title">No budget</text>
+    <text x="20" y="76" class="small">one frame</text>
+    <path d="M120,42h60v40h-60zM180,42h60v40h-60zM240,42h60v40h-60zM300,42h60v40h-60z" class="bad"/>
+    <text x="150" y="67" class="mid small">3 ms</text><text x="210" y="67" class="mid small">3 ms</text><text x="270" y="67" class="mid small">3 ms</text><text x="330" y="67" class="mid small">3 ms</text>
+    <rect x="360" y="42" width="200" height="40" class="cpu"/><text x="407" y="67" class="mid small">10 ms of work</text>
+    <text x="570" y="67" class="small t-bad">22 ms: the frame is late</text>
+
+    <text x="20" y="138" class="title">4 ms</text>
+    <text x="20" y="156" class="small">first frame</text>
+    <path d="M120,122h60v40h-60zM180,122h60v40h-60z" class="accent"/>
+    <text x="150" y="147" class="mid small">3 ms</text><text x="210" y="147" class="mid small">3 ms</text>
+    <rect x="240" y="122" width="200" height="40" class="cpu"/><text x="340" y="147" class="mid small">10 ms of work</text>
+    <text x="570" y="147" class="small t-ok">16 ms: on time</text>
+
+    <text x="20" y="206" class="small">next frame</text>
+    <path d="M120,182h60v40h-60zM180,182h60v40h-60z" class="accent"/>
+    <text x="150" y="207" class="mid small">3 ms</text><text x="210" y="207" class="mid small">3 ms</text>
+    <rect x="240" y="182" width="200" height="40" class="cpu"/><text x="340" y="207" class="mid small">10 ms of work</text>
+    <text x="570" y="207" class="small t-ok">16 ms: on time</text>
+  </svg>
+  <figcaption>With the budget, the main thread asks before each texture. Before the first, 0 ms are used. Before the second, 3 ms, still less than 4. Before the third, 6 ms: stop. So it finishes 2 textures per frame.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Load</th><th>Longest frame</th><th>Late frames</th><th>All 30 in the scene after</th></tr>
+  <tr><td>on the main thread</td><td>30 · 103 ms + 10 ms = 3.1 s</td><td>1, but the picture stands still for 3.1 s</td><td>3.1 s</td></tr>
+  <tr><td>4 workers, no budget</td><td>4 · 3 ms + 10 ms = 22 ms</td><td>7</td><td>823 ms</td></tr>
+  <tr><td>4 workers, 4 ms budget</td><td>2 · 3 ms + 10 ms = 16 ms</td><td>0</td><td>823 ms</td></tr>
+</table>
 </div>
 
-<p>Play with it. The picture below loads 30 textures. Reading and decoding one takes 100 ms; finishing it on the main thread takes 3 ms, as above. A frame's own work takes 10 ms here, so 6.7 ms are free for loading.</p>
+<p>30 textures on 4 workers are 8 rounds. Seven rounds bring 4 textures, and each makes one late frame without a budget. The last round brings 2. The budget costs no loading time here: the main thread finishes a round in 2 frames, long before the next round is ready.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>CPU work: a worker reads and decodes; a frame's own work</span>
@@ -615,12 +592,10 @@
 </div>
 
 <figure class="lab" data-lab="load-budget" data-title="Load 30 textures">
-  <figcaption>The clock runs slower than real time. Try the three ways to load. With workers and no budget, raise the number of workers until a frame goes over the line. Then turn the budget on, and find the largest budget that keeps every frame on time.</figcaption>
+  <figcaption>The numbers above, played slower than real time. Try the three ways to load, then the tasks.</figcaption>
 </figure>
 
-<p>A smaller budget gives smoother frames, but the scene fills in more slowly. A big item that cannot be split, such as one huge texture, needs to be split into pieces (one mip level or one tile at a time) to stay under the budget.</p>
-
-<h2 id="placeholders"><span class="n">6</span>What to show until the data arrives</h2>
+<h2 id="placeholders"><span class="n">7</span>What to show until the data arrives</h2>
 
 <p>Four ways to show an object that is still loading. The grid lines stand for texture detail: a placeholder has none, a small mip a little, the full texture all of it.</p>
 
@@ -702,12 +677,7 @@
   </div>
 </div>
 
-<div class="callout warn">
-  <strong>A placeholder must be ready before anything can use the asset</strong>
-  <p>When a material points at a texture whose pixels are not there yet, and the renderer may sample it, the texture must hold something defined: a plain color, not uninitialized memory.</p>
-</div>
-
-<h2 id="cache"><span class="n">7</span>Caching by path, and failures</h2>
+<h2 id="cache"><span class="n">8</span>Caching by path, and failures</h2>
 
 <p>The same file is often requested many times: a tree model used by a thousand trees, a texture shared by many materials. The loader keeps a <b>cache</b>: a map from the file's path to its handle. A second request returns the first handle, also while the first load still runs.</p>
 
@@ -788,25 +758,14 @@
   </div>
 </div>
 
-<p>Should a failed path stay in the cache?</p>
-
-<div class="split">
-  <div>
-    <h4>Keep it as "failed"</h4>
-    <p>Every later request fails fast, which is cheap.</p>
-  </div>
-  <div>
-    <h4>Let a request retry</h4>
-    <p>A file that was fixed on disk loads on the next try.</p>
-  </div>
-</div>
+<p>A failed path can stay in the cache as "failed", so that later requests cost nothing. Or a new request tries again, so that a file that was fixed on disk loads.</p>
 
 <div class="callout warn">
   <strong>No half-made assets</strong>
-  <p>Either way, a failure must never leave a half-made asset behind: check that everything fits (memory, table slots) <b>before</b> creating the first part, or undo the parts on failure.</p>
+  <p>A failure must never leave a half-made asset behind. Check that everything fits (memory, table slots) <b>before</b> you create the first part, or undo the parts on failure.</p>
 </div>
 
-<h2 id="freeing"><span class="n">8</span>Freeing the CPU copy</h2>
+<h2 id="freeing"><span class="n">9</span>Freeing the CPU copy</h2>
 
 <p>During a load the same data exists several times. Most copies are only needed for a short time.</p>
 
@@ -850,79 +809,107 @@
   <div><b>2×</b><span>the memory of a program that keeps every decoded texture after the upload, for nothing</span></div>
 </div>
 
-<p>Keep a CPU copy only when the CPU really reads it later:</p>
+<p>Keep a CPU copy only when the CPU really reads it later: for example positions and indices for physics or picking. The small facts, such as sizes, bounds and places in the GPU buffers, stay in the engine's tables anyway.</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Keep</th><th>Because</th></tr>
-  <tr><td>positions and indices, as a separate copy</td><td>physics, ray picking, CPU culling of individual triangles</td></tr>
-  <tr><td>small metadata: sizes, bounds, ranges in the GPU buffers</td><td>the renderer needs them every frame</td></tr>
-  <tr><td>nothing else</td><td>if the GPU copy is lost, load the file again</td></tr>
-</table>
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The main thread waits in the middle of a frame until the worker's job ends.">
+      <text x="8" y="39" class="small">main</text><text x="8" y="85" class="small">worker</text>
+      <rect x="54" y="22" width="26" height="26" rx="3" class="cpu"/><rect x="84" y="22" width="104" height="26" rx="3" class="bad"/><text x="136" y="39" class="mid small">waits</text><rect x="192" y="22" width="34" height="26" rx="3" class="cpu"/>
+      <rect x="84" y="68" width="104" height="26" rx="3" class="cpu"/><text x="136" y="85" class="mid small">decode</text>
+      <line x1="188" y1="68" x2="188" y2="51" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="118" class="mid small t-bad">a worker, and still a freeze</text>
+    </svg>
+    <h4>The picture still freezes</h4>
+    <p>The file loads on a worker, but the main thread asks for the result with a call that waits.</p>
+    <p class="cost"><b>Fix:</b> ask "is it done?" once per frame. If not, go on.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small decode on the worker, then a long step on the main thread that makes the mips.">
+      <text x="8" y="39" class="small">main</text><text x="8" y="85" class="small">worker</text>
+      <rect x="54" y="68" width="70" height="26" rx="3" class="cpu"/><text x="89" y="85" class="mid small">decode</text>
+      <rect x="128" y="22" width="98" height="26" rx="3" class="bad"/><text x="177" y="39" class="mid small">make mips</text>
+      <line x1="124" y1="74" x2="138" y2="52" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="118" class="mid small t-bad">the slow step is on the wrong side</text>
+    </svg>
+    <h4>A hitch with each texture</h4>
+    <p>The pick-up does real work: it makes mips, tangents or coarse meshes.</p>
+    <p class="cost"><b>Fix:</b> the worker does all of that. The main thread only copies.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One result much longer than the budget starts before the budget line and ends far past it.">
+      <rect x="14" y="40" width="212" height="34" rx="3" class="ghost"/>
+      <rect x="14" y="40" width="180" height="34" rx="3" class="bad"/><text x="124" y="61" class="mid small">one 8K texture</text>
+      <line x1="62" y1="26" x2="62" y2="90" class="hot dashed"/><text x="62" y="20" class="mid small t-hot">budget</text>
+      <text x="120" y="116" class="mid small t-bad">it started, so it must finish</text>
+    </svg>
+    <h4>One long frame, with a budget</h4>
+    <p>The budget only decides whether the next result starts. It cannot stop one that runs.</p>
+    <p class="cost"><b>Fix:</b> cut a big result into parts, for example 4 MiB of rows each.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two workers use one global flip switch. One sets it to on, the other to off, and one image comes out upside down.">
+      <rect x="14" y="16" width="70" height="28" rx="4" class="cpu"/><text x="49" y="34" class="mid small">worker 1</text>
+      <rect x="156" y="16" width="70" height="28" rx="4" class="cpu"/><text x="191" y="34" class="mid small">worker 2</text>
+      <rect x="66" y="70" width="108" height="28" rx="4" class="bad"/><text x="120" y="88" class="mid small">flip = on? off?</text>
+      <line x1="56" y1="44" x2="88" y2="68" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="184" y1="44" x2="152" y2="68" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="120" class="mid small t-bad">one switch for all threads</text>
+    </svg>
+    <h4>Some images are upside down, sometimes</h4>
+    <p>The image library has a global setting, and two workers set it differently.</p>
+    <p class="cost"><b>Fix:</b> pass the option with each call, or use the per-thread setting.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An object that shows random colored squares: its texture was never filled.">
+      <rect x="80" y="14" width="80" height="80" class="box"/>
+      <path d="M80,14h20v20h-20zM120,34h20v20h-20zM100,74h20v20h-20zM140,54h20v20h-20z" class="bad"/>
+      <path d="M100,34h20v20h-20zM140,14h20v20h-20zM80,54h20v20h-20zM120,74h20v20h-20z" class="mem"/>
+      <text x="120" y="118" class="mid small t-bad">memory that nobody wrote yet</text>
+    </svg>
+    <h4>Random colors for a moment</h4>
+    <p>A material may already sample the texture, but its pixels are not there yet.</p>
+    <p class="cost"><b>Fix:</b> hide the object, or give the material a texture with one plain color until then. Do the same when the decode fails.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="CPU memory grows with each level, step by step, and never falls.">
+      <path d="M30,96H226M30,96V14" class="arrow"/>
+      <rect x="44" y="74" width="34" height="22" class="mem"/><rect x="88" y="58" width="34" height="38" class="mem"/><rect x="132" y="40" width="34" height="56" class="mem"/><rect x="176" y="22" width="34" height="74" class="bad"/>
+      <text x="61" y="114" class="mid small">level 1</text><text x="105" y="114" class="mid small">2</text><text x="149" y="114" class="mid small">3</text><text x="193" y="114" class="mid small">4</text>
+    </svg>
+    <h4>CPU memory grows with every level</h4>
+    <p>The decoded data stays in memory after the upload.</p>
+    <p class="cost"><b>Fix:</b> the load owns its data. When the load is used, both go.</p>
+  </div>
 </div>
 
-<h2 id="formats"><span class="n">9</span>File formats, just enough</h2>
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
 
-<p>Two common mesh formats need different work before the data is GPU-ready:</p>
+<p>Answer first, then open.</p>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Left: glTF. A binary buffer holds bytes. A buffer view is a byte range of it with a stride. An accessor says how to read the view: type, count and component type. A mesh primitive uses accessors for its positions, normals and indices. Right: OBJ. A face corner has three separate indices, into positions, UVs and normals. The GPU has one index per vertex, so every distinct triple becomes one vertex.">
-    <text x="190" y="20" class="mid title">glTF: bytes, then views, then accessors</text>
-    <text x="20" y="42" class="small">buffer: raw bytes (.bin or inside .glb)</text>
-    <rect x="20" y="48" width="330" height="22" class="mem"/>
-    <rect x="110" y="48" width="150" height="22" class="accent"/>
-    <text x="185" y="64" class="mid small">buffer view</text>
-    <line x1="110" y1="70" x2="20" y2="104" class="dashed"/>
-    <line x1="260" y1="70" x2="350" y2="104" class="dashed"/>
-    <text x="185" y="92" class="mid small">offset, length, stride</text>
-    <path d="M20,104h36v26h-36zM75,104h36v26h-36zM130,104h36v26h-36zM185,104h36v26h-36zM240,104h36v26h-36zM295,104h36v26h-36z" class="cpu"/>
-    <path d="M56,104h19v26h-19zM111,104h19v26h-19zM166,104h19v26h-19zM221,104h19v26h-19zM276,104h19v26h-19zM331,104h19v26h-19z" class="box"/>
-    <text x="38"  y="121" class="mid small">xyz</text>
-    <text x="93"  y="121" class="mid small">xyz</text>
-    <text x="148" y="121" class="mid small">xyz</text>
-    <text x="203" y="121" class="mid small">xyz</text>
-    <text x="258" y="121" class="mid small">xyz</text>
-    <text x="313" y="121" class="mid small">xyz</text>
-    <path d="M20,136v6h55v-6" class="arrow"/>
-    <text x="47" y="158" class="mid small">stride</text>
-    <text x="96" y="158" class="small">accessor: VEC3 float × 2400</text>
-    <line x1="185" y1="166" x2="185" y2="194" class="arrow" marker-end="url(#ah)"/>
-    <rect x="60" y="196" width="250" height="34" rx="4" class="cpu"/>
-    <text x="185" y="217" class="mid">primitive: POSITION = accessor 3</text>
+<details class="quiz">
+  <summary>In the lab, with 4 workers, a budget of 3 ms and a budget of 6 ms both load all 30 textures in 0.8 s. With 8 workers, 3 ms is slower than 6 ms. Why only then?</summary>
+  <p>With 3 ms, the main thread finishes 1 texture per frame, about 60 per second. 4 workers make only 40 per second, so the main thread keeps up, and the workers are the limit. 8 workers make 80 per second. Now the main thread is the limit, and a larger budget helps.</p>
+</details>
 
-    <text x="570" y="20" class="mid title">OBJ: three indices per corner</text>
-    <text x="400" y="50" class="mono">f 1/1/1 2/2/1 3/3/1</text>
-    <text x="400" y="68" class="small">position / UV / normal, each its own list</text>
-    <rect x="400" y="86" width="100" height="30" rx="4" class="box"/>
-    <text x="450" y="106" class="mid small">positions</text>
-    <rect x="510" y="86" width="100" height="30" rx="4" class="box"/>
-    <text x="560" y="106" class="mid small">UVs</text>
-    <rect x="620" y="86" width="100" height="30" rx="4" class="box"/>
-    <text x="670" y="106" class="mid small">normals</text>
-    <line x1="450" y1="116" x2="530" y2="150" class="arrow" marker-end="url(#ah)"/>
-    <line x1="560" y1="116" x2="560" y2="150" class="arrow" marker-end="url(#ah)"/>
-    <line x1="670" y1="116" x2="590" y2="150" class="arrow" marker-end="url(#ah)"/>
-    <rect x="460" y="152" width="200" height="34" rx="4" class="mem"/>
-    <text x="560" y="173" class="mid">one GPU vertex per triple</text>
-    <text x="400" y="210" class="small">The GPU has one index per vertex, so each distinct</text>
-    <text x="400" y="226" class="small">(position, UV, normal) triple must become one vertex.</text>
-  </svg>
-  <figcaption>glTF is close to what the GPU wants already: typed arrays in binary buffers, plus a node tree with transforms, materials and images (PNG or JPEG, decoded by the loader). In the enlarged view, blue is the accessor's data and grey is another attribute stored between its elements, so the stride is larger than one element. OBJ is text and must be rebuilt into vertices. A simple OBJ loader makes one vertex per face corner and merges equal ones afterwards.</figcaption>
-</figure>
+<details class="quiz">
+  <summary>The player leaves a room while its textures still load, and the game destroys them. A worker is in the middle of one. What must happen to its result?</summary>
+  <p>The worker goes on: it writes only its own memory, so that is safe. When it ends, the main thread looks at the handle, sees that the texture is gone, and frees the result without making a GPU object. A <a href="generational-handles.html">generation</a> in the handle tells a destroyed texture from a new one in the same slot.</p>
+</details>
 
-<dl class="pitfalls">
-  <div><dt>glTF data is not aligned</dt><dd>A float may start at any byte. Read it with a byte copy, not a pointer cast.</dd></div>
-  <div><dt>A glTF buffer view has a stride</dt><dd>Attributes can be interleaved. Element <var>i</var> starts at offset + <var>i</var> × stride, not <var>i</var> × element size.</dd></div>
-  <div><dt>OBJ and glTF put the UV origin in different corners</dt><dd>OBJ's v runs up from the bottom; images and glTF start at the top. Flip one of them (v' = 1 − v).</dd></div>
-  <div><dt>Paths with non-ASCII characters</dt><dd>Some C libraries open files in the system's code page. Open the file yourself (as UTF-8 or wide characters) and pass the bytes or a stream.</dd></div>
-</dl>
+<details class="quiz">
+  <summary>A job gets a pointer to the material settings, because a copy "costs too much". A tester reports that a texture has the wrong compression, once in many runs. What happened?</summary>
+  <p>The main thread changed the settings while the job read them: a data race. Most of the time the job is faster than the change, so the bug is rare. A copy of some options costs nothing next to 100 ms of decoding. Give the job its own copy.</p>
+</details>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
 
-<p>RASM loads meshes, textures and environments as jobs on one pool of worker threads, under a memory budget (<a href="job-system.html">job systems</a> explains the pool). The main thread picks up the finished results at the start of each frame, inside a 4 ms budget. An entity is drawn only when its mesh and all its textures are in.</p>
+<p>RASM loads meshes, textures and environments as jobs on one pool of worker threads. The main thread picks up the results at the start of each frame, with a 4 ms budget. An entity is drawn only when its mesh and all its textures are on the GPU.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="loadMesh checks the path, takes a handle and pushes a load job to the worker pool. The jobs run parseMeshFile, then one job per image and per sub-mesh's LODs, and leave a GLTFRaw in the load's job struct, with its ticket set to done. At the start of each frame, beginFrame calls finishLoads, which takes the ready results inside a 4 ms budget. finishMeshLoad checks that the whole mesh fits the geometry pool and the animation pool, creates the glTF materials and textures, appends the geometry with GeometryPool::upload, and uploads the animations. syncGpuScene then adds the entity to the draw lists once its mesh and textures are loaded.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="loadMesh checks the path, takes a handle and pushes a load job to the worker pool. The jobs run parseMeshFile, then one job per image and per sub-mesh, and leave a GLTFRaw in the load's job struct, with its ticket set to done. At the start of each frame, finishLoads takes the ready results inside a 4 ms budget. finishMeshLoad checks that the whole mesh fits, creates the materials and textures, and copies the geometry. In a later frame, when the GPU has the copies, publishUploadedLoads sets the mesh to ready. Then syncGpuScene adds the entity to the draw lists once its textures are loaded too.">
     <text x="20" y="22" class="title t-cpu">main thread · the app's call</text>
     <rect x="20" y="32" width="200" height="56" rx="6" class="cpu"/>
     <text x="120" y="55" class="mid mono">loadMesh(path)</text>
@@ -932,7 +919,7 @@
     <text x="260" y="22" class="title t-cpu">workers · WorkerPool</text>
     <rect x="260" y="32" width="220" height="56" rx="6" class="cpu"/>
     <text x="370" y="55" class="mid mono small">parseMeshFile</text>
-    <text x="370" y="74" class="mid small">then a job per image and LODs</text>
+    <text x="370" y="74" class="mid small">then a job per image and sub-mesh</text>
     <line x1="480" y1="60" x2="518" y2="60" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="520" y="32" width="220" height="56" rx="6" class="mem"/>
     <text x="630" y="55" class="mid mono small">MeshLoadJob: GLTFRaw</text>
@@ -946,74 +933,62 @@
     <line x1="520" y1="156" x2="482" y2="156" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="260" y="128" width="220" height="56" rx="6" class="cpu"/>
     <text x="370" y="151" class="mid mono">finishMeshLoad</text>
-    <text x="370" y="170" class="mid small">fit check · materials · upload</text>
+    <text x="370" y="170" class="mid small">fit check · materials · copies</text>
     <line x1="260" y1="156" x2="222" y2="156" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="20" y="128" width="200" height="56" rx="6" class="mem"/>
-    <text x="120" y="151" class="mid">geometry pool</text>
-    <text x="120" y="170" class="mid small">+ the model's textures</text>
+    <text x="120" y="151" class="mid">geometry pool, textures</text>
+    <text x="120" y="170" class="mid small">the GPU copies, no frame waits</text>
 
-    <line x1="370" y1="184" x2="370" y2="226" class="arrow" marker-end="url(#ah)"/>
-    <text x="380" y="210" class="small">mesh READY, CPU copy freed on a worker</text>
-    <rect x="260" y="228" width="220" height="56" rx="6" class="cpu"/>
-    <text x="370" y="251" class="mid mono">syncGpuScene</text>
-    <text x="370" y="270" class="mid small">waiting entities join draw lists</text>
-    <line x1="480" y1="256" x2="518" y2="256" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <rect x="520" y="228" width="220" height="56" rx="6" class="gpu"/>
-    <text x="630" y="251" class="mid">drawn this frame</text>
-    <text x="630" y="270" class="mid small">copies go out with the submit</text>
-    <text x="20" y="314" class="small">loadTexture and loadEnvironment work the same way: a decode on the worker, a finish… on the main thread.</text>
+    <line x1="120" y1="184" x2="120" y2="230" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="130" y="211" class="small">a later frame: the copies are done</text>
+    <rect x="20" y="232" width="200" height="56" rx="6" class="cpu"/>
+    <text x="120" y="255" class="mid mono small">publishUploadedLoads</text>
+    <text x="120" y="274" class="mid small">mesh: READY</text>
+    <line x1="220" y1="260" x2="258" y2="260" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="260" y="232" width="220" height="56" rx="6" class="cpu"/>
+    <text x="370" y="255" class="mid mono">syncGpuScene</text>
+    <text x="370" y="274" class="mid small">waiting entities join draw lists</text>
+    <line x1="480" y1="260" x2="518" y2="260" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="520" y="232" width="220" height="56" rx="6" class="gpu"/>
+    <text x="630" y="255" class="mid">drawn</text>
+    <text x="630" y="274" class="mid small">with all its textures</text>
+    <text x="20" y="316" class="small">loadTexture and loadEnvironment work the same way, with one job each.</text>
   </svg>
-  <figcaption>The jobs get a path and write a plain <code>GLTFRaw</code>. Everything that touches the renderer runs in the <code>AssetLoader</code>'s <code>finishLoads</code>, which the renderer's <code>beginFrame</code> calls through <code>LoadHooks</code> before anything binds the geometry pool or the bindless set. The loader lives in the <code>rasm</code> library, the renderer in <code>rasm::renderer</code>: the renderer only knows the hooks, and an application without a loader links none of the file libraries.</figcaption>
+  <figcaption>The jobs get a path and write a plain <code>GLTFRaw</code>. Everything that touches the renderer runs in <code>finishLoads</code>. The renderer calls it through <code>LoadHooks</code>, so an application that uses the renderer alone links no file library.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Workers</td><td>a thread pool with a job queue, or one task per load</td><td>One <code>WorkerPool</code> per <code>AssetLoader</code>, of <code>AssetLoaderConfig::loadThreads</code> threads (0: the hardware threads minus one), FIFO, a glTF's images and LODs as child jobs that run first. A load starts only when its bytes fit <code>AssetLoaderConfig::loadMemoryBudget</code> (an <code>Engine</code> takes both from its <code>EngineConfig</code>). Destroying a loading object drops its load. In a web page, which has no threads, the main thread runs the jobs, for about 4 ms a frame and at least one. No priorities (<a href="job-system.html#in-rasm">job systems</a>).</td></tr>
-  <tr><td>Hand-off</td><td>a result slot, checked without blocking</td><td>A <code>MeshLoadJob</code>, <code>TextureLoadJob</code> or <code>EnvironmentLoadJob</code> that the jobs write and <code>PendingMeshLoad</code> or <code>PendingTextureLoad</code> holds; its <code>LoadTicket</code> state turns <code>DONE</code>, an atomic the main thread reads without blocking. A glTF's textures wait in <code>PendingTextureLoad</code> with their levels already made (<code>levels</code>), so they are ready at once. Job code (<code>parseMeshFile</code>, <code>runImageWork</code>, <code>buildMeshLods</code>, <code>decodeTexture</code>, <code>buildTextureLevels</code>) never touches the engine.</td></tr>
-  <tr><td>When results are picked up</td><td>one fixed point per frame</td><td>The start of <code>beginFrame</code>, before the minimized-window check, so loads also finish while the window is minimized.</td></tr>
-  <tr><td>Budget</td><td>time, bytes or count</td><td>Time: <code>LOAD_BUDGET</code> = 4 ms, checked before each result. Meshes, then environments, then textures, at least one part of a texture per frame. A glTF file's <code>finishMeshLoad</code> creates its textures and queues their fills as texture results of their own, so a big model's copies spread over frames (<a href="texture-uploads.html#in-rasm">texture uploads</a>), and a texture is filled in 4 MiB parts. One step is never split: a model's geometry goes in one <code>finishMeshLoad</code> (<code>P24</code>). <code>waitForLoads</code> takes everything, with no budget. The decoded data that waits holds part of the load workers' memory budget until it is used.</td></tr>
-  <tr><td>Upload</td><td>through staging memory</td><td>Geometry (vertices, indices, and the streams only some meshes have: colors, skin weights, morph deltas) and animation data: the pools are <code>BufferDesc::staged</code>, so on a discrete GPU <code>fillBuffer</code> puts the data into a 64 MiB staging ring (on an integrated GPU it writes straight into the pool), and the copies go out at once on the transfer queue, or on the graphics queue without one (see <a href="transfer-queue.html">transfer queues</a>). A mesh and a texture count as loaded only once their copies are on the GPU, so the frames never wait for them. Textures: <code>fillTexturePart</code> copies through the same staging ring, or on the host (host image copy) where that costs the GPU nothing. Every level comes from the worker: an image's mips are made there (<code>buildTextureLevels</code>), a KTX2 file brings its own (<a href="texture-compression.html#in-rasm">texture compression</a>), so the main thread only copies. The longest frame while the Flight Helmet loads is 5 ms as KTX2 and 9 ms as PNG, against 28 and 206 ms when the mips were made on the main thread and a model's textures were copied in one frame (Release, RTX 3060; <a href="texture-uploads.html">texture uploads</a>).</td></tr>
-  <tr><td>Placeholders</td><td>hide, placeholder, low detail first</td><td>Hide: an entity waits in <code>entitiesWaitingForMesh</code>, then in <code>entitiesWaitingForTextures</code>, until its mesh and every texture of its materials are in. No low-detail-first. A texture whose decode fails is filled white, because a material may already use it.</td></tr>
-  <tr><td>Cache</td><td>normalized path → handle</td><td><code>resolveAssetPath</code> joins the path to <code>AssetLoaderConfig::assetRoot</code> and normalizes it. Meshes: <code>loadedMeshes</code>, by path. Textures: <code>loadedTextures</code>, by path and format. glTF images: <code>GltfImportCache</code>, once per image, sampler and color space, per model.</td></tr>
-  <tr><td>Failures</td><td>early or late; fail fast or retry</td><td>Early (missing file, unsupported extension, out of handles): invalid handle. Late (decode fails, a pool is full): <code>MeshState::FAILED</code>. Loading a failed path again retries, on the same handle, and <code>destroyMesh</code> frees it. <code>GeometryPool::allocate</code> takes every range of every sub-mesh, and the animation pool's largest free range (<code>EngineConfig::animationPoolBytes</code>) is checked, before anything is created, so a mesh that does not fit takes nothing.</td></tr>
-  <tr><td>Freeing</td><td>free the CPU copy after upload</td><td>glTF buffers go on the worker, once every accessor is read. The vertex, index, LOD, skin and morph arrays, the animation keys and the glTF model go at the end of <code>finishMeshLoad</code>. The decoded pixels go on the worker once their mips are made (<code>stbi_image_free</code> in <code>decodeTexture</code> and <code>runImageWork</code>; a glTF's image file bytes in <code>finishImageWork</code>), and the levels when their texture is filled (P6). Nothing is kept for the CPU.</td></tr>
-  <tr><td>Formats</td><td>glTF and OBJ</td><td>glTF through tinygltf, OBJ through tinyobjloader. An OBJ file becomes one sub-mesh with one vertex per face corner and no material; <code>buildMeshLods</code> merges equal vertices later. OBJ's v is flipped. A cooked <samp>.rmesh</samp> (<a href="asset-cooking.html">Asset cooking</a>) is read in one job by <code>runCookedMeshImport</code>, with nothing to build: its textures go to child jobs that inflate or transcode them.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Workers</td><td>One <code>WorkerPool</code> per <code>AssetLoader</code>. The queue is first in, first out, with no priority per load. A <a href="tile-streaming.html">tile streamer</a> ranks its tiles before it asks for them. <a href="job-system.html#in-rasm">Job systems</a> has the thread count, the memory budget and the child jobs.</td></tr>
+  <tr><td>In a web page</td><td>No worker threads. The main thread runs the jobs in <code>finishLoads</code>: at least one per frame, and more until 4 ms have passed. A long job is a long frame, so ship <a href="asset-cooking.html">cooked files</a>, which leave little to do (<a href="job-system.html#in-rasm">where the jobs run</a>, <a href="webgpu.html#web-page">RASM in a web page</a>).</td></tr>
+  <tr><td>Budget</td><td><code>LOAD_BUDGET</code>, 4 ms, asked before each result: meshes, then environments, then textures. A texture is copied in parts of 4 MiB (<code>TEXTURE_FILL_PART</code>), and every frame copies at least one part, so meshes cannot hold the textures back. A model's geometry is not cut (<code>P24</code>). <code>waitForLoads</code>, for a loading screen, has no budget.</td></tr>
+  <tr><td>Upload</td><td>On the <a href="transfer-queue.html">transfer queue</a> where there is one. A mesh and a texture count as loaded only after their copies are done, so no frame waits for them. The worker makes the mips, or the file brings them; the main thread only copies (<a href="texture-uploads.html#in-rasm">texture uploads</a> has the measured frames).</td></tr>
+  <tr><td>Until then</td><td>Hide. An entity waits in <code>entitiesWaitingForMesh</code>, then in <code>entitiesWaitingForTextures</code>.</td></tr>
+  <tr><td>Cache</td><td><code>resolveAssetPath</code> joins the path to the asset root and normalizes it. <code>loadedMeshes</code> maps it to a mesh; <code>loadedTextures</code> maps path and format to a texture. A glTF file makes each image once per color space.</td></tr>
+  <tr><td>Failures</td><td>Early (no such file, unknown extension): an invalid handle. Late (the decode fails, a pool is full): <code>MeshState::FAILED</code>, and a load of the same path tries again on the same handle. A <code>loadTexture</code> image that does not decode becomes plain white; a glTF material goes without its broken texture.</td></tr>
+  <tr><td>Freeing</td><td>The result goes with its job, on a worker (<code>freeOnWorker</code>). RASM keeps no vertices and no pixels for the CPU.</td></tr>
+  <tr><td>Files</td><td>glTF, OBJ and cooked <samp>.rmesh</samp> meshes; PNG, JPEG and KTX2 textures.</td></tr>
 </table>
 </div>
 
-<h3>Textures: two ways in</h3>
-
-<div class="split">
-  <div>
-    <h4><code>loadTexture</code></h4>
-    <p>The main thread reads only the image header (<code>stbi_info</code>) and creates the texture at full size at once, so a material can use the handle before the pixels exist. The worker runs <code>decodeTexture</code> (<code>stbi_load</code>, or <code>stbi_load_16</code> for a 16-bit data image, always 4 channels, then every mip with <code>buildTextureLevels</code>). <code>finishTextureLoad</code> copies the levels and sets <code>texturesFinished</code>, so <code>syncGpuScene</code> checks the waiting entities.</p>
-  </div>
-  <div>
-    <h4>Images inside a glTF file</h4>
-    <p>tinygltf keeps each image's file bytes. Each image a material reads is a job of its own (<code>runImageWork</code>): it decodes the image to RGBA once and makes its mips, once per kind of slot (a normal map's are renormalized), on any free worker. <code>loadMaterial</code> creates each texture inside <code>finishMeshLoad</code> and queues its fill in <code>pendingTextures</code>; <code>isLoaded(mesh)</code> waits for them.</p>
-  </div>
-</div>
+<p>A texture can enter in two ways. <code>loadTexture</code> reads only the image's header on the main thread and creates the texture at once, so a material can use the handle before the pixels exist. The images inside a glTF file are jobs of their own: <code>finishMeshLoad</code> creates their textures, and each one is then filled like any other.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Mesh loads</td><td><code>AssetLoader::Impl::loadMesh</code>, <code>finishMeshLoad</code> in <code>src/assets/meshLoad.cpp</code>; <code>Renderer::createMesh</code>, <code>isLoaded</code> in <code>src/assets/mesh.cpp</code></td></tr>
-  <tr><td>Texture loads</td><td><code>AssetLoader::Impl::loadTexture</code>, <code>decodeTexture</code>, <code>finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code>; the renderer's <code>loadingTextures</code>, which <code>Renderer::isLoaded</code> and the waiting entities read</td></tr>
-  <tr><td>Worker pool</td><td><code>WorkerPool</code>, <code>LoadTicket</code> in <code>src/core/workerPool.cpp</code>; the load jobs, <code>runMeshImport</code> in <code>src/assets/meshLoad.cpp</code>, <code>MeshLoadJob</code> in <code>src/assets/loadJobs.h</code> (<a href="job-system.html">job systems</a>)</td></tr>
-  <tr><td>Worker import</td><td><code>parseMeshFile</code>, <code>importGltf</code>, <code>importObj</code>, <code>runImageWork</code>, <code>finishImageWork</code> in <code>src/assets/meshImport.cpp</code>; animations, skins and morph targets in <code>src/assets/animationImport.cpp</code>, <code>src/assets/skinImport.cpp</code>, <code>src/assets/morphImport.cpp</code></td></tr>
-  <tr><td>glTF materials and images</td><td><code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/materialImport.cpp</code>; the images' work, <code>planImageLevels</code> and <code>planKtxImages</code> in <code>src/assets/meshImport.cpp</code></td></tr>
-  <tr><td>Mips on the worker</td><td><code>buildTextureLevels</code> in <code>src/rhi/mipChain.cpp</code> (<a href="texture-uploads.html">texture uploads</a>)</td></tr>
-  <tr><td>Budget and pick-up</td><td><code>finishLoads</code>, <code>finishReadyLoads</code>, <code>waitForLoads</code>, <code>LOAD_BUDGET</code>, <code>resolveAssetPath</code> in <code>src/assets/assetLoader.cpp</code>; the hooks, <code>LoadHooks</code> in <code>src/renderer/loadHooks.h</code></td></tr>
-  <tr><td>Pending loads</td><td><code>PendingMeshLoad</code>, <code>PendingTextureLoad</code>, <code>pendingMeshes</code>, <code>pendingTextures</code> in <code>AssetLoader::Impl</code>, <code>src/assets/assetLoaderImpl.h</code></td></tr>
-  <tr><td>Result types and states</td><td><code>GLTFRaw</code>, <code>ObjRaw</code> in <code>src/assets/meshData.h</code> (private); <code>MeshState</code> in <code>include/rasm/mesh.h</code>; <code>TextureRaw</code> in <code>include/rasm/types.h</code></td></tr>
-  <tr><td>Fit check and append</td><td><code>GeometryPool::fits</code>, <code>GeometryPool::upload</code> in <code>src/renderer/geometryPool.cpp</code>; <code>Renderer::uploadMeshAnimation</code> in <code>src/renderer/animation.cpp</code></td></tr>
+  <tr><td>Budget, pick-up, publish</td><td><code>finishLoads</code>, <code>finishReadyLoads</code>, <code>publishUploadedLoads</code>, <code>LOAD_BUDGET</code> in <code>src/assets/assetLoader.cpp</code>; the hooks, <code>LoadHooks</code> in <code>src/renderer/loadHooks.h</code></td></tr>
+  <tr><td>Mesh loads</td><td><code>loadMesh</code>, <code>runMeshImport</code>, <code>runCookedMeshImport</code>, <code>finishMeshLoad</code> in <code>src/assets/meshLoad.cpp</code></td></tr>
+  <tr><td>Texture and environment loads</td><td><code>loadTexture</code>, <code>decodeTexture</code>, <code>finishTextureLoad</code> in <code>src/assets/textureLoad.cpp</code>; <code>src/assets/environmentLoad.cpp</code></td></tr>
+  <tr><td>What the jobs run</td><td><code>parseMeshFile</code>, <code>importGltf</code>, <code>importObj</code>, <code>runImageWork</code> in <code>src/assets/meshImport.cpp</code>; <code>buildTextureLevels</code> in <code>src/rhi/mipChain.cpp</code></td></tr>
+  <tr><td>glTF materials</td><td><code>loadMaterial</code> in <code>src/assets/materialImport.cpp</code></td></tr>
+  <tr><td>Loads that are not finished</td><td><code>PendingMeshLoad</code>, <code>PendingTextureLoad</code> in <code>src/assets/assetLoaderImpl.h</code>; the job structs in <code>src/assets/loadJobs.h</code>; <code>GLTFRaw</code> in <code>src/assets/meshData.h</code></td></tr>
+  <tr><td>Fit check and copy</td><td><code>GeometryPool::check</code>, <code>GeometryPool::allocate</code>, <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>Entities that wait</td><td><code>syncGpuScene</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Staging ring</td><td><code>UploadManager</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
   <tr><td>API</td><td><a href="../api/scene.html#loadMesh">loadMesh</a>, <a href="../api/materials.html#loadTexture">loadTexture</a>, <a href="../api/engine.html#waitForLoads">waitForLoads</a></td></tr>
 </table>
 </div>
@@ -1021,28 +996,23 @@
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Worker code gets a path and returns a plain result. It must not touch the renderer, the registry or the device.</li>
-    <li>Anything that creates GPU objects, writes the registry or fills a buffer for a load runs in <code>finishLoads</code>, on the main thread.</li>
-    <li>Check that the whole mesh fits (<code>GeometryPool::fits</code>, the animation pool) before creating any part of it.</li>
-    <li>A texture a material may already use is always filled, even when its decode fails.</li>
-    <li>Free the CPU copy after the upload (P6). Do not keep vertex arrays, the glTF model or pixels in the registry.</li>
-    <li>Shutdown drops every pending load and joins the workers, in <code>~AssetLoader</code>, which runs before the renderer goes (an <code>Engine</code> holds its loader as a member). A job holds its load's job struct by <code>shared_ptr</code>, never the engine.</li>
-    <li>Every byte a load takes from the budget goes back once: by the main thread when it uses or drops a done result, by the job when it ends dropped.</li>
-    <li>The main thread makes no mips for a load: the worker hands over every level.</li>
+    <li>A job gets a path and returns a plain result. It never touches the renderer, the registry or the device.</li>
+    <li>Everything that creates GPU objects or writes the registry for a load runs in <code>finishLoads</code>, on the main thread.</li>
+    <li>Take every range that a mesh needs before you create any part of it.</li>
+    <li>What a load fills is new memory, and it is used only after its copies are done.</li>
+    <li>A texture that a material may use is always filled, also when its decode fails.</li>
+    <li>The main thread makes no mips and no LODs for a load.</li>
+    <li>Shutdown drops the pending loads and joins the workers in <code>~AssetLoader</code>, before the renderer goes.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>No priority per load: the queue is FIFO. A <a href="tile-streaming.html">tile streamer</a> ranks whole tiles instead, and keeps few loads in flight, so the FIFO matters little there. A model's geometry and each texture are finished in one step, however big (<code>P24</code>). A texture, mesh or environment can be destroyed while it loads: its load is dropped (a queued job never runs), and a mesh's pool ranges come back (<a href="resource-lifetime.html">deferred destruction</a>).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Jason Gregory, <i>Game Engine Architecture</i>, 3rd edition: the chapters on resources and the file system, and on parallelism.</li>
-  <li>Christian Gyrling, <i>Parallelizing the Naughty Dog Engine Using Fibers</i>, GDC 2015: a job system for a whole engine.</li>
-  <li>The Khronos Group, <i>glTF 2.0 Specification</i>: buffers, buffer views, accessors and the node tree.</li>
-  <li>Anthony Williams, <i>C++ Concurrency in Action</i>, 2nd edition: futures, thread pools and data races.</li>
+  <li>Christian Gyrling, <a href="https://www.gdcvault.com/play/1022186/Parallelizing-the-Naughty-Dog-Engine">Parallelizing the Naughty Dog Engine Using Fibers</a>, GDC 2015: a job system for a whole engine.</li>
+  <li>The Khronos Group, <a href="https://docs.vulkan.org/guide/latest/threading.html">Vulkan Guide: Threading</a>: which Vulkan objects one thread at a time may use.</li>
+  <li>The Khronos Group, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html">glTF 2.0 Specification</a>: what a model file holds: buffers, accessors, nodes, materials.</li>
+  <li>Anthony Williams, <a href="https://www.manning.com/books/c-plus-plus-concurrency-in-action-second-edition">C++ Concurrency in Action</a>, 2nd edition: thread pools, futures and data races.</li>
+  <li>Jason Gregory, <i>Game Engine Architecture</i>, 3rd edition: the chapters on resources and on parallelism.</li>
 </ul>
 
 </main>

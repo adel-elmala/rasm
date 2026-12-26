@@ -1,6 +1,6 @@
 // Labs of docs/guides/device-addresses.html.
 
-// The worked example of section 4: a table of 108-byte rows at a base address. The shader computes
+// The worked example: a table of 108-byte rows at a base address. The shader computes
 // base + index × row size + 64 with the row size it was compiled with, and loads 12 bytes there.
 RasmLab.register("pointer-math", function (lab) {
     const svg = lab.svg(760, 222, "A table of seven 108-byte rows in memory. Brackets show the steps the shader takes from the base address, and a zoomed row shows which bytes it loads.");
@@ -10,6 +10,9 @@ RasmLab.register("pointer-math", function (lab) {
     const addressOut = lab.readout("address the shader loads");
     const landOut = lab.readout("where that is");
     const note = lab.note();
+    const pastTask = lab.task("Keep the right row size, and load bytes that are not in the table.");
+    const luckTask = lab.task("Pick a wrong row size, and still load m of the row you ask for.");
+    const otherTask = lab.task("With a wrong row size, ask for one row and get bytes of the row before it.");
 
     const BASE = 0x100200000;
     const ROW = 108;            // the real row size
@@ -81,6 +84,10 @@ RasmLab.register("pointer-math", function (lab) {
             text: `the load: bytes ${local} to ${local + FIELD_SIZE}`,
         });
 
+        pastTask.reach(stride === ROW && !inTable);
+        luckTask.reach(stride !== ROW && right);
+        otherTask.reach(stride !== ROW && row === i - 1);
+
         offsetOut.set(`base + ${offset}`);
         addressOut.set(hex(BASE + offset), right ? "ok" : "bad");
         landOut.set(inTable ? `row ${row}, byte ${local}` : "after the table", right ? "ok" : "bad");
@@ -92,7 +99,7 @@ RasmLab.register("pointer-math", function (lab) {
     });
 });
 
-// Section 6: rows of one 8-byte pointer and one 4-byte count, packed one after another. A pointer may only
+// The alignment section: rows of one 8-byte pointer and one 4-byte count, packed one after another. A pointer may only
 // start at a multiple of 8.
 RasmLab.register("pointer-align", function (lab) {
     const svg = lab.svg(760, 150, "A byte ruler with a mark every 8 bytes, and rows of a pointer and a count on it. Pointers that start on a mark are aligned; the others are not.");
@@ -101,6 +108,8 @@ RasmLab.register("pointer-align", function (lab) {
     const alignedOut = lab.readout("pointers at a multiple of 8");
     const padOut = lab.readout("padding bytes per row");
     const note = lab.note();
+    const rightTask = lab.task("Make every pointer start at a multiple of 8, with as little padding as you can.");
+    const halfTask = lab.task("Put the count first, and find a row size where some pointers are still right.");
 
     const X0 = 68;
     const PX = 6.5;
@@ -138,6 +147,9 @@ RasmLab.register("pointer-align", function (lab) {
             if (size > 12) lab.el(rows, "rect", { x: x(start + 12), y: 40, width: (size - 12) * PX, height: 40, class: "ghost" });
             lab.el(rows, "line", { x1: x(start), y1: 32, x2: x(start), y2: 88, class: "arrow thick" });
         }
+
+        rightTask.reach(aligned === count && size === 16);
+        halfTask.reach(pointerAt === 4 && aligned > 0);
 
         alignedOut.set(`${aligned} / ${count}`, aligned === count ? "ok" : "bad");
         padOut.set(String(size - 12));

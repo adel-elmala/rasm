@@ -780,7 +780,7 @@ float4 vertexMain(uint vertexIndex : SV_VertexID) : SV_Position
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The pool and its buffers</td><td><code>GeometryPool::create</code>, <code>GeometryPool::upload</code>, <code>GeometryPool::fits</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
+  <tr><td>The pool and its buffers</td><td><code>GeometryPool::create</code>, <code>GeometryPool::check</code>, <code>GeometryPool::allocate</code>, <code>GeometryPool::write</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>Pool sizes</td><td><code>geometryPoolVertices</code>, <code>geometryPoolIndices</code>, <code>geometryPoolColors</code>, <code>geometryPoolSkins</code>, <code>geometryPoolMorphs</code>, <code>geometryPoolSubMeshes</code> in <code>EngineConfig</code>, <code>include/rasm/types.h</code></td></tr>
   <tr><td>Skin joints and weights</td><td><code>SkinVertex</code> in <code>include/rasm/mesh.h</code>; <code>readSkinVertices</code> in <code>src/assets/skinImport.cpp</code>; read by <code>skinMain</code> in <code>shaders/passes/skin.slang</code></td></tr>
   <tr><td>Morph target deltas</td><td><code>MorphDelta</code> in <code>include/rasm/mesh.h</code>; <code>readMorphTargets</code>, <code>packMorphDelta</code> in <code>src/assets/morphImport.cpp</code>; read by <code>skinMain</code></td></tr>

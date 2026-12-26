@@ -20,10 +20,13 @@ RasmLab.register("load-budget", function (lab) {
     const missedOut = lab.readout("frames longer than 16.7 ms");
     const doneOut = lab.readout("all 30 in the scene after");
     const note = lab.note();
+    const taskFew = lab.task("Take the budget away, and find the smallest number of workers that makes a frame late.");
+    const taskFast = lab.task("Load all 30 in less than 0.5 s, with no late frame.");
+    const taskSmall = lab.task("Keep 8 workers and make the budget too small: no late frame, but the loads take longer than 0.5 s.");
 
     const COUNT = 30;
     const DECODE = 100;         // ms to read and decode one texture
-    const FINISH = 3;           // ms on the main thread to create it, copy it and build its mips
+    const FINISH = 3;           // ms on the main thread to create it and copy its levels
     const WORK = 10;            // ms of a frame's own work
     const FRAME = 1000 / 60;
     const REQUEST = 100;        // the textures are requested here
@@ -170,10 +173,13 @@ RasmLab.register("load-budget", function (lab) {
         longestOut.set(seconds(run.longest), late ? "bad" : "ok");
         missedOut.set(String(run.missed), run.missed ? "bad" : "ok");
         doneOut.set(seconds(run.loaded));
+        taskFew.reach(mode.value === "workers" && workers.value === 3);
+        taskFast.reach(mode.value !== "main" && !late && run.loaded < 500);
+        taskSmall.reach(mode.value === "budget" && workers.value === 8 && !late && run.loaded > 500);
         const n = run.mostPerFrame;
         if (mode.value === "main") note.set(`Frozen: one frame does all the reading and decoding, 30 × ${DECODE + FINISH} ms. No new frame for ${seconds(run.longest)}.`, "bad");
         else if (mode.value === "workers" && late) note.set(`A hitch: up to ${n} results are ready in the same frame, and the main thread finishes them all. ${n} × ${FINISH} ms plus the frame's own ${WORK} ms is over 16.7 ms.`, "bad");
-        else if (mode.value === "workers") note.set(`On time, by luck: with ${workers.value} ${workers.value === 1 ? "worker" : "workers"}, at most ${n} results are ready in the same frame. Add workers and see.`, "ok");
+        else if (mode.value === "workers") note.set(`On time, by luck: with ${workers.value} ${workers.value === 1 ? "worker" : "workers"}, at most ${n} ${n === 1 ? "result is" : "results are"} ready in the same frame. Add workers and see.`, "ok");
         else if (late) note.set(`The budget is too large: ${n} textures start before ${budget.value} ms are used. ${n} × ${FINISH} ms plus the frame's own ${WORK} ms is over 16.7 ms.`, "bad");
         else note.set(`Every frame is on time: at most ${n} ${n === 1 ? "texture" : "textures"} per frame, ${n * FINISH} ms. The rest wait, ready, for the next frame.`, "ok");
     });
