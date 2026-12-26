@@ -35,6 +35,12 @@ namespace rasm
         std::function<bool(uint64_t offset, uint64_t size, char* bytes, std::string& error)> read;
     };
 
+    struct CopcRange
+    {
+        uint64_t                            offset          = 0;
+        uint64_t                            size            = 0;
+    };
+
     // A cloud optimized point cloud (COPC, copc.io): a LAZ 1.4 file whose points are sorted into an octree, each node
     // compressed on its own. Opening it reads the tree, not the points, and each node is read when it is needed, so a
     // file larger than memory opens as fast as a small one. A node's children add detail to its points.
@@ -57,6 +63,8 @@ namespace rasm
         // One node's points, in the file's coordinates, with their colors and one scalar. Safe on any thread, several at
         // once. False with an error in the log and in cloud.error when the node cannot be read.
         bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData& cloud) const;
+        // The one range readNode reads from the file, for a program that fetches it first. Size 0 for a node without points.
+        CopcRange                           getNodeRange(uint32_t node) const;
 
         struct Impl;
 

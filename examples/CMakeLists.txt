@@ -11,16 +11,18 @@ if (EMSCRIPTEN)
     rasm_add_example(24_map_tiles)
     rasm_add_example(28_point_cloud)
     rasm_add_example(40_web_model)
-    # EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
+    # What a page's program is linked with, here and in apps/viewer. EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
     # suspended calls in a stack of its own, 4 KB by default.
+    set(options -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
+                -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
+    if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
+        list(APPEND options -sASYNCIFY_STACK_SIZE=65536)
+    endif()
     foreach (page IN LISTS pages)
         set_target_properties(${page} PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
-        if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
-            target_link_options(${page} PRIVATE -sASYNCIFY_STACK_SIZE=65536)
-        endif()
-        target_link_options(${page} PRIVATE -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
-                                            -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
+        target_link_options(${page} PRIVATE ${options})
     endforeach()
+    set(rasm_page_options ${options} PARENT_SCOPE)
     return()
 endif()
 

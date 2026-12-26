@@ -86,16 +86,20 @@ namespace rasm
 
     bool AssetLoader::loadPointCloud(const std::string &path, PointCloudData &cloud, const PointCloudLoadOptions &options)
     {
+        return readPointCloudFile(resolveAssetPath(path), cloud, options);
+    }
+
+    bool readPointCloudFile(const std::string &path, PointCloudData &cloud, const PointCloudLoadOptions &options)
+    {
         ZoneScoped;
         cloud = {};
-        const std::string resolved = resolveAssetPath(path);
         std::ifstream file;
         LasHeader header;
         LasPointLayout layout;
         LasRecords records;
         std::string error;
         std::vector<uint16_t> rgb16;
-        if (openLasFile(resolved, file, header, records, error))
+        if (openLasFile(path, file, header, records, error))
         {
             getLasPointLayout(header.format, layout);
             cloud.pointCount = header.pointCount;
@@ -111,7 +115,7 @@ namespace rasm
                 return true;
             // A compressed file can promise more points than it holds: no more than its bytes are reserved.
             std::error_code ignored;
-            const auto count = static_cast<size_t>(std::min<uint64_t>(header.pointCount, std::filesystem::file_size(pathFromUtf8(resolved), ignored)));
+            const auto count = static_cast<size_t>(std::min<uint64_t>(header.pointCount, std::filesystem::file_size(pathFromUtf8(path), ignored)));
             cloud.positions.reserve(count);
             if (options.scalar != PointCloudScalar::NONE)
                 cloud.scalars.reserve(count);
@@ -122,7 +126,7 @@ namespace rasm
         }
         if (!error.empty())
         {
-            spdlog::error("loadPointCloud: '{}' was not read: {}.", resolved, error);
+            spdlog::error("loadPointCloud: '{}' was not read: {}.", path, error);
             cloud = {};
             cloud.error = error;
             return false;

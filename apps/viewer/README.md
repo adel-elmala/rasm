@@ -2,7 +2,9 @@
 
 Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
 
-*Status: started. The desktop app opens a LAS or LAZ file and shows it by its own colors or by height. It opens files larger than memory: a COPC file streams as it is, and any other file is sorted into a COPC copy the first time. A COPC file also opens from a web address. The rest of this page is what it will be.*
+**[Open it in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)**, or [with a scan of Autzen Stadium](https://adel-elmala.github.io/rasm/live/rasm_viewer.html?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz).
+
+*Status: started. The web page and the desktop app open a LAS or LAZ file and show it by its own colors or by height. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
@@ -12,7 +14,9 @@ cmake --build --preset macOS-release --target rasm_viewer      # or x64-release,
 
 From the web only the parts in view are downloaded, so the file must be COPC and its server must answer range requests, as cloud storage does. Any other LAS or LAZ file has to be downloaded first. On Linux the build needs `libcurl4-openssl-dev`.
 
-The sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
+In the web page, drop a file on the picture, choose one, or paste an address. A link can name the scan: `rasm_viewer.html?scan=<address of a COPC file>`. The scan's server must then let other sites read it (CORS). To build the page, see the [build guide](../../docs/build_guide.md).
+
+The desktop app's sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back.
 
@@ -38,7 +42,7 @@ The file stays on the user's computer. Nothing is uploaded and there is no accou
 | For | A first look, and opening a link | Big files |
 | Runs on | Chrome first, then Safari | macOS and Windows; Linux from source |
 | COPC file (a LAZ file sorted for streaming) | Any size, from disk or a web address: only the parts in view are read | The same |
-| Other LAS or LAZ file, from disk | Up to a size we will measure, because it must fit in the page's memory | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
+| Other LAS or LAZ file, from disk | Up to 30 million points, because the sorted copy is kept in memory. It is sorted each time the page opens it: 30 million points took 16 seconds and 3.5 GB in Chrome on an M4 Pro | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
 
 A link holds the scan's web address and the view. For a scan that is only on the sender's computer, the link holds the view, and the other person opens their own copy of the file.
 

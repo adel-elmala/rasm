@@ -1,7 +1,6 @@
 #include "scanView.h"
 
 #include <algorithm>
-#include <exception>
 #include <utility>
 
 namespace viewer
@@ -16,9 +15,10 @@ namespace viewer
 
     ScanView::ScanView(rasm::Engine &engine, rasm::SceneHandle scene, rasm::MaterialHandle material, std::unique_ptr<Scan> newScan, uint64_t memoryBudget)
         : engine(engine), material(material), scan(std::move(newScan)),
-          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(scan->file->getNodes().size()), .maxLoadsPerFrame = LOADS_PER_FRAME})
+          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(scan->nodes.size()), .maxLoadsPerFrame = LOADS_PER_FRAME}),
+          reader(*scan)
     {
-        const std::vector<rasm::PointCloudNode> &records = scan->file->getNodes();
+        const std::vector<rasm::PointCloudNode> &records = scan->nodes;
         const uint64_t pointBytes = scan->hasColors ? 12 : 8;
         nodes.resize(records.size());
         for (uint32_t n = 0; n < records.size(); ++n)
@@ -34,21 +34,6 @@ namespace viewer
             nodeOfTile[nodes[n].tile.index] = n;
         }
         nodes[0].shown = true;
-        for (uint32_t t = 0; t < (scan->web ? WEB_THREADS : BUILD_THREADS); ++t)
-            threads.emplace_back([this]()
-                                 { build(); });
-    }
-
-    ScanView::~ScanView()
-    {
-        scan->closing = true;
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            stop = true;
-        }
-        wake.notify_all();
-        for (std::thread &thread : threads)
-            thread.join();
     }
 
     void ScanView::update(const rasm::View &view, double seconds)
@@ -62,16 +47,12 @@ namespace viewer
 
         uint32_t loadCount = 0;
         const rasm::TileHandle *toLoad = streamer.getTilesToLoad(loadCount);
-        std::vector<BuildJob> ready;
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            for (uint32_t i = 0; i < loadCount; ++i)
-                queued.push_back(nodeOfTile[toLoad[i].index]);
-            ready.swap(built);
-        }
-        if (loadCount > 0)
-            wake.notify_all();
-        for (BuildJob &job : ready)
+        toRead.clear();
+        for (uint32_t i = 0; i < loadCount; ++i)
+            toRead.push_back(nodeOfTile[toLoad[i].index]);
+        reader.read(toRead);
+        reader.take(ready);
+        for (ReadNode &job : ready)
         {
             Node &node = nodes[job.node];
             if (job.read == node.failed)
@@ -84,7 +65,7 @@ namespace viewer
             for (rasm::MeshBuild &chunk : job.chunks)
             {
                 meshes.push_back(engine.createMesh(std::move(chunk)));
-                entities.push_back(engine.createEntity("scan node", meshes.back(), material, rasm::Transform{scan->file->getNodes()[job.node].center}));
+                entities.push_back(engine.createEntity("scan node", meshes.back(), material, rasm::Transform{scan->nodes[job.node].center}));
                 engine.setPointChunkLod(entities.back(), {.drawn = 0.0f});
             }
             // The streamer destroys content it no longer wants, and the node keeps what it had. A node without points, or
@@ -110,7 +91,7 @@ namespace viewer
         {
             if (!streamer.isTileDrawn(nodes[n].tile))
                 continue;
-            const rasm::PointCloudNode &record = scan->file->getNodes()[n];
+            const rasm::PointCloudNode &record = scan->nodes[n];
             drawnPoints += nodes[n].failed ? 0 : record.pointCount;
             rasm::PointChunkLod lod{.drawn = nodes[n].fade};
             for (uint32_t octant = 0; octant < 8; ++octant)
@@ -146,6 +127,11 @@ namespace viewer
         return failedNodes;
     }
 
+    bool ScanView::isWaiting() const
+    {
+        return reader.isWaiting();
+    }
+
     const rasm::TileStreamerStats &ScanView::getStats() const
     {
         return streamer.getStats();
@@ -155,7 +141,7 @@ namespace viewer
     void ScanView::want(uint32_t n)
     {
         Node &node = nodes[n];
-        const rasm::PointCloudNode &record = scan->file->getNodes()[n];
+        const rasm::PointCloudNode &record = scan->nodes[n];
         // One that was not wanted starts from nothing.
         if (node.lastWanted + 1 != updates)
             node.fade = 0.0f;
@@ -172,35 +158,6 @@ namespace viewer
             nodes[child].shown = refine;
             if (refine || (nodes[child].lastWanted + 1 == updates && nodes[child].fade > 0.0f))
                 want(child);
-        }
-    }
-
-    // Below the main thread, like RASM's own workers.
-    void ScanView::build()
-    {
-        rasm::lowerThreadPriority();
-        for (;;)
-        {
-            BuildJob job;
-            {
-                std::unique_lock<std::mutex> lock(mutex);
-                wake.wait(lock, [this]()
-                          { return stop || !queued.empty(); });
-                if (stop)
-                    return;
-                job.node = queued.front();
-                queued.pop_front();
-            }
-            try
-            {
-                job.read = buildNode(*scan, job.node, job.chunks);
-            }
-            catch (const std::exception &) // no memory for it
-            {
-                job.chunks.clear();
-            }
-            const std::lock_guard<std::mutex> lock(mutex);
-            built.push_back(std::move(job));
         }
     }
 }

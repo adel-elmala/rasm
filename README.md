@@ -7,7 +7,7 @@
 
 **A GPU-driven rendering engine for games, maps and visualization.**
 
-**[Try it in your browser: a map you can move and turn](https://adel-elmala.github.io/rasm/live/24_map_tiles.html)** · [a point cloud](https://adel-elmala.github.io/rasm/live/28_point_cloud.html) · [a glTF model](https://adel-elmala.github.io/rasm/live/40_web_model.html)<br>
+**[Try it in your browser: a map you can move and turn](https://adel-elmala.github.io/rasm/live/24_map_tiles.html)** · [a point cloud](https://adel-elmala.github.io/rasm/live/28_point_cloud.html) · [a glTF model](https://adel-elmala.github.io/rasm/live/40_web_model.html) · [open your own LiDAR scan](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)<br>
 <sub>In Chrome or Safari with WebGPU. The first visit takes a few seconds, while the browser compiles the shaders.</sub>
 
 [![CI](https://github.com/adel-elmala/rasm/actions/workflows/ci.yml/badge.svg)](https://github.com/adel-elmala/rasm/actions/workflows/ci.yml)
@@ -143,7 +143,7 @@ Every example can also run without a window and save a frame as a PNG:
 ./build/x64-debug/examples/02_gltf --headless --frames 120 --out frame.png
 ```
 
-**Have a LiDAR scan of your own?** `./build/x64-debug/apps/viewer/rasm_viewer scan.laz` opens it, or drop the file on its window. It also takes the web address of a COPC file. The viewer is [just starting](apps/viewer/README.md).
+**Have a LiDAR scan of your own?** `./build/x64-debug/apps/viewer/rasm_viewer scan.laz` opens it, or drop the file on its window. It also takes the web address of a COPC file, and it runs [in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html). The viewer is [just starting](apps/viewer/README.md).
 
 ## Using RASM in your project
 
