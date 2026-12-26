@@ -548,7 +548,7 @@
 <table>
   <tr><th>Slot</th><th>Name</th><th>Holds</th></tr>
   <tr><td><var>buffer(0)</var></td><td><code>PUSH_CONSTANTS_INDEX</code></td><td>the push constants: a slot of <code>CONSTANT_SLOT_BYTES</code> in the command buffer's constant ring (<code>takeConstantSlot</code>), written by <code>pushConstants</code></td></tr>
-  <tr><td><var>buffer(1)</var></td><td><code>DRAW_CONSTANTS_INDEX</code></td><td><code>DrawConstants</code>: the draw's index in its indirect call. <code>drawIndexedIndirect</code> draws one record at a time, each with its own slot; a direct draw reads zeros</td></tr>
+  <tr><td><var>buffer(1)</var></td><td><code>DRAW_CONSTANTS_INDEX</code></td><td><code>DrawConstants</code>: the draw's index in its indirect call. <code>drawIndexedIndirect</code> draws one record at a time, and points each at its number in a ready-made table; a direct draw reads zeros</td></tr>
   <tr><td><var>buffer(2)</var></td><td><code>BINDLESS_TABLES_INDEX</code></td><td><code>BindlessTables</code>: the addresses of the device's tables of texture and sampler IDs (<code>getBindlessTables</code>)</td></tr>
 </table>
 </div>
@@ -599,7 +599,7 @@
 
 <h3 id="draw-slots">Draw slots and mesh shaders</h3>
 
-<p>Metal has no <code>drawIndexedIndirectCount</code>: <code>DeviceFacts::indirectDrawCount</code> is false. Metal has indirect command buffers, but a compute pass must write their draws first, and RASM records its draws inside a render pass, where no compute runs. So the scene is drawn by draw slots, as on <a href="webgpu.html">WebGPU</a>: the cull writes one record for each LOD of each slot, and the CPU draws every record (<code>MetalCommandBuffer::drawIndexedIndirect</code>). The shaders' part is under <samp>RASM_DRAW_SLOTS</samp>.</p>
+<p>Metal has no <code>drawIndexedIndirectCount</code>: <code>DeviceFacts::indirectDrawCount</code> is false. Metal has indirect command buffers, but a compute pass must write their draws first, and RASM records its draws inside a render pass, where no compute runs. So the scene is drawn by draw slots, as on <a href="webgpu.html">WebGPU</a>: the cull writes up to one record for each LOD of each slot, and the CPU draws every record (<code>MetalCommandBuffer::drawIndexedIndirect</code>). The shaders' part is under <samp>RASM_DRAW_SLOTS</samp>.</p>
 
 <p>Metal also has mesh shaders, which need no count: one mesh draw covers a run with many materials. <code>MeshletPath::AUTO</code> uses them, and a LOD with few meshlets stays in its draw slot. On an M4 Pro, <samp>18_meshlets</samp> with every mesh at LOD 0 takes 5.72 ms of GPU time with mesh shaders and 7.75 ms without. With LODs the two are close: 3.20 and 3.34 ms. RASM has no measurement of an M1 or M2, so an application for those should also try <code>MeshletPath::OFF</code>.</p>
 
