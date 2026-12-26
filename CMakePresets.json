@@ -70,7 +70,7 @@
         {
             "name": "web",
             "displayName": "Web page, Release",
-            "description": "rasm::renderer on the browser's WebGPU, through Emscripten: run its emsdk_env first.",
+            "description": "The renderer and the AssetLoader on the browser's WebGPU, through Emscripten: run its emsdk_env first.",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
             "cacheVariables": {

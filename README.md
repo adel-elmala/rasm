@@ -205,7 +205,7 @@ int main()
 
 ## Examples
 
-The [`examples/`](examples) folder has 40 programs, each built around one feature. Some highlights:
+The [`examples/`](examples) folder has 41 programs, each built around one feature. Some highlights:
 
 | Example | Shows |
 |---|---|
@@ -224,6 +224,7 @@ The [`examples/`](examples) folder has 40 programs, each built around one featur
 | [`27_cad_views`](examples/27_cad_views) | Orthographic CAD views with grids and dimensions |
 | [`29_point_streaming`](examples/29_point_streaming) | An 8M-point LiDAR scan streamed under a memory budget |
 | [`30_glyphs`](examples/30_glyphs) | A vector field drawn with instanced arrows and streamlines |
+| [`40_web_model`](examples/40_web_model) | A web page that fetches a glTF model and draws it |
 
 ## Documentation
 

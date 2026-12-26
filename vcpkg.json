@@ -2,10 +2,7 @@
     "name": "rasm",
     "version": "0.2.0",
     "dependencies": [
-        {
-            "name": "vulkan-headers",
-            "platform": "!emscripten"
-        },
+        "vulkan-headers",
         "glm",
         {
             "name": "sdl3",
@@ -22,32 +19,17 @@
         },
         "stb",
         "spdlog",
-        {
-            "name": "tinygltf",
-            "platform": "!emscripten"
-        },
-        {
-            "name": "tinyobjloader",
-            "platform": "!emscripten"
-        },
+        "tinygltf",
+        "tinyobjloader",
         "meshoptimizer",
-        {
-            "name": "ktx",
-            "platform": "!emscripten"
-        },
+        "ktx",
         {
             "name": "doctest",
             "platform": "!emscripten"
         },
         "earcut-hpp",
-        {
-            "name": "laszip",
-            "platform": "!emscripten"
-        },
-        {
-            "name": "nlohmann-json",
-            "platform": "!emscripten"
-        },
+        "laszip",
+        "nlohmann-json",
         "zlib"
     ],
     "features": {

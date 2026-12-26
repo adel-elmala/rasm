@@ -428,3 +428,59 @@ TEST_CASE("a load dropped while its next step waits gives back what its first st
     settle();
     CHECK_FALSE(nextRan);
 }
+
+TEST_CASE("a pool of no threads runs one job per runNext, children first")
+{
+    WorkerPool pool(0, UINT64_MAX, "test");
+    Order order;
+    pool.push({.run = [&order, &pool]()
+               {
+                   order.add(1);
+                   pool.pushChild([&order]()
+                                  { order.add(2); });
+               }});
+    pool.push({.run = [&order]()
+               { order.add(3); }});
+    CHECK(order.get().empty());
+    CHECK(pool.runNext());
+    CHECK(order.get() == std::vector<int>{1});
+    CHECK(pool.runNext());
+    CHECK(pool.runNext());
+    CHECK_FALSE(pool.runNext());
+    CHECK(order.get() == std::vector<int>{1, 2, 3});
+    CHECK(pool.stats().running == 0);
+}
+
+TEST_CASE("a pool of no threads waits for a completion by running jobs, and stops at the budget")
+{
+    WorkerPool pool(0, 1000, "test");
+    std::vector<std::shared_ptr<LoadTicket>> tickets;
+    for (int i = 0; i < 2; ++i)
+    {
+        auto ticket = std::make_shared<LoadTicket>();
+        tickets.push_back(ticket);
+        pool.push({.run = [&pool, ticket]()
+                   { pool.pushChild([&pool, ticket]()
+                                    { pool.finishLoad(*ticket); }); },
+                   .bytes = 600,
+                   .ticket = ticket});
+    }
+    pool.waitForCompletion(0);
+    CHECK(tickets[0]->state == LoadState::DONE);
+    CHECK(tickets[1]->state == LoadState::RUNNING);
+    pool.waitForCompletion(1); // the first load still holds its bytes
+    CHECK(tickets[1]->state == LoadState::RUNNING);
+    pool.releaseBytes(pool.dropLoad(*tickets[0]));
+    pool.waitForCompletion(1);
+    CHECK(tickets[1]->state == LoadState::DONE);
+}
+
+TEST_CASE("a pool with threads runs nothing in runNext")
+{
+    WorkerPool pool(1, UINT64_MAX, "test");
+    Gate gate;
+    pool.push({.run = gate.job()});
+    pool.push({.run = []() {}});
+    CHECK_FALSE(pool.runNext());
+    gate.open();
+}

@@ -4,10 +4,7 @@
 #include "rasm/renderer.h"
 
 #include "exampleArgs.h"
-
-#if defined(__EMSCRIPTEN__)
-#include <emscripten/em_js.h>
-#endif
+#include "webPage.h"
 
 #include <cmath>
 #include <cstdint>
@@ -19,10 +16,6 @@
 // one material each, and a sun. It renders two views of the tile into an offscreen image, a 3D view and a top-down
 // map in the corner, and writes frame --frames (60) to --out (frame.png). The renderer has no window to show, so it
 // always runs like --headless. The web preset builds it into a page, where it draws into a canvas.
-
-#if defined(__EMSCRIPTEN__)
-EM_JS(void, clearStatus, (), { document.getElementById("status").textContent = ""; });
-#endif
 
 namespace
 {
@@ -173,7 +166,7 @@ int main(int argc, char **argv)
     if (!renderer.running())
         return 1;
 #if defined(__EMSCRIPTEN__)
-    clearStatus();
+    setPageStatus("");
 #endif
 
     const rasm::SceneHandle scene = renderer.createScene();

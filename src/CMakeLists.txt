@@ -2,9 +2,7 @@
 # The Vulkan headers come from vcpkg, at the version volk is generated for, so volk, VMA, vk-bootstrap and RASM see one
 # header version. Nothing links the Vulkan loader: volk loads it at run time (D24), so the SDK is not needed to build.
 # ktxImage.cpp names Vulkan formats, so every build with the loaders needs the headers.
-if (NOT EMSCRIPTEN)
-    find_package(VulkanHeaders CONFIG REQUIRED)
-endif()
+find_package(VulkanHeaders CONFIG REQUIRED)
 if (RASM_VULKAN)
     # Without this, volk's config adds the SDK's headers (VULKAN_SDK) to its targets.
     set(VOLK_PULL_IN_VULKAN OFF)
@@ -25,12 +23,16 @@ find_package(ZLIB REQUIRED)
 # rasm::rasm's: the SDL platform and the file loaders.
 if (NOT EMSCRIPTEN)
     find_package(SDL3 CONFIG REQUIRED)
-    find_package(tinyobjloader CONFIG REQUIRED)
-    find_package(Ktx CONFIG REQUIRED)
-    find_package(laszip REQUIRED)
-    find_package(nlohmann_json CONFIG REQUIRED)
-    find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
 endif()
+find_package(tinyobjloader CONFIG REQUIRED)
+find_package(Ktx CONFIG REQUIRED)
+if (EMSCRIPTEN)
+    # KTX passes its own page's link options on to every program: a 96 KB stack, another allocator, WebGL emulation.
+    set_property(TARGET KTX::ktx PROPERTY INTERFACE_LINK_OPTIONS "")
+endif()
+find_package(laszip REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+find_path(TINYGLTF_INCLUDE_DIRS "tiny_gltf.h" REQUIRED)
 if (RASM_IMGUI)
     find_package(imgui CONFIG REQUIRED)
 endif()
@@ -56,12 +58,10 @@ add_library(rasm_renderer STATIC)
 add_library(rasm::renderer ALIAS rasm_renderer)
 set_target_properties(rasm_renderer PROPERTIES EXPORT_NAME renderer)
 set(rasm_targets rasm_renderer)
-# Emscripten builds the renderer alone.
-if (NOT EMSCRIPTEN)
-    add_library(rasm STATIC)
-    add_library(rasm::rasm ALIAS rasm)
-    list(APPEND rasm_targets rasm)
-endif()
+# For a page rasm::rasm is the AssetLoader without the Engine and SDL.
+add_library(rasm STATIC)
+add_library(rasm::rasm ALIAS rasm)
+list(APPEND rasm_targets rasm)
 
 # Every header in include/ is public and installed, so a new one needs no list entry. The C API's header belongs to its
 # shared libraries.
@@ -226,28 +226,30 @@ endif()
 if (NOT EMSCRIPTEN)
     target_sources(rasm PRIVATE
         "engine.cpp"
-        "thirdparty_loaders_impl.cpp"
         "platform/sdlPlatform.cpp"
-        "assets/assetLoader.cpp"
-        "assets/fontLoad.cpp"
-        "assets/pointCloudLoad.cpp"
-        "assets/meshLoad.cpp"
-        "assets/materialImport.cpp"
-        "assets/textureLoad.cpp"
-        "assets/environmentLoad.cpp"
-        "assets/environmentImage.cpp"
-        "assets/meshImport.cpp"
-        "assets/gltfAccessor.cpp"
-        "assets/animationImport.cpp"
-        "assets/morphImport.cpp"
-        "assets/skinImport.cpp"
-        "assets/ktxImage.cpp"
-        "assets/cookedMesh.cpp"
-        "assets/cookedAssets.cpp"
-        "assets/sceneFile.cpp"
-        "assets/sceneFormat.cpp"
     )
 endif()
+target_sources(rasm PRIVATE
+    "thirdparty_loaders_impl.cpp"
+    "assets/assetLoader.cpp"
+    "assets/fontLoad.cpp"
+    "assets/pointCloudLoad.cpp"
+    "assets/meshLoad.cpp"
+    "assets/materialImport.cpp"
+    "assets/textureLoad.cpp"
+    "assets/environmentLoad.cpp"
+    "assets/environmentImage.cpp"
+    "assets/meshImport.cpp"
+    "assets/gltfAccessor.cpp"
+    "assets/animationImport.cpp"
+    "assets/morphImport.cpp"
+    "assets/skinImport.cpp"
+    "assets/ktxImage.cpp"
+    "assets/cookedMesh.cpp"
+    "assets/cookedAssets.cpp"
+    "assets/sceneFile.cpp"
+    "assets/sceneFormat.cpp"
+)
 
 # Dear ImGui: the UI renderer, the RASM window and its input from RASM's InputEvents. PUBLIC, so the application's ImGui calls use the same
 # static library and context as RASM's, and RASM_IMGUI tells its code that the UI exists.
@@ -281,15 +283,19 @@ target_link_libraries(rasm_renderer PRIVATE meshoptimizer::meshoptimizer)
 # The export writes PNG and EXR files a band at a time through deflate (src/renderer/imageWriter.cpp).
 target_link_libraries(rasm_renderer PRIVATE ZLIB::ZLIB)
 
+target_link_libraries(rasm PUBLIC rasm_renderer)
+# ktxImage.cpp names Vulkan formats (vulkan_core.h); rasm_renderer's PRIVATE Vulkan::Headers does not reach rasm.
+target_link_libraries(rasm PRIVATE Vulkan::Headers)
+target_link_libraries(rasm PRIVATE tinyobjloader::tinyobjloader)
+target_link_libraries(rasm PRIVATE KTX::ktx)
+target_link_libraries(rasm PRIVATE laszip::laszip)
+target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
+if (EMSCRIPTEN)
+    # A page's program ends at a throw, so a damaged file must fail without one (parseSceneFile does the same).
+    target_compile_definitions(rasm PRIVATE TINYGLTF_NOEXCEPTION)
+endif()
 if (NOT EMSCRIPTEN)
-    target_link_libraries(rasm PUBLIC rasm_renderer)
-    # ktxImage.cpp names Vulkan formats (vulkan_core.h); rasm_renderer's PRIVATE Vulkan::Headers does not reach rasm.
-    target_link_libraries(rasm PRIVATE Vulkan::Headers)
-    target_link_libraries(rasm PRIVATE tinyobjloader::tinyobjloader)
     target_link_libraries(rasm PRIVATE SDL3::SDL3)
-    target_link_libraries(rasm PRIVATE KTX::ktx)
-    target_link_libraries(rasm PRIVATE laszip::laszip)
-    target_link_libraries(rasm PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 # Library configuration macros live here, never in a .cpp (B2). PUBLIC so every consumer that

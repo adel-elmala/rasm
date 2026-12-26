@@ -49,7 +49,8 @@ namespace rasm
     // A fixed set of threads that run jobs from two queues: the jobs a running job spawned first (so a started load
     // finishes before new ones start), then the loads in order. A load starts only when its bytes fit in the budget
     // next to what the started loads hold, or when nothing is held. No job waits for another: a load that splits into
-    // child jobs is finished by the last of them.
+    // child jobs is finished by the last of them. A pool of no threads (a web page has none) runs its jobs on the caller's:
+    // one per runNext, or as many as waitForCompletion needs.
     class WorkerPool
     {
     public:
@@ -66,10 +67,12 @@ namespace rasm
         uint64_t                                completions() const;
         void                                    waitForCompletion(uint64_t seen);
         WorkerPoolStats                         stats() const;
+        bool                                    runNext();
         void                                    shutdown();
 
     private:
         void                                    work(uint32_t index);
+        bool                                    take(std::function<void()>& run, std::vector<WorkerJob>& dropped);
 
         mutable std::mutex                      mutex;
         std::condition_variable                 wake;

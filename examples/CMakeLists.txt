@@ -1,19 +1,22 @@
 include(RasmExample)
 
-# The web preset has the renderer alone, so one example: a page (21_renderer.html) that fetches the WGSL shader pack
-# beside it. The program waits for the GPU and for the next frame, so the browser must be able to suspend it: JSPI, or
+# The web preset's examples are pages: 21_renderer.html, the renderer alone, and 40_web_model.html, which also fetches a
+# model and loads it. Both fetch the WGSL shader pack beside them (page.html). The program waits for the GPU and for the next frame, so the browser must be able to suspend it: JSPI, or
 # ASYNCIFY for a browser without it, which makes the program larger.
 if (EMSCRIPTEN)
     set(RASM_WEB_SUSPEND JSPI CACHE STRING "How a page's program waits: JSPI or ASYNCIFY")
     rasm_add_example(21_renderer rasm::renderer)
-    set_target_properties(21_renderer PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/21_renderer/page.html")
+    rasm_add_example(40_web_model)
     # EXIT_RUNTIME tells the page when main returned, which it only does when something failed. Asyncify saves the
     # suspended calls in a stack of its own, 4 KB by default.
-    if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
-        target_link_options(21_renderer PRIVATE -sASYNCIFY_STACK_SIZE=65536)
-    endif()
-    target_link_options(21_renderer PRIVATE -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
-                                            -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/21_renderer/page.html")
+    foreach (page 21_renderer 40_web_model)
+        set_target_properties(${page} PROPERTIES SUFFIX ".html" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
+        if (RASM_WEB_SUSPEND STREQUAL "ASYNCIFY")
+            target_link_options(${page} PRIVATE -sASYNCIFY_STACK_SIZE=65536)
+        endif()
+        target_link_options(${page} PRIVATE -s${RASM_WEB_SUSPEND}=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB
+                                            -sEXPORTED_RUNTIME_METHODS=FS,addRunDependency,removeRunDependency --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/page.html")
+    endforeach()
     return()
 endif()
 
@@ -51,6 +54,7 @@ rasm_add_example(36_animation_player)
 rasm_add_example(37_attachments)
 rasm_add_example(38_particles)
 rasm_add_example(39_decals)
+rasm_add_example(40_web_model)
 # Loads a package its build cooks with rasm-cook (rasm_cook_assets): build/<preset>/examples/cooked, which any example
 # also loads with --cooked <dir>. QUALITY fast keeps the cook short; a game ships with the default quality.
 if (TARGET rasm::cook)
