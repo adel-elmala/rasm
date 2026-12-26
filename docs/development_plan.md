@@ -97,7 +97,7 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] **The decision** (2026-12-26): go on, Chrome first and then Safari.
 - [x] A CI job that draws the page in headless Chrome and compares the frame with the native program's (`tools/web_test.py`). **[CI]**
 - [x] Assets loaded from URLs in a page (`examples/40_web_model`): the page fetches them into the in-memory file system, and the `AssetLoader` loads them on the main thread, jobs for about 4 ms a frame, at least one.
-- [ ] Reads without a wait (`P43`).
+- [x] Reads without a wait (`P43`): a buffer is mapped right after the submit that writes it. The CPU work of example 21 in Chrome went from 1.3 to 0.9 ms a frame.
 - [ ] A tile budget that counts textures (`D86`).
 - [ ] Three live examples on the docs site: a glTF model, a map, a point cloud.
 - [ ] Safari:

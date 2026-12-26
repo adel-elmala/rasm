@@ -45,10 +45,15 @@ namespace rasm::rhi
                 return false;
             }
         }
+        for (uint32_t i = 0; i < desc.commandBufferCount; ++i)
+            static_cast<WebGPUCommandBuffer *>(desc.commandBuffers[i])->endMappings();
         if (desc.commandBufferCount > 0)
             wgpuQueueSubmit(device.getWGPUQueue(), desc.commandBufferCount, commandBuffers);
         for (uint32_t i = 0; i < desc.commandBufferCount; ++i)
+        {
             wgpuCommandBufferRelease(commandBuffers[i]);
+            static_cast<WebGPUCommandBuffer *>(desc.commandBuffers[i])->beginMappings();
+        }
 
         if (desc.signalFence != nullptr)
         {

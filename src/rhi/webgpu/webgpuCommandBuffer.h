@@ -69,6 +69,8 @@ namespace rasm::rhi
         void                        setPassTextures(const PassTextures& passTextures) override;
         void                        setMaterialTextures(Texture* const* textures, uint32_t count) override;
         WGPUCommandBuffer           takeFinished();
+        void                        endMappings();              // of the buffers it writes and the host reads, around its submit
+        void                        beginMappings();
 
     private:
         bool                        setDrawState();
@@ -77,6 +79,7 @@ namespace rasm::rhi
         void                        bindGroup(uint32_t index, WGPUBindGroup group, const uint32_t* offsets, uint32_t offsetCount);
         void                        endComputePass();
         void                        releaseEncoder();
+        void                        addReadTarget(WebGPUBuffer* buffer);
 
         WebGPUDevice&               device;
         std::string                 name;
@@ -115,6 +118,7 @@ namespace rasm::rhi
         bool                        viewportSet         = false;
         bool                        scissorSet          = false;
         std::vector<WebGPUQueryPool*> timestampPools;               // written since begin(), resolved in end()
+        std::vector<WebGPUBuffer*>  readTargets;                    // hostReadable buffers copied into since begin()
         bool                        warnedTimestampInPass = false;
         bool                        warnedIndirectCount = false;
     };
