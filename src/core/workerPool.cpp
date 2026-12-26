@@ -113,6 +113,13 @@ namespace rasm
     // Returns once a load finished after completions() returned seen, or after a short time, so the caller looks again.
     void WorkerPool::waitForCompletion(uint64_t seen)
     {
+        if (threads.empty())
+        {
+            while (completions() == seen && runNext())
+            {
+            }
+            return;
+        }
         std::unique_lock lock(mutex);
         completed.wait_for(lock, std::chrono::milliseconds(100), [&]()
                            { return completionCount != seen || stopping; });
@@ -148,6 +155,54 @@ namespace rasm
         }
     }
 
+    // Under the lock: the next job that may start, children first. False when there is none.
+    bool WorkerPool::take(std::function<void()> &run, std::vector<WorkerJob> &dropped)
+    {
+        if (!children.empty())
+        {
+            run = std::move(children.front());
+            children.pop_front();
+            return true;
+        }
+        // A dropped load's job never runs, and what its earlier steps held goes back now.
+        while (!loads.empty() && loads.front().ticket && loads.front().ticket->cancelled)
+        {
+            bytes -= std::min(bytes, loads.front().ticket->bytes.exchange(0));
+            dropped.push_back(std::move(loads.front()));
+            loads.pop_front();
+        }
+        // The bytes a load's earlier steps hold do not hold back its next step, or a load bigger than the
+        // budget would wait for itself.
+        const uint64_t own = !loads.empty() && loads.front().ticket ? loads.front().ticket->bytes.load() : 0;
+        if (loads.empty() || (bytes != own && bytes + loads.front().bytes > budget))
+            return false;
+        WorkerJob &job = loads.front();
+        bytes += job.bytes;
+        peakBytes = std::max(peakBytes, bytes);
+        if (job.ticket)
+            job.ticket->bytes += job.bytes;
+        run = std::move(job.run);
+        loads.pop_front();
+        return true;
+    }
+
+    // Runs one job of a pool of no threads. False when none may start, and always when the pool has threads.
+    bool WorkerPool::runNext()
+    {
+        std::function<void()> run;
+        std::vector<WorkerJob> dropped;
+        {
+            std::lock_guard lock(mutex);
+            if (!threads.empty() || !take(run, dropped))
+                return false;
+            ++running;
+        }
+        run();
+        std::lock_guard lock(mutex);
+        --running;
+        return true;
+    }
+
     void WorkerPool::work([[maybe_unused]] uint32_t index) // only Tracy shows it
     {
 #if defined(TRACY_ENABLE)
@@ -166,33 +221,8 @@ namespace rasm
                 {
                     if (stopping)
                         return;
-                    if (!children.empty())
-                    {
-                        run = std::move(children.front());
-                        children.pop_front();
+                    if (take(run, dropped))
                         break;
-                    }
-                    // A dropped load's job never runs, and what its earlier steps held goes back now.
-                    while (!loads.empty() && loads.front().ticket && loads.front().ticket->cancelled)
-                    {
-                        bytes -= std::min(bytes, loads.front().ticket->bytes.exchange(0));
-                        dropped.push_back(std::move(loads.front()));
-                        loads.pop_front();
-                    }
-                    // The bytes a load's earlier steps hold do not hold back its next step, or a load bigger than the
-                    // budget would wait for itself.
-                    const uint64_t own = !loads.empty() && loads.front().ticket ? loads.front().ticket->bytes.load() : 0;
-                    if (!loads.empty() && (bytes == own || bytes + loads.front().bytes <= budget))
-                    {
-                        WorkerJob &job = loads.front();
-                        bytes += job.bytes;
-                        peakBytes = std::max(peakBytes, bytes);
-                        if (job.ticket)
-                            job.ticket->bytes += job.bytes;
-                        run = std::move(job.run);
-                        loads.pop_front();
-                        break;
-                    }
                     wake.wait(lock);
                 }
                 ++running;

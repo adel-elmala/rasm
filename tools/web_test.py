@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Run example 21's web page in headless Chrome and compare its frame with the native program's.
+"""Run an example's web page in headless Chrome and compare its frame with the native program's.
 
-    python tools/web_test.py                                          # the Mac's or PC's GPU
+    python tools/web_test.py                                          # 21_renderer, on the Mac's or PC's GPU
+    python tools/web_test.py --example 40_web_model                   # the page that fetches a model
     python tools/web_test.py --lavapipe --pack <file> --reference <png>   # CI: Chrome on lavapipe (Linux)
 
 The page comes from the web preset (build/web/examples), its shaders from a WGSL shader pack, and the reference is frame
---frames of the native 21_renderer (--headless --frames N --out <png>), made here when --reference names none. The page
-is served by this script, which adds the run's arguments to it; the program then renders its frames and exits as a
-headless native run does, and the page sends back frame N, what its canvas showed then, and the console's text. The test
-fails when the program does not exit with 0, when anything warns or fails in the console, when WebGPU reports an error,
-or when more than --max-pixels percent of the pixels of the frame or of the canvas differ by more than --threshold in a
-channel. Both programs draw whole meshes (--no-lods): a page rounds differently when it simplifies one.
+--frames of the native example (--headless --wait-for-loads --no-lods --frames N --out <png>), made here when --reference
+names none. This script serves the page and the repo's assets/, and adds the run's arguments to the page; the program
+then renders its frames and exits as a headless native run does, and the page sends back frame N, what its canvas showed
+then, and the console's text. The test fails when the program does not exit with 0, when anything warns or fails in the
+console, when WebGPU reports an error, or when more than --max-pixels percent of the pixels of the frame or of the canvas
+differ by more than --threshold in a channel. Both programs draw whole meshes (--no-lods): a page rounds differently when
+it simplifies one.
 
 Chrome runs with a profile of its own, in a temporary folder.
 """
@@ -27,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -98,6 +101,9 @@ class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/")
         file = self.server.files.get(name)
+        if file is None and name.startswith("assets/"):
+            file = (ROOT / urllib.parse.unquote(name)).resolve()
+            file = file if file.is_file() and file.is_relative_to(ROOT / "assets") else None
         if file is None:
             self.send_error(404)
             return
@@ -176,8 +182,9 @@ def find_chrome(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with 21_renderer.html")
-    parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and 21_renderer")
+    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "40_web_model"])
+    parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
+    parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
     parser.add_argument("--reference", type=pathlib.Path, help="the native program's frame (default: rendered here on its WebGPU backend)")
     parser.add_argument("--frames", type=int, default=30)
@@ -196,15 +203,15 @@ def main():
     reference = args.reference
     if reference is None:
         reference = args.out / "native.png"
-        subprocess.run([str(examples / "21_renderer"), "--backend", "webgpu", "--headless", "--no-lods", "--frames", str(args.frames), "--out", str(reference)],
+        subprocess.run([str(examples / args.example), "--backend", "webgpu", "--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames), "--out", str(reference)],
                        check=True, stdout=subprocess.DEVNULL)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
-    server.files = {file.name: file for file in args.page.glob("21_renderer.*")}
+    server.files = {file.name: file for file in args.page.glob(f"{args.example}.*")}
     server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
-    server.arguments = ["--headless", "--no-lods", "--frames", str(args.frames), "--out", "/frame.png"]
+    server.arguments = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames), "--out", "/frame.png"]
     server.results, server.done = {}, threading.Event()
-    if "21_renderer.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
+    if f"{args.example}.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
         sys.exit("The page or its shader pack is missing: build the web preset, and a native build with RASM_WEBGPU for the pack.")
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -212,7 +219,7 @@ def main():
     if args.lavapipe:
         flags += ["--enable-features=Vulkan", "--use-vulkan=native", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, open(args.out / "chrome.log", "wb") as log:
-        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *flags, f"http://localhost:{server.server_address[1]}/21_renderer.html"],
+        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *flags, f"http://localhost:{server.server_address[1]}/{args.example}.html"],
                                   stdout=log, stderr=log, env=os.environ)
         try:
             end = time.monotonic() + args.timeout

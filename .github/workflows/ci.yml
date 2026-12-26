@@ -456,13 +456,16 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/check_install.py --preset linux-release --ctypes --validation
 
-      # For the web-chrome job: the page's shaders, and the frame the page must draw, from the same driver.
-      - name: Cook the page's shaders and draw its reference
+      # For the web-chrome job: the pages' shaders, and the frame each must draw, from the same driver.
+      - name: Cook the pages' shaders and draw their references
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p build/web-inputs
           $(find build/linux-release -name rasm-cook -type f -perm -u+x | head -1) shaders --shaders shaders --target wgsl --out build/web-inputs/shaders.wgsl.rpak
-          VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) build/linux-release/examples/21_renderer --backend vulkan --headless --no-lods --frames 30 --out "$PWD/build/web-inputs/native.png"
+          export VK_DRIVER_FILES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          for example in 21_renderer 40_web_model; do
+            build/linux-release/examples/$example --backend vulkan --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/$example.png"
+          done
 
       - name: Upload them
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -508,7 +511,7 @@ jobs:
           "$HOME/emsdk/emsdk" install "$EMSDK_VERSION"
           "$HOME/emsdk/emsdk" activate "$EMSDK_VERSION"
 
-      # Not cached: the renderer needs only a few small packages here.
+      # Not cached: a page needs only a few small packages.
       - name: Set up vcpkg
         run: |
           root="$HOME/vcpkg"
@@ -534,7 +537,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-pages
-          path: build/web*/examples/21_renderer.*
+          path: |
+            build/web*/examples/21_renderer.*
+            build/web*/examples/40_web_model.*
           retention-days: 3
 
   # The page in headless Chrome, on lavapipe: a runner has no GPU, and Chrome's own SwiftShader has too few texture
@@ -570,11 +575,15 @@ jobs:
           path: build/web-inputs
 
       - name: Draw the page in Chrome with JSPI
-        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/jspi
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/21_renderer.png --out build/web-test/jspi
+
+      - name: Draw the page that fetches a model
+        if: ${{ !cancelled() }}
+        run: python3 tools/web_test.py --example 40_web_model --lavapipe --timeout 600 --page build/web/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/40_web_model.png --out build/web-test/model
 
       - name: Draw the page in Chrome with Asyncify
         if: ${{ !cancelled() }}
-        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/native.png --out build/web-test/asyncify
+        run: python3 tools/web_test.py --lavapipe --timeout 600 --page build/web-asyncify/examples --pack build/web-inputs/shaders.wgsl.rpak --reference build/web-inputs/21_renderer.png --out build/web-test/asyncify
 
       - name: Upload the page's frames
         if: ${{ failure() }}
