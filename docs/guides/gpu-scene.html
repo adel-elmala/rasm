@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GPU Scene Tables · RASM</title>
-<meta name="description" content="The GPU scene tables (geometry, material, instance, draw lists), how an entity gets its rows and joins the draw lists, syncGpuScene step by step, and the runs by alpha mode and cull mode.">
-<meta name="rasm-sources" content="src/renderer/animation.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/geometryPool.h src/renderer/geometryPool.cpp src/renderer/uberMaterialTypes.h shaders/lib/core.slang src/renderer/renderer.cpp include/rasm/renderer.h src/scene/entity.cpp src/scene/scene.cpp src/scene/transform.cpp src/assets/material.cpp src/assets/mesh.cpp include/rasm/types.h include/rasm/scene.h include/rasm/mesh.h include/rasm/transform.h shaders/passes/cull.slang shaders/passes/rasm.slang src/assets/meshLod.cpp src/assets/meshLod.h src/renderer/inspector.cpp">
+<meta name="description" content="The GPU scene tables (geometry, material, instance, draw lists), how an entity gets its rows and joins the draw lists, syncGpuScene step by step, one moved entity followed through both frame slots, and the runs of a draw list.">
+<meta name="rasm-sources" content="src/renderer/animation.cpp src/renderer/gpuScene.h src/renderer/gpuScene.cpp src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/geometryPool.h src/renderer/geometryPool.cpp src/renderer/uberMaterialTypes.h shaders/lib/core.slang src/renderer/renderer.cpp include/rasm/renderer.h src/scene/entity.cpp src/scene/scene.cpp src/scene/transform.cpp src/assets/material.cpp src/assets/mesh.cpp include/rasm/types.h include/rasm/scene.h include/rasm/mesh.h include/rasm/transform.h shaders/passes/cull.slang shaders/passes/rasm.slang src/assets/meshLod.cpp src/assets/meshLod.h src/renderer/inspector.cpp src/core/rangeAllocator.h src/renderer/renderSpace.cpp src/renderer/lightClusters.cpp src/renderer/decals.cpp src/renderer/shaderCompiler.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -33,7 +33,12 @@
 <p class="eyebrow">Engine tour</p>
 <h1>The GPU scene tables</h1>
 <p class="lead">The scene lives on the GPU as a few tables of fixed-size rows. A draw names an instance row, and the instance row names a geometry row and a material row. The CPU changes a row only when something changed, and <code>syncGpuScene</code> uploads the changed rows once per frame.</p>
-<p>This is stop 3 of the engine tour, after <a href="big-picture.html">the big picture</a> and <a href="frame-loop.html">one frame</a>. It shows RASM's tables and how the objects you create get into them. Why a renderer keeps its scene on the GPU like this is in <a href="gpu-driven.html">GPU-driven rendering and indirect draws</a>.</p>
+<p>This is stop 3 of the engine tour, after <a href="big-picture.html">the big picture</a> and <a href="frame-loop.html">one frame</a>.</p>
+
+<div class="before">
+  <p><b>This page answers</b> You create or move an entity. Which bytes change on the GPU, in which buffer, and in which frame?</p>
+  <p><b>Read first</b> <a href="gpu-driven.html">GPU-driven rendering</a> (why the scene lives on the GPU) and <a href="frames-in-flight.html">Frames in flight</a> (why there are two frame slots).</p>
+</div>
 
 <div class="legend">
   <span><i class="cpu"></i>CPU work</span>
@@ -46,9 +51,9 @@
   <ul>
     <li>Engine-wide tables: <b>geometry</b> (one row per sub-mesh), <b>material</b> (one row per material), <b>instance</b> (one row per entity × sub-mesh). Per scene: a <b>draw list</b> of <code>DrawInfo</code>.</li>
     <li>An entity gets its instance rows once its mesh is loaded. It joins the draw lists once every texture it uses is loaded. Nothing is drawn half-loaded.</li>
-    <li><code>syncGpuScene</code> runs once per frame, after the fence wait. It gives rows to new entities, rebuilds the draw lists that changed, and uploads this frame slot's dirty rows.</li>
-    <li>A draw list is sorted into up to 7 <b>runs</b> by alpha mode and cull mode, because the pipeline and the cull mode are set per indirect draw.</li>
-    <li>A row's cull mode comes from its material (<code>doubleSided</code>) and the sign of its matrix's determinant.</li>
+    <li>A table that the CPU rewrites has one buffer per frame slot. <code>syncGpuScene</code> writes only this frame's slot, after the fence wait.</li>
+    <li>A changed row goes to both slots, each in its own frame. A moved row is written once more when the entity stops, because it also holds the motion.</li>
+    <li>A draw list is sorted into at most 10 <b>runs</b>, because the pipeline and the cull mode are set per indirect draw.</li>
   </ul>
 </div>
 
@@ -79,11 +84,11 @@
     <rect x="280" y="134" width="220" height="104" rx="4" class="mem"/>
     <rect x="280" y="134" width="220" height="104" rx="4" class="hot"/>
     <text x="292" y="152" class="mono title">row 3</text>
-    <text x="292" y="169" class="mono">worldMatrix</text>
+    <text x="292" y="169" class="mono">world</text>
     <text x="292" y="184" class="mono">normalMatrix</text>
     <text x="292" y="199" class="mono">geometryIndex = 7</text>
     <text x="292" y="214" class="mono">materialIndex = 2</text>
-    <text x="292" y="229" class="mono small">previousWorld, animationRow</text>
+    <text x="292" y="229" class="mono small">previousWorld, flags …</text>
     <rect x="280" y="242" width="220" height="24" rx="4" class="mem"/><text x="292" y="258" class="mono">row 4</text>
     <text x="280" y="284" class="small">InstanceData, 164 B</text>
 
@@ -126,7 +131,7 @@
   <figcaption>The draw itself carries the index range and the vertex offset, so drawing does not read the geometry table. Only <code>cull.slang</code> reads it, for the bounding sphere and the LOD ranges: culling swaps the draw's <code>firstIndex</code> and <code>indexCount</code> for the chosen LOD's (<a href="lod-selection.html#in-rasm">LOD selection</a>). <code>vertMain</code> pulls its vertices from the pool by index (<a href="vertex-pulling.html">vertex pulling</a>). A material row holds <a href="bindless.html">bindless</a> slot numbers, not textures.</figcaption>
 </figure>
 
-<p>The picture shows how many buffers each table has, and who writes it. The table under it has the details.</p>
+<p>The next picture shows how many buffers each table has, and who writes it. The table under it gives the sizes.</p>
 
 <div class="legend">
   <span><i class="mem"></i>a buffer</span>
@@ -174,43 +179,52 @@
     <rect x="220" y="270" width="348" height="24" rx="4" class="mem"/><text x="394" y="287" class="mid small">one buffer, shared by both slots</text>
     <text x="584" y="286" class="small t-gpu">GPU: late countMain</text>
   </svg>
-  <figcaption>A table the CPU rewrites has one buffer per frame slot, so the CPU never writes a buffer the GPU still reads. The geometry table needs one copy: no frame has read a new row yet.</figcaption>
+  <figcaption>A table the CPU rewrites has one buffer per frame slot, so the CPU never writes a buffer the GPU still reads. The geometry table needs one copy: a row is written once, before any frame reads it. A cube target's views, and every view without <code>EngineConfig::occlusionCulling</code>, have no Hi-Z and no visibility buffer.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Table</th><th>Buffers</th><th>Rows</th><th>Written by</th></tr>
-  <tr><td>Geometry<br><code>GeometryData</code>, 200 B</td><td>one, in the geometry pool (<code>tableBuffer</code>)</td><td><code>geometryPoolSubMeshes</code> (2<sup>14</sup>)</td><td><code>upload</code> of the geometry pool, once per sub-mesh, with one <code>GeometryLod</code> per LOD. No frame has read a new row yet, so one copy is enough.</td></tr>
-  <tr><td>Material<br><code>MaterialData</code>, 304 B</td><td><code>GpuTable</code>, one per frame slot</td><td><code>EngineConfig::maxMaterials</code> + 1 rows; row = material handle index, reused at once by the next material</td><td><code>writeMaterialRow</code></td></tr>
-  <tr><td>Instance<br><code>InstanceData</code>, 164 B</td><td><code>GpuTable</code>, one per frame slot</td><td><code>maxInstances</code> (2<sup>16</sup>), bump-allocated</td><td><code>writeInstanceRows</code>. <code>animationRow</code> names the row's <code>InstanceTransform</code> while a clip moves its sub-mesh or its entity is attached to a node, −1 otherwise.</td></tr>
-  <tr><td>Animated entities<br><code>AnimatedEntity</code>, 120 B</td><td><code>GpuTable</code>, one per frame slot</td><td><code>maxAnimatedEntities</code> (2<sup>14</sup>), a row from an entity's first play, or from its instance rows for a skinned or morphed mesh</td><td><code>writeAnimationRow</code>, on play, stop or move (<a href="keyframe-animation.html#in-rasm">keyframe animation</a>)</td></tr>
-  <tr><td>Animation blends<br><code>AnimationBlendData</code>, 496 B</td><td><code>GpuTable</code>, one per frame slot, grown ×2 (<code>GpuTable::grow</code>)</td><td>made by the first entity that blends, 64 rows: one per entity that blends (more than one track, a fade, a layer that is not plain)</td><td><code>writeAnimationRow</code>, on a play, a fade, a layer change, and when the fades are over (<a href="animation-blending.html#in-rasm">animation blending</a>)</td></tr>
-  <tr><td>Attachments<br><code>AnimationAttachmentData</code>, 64 B</td><td><code>GpuTable</code>, one per frame slot, grown ×2 (<code>GpuTable::grow</code>)</td><td>made by the first attachment, 64 rows: a range per attached entity, one row per sub-mesh</td><td><code>writeAttachmentRows</code>, when the child is attached or moved; <code>attachMain</code> places it (<a href="attachments-root-motion.html#in-rasm">attachments</a>)</td></tr>
-  <tr><td>Morph weight overrides<br><code>float</code>, 4 B</td><td><code>GpuTable</code>, one per frame slot</td><td><code>maxMorphWeights</code> (2<sup>16</sup>), a range per posed entity of a morphed mesh</td><td><code>writeMorphWeightRows</code>, on <code>setMorphWeights</code> and <code>clearMorphWeights</code>; a quiet NaN where the clip's weight counts (<a href="morph-targets.html#in-rasm">morph targets</a>)</td></tr>
-  <tr><td>Morph weights<br><code>float</code>, 4 B</td><td>one per frame slot</td><td><code>maxMorphWeights</code> (2<sup>16</sup>), the same ranges</td><td>the GPU: the <code>Animate</code> pass writes each weight, which the <code>Skin</code> pass reads</td></tr>
-  <tr><td>Animated transforms<br><code>InstanceTransform</code>, 172 B</td><td>one per frame slot</td><td>a range per playing entity; grows ×2</td><td>the GPU: the <code>Animate</code> pass, before any view; a skinned or morphed sub-mesh's row also has its posed bounds and its first skinned vertex</td></tr>
-  <tr><td>Skinned vertices<br><code>VertexFull</code>, 64 B</td><td>one per frame slot</td><td>a range per posed skinned or morphed entity, each sub-mesh from a multiple of 64; grows ×2</td><td>the GPU: the <code>Skin</code> pass, once per frame before any view (<a href="skinning.html#in-rasm">skinning</a>)</td></tr>
-  <tr><td>Particle emitters<br><code>ParticleEmitterData</code>, 1416 B</td><td><code>GpuTable</code>, one per frame slot, grown ×2</td><td>made by the first emitter, 16 rows; row = emitter handle index</td><td><code>writeParticleEmitterRow</code>, on create, update and a texture that loads (<a href="gpu-particles.html#in-rasm">GPU particles</a>)</td></tr>
-  <tr><td>Particles<br><code>ParticleData</code>, 32 B</td><td>one per frame slot, after a <code>ParticleBounds</code> per group</td><td><code>maxParticles</code> (2<sup>18</sup>), made at the first emitter; a ring of whole 256-slot groups per emitter</td><td>the GPU: the <code>Animate</code> pass steps the frame before's pool into this slot's; the views read it</td></tr>
-  <tr><td>Draw list<br><code>DrawInfo</code>, 20 B</td><td><code>buffers</code> in <code>SceneDrawList</code>, one per frame slot and scene</td><td>grows ×2 when too small</td><td><code>rebuildDrawList</code>, then <code>uploadDrawList</code></td></tr>
-  <tr><td>Visible draws</td><td><code>visibleDraws</code> in <code>SceneView</code>, per frame slot and scene view</td><td>grows ×2 in place (<code>resizeBuffer</code>, same handle) when too small; culling's scratch and the draw counts (<code>MAX_DRAW_RUNS</code> <code>uint32_t</code>s, written by <code>writeMain</code>) follow the draws</td><td>the GPU: <code>writeMain</code> packs the kept draws (<a href="stream-compaction.html#in-rasm">stream compaction</a>)</td></tr>
-  <tr><td>Visibility</td><td><code>visibility</code> in <code>SceneView</code>, one per scene view, shared by both frame slots</td><td><code>maxInstances</code> <code>uint32_t</code>s, one per instance row, 0 at start</td><td>the GPU (late <code>countMain</code>, <a href="occlusion-culling.html#in-rasm">occlusion culling</a>)</td></tr>
-  <tr><td>Hi-Z</td><td><code>hiz</code> in <code>SceneView</code>, per frame slot and scene view</td><td><code>float</code>s, all levels of the target's size; grows in place when the target is bigger</td><td>the GPU (<code>hizMain</code>)</td></tr>
-  <tr><td>Label alphas<br><code>float</code>, 4 B</td><td><code>labelBuffers</code> in <code>SceneView</code>, per frame slot and shaded scene view</td><td>one per label slot up to the highest in use, grows ×2 (at most <code>MAX_LABELS</code>)</td><td><code>placeViewLabels</code>, every frame (<a href="text-and-labels.html#in-rasm">Text and labels</a>)</td></tr>
-  <tr><td>Scene data</td><td><code>sceneData</code>, one per frame slot, <code>hostVisible</code></td><td><code>MAX_SCENE_VIEWS</code> = 32 <code>SceneData</code>, one per scene view</td><td><code>prepareSceneView</code>, every frame, at the start of the view's <code>Cull</code> pass</td></tr>
+  <tr><th>Table</th><th>One row</th><th>It stands for</th><th>Rows</th></tr>
+  <tr><td>Geometry</td><td><code>GeometryData</code>, 200 B</td><td>a sub-mesh</td><td><code>geometryPoolSubMeshes</code>: 16,384</td></tr>
+  <tr><td>Material</td><td><code>MaterialData</code>, 352 B</td><td>a material</td><td><code>maxMaterials</code> + 1: 4,097</td></tr>
+  <tr><td>Instance</td><td><code>InstanceData</code>, 164 B</td><td>a sub-mesh of an entity</td><td><code>maxInstances</code>: 65,536</td></tr>
+  <tr><td>Draw list</td><td><code>DrawInfo</code>, 20 B</td><td>a draw</td><td>grows ×2</td></tr>
+  <tr><td>Scene data</td><td><code>SceneData</code>, 2,520 B</td><td>a scene view, or a pick</td><td>32 views + 8 picks</td></tr>
+  <tr><td>Visible draws</td><td><code>DrawInfo</code>, 20 B</td><td>a draw that culling kept</td><td>grows ×2</td></tr>
+  <tr><td>Visibility</td><td><code>uint32_t</code>, 4 B</td><td>an instance: seen or not</td><td><code>maxInstances</code></td></tr>
+  <tr><td>Hi-Z</td><td><code>float</code>, 4 B</td><td>a texel of the depth pyramid</td><td>grows with the target</td></tr>
 </table>
 </div>
 
-<p>All of these are created once, in <code>createGpuScene</code> and <code>GeometryPool::create</code>, except the draw-list buffers, which grow on demand, and the buffers of a scene view. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws; it is made the first time a graph adds its passes (<code>createSceneView</code>), and its visible-draw and Hi-Z buffers start small and grow in place, so the handles the passes declared stay valid. How a <code>GpuTable</code> uploads only its dirty rows, per frame slot, is in <a href="gpu-memory.html#in-rasm">GPU memory and uploads</a>.</p>
+<p>The three named limits are fields of <code>EngineConfig</code>, with their defaults. A material's row is its handle's index. Scene data rows start every 2,560 bytes (<code>SCENE_DATA_STRIDE</code>), because D3D12 needs a multiple of 256. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws. It is made when a graph first adds its passes (<code>createSceneView</code>). Its buffers start small and grow under the same handles, so the handles its passes declared stay valid.</p>
+
+<h3>Other tables with the same rule</h3>
+
+<p>These are also a <code>GpuTable</code> each: a CPU copy, and one buffer per frame slot. Their guides explain what is in a row.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Table</th><th>One row</th><th>Rows</th><th>Guide</th></tr>
+  <tr><td>Lights</td><td><code>Light</code>, 68 B</td><td><code>maxLights</code> + 1</td><td><a href="clustered-lighting.html#in-rasm">Clustered lighting</a></td></tr>
+  <tr><td>Decals</td><td><code>Decal</code>, 120 B</td><td>16 at first, grows</td><td><a href="decals.html#in-rasm">Decals</a></td></tr>
+  <tr><td>Particle emitters</td><td><code>ParticleEmitterData</code>, 1,416 B</td><td>16 at first, grows</td><td><a href="gpu-particles.html#in-rasm">GPU particles</a></td></tr>
+  <tr><td>Animated entities</td><td><code>AnimatedEntity</code>, 120 B</td><td><code>maxAnimatedEntities</code></td><td><a href="keyframe-animation.html#in-rasm">Keyframe animation</a></td></tr>
+  <tr><td>Animation blends</td><td><code>AnimationBlendData</code>, 496 B</td><td>64 at first, grows</td><td><a href="animation-blending.html#in-rasm">Animation blending</a></td></tr>
+  <tr><td>Attachments</td><td><code>AnimationAttachmentData</code>, 64 B</td><td>64 at first, grows</td><td><a href="attachments-root-motion.html#in-rasm">Attachments</a></td></tr>
+  <tr><td>Morph weight overrides</td><td><code>float</code>, 4 B</td><td><code>maxMorphWeights</code></td><td><a href="morph-targets.html#in-rasm">Morph targets</a></td></tr>
+</table>
+</div>
+
+<p>An instance row does not always hold the final matrix. While a clip moves a sub-mesh, or the entity hangs on a node, its <code>animationRow</code> names an <code>InstanceTransform</code> (168 B) that the GPU writes in the <code>Animate</code> pass. Otherwise it is −1, and the row's own matrices count.</p>
 
 <div class="callout">
   <strong>See the tables while it runs</strong>
-  <p>With <code>EngineConfig::ui</code>, the RASM window's <b>GPU tables</b> section lists each <code>GpuTable</code> above (rows used, capacity, bytes per slot, and <code>GpuTable::uploadedRows</code>: rows sent this frame) and shows one entity's instance, material and animated entity rows field by field. The field names, types and offsets come from the shader compiler's reflection (<code>ShaderCompiler::findStructLayout</code>), and the values from <code>GpuTable::row</code>, the CPU copy every slot receives: what was uploaded, not a readback. See <a href="inspecting-gpu-resources.html#tables">Inspecting GPU resources</a>.</p>
+  <p>With <code>EngineConfig::ui</code>, the RASM window's <b>GPU tables</b> section lists the tables with the rows each one sent this frame (<code>GpuTable::uploadedRows</code>), and shows one entity's rows field by field. The values come from the CPU copy (<code>GpuTable::row</code>), not from a readback. See <a href="inspecting-gpu-resources.html#tables">Inspecting GPU resources</a>.</p>
 </div>
 
 <h3>How a shader finds the tables</h3>
 
-<p>No table is bound. The push constant points to this scene view's <code>SceneData</code>, and <code>SceneData</code> points to every table of this frame slot. So a shader follows two pointers to reach any row (<a href="device-addresses.html#in-rasm">Buffer device addresses</a>).</p>
+<p>No table is bound by itself. The push constant points to this scene view's <code>SceneData</code>, and <code>SceneData</code> points to every table of this frame slot. So a shader follows two pointers to reach any row (<a href="device-addresses.html#in-rasm">Buffer device addresses</a>).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 330" role="img" aria-label="The push constant holds the address of this scene view's SceneData. SceneData holds one pointer per table: vertsPtr to the vertex pool, geometryPtr to the geometry table, instancesPtr and materialsPtr to this slot's instance and material tables, allDrawsPtr to the scene's draw list, drawInfoPtr to the view's visible draws, drawCountsPtr to its draw counts, visibilityPtr and hizPtr to its visibility flags and Hi-Z.">
@@ -313,16 +327,16 @@
     <path d="M560,356 C560,388 620,388 620,358" class="arrow" marker-end="url(#ah)"/>
     <text x="552" y="384" class="end small">updateTransform: rows rewritten, same state</text>
   </svg>
-  <figcaption>The states are lists and flags in <code>GpuScene</code>. A destroyed entity, or one whose mesh is destroyed, gives its rows back (<code>releaseEntityRows</code>). An entity with an invalid mesh handle is never queued and never gets rows.</figcaption>
+  <figcaption>The states are lists and flags in <code>GpuScene</code>. A destroyed entity, or one whose mesh is destroyed, gives its rows back from any state (<code>releaseEntityRows</code>), and the next entity may take them. An entity with an invalid mesh handle is never queued and never gets rows.</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
   <tr><th>State</th><th>Where it is stored</th><th>Leaves it when</th></tr>
   <tr><td>Waiting for mesh</td><td><code>entitiesWaitingForMesh</code> (from <code>queueInstanceRows</code>)</td><td>its mesh is no longer <code>MeshState::LOADING</code></td></tr>
-  <tr><td>Has rows</td><td><code>EntityDrawState</code>: <code>firstInstance</code>, <code>instanceCount</code></td><td>never (rows stay for the engine's life)</td></tr>
+  <tr><td>Has rows</td><td><code>EntityDrawState</code>: <code>firstInstance</code>, <code>instanceCount</code></td><td>the entity or its mesh is destroyed</td></tr>
   <tr><td>Waiting for textures</td><td><code>waitingForTextures</code> = true, and <code>entitiesWaitingForTextures</code></td><td>a texture load finished (<code>texturesFinished</code>) and all of its textures are loaded</td></tr>
-  <tr><td>In the draw lists</td><td>the entity's <code>scenes</code> bits (one per scene that holds it)</td><td><code>updateMaterial</code> gives it a texture that still loads</td></tr>
+  <tr><td>In the draw lists</td><td>the entity's <code>scenes</code> bits (one per scene that holds it)</td><td><code>updateMaterial</code> gives it a texture that still loads, or it leaves the scene or is destroyed</td></tr>
 </table>
 </div>
 
@@ -330,13 +344,13 @@
 
 <h2 id="sync"><span class="n">3</span><code>syncGpuScene</code>, step by step</h2>
 
-<p>It runs in <code>beginFrame</code>, after <code>finishLoads</code>, the fence wait, <code>updateFrameStats</code>, and <code>updateStatsOverlay</code> or, with <code>EngineConfig::ui</code>, <code>buildUi</code>:</p>
+<p>It runs once per frame, in <code>beginFrame</code> (<a href="frame-loop.html">one frame</a>):</p>
 
 <ol class="flow">
-  <li><b>loads</b><span>finishLoads</span></li>
-  <li><b>fence wait</b><span>for this slot</span></li>
-  <li><b>stats, UI</b><span>updateFrameStats; updateStatsOverlay or buildUi</span></li>
-  <li class="cpu"><b>scene sync</b><span>syncGpuScene: this section</span></li>
+  <li><b>loads</b><span>finished meshes and textures become ready</span></li>
+  <li><b>fence wait</b><span>the GPU is done with this slot</span></li>
+  <li><b>stats, UI</b><span>last results are read and shown</span></li>
+  <li class="cpu"><b>scene sync</b><span>this section</span></li>
 </ol>
 
 <p>Here is one call, in a scene with four entities. Click through (or use the arrow keys).</p>
@@ -359,7 +373,7 @@
       <text x="512" y="72" class="mono">staleSlots = 00</text>
       <text x="262" y="102" class="mono t-hot">texturesFinished = true</text>
 
-      <text x="20" y="112" class="small">instance table rows (instanceCount = 2)</text>
+      <text x="20" y="112" class="small">instance table: 2 rows in use</text>
       <rect x="20"  y="120" width="52" height="30" rx="3" class="mem"/><text x="46"  y="140" class="mid mono">e4</text>
       <rect x="78"  y="120" width="52" height="30" rx="3" class="mem"/><text x="104" y="140" class="mid mono">e4</text>
       <rect x="136" y="120" width="52" height="30" rx="3" class="box"/><rect x="194" y="120" width="52" height="30" rx="3" class="box"/>
@@ -367,7 +381,7 @@
       <text x="46" y="166" class="mid small">0</text><text x="104" y="166" class="mid small">1</text><text x="162" y="166" class="mid small">2</text><text x="220" y="166" class="mid small">3</text><text x="278" y="166" class="mid small">4</text><text x="336" y="166" class="mid small">5</text>
     </svg>
     <p>Scene 1 holds e1, e2, e3, e4 (in that order). e1's mesh has 2 sub-meshes, e2's has 1. e4 got rows 0 and 1 in an earlier frame, but one of its textures was still loading. That texture finished in this frame's <code>finishLoads</code>.</p>
-    <p><code>finishLoads</code> made the meshes of e1 and e2 READY and set <code>texturesFinished</code>, at the start of <code>beginFrame</code>.</p>
+    <p>The sync first looks at the entities that moved before the last sync. There are none here; <a href="#example">section 4</a> follows one.</p>
   </div>
 
   <div class="step">
@@ -386,7 +400,7 @@
       <text x="512" y="72" class="mono">staleSlots = 00</text>
       <text x="262" y="102" class="mono">texturesFinished = true</text>
 
-      <text x="20" y="112" class="small">instance table rows (instanceCount = 5)</text>
+      <text x="20" y="112" class="small">instance table: 5 rows in use</text>
       <rect x="20"  y="120" width="52" height="30" rx="3" class="mem"/><text x="46"  y="140" class="mid mono">e4</text>
       <rect x="78"  y="120" width="52" height="30" rx="3" class="mem"/><text x="104" y="140" class="mid mono">e4</text>
       <rect x="136" y="120" width="52" height="30" rx="3" class="mem"/><rect x="136" y="120" width="52" height="30" rx="3" class="hot"/><text x="162" y="140" class="mid mono">e1</text>
@@ -396,7 +410,7 @@
       <text x="46" y="166" class="mid small">0</text><text x="104" y="166" class="mid small">1</text><text x="162" y="166" class="mid small">2</text><text x="220" y="166" class="mid small">3</text><text x="278" y="166" class="mid small">4</text><text x="336" y="166" class="mid small">5</text>
     </svg>
     <p><b>e1</b>: rows 2–3, written with <code>setRow</code> (both slots dirty). All its textures are loaded, so <code>markDrawListsDirty</code> sets scene 1's <code>rebuild</code>.<br><b>e2</b>: row 4, written too, but a texture still loads: it moves to the textures list.<br><b>e3</b>: its mesh still loads, so it stays.</p>
-    <p>Rows are a bump allocation: <code>firstInstance</code> = <code>instanceCount</code>, then <code>instanceCount</code> grows by the sub-mesh count. If the table has no room, the entity logs an error and leaves the list without rows.</p>
+    <p>An entity's rows are one range. <code>instanceRows</code>, a <code>RangeAllocator</code>, gives the first free range that is large enough, so rows that a destroyed entity gave back are used again. If no range is large enough, the sync logs an error, and the entity leaves the list without rows.</p>
   </div>
 
   <div class="step">
@@ -415,7 +429,7 @@
       <text x="512" y="72" class="mono">staleSlots = 00</text>
       <text x="262" y="102" class="mono">texturesFinished = false</text>
 
-      <text x="20" y="112" class="small">instance table rows (instanceCount = 5)</text>
+      <text x="20" y="112" class="small">instance table: 5 rows in use</text>
       <rect x="20"  y="120" width="52" height="30" rx="3" class="mem"/><text x="46"  y="140" class="mid mono">e4</text>
       <rect x="78"  y="120" width="52" height="30" rx="3" class="mem"/><text x="104" y="140" class="mid mono">e4</text>
       <rect x="136" y="120" width="52" height="30" rx="3" class="mem"/><text x="162" y="140" class="mid mono">e1</text>
@@ -450,7 +464,7 @@
       <text x="103" y="166" class="mid small">e1</text><text x="275" y="166" class="mid small">e4</text>
       <text x="380" y="140" class="small">e2 waits for textures, e3 has no rows: no draws</text>
     </svg>
-    <p><code>rebuildDrawList</code> walks the scene's entities in order and adds one <code>DrawInfo</code> per drawable sub-mesh (<code>firstInstance</code> = its row). Then it stable-sorts by alpha mode and cull mode into runs, and marks the list stale in both frame slots.</p>
+    <p><code>rebuildDrawList</code> walks the scene's entities in order and adds one <code>DrawInfo</code> per drawable sub-mesh (<code>firstInstance</code> = its row). Then it stable-sorts them into <a href="#runs">runs</a>, and marks the list stale in both frame slots.</p>
     <p>The whole list is rebuilt, not patched. Its cost grows with the number of entities in the scene (P7). Only scenes with the <code>rebuild</code> flag do it.</p>
   </div>
 
@@ -474,12 +488,12 @@
       <rect x="250" y="128" width="210" height="40" rx="6" class="mem"/><text x="355" y="153" class="mid">Material Table 0</text>
       <rect x="480" y="128" width="220" height="40" rx="6" class="mem"/><text x="590" y="153" class="mid">Draw Info Buffer, slot 0</text>
     </svg>
-    <p>Each goes through <code>fillBuffer</code>. After the upload, scene 1's <code>staleSlots</code> = 10: slot 1 still has the old list. The next frame runs in slot 1, and the same three calls bring slot 1 up to date.</p>
+    <p>Each range is one <code>fillBuffer</code> call. The other tables upload in the same sync (<code>syncGpuAnimation</code>, <code>syncParticles</code>, <code>syncDecals</code>, <code>syncGpuLights</code>). After the upload, scene 1's <code>staleSlots</code> = 10: slot 1 still has the old list. The next frame runs in slot 1, and the same three calls bring slot 1 up to date.</p>
     <p>The upload runs after the fence wait for this slot, so no GPU work still reads these buffers. A change made after <code>beginFrame</code> (for example <code>updateTransform</code> while recording) reaches the GPU in the next frame.</p>
   </div>
 </div>
 
-<p>The last step uploads one frame slot only. Try it on a small instance table of 8 rows (RASM's has <code>maxInstances</code> rows). The meshes here are already loaded, so a new entity gets its rows in the next frame.</p>
+<p>The last step uploads one frame slot only. Try it on a small instance table of 8 rows. The meshes here are already loaded, so a new entity gets its rows in the next frame. In each row, <samp>x</samp> is the position in <code>world</code>, and <samp>prev</samp> is the motion in <code>previousWorld</code>: the old <samp>x</samp> minus the new one.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the CPU copy (<code>shadow</code>)</span>
@@ -489,20 +503,81 @@
 </div>
 
 <figure class="lab" data-lab="table-sync" data-title="Change rows and upload them, one slot per frame">
-  <figcaption>Click a row of the CPU copy to move its entity (<code>updateTransform</code>): its rows become dirty in both buffers. Press "Next frame" and count the frames until both buffers are clean again. Then add entities with <code>createEntity</code> until the table is full.</figcaption>
+  <figcaption>Click a row of the CPU copy to move its entity by 1 (<code>updateTransform</code>). The <a href="#example">worked example</a> goes through the first task by hand, with the same bytes.</figcaption>
 </figure>
 
-<h2 id="runs"><span class="n">4</span>Draw lists and runs</h2>
+<h2 id="example"><span class="n">4</span>Worked example: move one entity</h2>
+
+<p>This is the lab's start state. e1 has two sub-meshes and rows 0 and 1. e2 has one sub-mesh and row 2. Both buffers are clean, and the next frame is frame 3, in slot 0. You move e2 from <var>x</var> = 0 to <var>x</var> = 1.</p>
+
+<p>First, where is e2's row? A row is 164 bytes, so row 2 starts at byte 2 · 164 = 328 of each slot's buffer. The picture shows its fields.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>unchanged by the move</span>
+  <span><i class="hot"></i>holds <var>x</var> or its motion</span>
+</div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 240" role="img" aria-label="Six draws in scene order are stable-sorted by alpha mode, then cull mode. They form five runs: NONE and NONE with 1 draw, NONE and FRONT with 1, NONE and BACK with 2, MASK and BACK with 1, and the BLEND run with 1.">
+  <svg viewBox="0 0 760 200" role="img" aria-label="The instance table buffer: row 0 at byte 0, row 1 at byte 164, row 2 at byte 328, row 3 at byte 492. Row 2 opened: world, 48 bytes at byte 328; translationLow, 12 bytes at 376; normalMatrix, 36 bytes at 388; geometryIndex and materialIndex, 8 bytes at 424; previousWorld, 48 bytes at 432; animationRow, meshletVisibility and flags, 12 bytes at 480. The x of the position is at byte 340 and the x of the motion at byte 444.">
+    <rect x="20"  y="24" width="120" height="30" rx="3" class="mem"/><text x="80"  y="44" class="mid small">row 0 · e1</text>
+    <rect x="144" y="24" width="120" height="30" rx="3" class="mem"/><text x="204" y="44" class="mid small">row 1 · e1</text>
+    <rect x="268" y="24" width="120" height="30" rx="3" class="mem"/><rect x="268" y="24" width="120" height="30" rx="3" class="hot"/><text x="328" y="44" class="mid small">row 2 · e2</text>
+    <rect x="392" y="24" width="120" height="30" rx="3" class="ghost"/><text x="452" y="44" class="mid small t-faint">row 3 · free</text>
+    <text x="20"  y="17" class="small">byte 0</text><text x="144" y="17" class="small">164</text><text x="268" y="17" class="small">328</text><text x="392" y="17" class="small">492</text>
+    <path d="M268,54L20,96M388,54L740,96" class="dashed"/>
+
+    <rect x="20"  y="98" width="211" height="40" class="mem"/><text x="160" y="123" class="mid mono">world</text>
+    <rect x="231" y="98" width="53"  height="40" class="mem"/><text x="257" y="123" class="mid small">low</text>
+    <rect x="284" y="98" width="158" height="40" class="mem"/><text x="363" y="123" class="mid mono">normalMatrix</text>
+    <rect x="442" y="98" width="35"  height="40" class="mem"/><text x="459" y="123" class="mid small">ids</text>
+    <rect x="477" y="98" width="211" height="40" class="mem"/><text x="617" y="123" class="mid mono">previousWorld</text>
+    <rect x="688" y="98" width="52"  height="40" class="mem"/><text x="714" y="123" class="mid small">rest</text>
+    <rect x="73"  y="98" width="17" height="40" class="hot"/>
+    <rect x="530" y="98" width="17" height="40" class="hot"/>
+    <text x="20"  y="153" class="small">328</text><text x="231" y="153" class="small">376</text><text x="284" y="153" class="small">388</text><text x="442" y="153" class="small">424</text><text x="477" y="153" class="small">432</text><text x="688" y="153" class="small">480</text>
+    <line x1="81" y1="172" x2="81" y2="141" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="81" y="186" class="mid small t-hot">byte 340: x</text>
+    <line x1="538" y1="172" x2="538" y2="141" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="538" y="186" class="mid small t-hot">byte 444: old x − new x</text>
+  </svg>
+  <figcaption>A matrix is stored as three rows of four floats, and the fourth float is the position. So <var>x</var> is 12 bytes into <code>world</code>, and its motion is 12 bytes into <code>previousWorld</code>. <b>low</b> is <code>translationLow</code>, for positions far from the origin (<a href="large-world-precision.html#in-rasm">large worlds</a>). <b>ids</b> is <code>geometryIndex</code> and <code>materialIndex</code>. <b>rest</b> is <code>animationRow</code>, <code>meshletVisibility</code> and <code>flags</code>.</figcaption>
+</figure>
+
+<p>Now follow the row. "<samp>1 / −1</samp>" means: <var>x</var> is 1 at byte 340, and the motion is −1 at byte 444.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>When</th><th>What happens</th><th>CPU copy</th><th>Slot 0</th><th>Slot 1</th></tr>
+  <tr><td>Start</td><td>Everything is clean.</td><td>0 / 0</td><td>0 / 0</td><td>0 / 0</td></tr>
+  <tr><td><code>updateTransform</code></td><td><code>setRow</code> writes the CPU copy, and marks row 2 dirty in both slots. No buffer changes.</td><td><b>1 / −1</b></td><td class="c-bad">0 / 0</td><td class="c-bad">0 / 0</td></tr>
+  <tr><td>Frame 3, slot 0</td><td>One <code>fillBuffer</code>: 164 B at byte 328. The frame draws e2 at 1, coming from 0.</td><td>1 / −1</td><td><b class="c-ok">1 / −1</b></td><td class="c-bad">0 / 0</td></tr>
+  <tr><td>Frame 4, slot 1</td><td>e2 did not move again, so the sync writes the row with no motion. It is dirty in both slots again. Then slot 1 gets it: 164 B at byte 328.</td><td><b>1 / 0</b></td><td class="c-bad">1 / −1</td><td><b class="c-ok">1 / 0</b></td></tr>
+  <tr><td>Frame 5, slot 0</td><td>Slot 0 gets the row without motion: 164 B at byte 328.</td><td>1 / 0</td><td><b class="c-ok">1 / 0</b></td><td>1 / 0</td></tr>
+  <tr><td>Frame 6, slot 1</td><td>No dirty row, so no upload.</td><td>1 / 0</td><td>1 / 0</td><td>1 / 0</td></tr>
+</table>
+</div>
+
+<p>Red cells hold old data. No frame draws from one: each frame first brings its own slot up to date.</p>
+
+<div class="stats">
+  <div><b>3</b><span>uploads for one move</span><small>two for the slots, one more for the stop</small></div>
+  <div><b>492 B</b><span>sent in all</span><small>3 · 164</small></div>
+  <div><b>10.25 MiB</b><span>what sending the whole table once would take</span><small>65,536 · 164</small></div>
+</div>
+
+<p>The motion is there for <a href="taa.html">temporal anti-aliasing</a>, which needs to know where each pixel was one frame ago. An entity that moves in every frame has no extra upload: each frame sends its newest row once, to its own slot.</p>
+
+<h2 id="runs"><span class="n">5</span>Draw lists and runs</h2>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="Six draws in scene order are stable-sorted by alpha mode, then cull mode. They form five runs: NONE and NONE with 1 draw, NONE and FRONT with 1, NONE and BACK with 2, MASK and BACK with 1, and the sorted BLEND run with 1.">
     <text x="20" y="54" class="small">draw list, scene order</text>
     <rect x="170" y="30" width="88" height="40" rx="4" class="mem"/><text x="214" y="47" class="mid mono">e1 · 0</text><text x="214" y="63" class="mid small">NONE · BACK</text>
     <rect x="265" y="30" width="88" height="40" rx="4" class="mem"/><text x="309" y="47" class="mid mono">e1 · 1</text><text x="309" y="63" class="mid small">NONE · NONE</text>
     <rect x="360" y="30" width="88" height="40" rx="4" class="mem"/><text x="404" y="47" class="mid mono">e2 · 0</text><text x="404" y="63" class="mid small">MASK · BACK</text>
     <rect x="455" y="30" width="88" height="40" rx="4" class="mem"/><text x="499" y="47" class="mid mono">e3 · 0</text><text x="499" y="63" class="mid small">NONE · FRONT</text>
     <rect x="550" y="30" width="88" height="40" rx="4" class="mem"/><text x="594" y="47" class="mid mono">e3 · 1</text><text x="594" y="63" class="mid small">NONE · BACK</text>
-    <rect x="645" y="30" width="88" height="40" rx="4" class="mem"/><text x="689" y="47" class="mid mono">e4 · 0</text><text x="689" y="63" class="mid small">BLEND</text>
+    <rect x="645" y="30" width="88" height="40" rx="4" class="mem"/><text x="689" y="47" class="mid mono">e4 · 0</text><text x="689" y="63" class="mid small">BLEND, sorted</text>
 
     <line x1="450" y1="78" x2="450" y2="118" class="arrow" marker-end="url(#ah)"/>
     <text x="462" y="96" class="small">stable sort by alpha mode (NONE, MASK, BLEND),</text>
@@ -514,7 +589,7 @@
     <rect x="360" y="124" width="88" height="40" rx="4" class="mem"/><text x="404" y="141" class="mid mono">e1 · 0</text><text x="404" y="157" class="mid small">NONE · BACK</text>
     <rect x="455" y="124" width="88" height="40" rx="4" class="mem"/><text x="499" y="141" class="mid mono">e3 · 1</text><text x="499" y="157" class="mid small">NONE · BACK</text>
     <rect x="550" y="124" width="88" height="40" rx="4" class="mem"/><text x="594" y="141" class="mid mono">e2 · 0</text><text x="594" y="157" class="mid small">MASK · BACK</text>
-    <rect x="645" y="124" width="88" height="40" rx="4" class="mem"/><text x="689" y="141" class="mid mono">e4 · 0</text><text x="689" y="157" class="mid small">BLEND</text>
+    <rect x="645" y="124" width="88" height="40" rx="4" class="mem"/><text x="689" y="141" class="mid mono">e4 · 0</text><text x="689" y="157" class="mid small">BLEND, sorted</text>
 
     <path d="M170,172 V178 H258 V172" class="arrow gpu"/>
     <text x="214" y="196" class="mid small">run 0</text><text x="214" y="212" class="mid small">first 0, count 1</text>
@@ -525,88 +600,82 @@
     <path d="M550,172 V178 H638 V172" class="arrow gpu"/>
     <text x="594" y="196" class="mid small">run 3</text><text x="594" y="212" class="mid small">first 4, count 1</text>
     <path d="M645,172 V178 H733 V172" class="arrow gpu"/>
-    <text x="689" y="196" class="mid small">run 4 · blend</text><text x="689" y="212" class="mid small">first 5, count 1</text>
-    <text x="20" y="232" class="small">The blend run always has cull mode NONE, so it is one run that can be drawn in one sorted order.</text>
+    <text x="689" y="196" class="mid small">run 4</text><text x="689" y="212" class="mid small">first 5, count 1</text>
+    <text x="20" y="232" class="small">A BLEND draw always has cull mode NONE, so the sorted ones stay in one run, with one order.</text>
   </svg>
-  <figcaption>The sort order is the order of the <code>AlphaMode</code> values, then of the <code>CullMode</code> values. Within a run, draws keep their scene order. <code>drawSceneView</code> sets each run's pipeline and cull mode and issues one indirect draw per run; a shaded view leaves the blend run to its <code>Transparent</code> pass, which draws it sorted back to front (<a href="transparency.html#in-rasm">transparency</a>).</figcaption>
+  <figcaption>The sort order is the order of the <code>AlphaMode</code> values, then of the <code>CullMode</code> values. Within a run, draws keep their scene order. <code>drawSceneView</code> sets each run's pipeline and cull mode, and on Vulkan and D3D12 issues one indirect draw for it. WebGPU and Metal cannot read a draw count from the GPU, so there a run is cut further, into <a href="metal.html">draw slots</a>.</figcaption>
 </figure>
 
-<p>A run is a <code>DrawRun</code> <code>{alphaMode, cullMode, first, count}</code>. There are at most <code>MAX_DRAW_RUNS</code> = 8 runs: three cull modes for each of <code>NONE</code> and <code>MASK</code>, the point run (point cloud chunks, and the glyph chunks the glyph cull draws: <a href="point-clouds.html#in-rasm">point clouds</a>, <a href="instanced-glyphs.html#in-rasm">instanced glyphs</a>) and one <code>BLEND</code> run (a <code>static_assert</code> ties the numbers together). A draw is skipped, with a warning when the entity gets its rows, if its sub-mesh has no vertices or no indices.</p>
+<p>These are all the runs a draw list can have, in their order. A run with no draws is left out.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 122" role="img" aria-label="The ten possible runs in order: alpha mode NONE with cull modes NONE, FRONT and BACK; alpha mode MASK with cull modes NONE, FRONT and BACK; the point run; and three BLEND runs: weighted, additive and sorted.">
+    <text x="129" y="20" class="mid title">alpha mode NONE</text>
+    <text x="347" y="20" class="mid title">MASK</text>
+    <text x="492" y="20" class="mid title">points</text>
+    <text x="637" y="20" class="mid title">BLEND</text>
+    <rect x="20"  y="32" width="70" height="38" rx="4" class="mem"/><text x="55"  y="55" class="mid small">NONE</text>
+    <rect x="93"  y="32" width="70" height="38" rx="4" class="mem"/><text x="128" y="55" class="mid small">FRONT</text>
+    <rect x="166" y="32" width="70" height="38" rx="4" class="mem"/><text x="201" y="55" class="mid small">BACK</text>
+    <rect x="239" y="32" width="70" height="38" rx="4" class="mem"/><text x="274" y="55" class="mid small">NONE</text>
+    <rect x="312" y="32" width="70" height="38" rx="4" class="mem"/><text x="347" y="55" class="mid small">FRONT</text>
+    <rect x="385" y="32" width="70" height="38" rx="4" class="mem"/><text x="420" y="55" class="mid small">BACK</text>
+    <rect x="458" y="32" width="70" height="38" rx="4" class="mem"/><text x="493" y="55" class="mid small">NONE</text>
+    <rect x="531" y="32" width="70" height="38" rx="4" class="mem"/><text x="566" y="55" class="mid small">weighted</text>
+    <rect x="604" y="32" width="70" height="38" rx="4" class="mem"/><text x="639" y="55" class="mid small">additive</text>
+    <rect x="677" y="32" width="70" height="38" rx="4" class="mem"/><text x="712" y="55" class="mid small">sorted</text>
+    <path d="M20,78 V84 H236 V78M239,78 V84 H455 V78" class="arrow"/>
+    <text x="128" y="104" class="mid small">one run per cull mode</text>
+    <text x="347" y="104" class="mid small">one run per cull mode</text>
+    <path d="M531,78 V84 H747 V78" class="arrow"/>
+    <text x="639" y="104" class="mid small">one run per blend method</text>
+  </svg>
+  <figcaption>3 + 3 + 1 + 3 = <code>MAX_DRAW_RUNS</code> = 10. The point run holds <a href="point-clouds.html#in-rasm">point cloud</a> chunks and <a href="instanced-glyphs.html#in-rasm">glyph</a> chunks. A shaded view draws the BLEND runs apart from the others: weighted (<a href="weighted-oit.html#in-rasm">weighted transparency</a>), then additive, then sorted back to front (<a href="transparency.html#in-rasm">transparency</a>).</figcaption>
+</figure>
+
+<p>A run is a <code>DrawRun</code>: its modes, and the <code>first</code> and <code>count</code> of its draws. A sub-mesh with no vertices or no indices gets no draw. The sync warns about it once, when the entity gets its rows.</p>
 
 <h3>When a draw list is rebuilt</h3>
 
-<p><code>SceneDrawList::rebuild</code> is set in two places:</p>
+<p>Three kinds of change set <code>SceneDrawList::rebuild</code>:</p>
 <ul>
-  <li><code>addEntityToDrawList</code>, from <code>addEntityToScene</code>: only if the entity already has rows and does not wait for textures. Otherwise it joins later, when it becomes drawable.</li>
-  <li><code>markDrawListsDirty</code>: the entity becomes drawable, starts waiting for a texture again, or one of its rows changes cull mode or alpha mode. It marks only the scenes in the entity's <code>scenes</code> bits.</li>
+  <li><b>A drawable entity joins.</b> <code>addEntityToScene</code> adds an entity that has its rows and textures, or an entity in the scene becomes drawable.</li>
+  <li><b>An entity leaves.</b> It is removed from the scene or destroyed, or it starts to wait for a texture again.</li>
+  <li><b>A row changes its run.</b> Its cull mode, alpha mode or blend method changes.</li>
 </ul>
+<p>Only the scenes that hold the entity rebuild (its <code>scenes</code> bits, in <code>markDrawListsDirty</code>). A move by itself rebuilds nothing.</p>
 
 <h3>How a draw list reaches the GPU</h3>
 
-<div class="legend">
-  <span><i class="cpu"></i>the CPU list</span>
-  <span><i class="mem"></i>a slot's buffer, up to date</span>
-  <span><i></i>a slot's buffer, still the old list</span>
-</div>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 196" role="img" aria-label="Three moments. After the rebuild, the CPU list is new and both slot buffers are old: staleSlots is 11. After slot 0's frame, buffer 0 is new and buffer 1 is old: staleSlots is 10. After slot 1's frame, both buffers are new: staleSlots is 00.">
-    <text x="125" y="22" class="mid title">after the rebuild</text>
-    <rect x="20" y="34" width="210" height="30" rx="4" class="cpu"/><text x="125" y="54" class="mid mono">draws: new</text>
-    <rect x="20"  y="92" width="100" height="40" rx="4" class="ghost"/><text x="70"  y="109" class="mid mono">buffers[0]</text><text x="70"  y="125" class="mid small t-faint">old</text>
-    <rect x="130" y="92" width="100" height="40" rx="4" class="ghost"/><text x="180" y="109" class="mid mono">buffers[1]</text><text x="180" y="125" class="mid small t-faint">old</text>
-    <text x="125" y="164" class="mid mono t-hot">staleSlots = 11</text>
-
-    <line x1="236" y1="112" x2="260" y2="112" class="arrow" marker-end="url(#ah)"/>
-
-    <text x="370" y="22" class="mid title">after slot 0's frame</text>
-    <rect x="265" y="34" width="210" height="30" rx="4" class="cpu"/><text x="370" y="54" class="mid mono">draws: new</text>
-    <line x1="315" y1="64" x2="315" y2="88" class="arrow cpu flowing" marker-end="url(#ah-cpu)"/>
-    <text x="323" y="81" class="small">uploadDrawList</text>
-    <rect x="265" y="92" width="100" height="40" rx="4" class="mem"/><text x="315" y="109" class="mid mono">buffers[0]</text><text x="315" y="125" class="mid small">new</text>
-    <rect x="375" y="92" width="100" height="40" rx="4" class="ghost"/><text x="425" y="109" class="mid mono">buffers[1]</text><text x="425" y="125" class="mid small t-faint">old</text>
-    <text x="370" y="164" class="mid mono t-hot">staleSlots = 10</text>
-
-    <line x1="481" y1="112" x2="505" y2="112" class="arrow" marker-end="url(#ah)"/>
-
-    <text x="615" y="22" class="mid title">after slot 1's frame</text>
-    <rect x="510" y="34" width="210" height="30" rx="4" class="cpu"/><text x="615" y="54" class="mid mono">draws: new</text>
-    <line x1="670" y1="64" x2="670" y2="88" class="arrow cpu flowing" marker-end="url(#ah-cpu)"/>
-    <text x="662" y="81" class="end small">uploadDrawList</text>
-    <rect x="510" y="92" width="100" height="40" rx="4" class="mem"/><text x="560" y="109" class="mid mono">buffers[0]</text><text x="560" y="125" class="mid small">new</text>
-    <rect x="620" y="92" width="100" height="40" rx="4" class="mem"/><text x="670" y="109" class="mid mono">buffers[1]</text><text x="670" y="125" class="mid small">new</text>
-    <text x="615" y="164" class="mid mono">staleSlots = 00</text>
-    <text x="380" y="188" class="mid small">Each slot uploads in its own frame, after its fence wait.</text>
-  </svg>
-  <figcaption>One bit of <code>staleSlots</code> per frame slot. A set bit means that slot's buffer is older than the CPU list.</figcaption>
-</figure>
+<p>A draw list has no dirty rows. It goes to a slot whole, and <code>staleSlots</code> has one bit per slot that still holds the old list.</p>
 
 <ol class="steps">
-  <li><b>Rebuild sets <code>staleSlots</code> to both bits.</b> The CPU list in <code>draws</code> is now newer than both slot buffers.</li>
-  <li><b>Each slot uploads in its own frame.</b> <code>uploadDrawList</code> writes <code>draws</code> into <code>buffers[frame]</code> and clears that slot's bit. A row is <code>RenderContext::getIndirectDrawStride</code> bytes, its <code>DrawInfo</code> last: on Vulkan 20, the <code>DrawInfo</code> alone, so the draws are copied as they are. If the buffer is too small, it destroys it and creates one with <code>max(drawCount, capacity × 2)</code> rows. Only this slot's last frame used the old buffer, and the fence wait covered it.</li>
-  <li><b><code>prepareSceneView</code> skips a list that is not ready.</b> If the list is empty, or this slot's bit is still set (the upload failed), the scene passes record nothing this frame and the target keeps its clear color.</li>
+  <li><b>Rebuild sets both bits.</b> The CPU list in <code>draws</code> is now newer than both slot buffers.</li>
+  <li><b>Each slot uploads in its own frame.</b> <code>uploadDrawList</code> writes <code>draws</code> into this slot's buffer and clears its bit. If the buffer is too small, it makes a new one for <code>max(drawCount, capacity * 2)</code> draws. Only this slot's last frame used the old one, and the fence wait covered that frame.</li>
+  <li><b><code>prepareSceneView</code> skips a list that is not ready.</b> If the list is empty, or this slot's bit is still set because the upload failed, the view draws none of the scene's entities in this frame. The sky and the grid still show.</li>
 </ol>
 
-<h2 id="cull-mode"><span class="n">5</span>The cull mode of a row</h2>
+<h2 id="cull-mode"><span class="n">6</span>The cull mode of a row</h2>
 
 <p>Each instance row gets one of the three cull modes. Why a mirrored object must cull its front faces is in <a href="face-culling.html">Face culling and winding order</a>. Here is how RASM picks the mode:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 216" role="img" aria-label="getCullMode asks two questions. A double-sided or see-through material gives NONE. Otherwise a negative determinant, a mirroring transform, gives FRONT. Otherwise BACK. The determinant is the product of the entity's scale and the determinant of the sub-mesh transform.">
+  <svg viewBox="0 0 760 216" role="img" aria-label="getCullMode asks two questions. A double-sided or see-through material, or a sub-mesh that an animation can mirror, gives NONE. Otherwise a negative determinant, a mirroring transform, gives FRONT. Otherwise BACK. The determinant is the product of the entity's scale and the determinant of the sub-mesh transform.">
     <rect x="20" y="20" width="150" height="50" rx="6" class="cpu"/>
     <text x="95" y="41" class="mid mono">getCullMode</text>
     <text x="95" y="59" class="mid small">per sub-mesh row</text>
     <line x1="170" y1="45" x2="208" y2="45" class="arrow cpu" marker-end="url(#ah-cpu)"/>
 
-    <polygon points="210,45 300,15 390,45 300,75" class="box"/>
-    <text x="300" y="36" class="mid small">material</text>
-    <text x="300" y="50" class="mid mono">doubleSided</text><text x="300" y="63" class="mid small">or BLEND?</text>
+    <rect x="210" y="12" width="180" height="66" rx="6" class="box"/>
+    <text x="300" y="31" class="mid mono">doubleSided</text>
+    <text x="300" y="48" class="mid small">or BLEND, or can an</text>
+    <text x="300" y="63" class="mid small">animation mirror it?</text>
     <line x1="390" y1="45" x2="548" y2="45" class="arrow" marker-end="url(#ah)"/>
     <text x="470" y="37" class="mid small">yes</text>
     <rect x="550" y="25" width="190" height="40" rx="6" class="box"/>
     <text x="645" y="50" class="mid mono">NONE</text>
 
-    <line x1="300" y1="75" x2="300" y2="103" class="arrow" marker-end="url(#ah)"/>
+    <line x1="300" y1="78" x2="300" y2="103" class="arrow" marker-end="url(#ah)"/>
     <text x="308" y="93" class="small">no</text>
     <polygon points="210,135 300,105 390,135 300,165" class="box"/>
     <text x="300" y="133" class="mid mono">det &lt; 0?</text>
@@ -622,72 +691,137 @@
     <text x="645" y="195" class="mid mono">BACK</text>
 
   </svg>
-  <figcaption>Front faces are counter-clockwise. A mirroring transform (negative determinant) turns them clockwise, as glTF specifies, so the row culls <code>FRONT</code> instead.</figcaption>
+  <figcaption>Front faces are counter-clockwise. A mirroring transform (negative determinant) turns them clockwise, as glTF specifies, so the row culls <code>FRONT</code> instead. For a single-sided <code>BLEND</code> material, the shader drops the back faces. A clip can mirror a sub-mesh on the GPU, where the CPU does not see it, so such a row culls nothing.</figcaption>
 </figure>
 
-<div class="vgrid">
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A triangle of a double-sided material. It is drawn whichever way it winds.">
-      <polygon points="120,22 56,106 184,106" class="gpu"/>
-      <path d="M134,72 A14,14 0 1,0 120,86" class="arrow" marker-end="url(#ah)"/>
-      <path d="M106,72 A14,14 0 1,1 120,86" class="arrow dashed"/>
-      <text x="120" y="124" class="mid small">both sides are drawn</text>
-    </svg>
-    <h4><code>NONE</code></h4>
-    <p>The material is <code>doubleSided</code>, or see-through (<code>BLEND</code>), whose single-sided back faces the shader drops. Nothing is culled.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A mirrored triangle. Its front face now winds clockwise.">
-      <polygon points="120,22 56,106 184,106" class="gpu"/>
-      <path d="M106,72 A14,14 0 1,1 120,86" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="120" y="124" class="mid small t-hot">mirrored: front is clockwise</text>
-    </svg>
-    <h4><code>FRONT</code></h4>
-    <p>Not double-sided, and the determinant is negative: the transform mirrors.</p>
-  </div>
-  <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A normal triangle. Its front face winds counter-clockwise.">
-      <polygon points="120,22 56,106 184,106" class="gpu"/>
-      <path d="M134,72 A14,14 0 1,0 120,86" class="arrow" marker-end="url(#ah)"/>
-      <text x="120" y="124" class="mid small">front is counter-clockwise</text>
-    </svg>
-    <h4><code>BACK</code></h4>
-    <p>Every other row: the usual case.</p>
-  </div>
-</div>
-
 <div class="formula">
-  <p class="eq">det = scale.x · scale.y · scale.z · det(mat3(sub-mesh transform))</p>
+  <p class="eq">det = s.x · s.y · s.z · det(M)</p>
   <dl>
-    <dt>scale</dt><dd>the scale of the entity's <code>Transform</code></dd>
-    <dt>det(mat3(…))</dt><dd>the determinant of the sub-mesh's own transform</dd>
+    <dt>s</dt><dd>the scale of the entity's <code>Transform</code></dd>
+    <dt>M</dt><dd>the 3 × 3 part of the sub-mesh's own transform</dd>
   </dl>
 </div>
 
-<p>The determinant needs no matrix multiply: the entity's <code>Transform</code> is translate × rotate × scale (<code>Transform::toMatrix</code>), and a rotation has determinant 1. The cull mode and the material's alpha mode are kept per row on the CPU in <code>instanceCullModes</code> and <code>instanceAlphaModes</code>; the GPU never sees them. <code>updateDrawModes</code> recomputes them when the transform or the material changes, and marks the draw lists dirty only if some row's mode changed.</p>
+<p>The determinant needs no matrix multiply: the entity's <code>Transform</code> is translate × rotate × scale (<code>Transform::toMatrix</code>), and a rotation has determinant 1. The CPU keeps the cull mode of each row in <code>instanceCullModes</code>. It is not in the row: the GPU gets it as state, once per run. <code>updateDrawModes</code> computes it again when the transform or the material changes, and marks the draw lists only if some row's mode changed.</p>
 
-<h2 id="calls"><span class="n">6</span>You call X → this gets uploaded</h2>
+<h2 id="calls"><span class="n">7</span>You call X → this gets uploaded</h2>
 
 <div class="table-wrap">
 <table>
   <tr><th>You call</th><th>CPU side</th><th>Reaches the GPU</th></tr>
   <tr><td><code>createEntity</code> with a mesh</td><td><code>queueInstanceRows</code>: onto the mesh list</td><td>Its instance rows, once the mesh is READY. Its scenes' draw lists, once its textures are loaded.</td></tr>
   <tr><td><code>addEntityToScene</code></td><td>sets the scene's bit in <code>scenes</code></td><td>That scene's draw list, if the entity is already drawable.</td></tr>
-  <tr><td><code>updateTransform</code></td><td><code>writeInstanceRows</code>: <code>setRow</code> for each sub-mesh, then <code>updateDrawModes</code></td><td>Only that entity's rows, in each slot's next frame. Draw lists only if a cull mode changed.</td></tr>
-  <tr><td><code>createMaterial</code>, glTF <code>loadMaterial</code></td><td><code>writeMaterialRow</code></td><td>One material row.</td></tr>
-  <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>; <code>refreshEntitiesAfterMaterialChange</code> if <code>doubleSided</code> changed or a texture still loads</td><td>The material row (same row index, so no instance row changes). Draw lists of entities that change cull mode or start waiting.</td></tr>
+  <tr><td><code>updateTransform</code></td><td><code>writeInstanceRows</code>: a <code>setRow</code> per sub-mesh</td><td>Only that entity's rows, and once more after it stops. Draw lists only if a cull mode changed.</td></tr>
+  <tr><td><code>destroyEntity</code></td><td><code>releaseEntityRows</code>: its rows are free</td><td>No row. The draw lists of its scenes, without it.</td></tr>
+  <tr><td><code>createMaterial</code></td><td><code>writeMaterialRow</code></td><td>One material row.</td></tr>
+  <tr><td><code>updateMaterial</code></td><td><code>writeMaterialRow</code>. If the run changes or a texture still loads, it checks every entity.</td><td>The material row. It keeps its index, so no instance row changes. Draw lists of entities that change run or start to wait.</td></tr>
   <tr><td>a texture load finishes</td><td><code>finishLoads</code> sets <code>texturesFinished</code></td><td>Draw lists of entities that become drawable.</td></tr>
-  <tr><td>a mesh load finishes, or <code>createMesh</code></td><td><code>finishMeshLoad</code> or <code>createMesh</code>: <code>GeometryPool::upload</code>. The LODs were built before, by <code>buildMeshLods</code>.</td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
-  <tr><td><code>createLight</code>, <code>updateLight</code></td><td><code>writeLightRow</code>: <code>setRow</code> on the light table; <code>markLightListsDirty</code> when a light gains or loses its range</td><td>One light row. The scene light lists only when a light moved between global and local (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>).</td></tr>
-  <tr><td><code>setMorphWeights</code>, <code>clearMorphWeights</code></td><td><code>writeMorphWeightRows</code>: <code>setRow</code> on the morph weight override table, one per weight; <code>writeAnimationRow</code> when the motion resets</td><td>The entity's weight rows, uploaded by <code>syncGpuAnimation</code> from <code>syncGpuScene</code>.</td></tr>
-  <tr><td><code>addLightToScene</code></td><td>sets the scene's bit in <code>lightScenes</code>, marks its light list</td><td>That scene's light list: global rows, then local ones.</td></tr>
-  <tr><td><code>addScenePasses</code></td><td>finds or makes the scene view (<code>createSceneView</code>); its <code>Cull</code> pass calls <code>prepareSceneView</code>, which fills the view's <code>SceneData</code> every frame</td><td>At once (the scene data buffer is <code>hostVisible</code>).</td></tr>
+  <tr><td><code>createMesh</code>, or a mesh load finishes</td><td><code>GeometryPool::upload</code></td><td>The vertices, the indices of every LOD, and one geometry row per sub-mesh, once.</td></tr>
+  <tr><td><code>createLight</code>, <code>updateLight</code></td><td><code>writeLightRow</code></td><td>One light row. The light lists only when a light gains or loses its range (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>).</td></tr>
+  <tr><td><code>addScenePasses</code></td><td>finds or makes the scene view; its first <code>Cull</code> pass calls <code>prepareSceneView</code></td><td>The view's <code>SceneData</code>, every frame. The buffer is <code>hostVisible</code>, so the CPU writes it directly.</td></tr>
 </table>
 </div>
 
-<p>A row is uploaded twice, once per frame slot, and only its newest value is sent. Moving one entity in a scene of ten thousand uploads that entity's rows, not the table. Material changes are rare, so <code>refreshEntitiesAfterMaterialChange</code> checks every entity instead of tracking who uses the material.</p>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
 
-<h2 id="code"><span class="n">7</span>Where it lives in code</h2>
+<p>The first two can happen in an application. The others happen when you change the engine.</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An instance table with all rows in use. A new entity with two sub-meshes finds no free range.">
+      <rect x="16"  y="24" width="32" height="30" rx="3" class="mem"/><rect x="51"  y="24" width="32" height="30" rx="3" class="mem"/><rect x="86"  y="24" width="32" height="30" rx="3" class="mem"/>
+      <rect x="121" y="24" width="32" height="30" rx="3" class="mem"/><rect x="156" y="24" width="32" height="30" rx="3" class="mem"/><rect x="191" y="24" width="32" height="30" rx="3" class="mem"/>
+      <text x="120" y="16" class="mid small">every row in use</text>
+      <rect x="84" y="88" width="34" height="28" rx="3" class="bad"/><rect x="121" y="88" width="34" height="28" rx="3" class="bad"/>
+      <line x1="120" y1="86" x2="120" y2="60" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="164" y="106" class="small t-bad">no room</text>
+    </svg>
+    <h4>A new entity never appears</h4>
+    <p>The instance table has no free range for it, and the log says so. A mesh of 20 sub-meshes needs 20 free rows side by side.</p>
+    <p class="cost"><b>Fix:</b> raise <code>maxInstances</code>, or destroy entities you no longer draw.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three frames in a row. In each one, a single entity goes in or out, and the whole draw list is built and sent again.">
+      <text x="44" y="16" class="mid small">frame 1</text><text x="120" y="16" class="mid small">frame 2</text><text x="196" y="16" class="mid small">frame 3</text>
+      <rect x="14"  y="24" width="60" height="70" rx="3" class="bad"/><rect x="90"  y="24" width="60" height="70" rx="3" class="bad"/><rect x="166" y="24" width="60" height="70" rx="3" class="bad"/>
+      <path d="M14,38H74M14,52H74M14,66H74M14,80H74M90,38H150M90,52H150M90,66H150M90,80H150M166,38H226M166,52H226M166,66H226M166,80H226" class="grid"/>
+      <text x="44" y="114" class="mid small">+ e7</text><text x="120" y="114" class="mid small">− e7</text><text x="196" y="114" class="mid small">+ e7</text>
+    </svg>
+    <h4>The CPU is slow in a big scene</h4>
+    <p>Something adds, removes or mirrors an entity in every frame. Each time, the scene builds its whole draw list again (P7).</p>
+    <p class="cost"><b>Fix:</b> keep such objects in the scene, and move them out of view. A move rebuilds nothing.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four frames. The object is at its new place in frames 3 and 5, which use slot 0, and at its old place in frames 4 and 6, which use slot 1.">
+      <path d="M62,14V104M120,14V104M178,14V104" class="grid"/>
+      <rect x="34"  y="24" width="20" height="20" class="gpu"/><rect x="70"  y="72" width="20" height="20" class="bad"/>
+      <rect x="150" y="24" width="20" height="20" class="gpu"/><rect x="186" y="72" width="20" height="20" class="bad"/>
+      <text x="33" y="120" class="mid small">slot 0</text><text x="91" y="120" class="mid small">slot 1</text><text x="149" y="120" class="mid small">slot 0</text><text x="207" y="120" class="mid small">slot 1</text>
+    </svg>
+    <h4>An object jumps between two places</h4>
+    <p>Only one slot got the new row. Every second frame draws from the other one.</p>
+    <p class="cost"><b>Fix:</b> change rows with <code>GpuTable::setRow</code>, which marks both slots.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A row that the CPU overwrites while the GPU reads it. The first half is new and the second half is old.">
+      <rect x="20" y="50" width="100" height="32" class="cpu"/><rect x="120" y="50" width="100" height="32" class="bad"/>
+      <text x="70" y="71" class="mid small">new</text><text x="170" y="71" class="mid small">old</text>
+      <line x1="112" y1="18" x2="112" y2="46" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+      <text x="104" y="28" class="end small t-cpu">CPU writes</text>
+      <line x1="128" y1="86" x2="128" y2="114" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+      <text x="136" y="112" class="small t-gpu">GPU reads</text>
+    </svg>
+    <h4>An object is torn for one frame</h4>
+    <p>Code wrote a slot's buffer while the GPU still read it. The matrix is half new, half old.</p>
+    <p class="cost"><b>Fix:</b> write slot buffers only in <code>syncGpuScene</code>, after the fence wait of that slot.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A box that stands still, with a smeared trail to its left, as if it still moved.">
+      <rect x="60"  y="42" width="46" height="46" class="bad o-25"/><rect x="84" y="42" width="46" height="46" class="bad o-50"/><rect x="108" y="42" width="46" height="46" class="bad o-75"/>
+      <rect x="132" y="42" width="46" height="46" class="solid"/>
+      <line x1="30" y1="88" x2="210" y2="88" class="surface"/>
+      <text x="120" y="112" class="mid small t-bad">it stands still, but the row says it moves</text>
+    </svg>
+    <h4>A stopped object still smears</h4>
+    <p>Its row kept the old <code>previousWorld</code>, so temporal anti-aliasing reads a motion that is over.</p>
+    <p class="cost"><b>Fix:</b> report a move with <code>writeInstanceRows</code> and <code>moved</code> true. The next sync then writes the stop.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The C++ struct has a new field, and the shader struct does not. Every field after it is read from the wrong bytes.">
+      <text x="14" y="30" class="small">C++</text><text x="14" y="86" class="small">Slang</text>
+      <rect x="54" y="14" width="50" height="26" class="cpu"/><rect x="104" y="14" width="30" height="26" class="accent"/><rect x="134" y="14" width="40" height="26" class="cpu"/><rect x="174" y="14" width="50" height="26" class="cpu"/>
+      <text x="79" y="31" class="mid small">a</text><text x="119" y="31" class="mid small">new</text><text x="154" y="31" class="mid small">b</text><text x="199" y="31" class="mid small">c</text>
+      <rect x="54" y="70" width="50" height="26" class="shader"/><rect x="104" y="70" width="40" height="26" class="bad"/><rect x="144" y="70" width="50" height="26" class="bad"/>
+      <text x="79" y="87" class="mid small">a</text><text x="124" y="87" class="mid small">b?</text><text x="169" y="87" class="mid small">c?</text>
+      <path d="M104,40V70M134,40V66" class="dashed"/>
+      <text x="134" y="118" class="mid small t-bad">read from the wrong bytes</text>
+    </svg>
+    <h4>"Size mismatch" at startup</h4>
+    <p>A row struct changed in C++ but not in <code>core.slang</code>. RASM compares sizes and offsets, and stops the shader. It cannot see a changed type of the same size.</p>
+    <p class="cost"><b>Fix:</b> change both sides and the checks together (<a href="struct-layout.html#in-rasm">the struct contract</a>).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>An entity with one sub-mesh moves in each of 100 frames, then stops. How many times is its row uploaded?</summary>
+  <p>102 times. Each of the 100 frames sends the newest row to its own slot. In frame 101 the sync sees that the entity stopped, writes the row without motion, and sends it to that frame's slot. Frame 102 sends it to the other slot. So a move that never stops costs one upload per frame, not two.</p>
+</details>
+
+<details class="quiz">
+  <summary>You destroy e1 and create e9, and e9 takes e1's rows at once. The GPU may still draw the frame before, which shows e1. Why does that frame not suddenly show e9?</summary>
+  <p>That frame reads the other slot's buffer. The new rows go into this frame's slot, and only after the GPU finished the last frame that used it. The other slot gets them one frame later, after its own wait. This frame also gets a new draw list, so nothing names the rows as e1 any more.</p>
+</details>
+
+<details class="quiz">
+  <summary>A scene has 10,000 entities with one sub-mesh each. In one frame you move entity A. In another you change entity B's scale from (1, 1, 1) to (−1, 1, 1). Both change one row. Why does B cost much more?</summary>
+  <p>The new scale has a negative determinant, so B's cull mode goes from <code>BACK</code> to <code>FRONT</code>, and its draw must move to another run. The scene builds and sorts its whole list again, and sends 10,000 · 20 B = 200,000 B to each slot, on top of the 164 B row. A stays in its run, so its draw list does not change.</p>
+</details>
+
+<h2 id="code"><span class="n">10</span>Where it lives in code</h2>
 
 <div class="table-wrap">
 <table class="code-map">
@@ -695,7 +829,8 @@
   <tr><td>State: tables, lists, draw lists, scene views</td><td><code>GpuScene</code>, <code>EntityDrawState</code>, <code>SceneDrawList</code>, <code>DrawRun</code>, <code>SceneView</code> in <code>src/renderer/gpuScene.h</code></td></tr>
   <tr><td>Creating the tables</td><td><code>Renderer::createGpuScene</code> in <code>src/renderer/gpuScene.cpp</code>; <code>GeometryPool::create</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>The per-frame sync</td><td><code>Renderer::syncGpuScene</code>, called from <code>Renderer::beginFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Rows</td><td><code>queueInstanceRows</code>, <code>writeInstanceRows</code>, <code>updateDrawModes</code>, <code>writeMaterialRow</code>, <code>getCullMode</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>Rows</td><td><code>queueInstanceRows</code>, <code>writeInstanceRows</code>, <code>releaseEntityRows</code>, <code>writeMaterialRow</code>, <code>updateDrawModes</code>, <code>getCullMode</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
+  <tr><td>A table with a buffer per slot</td><td><code>GpuTable</code> in <code>src/renderer/gpuTable.cpp</code>; how it merges and uploads rows is in <a href="gpu-memory.html#in-rasm">GPU memory and uploads</a></td></tr>
   <tr><td>Draw lists</td><td><code>addEntityToDrawList</code>, <code>markDrawListsDirty</code>, <code>rebuildDrawList</code>, <code>uploadDrawList</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Callers</td><td><code>src/scene/entity.cpp</code>, <code>src/scene/scene.cpp</code>, <code>src/assets/material.cpp</code></td></tr>
   <tr><td>Row structs</td><td><code>src/renderer/uberMaterialTypes.h</code> and <code>shaders/lib/core.slang</code></td></tr>
@@ -705,24 +840,33 @@
 </table>
 </div>
 
-<h2 id="rules"><span class="n">8</span>Rules when you change it</h2>
+<h2 id="rules"><span class="n">11</span>Rules when you change it</h2>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
     <li>Change table rows only through <code>GpuTable::setRow</code> (or set a draw list's <code>rebuild</code>). Slot buffers are written only in <code>syncGpuScene</code>, after that slot's fence wait.</li>
-    <li>Only <code>gpuScene.cpp</code> touches <code>GpuScene</code>. Other files call the <code>Engine</code> methods (<code>queueInstanceRows</code>, <code>writeInstanceRows</code>, <code>writeMaterialRow</code>, <code>addEntityToDrawList</code>, <code>refreshEntitiesAfterMaterialChange</code>).</li>
+    <li>Code outside <code>gpuScene.cpp</code> does not write rows itself. It calls <code>writeInstanceRows</code>, <code>writeMaterialRow</code> or <code>markDrawListsDirty</code>.</li>
     <li>An entity joins a draw list only with rows and all textures loaded. Keep that check in both <code>addEntityToDrawList</code> and <code>rebuildDrawList</code>.</li>
     <li><code>EntityDrawState::scenes</code> has one bit per scene, so <code>MAX_SCENES</code> must stay at most 16 (a <code>static_assert</code> checks it).</li>
-    <li>The run order is the order of <code>AlphaMode</code>, then of <code>CullMode</code>, and <code>MAX_DRAW_RUNS</code> must equal 2 × the cull modes + 2 (the point run and the blend run). The blend run is last and has cull mode <code>NONE</code>.</li>
+    <li>A new kind of run needs a place in <code>getRunKey</code> and a larger <code>MAX_DRAW_RUNS</code>, in C++ and in <code>core.slang</code>. A <code>static_assert</code> ties it to 2 × the cull modes + 4. The sorted blend run stays last.</li>
     <li>Changing <code>InstanceData</code>, <code>MaterialData</code>, <code>GeometryData</code> or <code>DrawInfo</code> is a CPU↔GPU struct change: follow <a href="struct-layout.html#in-rasm">the struct contract</a>.</li>
   </ul>
 </div>
 
 <div class="callout warn">
   <strong>Known limits</strong>
-  <p>A scene with a changed entity rebuilds its whole draw list (P7), and so does a scene an entity leaves. Scene handles start at 1, so 15 of the <code>MAX_SCENES</code> scenes are alive at most. Pools fragment and are not defragmented.</p>
+  <p>When an entity joins, leaves or changes its run, its scenes rebuild their whole draw lists (P7). Scene handles start at 1, so at most 15 of the <code>MAX_SCENES</code> (16) scenes are alive at once. The instance rows are never moved together, so an entity can find no room while the table still has free rows, in ranges that are too short.</p>
 </div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/refpages/latest/refpages/source/VkDrawIndexedIndirectCommand.html">VkDrawIndexedIndirectCommand</a>: the five fields that <code>DrawInfo</code> copies.</li>
+  <li>The Vulkan Guide, <a href="https://docs.vulkan.org/guide/latest/shader_memory_layout.html">Shader memory layout</a>: scalar layout, the rule behind the 164 bytes of a row.</li>
+  <li>The Vulkan Tutorial, <a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html">Frames in flight</a>: why data the CPU rewrites needs a copy per frame.</li>
+  <li>The <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html">glTF 2.0 specification</a>: a negative determinant turns the winding order, the rule behind <code>FRONT</code>.</li>
+  <li>Ulrich Haar, Sebastian Aaltonen, <a href="https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf">GPU-driven rendering pipelines</a>, SIGGRAPH 2015: a scene kept, culled and drawn by the GPU.</li>
+</ul>
 
 </main>
 </div>

@@ -35,9 +35,9 @@ const SECTIONS = [
         guide: true,
         blurb: "How RASM fits together. Read these three first.",
         pages: [
-            { path: "guides/big-picture.html",           title: "The big picture",                     blurb: "The layers from your app down to Vulkan, and who owns what." },
+            { path: "guides/big-picture.html",           title: "The big picture",                     blurb: "The layers from your app down to the graphics API, and who owns what.", bar: true },
             { path: "guides/frame-loop.html",            title: "One frame, step by step",             blurb: "Everything that happens between two presents." },
-            { path: "guides/gpu-scene.html",             title: "The GPU scene tables",                blurb: "How entities become rows the GPU reads." },
+            { path: "guides/gpu-scene.html",             title: "The GPU scene tables",                blurb: "How entities become rows the GPU reads.", bar: true },
         ],
     },
     {

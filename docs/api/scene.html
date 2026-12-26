@@ -2058,17 +2058,17 @@ bool loadScene(Engine&amp; engine, const std::string&amp; path, LoadedScene&amp;
 <table>
   <tr><th>You call</th><th>What the engine writes</th><th>Visible in</th></tr>
   <tr><td><code>createEntity</code> + <code>addEntityToScene</code></td><td>instance rows, the scene's draw list</td><td>the frame of the next <code>beginFrame</code>, if mesh and textures are loaded</td></tr>
-  <tr><td><code>updateTransform</code></td><td>the entity's instance rows (one per sub-mesh)</td><td>the next frame</td></tr>
+  <tr><td><code>updateTransform</code></td><td>the entity's instance rows (one per sub-mesh), and once more when it stops</td><td>the next frame</td></tr>
   <tr><td><code>loadMesh</code></td><td>geometry pool, geometry table</td><td>a later frame, when the worker is done (up to 4 ms of uploads per frame)</td></tr>
   <tr><td><code>createMesh</code></td><td>geometry pool, geometry table</td><td>the next frame</td></tr>
-  <tr><td><code>addLightToScene</code></td><td>nothing stored on the GPU; copied into the scene data</td><td>the next frame</td></tr>
+  <tr><td><code>addLightToScene</code></td><td>the scene's light list</td><td>the next frame</td></tr>
   <tr><td><code>loadEnvironment</code></td><td>the image and three cube maps, prepared by compute before the frame's passes</td><td>a later frame, when the worker is done</td></tr>
   <tr><td><code>setSceneEnvironment</code></td><td>nothing stored on the GPU; copied into the scene data</td><td>the next frame</td></tr>
   <tr><td><code>setMorphWeights</code>, <code>clearMorphWeights</code></td><td>one morph weight override row per weight of the entity</td><td>the next frame</td></tr>
   <tr><td><code>updateMaterial</code></td><td>one material table row</td><td>the next frame (see <a href="materials.html#updateMaterial">materials.html</a>)</td></tr>
 </table>
 </div>
-<p>The engine keeps one copy of each table per frame slot. A changed row is uploaded to each copy once, in that copy's own frame, so the GPU never reads a row while the CPU writes it. The guide <a href="../guides/gpu-scene.html">The GPU scene tables</a> explains the details.</p>
+<p>The engine keeps one copy of each table per frame slot. A changed row is uploaded to each copy in that copy's own frame, so the GPU never reads a row while the CPU writes it. The guide <a href="../guides/gpu-scene.html">The GPU scene tables</a> explains the details.</p>
 
 <h2 id="limits"><span class="n">18</span>Limits</h2>
 
