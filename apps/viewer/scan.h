@@ -9,26 +9,21 @@
 #include "glm/glm.hpp"
 
 #include <atomic>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace viewer
 {
 
-    // A scan as an octree in a file, whose nodes are read when they are needed: a COPC file is one already, on the disk or
-    // at a web address, and another file is sorted into one, a copy that the next opening finds (sortedFiles.h). Its coordinates stay the file's: the world is the file's space, and up says which way
-    // is up in it.
-    struct Scan
+    class PageWorkers; // web/pageWorkers.h
+
+    // What the view needs to know of a scan. Its coordinates stay the file's: the world is the file's space, and up says
+    // which way is up in it.
+    struct ScanFacts
     {
-        std::string                         path;                               // or a web address
-        std::string                         name;                               // the path's last part
-        std::string                         format;                             // "LAZ 1.4, point format 7"
-        std::string                         coordinateSystem;                   // its name, empty when the file has none
-        std::unique_ptr<HttpFile>           web;                                // a web address's, which file reads from
-        std::atomic<bool>                   closing         = false;            // set before the scan goes: a read from the web ends early
-        std::unique_ptr<rasm::CopcFile>     file;                               // the scan, or its sorted copy
         uint64_t                            pointCount      = 0;
         bool                                hasColors       = false;
         bool                                earthCentered   = false;
@@ -40,50 +35,41 @@ namespace viewer
         rasm::ScalarRange                   heights         = {};               // the same, of the heights
     };
 
-    // What another thread sees of a read, and how it stops it.
-    struct ReadState
+    // A scan as an octree in a file, whose nodes are read when they are needed: a COPC file is one already, on the disk or
+    // at a web address, and another file is sorted into one, a copy that the next opening finds (sortedFiles.h).
+    struct Scan : ScanFacts
     {
-        std::atomic<bool>                   sorting         = false;            // the file is being sorted, which can take minutes
-        std::atomic<float>                  progress        = 0.0f;             // of it, 0 to 1
-        std::atomic<bool>                   cancel          = false;
+        std::string                         name;                               // its path's last part
+        std::string                         format;                             // "LAZ 1.4, point format 7"
+        std::string                         coordinateSystem;                   // its name, empty when the file has none
+        std::vector<rasm::PointCloudNode>   nodes;                              // the octree, the root first
+        std::unique_ptr<HttpFile>           web;                                // a web address's, which file reads from
+        std::atomic<bool>                   closing         = false;            // set before the scan goes: a read from the web ends early
+        std::unique_ptr<rasm::CopcFile>     file;                               // the scan, or its sorted copy. In a web page only the workers have it
+        std::shared_ptr<PageWorkers>        workers;                            // a web page's, which read its nodes
     };
 
-    // Opens a LAS or LAZ file, and sorts it first when it has no sorted copy, or a COPC file at a web address. False with
-    // the reason in error, a sentence for the user.
-    bool                                    readScan(rasm::Engine& engine, const std::string& path, Scan& scan, ReadState& state, std::string& error);
-
-    // The node's points for the GPU, with their heights in the file's unit: none for a node without points, more than one
-    // chunk for a node with many. False when they could not be read. Safe on any thread.
-    bool                                    buildNode(const Scan& scan, uint32_t node, std::vector<rasm::MeshBuild>& chunks);
-
-    // Reads scans on a thread of its own, one at a time. A file asked for while another is read replaces it.
-    class ScanReader
+    // A node's points for the GPU: offsets from the node's centre, and heights in the file's unit.
+    struct NodePoints
     {
-    public:
-        explicit                            ScanReader(rasm::Engine& engine);
-                                            ~ScanReader();                      // stops the read, and waits for that
-                                            ScanReader(const ScanReader&) = delete;
-        ScanReader&                         operator=(const ScanReader&) = delete;
-        void                                open(const std::string& path);
-        void                                cancel();
-        // The file being read, empty when there is none.
-        const std::string&                  getPath() const;
-        const ReadState&                    getState() const;
-        // Once a frame. True when a file ended: scan holds it, or is null and error says why.
-        bool                                update(std::unique_ptr<Scan>& scan, std::string& error);
-
-    private:
-        void                                start(const std::string& path);
-
-        rasm::Engine&                       engine;
-        std::thread                         thread;
-        std::atomic<bool>                   done            = false;
-        ReadState                           state;
-        std::string                         path;
-        std::string                         nextPath;
-        std::unique_ptr<Scan>               result;                             // the thread's until done
-        std::string                         resultError;
+        std::vector<glm::vec3>              positions;
+        std::vector<uint32_t>               colors;                             // empty without
+        std::vector<float>                  heights;
+        float                               spacing         = 0.0f;
     };
+
+    // Opens a LAS or LAZ file, and sorts it first when it has no sorted copy, or a COPC file at a web address. sorting is
+    // called when the sort starts and now and then while it runs, with 0 to 1. False with the reason in error, a sentence
+    // for the user.
+    bool                                    readScan(const std::string& source, Scan& scan, const std::atomic<bool>& cancel, const std::function<void(float)>& sorting, std::string& error);
+
+    // Opens scan.web and scan.file at an address, and nothing more. False with the reason.
+    bool                                    openWebScan(const std::string& url, Scan& scan, const std::atomic<bool>& cancel, std::string& reason);
+
+    // One node's points, none for a node without. False when they could not be read. Safe on any thread.
+    bool                                    readNodePoints(const Scan& scan, uint32_t node, NodePoints& points);
+    // Their chunks, more than one for many points. False for points that do not fit their node. Safe on any thread.
+    bool                                    buildChunks(const NodePoints& points, std::vector<rasm::MeshBuild>& chunks);
 
 }
 // clang-format on

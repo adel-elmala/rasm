@@ -386,6 +386,13 @@ namespace rasm
         return impl->nodes;
     }
 
+    CopcRange CopcFile::getNodeRange(uint32_t node) const
+    {
+        if (node >= impl->entries.size() || impl->entries[node].points == 0)
+            return {};
+        return {.offset = impl->entries[node].offset, .size = impl->entries[node].bytes};
+    }
+
     bool CopcFile::readNode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud) const
     {
         ZoneScoped;

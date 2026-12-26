@@ -3,6 +3,8 @@
 
     python tools/web_test.py                                          # 21_renderer, on the Mac's or PC's GPU
     python tools/web_test.py --example 40_web_model                   # the page that fetches a model
+    python tools/web_test.py --example rasm_viewer --scan <file.copc.laz>  # the viewer opens the scan from this server
+    python tools/web_test.py --example rasm_viewer --scan <file.las> --pick   # or as a file the user picked
     python tools/web_test.py --lavapipe --pack <file> --reference <png>   # CI: Chrome on lavapipe (Linux)
 
 The page comes from the web preset (build/web/examples), its shaders from a WGSL shader pack, and the reference is frame
@@ -12,7 +14,9 @@ then renders its frames and exits as a headless native run does, and the page se
 then, and the console's text. The test fails when the program does not exit with 0, when anything warns or fails in the
 console, when WebGPU reports an error, or when more than --max-pixels percent of the pixels of the frame or of the canvas
 differ by more than --threshold in a channel. Both programs draw whole meshes (--no-lods): a page rounds differently when
-it simplifies one.
+it simplifies one. A page and the desktop viewer have other amounts of memory for each sorting thread,
+which gives a scan another sample of its points and another picture when it is large (D97): --scan with --pick needs a
+small scan, and for a million points a --reference from a machine with at most 10 processor threads.
 
 Chrome runs with a profile of its own, in a temporary folder.
 """
@@ -118,16 +122,37 @@ Module.onExit = async (code) => {
 """
 
 
+# For the viewer's --pick: the scan as a file of the user's.
+PICK = """
+Module.preRun.push(async () => {
+    Module.addRunDependency("scan");
+    Module.viewer.files["NAME"] = new File([await (await fetch("scan/NAME")).blob()], "NAME");
+    Module.removeRunDependency("scan");
+});
+"""
+
+
 class Page(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
     def reply(self, body, kind):
-        self.send_response(200)
+        ranged = self.headers.get("Range", "")
+        if ranged.startswith("bytes="):
+            first, last = (int(number) for number in ranged[6:].split("-"))
+            size, body = len(body), body[first:last + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {first}-{first + len(body) - 1}/{size}")
+        else:
+            self.send_response(200)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/")
@@ -142,7 +167,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         if name.endswith(".html"):
             text = body.decode()
             end = text.index("</script>", text.index("var Module"))
-            text = text[:end] + TAIL.replace("ARGUMENTS", json.dumps(self.server.arguments)) + text[end:]
+            text = text[:end] + TAIL.replace("ARGUMENTS", json.dumps(self.server.arguments)) + self.server.script + text[end:]
             body = text.replace("<head>", "<head>" + HEAD, 1).encode()
         self.reply(body, {".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm"}.get(file.suffix, "application/octet-stream"))
 
@@ -213,14 +238,16 @@ def find_chrome(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model"])
+    parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model", "rasm_viewer"])
+    parser.add_argument("--scan", type=pathlib.Path, help="for rasm_viewer: a LAS or LAZ file; without --pick a COPC one")
+    parser.add_argument("--pick", action="store_true", help="the page gets the scan as a file the user picked, not from an address")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
     parser.add_argument("--reference", type=pathlib.Path, help="the native program's frame (default: rendered here on its WebGPU backend)")
     parser.add_argument("--frames", type=int, help="default: 30, and 90 for 24_map_tiles, whose first tiles have come by then")
-    parser.add_argument("--threshold", type=int, default=3)
-    parser.add_argument("--max-pixels", type=float, default=0.05)
+    parser.add_argument("--threshold", type=int, help="default: 3, and 16 for rasm_viewer")
+    parser.add_argument("--max-pixels", type=float, help="default: 0.05, and 3 for rasm_viewer, whose panel is another in a page")
     parser.add_argument("--lavapipe", action="store_true", help="Chrome on the system's Vulkan driver, which VK_DRIVER_FILES names (Linux)")
     parser.add_argument("--chrome", help="Chrome's executable")
     parser.add_argument("--timeout", type=int, default=120, help="seconds for the page's run")
@@ -229,29 +256,41 @@ def main():
     args.frames = args.frames or (90 if args.example == "24_map_tiles" else 30)
 
     examples = ROOT / "build" / args.preset / "examples"
+    viewer = args.example == "rasm_viewer"
+    args.threshold = (16 if viewer else 3) if args.threshold is None else args.threshold
+    args.max_pixels = (3.0 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
+    if viewer != (args.scan is not None):
+        sys.exit("rasm_viewer needs --scan, and only it takes one.")
+    flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
         (args.out / old).unlink(missing_ok=True)
     reference = args.reference
     if reference is None:
         reference = args.out / "native.png"
-        subprocess.run([str(examples / args.example), "--backend", "webgpu", "--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames), "--out", str(reference)],
-                       check=True, stdout=subprocess.DEVNULL)
+        program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve())] if viewer else [str(examples / args.example)]
+        subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.DEVNULL)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     server.files = {file.name: file for file in args.page.glob(f"{args.example}.*")}
     server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
-    server.arguments = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames), "--out", "/frame.png"]
+    server.arguments = [*flags, "--out", "/frame.png"]
+    server.script = ""
+    if viewer:
+        server.files.update({file.name: file for file in args.page.glob("rasm_viewer_reader.*")})
+        server.files[f"scan/{args.scan.name}"] = args.scan
+        server.arguments.insert(0, args.scan.name if args.pick else f"http://localhost:{server.server_address[1]}/scan/{args.scan.name}")
+        server.script = PICK.replace("NAME", args.scan.name) if args.pick else ""
     server.results, server.done = {}, threading.Event()
     if f"{args.example}.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
         sys.exit("The page or its shader pack is missing: build the web preset, and a native build with RASM_WEBGPU for the pack.")
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    flags = ["--headless=new", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-webgpu"]
+    options = ["--headless=new", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-webgpu"]
     if args.lavapipe:
-        flags += ["--enable-features=Vulkan", "--use-vulkan=native", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"]
+        options += ["--enable-features=Vulkan", "--use-vulkan=native", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, open(args.out / "chrome.log", "wb") as log:
-        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *flags, f"http://localhost:{server.server_address[1]}/{args.example}.html"],
+        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *options, f"http://localhost:{server.server_address[1]}/{args.example}.html"],
                                   stdout=log, stderr=log, env=os.environ)
         try:
             end = time.monotonic() + args.timeout

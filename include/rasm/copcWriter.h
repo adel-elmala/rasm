@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace rasm
@@ -14,7 +15,7 @@ namespace rasm
         std::string                 target;                         // the COPC file, replaced when it exists
         uint64_t                    memoryBudget    = 1ull << 30;   // about what it holds of the points at once
         uint32_t                    threads         = 0;            // the caller's is one of them; 0: one for each core
-        std::atomic<float>*         progress        = nullptr;      // 0 to 1, while it runs
+        std::function<void(float)>  progress;                       // called now and then with 0 to 1, on any of the threads
         const std::atomic<bool>*    cancel          = nullptr;      // set it to stop early
     };
 

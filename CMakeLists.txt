@@ -138,7 +138,8 @@ if (RASM_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
-if (RASM_BUILD_VIEWER AND RASM_IMGUI AND NOT EMSCRIPTEN)
+# Its web page links with the options of the examples' pages.
+if (RASM_BUILD_VIEWER AND RASM_IMGUI AND (RASM_BUILD_EXAMPLES OR NOT EMSCRIPTEN))
     add_subdirectory(apps/viewer)
 endif()
 

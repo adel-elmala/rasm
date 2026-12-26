@@ -1,23 +1,17 @@
 // clang-format off
 #pragma once
 
+#include "nodeReader.h"
 #include "scan.h"
 
 #include "rasm/rasm.h"
 
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace viewer
 {
-
-    constexpr uint32_t                      BUILD_THREADS   = 4;
-    constexpr uint32_t                      WEB_THREADS     = 8;            // most of their time they wait for the server
 
     // Draws a scan in a scene: the octree's nodes the view needs, streamed into GPU memory under a budget. Each node adds
     // detail to its parent, fades in once it is there, and out before it goes.
@@ -25,7 +19,6 @@ namespace viewer
     {
     public:
                                             ScanView(rasm::Engine& engine, rasm::SceneHandle scene, rasm::MaterialHandle material, std::unique_ptr<Scan> scan, uint64_t memoryBudget);
-                                            ~ScanView();
                                             ScanView(const ScanView&) = delete;
         ScanView&                           operator=(const ScanView&) = delete;
         // Once a frame, before Engine::render: picks the nodes this view needs, and moves the fades by seconds.
@@ -35,6 +28,7 @@ namespace viewer
         bool                                isComplete() const;
         uint64_t                            getDrawnPoints() const;         // of the nodes the last update drew
         uint32_t                            getFailedNodes() const;         // that the file could not give
+        bool                                isWaiting() const;              // NodeReader's
         const rasm::TileStreamerStats&      getStats() const;
 
     private:
@@ -48,15 +42,7 @@ namespace viewer
             uint32_t                        lastWanted      = 0;            // the update that wanted it last
         };
 
-        struct BuildJob
-        {
-            uint32_t                        node            = 0;
-            std::vector<rasm::MeshBuild>    chunks;
-            bool                            read            = false;
-        };
-
         void                                want(uint32_t node);
-        void                                build();                        // a build thread's loop
 
         rasm::Engine&                       engine;
         rasm::MaterialHandle                material;
@@ -70,12 +56,9 @@ namespace viewer
         uint64_t                            drawnPoints     = 0;
         uint32_t                            failedNodes     = 0;
         bool                                complete        = false;
-        std::mutex                          mutex;                          // queued, built and stop
-        std::condition_variable             wake;
-        std::deque<uint32_t>                queued;
-        std::vector<BuildJob>               built;
-        bool                                stop            = false;
-        std::vector<std::thread>            threads;
+        std::vector<uint32_t>               toRead;
+        std::vector<ReadNode>               ready;
+        NodeReader                          reader;                         // the last: it stops before the scan goes
     };
 
 }

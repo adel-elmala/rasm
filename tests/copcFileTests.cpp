@@ -299,10 +299,12 @@ TEST_CASE("CopcFile opens a source, asks it for few ranges, and passes on why on
 {
     const std::string bytes = writeCopc(makeTree(1), 7);
     uint32_t reads = 0;
+    rasm::CopcRange last;
     std::string failure;
-    const auto read = [&bytes, &reads, &failure](uint64_t offset, uint64_t size, char *target, std::string &reason)
+    const auto read = [&bytes, &reads, &last, &failure](uint64_t offset, uint64_t size, char *target, std::string &reason)
     {
         ++reads;
+        last = {.offset = offset, .size = size};
         CHECK(offset + size <= bytes.size());
         if (!failure.empty())
         {
@@ -322,6 +324,10 @@ TEST_CASE("CopcFile opens a source, asks it for few ranges, and passes on why on
     REQUIRE(file.readNode(0, rasm::PointCloudScalar::NONE, cloud));
     CHECK(cloud.positions.size() == 500);
     CHECK(reads == 8);
+    // A program can fetch the same range before.
+    CHECK(file.getNodeRange(0).offset == last.offset);
+    CHECK(file.getNodeRange(0).size == last.size);
+    CHECK(file.getNodeRange(1000000).size == 0);
 
     failure = "the server is away";
     CHECK_FALSE(file.readNode(0, rasm::PointCloudScalar::NONE, cloud));

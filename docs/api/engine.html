@@ -962,6 +962,13 @@ if (!engine.loadPointCloud("scans/tile.laz", cloud, {.scalar = rasm::PointCloudS
   </div>
 </div>
 
+<div class="api" id="readPointCloudFile">
+  <pre class="sig">bool readPointCloudFile(const std::string&amp; path, PointCloudData&amp; cloud, const PointCloudLoadOptions&amp; options = {});</pre>
+  <div class="body">
+    <p><a href="#loadPointCloud"><code>loadPointCloud</code></a> without a loader or a renderer: a free function for a tool, a thread or a web page's worker. The path is opened as given, in UTF-8, and is not looked for in <code>assetRoot</code>. <code>rasm/assetLoader.h</code>; in <code>rasm::rasm</code>.</p>
+  </div>
+</div>
+
 <div class="api" id="PointCloudData">
   <pre class="sig">enum class PointCloudScalar : uint32_t
 {
@@ -1018,6 +1025,7 @@ public:
     bool                                open(CopcSource source, std::string&amp; error);
     const CopcInfo&amp;                     getInfo() const;
     const std::vector&lt;PointCloudNode&gt;&amp;  getNodes() const;
+    CopcRange                           getNodeRange(uint32_t node) const;
     bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData&amp; cloud) const;
 };
 
@@ -1029,6 +1037,12 @@ struct CopcInfo
     uint64_t                            pointCount      = 0;
     uint32_t                            pointFormat     = 0;
     bool                                hasColors       = false;
+};
+
+struct CopcRange
+{
+    uint64_t                            offset          = 0;
+    uint64_t                            size            = 0;
 };
 
 struct CopcSource
@@ -1043,6 +1057,7 @@ struct CopcSource
       <dt>open</dt><dd>A UTF-8 path, opened as given: <code>resolveAssetPath</code> finds an asset's. False with the reason in <code>error</code>, in words a program can show. It is not logged, because "it is not a COPC file" is a normal answer: sort that file with <a href="#writeCopcFile"><code>writeCopcFile</code></a>, or read it whole with <a href="#loadPointCloud"><code>loadPointCloud</code></a>. A tree that does not hold as many points as the header says is refused too, and one with a node of more than 4 194 304 points. The file stays open until the object goes or opens another. <b>Call it while no other thread reads.</b></dd>
       <dt>open, from a source</dt><dd>For a file that is not on the disk, such as one <a href="../guides/point-octree.html#web">on a web server</a>. RASM has no HTTP client: give a <code>CopcSource</code> with the file's <code>size</code>, a <code>name</code> for the log, and <code>read</code>, which fills <code>bytes</code> with <code>size</code> bytes from <code>offset</code>, always inside the file. Return false with a reason in <code>error</code> when it cannot: <code>open</code> and <code>readNode</code> pass the reason on. One read that fails makes <code>open</code> fail, so try again inside <code>read</code> when a connection can come back. <code>size</code> is only what the server claims, so no page of the tree or node of more than 256 MB is read. <code>open</code> asks for the header, the records, the tree (pages that lie close together in one read) and a few nodes, one after another. <code>readNode</code> asks once, for the node's bytes, from the thread that called it, so <b><code>read</code> must be safe on several threads at once</b>. <code>apps/viewer/httpFile.cpp</code> is one, on libcurl.</dd>
       <dt>getNodes</dt><dd><a href="scene.html#PointCloudNode"><code>PointCloudNode</code></a>s, the root first and each node before its children. <code>spacing</code> is the file's own for the node's level, half its parent's. <code>firstPoint</code> is 0, a node can have no points (its children still do), and it can have more than <code>MAX_POINT_CHUNK_POINTS</code>: split those into several chunks.</dd>
+      <dt>getNodeRange</dt><dd>Where the node's compressed points are in the file: the bytes <code>readNode</code> asks its source for. A program that cannot wait inside <code>read</code> fetches them first. The size is 0 for a node with no points of its own.</dd>
       <dt>readNode</dt><dd>The node's points in the file's coordinates, their colors, and the scalar asked for, as <a href="#PointCloudData"><code>PointCloudData</code></a>. Its bounds are those of these points, and its <code>coordinateSystem</code> is empty (<code>CopcInfo</code> has it). Any thread, several at once: about 4 M points a second on each in Release. False, with an error in the log and in <code>cloud.error</code>, for a node found damaged; the others still read. The check covers what LASzip would overrun by much, not every damaged byte (<samp>B61</samp> in the review).</dd>
       <dt>hasColors</dt><dd>The point format has colors. Many programs write such a format and leave them black.</dd>
     </dl>
@@ -1066,7 +1081,7 @@ struct CopcWriteDesc
     std::string                 target;
     uint64_t                    memoryBudget    = 1ull &lt;&lt; 30;
     uint32_t                    threads         = 0;
-    std::atomic&lt;float&gt;*         progress        = nullptr;
+    std::function&lt;void(float)&gt;  progress;
     const std::atomic&lt;bool&gt;*    cancel          = nullptr;
 };</pre>
   <div class="body">
@@ -1076,11 +1091,12 @@ struct CopcWriteDesc
       <dt>source, target</dt><dd>UTF-8 paths, opened as given. While it runs, it writes two files beside the target, named after it with a random number and <samp>.part</samp> or <samp>.points</samp>, so two programs can write the same target at once; the target appears when it is complete, and replaces an older one. The points file takes 40 to 50 bytes a point for an aerial scan, about 46 GB for a billion points, and up to four times that for points that fill a volume.</dd>
       <dt>memoryBudget</dt><dd>About how much of the points it holds at once, over all threads. Points that fill a volume take more, and so do more than 4 million in one place: about 200 bytes each. A small budget makes smaller parts and more of them, and the result is as good.</dd>
       <dt>threads</dt><dd>The calling thread is one of them. 0: one for each core. The others run at a lower priority, so that a program that draws stays smooth.</dd>
-      <dt>progress, cancel</dt><dd>Read and set them from any thread. After a cancel <code>error</code> is <samp>it was cancelled</samp>.</dd>
+      <dt>progress</dt><dd>Called now and then with 0 to 1, on any of the threads, so it must be quick and safe there. Empty: nothing is told.</dd>
+      <dt>cancel</dt><dd>Set it from any thread. After a cancel <code>error</code> is <samp>it was cancelled</samp>.</dd>
     </dl>
     <pre><code>// From apps/viewer/scan.cpp, shortened: sort a scan once, and open the sorted copy from then on.
 if (!file.open(sorted, reason) &amp;&amp;
-    !(rasm::writeCopcFile({.source = source, .target = sorted, .progress = &amp;state.progress, .cancel = &amp;state.cancel}, reason) &amp;&amp; file.open(sorted, reason)))
+    !(rasm::writeCopcFile({.source = source, .target = sorted, .progress = sorting, .cancel = &amp;cancel}, reason) &amp;&amp; file.open(sorted, reason)))
     return false;</code></pre>
   </div>
 </div>

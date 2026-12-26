@@ -323,7 +323,7 @@ TEST_CASE("writeCopcFile sorts every point format, and loses nothing")
         std::atomic<float> progress = 0.0f;
         std::string error;
         // The least memory: buckets of 65 536 points.
-        const bool sorted = rasm::writeCopcFile({.source = source, .target = target, .memoryBudget = 1, .threads = 4, .progress = &progress}, error);
+        const bool sorted = rasm::writeCopcFile({.source = source, .target = target, .memoryBudget = 1, .threads = 4, .progress = [&progress](float now) { progress = now; }}, error);
         CAPTURE(error);
         REQUIRE(sorted);
         CHECK(progress == 1.0f);

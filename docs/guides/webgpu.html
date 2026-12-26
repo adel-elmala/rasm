@@ -714,7 +714,7 @@
 
 <h3 id="web-page">In a web page</h3>
 
-<p>Try it: <a href="https://adel-elmala.github.io/rasm/live/24_map_tiles.html">a map</a>, <a href="https://adel-elmala.github.io/rasm/live/28_point_cloud.html">a point cloud</a> and <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">a glTF model</a>. Emscripten compiles RASM to WebAssembly (the preset <samp>web</samp>), and <code>tools/web_site.py</code> puts the pages and their files into one folder. They run in Chrome and in Safari. A frame in a page goes like this:</p>
+<p>Try it: <a href="https://adel-elmala.github.io/rasm/live/24_map_tiles.html">a map</a>, <a href="https://adel-elmala.github.io/rasm/live/28_point_cloud.html">a point cloud</a>, <a href="https://adel-elmala.github.io/rasm/live/40_web_model.html">a glTF model</a> and <a href="https://adel-elmala.github.io/rasm/live/rasm_viewer.html">the scan viewer</a>. Emscripten compiles RASM to WebAssembly (the preset <samp>web</samp>), and <code>tools/web_site.py</code> puts the pages and their files into one folder. They run in Chrome and in Safari. A frame in a page goes like this:</p>
 
 <ol class="flow">
   <li class="cpu"><b>Record</b> the frame as on a desktop. The canvas is the window: <code>NativeWindowType::CANVAS</code>.</li>
@@ -724,6 +724,34 @@
 </ol>
 
 <p>Emscripten can suspend a program in two ways. <samp>JSPI</samp> is a feature of the browser, and Safari 26.6 does not have it. <samp>ASYNCIFY</samp> changes the program itself, which makes it larger but works everywhere, so the live pages use it. A page also has no Slang, no SDL and no worker threads: its shaders come from a WGSL pack that <samp>rasm-cook</samp> made, and loads run on the main thread, a few milliseconds a frame. In Safari use TAA and not MSAA: with MSAA a scene took 57 ms a frame, with TAA 5 ms (<code>P56</code>). <samp>docs/build_guide.md</samp> has the commands.</p>
+
+<h3 id="web-workers">Workers in a page</h3>
+
+<p>A page's program has one thread, and that thread also draws. Work that takes longer than a frame has left stops the picture. The <a href="point-octree.html#web">scan viewer</a> has such work: it downloads the parts of a scan and unpacks their points. One part takes about 10 ms to unpack, and 21 ms at worst. A frame at 60 Hz has 16.7 ms in all.</p>
+
+<p>Real threads need two special headers from the web server, which a plain host such as GitHub Pages does not send. A <b>worker</b> needs nothing. It is a second program that the browser runs beside the page. It shares no memory with the page: the two send each other messages.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="The page's program on the left builds chunks and draws. It sends the number of a part of the scan to one of up to six workers. The worker downloads the part's bytes, unpacks the points and sends them back.">
+    <rect x="20" y="20" width="220" height="210" rx="6" class="cpu"/><text x="130" y="46" class="mid title">the page</text>
+    <rect x="40" y="64" width="180" height="40" rx="4" class="box"/><text x="130" y="89" class="mid small">which parts are in view?</text>
+    <rect x="40" y="114" width="180" height="40" rx="4" class="box"/><text x="130" y="139" class="mid small">make chunks, 3 ms a frame</text>
+    <rect x="40" y="164" width="180" height="40" rx="4" class="gpu"/><text x="130" y="189" class="mid small">draw</text>
+    <rect x="476" y="36" width="250" height="180" rx="6" class="box o-25"/><rect x="468" y="28" width="250" height="180" rx="6" class="box o-50"/>
+    <rect x="460" y="20" width="250" height="180" rx="6" class="shader"/><text x="585" y="46" class="mid title">worker, 1 of up to 6</text>
+    <rect x="480" y="64" width="210" height="40" rx="4" class="mem"/><text x="585" y="89" class="mid small">download the part's bytes</text>
+    <rect x="480" y="114" width="210" height="40" rx="4" class="box"/><text x="585" y="139" class="mid small">unpack the points, 10 ms</text>
+    <path d="M220,84 L476,84" class="arrow" marker-end="url(#ah)"/><text x="350" y="76" class="mid small">message: part 17</text>
+    <path d="M480,134 L224,134" class="arrow gpu" marker-end="url(#ah-gpu)"/><text x="350" y="126" class="mid small">message: its points</text>
+  </svg>
+  <figcaption>The slow work is on the right, so the page only waits for messages. The buffer with the points is handed over, not copied.</figcaption>
+</figure>
+
+<p>Measured with the 10.65 million points of the Autzen scan, in Chrome on an M4 Pro: the first picture came after 3.4 seconds and the last part in view after 11.2. No frame in between took longer than 10.4 ms.</p>
+
+<p>There are two more reasons for workers here. A worker may wait for an answer, and a page must not. And a damaged file can end the program that reads it: then only that worker ends, the page counts the part as unreadable, and it starts a new worker.</p>
+
+<div class="note"><b>The browser's cache can make parallel downloads wait.</b> Chrome lets only one request at a time work on a cached address, and all parts of a scan have the same address. 24 parts took 5 to 7 seconds that way. With <code>fetch(address, {cache: "no-store"})</code> they took 1.8.</div>
 
 <h3>What is different on the screen, and what is open</h3>
 
@@ -751,6 +779,7 @@
   <tr><td>Draw slots</td><td><code>src/renderer/gpuScene.cpp</code>, <code>shaders/passes/cull.slang</code></td></tr>
   <tr><td>The WGSL compiler steps</td><td><code>finishWgsl</code> in <code>src/renderer/slangCompiler.cpp</code>, <code>src/renderer/wgslPrune.cpp</code>; <code>tools/wgsl_check.py</code> checks every shader</td></tr>
   <tr><td>A web page</td><td><code>examples/page.html</code>, <code>examples/webPage.h</code>, <code>tools/web_site.py</code>, <code>tools/web_test.py</code></td></tr>
+  <tr><td>Workers in a page</td><td><code>apps/viewer/web/page.js</code> starts them, <code>apps/viewer/web/reader.cpp</code> and <code>apps/viewer/web/reader.js</code> are the worker, <code>apps/viewer/web/nodeReader.cpp</code> builds the chunks</td></tr>
 </table>
 </div>
 
