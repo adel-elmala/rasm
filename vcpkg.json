@@ -53,6 +53,19 @@
                 "imgui"
             ]
         },
+        "viewer": {
+            "description": "The point cloud viewer (CMake option RASM_BUILD_VIEWER): curl on Windows; macOS and Linux have the system's",
+            "dependencies": [
+                {
+                    "name": "curl",
+                    "default-features": false,
+                    "features": [
+                        "ssl"
+                    ],
+                    "platform": "windows"
+                }
+            ]
+        },
         "d3d12": {
             "description": "D3D12 (CMake option RASM_D3D12): the headers, the Agility SDK's D3D12Core.dll, D3D12MA, and DXC, which Slang compiles the shaders to DXIL with",
             "dependencies": [

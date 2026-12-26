@@ -392,13 +392,13 @@ jobs:
           cache: true
           stripdown: true
 
-      # What the build guide lists for Linux: the compiler, lavapipe and what vcpkg's SDL3 port builds with.
+      # What the build guide lists for Linux: the compiler, lavapipe, what vcpkg's SDL3 port builds with, and the viewer's libcurl.
       - name: Install packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang mesa-vulkan-drivers vulkan-tools autoconf autoconf-archive automake libtool pkg-config \
             libx11-dev libxft-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev
+            libwayland-dev wayland-protocols libegl1-mesa-dev libltdl-dev libibus-1.0-dev libcurl4-openssl-dev
 
       - name: Restore vcpkg cache
         id: vcpkg-cache

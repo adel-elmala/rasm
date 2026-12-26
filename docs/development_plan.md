@@ -124,7 +124,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
   - [x] Clouds larger than RAM, from an octree on disk that streams:
     - [x] A COPC file, which is one already (`CopcFile`).
     - [x] Any other LAS or LAZ file, sorted once into a COPC file on disk (`writeCopcFile`, `D51`).
-  - [ ] From a URL, a range of bytes at a time.
+  - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only, on the desktop app.
 - [ ] The map under the cloud:
   - [ ] The file's coordinates to the map's. RASM reads a file's coordinate system as text and does not convert it, so the viewer needs a library such as PROJ, or a short list of supported systems.
   - [ ] Map images from a tile URL the user gives, with a disk cache and the source's credit line. RASM has no HTTP client, so this is the viewer's.

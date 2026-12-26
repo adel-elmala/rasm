@@ -2,8 +2,11 @@
 # examples' run flags (examples/exampleArgs.h), so a script can run it without a window.
 include(RasmRuntimeDlls)
 
-add_executable(rasm_viewer main.cpp scan.cpp scanView.cpp sortedFiles.cpp)
-target_link_libraries(rasm_viewer PRIVATE rasm::rasm)
+# HTTP, for a scan at a web address: the system's on macOS and Linux (libcurl4-openssl-dev), vcpkg's on Windows.
+find_package(CURL 7.87 REQUIRED)
+
+add_executable(rasm_viewer main.cpp scan.cpp scanView.cpp sortedFiles.cpp httpFile.cpp)
+target_link_libraries(rasm_viewer PRIVATE rasm::rasm CURL::libcurl)
 target_include_directories(rasm_viewer PRIVATE "${PROJECT_SOURCE_DIR}/examples")
 target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
 # The rasm::Backend it starts on: Metal on a Mac, which every Mac it runs on has, and Vulkan elsewhere.

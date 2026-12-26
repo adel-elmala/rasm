@@ -1,6 +1,8 @@
 // clang-format off
 #pragma once
 
+#include "httpFile.h"
+
 #include "rasm/copcFile.h"
 #include "rasm/rasm.h"
 
@@ -15,15 +17,17 @@
 namespace viewer
 {
 
-    // A scan as an octree on disk, whose nodes are read when they are needed: a COPC file is one already, and another file
-    // is sorted into one, a copy that the next opening finds (sortedFiles.h). Its coordinates stay the file's: the world is the file's space, and up says which way
+    // A scan as an octree in a file, whose nodes are read when they are needed: a COPC file is one already, on the disk or
+    // at a web address, and another file is sorted into one, a copy that the next opening finds (sortedFiles.h). Its coordinates stay the file's: the world is the file's space, and up says which way
     // is up in it.
     struct Scan
     {
-        std::string                         path;
+        std::string                         path;                               // or a web address
         std::string                         name;                               // the path's last part
         std::string                         format;                             // "LAZ 1.4, point format 7"
         std::string                         coordinateSystem;                   // its name, empty when the file has none
+        std::unique_ptr<HttpFile>           web;                                // a web address's, which file reads from
+        std::atomic<bool>                   closing         = false;            // set before the scan goes: a read from the web ends early
         std::unique_ptr<rasm::CopcFile>     file;                               // the scan, or its sorted copy
         uint64_t                            pointCount      = 0;
         bool                                hasColors       = false;
@@ -44,8 +48,8 @@ namespace viewer
         std::atomic<bool>                   cancel          = false;
     };
 
-    // Opens a LAS or LAZ file, and sorts it first when it has no sorted copy. False with the reason in error, a sentence for
-    // the user.
+    // Opens a LAS or LAZ file, and sorts it first when it has no sorted copy, or a COPC file at a web address. False with
+    // the reason in error, a sentence for the user.
     bool                                    readScan(rasm::Engine& engine, const std::string& path, Scan& scan, ReadState& state, std::string& error);
 
     // The node's points for the GPU, with their heights in the file's unit: none for a node without points, more than one

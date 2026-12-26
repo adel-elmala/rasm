@@ -102,6 +102,20 @@ rasm_copy_runtime_dlls(rasm_tests)
 
 add_test(NAME rasm_tests COMMAND rasm_tests)
 
+# The viewer's web reader, against a web server of the test's own.
+if (RASM_BUILD_VIEWER AND RASM_IMGUI)
+    find_package(CURL 7.87 REQUIRED)
+    find_package(Python3 COMPONENTS Interpreter)
+    add_executable(rasm_viewer_http_tests "main.cpp" "viewer/httpFileTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/httpFile.cpp")
+    target_link_libraries(rasm_viewer_http_tests PRIVATE CURL::libcurl doctest::doctest)
+    target_include_directories(rasm_viewer_http_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viewer")
+    target_compile_definitions(rasm_viewer_http_tests PRIVATE _CRT_SECURE_NO_WARNINGS) # std::getenv on Windows
+    rasm_copy_runtime_dlls(rasm_viewer_http_tests)
+    if (Python3_FOUND)
+        add_test(NAME rasm_viewer_http_tests COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/viewer/http_test.py" $<TARGET_FILE:rasm_viewer_http_tests>)
+    endif()
+endif()
+
 # The C API as a binding uses it: rasm_c_tests links only the rasm_c shared library (the C++ headers give the defaults to
 # compare with), and the header checks are C programs, built as strict C99 and C11 against rasm_c_renderer.
 # rasm_c_tests and the image tests render, so a RASM without Slang (RASM_SLANG off), which draws only from a shader pack,
