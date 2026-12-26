@@ -524,7 +524,7 @@ moved.clear();</code></pre>
 
 <details class="quiz">
   <summary>A list is swapped and cleared in every frame, always with 5,000 items. Then one frame has 100,000. Does the frame after it allocate? What is left an hour later?</summary>
-  <p>The burst frame grows its list 8 times, from room for 5,395 items to 138,255. The next frame fills the <b>other</b> list, which still has its 5,395, so it allocates nothing. An hour later the big buffer is still there: 138,255 · 16 bytes = 2.2 MB, for 5,000 items. A second burst may fall on the other list, which then grows once too.</p>
+  <p>The burst frame grows its list 8 times, from room for 5,395 items to 138,255. The next frame fills the <b>other</b> list, which still has its 5,395, so it allocates nothing. An hour later the big buffer is still there: 138,255 · 16 bytes = 2.2 MB, for 5,000 items. A second burst may fall on the other list, which then grows in the same way.</p>
 </details>
 
 <details class="quiz">

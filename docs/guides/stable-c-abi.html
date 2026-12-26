@@ -258,7 +258,7 @@ get:     bytes from the object to the program</code></pre>
 
 <h2 id="example"><span class="n">6</span>Worked example: an old program and a new library</h2>
 
-<p>These are the start values of the lab. The program was built with version 1.0: its struct is <samp>size, a, b</samp>, 3 · 4 = 12 bytes. The library is version 1.2, and its struct has <samp>c</samp> and <samp>d</samp> too: 5 · 4 = 20 bytes. The library's defaults are <samp>c</samp> = 3 and <samp>d</samp> = 4. Every call copies min(12, 20) = 12 bytes: the size, and 8 bytes of fields.</p>
+<p>These are the start values of the lab. The program was built with version 1.0: its struct is <samp>size, a, b</samp>, 3 · 4 = 12 bytes. The library is version 1.2, and its struct has <samp>c</samp> and <samp>d</samp> too: 5 · 4 = 20 bytes. The library's defaults are <samp>c</samp> = 3 and <samp>d</samp> = 4. Every call of this program copies min(12, 20) = 12 bytes: the size, and 8 bytes of fields.</p>
 
 <div class="table-wrap">
 <table>

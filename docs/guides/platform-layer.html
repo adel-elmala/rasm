@@ -422,7 +422,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Who owns the loop</td><td>With <code>NATIVE</code>, <code>running()</code> stays true and Escape does not quit. The SDL platform, for small programs, quits on both Escape and the window's close.</td></tr>
+  <tr><td>Who owns the loop</td><td>With <code>NATIVE</code>, <code>running()</code> stays true, unless the GPU device is lost, and Escape does not quit. The SDL platform, for small programs, quits on both Escape and the window's close.</td></tr>
   <tr><td>Native handles</td><td><code>NativeWindow</code>: a <code>NativeWindowType</code>, two <code>void*</code>, the first pixel size and the scale setting. The SDL platform fills the same struct. A window system's own types are only in <samp>src/platform/</samp> and in the backends.</td></tr>
   <tr><td>A web page</td><td><code>NativeWindowType::CANVAS</code>, with the canvas's CSS selector as the window. Only the WebGPU backend in a page draws into it. The page is the owner: <code>examples/webPage.h</code> gives RASM the canvas's size and pointer events before each frame.</td></tr>
   <tr><td>Three numbers per window</td><td>In <code>Window</code>: <code>width</code> and <code>height</code> in points, <code>pixelWidth</code> and <code>pixelHeight</code>, <code>contentScale</code>. SDL reports all of them. A <code>NATIVE</code> application calls <code>setWindowSize</code> and <code>setWindowContentScale</code>. A pixel size of 0 skips frames.</td></tr>
