@@ -387,6 +387,55 @@ TEST_CASE("a tile larger than the budget goes first and waits, without pushing o
 }
 
 // A streamer on a renderer that did not start (no window size, so no GPU is needed) is safe to call.
+TEST_CASE("a tile that needs more room than one update's drops give gets it over several updates")
+{
+    TileResidency residency({.maxLoadsPerFrame = 16, .maxLoadsInFlight = 16, .maxDropsPerFrame = 3});
+    constexpr uint64_t BUDGET = 10 * TILE_BYTES;
+    TileHandle small[10];
+    for (uint32_t i = 0; i < 10; ++i)
+        small[i] = residency.create(tileAt(10.0 + i, 1.0));
+    step(residency, small, 10, BUDGET);
+    giveContent(residency);
+    step(residency, small, 10, BUDGET);
+    REQUIRE(residency.getStats().ready == 10);
+
+    // The big tile needs eight small ones gone, three an update. The tile behind it, wanted too, must not take the room.
+    TileDesc bigDesc = tileAt(2.0, 1.0);
+    bigDesc.estimatedBytes = 8 * TILE_BYTES;
+    const TileHandle big = residency.create(bigDesc);
+    const TileHandle behind = residency.create(tileAt(30.0, 1.0));
+    const TileHandle wanted[4] = {big, small[0], small[1], behind};
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        step(residency, wanted, 4, BUDGET);
+        CHECK(residency.getToDrop().size() == 3);
+        CHECK(residency.getToLoad().empty());
+        CHECK(residency.getStats().waitingForBudget == 2);
+    }
+    step(residency, wanted, 4, BUDGET);
+    CHECK(residency.getToDrop().size() == 2);
+    REQUIRE(residency.getToLoad().size() == 1);
+    CHECK(residency.handleOf(residency.getToLoad()[0]) == big);
+    CHECK(residency.find(small[0])->state == TileState::READY); // the wanted ones stay
+    CHECK(residency.find(small[1])->state == TileState::READY);
+    CHECK(residency.getStats().waitingForBudget == 1);
+
+    // Without drops there is never room, so it holds nothing back.
+    TileResidency still({.maxLoadsPerFrame = 16, .maxLoadsInFlight = 16, .maxDropsPerFrame = 0});
+    TileDesc twoDesc = tileAt(5.0, 1.0);
+    twoDesc.estimatedBytes = 9 * TILE_BYTES;
+    const TileHandle first = still.create(twoDesc);
+    step(still, &first, 1, BUDGET);
+    TileDesc largeDesc = tileAt(2.0, 1.0);
+    largeDesc.estimatedBytes = 5 * TILE_BYTES;
+    TileDesc smallDesc = tileAt(30.0, 1.0);
+    smallDesc.estimatedBytes = TILE_BYTES;
+    const TileHandle two[2] = {still.create(largeDesc), still.create(smallDesc)};
+    step(still, two, 2, BUDGET);
+    REQUIRE(still.getToLoad().size() == 1);
+    CHECK(still.handleOf(still.getToLoad()[0]) == two[1]);
+}
+
 TEST_CASE("a TileStreamer on a renderer that did not start is safe")
 {
     rasm::Renderer renderer(rasm::RendererConfig{.cacheDir = ""});
