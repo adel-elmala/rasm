@@ -160,7 +160,7 @@ int main(int argc, char **argv)
         .enableValidation = true,
         .preferredBackend = rasm::Backend::VULKAN,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
-        .antiAliasing = rasm::AntiAliasing::MSAA_4X};
+        .antiAliasing = pageAntiAliasing(rasm::AntiAliasing::MSAA_4X)};
     applyExampleArgs(args, config);
     rasm::Renderer renderer(config);
     if (!renderer.running())

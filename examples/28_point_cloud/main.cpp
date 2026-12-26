@@ -400,8 +400,8 @@ int main(int argc, char **argv)
     };
     views[TOP].input.buttons.left = rasm::CameraDrag::PAN;
     rasm::View list[VIEW_COUNT];
-    const rasm::AntiAliasing perspectiveAa = options.swapAa ? rasm::AntiAliasing::MSAA_4X : rasm::AntiAliasing::TAA;
-    const rasm::AntiAliasing topAa = options.swapAa ? rasm::AntiAliasing::TAA : rasm::AntiAliasing::MSAA_4X;
+    const rasm::AntiAliasing perspectiveAa = options.swapAa ? pageAntiAliasing(rasm::AntiAliasing::MSAA_4X) : rasm::AntiAliasing::TAA;
+    const rasm::AntiAliasing topAa = options.swapAa ? rasm::AntiAliasing::TAA : pageAntiAliasing(rasm::AntiAliasing::MSAA_4X);
     for (uint32_t i = 0; i < VIEW_COUNT; ++i)
         list[i] = {.scene = scene, .camera = views[i].camera, .output = {.rect = RECTS[i]}, .antiAliasing = i == PERSPECTIVE ? perspectiveAa : topAa};
 
