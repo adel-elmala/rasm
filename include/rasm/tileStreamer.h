@@ -98,7 +98,7 @@ namespace rasm
     //   them out through getTilesToLoad, and the application makes their content and gives it with setTileContent;
     // - what stays: a tile's bytes are its textures' allocations and its meshes' share of the geometry pools, and every
     //   fixed pool is checked too; to make room it drops tiles nobody wants (the oldest first), then wanted ones of a
-    //   lower screen error;
+    //   lower screen error, over several updates when a large tile needs more than maxDropsPerFrame;
     // - what is drawn: each wanted tile once it is ready, else its nearest ready parent in its place.
     // Its work per update is bounded by the config's limits, it never waits for the GPU, and a frame where no tile
     // changes allocates nothing. The renderer must outlive it; destroying it destroys every tile's content.
