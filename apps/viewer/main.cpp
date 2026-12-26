@@ -19,7 +19,7 @@
 
 // The RASM viewer (apps/viewer/README.md): open a LAS or LAZ file by dropping it on the window, or by naming it on the
 // command line, and look around in it.
-//   rasm_viewer [file]     and the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
+//   rasm_viewer [file]     the file first, then the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
 //   --heights              color by height, also a file with colors
@@ -106,7 +106,7 @@ namespace
         ImGui::TextDisabled("%s", scan.format.c_str());
         ImGui::Text("%.2f million points", static_cast<double>(scan.pointCount) / 1e6);
         ImGui::Text("%.1f x %.1f x %.1f", scan.size.x, scan.size.y, scan.size.z);
-        ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "The file names no coordinate system" : scan.coordinateSystem.c_str());
+        ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         if (scan.hasColors)
@@ -156,6 +156,8 @@ int main(int argc, char **argv)
                                  .shaderDir = RASM_EXAMPLE_SHADER_DIR,
                                  .ui = true};
     config.geometryPoolPoints = static_cast<uint32_t>((MEMORY_BUDGET + MEMORY_BUDGET / 4) / POINT_UNIT);
+    // A script's run checks the frame, in every build.
+    config.enableValidation = config.enableValidation || args.headless;
     applyExampleArgs(args, config);
     rasm::Engine engine(config);
     if (!engine.running())
