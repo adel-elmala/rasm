@@ -435,10 +435,300 @@ namespace rasm
         };
     }
 
+    namespace
+    {
+        // Every = that stores: also a compound assignment's, not a comparison's.
+        bool isStore(std::string_view text, size_t at)
+        {
+            if (text[at] != '=' || at == 0 || (at + 1 < text.size() && text[at + 1] == '='))
+                return false;
+            const char before = text[at - 1];
+            if (before == '<' || before == '>') // a shift's (<<=), or a comparison
+                return at > 1 && text[at - 2] == before;
+            return before != '=' && before != '!';
+        }
+
+        std::string_view firstIdentifier(std::string_view text)
+        {
+            size_t at = 0;
+            while (at < text.size() && !isIdentifierStart(text[at]))
+                ++at;
+            return text.substr(at, identifierEnd(text, at) - at);
+        }
+
+        // The names a statement writes after their declaration: an assignment's or an increment's first name, and every
+        // name whose address is taken (a function may write through it).
+        std::unordered_set<std::string_view> findWrittenNames(std::string_view text)
+        {
+            std::unordered_set<std::string_view> names;
+            size_t statement = 0;
+            for (size_t at = 0; at < text.size(); ++at)
+            {
+                const char c = text[at];
+                if (c == ';' || c == '{' || c == '}')
+                    statement = at + 1;
+                else if (c == '&' && at + 1 < text.size() && (text[at + 1] == '&' || text[at + 1] == ' ')) // a && b, a & b
+                    ++at;
+                else if (c == '&')
+                    names.insert(firstIdentifier(text.substr(at, text.find(';', at) - at)));
+                else if (isStore(text, at) || ((c == '+' || c == '-') && at + 1 < text.size() && text[at + 1] == c))
+                {
+                    const std::string_view name = firstIdentifier(text.substr(statement, at - statement));
+                    if (name != "var" && name != "let" && name != "const")
+                        names.insert(name);
+                }
+            }
+            return names;
+        }
+
+        // "var<uniform> <name> : <type>;", with its binding before it.
+        struct Uniform
+        {
+            std::string_view name;
+            std::string_view type;
+        };
+
+        std::vector<Uniform> findUniforms(std::string_view text)
+        {
+            constexpr std::string_view UNIFORM = "var<uniform> ";
+            std::vector<Uniform> uniforms;
+            for (size_t at = text.find(UNIFORM); at != std::string_view::npos; at = text.find(UNIFORM, at + 1))
+            {
+                const std::string_view declaration = text.substr(at + UNIFORM.size(), text.find(';', at) - at - UNIFORM.size());
+                const size_t colon = declaration.find(':');
+                if (colon != std::string_view::npos)
+                    uniforms.push_back({.name = trim(declaration.substr(0, colon)), .type = trim(declaration.substr(colon + 1))});
+            }
+            return uniforms;
+        }
+
+        // A line "var <name> : <type> = <value>;". Any other line has no name.
+        struct LocalVariable
+        {
+            std::string_view name;
+            std::string_view value;
+        };
+
+        LocalVariable parseLocalVariable(std::string_view line)
+        {
+            line = trim(line);
+            const size_t equals = line.find(" = ");
+            if (line.compare(0, 4, "var ") != 0 || equals == std::string_view::npos || line.back() != ';')
+                return {};
+            return {.name = line.substr(4, identifierEnd(line, 4) - 4), .value = trim(line.substr(equals + 3, line.size() - equals - 4))};
+        }
+
+        struct StructField
+        {
+            std::string_view name;
+            std::string_view type;
+        };
+
+        // The fields of the text's structs: a line "<attributes> <name> : <type>," each.
+        std::unordered_map<std::string_view, std::vector<StructField>> findStructs(std::string_view text)
+        {
+            constexpr std::string_view STRUCT = "struct ";
+            std::unordered_map<std::string_view, std::vector<StructField>> structs;
+            for (size_t at = text.find(STRUCT); at != std::string_view::npos; at = text.find(STRUCT, at + 1))
+            {
+                if (at > 0 && text[at - 1] != '\n')
+                    continue;
+                std::vector<StructField> &fields = structs[text.substr(at + STRUCT.size(), identifierEnd(text, at + STRUCT.size()) - at - STRUCT.size())];
+                const size_t end = text.find('}', at);
+                for (size_t colon = text.find(" : ", at); colon < end; colon = text.find(" : ", colon + 1))
+                {
+                    const size_t name = text.rfind(' ', colon - 1) + 1;
+                    const size_t lineEnd = text.find('\n', colon);
+                    fields.push_back({.name = text.substr(name, colon - name), .type = text.substr(colon + 3, text.rfind(',', lineEnd) - colon - 3)});
+                }
+            }
+            return structs;
+        }
+
+        // A local struct, declared without a value and used only a field at a time.
+        struct SplitLocal
+        {
+            const std::vector<StructField> *fields = nullptr;
+            std::unordered_set<std::string_view> used;
+        };
+
+        // Whether the name at the position is the one of "var <name> : <type>;". Then type is the type's name.
+        bool isBareDeclaration(std::string_view text, size_t at, size_t end, std::string_view &type)
+        {
+            if (at < 4 || text.compare(at - 4, 4, "var ") != 0 || text.compare(end, 3, " : ") != 0)
+                return false;
+            const size_t typeEnd = identifierEnd(text, end + 3);
+            type = text.substr(end + 3, typeEnd - end - 3);
+            return typeEnd < text.size() && text[typeEnd] == ';';
+        }
+
+        std::unordered_map<std::string_view, SplitLocal> findSplitLocals(std::string_view text, const std::unordered_map<std::string_view, std::vector<StructField>> &structs)
+        {
+            std::unordered_map<std::string_view, SplitLocal> locals;
+            std::string_view type;
+            for (size_t at = text.find("var "); at != std::string_view::npos; at = text.find("var ", at + 1))
+            {
+                const size_t end = identifierEnd(text, at + 4);
+                if (isBareDeclaration(text, at + 4, end, type) && structs.count(type) > 0)
+                    locals[text.substr(at + 4, end - at - 4)].fields = &structs.at(type);
+            }
+            for (size_t at = 0; at < text.size();)
+            {
+                if (!isIdentifierChar(text[at]))
+                {
+                    ++at;
+                    continue;
+                }
+                const size_t end = identifierEnd(text, at);
+                const auto found = at > 0 && text[at - 1] == '.' ? locals.end() : locals.find(text.substr(at, end - at));
+                if (found != locals.end())
+                {
+                    if (end < text.size() && text[end] == '.')
+                        found->second.used.insert(text.substr(end + 1, identifierEnd(text, end + 1) - end - 1));
+                    else if (!isBareDeclaration(text, at, end, type) || structs.count(type) == 0 || &structs.at(type) != found->second.fields)
+                        locals.erase(found);
+                }
+                at = end;
+            }
+            return locals;
+        }
+
+        // Each such local becomes a variable per field that is used: "s.a" is "s_a".
+        std::string splitLocalStructs(std::string_view text)
+        {
+            const std::unordered_map<std::string_view, std::vector<StructField>> structs = findStructs(text);
+            const std::unordered_map<std::string_view, SplitLocal> locals = findSplitLocals(text, structs);
+            std::string out;
+            out.reserve(text.size());
+            for (size_t at = 0; at < text.size();)
+            {
+                if (!isIdentifierChar(text[at]))
+                {
+                    out.push_back(text[at++]);
+                    continue;
+                }
+                size_t end = identifierEnd(text, at);
+                const std::string_view name = text.substr(at, end - at);
+                const auto found = at > 0 && text[at - 1] == '.' ? locals.end() : locals.find(name);
+                if (found == locals.end())
+                    out.append(name);
+                else if (text[end] == '.')
+                {
+                    out.append(name).append("_");
+                    ++end; // the field's name follows as it is
+                }
+                else
+                {
+                    out.resize(out.size() - 4); // "var "
+                    for (const StructField &field : *found->second.fields)
+                    {
+                        if (found->second.used.count(field.name) > 0)
+                            out.append("var ").append(name).append("_").append(field.name).append(" : ").append(field.type).append("; ");
+                    }
+                    end = text.find(';', end) + 1;
+                }
+                at = end;
+            }
+            return out;
+        }
+
+        // The text with each name of the map, but no struct's field, replaced by its value.
+        std::string replaceNames(std::string_view text, const std::unordered_map<std::string_view, std::string_view> &names)
+        {
+            std::string out;
+            out.reserve(text.size());
+            for (size_t at = 0; at < text.size();)
+            {
+                if (!isIdentifierChar(text[at]))
+                {
+                    out.push_back(text[at++]);
+                    continue;
+                }
+                const size_t end = identifierEnd(text, at);
+                const std::string_view name = text.substr(at, end - at);
+                const auto found = at > 0 && text[at - 1] == '.' ? names.end() : names.find(name);
+                out.append(found != names.end() ? found->second : name);
+                at = end;
+            }
+            return out;
+        }
+    }
+
     void pruneWgsl(std::string &text)
     {
         std::string out;
         Pruner(text).run(out);
         text = std::move(out);
+    }
+
+    void simplifyWgslVariables(std::string &text)
+    {
+        text = splitLocalStructs(text);
+        const std::unordered_set<std::string_view> written = findWrittenNames(text);
+        const std::vector<Uniform> uniforms = findUniforms(text);
+        std::vector<std::string_view> lines;
+        for (size_t start = 0; start < text.size();)
+        {
+            const size_t end = std::min(text.find('\n', start), text.size() - 1) + 1;
+            lines.push_back(std::string_view(text).substr(start, end - start));
+            start = end;
+        }
+        // The uniform each copy copies; empty for a name that is something else in another function.
+        std::unordered_map<std::string_view, std::string_view> copies;
+        for (std::string_view line : lines)
+        {
+            const LocalVariable local = parseLocalVariable(line.substr(0, line.find('\n')));
+            const auto uniform = std::find_if(uniforms.begin(), uniforms.end(), [&](const Uniform &each)
+                                              { return each.name == local.value; });
+            const std::string_view copied = uniform != uniforms.end() && written.count(local.name) == 0 ? uniform->name : std::string_view();
+            const auto [found, added] = copies.emplace(local.name, copied);
+            if (!added && found->second != copied)
+                found->second = {};
+        }
+        for (auto it = copies.begin(); it != copies.end();)
+            it = it->second.empty() ? copies.erase(it) : std::next(it);
+
+        std::string out;
+        out.reserve(text.size());
+        for (std::string_view line : lines)
+        {
+            const LocalVariable local = parseLocalVariable(line.substr(0, line.find('\n')));
+            if (!local.name.empty() && copies.count(local.name) > 0)
+                continue;
+            const size_t begin = out.size();
+            out.append(line);
+            if (!local.name.empty() && written.count(local.name) == 0)
+                out.replace(out.find("var ", begin), 4, "let ");
+        }
+        text = copies.empty() ? std::move(out) : replaceNames(out, copies);
+    }
+
+    void unwrapWgslUniformPointers(std::string &text)
+    {
+        constexpr std::string_view POINTER = "GpuPtr";
+        const std::string source = text;
+        for (const Uniform &uniform : findUniforms(source))
+        {
+            const size_t begin = text.find("struct " + std::string(uniform.type) + "\n");
+            size_t end = text.find('}', begin);
+            if (begin == std::string::npos || end == std::string::npos)
+                continue;
+            for (size_t at = text.find(" : ", begin); at < end; at = text.find(" : ", at + 1))
+            {
+                const std::string type = text.substr(at + 3, identifierEnd(text, at + 3) - at - 3);
+                if (type.compare(0, POINTER.size(), POINTER) != 0)
+                    continue;
+                const size_t field = text.rfind(' ', at - 1) + 1;
+                const std::string read = std::string(uniform.name) + "." + text.substr(field, at - field);
+                text.replace(at + 3, type.size(), "vec2<u32>");
+                end = text.find('}', at);
+                const std::string made = type + "(" + read + ")";
+                for (size_t use = text.find(read, end); use != std::string::npos; use = text.find(read, use + made.size()))
+                {
+                    if (!isIdentifierChar(text[use - 1]) && (use + read.size() == text.size() || !isIdentifierChar(text[use + read.size()])))
+                        text.replace(use, read.size(), made);
+                }
+            }
+        }
     }
 }

@@ -49,10 +49,10 @@ namespace rasm
         constexpr const char *WGSL_READ_WRITE_POOL = "var<storage, read_write> gPool";
         constexpr const char *WGSL_READ_ONLY_POOL = "var<storage, read> gPool";
         constexpr const char *WGSL_INTERPOLATE = "@interpolate(";
-        // A change to pruneWgsl's rules changes it, so cached WGSL is made again. A pack's key leaves the compiler out: a
+        // A change to the rules of wgslPrune.h changes it, so cached WGSL is made again. A pack's key leaves the compiler out: a
         // change here, in finishWgsl, finishMsl or bindPushConstants that old code cannot run with also raises
         // SHADER_CACHE_KEY_VERSION (shaderCompiler.cpp), so packs already shipped are refused.
-        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 3";
+        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 4";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }
@@ -84,7 +84,7 @@ namespace rasm
         // The derivatives' diagnostic first, then the pools read-only in a vertex or fragment shader. Slang 2026.2 also
         // copies a varying's @interpolate onto the field of a struct that is no stage's input, where Tint refuses it
         // ("@interpolate can only be used with @location"): a line with no @location loses it. Last, the loads nothing
-        // reads go (pruneWgsl).
+        // reads go (pruneWgsl), and what Safari refuses is written another way (wgslPrune.h).
         void finishWgsl(std::vector<uint8_t> &code, SlangStage stage)
         {
             std::string text = WGSL_DIAGNOSTICS + std::string(code.begin(), code.end());
@@ -104,6 +104,8 @@ namespace rasm
                     ++at;
             }
             pruneWgsl(text);
+            simplifyWgslVariables(text);
+            unwrapWgslUniformPointers(text);
             code.assign(text.begin(), text.end());
         }
 
