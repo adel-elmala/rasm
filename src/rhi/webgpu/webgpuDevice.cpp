@@ -45,6 +45,7 @@ namespace rasm::rhi
         constexpr uint64_t MAX_BLOB_CACHE_BYTES = 1ull << 30;
 #endif
         constexpr uint64_t NO_TIMEOUT = UINT64_MAX;
+        constexpr size_t PENDING_SIGNALS = 8; // at most 2 are pending (two frames in flight, two upload batches); the rest is margin
 
         struct AdapterRequest
         {
@@ -838,6 +839,8 @@ namespace rasm::rhi
     {
         auto *fence = new WebGPUFence();
         fence->completed = initialValue;
+        // A late GPU leaves a second signal pending: it fits without an allocation in the middle of a frame (C30).
+        fence->pending.reserve(PENDING_SIGNALS);
         return fence;
     }
 
