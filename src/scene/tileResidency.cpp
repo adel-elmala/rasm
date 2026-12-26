@@ -313,8 +313,10 @@ namespace rasm
         victimsSorted = true;
     }
 
-    // Whether dropping the tiles that go before candidate makes room for cost, now or over the next updates. It drops
-    // nothing, so a tile that can never fit costs no other tile its place.
+    // Whether dropping the tiles that go before candidate makes room for cost. Its bytes may come over several updates, but
+    // the pools' units only from the drops this one has left: the GPU may still read a dropped tile's, so they are not free
+    // in the next update yet, and it would drop as many again. It drops nothing, so a tile that can never fit costs no
+    // other tile its place.
     bool TileResidency::canFree(uint32_t candidate, const TileCost &cost, const TileCost &limits)
     {
         for (uint32_t k = 0; k < TILE_UNITS; ++k)
@@ -327,19 +329,28 @@ namespace rasm
         if (!victimsSorted)
             sortVictims();
         TileCost freed;
+        uint32_t drops = 0;
         size_t cursor = victimCursor;
         while (true)
         {
             bool fit = true;
+            bool poolsFit = true;
             for (uint32_t k = 0; k < TILE_UNITS; ++k)
-                fit = fit && (cost.units[k] == 0 || used.units[k] - freed.units[k] + cost.units[k] <= limits.units[k]);
+            {
+                const bool unitFits = cost.units[k] == 0 || used.units[k] - freed.units[k] + cost.units[k] <= limits.units[k];
+                fit = fit && unitFits;
+                poolsFit = poolsFit && (unitFits || k == static_cast<uint32_t>(TileUnit::BYTES));
+            }
             if (fit)
                 return true;
+            if (drops >= dropsLeft && !poolsFit)
+                return false;
             while (cursor < victims.size() && records[victims[cursor]].heldAt == UINT32_MAX)
                 ++cursor;
             if (cursor == victims.size() || !isVictimBefore(victims[cursor], candidate))
                 return false;
             addCost(freed, records[victims[cursor]].cost);
+            ++drops;
             ++cursor;
         }
     }

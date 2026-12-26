@@ -386,7 +386,6 @@ TEST_CASE("a tile larger than the budget goes first and waits, without pushing o
     CHECK(residency.handleOf(residency.getToLoad()[0]) == more);
 }
 
-// A streamer on a renderer that did not start (no window size, so no GPU is needed) is safe to call.
 TEST_CASE("a tile that needs more room than one update's drops give gets it over several updates")
 {
     TileResidency residency({.maxLoadsPerFrame = 16, .maxLoadsInFlight = 16, .maxDropsPerFrame = 3});
@@ -436,6 +435,46 @@ TEST_CASE("a tile that needs more room than one update's drops give gets it over
     CHECK(still.handleOf(still.getToLoad()[0]) == two[1]);
 }
 
+TEST_CASE("a tile that needs more of a pool than one update's drops give waits, and drops nothing")
+{
+    TileResidency residency({.maxLoadsPerFrame = 16, .maxLoadsInFlight = 16, .maxDropsPerFrame = 3});
+    constexpr auto SLOTS = static_cast<uint32_t>(TileUnit::TEXTURES);
+    TileCost room = limits(1u << 30);
+    room.units[SLOTS] = 10;
+    TileCost slot = bytes(TILE_BYTES);
+    slot.units[SLOTS] = 1;
+    const TileView view = makeView();
+    TileHandle small[10];
+    for (uint32_t i = 0; i < 10; ++i)
+        small[i] = residency.create(tileAt(10.0 + i, 1.0));
+    // The big tile took eight slots when it loaded, and was dropped since.
+    const TileHandle big = residency.create(tileAt(2.0, 1.0));
+    residency.update(&view, 1, &big, 1, room);
+    REQUIRE(residency.getToLoad().size() == 1);
+    TileCost eight = bytes(TILE_BYTES);
+    eight.units[SLOTS] = 8;
+    residency.setLoading(big, eight);
+    residency.setReady(big, eight);
+    TileCost none = room;
+    none.units[SLOTS] = 0;
+    residency.update(&view, 1, nullptr, 0, none);
+    REQUIRE(residency.getToDrop().size() == 1);
+    residency.update(&view, 1, small, 10, limits(1u << 30)); // plenty of slots: their estimate is the big tile's cost
+    for (uint32_t index : residency.getToLoad())
+    {
+        residency.setLoading(residency.handleOf(index), slot);
+        residency.setReady(residency.handleOf(index), slot);
+    }
+    REQUIRE(residency.getUsed().units[SLOTS] == 10);
+
+    // The slots of dropped tiles wait for the GPU, so drops over several updates would never add up.
+    residency.update(&view, 1, &big, 1, room);
+    CHECK(residency.getToDrop().empty());
+    CHECK(residency.getToLoad().empty());
+    CHECK(residency.getStats().waitingForBudget == 1);
+}
+
+// A streamer on a renderer that did not start (no window size, so no GPU is needed) is safe to call.
 TEST_CASE("a TileStreamer on a renderer that did not start is safe")
 {
     rasm::Renderer renderer(rasm::RendererConfig{.cacheDir = ""});
