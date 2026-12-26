@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Platform Layer · RASM</title>
 <meta name="description" content="How a renderer lives in a window it does not own: who runs the event loop, native window handles and surfaces, points and pixels, input as a stream of events, keys by meaning and by position, which input the UI takes, and how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/input.h include/rasm/types.h include/rasm/window.h include/rasm/renderer.h include/rasm/engine.h src/engine.cpp src/platform/platform.h src/platform/input.h src/platform/input.cpp src/platform/sdlPlatform.cpp src/platform/nativePlatform.cpp src/platform/headlessPlatform.cpp src/platform/uiPlatform.h src/platform/uiPlatform.cpp src/renderer/ui.cpp src/renderer/renderer.cpp src/rhi/device.h src/rhi/renderContext.cpp src/rhi/vulkan/vulkanSurface.h src/rhi/vulkan/vulkanSurface.cpp src/rhi/vulkan/vulkanDevice.cpp examples/19_embedding/main.cpp examples/CMakeLists.txt tests/inputTests.cpp vcpkg.json include/rasm/cameraInput.h src/platform/cameraInput.cpp">
+<meta name="rasm-sources" content="include/rasm/input.h include/rasm/types.h include/rasm/window.h include/rasm/renderer.h include/rasm/engine.h src/engine.cpp src/platform/platform.h src/platform/input.h src/platform/input.cpp src/platform/sdlPlatform.cpp src/platform/nativePlatform.cpp src/platform/headlessPlatform.cpp src/platform/uiPlatform.h src/platform/uiPlatform.cpp src/renderer/ui.cpp src/renderer/renderer.cpp src/rhi/device.h src/rhi/renderContext.cpp src/rhi/vulkan/vulkanSurface.h src/rhi/vulkan/vulkanSurface.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/webgpu/webgpuSwapchain.cpp examples/webPage.h examples/19_embedding/main.cpp examples/CMakeLists.txt tests/inputTests.cpp vcpkg.json include/rasm/cameraInput.h src/platform/cameraInput.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,13 +32,18 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>The platform layer</h1>
-<p class="lead">A renderer needs a place to draw and someone to tell it what the user does. In a small demo the renderer opens its own window and reads its own events. In an editor, a map application or a game with its own window library, the <b>application</b> owns the window and the event loop, and the renderer must fit in. This page explains the part between the two: who runs the loop, how a window becomes something the GPU can draw into, why a window has two sizes, and how input travels as a stream of small events. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A renderer needs a place to draw and someone to tell it what the user does. In a small demo the renderer opens its own window and reads its own events. In an editor, a map application or a game with its own window library, the <b>application</b> owns the window and the event loop, and the renderer must fit in. The code between the two is the platform layer.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a renderer draw into a window that it does not own, and how does it learn what the user does there?</p>
+  <p><b>Read first</b> <a href="swapchain.html">The swapchain</a> (the images behind a window). <a href="immediate-mode-ui.html">Immediate-mode UI</a> helps with section 6.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>The <b>event loop</b> belongs to one owner. A renderer that is embedded does not run it: the application calls the renderer once per frame.</li>
-    <li>A window reaches the graphics API as a <b>native handle</b> (an <samp>HWND</samp>, a <samp>CAMetalLayer</samp>, an X11 window, a Wayland surface). From it, the renderer makes a <b>surface</b>, and from the surface a swapchain.</li>
+    <li>A window reaches the graphics API as a <b>native handle</b> (an <samp>HWND</samp>, a <samp>CAMetalLayer</samp>, an X11 window, a page's canvas). From it, the renderer makes a <b>surface</b>, and from the surface a swapchain.</li>
     <li>A window has a size in <b>points</b> (mouse positions, UI layout) and a size in <b>pixels</b> (the swapchain). On a HiDPI display they differ. The display also has a <b>scale setting</b> that makes the UI bigger.</li>
     <li>Input is a <b>stream of events</b>: key down, key up, mouse move, button, wheel, text, focus. Every source, the renderer's own window or the application, sends the same events.</li>
     <li>A key has a <b>meaning</b> (the letter it types) and a <b>position</b> (where it is). Shortcuts use the meaning, W/A/S/D movement uses the position.</li>
@@ -83,35 +88,40 @@
   </div>
 </div>
 
-<p>A good engine offers both: a ready-made window for small programs, and a mode where it only draws. The trick is that both modes feed the renderer the <b>same kind of events</b>, so the code after that point does not know who owns the window.</p>
+<p>In a web page the owner is always the browser: a page gets events and draws only when the browser calls it.</p>
+
+<p>An engine can offer both: a ready-made window for small programs, and a mode where it only draws. Both must give the renderer the <b>same kind of events</b>. Then the code after that point does not know who owns the window.</p>
 
 <h2 id="handles"><span class="n">2</span>From a window to a surface</h2>
 
 <p>A graphics API can't draw into "a window". It draws into images that the operating system's window system shows. The program gives the API the window system's own handle, and the API makes a <b>surface</b> from it: the API's view of that window. A swapchain is built on the surface (<a href="swapchain.html">The swapchain</a>).</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Four window systems and their handles: Windows gives an HWND and an HINSTANCE, macOS a CAMetalLayer, X11 a Display pointer and a window id, Wayland a wl_display and a wl_surface. Each handle goes into one graphics API function that makes a surface, and the swapchain is built on the surface.">
+  <svg viewBox="0 0 760 290" role="img" aria-label="Five window systems and their handles: Windows gives an HWND and an HINSTANCE, macOS a CAMetalLayer, X11 a Display pointer and a window id, Wayland a wl_display and a wl_surface, a web page a canvas. Each handle goes into one graphics API function that makes a surface, and the swapchain is built on the surface.">
     <text x="10" y="22" class="title t-cpu">window system: handle</text>
     <rect x="10"  y="34" width="200" height="40" rx="6" class="cpu"/><text x="110" y="58" class="mid small">Windows: HWND (+ HINSTANCE)</text>
     <rect x="10"  y="84" width="200" height="40" rx="6" class="cpu"/><text x="110" y="108" class="mid small">macOS: CAMetalLayer</text>
     <rect x="10"  y="134" width="200" height="40" rx="6" class="cpu"/><text x="110" y="158" class="mid small">X11: Display* + window id</text>
     <rect x="10"  y="184" width="200" height="40" rx="6" class="cpu"/><text x="110" y="208" class="mid small">Wayland: wl_display + wl_surface</text>
-    <text x="250" y="22" class="title">graphics API: one function each</text>
+    <text x="250" y="22" class="title">graphics API: one function each (here Vulkan)</text>
     <rect x="250" y="34" width="250" height="40" rx="6" class="box"/><text x="375" y="58" class="mid small mono">vkCreateWin32SurfaceKHR</text>
     <rect x="250" y="84" width="250" height="40" rx="6" class="box"/><text x="375" y="108" class="mid small mono">vkCreateMetalSurfaceEXT</text>
     <rect x="250" y="134" width="250" height="40" rx="6" class="box"/><text x="375" y="158" class="mid small mono">vkCreateXlibSurfaceKHR</text>
     <rect x="250" y="184" width="250" height="40" rx="6" class="box"/><text x="375" y="208" class="mid small mono">vkCreateWaylandSurfaceKHR</text>
+    <rect x="10"  y="234" width="200" height="40" rx="6" class="cpu"/><text x="110" y="258" class="mid small">web page: a canvas, by its name</text>
+    <rect x="250" y="234" width="250" height="40" rx="6" class="box"/><text x="375" y="258" class="mid small">WebGPU: the canvas's context</text>
+    <line x1="210" y1="254" x2="248" y2="254" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="210" y1="54"  x2="248" y2="54"  class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="210" y1="104" x2="248" y2="104" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="210" y1="154" x2="248" y2="154" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="210" y1="204" x2="248" y2="204" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <path d="M500,54 H530 V120" class="arrow"/><path d="M500,104 H530" class="arrow"/><path d="M500,154 H530" class="arrow"/><path d="M500,204 H530 V130" class="arrow"/>
+    <path d="M500,54 H530 V120" class="arrow"/><path d="M500,104 H530" class="arrow"/><path d="M500,154 H530" class="arrow"/><path d="M500,204 H530" class="arrow"/><path d="M500,254 H530 V130" class="arrow"/>
     <line x1="530" y1="125" x2="568" y2="125" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="570" y="100" width="80" height="50" rx="6" class="gpu"/><text x="610" y="129" class="mid">surface</text>
     <line x1="650" y1="125" x2="678" y2="125" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="680" y="100" width="72" height="50" rx="6" class="mem"/><text x="716" y="122" class="mid small">swap-</text><text x="716" y="138" class="mid small">chain</text>
   </svg>
-  <figcaption>The handles are plain pointers or numbers. An engine can keep them in one struct with two pointers and a kind, with no window system's types in it, so its public API compiles everywhere. D3D12 takes the <samp>HWND</samp> itself, Metal the layer itself.</figcaption>
+  <figcaption>The handles are plain pointers, numbers or names. An engine can keep them in one struct with two pointers and a kind, so its public API needs no window system's types. D3D12 takes the <samp>HWND</samp> itself, and Metal the layer itself.</figcaption>
 </figure>
 
 <div class="vgrid">
@@ -180,7 +190,28 @@
 </table>
 </div>
 
-<h2 id="events"><span class="n">4</span>Input as a stream of events</h2>
+<figure class="lab" data-lab="window-sizes" data-title="A click that misses the button">
+  <figcaption>Drag the pointer. The cross is where the UI thinks the pointer is. Change the display, the scale setting, and the unit in which the program reports the pointer.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">4</span>Worked example: one click on a HiDPI display</h2>
+
+<p>These are the start values of the lab above. The window is 400 × 250 points, the display has 2 pixels per point, and the scale setting is 100 %. The UI puts an OK button at (60, 40), 80 × 26 in size. The user points at (100, 60) and clicks.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>In points</th><th>In pixels (× 2)</th></tr>
+  <tr><td>1. The window and its images</td><td>400 × 250</td><td><b>800 × 500</b>: the swapchain</td></tr>
+  <tr><td>2. The button, from corner to corner</td><td>(60, 40) to (140, 66)</td><td>(120, 80) to (280, 132)</td></tr>
+  <tr><td>3. The pointer</td><td>(100, 60)</td><td>(200, 120)</td></tr>
+  <tr><td>4. Is the pointer on the button?</td><td>60 ≤ 100 &lt; 140 and 40 ≤ 60 &lt; 66: <b class="c-ok">yes</b></td><td>120 ≤ 200 &lt; 280 and 80 ≤ 120 &lt; 132: <b class="c-ok">yes</b></td></tr>
+  <tr><td>5. The mistake: the button in points, the pointer in pixels</td><td colspan="2">is 200 between 60 and 140? <b class="c-bad">No</b>: the click does nothing</td></tr>
+</table>
+</div>
+
+<p>Either unit works, but both sides of the test must use the same one. At a scale setting of 150 % the button is 120 × 39 points, so 240 × 78 pixels: the two numbers multiply.</p>
+
+<h2 id="events"><span class="n">5</span>Input as a stream of events</h2>
 
 <p>Each window system has its own event types. The platform layer turns them into a small set of its own, and everything after it reads only that set. One frame's events form a short list, in the order they happened:</p>
 
@@ -200,7 +231,7 @@
     <rect x="410" y="112" width="200" height="56" rx="6" class="gpu"/><text x="510" y="134" class="mid">camera, shortcuts</text><text x="510" y="152" class="mid small">get the rest</text>
     <text x="380" y="192" class="mid small">A held key is state: W stays down until its KEY up event, over many frames.</text>
   </svg>
-  <figcaption>A key press brings two events: <samp>KEY</samp> (which key went down) and <samp>TEXT</samp> (which character it typed, after the layout, Shift and dead keys). Shortcuts and movement read keys; text fields read text.</figcaption>
+  <figcaption>A key press brings two events: <samp>KEY</samp> (which key went down) and <samp>TEXT</samp> (which character it typed, after the layout, Shift and dead keys). Shortcuts and movement read keys; text fields read text. Some window libraries send text events only after the program asks for them, when a text field takes the focus.</figcaption>
 </figure>
 
 <p>Some state is kept between frames: which keys are held, where the pointer is, whether a drag runs. Events change that state; a frame reads it. The other way, polling the keyboard's state each frame, misses a press and release that both happen inside one frame, and can't tell which window had the focus.</p>
@@ -234,7 +265,7 @@
 </table>
 </div>
 
-<h2 id="capture"><span class="n">5</span>Who gets the input: the UI's capture</h2>
+<h2 id="capture"><span class="n">6</span>Who gets the input: the UI's capture</h2>
 
 <p>A click on a UI button must press the button, not turn the camera. An immediate-mode UI (<a href="immediate-mode-ui.html">Immediate-mode UI</a>) decides this itself at the end of each frame and sets flags: "I want the mouse", "I want the keyboard", "I want text". The rest of the program reads those flags and skips what the UI took. The flags come from the last frame, so the decision is one frame old; nobody notices.</p>
 
@@ -242,7 +273,7 @@
 <table>
   <tr><th>Case</th><th>Who gets it</th></tr>
   <tr><td>A press over a UI window</td><td>The UI, until the release, even when the pointer leaves the window (a slider drag).</td></tr>
-  <tr><td>A press outside every UI window</td><td>The camera starts the drag its button map gives the button (an orbit or a pan) and keeps it until that button's release, even over a UI window. The drag follows the moves' <code>dx</code> and <code>dy</code>, and the platform grabs the pointer meanwhile (<code>Platform::setMouseGrab</code>), so the drag goes on past the window's edge.</td></tr>
+  <tr><td>A press outside every UI window</td><td>The camera starts the drag its button map gives the button (an orbit or a pan) and keeps it until that button's release, even over a UI window. Many programs hide and hold the pointer meanwhile and read only its motion, so the drag goes on past the window's edge.</td></tr>
   <tr><td>The wheel over a UI window</td><td>The UI scrolls; the camera does not zoom.</td></tr>
   <tr><td>A text field has the focus</td><td>Keys type into it. Shortcuts like F1 or Escape wait until it lets go.</td></tr>
   <tr><td>The window loses the focus</td><td>Nobody: the window will never see the release of a held key or button, so every key counts as up and a drag ends.</td></tr>
@@ -250,29 +281,115 @@
 </div>
 
 <figure class="lab" data-lab="route-input" data-title="Route the mouse: the UI or the camera">
-  <figcaption>Move the pointer, then press the button over the panel and outside it, and drag. The drag is shown in the units the camera uses: divided by the smaller side of the window, y up.</figcaption>
+  <figcaption>Move the pointer, then press the button over the panel and outside it, and drag. The drag is in the camera's units: the smaller side of the window is 2 long, and y points up. So a drag across half the window turns the camera by the same angle at every window size.</figcaption>
 </figure>
 
-<h2 id="pitfalls"><span class="n">6</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">7</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>The camera turns while you drag a UI slider</dt><dd>The camera does not read the UI's capture flags. Skip a press that the UI wants, and keep a drag with whoever started it.</dd></div>
-  <div><dt>The camera keeps moving after Alt+Tab</dt><dd>W went down, then the window lost the focus, and the release went to another window. Treat a lost focus as "every key up".</dd></div>
-  <div><dt>W/A/S/D are in the wrong place for French users</dt><dd>Movement reads the key's meaning. Read its position instead.</dd></div>
-  <div><dt>Ctrl+Z undoes on the wrong key</dt><dd>The opposite mistake: shortcuts read the position. Read the meaning.</dd></div>
-  <div><dt>Typing in a text field gives no characters</dt><dd>Some window libraries send text events only after the program asks for them (SDL3's <samp>SDL_StartTextInput</samp>). Ask when a text field takes the focus, and stop after.</dd></div>
-  <div><dt>The UI is blurry on a Retina display</dt><dd>It was drawn at one pixel per point. Lay out in points, and draw with the pixels per point.</dd></div>
-  <div><dt>The UI is tiny on a 4K laptop</dt><dd>The scale setting is ignored. Scale the UI's sizes and fonts by it, and again when the window moves to another display.</dd></div>
-  <div><dt>A crash when the program closes</dt><dd>The window was destroyed before the renderer, whose surface still pointed into it. Destroy the renderer first.</dd></div>
-  <div><dt>The embedded renderer quits on Escape</dt><dd>A renderer that owns no window must never end the application's loop. Leave quitting to the owner.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A drag on a UI slider also turns the camera behind it.">
+      <rect x="20" y="20" width="110" height="60" rx="5" class="shader o-50"/>
+      <line x1="34" y1="50" x2="116" y2="50" class="arrow"/><circle cx="60" cy="50" r="7" class="shader"/>
+      <line x1="70" y1="50" x2="104" y2="50" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <path d="M170,86 A28,28 0 1 1 206,66" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="180" y="112" class="mid small t-bad">camera turns</text>
+      <text x="75" y="100" class="mid small">slider drag</text>
+    </svg>
+    <h4>A slider turns the camera</h4>
+    <p>The camera does not read what the UI wants.</p>
+    <p class="cost"><b>Fix:</b> skip a press that the UI wants, and leave a drag with the one that started it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="W goes down in our window. The release goes to another window, so for our window W stays down for ever.">
+      <rect x="20" y="30" width="60" height="30" rx="4" class="cpu"/><text x="50" y="49" class="mid small">W down</text>
+      <line x1="86" y1="45" x2="140" y2="45" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="184" y="49" class="mid small t-bad">still down</text>
+      <rect x="90" y="80" width="56" height="30" rx="4" class="ghost"/><text x="118" y="99" class="mid small">W up</text>
+      <text x="154" y="99" class="small">other window</text>
+      <text x="50" y="80" class="mid small">our window</text>
+    </svg>
+    <h4>The camera moves after Alt+Tab</h4>
+    <p>The key's release went to the window that has the focus now.</p>
+    <p class="cost"><b>Fix:</b> when the focus is lost, every key and button counts as up.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a French keyboard the letters W, A, S and D are not in a cross: W is in the bottom row and A in the top row.">
+      <rect x="40" y="16" width="28" height="26" rx="3" class="hot"/><text x="54" y="34" class="mid small">A</text>
+      <rect x="72" y="16" width="28" height="26" rx="3" class="box"/><text x="86" y="34" class="mid small">Z</text>
+      <rect x="104" y="16" width="28" height="26" rx="3" class="box"/><text x="118" y="34" class="mid small">E</text>
+      <rect x="48" y="46" width="28" height="26" rx="3" class="box"/><text x="62" y="64" class="mid small">Q</text>
+      <rect x="80" y="46" width="28" height="26" rx="3" class="hot"/><text x="94" y="64" class="mid small">S</text>
+      <rect x="112" y="46" width="28" height="26" rx="3" class="hot"/><text x="126" y="64" class="mid small">D</text>
+      <rect x="64" y="76" width="28" height="26" rx="3" class="hot"/><text x="78" y="94" class="mid small">W</text>
+      <text x="156" y="64" class="small t-bad">no cross</text>
+      <text x="120" y="122" class="mid small">a French keyboard</text>
+    </svg>
+    <h4>W/A/S/D are not in a cross</h4>
+    <p>The movement keys read the letter, and letters move with the layout.</p>
+    <p class="cost"><b>Fix:</b> movement reads the position, shortcuts read the meaning.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Clicks land beside the button: the pointer is on it, but the tested point is twice as far from the corner.">
+      <rect x="20" y="16" width="200" height="98" rx="4" class="paper"/>
+      <rect x="44" y="30" width="60" height="24" rx="4" class="box"/><text x="60" y="46" class="mid small">OK</text>
+      <circle cx="84" cy="44" r="4" class="ok"/>
+      <line x1="88" y1="46" x2="142" y2="68" class="arrow bad dashed"/>
+      <path d="M142,64L152,76M152,64L142,76" class="arrow bad thick"/>
+      <text x="147" y="96" class="mid small t-bad">tested here</text>
+    </svg>
+    <h4>Clicks miss on a new laptop</h4>
+    <p>The pointer is in pixels and the UI's layout is in points.</p>
+    <p class="cost"><b>Fix:</b> one unit for both. Test on a HiDPI display.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Left: a letter drawn at one pixel per point looks blocky. Right: a UI without the scale setting is tiny in a large window.">
+      <path d="M34,84V60H46V36H70V60H82V84H70V72H46V84Z" class="solid"/>
+      <text x="58" y="112" class="mid small">blurry</text>
+      <rect x="120" y="22" width="100" height="70" rx="4" class="paper"/>
+      <rect x="126" y="28" width="16" height="7" rx="1" class="shader"/>
+      <text x="170" y="112" class="mid small">tiny</text>
+    </svg>
+    <h4>The UI is blurry or tiny</h4>
+    <p>Blurry: it is drawn at one pixel per point. Tiny: the scale setting is ignored.</p>
+    <p class="cost"><b>Fix:</b> use both numbers, and read them again on another display.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The window is gone, and the renderer's surface still points to it.">
+      <rect x="20" y="40" width="80" height="44" rx="5" class="gpu"/><text x="60" y="58" class="mid small">renderer</text><text x="60" y="74" class="mid small">surface</text>
+      <line x1="100" y1="62" x2="136" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="140" y="40" width="80" height="44" rx="5" class="ghost"/><text x="180" y="66" class="mid small t-faint">window</text>
+      <text x="180" y="106" class="mid small t-bad">destroyed first</text>
+    </svg>
+    <h4>A crash when the program ends</h4>
+    <p>The window went first, and the surface still points into it.</p>
+    <p class="cost"><b>Fix:</b> destroy the renderer, then the window.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">7</span>In RASM</h2>
+<h2 id="check"><span class="n">8</span>Check yourself</h2>
 
-<p>A <code>Renderer</code> has no SDL: it draws into the application's window (<code>RendererConfig::nativeWindow</code>, the native platform) or, without one, into offscreen images (the headless platform). An <code>Engine</code> is a <code>Renderer</code> whose platform <code>EngineConfig::platform</code> picks. <code>SDL</code> opens a window and reads its events. <code>NATIVE</code> draws into the application's window (<code>EngineConfig::nativeWindow</code>), as a <code>Renderer</code> does, and the application runs the loop and sends the input with <code>Renderer::addInputEvent</code>, <code>setWindowSize</code> and <code>setWindowContentScale</code>. <code>HEADLESS</code> has no window (<a href="headless-readback.html">Headless rendering</a>). After the platform, all three look the same: one list of <code>InputEvent</code>s, and one <code>NativeWindow</code> for the device.</p>
+<details class="quiz">
+  <summary>The user moves a window of 1200 × 800 points from a display with 2 pixels per point to one with 1. The window is not resized. What must the renderer make again?</summary>
+  <p>The swapchain, and every target of the window's size: 2400 × 1600 pixels become 1200 × 800. The UI's layout and the mouse positions stay, because they are in points. The new display can have another scale setting, so the program reads that again too.</p>
+</details>
+
+<details class="quiz">
+  <summary>An editor has its own event loop. Somebody adds a renderer that also has a loop, and runs it on a second thread, so that both loops can turn. Why is this not a solution?</summary>
+  <p>There are two loops now, but still only one queue of events for the window. An event that one loop takes never reaches the other, and Windows gives a window's events only to the thread that made it, macOS only to the main thread. One owner must read the queue and pass on what the other needs.</p>
+</details>
+
+<details class="quiz">
+  <summary>On a German keyboard, Y and Z have changed places. A German user presses Ctrl and the key with the letter Z, and the program does "redo" (Ctrl+Y). What does the program read, and what must it read?</summary>
+  <p>It reads the position: that key is where a US keyboard has its Y. A shortcut must read the meaning, the letter that the layout gives the key. If the user complained about W/A/S/D on a French keyboard, the answer would be the other way round.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+
+<p>RASM has three platforms (<code>EngineConfig::platform</code>). <code>SDL</code> opens a window and reads its events. <code>NATIVE</code> draws into the application's window (<code>NativeWindow</code>), and the application runs the loop and sends the input with <code>Renderer::addInputEvent</code>. <code>HEADLESS</code> has no window (<a href="headless-readback.html">Headless rendering</a>). A <code>Renderer</code> alone has no SDL: it is <code>NATIVE</code> or headless. After the platform all three look the same: one list of <code>InputEvent</code>s, and one <code>NativeWindow</code> for the device.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="Three sources of InputEvents: the SdlPlatform turns SDL events into them, the application calls addInputEvent, a headless script does the same. They are queued, and pollEvents, once per frame, makes them the frame's inputEvents, which getInputEvents gives back to the application. It applies each event to Dear ImGui through processUiEvent, while the UI builds frames, and to InputState through applyInputEvent, with the last UI frame's capture: the F-key counts and the camera's CameraInputState. takeCameraInput gives the frame's CameraInput. Below: SdlPlatform reads SDL's window properties into a NativeWindow, or the application gives EngineConfig::nativeWindow; DeviceDesc::window carries it to createVulkanSurface.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Three sources of InputEvents: the SdlPlatform turns SDL events into them, the application calls addInputEvent, a headless script does the same. They are queued, and pollEvents, once per frame, makes them the frame's inputEvents, which getInputEvents gives back to the application. It applies each event to Dear ImGui through processUiEvent, while the UI builds frames, and to InputState through applyInputEvent, with the last UI frame's capture: the F-key counts and the camera's CameraInputState. takeCameraInput gives the frame's CameraInput. Below: SdlPlatform reads SDL's window properties into a NativeWindow, or the application gives EngineConfig::nativeWindow; DeviceDesc::window carries it to the backend, which makes the surface.">
     <text x="10" y="20" class="title t-cpu">sources</text>
     <rect x="10" y="30" width="150" height="40" rx="6" class="cpu"/><text x="85" y="49" class="mid small mono">SdlPlatform</text><text x="85" y="63" class="mid small">SDL events → InputEvents</text>
     <rect x="10" y="78" width="150" height="40" rx="6" class="cpu"/><text x="85" y="97" class="mid small">the application</text><text x="85" y="111" class="mid small mono">addInputEvent</text>
@@ -295,43 +412,40 @@
     <line x1="160" y1="290" x2="198" y2="290" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="200" y="266" width="140" height="48" rx="6" class="box"/><text x="270" y="286" class="mid small mono">NativeWindow</text><text x="270" y="302" class="mid small mono">DeviceDesc::window</text>
     <line x1="340" y1="290" x2="378" y2="290" class="arrow" marker-end="url(#ah)"/>
-    <rect x="380" y="266" width="170" height="48" rx="6" class="gpu"/><text x="465" y="286" class="mid small mono">createVulkanSurface</text><text x="465" y="302" class="mid small">surface, then swapchain</text>
+    <rect x="380" y="266" width="170" height="48" rx="6" class="gpu"/><text x="465" y="286" class="mid small">the backend: surface,</text><text x="465" y="302" class="mid small">then swapchain</text>
   </svg>
-  <figcaption>No ImGui platform backend runs: ImGui is fed by the same events as the camera. What only a window's owner can do, the cursor shape, the clipboard and starting text input, goes back to the <code>Platform</code>; the SDL platform does it, and a <code>NATIVE</code> application reads ImGui's requests itself.</figcaption>
+  <figcaption>Dear ImGui gets the same events as the camera. What only a window's owner can do (the cursor shape, the clipboard, starting text input) goes back to the <code>Platform</code>. The SDL platform does it, and a <code>NATIVE</code> application reads ImGui's requests itself.</figcaption>
 </figure>
+
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>The application owns the loop</td><td>A <code>Renderer</code>, or an <code>Engine</code> with <code>PlatformType::NATIVE</code>. <code>running()</code> stays true, Escape does not quit, and <code>NativePlatform::pollEvents</code> reads nothing. The SDL platform keeps the old behaviour for small programs: its own loop, Escape quits.</td></tr>
-  <tr><td>Native handles in one struct</td><td><code>NativeWindow</code>: <code>NativeWindowType</code>, two <code>void*</code>, the first pixel size and the content scale. The SDL platform fills the same struct from SDL's window properties (<samp>SDL_Metal_CreateView</samp> for a <samp>CAMetalLayer</samp> on macOS), so every window takes the embedder's path.</td></tr>
-  <tr><td>The surface from the handle</td><td><code>createVulkanSurface</code> in <code>src/rhi/vulkan/vulkanSurface.cpp</code>, the only file with a window system's types, through volk's <code>vkGetInstanceProcAddr</code>. The instance enables every surface extension the loader has.</td></tr>
-  <tr><td>Three numbers per window</td><td><code>Window::width</code>/<code>height</code> (points), <code>pixelWidth</code>/<code>pixelHeight</code>, <code>contentScale</code>. SDL reports all three, also on a move to another display; a <code>NATIVE</code> application calls <code>setWindowSize</code> and <code>setWindowContentScale</code>. A pixel size of 0 skips frames.</td></tr>
-  <tr><td>One event set</td><td><code>InputEvent</code> in <code>rasm/input.h</code>: a type and plain fields, ready for a C API. Mouse positions in points. <code>InputEvent::window</code> names the window (invalid: the main one); only the main window's events reach ImGui, the F keys and the engine's camera.</td></tr>
-  <tr><td>More windows</td><td><code>Renderer::addWindow(WindowDesc)</code> asks the platform for another window: <code>Platform::createWindow</code> opens an SDL window (<code>WindowDesc::hidden</code> for a script), wraps <code>WindowDesc::native</code> for <code>NATIVE</code>, or makes nothing headless; the engine gives it a <code>WindowHandle</code> (<code>Window::handle</code>, on every platform) and a swapchain (<a href="multiple-views.html#windows">Many views of one scene</a>). <code>SdlPlatform::pollEvents</code> updates every window and tags each event by SDL's window id; a window's close is <code>InputEventType::WINDOW_CLOSE</code>, the main window's stops <code>running()</code>; focus is each window's own. SDL quits with its last window (<code>Window::platformWindow</code> is the <samp>SDL_Window</samp>). A <code>NATIVE</code> application sends another window's events tagged with its handle, and its size with <code>setWindowSize(window, ...)</code>.</td></tr>
-  <tr><td>Events applied once per frame</td><td><code>addInputEvent</code> queues into <code>Renderer::pendingInputEvents</code>. The first <code>pollEvents</code> of a frame (the application's, else the one in <code>beginFrame</code>) swaps it with <code>Renderer::inputEvents</code>, appends the platform's events and applies them in order. Later calls in the frame leave its input as it is: they queue the window's new events for the next frame and stop <code>running()</code> on a close, so a loop with no frames can end. An event added after the poll waits for the next frame. Both vectors keep their capacity (no allocation in a steady frame, <code>P27</code>). <code>getInputEvents</code> returns the frame's list until the next poll.</td></tr>
-  <tr><td>Meaning and position</td><td><code>InputEvent::key</code> and <code>physicalKey</code>, one <code>Key</code> enum for both. ImGui and F1–F3 read <code>key</code>; W/A/S/D read <code>physicalKey</code>, which <code>Key::NONE</code> makes the same as <code>key</code>.</td></tr>
-  <tr><td>The UI's capture</td><td><code>UiInputCapture</code> from the last UI frame (<code>readUiInputCapture</code>, public as <code>Renderer::getUiInputCapture</code>): <code>WantCaptureMouse</code> keeps presses and the wheel from the camera, <code>WantCaptureKeyboard</code> W/A/S/D, <code>WantTextInput</code> Escape and F1–F3.</td></tr>
-  <tr><td>Focus lost: every key up</td><td><code>addCameraInputEvent</code> clears <code>CameraInputState::keysDown</code> and ends the drag on a lost <code>FOCUS</code>; ImGui gets <code>AddFocusEvent</code>.</td></tr>
-  <tr><td>The input after the platform</td><td>The engine moves the camera given to <code>beginFrame</code> with its own <code>CameraInputState</code>, unless the camera's controller is <code>NONE</code>. An application can move its cameras itself: <code>getInputEvents</code> into its own <code>CameraInputState</code> per view, or <code>getCameraInput</code> (<a href="camera-controllers.html#in-rasm">Camera controllers</a>).</td></tr>
-  <tr><td>Ask for text input</td><td><code>updateUiPlatform</code> calls <code>Platform::setTextInput</code> when <code>WantTextInput</code> changes; SDL starts and stops its text events. Cursor shapes and the clipboard go the same way. The SDL platform also captures the mouse while a button is held.</td></tr>
-  <tr><td>Scale the UI</td><td><code>setUiScale</code> scales the current style by the ratio of the new <code>Window::contentScale</code> to the old, so the application's colors and sizes stay; ImGui's framebuffer scale is pixels per point.</td></tr>
-  <tr><td>A hidden window as a test</td><td><code>19_embedding --headless</code> opens two hidden SDL windows, makes a <code>Renderer</code> on the first and adds the second, plays a scripted drag, click and typing, and writes frame N of both windows (the second to <samp>&lt;out&gt;_window2.png</samp>). The drag moves the example's own camera rig, through <code>getInputEvents</code>. <code>verify-change</code> runs it like every example.</td></tr>
+  <tr><td>Who owns the loop</td><td>With <code>NATIVE</code>, <code>running()</code> stays true and Escape does not quit. The SDL platform, for small programs, quits on both Escape and the window's close.</td></tr>
+  <tr><td>Native handles</td><td><code>NativeWindow</code>: a <code>NativeWindowType</code>, two <code>void*</code>, the first pixel size and the scale setting. The SDL platform fills the same struct. A window system's own types are only in <samp>src/platform/</samp> and in the backends.</td></tr>
+  <tr><td>A web page</td><td><code>NativeWindowType::CANVAS</code>, with the canvas's CSS selector as the window. Only the WebGPU backend in a page draws into it. The page is the owner: <code>examples/webPage.h</code> gives RASM the canvas's size and pointer events before each frame.</td></tr>
+  <tr><td>Three numbers per window</td><td>In <code>Window</code>: <code>width</code> and <code>height</code> in points, <code>pixelWidth</code> and <code>pixelHeight</code>, <code>contentScale</code>. SDL reports all of them. A <code>NATIVE</code> application calls <code>setWindowSize</code> and <code>setWindowContentScale</code>. A pixel size of 0 skips frames.</td></tr>
+  <tr><td>Events, once per frame</td><td>The first <code>pollEvents</code> of a frame applies all queued events in order. An event added later waits for the next frame. <code>getInputEvents</code> gives the frame's list to the application.</td></tr>
+  <tr><td>Meaning and position</td><td><code>InputEvent::key</code> and <code>physicalKey</code>. ImGui and F1 to F3 read the first, W/A/S/D the second.</td></tr>
+  <tr><td>The UI's capture</td><td><code>UiInputCapture</code>, from the last UI frame (<code>Renderer::getUiInputCapture</code>). A lost <code>FOCUS</code> clears the held keys and ends a drag. The SDL platform holds the pointer during a camera drag (<code>Platform::setMouseGrab</code>).</td></tr>
+  <tr><td>More windows</td><td><code>Renderer::addWindow</code> gives each a <code>WindowHandle</code> and a swapchain (<a href="multiple-views.html#windows">Many views of one scene</a>). An event names its window. Only the main window's events reach ImGui and the engine's own camera (<a href="camera-controllers.html#in-rasm">Camera controllers</a>).</td></tr>
 </table>
 </div>
 
-<h3>Code map</h3>
+<h3>Where it lives in code</h3>
+
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Public types</td><td><code>InputEvent</code>, <code>Key</code>, <code>MouseButton</code> in <code>include/rasm/input.h</code>; <code>PlatformType</code>, <code>NativeWindow</code> in <code>include/rasm/types.h</code>; <code>Window</code> in <code>include/rasm/window.h</code></td></tr>
+  <tr><td>Public types</td><td><code>include/rasm/input.h</code>, <code>include/rasm/window.h</code>; <code>PlatformType</code>, <code>NativeWindow</code> in <code>include/rasm/types.h</code></td></tr>
   <tr><td>The platforms</td><td><code>Platform</code> in <code>src/platform/platform.h</code>; <code>src/platform/sdlPlatform.cpp</code>, <code>src/platform/nativePlatform.cpp</code>, <code>src/platform/headlessPlatform.cpp</code></td></tr>
-  <tr><td>Input state, camera input</td><td><code>InputState</code> (the engine's keys) and <code>applyInputEvent</code> in <code>src/platform/input.cpp</code>; <code>CameraInputState</code>, <code>addCameraInputEvent</code>, <code>takeCameraInput</code>, <code>toInputNdc</code> in <code>src/platform/cameraInput.cpp</code>, public in <code>include/rasm/cameraInput.h</code></td></tr>
-  <tr><td>The engine's side</td><td><code>Renderer::pollEvents</code>, <code>addInputEvent</code>, <code>getInputEvents</code>, <code>getUiInputCapture</code>, <code>setWindowSize</code>, <code>setWindowContentScale</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>Dear ImGui's input</td><td><code>processUiEvent</code>, <code>updateUiPlatform</code>, <code>setUiScale</code> in <code>src/platform/uiPlatform.cpp</code>; called from <code>src/renderer/ui.cpp</code></td></tr>
-  <tr><td>The surface</td><td><code>createVulkanSurface</code> in <code>src/rhi/vulkan/vulkanSurface.cpp</code>, called by <code>VulkanDevice::initialize</code></td></tr>
-  <tr><td>Example</td><td><code>examples/19_embedding/main.cpp</code>: two SDL3 windows of the application's own (the second through <code>addWindow</code>) and a camera it drives, with <code>--headless</code> and <code>--no-window</code>; <code>examples/20_views/main.cpp</code>: a second window the SDL platform opens</td></tr>
-  <tr><td>Tests</td><td><code>tests/inputTests.cpp</code>: NDC, areas, drags across frames, the button map, the wheel, the UI's capture, keys by position, focus loss, the F keys, <code>pollEvents</code> once per frame</td></tr>
+  <tr><td>The frame's events</td><td><code>Renderer::pollEvents</code> in <code>src/renderer/renderer.cpp</code></td></tr>
+  <tr><td>Keys and the camera's input</td><td><code>applyInputEvent</code> in <code>src/platform/input.cpp</code>; <code>addCameraInputEvent</code>, <code>toInputNdc</code> in <code>src/platform/cameraInput.cpp</code></td></tr>
+  <tr><td>Dear ImGui's input</td><td><code>processUiEvent</code>, <code>newUiPlatformFrame</code>, <code>setUiScale</code> in <code>src/platform/uiPlatform.cpp</code></td></tr>
+  <tr><td>The surface</td><td><code>createVulkanSurface</code> in <code>src/rhi/vulkan/vulkanSurface.cpp</code>; the swapchain of each other backend</td></tr>
+  <tr><td>Examples</td><td><code>examples/19_embedding/main.cpp</code>: two windows of the application's own; with <samp>--headless</samp> they are hidden, and a script plays the input</td></tr>
+  <tr><td>Tests</td><td><code>tests/inputTests.cpp</code></td></tr>
 </table>
 </div>
 
@@ -339,7 +453,7 @@
   <strong>Rules to keep</strong>
   <ul>
     <li>Every input reaches the engine as an <code>InputEvent</code>. A new platform turns its events into them; it never calls the camera or ImGui itself.</li>
-    <li>No window system's type in a public header or outside <code>src/platform/</code> and <code>vulkanSurface.cpp</code>.</li>
+    <li>No window system's type in a public header, or in <code>src/</code> outside <code>src/platform/</code> and the backends.</li>
     <li>A renderer on a window it does not own never quits by itself.</li>
   </ul>
 </div>
@@ -348,10 +462,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Vulkan specification, "Window System Integration (WSI)": the platform surface extensions.</li>
-  <li>SDL3 wiki: <samp>SDL_GetWindowProperties</samp>, <samp>SDL_StartTextInput</samp>, "README-highdpi".</li>
-  <li>Dear ImGui, <samp>docs/BACKENDS.md</samp> and the <samp>ImGuiIO</samp> input functions.</li>
-  <li><a href="swapchain.html">The swapchain and presenting</a>, <a href="camera-controllers.html">Camera controllers</a>, <a href="immediate-mode-ui.html">Immediate-mode UI</a>.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html">Window System Integration</a>: a surface for each window system.</li>
+  <li>SDL, <a href="https://wiki.libsdl.org/SDL3/README-highdpi">High DPI</a>: window size, pixel density and display scale on each system.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/uievents-code/">UI Events: code values</a>: names for a key's position, next to its meaning.</li>
+  <li>Dear ImGui, <a href="https://github.com/ocornut/imgui/blob/master/docs/BACKENDS.md">Backends</a>: what a platform layer gives an immediate-mode UI.</li>
 </ul>
 
 </main>

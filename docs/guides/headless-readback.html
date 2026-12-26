@@ -32,7 +32,12 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Headless rendering and readback</h1>
-<p class="lead">Not every frame is for a screen. A test compares a frame with a stored image, a tool makes thumbnails, a server renders a map tile. Such a program renders <b>headless</b>, with no window, and then <b>reads the pixels back</b> from the GPU to the CPU. This page explains both: what takes the place of the window, how a copy reaches the CPU without stopping the GPU, how to turn the GPU's formats into plain pixels, and how to get the same pixels on every run. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">Not every frame is for a screen. A test compares a frame with a stored image, a tool makes thumbnails, a server renders a map tile. Such a program renders <b>headless</b>, with no window, and then <b>reads the pixels back</b> from the GPU to the CPU. The difficult parts are when to read, so that nothing stops, and how to get the same pixels on every run.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a program without a window get its finished pixels to the CPU, without slowing the GPU down?</p>
+  <p><b>Read first</b> <a href="frames-in-flight.html">Frames in flight</a> (fences, and why the CPU is ahead of the GPU) and <a href="swapchain.html">The swapchain</a> (what a window gives a frame).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -141,11 +146,6 @@
 
 <p>Keep the same shape as a swapchain: a few images, one per frame in flight, handed out in turn. Then the rest of the renderer does not change: the tone map still writes "the output image", and only the end of the frame differs. An image is handed out again only once the GPU has finished the last frame that drew into it, as the presentation engine would do.</p>
 
-<div class="callout">
-  <strong>Headless is a first step to "bring your own window"</strong>
-  <p>Once the renderer no longer assumes a window, the window becomes one choice among several: a window the engine opens, a window the application owns, or none. The engine only needs to know where the frame goes and where the input comes from.</p>
-</div>
-
 <h2 id="copy"><span class="n">3</span>The copy to the CPU</h2>
 
 <p>A rendered image sits in GPU memory, and the GPU stores it in its own <b>tiled</b> order: small blocks of pixels together, often compressed. The CPU can't read that. A <b>copy command</b> rewrites the image into a buffer as plain rows, in memory the CPU can map:</p>
@@ -186,7 +186,7 @@
     <text x="704" y="113" class="end small">byte 16</text>
     <text x="704" y="149" class="end small">byte 32</text>
     <text x="704" y="185" class="end small">byte 48</text>
-    <text x="310" y="218" class="small">row pitch = width × bytes per pixel = 4 × 4 = 16 bytes (some APIs pad it, D3D12 to 256)</text>
+    <text x="310" y="218" class="small">row pitch = width × bytes per pixel = 4 × 4 = 16 bytes (D3D12 and WebGPU pad it to 256)</text>
   </svg>
   <figcaption>The copy also undoes compression and tiling. The CPU then reads the buffer like any array: pixel (x, y) starts at byte y · pitch + x · bytes per pixel.</figcaption>
 </figure>
@@ -198,7 +198,7 @@
   <li class="cpu"><b>4. Read</b><span>After the fence: map the buffer and read the rows.</span></li>
 </ol>
 
-<p>The image must allow the copy: it is created with <b>copy-source usage</b>. That flag is not free on every GPU: some drivers keep less compression for an image that may be copied, so engines ask for it only on the images they will read.</p>
+<p>The image must allow the copy: it is created with <b>copy-source usage</b>. That flag is not free on every GPU: some drivers keep less compression for an image that may be copied, so engines ask for it only on the images they will read. Copy commands take one sample per pixel, so a multisampled image is <a href="msaa.html">resolved</a> first.</p>
 
 <h2 id="when"><span class="n">4</span>When are the pixels there?</h2>
 
@@ -236,13 +236,41 @@
   </div>
 </div>
 
-<p>So a readback is a small state machine: <b>asked</b>, then <b>recorded</b> into a frame, then <b>done</b> when that frame's fence value is reached, then <b>taken</b>. The program polls "is it done?" each frame and keeps rendering. Try it: the lab computes the same rule as the frame loop, with the CPU waiting for its frame slot at the start of each frame.</p>
+<p>So a readback is a small state machine: <b>asked</b>, then <b>recorded</b> into a frame, then <b>done</b> when that frame's fence value is reached, then <b>taken</b>. The program polls "is it done?" each frame and keeps rendering. The lab computes this for eight frames. The CPU needs 6 ms per frame, and it waits for its frame slot at the start of each frame.</p>
 
 <figure class="lab" data-lab="readback-timeline" data-title="Take a readback without a stall">
-  <figcaption>The copy rides in frame 2 (amber). Move "take in frame" to the frame where the program reads it, and look for the red wait on the CPU row. Then change the frames in flight and the GPU time.</figcaption>
+  <figcaption>The copy rides in frame 2 (amber). At the start the program takes it right after the submit of frame 2: look at the red wait on the CPU row, and at the idle GPU under it. Then take it later.</figcaption>
 </figure>
 
-<h2 id="formats"><span class="n">5</span>Converting the pixels</h2>
+<h2 id="example"><span class="n">5</span>Worked example: one copy, taken early and late</h2>
+
+<p>These are the start values of <a href="#when">the lab</a>: 6 ms of CPU and 10 ms of GPU per frame, 2 frames in flight, and the copy in frame 2. The CPU records frame 2 from 16 to 22 ms. The GPU runs it, with the copy, from 26 to 36 ms. So the pixels exist at <b>36 ms</b>, and not before.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The program takes the copy at the start of</th><th>frame 3</th><th>frame 4</th><th>frame 5</th></tr>
+  <tr><td>1. The CPU gets there at</td><td>22 ms</td><td>32 ms</td><td>42 ms</td></tr>
+  <tr><td>2. The take waits until 36 ms</td><td><b class="c-bad">14 ms</b></td><td><b>4 ms</b></td><td><b class="c-ok">0 ms</b></td></tr>
+  <tr><td>3. The frame's own slot is free at</td><td>26 ms (frame 1)</td><td>36 ms (frame 2)</td><td>46 ms (frame 3)</td></tr>
+  <tr><td>4. So the take adds</td><td>10 ms to the CPU's wait</td><td>nothing: it waits for the same fence</td><td>nothing</td></tr>
+  <tr><td>5. The GPU is idle</td><td>6 ms, from 36 to 42 ms</td><td>never</td><td>never</td></tr>
+  <tr><td>6. Frame 7 ends at</td><td><b class="c-bad">92 ms</b></td><td><b class="c-ok">86 ms</b></td><td><b class="c-ok">86 ms</b></td></tr>
+</table>
+</div>
+
+<p>The early take loses 6 ms, the CPU time of one frame: the GPU finishes frame 2 and has no next frame to run. From frame 2 + 2 on, the copy costs no time.</p>
+
+<h3>Find one pixel in the buffer</h3>
+
+<p>The image is 1000 pixels wide with 4 bytes per pixel, on an API that pads rows to a multiple of 256 bytes. Where is pixel (10, 3)?</p>
+
+<pre><code class="lang-text">row of pixels = 1000 · 4 = 4000 bytes
+row pitch     = 4000 rounded up to a multiple of 256 = 16 · 256 = 4096 bytes
+pixel (10, 3) = 3 · 4096 + 10 · 4 = 12328        with no padding: 3 · 4000 + 40 = 12040</code></pre>
+
+<p>A reader that forgets the padding is 96 bytes, or 24 pixels, further off on each row.</p>
+
+<h2 id="formats"><span class="n">6</span>Converting the pixels</h2>
 
 <p>The buffer holds the image's own format. A PNG wants 8-bit RGBA in sRGB; an HDR file or a test of light values wants linear floats. Each source needs its own small rule:</p>
 
@@ -299,7 +327,7 @@
   </dl>
 </div>
 
-<h2 id="same-pixels"><span class="n">6</span>The same pixels on every run</h2>
+<h2 id="same-pixels"><span class="n">7</span>The same pixels on every run</h2>
 
 <p>An image test compares frame <var>N</var> of one run with frame <var>N</var> of another. Everything that decides what frame <var>N</var> shows must then be the same, not only the scene:</p>
 
@@ -340,46 +368,127 @@
 
 <p>History counts too. Temporal effects (<a href="taa.html">TAA</a>, occlusion culling from the last frame) make frame <var>N</var> depend on the frames before it, so a test renders the same number of frames, with the same inputs, every run. And the GPU and its driver are part of the result: two GPUs round some math differently, so stored images belong to one driver, and tests compare with a small tolerance.</p>
 
-<h2 id="pitfalls"><span class="n">7</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>The frame rate drops while screenshots are taken</dt><dd>The program waits for the copy in the frame that asked for it. Poll the fence and take the pixels a few frames later.</dd></div>
-  <div><dt>The image is all black or random</dt><dd>The copy ran before the frame's passes wrote the image, or the bytes were read before the fence. The copy goes after the last pass, and the read after the fence.</dd></div>
-  <div><dt>Red and blue are swapped</dt><dd>The image is BGRA and was written to a file as RGBA.</dd></div>
-  <div><dt>The PNG is too dark or washed out</dt><dd>The sRGB curve is applied twice, or not at all: an sRGB image's bytes are already encoded, a linear image's are not.</dd></div>
-  <div><dt>Rows are shifted or slanted</dt><dd>The row pitch is wider than width × bytes per pixel (padding), and the reader assumed none.</dd></div>
-  <div><dt>The copy of a temporary target shows another image</dt><dd>Its memory was shared with a later target (<a href="memory-aliasing.html">Memory aliasing</a>), which overwrote it before the copy at the end of the frame. A target that is read back needs memory of its own.</dd></div>
-  <div><dt>A multisampled image can't be copied</dt><dd>Copy commands take one sample per pixel. Read the resolved image.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU row has a long red wait after each frame, and the GPU row is idle while the CPU works.">
+      <text x="10" y="45" class="small t-cpu">CPU</text>
+      <rect x="44" y="30" width="36" height="22" class="cpu"/><rect x="80" y="30" width="54" height="22" class="bad"/>
+      <rect x="134" y="30" width="36" height="22" class="cpu"/><rect x="170" y="30" width="54" height="22" class="bad"/>
+      <text x="107" y="45" class="mid small">wait</text><text x="197" y="45" class="mid small">wait</text>
+      <text x="10" y="91" class="small t-gpu">GPU</text>
+      <rect x="80" y="76" width="54" height="22" class="gpu"/><rect x="134" y="76" width="36" height="22" class="ghost"/><rect x="170" y="76" width="54" height="22" class="gpu"/>
+      <text x="152" y="91" class="mid small t-faint">idle</text>
+    </svg>
+    <h4>Screenshots cost frame rate</h4>
+    <p>The program waits for the copy in the frame that asked for it.</p>
+    <p class="cost"><b>Fix:</b> poll the fence, and take the pixels some frames later.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a time line the read comes before the fence, so it finds old bytes.">
+      <line x1="20" y1="70" x2="222" y2="70" class="arrow" marker-end="url(#ah)"/>
+      <line x1="80" y1="40" x2="80" y2="66" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="80" y="32" class="mid small t-bad">read</text>
+      <line x1="160" y1="40" x2="160" y2="66" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="160" y="32" class="mid small t-ok">fence</text>
+      <rect x="100" y="80" width="60" height="20" class="mem"/><text x="130" y="94" class="mid small">copy</text>
+      <text x="80" y="118" class="mid small">old bytes</text>
+    </svg>
+    <h4>Black or random pixels</h4>
+    <p>The bytes are read before the fence, or the copy is recorded before the last pass.</p>
+    <p class="cost"><b>Fix:</b> copy after the last pass, read after the fence.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A picture whose rows each start a little further to the right, so a vertical bar becomes a slanted one.">
+      <rect x="60" y="16" width="120" height="96" class="paper"/>
+      <rect x="80" y="16" width="18" height="16" class="solid"/><rect x="92" y="32" width="18" height="16" class="solid"/><rect x="104" y="48" width="18" height="16" class="solid"/>
+      <rect x="116" y="64" width="18" height="16" class="solid"/><rect x="128" y="80" width="18" height="16" class="solid"/><rect x="140" y="96" width="18" height="16" class="solid"/>
+    </svg>
+    <h4>The picture is slanted</h4>
+    <p>The rows have padding at their end, and the reader did not know it.</p>
+    <p class="cost"><b>Fix:</b> step by the row pitch, not by width × bytes per pixel.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The bytes B G R A read as R G B A: the sky, which is blue, is written as red.">
+      <rect x="20" y="24" width="80" height="60" class="cpu"/><text x="60" y="58" class="mid small">blue sky</text>
+      <line x1="104" y1="54" x2="132" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="138" y="24" width="80" height="60" class="bad"/><text x="178" y="58" class="mid small">red sky</text>
+      <text x="60" y="108" class="mid small mono">B G R A</text><text x="178" y="108" class="mid small mono">R G B A</text>
+    </svg>
+    <h4>Red and blue are swapped</h4>
+    <p>The image is BGRA, and its bytes went into the file as RGBA.</p>
+    <p class="cost"><b>Fix:</b> ask for the image's format, and swap the two bytes.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Linear 0.5 becomes 188 with the curve once. With no curve it is 128, too dark. With the curve twice it is 223, too bright.">
+      <rect x="20" y="20" width="60" height="46" class="paper"/><rect x="90" y="20" width="60" height="46" class="paper"/><rect x="160" y="20" width="60" height="46" class="paper"/>
+      <text x="50" y="48" class="mid big">128</text><text x="120" y="48" class="mid big">188</text><text x="190" y="48" class="mid big">223</text>
+      <text x="50" y="88" class="mid small t-bad">no curve</text><text x="120" y="88" class="mid small t-ok">once</text><text x="190" y="88" class="mid small t-bad">twice</text>
+      <text x="120" y="112" class="mid small">linear 0.5 as a byte</text>
+    </svg>
+    <h4>Too dark, or washed out</h4>
+    <p>The sRGB curve is missing, or it is used on bytes that already have it.</p>
+    <p class="cost"><b>Fix:</b> encode linear images only. An sRGB image's bytes are ready.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One block of memory over time: target A is written, then target B uses the same memory, then the copy at the frame's end finds B.">
+      <rect x="20" y="34" width="80" height="34" class="gpu"/><text x="60" y="55" class="mid small">target A</text>
+      <rect x="100" y="34" width="80" height="34" class="shader"/><text x="140" y="55" class="mid small">target B</text>
+      <line x1="200" y1="96" x2="200" y2="72" class="arrow mem"/>
+      <line x1="200" y1="72" x2="184" y2="60" class="arrow mem" marker-end="url(#ah-mem)"/>
+      <text x="200" y="112" class="mid small t-bad">copy finds B</text>
+      <text x="100" y="24" class="mid small">one memory block</text>
+    </svg>
+    <h4>Another image in the copy</h4>
+    <p>The target shares its memory with a later one (<a href="memory-aliasing.html">aliasing</a>).</p>
+    <p class="cost"><b>Fix:</b> give a target that is read back memory of its own.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">8</span>In RASM</h2>
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
 
-<p>RASM chooses the platform in <code>EngineConfig::platform</code>. <code>PlatformType::SDL</code> opens a window, <code>PlatformType::NATIVE</code> draws into the application's (<a href="platform-layer.html">The platform layer</a>); <code>PlatformType::HEADLESS</code> opens none, starts no SDL and creates a Vulkan device without a surface. The frames then render into an <code>OffscreenSwapchain</code>: two readable <code>R8G8B8A8_SRGB</code> images on the device, which the rest of the engine sees as the swapchain. A readback is asked for with <code>Renderer::readFrame</code> or <code>Renderer::readTexture</code> and recorded at the end of the next frame. Each window has its own swapchain, offscreen when headless (<code>Renderer::addWindow</code>), and <code>readFrame(window)</code> copies that window's image; a window with no image that frame (minimized) is copied in the next frame that has one.</p>
+<details class="quiz">
+  <summary>With one frame in flight, a take right after the submit makes no frame later. Is one frame in flight then the good choice for a program that reads back every frame?</summary>
+  <p>No. The take is free only because the CPU waits for the GPU after every frame anyway. The CPU and the GPU never work at the same time: in the lab, frame 7 ends at 128 ms instead of 86 ms. Two frames in flight and a take two frames later give every frame's pixels too, at full speed.</p>
+</details>
 
-<div class="callout"><strong>Larger than the window</strong> <code>readFrame</code> copies the window's image. For a still larger than the window or than the device's largest image, with no seams and averaged samples, use <a href="../api/engine.html#exportView"><code>exportView</code></a> (<a href="tiled-export.html">Tiled offscreen export</a>).</div>
+<details class="quiz">
+  <summary>A tool makes thumbnails of 500 models. It draws one, waits for its pixels, writes the file, and draws the next. How can the same GPU finish sooner?</summary>
+  <p>Do not wait. Draw model 2 while the GPU works on model 1, and take each thumbnail a few frames after its own frame. The price is memory: each copy that is on its way needs a buffer of its own. Files can be written on another thread, because once the pixels are taken they no longer depend on the GPU.</p>
+</details>
+
+<details class="quiz">
+  <summary>An image test passes 20 times in a row, then fails once: one model is missing from the picture. The code did not change. Is the tolerance too small?</summary>
+  <p>No. A tolerance is for small rounding differences, and a missing model is a different picture. Something in the test still depends on the clock: here the model's file loaded later than usual. Wait for all loads before the first frame.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+
+<p><code>EngineConfig::platform</code> chooses where frames go. <code>PlatformType::SDL</code> opens a window, <code>PlatformType::NATIVE</code> draws into the application's (<a href="platform-layer.html">The platform layer</a>), and <code>PlatformType::HEADLESS</code> opens none and makes a device without a surface. A headless frame renders into an <code>OffscreenSwapchain</code>: two readable <code>R8G8B8A8_SRGB</code> images, which the rest of the engine uses like a swapchain. <code>Renderer::readFrame</code> asks for a copy of the frame's image, and <code>Renderer::readTexture</code> for a copy of a texture. The end of the next frame records it.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="EngineConfig::platform picks SdlPlatform or HeadlessPlatform. With SDL, the Vulkan device has a surface and a VulkanSwapchain. Headless, it has no surface and an OffscreenSwapchain of two images. Either way the tone map and the UI write the swapchain image. At the end of the frame, recordReadbacks copies the image or a readable target into a host-readable buffer. After the frame's fence, takeReadback converts it into a ReadbackImage, and writePng saves it.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="EngineConfig::platform picks SdlPlatform, NativePlatform or HeadlessPlatform. With SDL or NATIVE, the device has a surface and the backend's swapchain. Headless, it has no surface and an OffscreenSwapchain of two images. Either way the tone map and the UI write the swapchain image. At the end of the frame, recordReadbacks copies the image or a readable target into a host-readable buffer. After the frame's fence, takeReadback converts it into a ReadbackImage, and writePng saves it.">
     <rect x="20" y="20" width="200" height="40" rx="6" class="cpu"/><text x="120" y="45" class="mid mono">EngineConfig::platform</text>
     <line x1="120" y1="60" x2="70" y2="90" class="arrow" marker-end="url(#ah)"/>
     <line x1="120" y1="60" x2="190" y2="90" class="arrow" marker-end="url(#ah)"/>
-    <rect x="10" y="92" width="120" height="40" rx="6" class="cpu"/><text x="70" y="117" class="mid mono">SdlPlatform</text>
+    <rect x="10" y="92" width="120" height="40" rx="6" class="cpu"/><text x="70" y="109" class="mid mono small">SdlPlatform,</text><text x="70" y="124" class="mid mono small">NativePlatform</text>
     <rect x="140" y="92" width="140" height="40" rx="6" class="cpu"/><text x="210" y="117" class="mid mono">HeadlessPlatform</text>
     <line x1="70" y1="132" x2="70" y2="168" class="arrow" marker-end="url(#ah)"/>
     <line x1="210" y1="132" x2="210" y2="168" class="arrow" marker-end="url(#ah)"/>
-    <rect x="10" y="170" width="120" height="50" rx="6" class="gpu"/><text x="70" y="191" class="mid small">surface +</text><text x="70" y="208" class="mid mono small">VulkanSwapchain</text>
+    <rect x="10" y="170" width="120" height="50" rx="6" class="gpu"/><text x="70" y="191" class="mid small">surface and</text><text x="70" y="208" class="mid small">its swapchain</text>
     <rect x="140" y="170" width="140" height="50" rx="6" class="gpu"/><text x="210" y="191" class="mid small">no surface,</text><text x="210" y="208" class="mid mono small">OffscreenSwapchain</text>
-    <line x1="130" y1="250" x2="300" y2="250" class="arrow"/>
+    <line x1="70" y1="250" x2="300" y2="250" class="arrow"/>
     <line x1="70" y1="220" x2="70" y2="250" class="arrow"/>
     <line x1="210" y1="220" x2="210" y2="250" class="arrow"/>
     <line x1="300" y1="250" x2="320" y2="250" class="arrow" marker-end="url(#ah)"/>
-    <text x="70" y="270" class="mid small">swapchain image</text>
+    <text x="140" y="270" class="mid small">the frame's image</text>
     <rect x="322" y="226" width="140" height="48" rx="6" class="gpu"/><text x="392" y="246" class="mid small">tone map, UI</text><text x="392" y="263" class="mid small">write the image</text>
     <line x1="462" y1="250" x2="490" y2="250" class="arrow" marker-end="url(#ah)"/>
     <rect x="492" y="226" width="130" height="48" rx="6" class="mem"/><text x="557" y="246" class="mid mono small">recordReadbacks</text><text x="557" y="263" class="mid small">copy, endFrame</text>
     <line x1="622" y1="250" x2="650" y2="250" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="652" y="226" width="100" height="48" rx="6" class="cpu"/><text x="702" y="246" class="mid mono small">takeReadback</text><text x="702" y="263" class="mid small">after the fence</text>
-    <rect x="460" y="130" width="194" height="44" rx="6" class="box"/><text x="557" y="149" class="mid small">or a readable target</text><text x="557" y="165" class="mid mono small">RenderTargetDesc::readable</text>
+    <rect x="446" y="130" width="222" height="44" rx="6" class="box"/><text x="557" y="149" class="mid small">or a readable target</text><text x="557" y="165" class="mid mono small">RenderTargetDesc::readable</text>
     <line x1="557" y1="174" x2="557" y2="224" class="arrow dashed" marker-end="url(#ah)"/>
     <line x1="702" y1="274" x2="702" y2="300" class="arrow" marker-end="url(#ah)"/>
     <text x="702" y="318" class="mid mono small">writePng</text>
@@ -387,80 +496,54 @@
   <figcaption>The engine after the platform does not know whether a window exists: it acquires, draws and "presents" the same way. Only <code>endFrame</code> skips the move to the present layout for an offscreen image.</figcaption>
 </figure>
 
+<h3>What RASM chose</h3>
+
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Images of your own instead of a swapchain</td><td><code>OffscreenSwapchain</code>, an <code>rhi::Swapchain</code> on <code>rhi::Device</code> textures, so every backend gets it. <code>MAX_FRAMES_IN_FLIGHT</code> images, each handed out again after the frame fence of its last present submit (<code>submitted</code>).</td></tr>
-  <tr><td>Copy-source usage only where needed</td><td><code>TextureDesc::readable</code>, <code>RenderTargetDesc::readable</code> (off by default). A window's swapchain images get it when the surface's <code>supportedUsageFlags</code> has <code>TRANSFER_SRC</code>; else <code>readFrame</code> returns invalid.</td></tr>
-  <tr><td>Barrier, copy, barrier</td><td><code>rhi::CommandBuffer::copyFromTexture</code>: the image goes to the copy layout and back to its tracked state, then a copy → host barrier. Rows are tightly packed.</td></tr>
-  <tr><td>Wait on the frame's fence, later</td><td>Each readback keeps the frame fence value of the frame that copied it. <code>isReadbackReady</code> compares it with the fence; <code>takeReadback</code> waits only when called too early.</td></tr>
-  <tr><td>Read back only what you need</td><td>A pick copies only the rect it drew, through the same frame fence: <code>isPickReady</code>, <code>takePick</code> (<a href="picking.html">Picking</a>).</td></tr>
-  <tr><td>A temporary target needs memory of its own</td><td>A graph makes a readable target outside the shared transient memory, as it does a history target.</td></tr>
-  <tr><td>Convert on the CPU</td><td><code>convertReadback</code>, when the image is taken: <code>ReadbackFormat::RGBA8_SRGB</code> or <code>RGBA32_FLOAT</code>.</td></tr>
-  <tr><td>Wait for all loads</td><td><code>Renderer::waitForLoads</code>; the examples call it with <code>--wait-for-loads</code> (<code>C16</code>), which <code>verify-change</code> passes.</td></tr>
-  <tr><td>A fixed time step</td><td><code>EngineConfig::fixedDeltaTime</code>: the cameras' easing, Dear ImGui and the stats' refresh step by it instead of the measured frame time (<code>C15</code>). The examples set 1/60 s with <code>--fixed-step</code>.</td></tr>
-  <tr><td>The UI without a window</td><td>Dear ImGui runs with no SDL: the display is the window's size (<code>newUiPlatformFrame</code>), its input is whatever the application sends with <code>Renderer::addInputEvent</code> (none by default), and the UI draws through the offscreen images' <code>R8G8B8A8_UNORM</code> view (<code>TextureDesc::encodedView</code>), so it looks as on a window.</td></tr>
-  <tr><td>Compare with a stored image, with a tolerance</td><td><code>readPng</code> reads a stored PNG back as an <code>RGBA8_SRGB</code> image, the format <code>writePng</code> writes. The golden-image tests compare frames this way (<a href="image-tests.html">Image tests</a>).</td></tr>
-  <tr><td>A fixed GPU order</td><td>Culling compacts draws with prefix sums, the light clusters use integer atomics whose result does not depend on order, and the blend sort is a fixed bitonic network, so a frame does not depend on thread timing.</td></tr>
-  <tr><td>Bring your own window</td><td><code>PlatformType::NATIVE</code> draws into the application's window, and the application sends the input (<a href="platform-layer.html">The platform layer</a>). A native window's frames are read the same way when its surface allows copies: <code>19_embedding --headless</code> renders into a hidden window and writes frame N.</td></tr>
+  <tr><td>Images instead of a swapchain</td><td><code>OffscreenSwapchain</code> has <code>MAX_FRAMES_IN_FLIGHT</code> images, and works on every backend. Each image is used again after the fence of its last frame.</td></tr>
+  <tr><td>Copy-source usage</td><td><code>TextureDesc::readable</code> and <code>RenderTargetDesc::readable</code>, off by default. A window's images get it when the system allows it; otherwise <code>readFrame</code> returns an invalid handle.</td></tr>
+  <tr><td>Fence</td><td>Each readback keeps the fence value of the frame that copied it. <code>isReadbackReady</code> compares, usually true two frames later. <code>takeReadback</code> waits when it is called earlier.</td></tr>
+  <tr><td>WebGPU</td><td>There a buffer must also be mapped before the CPU reads it, and the browser answers later. RASM asks for the map right after the submit that writes the buffer (<code>WebGPUDevice::beginMapping</code>), so a readback taken after the fence waits for no extra round trip.</td></tr>
+  <tr><td>Temporary targets</td><td>A graph gives a readable target memory of its own.</td></tr>
+  <tr><td>Conversion</td><td><code>convertReadback</code>, on the CPU when the image is taken: <code>ReadbackFormat::RGBA8_SRGB</code>, or <code>RGBA32_FLOAT</code> for HDR and depth. Rows are packed.</td></tr>
+  <tr><td>The same pixels</td><td><code>Renderer::waitForLoads</code> before frame 1, and <code>EngineConfig::fixedDeltaTime</code> for the time step. The GPU's culling, light lists and blend sort give one order in every run. The golden-image tests build on this (<a href="image-tests.html">Image tests</a>).</td></tr>
+  <tr><td>Parts and large stills</td><td>A pick copies only the rect it drew (<a href="picking.html">Picking</a>). A still larger than the window is <a href="../api/engine.html#exportView"><code>exportView</code></a> (<a href="tiled-export.html">Tiled offscreen export</a>).</td></tr>
 </table>
 </div>
 
-<h3>Every example runs headless</h3>
+<p>Every example runs headless with <samp>--headless --frames N --out file.png</samp> (<code>exampleRunning</code> in <code>examples/exampleArgs.h</code>). It asks for the copy before frame N, writes the PNG after it, and exits with code 1 when no file was written.</p>
 
-<p>Each example takes <code class="lang-text">--headless --frames N --out file.png</code> (<code>examples/exampleArgs.h</code>). <code>applyExampleArgs</code> sets <code>PlatformType::HEADLESS</code>, and the frame loop runs on <code>exampleRunning</code> instead of <code>Renderer::running</code>: it asks for the copy right before frame N, takes it after frame N, writes the PNG and ends the loop. <code>main</code> returns <code>exampleExit</code>, which is 1 with an error when the frame was not written (the copy or the write failed, or the loop ended before frame N). So a run opens no window, and <code>verify-change</code> checks every example this way.</p>
+<h3>Where it lives in code</h3>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 190" role="img" aria-label="exampleRunning runs before each frame. Frames 1 to N minus 1 render as usual. Before frame N it calls readFrame, so frame N's endFrame records the copy. Before the next frame it calls takeReadback, which waits for frame N's fence, then writePng to the out file, and returns false, so the example exits after N frames.">
-    <text x="10" y="44" class="small t-cpu">frames</text>
-    <rect x="70" y="26" width="70" height="28" rx="4" class="cpu"/><text x="105" y="45" class="mid small">1</text>
-    <rect x="146" y="26" width="70" height="28" rx="4" class="cpu"/><text x="181" y="45" class="mid small">2</text>
-    <text x="250" y="45" class="mid small">…</text>
-    <rect x="284" y="26" width="80" height="28" rx="4" class="cpu"/><text x="324" y="45" class="mid small">N − 1</text>
-    <rect x="400" y="26" width="110" height="28" rx="4" class="mem"/><text x="455" y="45" class="mid small">N + copy</text>
-    <line x1="388" y1="100" x2="388" y2="58" class="arrow" marker-end="url(#ah)"/>
-    <text x="388" y="118" class="mid mono small">readFrame()</text>
-    <text x="388" y="134" class="mid small">before frame N</text>
-    <line x1="530" y1="100" x2="530" y2="58" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <text x="530" y="118" class="mid mono small">takeReadback</text>
-    <text x="530" y="134" class="mid small">waits for N's fence</text>
-    <line x1="580" y1="40" x2="618" y2="40" class="arrow" marker-end="url(#ah)"/>
-    <rect x="620" y="26" width="130" height="28" rx="4" class="box"/><text x="685" y="45" class="mid mono small">writePng(--out)</text>
-    <text x="685" y="80" class="mid small">exampleRunning returns</text>
-    <text x="685" y="96" class="mid small">false: the example exits</text>
-    <text x="380" y="174" class="mid small">The UI is drawn too, with no input: the RASM window and an example's own windows are in the PNG.</text>
-  </svg>
-  <figcaption>Frame N is the same frame a windowed capture of frame N shows (the N-th present). With <code class="lang-text">--fixed-step</code>, <code>EngineConfig::fixedDeltaTime</code> is 1/60 s, so the cameras, the UI and the stats step the same way in every run.</figcaption>
-</figure>
-
-<h3>Code map</h3>
 <div class="table-wrap">
-<table>
+<table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The platform choice, events</td><td><code>Platform</code> in <code>src/platform/platform.h</code>; <code>src/platform/sdlPlatform.cpp</code>, <code>src/platform/headlessPlatform.cpp</code>, <code>src/platform/nativePlatform.cpp</code>; <code>Renderer::pollEvents</code> in <code>src/renderer/renderer.cpp</code></td></tr>
-  <tr><td>A device without a surface</td><td><code>VulkanDevice::initialize</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>The offscreen images</td><td><code>src/rhi/offscreenSwapchain.cpp</code>; made in <code>RenderContext::initialize</code> (<code>src/rhi/renderContext.cpp</code>)</td></tr>
-  <tr><td>The copy</td><td><code>VulkanCommandBuffer::copyFromTexture</code>, <code>RenderContext::copyTextureToBuffer</code></td></tr>
-  <tr><td>Readbacks and conversion</td><td><code>src/renderer/readback.cpp</code>: <code>Renderer::readFrame</code>, <code>readTexture</code>, <code>isReadbackReady</code>, <code>takeReadback</code>, <code>recordReadbacks</code>, <code>convertReadback</code>, <code>writePng</code>, <code>readPng</code></td></tr>
-  <tr><td>The example</td><td><code>examples/16_headless/main.cpp</code>: a PNG of the frame and the HDR target's brightest and mean values</td></tr>
-  <tr><td>Every example's flags</td><td><code>parseExampleArgs</code>, <code>applyExampleArgs</code>, <code>exampleRunning</code>, <code>exampleExit</code> in <code>examples/exampleArgs.h</code></td></tr>
-  <tr><td>The UI without a window</td><td><code>src/platform/uiPlatform.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/readbackTests.cpp</code>: every conversion, and a PNG written with <code>writePng</code> and read again with <code>readPng</code></td></tr>
+  <tr><td>The platforms</td><td><code>src/platform/sdlPlatform.cpp</code>, <code>src/platform/nativePlatform.cpp</code>, <code>src/platform/headlessPlatform.cpp</code></td></tr>
+  <tr><td>The offscreen images</td><td><code>src/rhi/offscreenSwapchain.cpp</code></td></tr>
+  <tr><td>The copy</td><td><code>copyFromTexture</code> of each backend's command buffer, called by <code>RenderContext::copyTextureToBuffer</code></td></tr>
+  <tr><td>Readbacks, conversion, PNG</td><td><code>recordReadbacks</code>, <code>takeReadback</code>, <code>convertReadback</code>, <code>writePng</code>, <code>readPng</code> in <code>src/renderer/readback.cpp</code></td></tr>
+  <tr><td>An example</td><td><code>examples/16_headless/main.cpp</code>: a PNG of the frame, and the HDR target as floats</td></tr>
+  <tr><td>Tests</td><td><code>tests/readbackTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Rules to keep</strong>
-  <p>A readback is recorded after every pass and the UI, before the image moves to the present layout. Never wait for a readback in the frame that asked for it. A render target that is read back is made <code>readable</code>; do not add copy-source usage to images nobody reads.</p>
+  <ul>
+    <li>A readback is recorded after every pass and the UI, before the image moves to the present layout.</li>
+    <li>Never wait for a readback in the frame that asked for it.</li>
+    <li>Make a render target <code>readable</code> only when something reads it back.</li>
+  </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Vulkan specification, "Copying Data Between Buffers and Images" (<code>vkCmdCopyImageToBuffer2</code>).</li>
-  <li>Khronos, "Synchronization examples": a transfer write read by the host.</li>
-  <li><a href="frames-in-flight.html">Frames in flight</a>, <a href="swapchain.html">The swapchain and presenting</a>, <a href="color-spaces.html">Color spaces</a>.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/copies.html">Copy commands</a>: <code>vkCmdCopyImageToBuffer2</code>, row length and texel layout.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/synchronization_examples.html">Synchronization examples</a>: the barrier for a transfer write that the host reads.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/readback-data-using-heaps">Readback data using heaps</a>: the same steps in D3D12.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/webgpu/">WebGPU</a>: the 256-byte row rule and <samp>mapAsync</samp>.</li>
 </ul>
-
 
 </main>
 </div>

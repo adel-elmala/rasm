@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shader and pipeline caches · RASM</title>
 <meta name="description" content="Keep compiled shaders and pipelines on disk: the two compiles before a first frame, a cache key made of every input, hash width and collisions, what a cache file holds, the driver's pipeline cache and its header, safe writes, size limits, and how RASM does it.">
-<meta name="rasm-sources" content="src/core/cacheFile.h src/core/cacheFile.cpp src/renderer/shaderCache.h src/renderer/shaderCache.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/renderer/slangCompiler.h src/renderer/slangCompiler.cpp src/renderer/shaderPack.h src/renderer/shaderPack.cpp src/rhi/vulkan/vulkanPipelineCache.h src/rhi/vulkan/vulkanPipelineCache.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanTypes.h src/rhi/device.h src/platform/paths.h src/platform/paths.cpp src/renderer/renderer.cpp include/rasm/types.h examples/exampleArgs.h">
+<meta name="rasm-sources" content="src/core/cacheFile.h src/core/cacheFile.cpp src/renderer/shaderCache.h src/renderer/shaderCache.cpp src/renderer/shaderCompiler.h src/renderer/shaderCompiler.cpp src/renderer/slangCompiler.h src/renderer/slangCompiler.cpp src/renderer/shaderPack.h src/renderer/shaderPack.cpp src/rhi/vulkan/vulkanPipelineCache.h src/rhi/vulkan/vulkanPipelineCache.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanTypes.h src/rhi/d3d12/d3d12PipelineCache.h src/rhi/d3d12/d3d12PipelineCache.cpp src/rhi/device.h src/platform/paths.h src/platform/paths.cpp src/renderer/renderer.cpp include/rasm/types.h examples/exampleArgs.h">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -33,7 +33,12 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Shader and pipeline caches</h1>
-<p class="lead">Before the first frame, every shader is compiled twice: once from its source language to a GPU-neutral code, and once more by the driver to the GPU's own machine code. Both results depend only on their inputs, so a program can keep them on disk and skip the work on the next start. This page explains what such a cache must get right: a key that sees every input, files that cannot be half written, and data from a driver that must be checked before use. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">Before the first frame, every shader is compiled twice: once from its source language to a GPU-neutral code, and once more by the driver to the GPU's own machine code. Both results depend only on their inputs, so a program can keep them on disk and skip the work on the next start. The hard part is to know when a kept result is old.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a program skip its shader compiles on the next start, and never run old code?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a> (what a shader, a pipeline and a driver are).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -41,7 +46,6 @@
     <li>Two compiles: the <b>shader compiler</b> turns source into SPIR-V (or DXIL, or Metal IR), and the <b>driver</b> turns that into GPU code when a pipeline is made. Each has its own cache.</li>
     <li>A cache entry is found by its <b>key</b>, a hash of <b>every input</b> of the result: the source, every included file, every define, the entry point, the compiler's version and options. One input left out, and an edit returns old code.</li>
     <li>The key is the only thing that tells two inputs apart, so it must be <b>wide</b> (128 bits) and stored in the file, to be compared on read.</li>
-    <li>Whatever else the program needs from the compiler (reflection: struct layouts, offsets) goes into the same entry.</li>
     <li>The driver's <b>pipeline cache</b> is opaque bytes for one GPU and one driver. Check its header before you hand it back, and start empty when anything differs.</li>
     <li>Write through a <b>temporary file and a rename</b>, so a crash or a second program never sees half a file. Keep the folder under a size limit.</li>
   </ul>
@@ -108,7 +112,7 @@
       <text x="245" y="84" class="mid small t-bad">old code returned</text>
     </svg>
     <h4>The top file only</h4>
-    <p>An edit of an included file, a new define for a variant or a new compiler version gives the same key. The program runs with stale code and nobody sees why.</p>
+    <p>An edit of an included file, or a new compiler version, gives the same key. The program runs with stale code and nobody sees why.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="Key made of every input: the top file, every included file, the defines, the entry point, the compiler version and its options. The included file changes, so the key changes and the shader is compiled again.">
@@ -128,19 +132,60 @@
   </div>
 </div>
 
-<p>Two ways to know the included files. A <b>manifest</b> stores, with each entry, the list of files the compiler read and their hashes, and checks them on the next start. Or hash <b>the whole include folder</b> once at startup: simpler and always right, but an edit of any shared file misses every entry. Since most shaders include the same core file, the two usually miss the same entries anyway.</p>
+<p>There are two ways to know the included files. A <b>manifest</b> stores, with each entry, the list of files the compiler read and their hashes, and checks them on the next start. Or hash <b>the whole include folder</b> once at startup: simpler and always right, but an edit of any shared file misses every entry. Since most shaders include the same core file, the two usually miss the same entries anyway.</p>
 
 <p>Hash each input with its <b>length</b> first. Without it, "ab" then "c" and "a" then "bc" give the same bytes, and so the same key.</p>
 
-<p>Try it. Each row below is one cache entry: a shader, its entry point and its defines. Change one input and see which entries the next start compiles, and which it reads. With the top file as the key, some entries come back <b>stale</b>.</p>
+<p>Each row of the lab is one cache entry: a shader, its entry point and its defines, with the start of its real key. Change one input, and see what the next start does with each row.</p>
 
 <figure class="lab" data-lab="cache-keys" data-title="Which entries miss?">
-  <figcaption>Pick a change, then switch the key between "top file only" and "every input". A stale row is a cache hit that returns old code: the bug a missing input causes.</figcaption>
+  <figcaption>A stale row is a cache hit that returns old code. Switch what the key holds, then try other changes. The times say that a compile takes 60 ms and a read 1 ms.</figcaption>
 </figure>
 
-<h2 id="width"><span class="n">3</span>How wide the key must be</h2>
+<h2 id="example"><span class="n">3</span>Worked example: one edit, three keys</h2>
 
-<p>Two different inputs can hash to the same key by chance. Then the cache returns another shader's code, with no error. The chance grows with the square of the number of entries ever made:</p>
+<p>These are the start values of <a href="#key">the lab</a>. You edit <samp>lighting.slang</samp>. Three of the six entries include it. A compile takes 60 ms and a read takes 1 ms. Follow one entry, <samp>fragMain</samp> of <samp>scene.slang</samp>, with each kind of key. Only the first 8 of the key's 32 hex digits are shown.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Top file and defines</th><th>Every input read</th><th>Whole include folder</th></tr>
+  <tr><td>1. Hashed for this entry</td><td>file name, entry point, defines, text of <samp>scene.slang</samp></td><td>the same, <samp>common.slang</samp>, <samp>lighting.slang</samp>, compiler version</td><td>the same as "every input read": this entry includes both files of the folder</td></tr>
+  <tr><td>2. Its key before the edit</td><td><samp>844c9fb3</samp></td><td><samp>15bac4f9</samp></td><td><samp>15bac4f9</samp></td></tr>
+  <tr><td>3. Its key after the edit</td><td><samp>844c9fb3</samp>, the same</td><td><samp>da7cb5f1</samp></td><td><samp>da7cb5f1</samp></td></tr>
+  <tr><td>4. So the next start</td><td>reads the old code. <b class="c-bad">Wrong</b></td><td>compiles it. <b class="c-ok">Right</b></td><td>compiles it. <b class="c-ok">Right</b></td></tr>
+  <tr><td>5. All six entries</td><td>0 compiled, <b class="c-bad">3 stale</b></td><td>3 compiled, 3 read</td><td>6 compiled, 3 of them for nothing</td></tr>
+  <tr><td>6. Time</td><td>6 · 1 = <b>6 ms</b></td><td>3 · 60 + 3 · 1 = <b>183 ms</b></td><td>6 · 60 = <b>360 ms</b></td></tr>
+</table>
+</div>
+
+<p>The fastest start is the wrong one. A cache with a missing input looks very good until somebody edits that input.</p>
+
+<h2 id="width"><span class="n">4</span>How wide the key must be</h2>
+
+<p>Two different inputs can hash to the same key by chance. Then the cache returns another shader's code, with no error.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="Two shaders with different text go through the hash. Both get the same key, so both point at one cache file. The file holds the first shader's code, and the second shader gets it too.">
+    <rect x="20" y="20" width="170" height="40" rx="6" class="paper"/>
+    <text x="105" y="45" class="mid small">shader A</text>
+    <rect x="20" y="90" width="170" height="40" rx="6" class="paper"/>
+    <text x="105" y="115" class="mid small">shader B, other text</text>
+    <line x1="190" y1="40" x2="276" y2="66" class="arrow" marker-end="url(#ah)"/>
+    <line x1="190" y1="110" x2="276" y2="84" class="arrow" marker-end="url(#ah)"/>
+    <rect x="280" y="50" width="130" height="50" rx="6" class="box"/>
+    <text x="345" y="71" class="mid small">hash</text>
+    <text x="345" y="88" class="mid small t-bad">same key for both</text>
+    <line x1="410" y1="75" x2="476" y2="75" class="arrow" marker-end="url(#ah)"/>
+    <rect x="480" y="50" width="120" height="50" rx="6" class="mem"/>
+    <text x="540" y="71" class="mid small">one file</text>
+    <text x="540" y="88" class="mid small">code of A</text>
+    <text x="616" y="71" class="small t-ok">A: right</text>
+    <text x="616" y="88" class="small t-bad">B: gets A's code</text>
+  </svg>
+  <figcaption>A collision. It is a matter of luck, so make it rarer than any other failure.</figcaption>
+</figure>
+
+<p>The chance grows with the square of the number of inputs ever hashed:</p>
 
 <div class="formula">
   <p class="eq">p ≈ n² / 2<sup>b + 1</sup></p>
@@ -161,9 +206,9 @@
   <p>Name the file after the key, and also write the full key into the file's header. A read compares it. Then a short file name, a copied file or a bug in the naming can only cause a miss, never a wrong hit. The hash does not need to be cryptographic: nobody attacks a local cache, it only has to spread accidental inputs well.</p>
 </div>
 
-<h2 id="entry"><span class="n">4</span>What an entry holds</h2>
+<h2 id="entry"><span class="n">5</span>What an entry holds</h2>
 
-<p>The compiled code is not always all the program needs. An engine that checks its CPU structs against the shader's structs, or shows a GPU buffer's fields in a debug tool, reads the compiler's <b>reflection</b>. On a cache hit the compiler does not run, so the reflection must be in the entry too.</p>
+<p>The compiled code is not always all the program needs. An engine that checks its CPU structs against the shader's structs reads the compiler's <b>reflection</b>: the sizes and offsets of the structs in the shader. On a cache hit the compiler does not run, so the reflection must be in the entry too.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 150" role="img" aria-label="A cache entry as bytes: a 40-byte header with the magic number, the version, the 16-byte key, the payload size and its checksum, then the payload: the SPIR-V words, then the reflection data with each struct's size, members and offsets.">
@@ -197,9 +242,9 @@
   <figcaption>A wrong magic, a short file or a wrong checksum is a damaged file. A good file with another version or key is stale. Both are a miss: compile, and write the entry again.</figcaption>
 </figure>
 
-<p>Checking the CPU structs against the stored reflection on every start, hit or miss, keeps that check as strong as without a cache. A CPU struct that changed is caught, and rebuilding the program does not throw the cache away.</p>
+<p>Check the CPU structs against the stored reflection on every start, hit or miss. Then a CPU struct that changed is caught, and rebuilding the program does not throw the cache away.</p>
 
-<h2 id="pipeline-cache"><span class="n">5</span>The driver's pipeline cache</h2>
+<h2 id="pipeline-cache"><span class="n">6</span>The driver's pipeline cache</h2>
 
 <p>The second compile belongs to the driver. Vulkan gives the program a <code>VkPipelineCache</code>: pass it when making pipelines, read its bytes before exit with <code>vkGetPipelineCacheData</code>, and pass them back on the next start. D3D12 has pipeline libraries and Metal binary archives for the same job. The bytes are the driver's own format, valid only for that GPU and that driver.</p>
 
@@ -265,11 +310,11 @@
       <text x="120" y="112" class="mid small t-ok">no write</text>
     </svg>
     <h4>Write only changes</h4>
-    <p>Ask the driver of each pipeline whether the cache had it (<code>VkPipelineCreationFeedback</code>), and write only after a miss. Comparing the bytes is not enough: a driver may give the same pipelines back in another order.</p>
+    <p>Ask the driver of each pipeline whether the cache had it (Vulkan calls this answer creation feedback), and write only after a miss. Comparing the bytes is not enough: a driver may give the same pipelines back in another order.</p>
   </div>
 </div>
 
-<h2 id="safe-writes"><span class="n">6</span>Writing a file that is never half written</h2>
+<h2 id="safe-writes"><span class="n">7</span>Writing a file that is never half written</h2>
 
 <p>A program can crash while it writes, and another program can read the file at the same moment. Writing in place lets both of them see half a file.</p>
 
@@ -301,7 +346,7 @@
   </div>
 </div>
 
-<h2 id="size"><span class="n">7</span>Keeping the folder small</h2>
+<h2 id="size"><span class="n">8</span>Keeping the folder small</h2>
 
 <p>Every edit makes new keys, and the old entries stay. Two limits keep the disk use bounded:</p>
 
@@ -310,20 +355,121 @@
   <li class="gpu"><b>Pipeline cache</b><span>one file that only grows: a driver cannot drop the pipelines no run makes any more. Past its limit, delete it and start a new one.</span></li>
 </ol>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>An edit does not show up</dt><dd>An input is missing from the key: an included file, a define, the compiler version. Hash every input, or the whole include folder.</dd></div>
-  <div><dt>A shader from another file is used</dt><dd>A key collision, or a file name that is a short form of the key. Use a 128-bit key and compare the full key on read.</dd></div>
-  <div><dt>A crash at startup after a driver update</dt><dd>The pipeline cache was handed over without a check. Compare vendor, device, driver version and UUID first.</dd></div>
-  <div><dt>Tools break on a cache hit</dt><dd>They read reflection, which only a compile produces. Store it in the entry.</dd></div>
-  <div><dt>Tests give different results from run to run</dt><dd>A cache from an earlier run changes the path a test takes. Turn the cache off in tests that must be repeatable.</dd></div>
-  <div><dt>An installed program cannot write its cache</dt><dd>The program's own folder is often read-only. Fall back to the user's local cache folder (<samp>%LOCALAPPDATA%</samp>, <samp>~/Library/Caches</samp>, <samp>~/.cache</samp>), not a roaming one.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An edited include file, a key that did not change, and the old image on the screen.">
+      <rect x="14" y="40" width="70" height="44" rx="5" class="paper"/>
+      <text x="49" y="60" class="mid small">include</text>
+      <text x="49" y="75" class="mid small t-hot">edited</text>
+      <line x1="84" y1="62" x2="104" y2="62" class="arrow" marker-end="url(#ah)"/>
+      <rect x="108" y="46" width="50" height="32" rx="5" class="box"/>
+      <text x="133" y="66" class="mid small">same</text>
+      <line x1="158" y1="62" x2="176" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="180" y="40" width="48" height="44" rx="5" class="bad o-50"/>
+      <text x="204" y="66" class="mid small t-bad">old</text>
+      <text x="120" y="114" class="mid small">key before = key after</text>
+    </svg>
+    <h4>An edit does not show</h4>
+    <p>An input is missing from the key: an included file, a define, the compiler version.</p>
+    <p class="cost"><b>Fix:</b> hash every input, or the whole include folder.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two long keys that differ only at the end are cut to the same short file name.">
+      <text x="14" y="38" class="small mono">15bac4f9…<tspan class="t-hot">07</tspan></text>
+      <text x="14" y="88" class="small mono">15bac4f9…<tspan class="t-hot">e2</tspan></text>
+      <line x1="96" y1="34" x2="132" y2="54" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="96" y1="84" x2="132" y2="68" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="136" y="44" width="90" height="34" rx="5" class="mem"/>
+      <text x="181" y="65" class="mid small mono">15bac4f9</text>
+      <text x="120" y="116" class="mid small">two keys, one short name</text>
+    </svg>
+    <h4>Another shader's code runs</h4>
+    <p>The key is narrow, or the file name is only a part of it.</p>
+    <p class="cost"><b>Fix:</b> a 128-bit key, stored in the file and compared on read.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A file made by driver version 1 is given to driver version 2, which crashes.">
+      <rect x="20" y="34" width="80" height="50" rx="5" class="mem"/>
+      <text x="60" y="56" class="mid small">bytes of</text>
+      <text x="60" y="72" class="mid small">driver 1</text>
+      <line x1="100" y1="59" x2="136" y2="59" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="140" y="34" width="80" height="50" rx="5" class="gpu"/>
+      <text x="180" y="51" class="mid small">driver 2</text>
+      <path d="M168,58L192,78M192,58L168,78" class="arrow bad thick"/>
+      <text x="120" y="112" class="mid small t-bad">crash at startup</text>
+    </svg>
+    <h4>A crash after a driver update</h4>
+    <p>The old pipeline cache is given to the new driver with no check.</p>
+    <p class="cost"><b>Fix:</b> compare vendor, device, driver version and UUID first.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A bar for reading and checking a large cache file is longer than the bar for the compile time it saves.">
+      <text x="14" y="30" class="small">read and check the file</text>
+      <rect x="14" y="38" width="200" height="16" class="bad o-50"/>
+      <text x="14" y="80" class="small">compile time it saves</text>
+      <rect x="14" y="88" width="100" height="16" class="ok o-50"/>
+    </svg>
+    <h4>The cache makes the start slower</h4>
+    <p>One file holds the pipelines of many programs or old versions. Each start reads all of it for the few it needs.</p>
+    <p class="cost"><b>Fix:</b> a file per program, a size limit, and a measured start with and without it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="On a miss the compiler gives code and reflection. On a hit the entry gives only code, and the struct check has nothing to read.">
+      <text x="14" y="40" class="small">miss</text>
+      <rect x="56" y="22" width="70" height="28" rx="4" class="shader"/>
+      <text x="91" y="40" class="mid small">code</text>
+      <rect x="134" y="22" width="92" height="28" rx="4" class="cpu o-50"/>
+      <text x="180" y="40" class="mid small">reflection</text>
+      <text x="14" y="90" class="small">hit</text>
+      <rect x="56" y="72" width="70" height="28" rx="4" class="shader"/>
+      <text x="91" y="90" class="mid small">code</text>
+      <rect x="134" y="72" width="92" height="28" rx="4" class="box"/>
+      <text x="180" y="90" class="mid small t-bad">nothing</text>
+    </svg>
+    <h4>A check stops on the second start</h4>
+    <p>It reads reflection, which only a compile makes. A hit has no compile.</p>
+    <p class="cost"><b>Fix:</b> store the reflection in the entry.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The program's folder refuses the write. The user's cache folder accepts it.">
+      <rect x="20" y="24" width="90" height="42" rx="5" class="box"/>
+      <text x="65" y="42" class="mid small">program folder</text>
+      <text x="65" y="57" class="mid small t-bad">read-only</text>
+      <rect x="130" y="24" width="90" height="42" rx="5" class="mem"/>
+      <text x="175" y="42" class="mid small">user's cache</text>
+      <text x="175" y="57" class="mid small t-ok">writable</text>
+      <line x1="110" y1="106" x2="70" y2="70" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <line x1="130" y1="106" x2="170" y2="70" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="120" y="122" class="mid small">write</text>
+    </svg>
+    <h4>Every start is a cold one</h4>
+    <p>An installed program often cannot write to its own folder.</p>
+    <p class="cost"><b>Fix:</b> use the user's local cache folder: <samp>%LOCALAPPDATA%</samp>, <samp>~/Library/Caches</samp>, <samp>~/.cache</samp>.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
 
-<p><code>EngineConfig::cacheDir</code> is the folder of both caches: <samp>cache</samp> beside the executable by default, an absolute path as it is, and <code>""</code> for none. <code>resolveCacheDir</code> (in <code>src/platform/paths.cpp</code>) makes the folder and writes a test file; if that fails for a relative path, the caches go to the user's local cache folder plus <samp>rasm/&lt;executable name&gt;</samp>, with one log line; if that fails too, the engine runs without them.</p>
+<details class="quiz">
+  <summary>You correct a spelling mistake in a comment of a shared shader file. On the next start, does the shader cache miss? Does the driver's pipeline cache?</summary>
+  <p>The shader cache misses for every entry with that file in its key: the text changed, and the hash cannot know that a comment does nothing. The compiles then give the same code as before (without debug information). The driver only sees that code, so its cache still has the pipelines. You pay for the first compile, not for the second.</p>
+</details>
+
+<details class="quiz">
+  <summary>The player installs a new graphics driver. Which files in the cache folder are now useless?</summary>
+  <p>Only the pipeline cache: it holds machine code that the old driver made. The shader entries stay right, because the driver is not an input of the GPU-neutral code. For the same reason you can ship shader entries with a game, but not pipeline cache data for every player's GPU and driver.</p>
+</details>
+
+<details class="quiz">
+  <summary>To keep the folder small, a program deletes entries by the time they were written, oldest first. It reads an entry but does not change its time. What does a player who changes nothing see?</summary>
+  <p>The entries that every start needs were written on the first start, so they are the oldest, and they go first. The next start compiles them again. A hit must update the file's time, so that "oldest" means "not used for the longest time".</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p><code>EngineConfig::cacheDir</code> is the folder of both caches: <samp>cache</samp> beside the executable by default, an absolute path as it is, and <code>""</code> for none. When a relative folder cannot be written, <code>resolveCacheDir</code> takes the user's cache folder plus <samp>rasm/&lt;executable name&gt;</samp>. When that fails too, the engine runs with no disk caches.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 380" role="img" aria-label="Renderer::createGraphicsPipeline calls ShaderCompiler::compileFromString for each stage. It hashes the base key with the module name, entry point and source. readStoredEntry looks in the shader pack first (ShaderPack::find), then for cache/shaders/key.shader, whose key adds the compiler (getCacheKey, readCachedShader). A hit gives the SPIR-V and the struct layouts; a miss runs compileWithSlang and writeCachedShader. Both go to validateRasmStructs, then RenderContext::createPipeline, then vkCreateGraphicsPipelines with the pipeline cache, which VulkanPipelineCache loads at device start and saves at device end.">
@@ -347,7 +493,7 @@
     <path d="M700,108 V130 H560" class="arrow ok" marker-end="url(#ah-ok)"/>
     <text x="708" y="124" class="small t-ok">hit</text>
     <path d="M630,108 C630,160 600,176 556,184" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
-    <text x="588" y="160" class="small t-bad">miss</text>
+    <text x="630" y="162" class="small t-bad">miss</text>
     <rect x="300" y="112" width="256" height="40" rx="6" class="shader o-50"/>
     <text x="428" y="136" class="mid small">SPIR-V + struct layouts</text>
     <rect x="300" y="164" width="256" height="40" rx="6" class="cpu o-50"/>
@@ -372,69 +518,70 @@
     <text x="670" y="270" class="mid small mono">vulkan-&lt;vendor&gt;-</text>
     <text x="670" y="286" class="mid small mono">&lt;device&gt;.pipelines</text>
     <text x="670" y="302" class="mid small">load / save</text>
-    <text x="20" y="340" class="small t-faint">base key, once at startup: key version, target, every file of shaders/lib (path and bytes). The cache's key adds</text>
+    <text x="20" y="340" class="small t-faint">base key, once at startup: key version, target, every file of shaders/lib (path and text). The cache's key adds</text>
     <text x="20" y="358" class="small t-faint">the compiler: Slang's build tag and library file, profile, capabilities, options. The pipeline cache: device start and end.</text>
   </svg>
-  <figcaption>A hit skips Slang only. The struct check, the shader module and the pipeline are made as without a cache, and the pipeline cache lets the driver skip its own compile. The pack (<code>RendererConfig::shaderPack</code>, <a href="asset-cooking.html#shader-pack">Asset cooking</a>) is looked up first, by the base key alone: it is keyed without the compiler, so a RASM built without Slang reads it. A pack hit is not written to the disk cache.</figcaption>
+  <figcaption>A hit skips Slang only: the struct check and the pipeline follow as after a compile. Slang gives the backend's own code, so SPIR-V here is DXIL, WGSL or MSL on the others. A shipped shader pack (<code>RendererConfig::shaderPack</code>, <a href="asset-cooking.html#shader-pack">Asset cooking</a>) is looked up first. Its key has no compiler in it, so a RASM built without Slang can read it.</figcaption>
 </figure>
 
-<p>The reads, compiles and writes of this figure mostly run on the shader workers: at startup <code>warmPipelines</code> queues every shader a frame can need, and a pipeline then finds its SPIR-V in memory (<a href="shader-warmup.html">Shader warm-up</a>). Two workers never write one entry: each shader is queued once.</p>
+<p>Most of this runs on the shader workers: <code>warmPipelines</code> queues at startup every shader a frame can need (<a href="shader-warmup.html">Shader warm-up</a>).</p>
+
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Included files</td><td>The whole folder: every file under <samp>shaders/lib</samp> (relative path and bytes) is in the base key. A module that read a file outside it (<code>IModule::getDependencyFilePath</code>) is compiled but not cached.</td></tr>
-  <tr><td>Compiler and options</td><td>In the disk cache's key only (<code>getCacheKey</code>: the compiler's part, then the shader's key). <code>hashSlangCompiler</code> hashes Slang's <code>spGetBuildTagString</code> (the release, such as <samp>2026.2</samp>, read without a global session) and the Slang library file's name, size and write time (<code>getModulePath</code>), since a patched build of one release keeps the tag; the target, the profile's name and every capability's name (for DXIL: <samp>sm_6_6</samp>, <code>RASM_DXIL</code>, and DXC's two library files beside Slang's), and the session's option array. A start whose shaders all come from the pack or the cache makes no Slang session.</td></tr>
-  <tr><td>Shader pack</td><td><code>ShaderPack</code> in <samp>src/renderer/shaderPack.cpp</samp>: rasm-cook's <samp>.rpak</samp>, keyed by the shader's key without the compiler, read before the cache (<code>readStoredEntry</code>). Its header names the target of its code (<code>ShaderPack::getTarget</code>, SPIR-V, DXIL, WGSL or MSL): a renderer refuses a pack of another target. Its index (the compiler, the engine version, the struct layouts per push constant struct, then per shader the key, the variant key, module name, entry point, offset, size, FNV-1a 64 checksum, sorted by key) is read at startup; an entry is read and checked when it is found. Its entries hold what a cache entry holds (<code>encodeCachedShader</code>). With <code>RendererConfig::shaderPackOnly</code> the pack is the only source: a request is found by its variant key (<code>getVariantKey</code>: name, entry point, the <code class="lang-text">#define</code> lines), with no base key, no disk cache and no Slang (<a href="asset-cooking.html#no-text">Asset cooking</a>).</td></tr>
-  <tr><td>Defines and entry point</td><td>The variants' defines are lines at the top of the source (<code>Renderer::createScenePipeline</code>), so the source string holds them. The module name and the entry point are hashed too.</td></tr>
-  <tr><td>Key</td><td><code>CacheKey</code>, FNV-1a 128 (<code>hashBytes</code>, <code>hashString</code> with the length first). The file is <samp>shaders/&lt;32 hex digits&gt;.shader</samp>, and its header holds the key again.</td></tr>
-  <tr><td>File format</td><td><code>readCacheFile</code> / <code>writeCacheFile</code> in <code>src/core/cacheFile.cpp</code>: magic, version, key, size, FNV-1a 64 checksum, then the payload. Both caches use it. <code>CacheFileStatus</code> says <code>MISSING</code>, <code>STALE</code> or <code>CORRUPT</code>.</td></tr>
-  <tr><td>Reflection</td><td>Each entry holds the push constants' struct name and every struct <code>pc</code> reaches (<code>StructLayout</code>: size, members, flattened fields). <code>validateRasmStructs</code> checks them on every compile and every hit; the inspector's GPU tables section reads them through <code>ShaderCompiler::findStructLayout</code>.</td></tr>
-  <tr><td>Pipeline cache</td><td><code>VulkanPipelineCache</code>: checks the file's identity (vendor, device, driver version, UUID) and Vulkan's own header, merges what another run saved, writes only after a pipeline the driver did not find in it (<code>VulkanPipelineCache::addFeedback</code>; no feedback counts as a miss). Over 256 MiB it is deleted. Every start reads and checks the whole file (<code>P53</code>).</td></tr>
-  <tr><td>Size limit</td><td><code>pruneCacheFolder</code>: past <code>MAX_SHADER_CACHE_BYTES</code> (256 MiB), the files used longest ago go, down to 3/4. A hit sets the file's time.</td></tr>
-  <tr><td>Off</td><td><code>cacheDir = ""</code>. The image tests and the unit tests turn it off; every example takes <samp>--no-cache</samp>.</td></tr>
+  <tr><td>Included files</td><td>The whole folder: the path and text of every file under <samp>shaders/lib</samp> is in the base key. A shader that includes a file from another folder is compiled each time, and not cached.</td></tr>
+  <tr><td>Other inputs</td><td>The module name, the entry point and the source. A variant's defines are lines at the top of the source, so the source holds them. The disk cache's key adds the compiler (<code>hashSlangCompiler</code>): Slang's version and library file, the target, its profile and options.</td></tr>
+  <tr><td>Key</td><td><code>CacheKey</code>: 128-bit FNV-1a, each text with its length first. The file is <samp>shaders/&lt;32 hex digits&gt;.shader</samp>, and its header holds the key again.</td></tr>
+  <tr><td>Reflection</td><td>Each entry holds the layout of every struct the push constants reach. <code>validateRasmStructs</code> checks them after a compile and after a hit.</td></tr>
+  <tr><td>Shader pack</td><td>Its header names the code it holds (SPIR-V, DXIL, WGSL or MSL), and a renderer refuses a pack of another target. <code>{target}</code> in the pack's path becomes the backend's, so one path serves all.</td></tr>
+  <tr><td>Pipeline cache</td><td>Vulkan: <code>VulkanPipelineCache</code>, one file per GPU. It is written only when the driver says that a pipeline was not in it (<code>VulkanPipelineCache::addFeedback</code>), after a merge with what another run saved. D3D12: <code>D3D12PipelineCache</code>, a pipeline library (<a href="d3d12.html">Direct3D 12</a>). On Metal and WebGPU RASM keeps no pipeline file.</td></tr>
+  <tr><td>Size limits</td><td>256 MiB each. The shader folder loses its least recently used files, down to 3/4 of the limit (<code>pruneCacheFolder</code>). The pipeline file is deleted.</td></tr>
+  <tr><td>Off</td><td><code>cacheDir = ""</code>, or <samp>--no-cache</samp> in every example. The image tests turn it off, so that no earlier run can change their result.</td></tr>
 </table>
 </div>
 
-<p>Release, headless, RTX 3060, <samp>--frames 1 --wait-for-loads</samp>, median of 5 starts. Cold is the first start with an empty cache folder; warm is every start after it.</p>
-
 <div class="stats">
-  <div><b>1.02 s</b><span>09_gltf_materials, warm</span><small>2.43 s with no cache; 2.49 s cold (writing the entries)</small></div>
-  <div><b>0.98 s</b><span>15_debug_ui, warm</span><small>1.71 s with no cache; 1.72 s cold</small></div>
-  <div><b>1.54 s</b><span>02_gltf, warm</span><small>2.30 s with no cache; the rest is mesh import</small></div>
-  <div><b>14 ms</b><span>making 09's 24 pipelines, warm</span><small>1449 ms with no cache, 1389 ms of it in Slang (Tracy)</small></div>
+  <div><b>1.02 s</b><span>start of <code>09_gltf_materials</code> with full caches</span><small>2.43 s with no cache (Release, headless, RTX 3060)</small></div>
+  <div><b>14 ms</b><span>to make its 24 pipelines</span><small>1449 ms with no cache, most of it in Slang</small></div>
+  <div><b>64 ms</b><span>added to the start of <code>00_hello_scene</code> by a pipeline file of 57 MB instead of 4.5 MB</span><small>Release, M4 Pro, KosmicKrisp: <code>P53</code></small></div>
 </div>
 
-<p>A shipped <a href="asset-cooking.html#shader-pack">shader pack</a> makes the first start a warm one: <code>09_gltf_materials</code> starts cold in 849 ms with it (819 ms warm, 1886 ms cold without it; same machine, a later build), and a RASM built without Slang starts as fast (862 ms).</p>
-
-<p>On this NVIDIA driver the pipeline cache saves little (about 35 ms in 09), because the driver keeps its own cache of compiled shaders too. Drivers without one, such as lavapipe, MoltenVK and many mobile drivers, gain more.</p>
+<p>The last number is an open issue. Each start reads and checks the whole pipeline file, and the examples of one build folder share one. A driver that keeps its own cache of compiled shaders, as NVIDIA's and macOS do, gains little from the file. Other drivers gain more.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Key, cache files, pruning</td><td><code>src/core/cacheFile.h</code>, <code>src/core/cacheFile.cpp</code></td></tr>
-  <tr><td>Shader entries</td><td><code>readCachedShader</code>, <code>writeCachedShader</code>, <code>encodeCachedShader</code>, <code>decodeCachedShader</code> in <code>src/renderer/shaderCache.cpp</code></td></tr>
-  <tr><td>Shader pack</td><td><code>ShaderPack::open</code>, <code>ShaderPack::find</code>, <code>ShaderPack::findVariant</code>, <code>writeShaderPack</code> in <code>src/renderer/shaderPack.cpp</code>; the cook in <code>tools/cook/cookShaders.cpp</code></td></tr>
-  <tr><td>Base key, hit or compile, struct check</td><td><code>ShaderCompiler::initialize</code>, <code>compileFromString</code>, <code>readStoredEntry</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
-  <tr><td>Slang: sessions, compile, reflection, the compiler's key</td><td><code>createSlangContext</code>, <code>compileWithSlang</code>, <code>hashSlangCompiler</code> in <code>src/renderer/slangCompiler.cpp</code>, built only with <samp>RASM_SLANG</samp></td></tr>
-  <tr><td>Pipeline cache</td><td><code>src/rhi/vulkan/vulkanPipelineCache.cpp</code>; loaded in <code>VulkanDevice::initialize</code>, saved in <code>~VulkanDevice</code></td></tr>
-  <tr><td>The folder</td><td><code>resolveCacheDir</code> in <code>src/platform/paths.cpp</code>, called from <code>Engine::Engine</code></td></tr>
-  <tr><td>Tests</td><td><samp>tests/cacheFileTests.cpp</samp>, <samp>tests/shaderCacheTests.cpp</samp>, <samp>tests/shaderPackTests.cpp</samp>, <samp>tests/pathTests.cpp</samp></td></tr>
+  <tr><td>Key, cache files, pruning</td><td><code>src/core/cacheFile.cpp</code></td></tr>
+  <tr><td>Shader entries</td><td><code>readCachedShader</code>, <code>writeCachedShader</code> in <code>src/renderer/shaderCache.cpp</code></td></tr>
+  <tr><td>Shader pack</td><td><code>src/renderer/shaderPack.cpp</code>; the cook in <code>tools/cook/cookShaders.cpp</code></td></tr>
+  <tr><td>Base key, hit or compile, struct check</td><td><code>ShaderCompiler::initialize</code>, <code>getKey</code>, <code>readStoredEntry</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
+  <tr><td>Slang and the compiler's key</td><td><code>compileWithSlang</code>, <code>hashSlangCompiler</code> in <code>src/renderer/slangCompiler.cpp</code></td></tr>
+  <tr><td>Pipeline cache</td><td><code>src/rhi/vulkan/vulkanPipelineCache.cpp</code>, <code>src/rhi/d3d12/d3d12PipelineCache.cpp</code>; loaded when the device is made, saved when it is destroyed</td></tr>
+  <tr><td>The folder</td><td><code>resolveCacheDir</code> in <code>src/platform/paths.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/cacheFileTests.cpp</code>, <code>tests/shaderCacheTests.cpp</code>, <code>tests/shaderPackTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Rules to keep</strong>
-  <p>Anything new that changes the SPIR-V goes into the key: a new search path's files go into the base key, and a new way to pass defines must reach the source string. A new compiler option, profile or capability goes into <code>hashSlangCompiler</code> and moves <code>SHADER_CACHE_KEY_VERSION</code> too, since a shader pack's key holds no compiler. Change <code>SHADER_CACHE_VERSION</code> when the entry's payload changes (and <code>SHADER_PACK_VERSION</code> when the pack's layout does), and <code>SHADER_CACHE_KEY_VERSION</code> when the key's inputs change. Never use a cached result without its stored key compared.</p>
+  <ul>
+    <li>Anything new that changes the compiled code goes into the key. The files of a new search path go into the base key, and a new kind of define goes into the source text.</li>
+    <li>A new compiler option, profile or capability goes into <code>hashSlangCompiler</code>, and it also moves <code>SHADER_CACHE_KEY_VERSION</code>, because a shader pack's key holds no compiler.</li>
+    <li>Move <code>SHADER_CACHE_VERSION</code> when what an entry holds changes, and <code>SHADER_PACK_VERSION</code> when the pack's layout does.</li>
+    <li>Never use a stored result before its key and its checksum are compared.</li>
+  </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Khronos, the Vulkan specification, "Pipeline Cache" (<code>VkPipelineCacheHeaderVersionOne</code>, <code>vkMergePipelineCaches</code>).</li>
-  <li>Arseny Kapoulkine, "Robust pipeline cache serialization" (the header checks some drivers need).</li>
-  <li><a href="uber-shaders.html">Uber shaders and shader permutations</a>, <a href="struct-layout.html">Struct layout rules</a>, <a href="vulkan-loader.html">The Vulkan loader</a>.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/pipelines.html">Pipelines</a> (section "Pipeline Cache") and <a href="https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineCacheHeaderVersionOne.html">VkPipelineCacheHeaderVersionOne</a>: the header, merging, and which data a driver accepts.</li>
+  <li>Arseny Kapoulkine, <a href="https://zeux.io/2019/07/17/serializing-pipeline-cache/">Robust pipeline cache serialization</a>: why the header check is not enough on some drivers.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nn-d3d12-id3d12pipelinelibrary">ID3D12PipelineLibrary</a>: D3D12's pipeline cache.</li>
+  <li>RFC 9923, <a href="https://www.rfc-editor.org/rfc/rfc9923.html">The FNV Non-Cryptographic Hash Algorithm</a>: the hash of the lab and of RASM.</li>
 </ul>
 
 </main>

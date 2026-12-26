@@ -1,7 +1,7 @@
 // Labs of docs/guides/stable-c-abi.html.
 
 // A config struct over three minor versions: 1.0 has a and b, 1.1 adds c, 1.2 adds d. The program passes the struct
-// of its header with size = sizeof; the library reads up to that size and treats the rest as the call kind says.
+// of its header with size = sizeof; the library copies the bytes both know and treats the rest as the call kind says.
 RasmLab.register("struct-versions", function (lab) {
     const svg = lab.svg(760, 236, "A struct over three versions: the fields the program sends, and what the library does with each field of its own struct.");
     const FIELDS = [
@@ -12,6 +12,10 @@ RasmLab.register("struct-versions", function (lab) {
         { name: "d", since: 2, bytes: 4 },
     ];
     const VERSIONS = ["1.0", "1.1", "1.2"];
+    // What each side holds before the call. The object was made with create, then a newer tool set c and d.
+    const SENT = { create: { a: 5, b: 7, c: 9, d: 2 }, update: { a: 6, b: 7, c: 9, d: 2 } };
+    const DEFAULTS = { a: 0, b: 0, c: 3, d: 4 };
+    const OBJECT = { create: DEFAULTS, update: { a: 5, b: 7, c: 8, d: 6 }, get: { a: 6, b: 7, c: 8, d: 6 } };
     const X = 150;
     const W = 110;
 
@@ -19,13 +23,17 @@ RasmLab.register("struct-versions", function (lab) {
     const library = lab.choice({ label: "Library", options: VERSIONS, value: "1.2" });
     const kind = lab.choice({ label: "Call", options: ["create", "update", "get"], value: "create" });
     const sizeOut = lab.readout("size the program sets");
+    const bytesOut = lab.readout("field bytes copied");
     const resultOut = lab.readout("result");
     const note = lab.note();
+    const refuseTask = lab.task("Find a pair that the library must refuse.");
+    const keepTask = lab.task("Let an old program change a, and keep both of the newer tool's values, c = 8 and d = 6.");
+    const getTask = lab.task("Make the library write exactly 12 bytes of fields into the program's struct.");
 
     lab.el(svg, "text", { x: 20, y: 46, class: "title", text: "program" });
     lab.el(svg, "text", { x: 20, y: 62, class: "small", text: "its struct" });
     lab.el(svg, "text", { x: 20, y: 146, class: "title", text: "library" });
-    lab.el(svg, "text", { x: 20, y: 162, class: "small", text: "its struct" });
+    lab.el(svg, "text", { x: 20, y: 162, class: "small", text: "after the call" });
 
     const top = [];
     const bottom = [];
@@ -51,15 +59,23 @@ RasmLab.register("struct-versions", function (lab) {
         // Only a creation call checks the version; the others run on an object that was created, so they see a
         // program the library accepted.
         const refused = p > l;
+        const isGet = kind.value === "get";
+        const librarySize = FIELDS.filter(function (f) { return f.since <= l; }).reduce(function (s, f) { return s + f.bytes; }, 0);
+        const copied = refused ? 0 : Math.min(size, librarySize) - FIELDS[0].bytes;
         sizeOut.set(`${size} bytes`);
+        bytesOut.set(`${copied} bytes`);
+        refuseTask.reach(refused);
+        keepTask.reach(!refused && kind.value === "update" && p === 0 && l === 2);
+        getTask.reach(isGet && copied === 12);
 
         FIELDS.forEach(function (field, i) {
             const sent = field.since <= p;
             const known = field.since <= l;
             lab.set(top[i].rect, { class: sent ? "mem" : "hide" });
-            lab.set(top[i].text, { text: sent ? (i === 0 ? `size=${size}` : field.name) : "" });
+            lab.set(top[i].text, { text: !sent ? "" : i === 0 ? `size=${size}` : isGet ? (refused ? field.name : `${field.name} = ${OBJECT.get[field.name]}`) : `${field.name} = ${SENT[kind.value][field.name]}` });
             lab.set(bottom[i].rect, { class: known ? (refused ? "ghost" : "cpu") : "hide" });
-            lab.set(bottom[i].text, { text: known ? field.name : "" });
+            const value = sent && !isGet ? SENT[kind.value][field.name] : OBJECT[kind.value][field.name];
+            lab.set(bottom[i].text, { text: !known ? "" : i === 0 || refused ? field.name : `${field.name} = ${value}` });
             let arrow = "hide";
             let what = "";
             let whatClass = "mid small";
@@ -72,28 +88,28 @@ RasmLab.register("struct-versions", function (lab) {
                 what = "the program's";
             } else if (known && sent) {
                 arrow = "arrow ok";
-                what = kind.value === "get" ? "written back" : "read";
+                what = isGet ? "copied out" : "copied in";
                 whatClass = "mid small t-ok";
             } else if (known) {
                 what = kind.value === "create" ? "its default" : kind.value === "update" ? "kept as it is" : "not written";
                 whatClass = "mid small t-gpu";
             }
-            lab.set(bottom[i].arrow, { class: arrow, "marker-end": arrow === "hide" ? "" : "url(#ah-ok)" });
+            lab.set(bottom[i].arrow, { y1: isGet ? 126 : 68, y2: isGet ? 70 : 126, class: arrow, "marker-end": arrow === "hide" ? "" : "url(#ah-ok)" });
             lab.set(bottom[i].what, { class: whatClass, text: what });
         });
 
         if (refused) {
-            resultOut.set("RASM_ERROR_VERSION", "bad");
+            resultOut.set("version error", "bad");
             lab.set(footer, { class: "mid small t-bad", text: `creation refuses: the program's minor version ${p} is newer than the library's ${l}` });
             note.set("The program may set fields or call functions this library does not have, so creation stops it with a clear error instead of ignoring them.", "bad");
         } else {
-            resultOut.set("RASM_OK", "ok");
+            resultOut.set("ok", "ok");
             const missing = FIELDS.filter(function (f) { return f.since > p && f.since <= l; }).map(function (f) { return f.name; });
-            lab.set(footer, { class: "mid small", text: `the library reads ${size} bytes and never touches past them` });
+            lab.set(footer, { class: "mid small", text: `the library ${isGet ? "writes" : "reads"} ${size} bytes and never touches what is past them` });
             if (missing.length === 0)
                 note.set("Program and library know the same fields: every field comes from the program.", "ok");
             else if (kind.value === "create")
-                note.set(`An older program: ${missing.join(" and ")} take their defaults, as if it had called the init function of its own version.`, "ok");
+                note.set(`An older program: ${missing.join(" and ")} get their defaults.`, "ok");
             else if (kind.value === "update")
                 note.set(`An update keeps ${missing.join(" and ")}: an old program does not reset a setting it never knew.`, "ok");
             else

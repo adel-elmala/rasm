@@ -33,7 +33,12 @@
 
 <p class="eyebrow">Foundations</p>
 <h1>Metal</h1>
-<p class="lead">Metal is Apple's graphics API. Its fourth version, Metal 4, works the way Vulkan does: command allocators, barriers the program places, GPU addresses, and a list of the memory the GPU may touch. This page explains Metal 4 for a reader who knows Vulkan. The <a href="#in-rasm">last part</a> shows RASM's Metal backend, which runs every example.</p>
+<p class="lead">Metal is Apple's graphics API. Its fourth version, Metal 4, works the way Vulkan does: command allocators, barriers the program places, GPU addresses, and a list of the memory the GPU may touch. This page explains Metal 4 beside Vulkan. The <a href="#in-rasm">last part</a> shows RASM's Metal backend.</p>
+
+<div class="before">
+  <p><b>This page answers</b> What must a program that knows Vulkan do differently on Metal 4, and which of its mistakes does Metal not report?</p>
+  <p><b>Read first</b> <a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a> (what a backend is) and <a href="gpu-sync.html">GPU synchronization</a> (barriers and fences). <a href="struct-layout.html">Struct layout</a> helps with section 6.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -45,9 +50,9 @@
     <li>Shaders get their buffers from an <b>argument table</b>: slots that hold GPU addresses. There is no <var>setBytes</var>: small constants go in a buffer too.</li>
     <li>A texture or a sampler has a 64-bit <b>resource ID</b>. A buffer of IDs is a bindless array: the shader reads an ID and uses it as the texture.</li>
     <li>Every resource the GPU touches must be in a <b>residency set</b> on the queue or the command buffer.</li>
-    <li>Metal has <b>no draw count from the GPU</b>: RASM culls the scene into draw slots, a record each, and the CPU draws every record, as on WebGPU.</li>
+    <li>Metal has <b>no draw call that reads its count</b> from GPU memory. The CPU records one indirect draw for each record, and an unused record draws 0 instances.</li>
     <li>A task shader is an <b>object shader</b>. The draw call gives the thread group sizes of the object and the mesh shader.</li>
-    <li><b>MSL</b> lays out a struct with its own rules: a <var>float3</var> is 16 bytes, aligned to 16. The CPU's tight structs need another way to read them.</li>
+    <li><b>MSL</b> lays out a struct with its own rules: a <var>float3</var> is 16 bytes, aligned to 16. A shader that reads the CPU's tight structs needs packed types, or reads 32-bit words.</li>
     <li>A command buffer keeps <b>nothing alive</b>: a buffer, a texture or a drawable must live until the GPU is done with it.</li>
   </ul>
 </div>
@@ -187,7 +192,7 @@
 
 <h2 id="barriers"><span class="n">4</span>Barriers with no tracking</h2>
 
-<p>Older Metal watched every resource and placed the waits itself. Metal 4 does not. Without a barrier, a pass may start before the pass that writes its input has finished. There are two kinds of barrier, both by stage:</p>
+<p>Older Metal by default watched every resource and placed the waits itself. Metal 4 does not. Without a barrier, a pass may start before the pass that writes its input has finished. There are two kinds of barrier, both by stage:</p>
 
 <div class="split">
   <div class="good">
@@ -201,7 +206,7 @@
       <path d="M150,48 C165,48 160,98 168,98" class="arrow hot" marker-end="url(#ah-hot)"/>
       <text x="160" y="14" class="mid small t-hot">B's stages after A's</text>
     </svg>
-    <p><var>barrierAfterQueueStages</var>: this encoder's stages wait for the given stages of every earlier encoder on the queue.</p>
+    <p><var>barrierAfterQueueStages</var>: this encoder's stages, and those of later encoders, wait for the given stages of every earlier encoder on the queue.</p>
   </div>
   <div class="good">
     <h4>Encoder barrier</h4>
@@ -219,7 +224,7 @@
   </div>
 </div>
 
-<p>A Metal texture has no layout, so a barrier only orders work and makes writes visible. A program that ports from Vulkan keeps its barrier calls, and drops the layouts.</p>
+<p>A Metal texture has no layout, so a barrier only orders work and makes writes visible. A program that comes from Vulkan keeps its barriers, and drops the layouts.</p>
 
 <h2 id="binding"><span class="n">5</span>Argument tables and residency</h2>
 
@@ -263,6 +268,28 @@
 
 <p>Metal's shading language, MSL, is C++ with GPU types. It has pointers into device memory, so a GPU address can be cast to a struct pointer and read. But MSL lays out a struct by its own rules, and they differ from a tight C++ struct.</p>
 
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="A struct with a float3 center and a float radius, 16 bytes on the CPU. A shader that casts the address to MSL's struct reads radius at byte 16, past the struct. A shader that reads words loads four of them at the address, and builds center from words 0 to 2 and radius from word 3.">
+    <text x="20" y="22" class="small t-faint">CPU bytes at the address</text>
+    <rect x="160" y="30" width="240" height="36" rx="3" class="mem"/>
+    <text x="280" y="53" class="mid small mono halo">center (words 0..2)</text>
+    <rect x="402" y="30" width="78" height="36" rx="3" class="mem"/>
+    <text x="441" y="53" class="mid small mono">radius</text>
+    <path d="M160,26V70M240,26V70M320,26V70M400,26V70M480,26V70" class="grid"/>
+    <text x="20" y="110" class="small t-bad title">MSL struct</text>
+    <text x="20" y="126" class="small t-bad">reads radius at 16</text>
+    <rect x="160" y="96" width="318" height="30" rx="3" class="bad o-50"/>
+    <text x="319" y="116" class="mid small">center: 16 bytes</text>
+    <rect x="482" y="96" width="78" height="30" rx="3" class="bad"/>
+    <text x="521" y="116" class="mid small mono">radius?</text>
+    <text x="20" y="150" class="small t-ok title">read as words</text>
+    <text x="160" y="150" class="small t-ok">load words 0, 1, 2 → center; word 3 → radius: the CPU's offsets</text>
+  </svg>
+  <figcaption>The same 16 bytes, read in two ways. MSL's struct looks for the radius one word too far.</figcaption>
+</figure>
+
+<p>The rules behind the picture. Each field starts at the next multiple of its alignment, and the struct's size is rounded up to its largest alignment:</p>
+
 <div class="table-wrap">
 <table>
   <tr><th>Type</th><th>C++ (tight, scalar layout)</th><th>MSL</th></tr>
@@ -276,21 +303,38 @@
 </div>
 
 <figure class="lab" data-lab="metal-struct-layout" data-title="Lay out a struct in C++ and in MSL">
-  <figcaption>Pick a struct and see where each field lands. Then turn on <var>packed_float3</var>: one struct now matches, one does not, because MSL still aligns a <var>float2</var> to 8 bytes.</figcaption>
+  <figcaption>Pick a struct and see where each field lands. A red field is at another byte than in C++.</figcaption>
 </figure>
-
-<p>Two ways out: write MSL with packed types and matching padding by hand, or read the memory as 32-bit words and build each field from them. A shader compiler that writes MSL for you (Slang) chooses the types itself, so the second way is the one that always works.</p>
 
 <h3>Other differences from SPIR-V</h3>
 
 <ul>
   <li><b>Vertex and instance index.</b> <var>[[vertex_id]]</var> includes the base vertex and <var>[[instance_id]]</var> the base instance. In Vulkan <var>VertexIndex</var> includes the base vertex too, but an index into a vertex buffer of one mesh needs it taken off again.</li>
   <li><b>Thread groups.</b> A compute kernel does not name its thread group size. The dispatch gives it.</li>
-  <li><b>Compiling.</b> MSL is text. The <var>MTL4::Compiler</var> object turns it into a library, then a library's functions into pipelines; a big shader takes about a second.</li>
+  <li><b>Compiling.</b> MSL is text. The <var>MTL4::Compiler</var> object turns it into a library, then a library's functions into pipelines.</li>
+  <li><b>Fast math.</b> By default, Metal's compiler may assume that no number is a NaN or infinite. <b>Relaxed</b> math keeps both, and still lets the compiler reorder operations. <b>Safe</b> math allows no such change, and can cost a lot of speed.</li>
   <li><b>Depth format.</b> A Metal 4 render pipeline names its color formats but not its depth format: that comes from the pass.</li>
 </ul>
 
-<h2 id="mesh"><span class="n">7</span>Object and mesh shaders</h2>
+<h2 id="example"><span class="n">7</span>Worked example: two spheres in a buffer</h2>
+
+<p>This is the lab's first struct, <var>float3 center; float radius;</var>. The CPU writes two of them: center (1, 2, 3) with radius 4, and center (5, 6, 7) with radius 8. In memory that is 8 floats, <samp>1 2 3 4 5 6 7 8</samp>, at bytes 0 to 31.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>MSL struct with <var>float3</var></th><th>With <var>packed_float3</var></th></tr>
+  <tr><td>1. Where <var>radius</var> is</td><td>the center takes 16 bytes: byte 16</td><td>the center takes 12 bytes: byte 12</td></tr>
+  <tr><td>2. The size of one sphere</td><td>16 + 4 = 20, rounded up to a multiple of 16: <b>32</b></td><td>12 + 4 = <b>16</b></td></tr>
+  <tr><td>3. The first radius</td><td>the float at byte 16: 5. <b class="c-bad">Wrong</b></td><td>the float at byte 12: 4. <b class="c-ok">Right</b></td></tr>
+  <tr><td>4. The second sphere</td><td>starts at byte 32, past the end. <b class="c-bad">Wrong</b></td><td>starts at byte 16: (5, 6, 7), 8. <b class="c-ok">Right</b></td></tr>
+</table>
+</div>
+
+<p>The first center is right in both columns, so a test that looks only at the first position does not find the bug.</p>
+
+<p><var>packed_float3</var> does not repair every struct: MSL has a <var>packed_float2</var> and a <var>packed_float4</var> too, and a struct may need all three. So there are two ways out: write each MSL struct by hand with packed types, or read the memory as 32-bit words and build each field from them. A compiler that writes the MSL for you, as Slang does, chooses the types itself. Then only the second way is left.</p>
+
+<h2 id="mesh"><span class="n">8</span>Object and mesh shaders</h2>
 
 <p>Metal has mesh shaders on every GPU with Metal 4. The task shader is called an <b>object shader</b>. The model is the one of the other APIs: groups of threads, a small payload between the two stages, and a mesh shader that writes its own vertices and triangles (<a href="meshlets.html#draw">meshlets</a>). The words, and four rules, are Metal's own.</p>
 
@@ -340,7 +384,7 @@
   <li><b>The two stages have their own bits.</b> A barrier and an argument table for a mesh draw name the object and the mesh stage. The vertex stage does not cover them.</li>
 </ul>
 
-<h2 id="present"><span class="n">8</span>Drawables, events and timestamps</h2>
+<h2 id="present"><span class="n">9</span>Drawables, events and timestamps</h2>
 
 <p>A window shows a <var>CAMetalLayer</var>. Each frame, the layer gives a <b>drawable</b>: a texture to draw into, then show. The queue waits for the drawable before the frame's work, signals it after, and the drawable is presented.</p>
 
@@ -364,23 +408,106 @@
   <li><b>Timestamps.</b> An <var>MTL4::CounterHeap</var> of timestamps is written inside a pass, inside a compute encoder, or between encoders. In a compute encoder, a timestamp right after another one, with no work between them, is not written. The CPU resolves a range into an array of 64-bit ticks (0 for a slot not written), and the device's timestamp frequency turns ticks into time.</li>
 </ul>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>The GPU reads garbage, or the command buffer fails with a page fault</dt><dd>A buffer or texture the shader reached through an address is not in a residency set on the queue or the command buffer, or the set was not committed after it was added.</dd></div>
-  <div><dt>Memory grows every frame</dt><dd>Autoreleased objects with no pool on the thread. Put a pool around each call that returns one.</dd></div>
-  <div><dt>A crash or garbage after a resource was destroyed</dt><dd>Metal 4 command buffers do not retain. Destroy a resource only after the GPU finished the frames that use it.</dd></div>
-  <div><dt>A pass reads the input of the frame before</dt><dd>A missing barrier: Metal 4 tracks no hazards.</dd></div>
-  <div><dt>Validation: "sample count does not match"</dt><dd>A pipeline is checked against the pass's attachments when it is set. Set the pass's own pipeline, not one left from an earlier pass.</dd></div>
-  <div><dt>Fields read at wrong offsets</dt><dd>MSL's <var>float3</var> is 16 bytes and its <var>float2</var> aligned to 8; a tight C++ struct is not.</dd></div>
-  <div><dt>A timestamp reads 0</dt><dd>It was written into a compute encoder right after another timestamp, with no work between them: Metal 4 writes only the first. End the compute encoder and write it between encoders.</dd></div>
-  <div><dt>"Fragment input(s) ... not written by mesh shader"</dt><dd>The two stages name a value differently. The <var>[[user(name)]]</var> of the mesh shader's output and of the fragment shader's input must be the same text.</dd></div>
-  <div><dt>NaN tests and precision change</dt><dd>Metal's compiler uses fast math by default, which may assume there are no NaNs or infinities. <b>Relaxed</b> math keeps both and still lets the compiler reorder and merge operations. <b>Safe</b> math allows no such change, and can cost a lot of speed.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A shader follows an address to buffer C, which is outside the residency set.">
+      <rect x="10" y="14" width="130" height="80" rx="6" class="zone"/><text x="75" y="30" class="mid small">residency set</text>
+      <rect x="22" y="44" width="46" height="30" rx="4" class="mem"/><text x="45" y="63" class="mid small">A</text>
+      <rect x="80" y="44" width="46" height="30" rx="4" class="mem"/><text x="103" y="63" class="mid small">B</text>
+      <rect x="180" y="44" width="46" height="30" rx="4" class="bad"/><text x="203" y="63" class="mid small">C</text>
+      <text x="203" y="92" class="mid small t-bad">not listed</text>
+      <path d="M103,112 L203,112 L203,98" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="96" y="116" class="end small">an address</text>
+    </svg>
+    <h4>Garbage, or a page fault on the GPU</h4>
+    <p>The shader reached a buffer or a texture that is in no residency set, or the set was changed and not committed.</p>
+    <p class="cost"><b>Fix:</b> add each resource when you make it, and commit the set before the submit.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The GPU draws frame 7 with a buffer. The CPU frees the buffer before the GPU is done.">
+      <text x="10" y="38" class="small">CPU</text><text x="10" y="82" class="small">GPU</text>
+      <rect x="40" y="22" width="60" height="26" rx="4" class="cpu"/><text x="70" y="39" class="mid small">record 7</text>
+      <rect x="110" y="22" width="50" height="26" rx="4" class="bad"/><text x="135" y="39" class="mid small">free</text>
+      <rect x="100" y="66" width="120" height="26" rx="4" class="gpu"/><text x="180" y="83" class="mid small">draws 7</text>
+      <line x1="135" y1="50" x2="135" y2="76" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="116" class="mid small t-bad">the buffer is gone while it is read</text>
+    </svg>
+    <h4>A crash after a resource is destroyed</h4>
+    <p>In Metal 4, a command buffer does not keep its resources alive.</p>
+    <p class="cost"><b>Fix:</b> release a resource only when the event says that the last frame with it is done.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Pass B starts while pass A still writes, so B reads the picture of the frame before.">
+      <rect x="20" y="24" width="130" height="28" rx="4" class="gpu"/><text x="50" y="42" class="mid small">A writes</text>
+      <rect x="80" y="66" width="130" height="28" rx="4" class="bad"/><text x="145" y="84" class="mid small">B reads</text>
+      <line x1="80" y1="14" x2="80" y2="104" class="arrow bad dashed"/>
+      <text x="120" y="120" class="mid small t-bad">B starts too early: old data</text>
+    </svg>
+    <h4>A pass reads the frame before</h4>
+    <p>A barrier is missing. Metal 4 does not see that B reads what A writes.</p>
+    <p class="cost"><b>Fix:</b> put a queue barrier at the start of B, from A's stage to the stage of B that reads.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two timestamps in one compute encoder with no work between them: the first has a value, the second is 0.">
+      <rect x="14" y="20" width="212" height="54" rx="6" class="zone"/><text x="120" y="35" class="mid small">compute encoder</text>
+      <rect x="24" y="42" width="56" height="24" rx="4" class="gpu"/><text x="52" y="58" class="mid small">dispatch</text>
+      <rect x="92" y="42" width="56" height="24" rx="4" class="mem"/><text x="120" y="58" class="mid small">time 1</text>
+      <rect x="156" y="42" width="56" height="24" rx="4" class="bad"/><text x="184" y="58" class="mid small">time 2</text>
+      <text x="120" y="94" class="mid small mono">9120</text><text x="184" y="94" class="mid small mono t-bad">0</text>
+      <text x="120" y="118" class="mid small">no work between the two</text>
+    </svg>
+    <h4>A timestamp reads 0</h4>
+    <p>It came right after another one in a compute encoder. Metal writes only the first.</p>
+    <p class="cost"><b>Fix:</b> end the encoder, and write the timestamp between encoders.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The mesh shader's output is named uv1; the fragment shader asks for uv_1. They do not join.">
+      <rect x="10" y="30" width="96" height="50" rx="5" class="shader"/><text x="58" y="50" class="mid small">mesh shader</text><text x="58" y="68" class="mid small mono">user(uv1)</text>
+      <rect x="134" y="30" width="96" height="50" rx="5" class="shader"/><text x="182" y="50" class="mid small">fragment</text><text x="182" y="68" class="mid small mono">user(uv_1)</text>
+      <line x1="108" y1="64" x2="118" y2="64" class="arrow bad"/><line x1="122" y1="64" x2="132" y2="64" class="arrow bad"/>
+      <text x="120" y="108" class="mid small t-bad">"not written by mesh shader"</text>
+    </svg>
+    <h4>Both shaders compile, the pipeline does not</h4>
+    <p>The two stages give one value two names.</p>
+    <p class="cost"><b>Fix:</b> use the same text in <var>[[user(name)]]</var> on both sides.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU wrote the radius at byte 12; the shader reads byte 16, which is the next sphere.">
+      <rect x="10" y="30" width="90" height="28" class="mem"/><text x="55" y="48" class="mid small">center</text>
+      <rect x="100" y="30" width="30" height="28" class="ok"/><text x="115" y="48" class="mid small">r</text>
+      <rect x="130" y="30" width="90" height="28" class="mem"/><text x="175" y="48" class="mid small">next center</text>
+      <text x="115" y="22" class="mid small t-ok">12</text>
+      <line x1="145" y1="88" x2="145" y2="62" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="145" y="104" class="mid small t-bad">MSL reads byte 16</text>
+    </svg>
+    <h4>Wrong numbers, and only in some fields</h4>
+    <p>The MSL struct has a <var>float3</var> or a <var>float2</var>, and the C++ struct is tight.</p>
+    <p class="cost"><b>Fix:</b> packed types, or words.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
 
-<p>RASM's Metal backend lives in <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS), and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). It is Metal 4 through metal-cpp, a vcpkg port (<code>ports/metal-cpp/portfile.cmake</code>) whose implementation is compiled once in <code>src/thirdparty_impl.cpp</code>. Every example and every image test runs on it: the GPU-driven scene by draw slots, bindless textures by ID, mesh shaders, and the compute points where the GPU has 64-bit atomics (M3 and later).</p>
+<details class="quiz">
+  <summary>A compute pass writes particle positions. The next render pass reads them in its vertex shader. Somebody puts <var>barrierAfterEncoderStages</var> after the dispatch, and the particles still flicker. Why, and what is right?</summary>
+  <p>An encoder barrier orders the work of one encoder. The dispatch and the draw are in two encoders. The render encoder needs a queue barrier at its start: after the dispatch stage of earlier encoders, before its own vertex stage. If it named only the fragment stage, the vertex shader could still read too early.</p>
+</details>
+
+<details class="quiz">
+  <summary>A struct has two <var>float3</var> and then a <var>float</var>. At which byte does element 1 of an array start in tight C++, and in MSL with <var>float3</var>? Does <var>packed_float3</var> repair it?</summary>
+  <p>C++: 12 + 12 + 4 = 28. MSL: 16 + 16 + 4 = 36, rounded up to a multiple of 16, is 48. With <var>packed_float3</var> the largest alignment is 4, so the size is 28 and all three fields are where C++ has them. It does repair this one.</p>
+</details>
+
+<details class="quiz">
+  <summary>You load a new texture, write its resource ID into the bindless table, and draw. The API validation says nothing, but the GPU faults. In the same frame, a texture that you bound by hand on older Metal would have worked. What is missing?</summary>
+  <p>Its residency. The table holds a number, so Metal cannot see that this draw uses the texture. When a program bound a texture by hand, Metal saw the object and made it resident for the pass. Now the program must add the texture to a residency set of the queue, and commit the set, before the submit.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>RASM's Metal backend is <code>src/rhi/metal/</code>, built with the CMake option <samp>RASM_METAL</samp> (macOS) and picked by <code>EngineConfig::preferredBackend</code> (<samp>--backend metal</samp>). Every example and every image test runs on it. Vulkan stays the default on macOS.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="RASM's Metal backend. MetalDevice owns the MTL device, one MTL4 command queue, one residency set every buffer and texture joins, and the MTL4 compiler. MetalCommandBuffer owns an allocator, a command buffer, a render and a compute argument table and the constant ring. MetalQueue commits the residency changes, waits for the drawables and fences, commits, signals the drawables and the fence. MetalSwapchain keeps the layer's drawables in slots.">
@@ -410,7 +537,7 @@
     <text x="404" y="236" class="small">until its slot comes round again</text>
     <text x="380" y="282" class="mid small t-faint">headless: OffscreenSwapchain, as on every backend</text>
   </svg>
-  <figcaption>The four parts of the RHI. Each native object is retained by the RASM object that holds it, and released when that one is destroyed.</figcaption>
+  <figcaption>The four parts of the RHI. A RASM object retains the native objects that it holds, and releases them when it is destroyed.</figcaption>
 </figure>
 
 <h3>The argument table</h3>
@@ -426,9 +553,9 @@
 </table>
 </div>
 
-<h3>The bindless tables</h3>
+<h3 id="bindless-tables">The bindless tables</h3>
 
-<p>The device keeps one shared buffer for every bindless texture, as D3D12 keeps one descriptor heap. A shader's texture index has two parts: the texture's slot in the low 16 bits, its sampler's slot in the high 16 bits (<code>textureIndexBits</code>, set when the sampler is made). <code>getTexture</code> in <code>gpuPtr.slang</code> reads both IDs and samples.</p>
+<p>The device keeps one shared buffer for every bindless texture and sampler. A shader's texture index has two parts: the texture's slot in the low 16 bits, its sampler's slot in the high 16 bits (<code>textureIndexBits</code>, set when the sampler is made). <code>getTexture</code> in <code>gpuPtr.slang</code> reads both IDs and samples.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="A texture index, 0x0003002A, split into a sampler slot of 3 in the high 16 bits and a texture slot of 42 in the low 16 bits. Below, the bindless tables buffer in bytes: a 16-byte header with the two tables' addresses at byte 0, the texture ID table from byte 256 with 65,536 texture slots then 1,024 storage images, and the sampler ID table from byte 532,736 with 2,048 slots, 549,120 bytes in all. Texture slot 42 is at byte 592, sampler slot 3 at byte 532,760. Buffer slot 2 of the argument table points at the header; the shader reads both IDs and samples the texture with the sampler.">
@@ -470,144 +597,15 @@
   <figcaption>One index, two lookups, in one buffer of shared memory that stays resident. The CPU writes an ID when a texture gets a slot (<code>updateBindlessTexture</code>) or a sampler is made; the shader only reads.</figcaption>
 </figure>
 
-<ul>
-  <li><b>Storage images</b> come after the textures' slots (from slot 65,536). Each is a view of one mip as a 2D array (6 layers for a cube), made the first time and released with its texture.</li>
-  <li><b>No per-frame work.</b> The tables buffer joins the residency set once, and every texture joins it when it is made (a placed one through its heap); a view shares its texture's memory. Binding is one address at <var>buffer(2)</var> when an encoder starts.</li>
-  <li><b>A slot with no texture</b> holds 0. RASM never reads one: a texture's index exists only after its slot is written.</li>
-</ul>
+<h3 id="draw-slots">Draw slots and mesh shaders</h3>
 
-<h3>No draw count: draw slots</h3>
+<p>Metal has no <code>drawIndexedIndirectCount</code>: <code>DeviceFacts::indirectDrawCount</code> is false. Metal has indirect command buffers, but a compute pass must write their draws first, and RASM records its draws inside a render pass, where no compute runs. So the scene is drawn by draw slots, as on <a href="webgpu.html">WebGPU</a>: the cull writes one record for each LOD of each slot, and the CPU draws every record (<code>MetalCommandBuffer::drawIndexedIndirect</code>). The shaders' part is under <samp>RASM_DRAW_SLOTS</samp>.</p>
 
-<p>Vulkan and D3D12 draw a run's visible draws with one call that reads its count from the GPU (<code>drawIndexedIndirectCount</code>). Metal has no such call. An indirect command buffer (ICB) can take its range from a GPU buffer, but a compute pass must write its draws first, and RASM records the call inside the render pass, where Metal runs no compute. So Metal draws the scene as WebGPU does: <code>DeviceFacts::indirectDrawCount</code> is false, the draw list is cut into <a href="webgpu.html">draw slots</a>, the cull writes each slot's records, and the CPU draws every record.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="Top: why not an indirect command buffer. The frame has a compute encoder with the cull, then a render encoder with the scene pass, which calls a draw with its count from the GPU. An ICB's draws must be written by a compute pass, but no compute runs inside the render encoder. Bottom: what Metal does. The cull writes one record per LOD of each draw slot: slot 0 LOD 0 with 12 instances, slot 0 LOD 1 with 0, slot 1 LOD 0 with 1, slot 2 LOD 0 with 0, slot 2 LOD 1 with 5, slot 3 LOD 0 with 3. In the render encoder the CPU draws each record in turn; a record with 0 instances draws nothing.">
-    <text x="20" y="26" class="small title">an indirect command buffer: not used</text>
-    <rect x="20" y="40" width="210" height="40" rx="4" class="gpu"/>
-    <text x="125" y="65" class="mid small">compute encoder: the cull</text>
-    <rect x="250" y="40" width="490" height="40" rx="4" class="zone"/>
-    <text x="270" y="65" class="small">render encoder: scene pass</text>
-    <rect x="470" y="46" width="260" height="28" rx="4" class="box"/>
-    <text x="600" y="65" class="mid small">draw with a count from the GPU</text>
-    <rect x="470" y="104" width="260" height="30" rx="4" class="mem"/>
-    <text x="600" y="124" class="mid small">ICB: its draws written by compute</text>
-    <line x1="600" y1="104" x2="600" y2="78" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
-    <text x="455" y="124" class="small t-bad" text-anchor="end">no compute inside a render pass</text>
-
-    <text x="20" y="180" class="small title">draw slots: what Metal does (and WebGPU)</text>
-    <text x="740" y="180" class="small t-faint" text-anchor="end">the cull writes every record; slotMain</text>
-    <rect x="20" y="196" width="112" height="44" rx="4" class="mem"/>
-    <text x="76" y="214" class="mid small">slot 0 · LOD 0</text>
-    <text x="76" y="231" class="mid small">12 instances</text>
-    <line x1="76" y1="240" x2="76" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="142" y="196" width="112" height="44" rx="4" class="ghost"/>
-    <text x="198" y="214" class="mid small">slot 0 · LOD 1</text>
-    <text x="198" y="231" class="mid small t-faint">0</text>
-    <line x1="198" y1="240" x2="198" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="264" y="196" width="112" height="44" rx="4" class="mem"/>
-    <text x="320" y="214" class="mid small">slot 1 · LOD 0</text>
-    <text x="320" y="231" class="mid small">1 instance</text>
-    <line x1="320" y1="240" x2="320" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="386" y="196" width="112" height="44" rx="4" class="ghost"/>
-    <text x="442" y="214" class="mid small">slot 2 · LOD 0</text>
-    <text x="442" y="231" class="mid small t-faint">0</text>
-    <line x1="442" y1="240" x2="442" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="508" y="196" width="112" height="44" rx="4" class="mem"/>
-    <text x="564" y="214" class="mid small">slot 2 · LOD 1</text>
-    <text x="564" y="231" class="mid small">5 instances</text>
-    <line x1="564" y1="240" x2="564" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="630" y="196" width="112" height="44" rx="4" class="mem"/>
-    <text x="686" y="214" class="mid small">slot 3 · LOD 0</text>
-    <text x="686" y="231" class="mid small">3 instances</text>
-    <line x1="686" y1="240" x2="686" y2="278" class="arrow" marker-end="url(#ah)"/>
-    <rect x="20" y="282" width="720" height="34" rx="4" class="cpu"/>
-    <text x="380" y="304" class="mid small">render encoder: the CPU draws record 0, 1, 2, ... in turn; 0 instances draw nothing</text>
-  </svg>
-  <figcaption>A slot is a stretch of a run's draws with one texture set and one geometry; its records are one instanced draw per LOD with visible draws. The shaders' code for it is under <samp>RASM_DRAW_SLOTS</samp>, which <code>gpuPtr.slang</code> defines on WGSL and MSL.</figcaption>
-</figure>
-
-<ul>
-  <li><code>MetalCommandBuffer::drawIndexedIndirect</code> draws one record at a time, with its index in the call at <var>buffer(1)</var>: an entry of the device's table of draw indices (<code>getDrawIndexConstants</code>), so the records copy nothing; a slot's visible draws are the instances of its record, so the vertex shader finds its draw by its instance index (<code>getSceneDrawIndex</code>).</li>
-  <li>Glyphs and particles have their own no-count paths, which Metal takes too. Meshlets are drawn by mesh shaders, which need no draw count (below).</li>
-  <li>Metal binds textures by ID, so it needs no slot per texture set; slots still group by texture set, as WebGPU's must. One set for every material gained nothing (<code>P50</code>).</li>
-</ul>
-
-<h3>Mesh shaders beside the draw slots</h3>
-
-<p>With <code>MeshletPath::MESH_SHADERS</code> a run has two kinds of draws. <code>countMain</code> decides for each visible draw: a LOD with 8 meshlets or more goes to the mesh shaders, the others to their draw slot. Both answers go into the same word per draw, <code>cullSlotsPtr</code>.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 236" role="img" aria-label="Two 32-bit words to scale. A draw drawn whole in a slot: the LOD in bits 31 to 29, a flag in bit 28, SLOT_WHOLE_DRAW, and its rank in bits 27 to 0. A draw drawn by meshlets: the LOD from bit 16, bit 15, CULL_MESHLETS, and flags below. Rank 32768 also sets bit 15, so only bit 28 tells the two words apart. The first is drawn by the slot's instanced record, the second is cut into chunks that the run's one mesh draw reads.">
-    <text x="20" y="20" class="small title">whole draw</text>
-    <text x="20" y="36" class="small t-faint">rank 32768, LOD 1</text>
-    <rect x="150" y="12" width="48" height="30" class="cpu"/><text x="174" y="31" class="mid small">LOD</text>
-    <rect x="198" y="12" width="16" height="30" class="hot"/><text x="206" y="31" class="mid small">1</text>
-    <rect x="214" y="12" width="448" height="30" class="mem"/>
-    <rect x="406" y="12" width="16" height="30" class="bad"/><text x="414" y="31" class="mid small">1</text>
-    <text x="310" y="31" class="mid small">rank in the slot</text>
-    <text x="674" y="31" class="small">drawn by slot</text>
-    <text x="150" y="58" class="small t-faint">31</text><text x="198" y="58" class="small t-hot">28: SLOT_WHOLE_DRAW</text><text x="414" y="58" class="mid small t-bad">15</text><text x="662" y="58" class="small t-faint" text-anchor="end">0</text>
-    <text x="20" y="96" class="small title">by meshlets</text>
-    <text x="20" y="112" class="small t-faint">LOD 1</text>
-    <rect x="150" y="88" width="256" height="30" class="cpu"/><text x="278" y="107" class="mid small">LOD, from bit 16</text>
-    <rect x="198" y="88" width="16" height="30" class="ghost"/><text x="206" y="107" class="mid small">0</text>
-    <rect x="406" y="88" width="16" height="30" class="ok"/><text x="414" y="107" class="mid small">1</text>
-    <rect x="422" y="88" width="240" height="30" class="zone"/><text x="542" y="107" class="mid small">early / late flags</text>
-    <text x="674" y="107" class="small">by chunks</text>
-    <text x="198" y="134" class="small t-hot">28: never set</text><text x="414" y="134" class="mid small">15: CULL_MESHLETS</text>
-    <rect x="20" y="158" width="340" height="62" rx="6" class="gpu o-50"/>
-    <text x="34" y="180" class="small title">the slot's records</text>
-    <text x="34" y="198" class="small">an instanced draw per LOD: drawIndexedIndirect</text>
-    <rect x="400" y="158" width="340" height="62" rx="6" class="shader o-50"/>
-    <text x="414" y="180" class="small title">the run's chunks of 64 meshlets</text>
-    <text x="414" y="198" class="small">one mesh draw per run: drawMeshTasksIndirect</text>
-  </svg>
-  <figcaption>The two words of <code>shaders/passes/cull.slang</code>. A rank of 32,768 or more has bit 15 set too, so bit 15 alone cannot say "meshlets": <code>isDrawnByMeshlets</code> asks for bit 15 without bit 28.</figcaption>
-</figure>
-
-<ul>
-  <li><code>MetalDevice::createMeshPipeline</code> makes the pipeline (<var>MTL4::MeshRenderPipelineDescriptor</var>) and keeps the two thread group sizes, which <code>createShader</code> read from the MSL's first lines. <code>MetalCommandBuffer::drawMeshTasksIndirect</code> passes them with the address of the record <code>writeMain</code> wrote.</li>
-  <li>Bindless textures make this simple on Metal: one mesh draw covers a run with many materials. WebGPU, which binds textures per slot, has no mesh shaders either, so there the runs stay whole (<code>D80</code>). So do they on Metal when <code>MeshletPath::VERTEX_PULLING</code> is asked for, as those draws need a count.</li>
-  <li>The image is the whole draws' image, but for a few pixels without MSAA. The GPU groups a surface's pixels into 2 × 2 quads a little differently for a mesh shader, so a texture read may take another mip: 20 pixels of the <samp>mesh_helmet</samp> test. The vertices and the interpolated values are the same.</li>
-</ul>
-
-<p><code>MeshletPath::AUTO</code> takes the mesh shaders on Metal too, the same rule as on every backend. Measured on an M4 Pro (macOS 26, Release, headless, 1920 × 1080, GPU frame, whole draws / mesh shaders):</p>
-<table>
-  <tr><th>Scene</th><th>Whole</th><th>Mesh shaders</th><th>Change</th></tr>
-  <tr><td><code>18_meshlets</code>, every mesh at LOD 0</td><td>7.75 ms</td><td>5.72 ms</td><td>26% less</td></tr>
-  <tr><td><code>18_meshlets</code>, with LODs</td><td>3.34 ms</td><td>3.20 ms</td><td>4% less</td></tr>
-  <tr><td><code>05_city</code></td><td>2.49 ms</td><td>2.53 ms</td><td>1.4% more</td></tr>
-  <tr><td><code>02_gltf</code></td><td>1.11 ms</td><td>1.13 ms</td><td>1.4% more, within the runs' spread</td></tr>
-</table>
-<p>An M1 or M2 has not been measured. Apple speeds up mesh shading in hardware from the M3 on, so an application for older Macs should measure <code>MeshletPath::OFF</code> as well.</p>
-
-<h3>64-bit atomics: Apple9 and later</h3>
-
-<p>The compute points keep the nearest point with a 64-bit atomic max (<a href="point-clouds.html#compute">point clouds</a>). <code>MetalDevice::hasBufferInt64Atomics</code> is true on the <samp>Apple9</samp> GPU family, the M3 and later. An M1 or M2 draws every point by triangles.</p>
+<p>Metal also has mesh shaders, which need no count: one mesh draw covers a run with many materials. <code>MeshletPath::AUTO</code> uses them, and a LOD with few meshlets stays in its draw slot. On an M4 Pro, <samp>18_meshlets</samp> with every mesh at LOD 0 takes 5.72 ms of GPU time with mesh shaders and 7.75 ms without. With LODs the two are close: 3.20 and 3.34 ms. RASM has no measurement of an M1 or M2, so an application for those should also try <code>MeshletPath::OFF</code>.</p>
 
 <h3>GpuPtr on MSL: words at a GPU address</h3>
 
-<p>RASM's structs are tight on the CPU (scalar layout), and Slang writes MSL with MSL's own struct layout. So on Metal <code>GpuPtr</code> holds the GPU address and reads it as 32-bit words, through Slang's byte-address loads on a <var>device uint*</var> (<code>getBuffer</code> in <code>shaders/lib/gpuPtr.slang</code>). The fields land where the CPU wrote them, as on WebGPU's pools. The shader compiler checks the structs against C++'s in the scalar layout.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 170" role="img" aria-label="A struct with a float3 center and a float radius, 16 bytes on the CPU. A shader that casts the address to MSL's struct reads radius at byte 16, past the struct. RASM's GpuPtr reads four words at the address and builds center from words 0 to 2 and radius from word 3.">
-    <text x="20" y="22" class="small t-faint">CPU bytes at the address</text>
-    <rect x="160" y="30" width="240" height="36" rx="3" class="mem"/>
-    <text x="280" y="53" class="mid small mono halo">center (words 0..2)</text>
-    <rect x="402" y="30" width="78" height="36" rx="3" class="mem"/>
-    <text x="441" y="53" class="mid small mono">radius</text>
-    <path d="M160,26V70M240,26V70M320,26V70M400,26V70M480,26V70" class="grid"/>
-    <text x="20" y="110" class="small t-bad title">MSL struct</text>
-    <text x="20" y="126" class="small t-bad">reads radius at 16</text>
-    <rect x="160" y="96" width="318" height="30" rx="3" class="bad o-50"/>
-    <text x="319" y="116" class="mid small">center: 16 bytes</text>
-    <rect x="482" y="96" width="78" height="30" rx="3" class="bad"/>
-    <text x="521" y="116" class="mid small mono">radius?</text>
-    <text x="20" y="150" class="small t-ok title">GpuPtr on MSL</text>
-    <text x="160" y="150" class="small t-ok">load words 0, 1, 2 → center; word 3 → radius: the CPU's offsets</text>
-  </svg>
-  <figcaption>The worked example of the lab above: <var>float3</var> + <var>float</var> is 16 bytes on the CPU and 32 in MSL.</figcaption>
-</figure>
+<p>RASM takes the second way of the <a href="#example">worked example</a>. On Metal, <code>GpuPtr</code> holds the GPU address and reads it as 32-bit words, through a <var>device uint*</var> (<code>getBuffer</code> in <code>shaders/lib/gpuPtr.slang</code>). The shader compiler checks the structs against C++'s.</p>
 
 <h3>What Slang's MSL needs</h3>
 
@@ -624,32 +622,20 @@
 </table>
 </div>
 
-<p><samp>rasm-cook shaders --check --target msl</samp> (<code>checkTextShaders</code>) and <samp>tools/wgsl_check.py --target msl</samp> compile every warm-up shader to MSL, the draw slots' with them, check its structs, and give it to Metal's compiler: all 292 pass.</p>
+<p><samp>rasm-cook shaders --check --target msl</samp> compiles every warm-up shader to MSL, checks its structs, and gives it to Metal's compiler. Without <samp>--check</samp> it writes a shader pack of MSL text, so a program starts with no Slang compile. Metal keeps no pipeline cache file of RASM's.</p>
 
-<div class="stats">
-  <div><b>105 of 105</b><span>image tests pass on Metal</span><small>against the lavapipe goldens, 0 validation messages</small></div>
-  <div><b>292 / 292</b><span>warm-up shaders compile to MSL</span><small>Slang, the struct check, Metal's compiler</small></div>
-  <div><b>0.17 ms</b><span>a full-screen pass at 1920 × 1080</span><small>M4 Pro, GPU timestamps, median of 50 frames</small></div>
-  <div><b>1.8 ms</b><span>GPU frame of <samp>05_city</samp> on Metal</span><small>29.5 ms on Vulkan (KosmicKrisp driver); M4 Pro, Release, 1920 × 1080</small></div>
-</div>
-
-<h3>This page and RASM</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Metal 4 family</td><td><code>MetalDevice</code> refuses a device without it, with one error. RASM's Vulkan backend does not run there either: it needs KosmicKrisp, which needs macOS 26 too, and MoltenVK has no draw counts (<code>D89</code>).</td></tr>
-  <tr><td>Reference counts</td><td>Each RASM object retains the native objects it keeps and releases them when it is destroyed. <code>AutoreleaseScope</code> wraps each call that makes autoreleased objects (names, errors, drawables, the timestamps' data).</td></tr>
-  <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp> and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp> before the device is made, unless the environment already sets them.</td></tr>
-  <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage; each copy or dispatch in the compute encoder waits for the earlier ones (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. Safe, but no overlap; narrower barriers gained nothing (<code>P48</code>). After an <code>aliasingBarrier</code>, the next encoder's barrier also carries <samp>VisibilityOptionResourceAlias</samp>, for textures that share memory.</td></tr>
-  <tr><td>Textures by ID</td><td>The device's tables buffer at <var>buffer(2)</var>: texture IDs by slot, storage image views after them, sampler IDs by the sampler's slot (<a href="#in-rasm">The bindless tables</a>).</td></tr>
-  <tr><td>Pipelines</td><td>Made by the device's compiler; each render pipeline has its own depth-stencil state (reversed depth, <samp>GreaterEqual</samp>). The pipeline is set at a pass's first draw (<code>beginDraw</code>), never from an earlier pass. Shaders compile with relaxed math and the fast functions (<code>P49</code>); positions far from the origin keep their order of operations through <code>keepOrder</code> (<a href="large-world-precision.html">large worlds</a>).</td></tr>
-  <tr><td>Memory</td><td>Shared storage for buffers the CPU writes or reads (one memory on Apple silicon), private otherwise. Every buffer, heap and texture with memory of its own joins the device's residency set when it is made (<code>makeResident</code>) and leaves it when destroyed (<code>makeNonResident</code>); <code>commitResidency</code> runs before each submit.</td></tr>
-  <tr><td>Timestamps</td><td><code>writeTimestamp</code> writes in a render pass, or ends the compute encoder and writes between encoders. <code>getTimestamps</code> resolves the heap and scales by the timestamp frequency; <code>getDataBytes</code> reads the result's bytes.</td></tr>
-  <tr><td>Draw count</td><td>None: <code>DeviceFacts::indirectDrawCount</code> is false, so the scene draws by draw slots (<a href="#in-rasm">No draw count: draw slots</a>). <code>drawIndexedIndirectCount</code> logs one error and draws nothing.</td></tr>
-  <tr><td>Per-sample shading</td><td><code>hasSampleRateShading</code>: a fragment shader that reads <samp>SV_SampleIndex</samp> (<var>[[sample_id]]</var>) runs once per sample, so the see-through composite keeps each sample's surfaces.</td></tr>
-  <tr><td>Object and mesh shaders</td><td><code>hasMeshShaders</code> is true. Each render encoder's first barrier and its argument table name the vertex, object, mesh and fragment stages.</td></tr>
-  <tr><td>Placed textures</td><td>Transient targets share a placement heap (<code>createHeap</code>, <code>createPlacedTexture</code>, sizes from <samp>heapTextureSizeAndAlign</samp>), as on Vulkan: <a href="memory-aliasing.html">memory aliasing</a>. The heap joins the residency set, its textures do not.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Device</td><td><code>MetalDevice</code> needs the Metal 4 GPU family, and says so with one error. RASM's Vulkan backend does not run on those Macs either (<code>D89</code>).</td></tr>
+  <tr><td>Barriers</td><td>Each encoder starts with a queue barrier after every earlier stage. In a compute encoder, each copy or dispatch waits for the one before (<code>beginComputeWork</code>). <code>memoryBarrier</code> and <code>transitionTexture</code> record nothing. This is safe, and nothing overlaps.</td></tr>
+  <tr><td>Residency</td><td>One set for the device. Every buffer, heap and texture with memory of its own joins it when it is made (<code>makeResident</code>). <code>commitResidency</code> runs before each submit.</td></tr>
+  <tr><td>Memory</td><td>Shared for buffers that the CPU writes or reads, private for the rest. Transient targets share a placement heap (<a href="memory-aliasing.html">memory aliasing</a>).</td></tr>
+  <tr><td>Pipelines</td><td>Set at a pass's first draw (<code>beginDraw</code>), because Metal checks a pipeline against the pass that it is set in. Shaders compile with relaxed math. World positions keep their order of operations through <code>keepOrder</code> (<a href="large-world-precision.html">large worlds</a>).</td></tr>
+  <tr><td>64-bit atomics</td><td><code>hasBufferInt64Atomics</code> is true from the <samp>Apple9</samp> GPU family on, which starts with the M3. Without them, points are drawn as triangles (<a href="point-clouds.html#compute">point clouds</a>).</td></tr>
+  <tr><td>Validation</td><td><code>enableValidation</code> sets <samp>MTL_DEBUG_LAYER</samp>, and <code>enableGpuValidation</code> sets <samp>MTL_SHADER_VALIDATION</samp>, before the device is made.</td></tr>
 </table>
 </div>
 
@@ -659,19 +645,14 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Native structs, slots</td><td><code>src/rhi/metal/metalTypes.h</code></td></tr>
-  <tr><td>Formats, autorelease pools, errors</td><td><code>src/rhi/metal/metalUtils.cpp</code>: <code>toMTLPixelFormat</code>, <code>getEncodedPixelFormat</code>, <code>AutoreleaseScope</code>, <code>toNSString</code>, <code>getErrorText</code>, <code>getDataBytes</code></td></tr>
-  <tr><td>Device and resources</td><td><code>MetalDevice</code> in <code>src/rhi/metal/metalDevice.cpp</code>: <code>createMetalDevice</code>, <code>makeResident</code>, <code>commitResidency</code>, <code>waitForFence</code>, <code>getTimestamps</code></td></tr>
-  <tr><td>Bindless tables</td><td><code>MetalDevice</code>: <code>getBindlessTables</code>, <code>createSampler</code> (a sampler slot), <code>updateBindlessTexture</code>, <code>updateBindlessStorageImage</code>; the shader side: <code>BindlessTables</code>, <code>getTexture</code>, <code>getStorageImage</code> in <code>shaders/lib/gpuPtr.slang</code></td></tr>
-  <tr><td>Recording</td><td><code>MetalCommandBuffer</code> in <code>src/rhi/metal/metalCommandBuffer.cpp</code>: <code>beginDraw</code>, <code>beginComputeWork</code>, <code>takeConstantSlot</code></td></tr>
-  <tr><td>Draw slots</td><td><code>facts.indirectDrawCount</code> in <code>MetalDevice::initialize</code>; <code>buildDrawSlots</code>, <code>drawRunSlots</code> in <code>src/renderer/gpuScene.cpp</code>; <samp>RASM_DRAW_SLOTS</samp> in <code>shaders/lib/gpuPtr.slang</code>, <code>slotMain</code> in <code>shaders/passes/cull.slang</code></td></tr>
-  <tr><td>Mesh shaders</td><td><code>MetalDevice::createMeshPipeline</code>, <code>MetalCommandBuffer::drawMeshTasksIndirect</code>; <code>prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code>; <code>isDrawnByMeshlets</code> in <code>shaders/passes/cull.slang</code>, <code>taskMain</code> in <code>shaders/lib/meshletTask.slang</code></td></tr>
-  <tr><td>Submit</td><td><code>MetalQueue</code> in <code>src/rhi/metal/metalQueue.cpp</code></td></tr>
-  <tr><td>The window's layer</td><td><code>MetalSwapchain</code> in <code>src/rhi/metal/metalSwapchain.cpp</code>: <code>getDrawable</code></td></tr>
-  <tr><td>Backend choice</td><td><code>rhi::createDevice</code> in <code>src/rhi/device.cpp</code> calls <code>createMetalDevice</code> in a <samp>RASM_METAL</samp> build</td></tr>
-  <tr><td>The MSL target</td><td><code>finishMsl</code>, <code>nameMslMeshOutputs</code>, <code>addMslThreadgroup</code> in <code>src/renderer/slangCompiler.cpp</code>; the <samp>RASM_METAL</samp> branch of <code>shaders/lib/gpuPtr.slang</code></td></tr>
-  <tr><td>The MSL check</td><td><code>checkTextShaders</code> in <code>tools/cook/cookShaders.cpp</code>, <code>tools/wgsl_check.py</code> <samp>--target msl</samp></td></tr>
-  <tr><td>Build</td><td><code>CMakeLists.txt</code>, <code>src/CMakeLists.txt</code>, <code>vcpkg.json</code> (feature <samp>metal</samp>), <code>ports/metal-cpp/portfile.cmake</code>, <code>src/thirdparty_impl.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/image/backendTests.cpp</code> (a hidden layer, <code>HiddenLayer</code>, for <samp>backend_present</samp>; <samp>backend_texture</samp> and <samp>backend_storage</samp> for the bindless tables); every engine test, with <code>metalThreshold</code>, <code>metalFraction</code> and <code>metalSkip</code> in <code>tests/image/imageTests.cpp</code>; <code>tools/image_tests.py</code> <samp>--backend metal</samp>; <code>tools/perf_compare.py</code> <samp>--backend metal</samp></td></tr>
+  <tr><td>Device, resources, tables</td><td><code>src/rhi/metal/metalDevice.cpp</code>: <code>updateBindlessTexture</code>, <code>createSampler</code>, <code>createMeshPipeline</code>, <code>getTimestamps</code></td></tr>
+  <tr><td>Recording</td><td><code>src/rhi/metal/metalCommandBuffer.cpp</code>: <code>beginDraw</code>, <code>beginComputeWork</code>, <code>takeConstantSlot</code></td></tr>
+  <tr><td>Submit, the window's layer</td><td><code>src/rhi/metal/metalQueue.cpp</code>, <code>src/rhi/metal/metalSwapchain.cpp</code></td></tr>
+  <tr><td>Formats, pools, errors</td><td><code>src/rhi/metal/metalUtils.cpp</code>: <code>toMTLPixelFormat</code>, <code>AutoreleaseScope</code></td></tr>
+  <tr><td>The MSL target</td><td><code>src/renderer/slangCompiler.cpp</code>; the <samp>RASM_METAL</samp> branch of <code>shaders/lib/gpuPtr.slang</code></td></tr>
+  <tr><td>Draw slots</td><td><code>buildDrawSlots</code>, <code>drawRunSlots</code> in <code>src/renderer/gpuScene.cpp</code>; <code>slotMain</code> in <code>shaders/passes/cull.slang</code></td></tr>
+  <tr><td>Checks and tests</td><td><code>tools/cook/cookShaders.cpp</code>, <code>tools/wgsl_check.py</code>, <code>tests/image/backendTests.cpp</code>, <code>tools/image_tests.py</code></td></tr>
+  <tr><td>Build</td><td><code>src/CMakeLists.txt</code>, <code>ports/metal-cpp/portfile.cmake</code>, <code>src/thirdparty_impl.cpp</code></td></tr>
 </table>
 </div>
 
@@ -689,15 +670,16 @@
 
 <div class="callout">
   <strong>Still open</strong>
-  <p>Slang's MSL needs RASM's fixes (<code>D84</code>), and vertex pulling draws no meshlets on Metal (<code>D80</code>). From the first few frames on, the GPU shades neighbouring triangles in one 2 × 2 quad, so texture reads at their edges may take another mip than on Vulkan; stopping it costs up to 38% of the GPU frame, so RASM lets it be (<code>C24</code>). Vulkan stays the default on macOS.</p>
+  <p>Slang's MSL needs RASM's corrections (<code>D84</code>). Vertex pulling draws no meshlets on Metal (<code>D80</code>). An Apple GPU can shade two neighbouring triangles in one 2 × 2 block, so texels along their shared edge may come from another mip than on Vulkan (<code>C24</code>).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Apple, <i>Metal 4</i> documentation: "Understanding the Metal 4 core API", "Synchronizing passes with barriers", "Simplifying GPU resource management with residency sets".</li>
-  <li>Apple, <i>Metal Shading Language Specification</i>: "Vector data types" (alignment), "Packed vector types".</li>
-  <li>Apple, <i>metal-cpp</i> README: "Memory management" (retain, release and autorelease pools).</li>
-  <li><a href="graphics-apis-rhi.html">Graphics APIs and the RHI</a>, <a href="d3d12.html">Direct3D 12</a>, <a href="webgpu.html">WebGPU</a>, <a href="portable-gpu-references.html">Portable GPU references</a>, <a href="struct-layout.html">Struct layout</a>, <a href="gpu-sync.html">GPU synchronization</a>, <a href="swapchain.html">The swapchain</a>.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api">Understanding the Metal 4 core API</a>: queues, allocators, command buffers that retain nothing.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/synchronizing-passes-with-consumer-barriers">Synchronizing passes with consumer barriers</a> and <a href="https://developer.apple.com/documentation/metal/synchronizing-stages-within-a-pass">Synchronizing stages within a pass</a>: the two kinds of barrier.</li>
+  <li>Apple, <a href="https://developer.apple.com/documentation/metal/simplifying-gpu-resource-management-with-residency-sets">Simplifying GPU resource management with residency sets</a>.</li>
+  <li>Apple, <a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf">Metal Shading Language Specification</a>: sizes and alignments of vectors and packed vectors.</li>
+  <li>Apple, <a href="https://developer.apple.com/metal/cpp/">Getting started with metal-cpp</a>: the C++ interface and its memory rules.</li>
 </ul>
 
 </main>
