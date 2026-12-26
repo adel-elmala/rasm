@@ -78,17 +78,24 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 - [x] A WGSL shader pack, because a page cannot carry the Slang compiler (`D81`): the first start takes 4 s with it.
 - [x] A build without the Vulkan backend (`RASM_VULKAN`).
 - [x] A canvas as a window type, with the library built by Emscripten (the `web` preset).
-- [ ] **The test:** one simple scene through `rasm::renderer` and Emscripten, in Chrome and Safari. The owner sets the limits for frame time and download size before it runs. The answers are written here:
+- [x] **The test:** one simple scene through `rasm::renderer` and Emscripten, in Chrome and Safari. The owner's limits: at most 16.7 ms a frame for a simple scene at 1920 x 1080 on the owner's Mac, and at most 15 MB for the first download without 3D models. Run on 2026-12-26 on an M4 Pro, example 21, Chrome 159 and Safari 26.6.2:
 
-  | Question | Why it is open |
+  | | Chrome | Safari |
+  |---|---|---|
+  | Draws the scene | yes | not yet: it refuses the shaders (`B57`, `B58`, `D76`). With all three worked around in the page, yes, with Chrome's image |
+  | A frame (limit 16.7 ms) | **2.0 ms**; 8.3 ms on the screen, its 120 Hz (24 ms before `P55`) | **54 ms** with the workarounds, 22 ms with the best changes tried (`P56`) |
+  | First download (limit 15 MB) | **2.7 MB** (JSPI) | **2.8 MB** (Asyncify) |
+
+  | Question | Answer |
   |---|---|
-  | Can the renderer wait for the GPU? | It blocks in `wgpuInstanceWaitAny`, in a frame and when it makes the device, and a page must not block. Emscripten's JSPI or Asyncify can turn the wait into a pause. A canvas's texture is lost in a pause, so the swapchain draws into images of its own and copies |
-  | Do the worker threads run? | Threads need a cross-origin isolated page. GitHub Pages cannot send those headers, so it needs a service worker or another host |
-  | Which limits and features do the browsers give? | RASM needs 38 sampled textures per stage (`D79`) and storage images of tier 2 (`D76`) |
-  | How big is the download? | 3.9 MB with brotli, for example 21: the program 0.44 MB, and the shader pack 3.4 MB (85 MB without), with every variant and debug view |
-  | How fast is a frame, next to the Metal backend on the same Mac? | In a browser nothing is known yet. Without one, through Dawn, a frame takes about 1.7 times as long as on Metal ([build guide](build_guide.md)) |
+  | Can the renderer wait for the GPU? | Yes. A frame pauses about three times (two waits for the GPU, one for the next frame) and the pauses cost nothing that shows. JSPI and Asyncify are equally fast in Chrome. Safari 26.6 has no JSPI, so a page for both browsers is built with Asyncify |
+  | Do the worker threads run? | Not tried, and not needed: the page has none, so it works on a host without special headers, such as GitHub Pages |
+  | Which limits and features do the browsers give? | Chrome: 48 sampled textures and tier 2, all RASM asks for. Safari: 44 sampled textures, which is enough, and no tier 2 (`D76`) |
+  | How big is the download? | 2.2 MB of shaders and 0.44 MB of program with JSPI, 0.55 with Asyncify (brotli at its highest level) |
+  | How fast is a frame, next to the Metal backend on the same Mac? | Chrome 2.0 ms, Dawn without a browser 1.7, RASM's Metal backend 1.4 |
 
 - [ ] **The decision:** go on, or stop here. If it is "stop", phase 9 ships as a desktop application, and what is left of this phase moves to the open work.
+- [ ] Safari: push constants (`B57`), variables (`B58`), and the material's reads (`P56`).
 - [ ] Binding counts that follow the adapter (`D79`), and storage images without the tier 2 feature (`D76`).
 - [ ] Assets loaded from URLs in a page.
 - [ ] Reads without a wait (`P43`).

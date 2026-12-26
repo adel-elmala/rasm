@@ -652,52 +652,58 @@ uint findStorageSlot(uint index)
     return slot;
 }
 
-// The sample call c(texture, sampler) on the slot's texture; 0 for no slot.
+// The sample call c(texture, sampler) on the slot's texture; 0 for no slot. The cases break instead of returning: the
+// Tint in Chrome puts a test of a volatile variable around every return in a switch, which the Metal compiler cannot
+// remove. With 28 of them at each sample call, the scene's pixels took 11 times as long in Chrome on an M4 Pro (P55).
 #define PASS_TEXTURE_SWITCH(slot, c)                                                                                    \
+    float4 picked = float4(0.0);                                                                                        \
     switch (slot)                                                                                                       \
     {                                                                                                                   \
-    case 0:     return c(gPassTexture0, gPassSampler0);                                                                 \
-    case 1:     return c(gPassTexture1, gPassSampler1);                                                                 \
-    case 2:     return c(gPassTexture2, gPassSampler2);                                                                 \
-    case 3:     return c(gPassTexture3, gPassSampler3);                                                                 \
-    case 4:     return c(gPassTexture4, gPassSampler4);                                                                 \
-    case 5:     return c(gPassTexture5, gPassSampler5);                                                                 \
-    case 6:     return c(gPassTexture6, gPassSampler0);                                                                 \
-    case 7:     return c(gPassTexture7, gPassSampler1);                                                                 \
-    case 8:     return c(gPassTexture8, gPassSampler2);                                                                 \
-    case 9:     return c(gPassTexture9, gPassSampler3);                                                                 \
-    case 10:    return c(gPassTexture10, gPassSampler4);                                                                \
-    case 11:    return c(gPassTexture11, gPassSampler5);                                                                \
-    case 12:    return c(gPassRawTexture0, gPassRawSampler);                                                            \
-    case 13:    return c(gPassRawTexture1, gPassRawSampler);                                                            \
-    case 14:    return c(gPassRawTexture2, gPassRawSampler);                                                            \
-    case 15:    return c(gPassRawTexture3, gPassRawSampler);                                                            \
-    case 16:    return c(gPassRawTexture4, gPassRawSampler);                                                            \
-    case 17:    return c(gPassRawTexture5, gPassRawSampler);                                                            \
-    case 18:    return c(gPassRawTexture6, gPassRawSampler);                                                            \
-    case 19:    return c(gPassRawTexture7, gPassRawSampler);                                                            \
-    case 32:    return c(gMaterialTexture0, gMaterialSampler0);                                                         \
-    case 33:    return c(gMaterialTexture1, gMaterialSampler1);                                                         \
-    case 34:    return c(gMaterialTexture2, gMaterialSampler2);                                                         \
-    case 35:    return c(gMaterialTexture3, gMaterialSampler3);                                                         \
-    case 36:    return c(gMaterialTexture4, gMaterialSampler4);                                                         \
-    case 37:    return c(gMaterialTexture5, gMaterialSampler5);                                                         \
-    case 38:    return c(gMaterialRawTexture, gPassRawSampler);                                                         \
-    default:    return float4(0.0);                                                                                     \
-    }
+    case 0:     picked = c(gPassTexture0, gPassSampler0); break;                                                        \
+    case 1:     picked = c(gPassTexture1, gPassSampler1); break;                                                        \
+    case 2:     picked = c(gPassTexture2, gPassSampler2); break;                                                        \
+    case 3:     picked = c(gPassTexture3, gPassSampler3); break;                                                        \
+    case 4:     picked = c(gPassTexture4, gPassSampler4); break;                                                        \
+    case 5:     picked = c(gPassTexture5, gPassSampler5); break;                                                        \
+    case 6:     picked = c(gPassTexture6, gPassSampler0); break;                                                        \
+    case 7:     picked = c(gPassTexture7, gPassSampler1); break;                                                        \
+    case 8:     picked = c(gPassTexture8, gPassSampler2); break;                                                        \
+    case 9:     picked = c(gPassTexture9, gPassSampler3); break;                                                        \
+    case 10:    picked = c(gPassTexture10, gPassSampler4); break;                                                       \
+    case 11:    picked = c(gPassTexture11, gPassSampler5); break;                                                       \
+    case 12:    picked = c(gPassRawTexture0, gPassRawSampler); break;                                                   \
+    case 13:    picked = c(gPassRawTexture1, gPassRawSampler); break;                                                   \
+    case 14:    picked = c(gPassRawTexture2, gPassRawSampler); break;                                                   \
+    case 15:    picked = c(gPassRawTexture3, gPassRawSampler); break;                                                   \
+    case 16:    picked = c(gPassRawTexture4, gPassRawSampler); break;                                                   \
+    case 17:    picked = c(gPassRawTexture5, gPassRawSampler); break;                                                   \
+    case 18:    picked = c(gPassRawTexture6, gPassRawSampler); break;                                                   \
+    case 19:    picked = c(gPassRawTexture7, gPassRawSampler); break;                                                   \
+    case 32:    picked = c(gMaterialTexture0, gMaterialSampler0); break;                                                \
+    case 33:    picked = c(gMaterialTexture1, gMaterialSampler1); break;                                                \
+    case 34:    picked = c(gMaterialTexture2, gMaterialSampler2); break;                                                \
+    case 35:    picked = c(gMaterialTexture3, gMaterialSampler3); break;                                                \
+    case 36:    picked = c(gMaterialTexture4, gMaterialSampler4); break;                                                \
+    case 37:    picked = c(gMaterialTexture5, gMaterialSampler5); break;                                                \
+    case 38:    picked = c(gMaterialRawTexture, gPassRawSampler); break;                                                \
+    default:    break;                                                                                                  \
+    }                                                                                                                   \
+    return picked;
 
 #define PASS_CUBE_SWITCH(slot, c)                                                                                       \
+    float4 picked = float4(0.0);                                                                                        \
     switch (slot)                                                                                                       \
     {                                                                                                                   \
-    case 20:    return c(gPassCubeTexture0, gPassCubeSampler0);                                                         \
-    case 21:    return c(gPassCubeTexture1, gPassCubeSampler1);                                                         \
-    case 22:    return c(gPassCubeTexture2, gPassCubeSampler2);                                                         \
-    case 23:    return c(gPassRawCubeTexture0, gPassRawSampler);                                                        \
-    case 24:    return c(gPassRawCubeTexture1, gPassRawSampler);                                                        \
-    case 25:    return c(gPassRawCubeTexture2, gPassRawSampler);                                                        \
-    case 26:    return c(gPassRawCubeTexture3, gPassRawSampler);                                                        \
-    default:    return float4(0.0);                                                                                     \
-    }
+    case 20:    picked = c(gPassCubeTexture0, gPassCubeSampler0); break;                                                \
+    case 21:    picked = c(gPassCubeTexture1, gPassCubeSampler1); break;                                                \
+    case 22:    picked = c(gPassCubeTexture2, gPassCubeSampler2); break;                                                \
+    case 23:    picked = c(gPassRawCubeTexture0, gPassRawSampler); break;                                               \
+    case 24:    picked = c(gPassRawCubeTexture1, gPassRawSampler); break;                                               \
+    case 25:    picked = c(gPassRawCubeTexture2, gPassRawSampler); break;                                               \
+    case 26:    picked = c(gPassRawCubeTexture3, gPassRawSampler); break;                                               \
+    default:    break;                                                                                                  \
+    }                                                                                                                   \
+    return picked;
 
 struct BindlessTexture
 {
@@ -832,13 +838,15 @@ struct BindlessMsTexture
 
     float4 Load(int2 location, int sample)
     {
+        float4 picked = float4(0.0);
         switch (slot)
         {
-        case 27:    return gPassMsTexture0.Load(location, sample);
-        case 28:    return gPassMsTexture1.Load(location, sample);
-        case 29:    return gPassMsTexture2.Load(location, sample);
-        default:    return float4(0.0);
+        case 27:    picked = gPassMsTexture0.Load(location, sample); break;
+        case 28:    picked = gPassMsTexture1.Load(location, sample); break;
+        case 29:    picked = gPassMsTexture2.Load(location, sample); break;
+        default:    break;
         }
+        return picked;
     }
     void GetDimensions(out uint width, out uint height, out uint samples)
     {
