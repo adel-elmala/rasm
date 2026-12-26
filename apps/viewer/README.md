@@ -1,0 +1,59 @@
+# RASM Viewer
+
+Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
+
+*Status: this page says what the viewer will be. There is no code yet.*
+
+## Who it is for
+
+Someone who was given a LAS or LAZ file and needs an answer from it today: an engineer, a surveyor's client, a GIS analyst, a student. They know their site. They don't need to know point cloud software.
+
+## The one job
+
+> "How high is this, how far is that, and can you see it too?"
+
+1. **Open.** Drop a file on the window, or paste a web address. The points appear at once and get sharper.
+2. **Look.** The scan lies on a map, in its real place. Color it by height, class, intensity or its own colors, with a legend. Cut away what is in front with a box or a plane.
+3. **Measure.** Click points to get a distance, a height difference or an area. Select the points in a box and count them by class.
+4. **Send.** Save an image, or copy a link that opens the same view with the same cuts and measurements.
+
+The file stays on the user's computer. Nothing is uploaded and there is no account.
+
+## Two builds of one program
+
+| | Web page | Desktop app |
+|---|---|---|
+| For | A first look, and opening a link | Big files |
+| Runs on | Chrome first, then Safari | macOS and Windows; Linux from source |
+| COPC file (a LAZ file sorted for streaming) | Any size, from disk or a web address: only the parts in view are read | The same |
+| Other LAS or LAZ file | Up to a size we will measure, because it must fit in the page's memory | Any size: it is sorted once into a file on disk, with a progress bar, and opens fast after that |
+
+A link holds the scan's web address and the view. For a scan that is only on the sender's computer, the link holds the view, and the other person opens their own copy of the file.
+
+## Where the scan is on Earth
+
+The viewer reads the coordinate system written in the file. It converts the common kinds itself: UTM and the other systems based on a Transverse Mercator or a Lambert Conformal Conic projection, Web Mercator, and Earth-centered coordinates. If the file names no system, or one we don't support, the scan still opens and can be measured, without a map, and the user can choose a UTM zone.
+
+- The map is for finding your way, not for surveying: it can be a few metres off. Measurements use the file's own coordinates, never the map's.
+- Heights are shown as the file has them, in the file's unit.
+- Map images come from a tile address the user gives, with the source's credit always visible.
+
+## What it leaves out
+
+- Changing the scan: cleaning, classifying, aligning several scans, saving an edited file.
+- Making new data: surfaces, contour lines, volumes, reports.
+- Other formats: E57, PLY, photos, building models.
+- Accounts, uploads, hosting and comments.
+- Phones and tablets.
+
+A request for one of these is written down, not built, until the viewer is done.
+
+## How it is built
+
+It uses only RASM's public API. Where the API is not enough, the gap goes into the [review](../../docs/code_review.md) and is fixed in the engine, not worked around here. The order of the work is in the [development plan](../../docs/development_plan.md), phase 9.
+
+## It is done when
+
+- Anyone can open the web page or download the app.
+- It opens a cloud larger than the memory of the Mac it is tested on (24 GiB).
+- Five people from outside the project have opened a file of their own and said what was missing.
