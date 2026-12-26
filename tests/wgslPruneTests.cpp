@@ -182,9 +182,69 @@ TEST_CASE("simplifyWgslVariables splits a local struct used only a field at a ti
                        "    return s_1.b_0[s_1.c_0] + u_0.s_1;\n"
                        "}\n";
     rasm::simplifyWgslVariables(text);
-    CHECK(hasLine(text, "    var s_1_b_0 : array<f32, i32(64)>; var s_1_c_0 : u32; "));
-    CHECK(hasLine(text, "    s_1_b_0[1] = 2.0f;"));
-    CHECK(hasLine(text, "    return s_1_b_0[s_1_c_0] + u_0.s_1;"));
+    CHECK(hasLine(text, "    var s_1_field_b_0 : array<f32, i32(64)>; var s_1_field_c_0 : u32; "));
+    CHECK(hasLine(text, "    s_1_field_b_0[1] = 2.0f;"));
+    CHECK(hasLine(text, "    return s_1_field_b_0[s_1_field_c_0] + u_0.s_1;"));
     CHECK(hasLine(text, "    var t_1 : S_0;")); // passed whole
-    CHECK(hasLine(text, "    t_1.c_0 = s_1_c_0;"));
+    CHECK(hasLine(text, "    t_1.c_0 = s_1_field_c_0;"));
+}
+
+TEST_CASE("unwrapWgslUniformPointers wraps the reads of every uniform of the type")
+{
+    std::string text = "diagnostic(off, derivative_uniformity);struct GpuPtr_std140_0\n"
+                       "{\n"
+                       "    @align(16) bits_0 : vec2<u32>,\n"
+                       "};\n"
+                       "struct GpuPtrRange_0\n"
+                       "{\n"
+                       "    @align(16) p_0 : GpuPtr_std140_0,\n"
+                       "    @align(8) count_0 : u32,\n"
+                       "};\n"
+                       "struct View_0\n"
+                       "{\n"
+                       "    @align(16) a_0 : GpuPtr_std140_0,\n"
+                       "    @align(16) a_0_0 : GpuPtr_std140_0,\n"
+                       "    @align(16) range_0 : GpuPtrRange_0,\n"
+                       "};\n"
+                       "@binding(0) @group(0) var<uniform> viewA_0 : View_0;\n"
+                       "@binding(1) @group(0) var<uniform> viewB_0 : View_0;\n"
+                       "fn f() -> u32\n"
+                       "{\n"
+                       "    let x_0 : u32 = viewA_0.a_0_0.bits_0.x + viewA_0.a_0.bits_0.x;\n"
+                       "    let y_0 : GpuPtr_std140_0 = viewB_0.a_0;\n"
+                       "    let z_0 : GpuPtr_std140_0 = viewB_0.range_0.p_0;\n"
+                       "}\n";
+    rasm::unwrapWgslUniformPointers(text);
+    CHECK(hasLine(text, "    @align(16) a_0_0 : vec2<u32>,"));
+    CHECK(hasLine(text, "    @align(16) p_0 : GpuPtr_std140_0,"));
+    CHECK(hasLine(text, "    @align(16) range_0 : GpuPtrRange_0,"));
+    CHECK(hasLine(text, "    let x_0 : u32 = GpuPtr_std140_0(viewA_0.a_0_0).bits_0.x + GpuPtr_std140_0(viewA_0.a_0).bits_0.x;"));
+    CHECK(hasLine(text, "    let y_0 : GpuPtr_std140_0 = GpuPtr_std140_0(viewB_0.a_0);"));
+    CHECK(hasLine(text, "    let z_0 : GpuPtr_std140_0 = viewB_0.range_0.p_0;"));
+}
+
+TEST_CASE("unwrapWgslUniformPointers leaves a uniform's struct that a function takes whole")
+{
+    std::string text = "struct GpuPtr_std430_0\n"
+                       "{\n"
+                       "    @align(8) bits_0 : vec2<u32>,\n"
+                       "};\n"
+                       "struct Push_0\n"
+                       "{\n"
+                       "    @align(8) data_0 : GpuPtr_std430_0,\n"
+                       "    @align(8) count_0 : u32,\n"
+                       "};\n"
+                       "@binding(0) @group(0) var<uniform> pc_0 : Push_0;\n"
+                       "fn sum_0( p_0 : ptr<function, Push_0>) -> u32\n"
+                       "{\n"
+                       "    return (*p_0).data_0.bits_0.x;\n"
+                       "}\n"
+                       "fn f() -> u32\n"
+                       "{\n"
+                       "    var copy_0 : Push_0 = pc_0;\n"
+                       "    return sum_0(&(copy_0)) + pc_0.data_0.bits_0.x;\n"
+                       "}\n";
+    const std::string original = text;
+    rasm::unwrapWgslUniformPointers(text);
+    CHECK(text == original);
 }

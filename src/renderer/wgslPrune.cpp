@@ -531,7 +531,7 @@ namespace rasm
             std::unordered_map<std::string_view, std::vector<StructField>> structs;
             for (size_t at = text.find(STRUCT); at != std::string_view::npos; at = text.find(STRUCT, at + 1))
             {
-                if (at > 0 && text[at - 1] != '\n')
+                if (at > 0 && isIdentifierChar(text[at - 1]))
                     continue;
                 std::vector<StructField> &fields = structs[text.substr(at + STRUCT.size(), identifierEnd(text, at + STRUCT.size()) - at - STRUCT.size())];
                 const size_t end = text.find('}', at);
@@ -593,7 +593,9 @@ namespace rasm
             return locals;
         }
 
-        // Each such local becomes a variable per field that is used: "s.a" is "s_a".
+        constexpr std::string_view SPLIT_NAME = "_field_";
+
+        // Each such local becomes a variable per field that is used: "s.a" is "s_field_a".
         std::string splitLocalStructs(std::string_view text)
         {
             const std::unordered_map<std::string_view, std::vector<StructField>> structs = findStructs(text);
@@ -614,7 +616,7 @@ namespace rasm
                     out.append(name);
                 else if (text[end] == '.')
                 {
-                    out.append(name).append("_");
+                    out.append(name).append(SPLIT_NAME);
                     ++end; // the field's name follows as it is
                 }
                 else
@@ -623,7 +625,7 @@ namespace rasm
                     for (const StructField &field : *found->second.fields)
                     {
                         if (found->second.used.count(field.name) > 0)
-                            out.append("var ").append(name).append("_").append(field.name).append(" : ").append(field.type).append("; ");
+                            out.append("var ").append(name).append(SPLIT_NAME).append(field.name).append(" : ").append(field.type).append("; ");
                     }
                     end = text.find(';', end) + 1;
                 }
@@ -705,30 +707,67 @@ namespace rasm
 
     void unwrapWgslUniformPointers(std::string &text)
     {
-        constexpr std::string_view POINTER = "GpuPtr";
-        const std::string source = text;
-        for (const Uniform &uniform : findUniforms(source))
+        const std::unordered_map<std::string_view, std::vector<StructField>> structs = findStructs(text);
+        const std::vector<Uniform> uniforms = findUniforms(text);
+        std::unordered_map<std::string_view, uint32_t> uses; // of each uniform's type, its definition and its uniforms among them
+        for (const Uniform &uniform : uniforms)
+            ++uses[uniform.type];
+        const std::unordered_map<std::string_view, uint32_t> declared = uses;
+        for (size_t at = 0; at < text.size();)
         {
-            const size_t begin = text.find("struct " + std::string(uniform.type) + "\n");
-            size_t end = text.find('}', begin);
-            if (begin == std::string::npos || end == std::string::npos)
+            const size_t end = std::max(identifierEnd(text, at), at + 1);
+            const auto found = uses.find(std::string_view(text).substr(at, end - at));
+            if (found != uses.end())
+                ++found->second;
+            at = end;
+        }
+
+        // Where the text changes, in its order: a field's type at its declaration, and each read of one.
+        std::unordered_map<std::string_view, std::unordered_map<std::string_view, std::string_view>> pointers; // uniform, field: its type
+        std::unordered_set<size_t> types;
+        for (const Uniform &uniform : uniforms)
+        {
+            // A type used elsewhere too (a copy, a function's parameter) stays: its fields are read there by other names.
+            const auto type = structs.find(uniform.type);
+            if (type == structs.end() || uses[uniform.type] != 2 * declared.at(uniform.type) + 1)
                 continue;
-            for (size_t at = text.find(" : ", begin); at < end; at = text.find(" : ", at + 1))
+            for (const StructField &field : type->second)
             {
-                const std::string type = text.substr(at + 3, identifierEnd(text, at + 3) - at - 3);
-                if (type.compare(0, POINTER.size(), POINTER) != 0)
+                const auto pointer = structs.find(field.type);
+                if (field.type.compare(0, 7, "GpuPtr_") != 0 || pointer == structs.end() || pointer->second.size() != 1)
                     continue;
-                const size_t field = text.rfind(' ', at - 1) + 1;
-                const std::string read = std::string(uniform.name) + "." + text.substr(field, at - field);
-                text.replace(at + 3, type.size(), "vec2<u32>");
-                end = text.find('}', at);
-                const std::string made = type + "(" + read + ")";
-                for (size_t use = text.find(read, end); use != std::string::npos; use = text.find(read, use + made.size()))
-                {
-                    if (!isIdentifierChar(text[use - 1]) && (use + read.size() == text.size() || !isIdentifierChar(text[use + read.size()])))
-                        text.replace(use, read.size(), made);
-                }
+                pointers[uniform.name][field.name] = field.type;
+                types.insert(static_cast<size_t>(field.type.data() - text.data()));
             }
         }
+        if (pointers.empty())
+            return;
+
+        std::string out;
+        out.reserve(text.size());
+        for (size_t at = 0; at < text.size();)
+        {
+            size_t end = std::max(identifierEnd(text, at), at + 1);
+            const std::string_view name = std::string_view(text).substr(at, end - at);
+            const auto uniform = at > 0 && text[at - 1] == '.' ? pointers.end() : pointers.find(name);
+            if (types.count(at) > 0)
+                out.append("vec2<u32>");
+            else if (uniform != pointers.end() && end < text.size() && text[end] == '.')
+            {
+                const size_t fieldEnd = identifierEnd(text, end + 1);
+                const auto field = uniform->second.find(std::string_view(text).substr(end + 1, fieldEnd - end - 1));
+                if (field != uniform->second.end())
+                {
+                    out.append(field->second).append("(").append(text, at, fieldEnd - at).append(")");
+                    end = fieldEnd;
+                }
+                else
+                    out.append(name);
+            }
+            else
+                out.append(name);
+            at = end;
+        }
+        text = std::move(out);
     }
 }

@@ -52,7 +52,7 @@ namespace rasm
         // A change to the rules of wgslPrune.h changes it, so cached WGSL is made again. A pack's key leaves the compiler out: a
         // change here, in finishWgsl, finishMsl or bindPushConstants that old code cannot run with also raises
         // SHADER_CACHE_KEY_VERSION (shaderCompiler.cpp), so packs already shipped are refused.
-        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 4";
+        constexpr const char *WGSL_PRUNE_VERSION = "pruneWgsl 5";
         constexpr const char *SPIRV_CAPABILITIES[] = {"spvImageGatherExtended", "spvDemoteToHelperInvocation", "spvShaderNonUniformEXT", "SPV_KHR_non_semantic_info", "SPV_GOOGLE_user_type",
                                                       "spvDerivativeControl", "spvImageQuery", "spvSparseResidency", "spvMinLod", "spvFragmentFullyCoveredEXT"};
     }

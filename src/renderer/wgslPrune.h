@@ -23,7 +23,8 @@ namespace rasm
 
     // A GpuPtr in a uniform struct (the push constants) is a struct of 8 bytes, and WGSL's uniform rules put the field
     // after a struct at a multiple of 16, not at 8, where C++ has it. Chrome takes it at 8, Safari does not (B57). In the
-    // structs of the text's uniforms such a field becomes a vec2<u32>, and each read of it makes the GpuPtr.
+    // structs of the text's uniforms such a field becomes a vec2<u32>, and each read of it makes the GpuPtr. A struct
+    // that is used in any other way too (passed to a function that is not inlined) stays, and Safari refuses it.
     void                                unwrapWgslUniformPointers(std::string& text);
 }
 // clang-format on
