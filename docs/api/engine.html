@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Engine and Renderer · RASM</title>
 <meta name="description" content="Renderer, the renderer alone, and Engine, a Renderer that opens its own window: construction and shutdown, the frame functions, loading, frame stats, paths and the window, plus an index of every method.">
-<meta name="rasm-sources" content="include/rasm/renderer.h include/rasm/picking.h include/rasm/tileStreamer.h include/rasm/engine.h src/engine.cpp include/rasm/types.h include/rasm/window.h include/rasm/render/resource.h src/renderer/renderer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/platform/headlessPlatform.cpp src/platform/nativePlatform.cpp include/rasm/input.h examples/19_embedding/main.cpp src/renderer/readback.cpp include/rasm/readback.h src/platform/paths.cpp src/renderer/frameStats.cpp src/renderer/gpuScene.cpp src/renderer/renderGraph.cpp src/renderer/viewGraph.cpp tools/cook/main.cpp tools/cook/cook.h cmake/RasmCook.cmake src/assets/cookedAssets.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/msaaResolve.cpp src/renderer/taa.cpp src/renderer/engineUi.cpp src/renderer/debugViews.cpp src/renderer/inspector.cpp src/rhi/renderContext.cpp src/rhi/device.cpp src/rhi/vulkan/vulkanDevice.cpp src/assets/mesh.cpp src/assets/texture.cpp src/renderer/geometryPool.cpp src/renderer/gpuTable.cpp CMakeLists.txt shaders/lib/shadow.slang shaders/passes/shadow.slang examples/06_shadows/main.cpp examples/21_renderer/main.cpp include/rasm/assetLoader.h src/assets/assetLoader.cpp">
+<meta name="rasm-sources" content="include/rasm/renderer.h include/rasm/picking.h include/rasm/copcFile.h src/assets/copcFile.cpp include/rasm/tileStreamer.h include/rasm/engine.h src/engine.cpp include/rasm/types.h include/rasm/window.h include/rasm/render/resource.h src/renderer/renderer.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/platform/headlessPlatform.cpp src/platform/nativePlatform.cpp include/rasm/input.h examples/19_embedding/main.cpp src/renderer/readback.cpp include/rasm/readback.h src/platform/paths.cpp src/renderer/frameStats.cpp src/renderer/gpuScene.cpp src/renderer/renderGraph.cpp src/renderer/viewGraph.cpp tools/cook/main.cpp tools/cook/cook.h cmake/RasmCook.cmake src/assets/cookedAssets.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/msaaResolve.cpp src/renderer/taa.cpp src/renderer/engineUi.cpp src/renderer/debugViews.cpp src/renderer/inspector.cpp src/rhi/renderContext.cpp src/rhi/device.cpp src/rhi/vulkan/vulkanDevice.cpp src/assets/mesh.cpp src/assets/texture.cpp src/renderer/geometryPool.cpp src/renderer/gpuTable.cpp CMakeLists.txt shaders/lib/shadow.slang shaders/passes/shadow.slang examples/06_shadows/main.cpp examples/21_renderer/main.cpp include/rasm/assetLoader.h src/assets/assetLoader.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -90,6 +90,7 @@
   <tr><td><a href="scene.html#buildMesh"><code>createMesh(MeshBuild&amp;&amp;)</code></a></td><td>upload a mesh built on another thread</td><td>scene.html</td></tr>
   <tr><td><a href="#loadFont"><code>loadFont</code></a> / <a href="scene.html#createFont"><code>createFont</code></a></td><td>a font's distance atlas, for labels</td><td>this page, scene.html</td></tr>
   <tr><td><a href="#loadPointCloud"><code>loadPointCloud</code></a></td><td>a LAS or LAZ file's points in doubles, for an octree</td><td>this page</td></tr>
+  <tr><td><a href="#CopcFile"><code>CopcFile</code></a></td><td>a COPC scan of any size, read a node at a time</td><td>this page</td></tr>
   <tr><td><a href="scene.html#createColormap"><code>createColormap</code></a></td><td>a colormap for point clouds' values, from colors or a preset</td><td>scene.html</td></tr>
   <tr><td><a href="scene.html#createTerrainTile"><code>createTerrainTile</code></a></td><td>a terrain tile from its heights and image</td><td>scene.html</td></tr>
   <tr><td><a href="scene.html#getTerrainMesh"><code>getTerrainMesh</code></a></td><td>the grid terrain tiles share</td><td>scene.html</td></tr>
@@ -999,6 +1000,47 @@ struct PointCloudData
       <dt>pointFormat, versionMinor, compressed</dt><dd>The file's point format (0 to 10), its LAS 1.<var>x</var> version, and LAZ.</dd>
       <dt>error</dt><dd>Why <code>loadPointCloud</code> returned false, in words a program can show; the log has the same text. Empty when the file was read.</dd>
     </dl>
+  </div>
+</div>
+
+<div class="api" id="CopcFile">
+  <pre class="sig">class CopcFile
+{
+public:
+    CopcFile();
+    ~CopcFile();
+    bool                                open(const std::string&amp; path, std::string&amp; error);
+    const CopcInfo&amp;                     getInfo() const;
+    const std::vector&lt;PointCloudNode&gt;&amp;  getNodes() const;
+    bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData&amp; cloud) const;
+};
+
+struct CopcInfo
+{
+    glm::dvec3                          boundsMin       = glm::dvec3(0.0);
+    glm::dvec3                          boundsMax       = glm::dvec3(0.0);
+    std::string                         coordinateSystem;
+    uint64_t                            pointCount      = 0;
+    uint32_t                            pointFormat     = 0;
+    bool                                hasColors       = false;
+};</pre>
+  <div class="body">
+    <p>A <a href="../guides/point-octree.html#copc">COPC file</a>: a LAZ file whose points are already an octree, each node compressed on its own. <code>open</code> reads the tree and not the points, so a file larger than memory opens as fast as a small one, and <code>readNode</code> reads one node when the view needs it. It needs no renderer. <code>rasm/copcFile.h</code>, which <samp>rasm.h</samp> does not include; in <code>rasm::rasm</code>.</p>
+    <dl>
+      <dt>open</dt><dd>A UTF-8 path, opened as given: <code>resolveAssetPath</code> finds an asset's. False with the reason in <code>error</code>, in words a program can show. It is not logged, because "it is not a COPC file" is a normal answer: read that file with <a href="#loadPointCloud"><code>loadPointCloud</code></a>. A tree that does not hold as many points as the header says is refused too, and one with a node of more than 4 194 304 points. The file stays open until the object goes or opens another. <b>Call it while no other thread reads.</b></dd>
+      <dt>getNodes</dt><dd><a href="scene.html#PointCloudNode"><code>PointCloudNode</code></a>s, the root first and each node before its children. <code>spacing</code> is the file's own for the node's level, half its parent's. <code>firstPoint</code> is 0, a node can have no points (its children still do), and it can have more than <code>MAX_POINT_CHUNK_POINTS</code>: split those into several chunks.</dd>
+      <dt>readNode</dt><dd>The node's points in the file's coordinates, their colors, and the scalar asked for, as <a href="#PointCloudData"><code>PointCloudData</code></a>. Its bounds are those of these points, and its <code>coordinateSystem</code> is empty (<code>CopcInfo</code> has it). Any thread, several at once: about 4 M points a second on each in Release. False, with an error in the log and in <code>cloud.error</code>, for a node found damaged; the others still read. The check covers what LASzip would overrun by much, not every damaged byte (<samp>B61</samp> in the review).</dd>
+      <dt>hasColors</dt><dd>The point format has colors. Many programs write such a format and leave them black.</dd>
+    </dl>
+    <pre><code>// From apps/viewer/scan.cpp, shortened: a COPC file streams, any other file is read whole.
+rasm::CopcFile file;
+std::string notCopc;
+if (!file.open(engine.resolveAssetPath(path), notCopc))
+    return readWholeFile(path);
+// On a worker thread, for a node the TileStreamer handed out:
+rasm::PointCloudData cloud;
+if (file.readNode(node, rasm::PointCloudScalar::ELEVATION, cloud))
+    makeChunks(cloud, file.getNodes()[node]); // positions minus the node's center, 65 536 points at most each</code></pre>
   </div>
 </div>
 

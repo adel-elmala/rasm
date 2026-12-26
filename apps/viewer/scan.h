@@ -1,6 +1,7 @@
 // clang-format off
 #pragma once
 
+#include "rasm/copcFile.h"
 #include "rasm/rasm.h"
 
 #include "glm/glm.hpp"
@@ -9,21 +10,25 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace viewer
 {
 
-    // A scan read from a file and sorted into an octree. Its coordinates stay the file's: the world is the file's space,
-    // and up says which way is up in it.
+    // A scan as an octree. A COPC file is one already, and its nodes are read when they are needed; another file is read
+    // whole and sorted in memory. Its coordinates stay the file's: the world is the file's space, and up says which way
+    // is up in it.
     struct Scan
     {
         std::string                         path;
         std::string                         name;                               // the path's last part
         std::string                         format;                             // "LAZ 1.4, point format 7"
         std::string                         coordinateSystem;                   // its name, empty when the file has none
-        rasm::PointCloudOctree              octree;                             // its scalars: the heights in the file's unit
+        std::unique_ptr<rasm::CopcFile>     file;                               // null for a file read whole
+        rasm::PointCloudOctree              octree;                             // that file's points, their scalars its heights; empty for a COPC file
         uint64_t                            pointCount      = 0;
         bool                                hasColors       = false;
+        bool                                earthCentered   = false;
         glm::dvec3                          up              = glm::dvec3(0.0, 0.0, 1.0);
         glm::dvec3                          north           = glm::dvec3(0.0, 1.0, 0.0);
         glm::dvec3                          size            = glm::dvec3(0.0);  // of its bounds, along the file's axes
@@ -34,6 +39,11 @@ namespace viewer
 
     // Reads and sorts a LAS or LAZ file. False with the reason in error, a sentence for the user.
     bool                                    readScan(rasm::Engine& engine, const std::string& path, Scan& scan, std::string& error);
+
+    const std::vector<rasm::PointCloudNode>& getNodes(const Scan& scan);
+    // The node's points for the GPU, with their heights in the file's unit: none for a node without points, more than one
+    // chunk for a node with many. False when they could not be read. Safe on any thread.
+    bool                                    buildNode(const Scan& scan, uint32_t node, std::vector<rasm::MeshBuild>& chunks);
 
     // Reads scans on a thread of its own, one at a time. A file asked for while another is read replaces it.
     class ScanReader

@@ -33,14 +33,16 @@ namespace viewer
         // Every node the last update asked for is drawn, or does not fit the budget.
         bool                                isComplete() const;
         uint64_t                            getDrawnPoints() const;         // of the nodes the last update drew
+        uint32_t                            getFailedNodes() const;         // that the file could not give
         const rasm::TileStreamerStats&      getStats() const;
 
     private:
         struct Node
         {
             rasm::TileHandle                tile;
-            rasm::EntityHandle              entity;                         // once it has content
+            std::vector<rasm::EntityHandle> entities;                       // once it has content, a chunk each
             float                           fade            = 0.0f;
+            bool                            failed          = false;        // it could not be read: it has no content
             bool                            shown           = false;        // its parent's points are too far apart on screen: it fades in, else out
             uint32_t                        lastWanted      = 0;            // the update that wanted it last
         };
@@ -48,7 +50,8 @@ namespace viewer
         struct BuildJob
         {
             uint32_t                        node            = 0;
-            rasm::MeshBuild                 build;
+            std::vector<rasm::MeshBuild>    chunks;
+            bool                            read            = false;
         };
 
         void                                want(uint32_t node);
@@ -64,6 +67,7 @@ namespace viewer
         std::vector<uint32_t>               wantedNodes;
         uint32_t                            updates         = 0;
         uint64_t                            drawnPoints     = 0;
+        uint32_t                            failedNodes     = 0;
         bool                                complete        = false;
         std::mutex                          mutex;                          // queued, built and stop
         std::condition_variable             wake;

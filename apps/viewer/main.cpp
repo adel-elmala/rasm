@@ -107,6 +107,8 @@ namespace
         ImGui::Text("%.2f million points", static_cast<double>(scan.pointCount) / 1e6);
         ImGui::Text("%.1f x %.1f x %.1f", scan.size.x, scan.size.y, scan.size.z);
         ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
+        if (viewer.view->getFailedNodes() > 0)
+            ImGui::Text("This file is damaged: %u of its parts could not be read.", viewer.view->getFailedNodes());
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         if (scan.hasColors)

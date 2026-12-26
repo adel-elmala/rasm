@@ -1,6 +1,7 @@
 #include "scanView.h"
 
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 namespace viewer
@@ -15,9 +16,9 @@ namespace viewer
 
     ScanView::ScanView(rasm::Engine &engine, rasm::SceneHandle scene, rasm::MaterialHandle material, std::unique_ptr<Scan> newScan, uint64_t memoryBudget)
         : engine(engine), material(material), scan(std::move(newScan)),
-          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(scan->octree.nodes.size()), .maxLoadsPerFrame = LOADS_PER_FRAME})
+          streamer(engine, scene, {.memoryBudget = memoryBudget, .maxTiles = static_cast<uint32_t>(getNodes(*scan).size()), .maxLoadsPerFrame = LOADS_PER_FRAME})
     {
-        const std::vector<rasm::PointCloudNode> &records = scan->octree.nodes;
+        const std::vector<rasm::PointCloudNode> &records = getNodes(*scan);
         const uint64_t pointBytes = scan->hasColors ? 12 : 8;
         nodes.resize(records.size());
         for (uint32_t n = 0; n < records.size(); ++n)
@@ -28,7 +29,7 @@ namespace viewer
                                                  .radius = record.boundsRadius,
                                                  .geometricError = record.geometricError,
                                                  .refine = rasm::TileRefine::ADD,
-                                                 .estimatedBytes = record.pointCount * pointBytes});
+                                                 .estimatedBytes = std::max(record.pointCount, 1u) * pointBytes});
             nodeOfTile.resize(std::max<size_t>(nodeOfTile.size(), nodes[n].tile.index + 1), rasm::POINT_NODE_NONE);
             nodeOfTile[nodes[n].tile.index] = n;
         }
@@ -72,13 +73,24 @@ namespace viewer
         for (BuildJob &job : ready)
         {
             Node &node = nodes[job.node];
-            const rasm::MeshHandle mesh = engine.createMesh(std::move(job.build));
-            const rasm::EntityHandle entity = engine.createEntity("scan node", mesh, material, rasm::Transform{scan->octree.nodes[job.node].center});
-            engine.setPointChunkLod(entity, {.drawn = 0.0f});
-            // The streamer destroys content it no longer wants, and the node keeps what it had.
-            if (streamer.setTileContent(node.tile, {.entities = &entity, .entityCount = 1, .meshes = &mesh, .meshCount = 1}))
+            if (job.read == node.failed)
             {
-                node.entity = entity;
+                node.failed = !job.read;
+                failedNodes += node.failed ? 1 : -1;
+            }
+            std::vector<rasm::MeshHandle> meshes;
+            std::vector<rasm::EntityHandle> entities;
+            for (rasm::MeshBuild &chunk : job.chunks)
+            {
+                meshes.push_back(engine.createMesh(std::move(chunk)));
+                entities.push_back(engine.createEntity("scan node", meshes.back(), material, rasm::Transform{getNodes(*scan)[job.node].center}));
+                engine.setPointChunkLod(entities.back(), {.drawn = 0.0f});
+            }
+            // The streamer destroys content it no longer wants, and the node keeps what it had. A node without points, or
+            // one that could not be read, has nothing to draw, but its children still come in.
+            if (streamer.setTileContent(node.tile, {.entities = entities.data(), .entityCount = static_cast<uint32_t>(entities.size()), .meshes = meshes.data(), .meshCount = static_cast<uint32_t>(meshes.size())}))
+            {
+                node.entities = std::move(entities);
                 node.fade = 0.0f;
             }
         }
@@ -97,18 +109,20 @@ namespace viewer
         {
             if (!streamer.isTileDrawn(nodes[n].tile))
                 continue;
-            const rasm::PointCloudNode &record = scan->octree.nodes[n];
-            drawnPoints += record.pointCount;
+            const rasm::PointCloudNode &record = getNodes(*scan)[n];
+            drawnPoints += nodes[n].failed ? 0 : record.pointCount;
             rasm::PointChunkLod lod{.drawn = nodes[n].fade};
             for (uint32_t octant = 0; octant < 8; ++octant)
             {
                 const uint32_t child = record.children[octant];
-                const bool drawn = child != rasm::POINT_NODE_NONE && nodes[child].lastWanted == updates;
+                // Its points shrink only for a child that has some: not for one without points, or one that could not be read.
+                const bool drawn = child != rasm::POINT_NODE_NONE && nodes[child].lastWanted == updates && !nodes[child].entities.empty();
                 lod.finer[octant] = drawn ? nodes[child].fade : 0.0f;
             }
-            engine.setPointChunkLod(nodes[n].entity, lod);
+            for (const rasm::EntityHandle entity : nodes[n].entities)
+                engine.setPointChunkLod(entity, lod);
         }
-        complete = !fading && drawnPoints > 0 && loadCount == 0 && streamer.getStats().loading == 0;
+        complete = !fading && loadCount == 0 && streamer.getStats().loading == 0;
     }
 
     const Scan &ScanView::getScan() const
@@ -126,6 +140,11 @@ namespace viewer
         return drawnPoints;
     }
 
+    uint32_t ScanView::getFailedNodes() const
+    {
+        return failedNodes;
+    }
+
     const rasm::TileStreamerStats &ScanView::getStats() const
     {
         return streamer.getStats();
@@ -135,14 +154,16 @@ namespace viewer
     void ScanView::want(uint32_t n)
     {
         Node &node = nodes[n];
-        const rasm::PointCloudNode &record = scan->octree.nodes[n];
+        const rasm::PointCloudNode &record = getNodes(*scan)[n];
         // One that was not wanted starts from nothing.
         if (node.lastWanted + 1 != updates)
             node.fade = 0.0f;
         node.lastWanted = updates;
         wanted.push_back(node.tile);
         wantedNodes.push_back(n);
-        const bool refine = record.geometricError > 0.0f && streamer.getScreenError(record.boundsCenter, record.boundsRadius, record.geometricError) > MAX_SPACING;
+        // A node with nothing to draw leaves it to its children, however small it is on the screen.
+        const bool empty = record.pointCount == 0 || node.failed;
+        const bool refine = record.geometricError > 0.0f && (empty || streamer.getScreenError(record.boundsCenter, record.boundsRadius, record.geometricError) > MAX_SPACING);
         for (const uint32_t child : record.children)
         {
             if (child == rasm::POINT_NODE_NONE)
@@ -169,7 +190,14 @@ namespace viewer
                 job.node = queued.front();
                 queued.pop_front();
             }
-            job.build = rasm::buildPointCloudChunk(rasm::getPointCloudNodeChunk(scan->octree, job.node));
+            try
+            {
+                job.read = buildNode(*scan, job.node, job.chunks);
+            }
+            catch (const std::exception &) // no memory for it
+            {
+                job.chunks.clear();
+            }
             const std::lock_guard<std::mutex> lock(mutex);
             built.push_back(std::move(job));
         }

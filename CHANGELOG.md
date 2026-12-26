@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
+- `CopcFile` (`rasm/copcFile.h`): opens a COPC scan, a LAZ file sorted into an octree, without reading its points, and reads one node at a time on any thread. A scan larger than memory opens as fast as a small one. The viewer streams COPC files with it.
+- `measurePointSpacing` is public: the spacing a point chunk gets by itself, to cap it for a node of your own octree.
 - `InputEventType::FILE_DROP` and `InputEvent::path` (C API 1.35 `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
 - `PointCloudData::error` says why `loadPointCloud` could not read a file.
 - WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`). `RASM_WEBGPU_BACKEND` also takes `metal`.
@@ -35,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A LAS file with a broken extended record could keep `loadPointCloud` reading for ever, and one whose LASzip record or scale is broken is refused with a reason.
 - `29_point_streaming` started with a relative path could not read the scan it had just written.
 - A Windows build could fail now and then with "Permission denied" when several examples finished linking at once and copied the same DLL into one folder: they now copy one at a time.
 - On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).

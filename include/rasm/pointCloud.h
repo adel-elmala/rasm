@@ -28,6 +28,9 @@ namespace rasm
     };
 
     MeshBuild           buildPointCloudChunk(const PointCloudChunkDesc& desc);
+    // What a chunk without a spacing gets: about 1.2 times the mean distance between neighbours on a surface. 0 for fewer
+    // than 2 points. A few points at the edge of a cloud measure far apart: cap a node's spacing at its parent's.
+    float               measurePointSpacing(const glm::vec3* positions, uint32_t count);
 
 }
 // clang-format on
