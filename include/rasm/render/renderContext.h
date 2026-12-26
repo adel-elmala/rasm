@@ -203,8 +203,9 @@ namespace rasm
         uint32_t                            getBindlessTextureCapacity() const;
         // Slots a texture can take now: never used, or freed and done on the GPU (a destroyed texture's waits).
         uint32_t                            getFreeBindlessTextureSlots() const;
-        // The bytes of the texture's own memory allocation (its alignment and padding included), 0 for a texture placed
-        // in a shared heap (a transient render target) or an invalid handle.
+        // The bytes of the texture's own memory allocation (its alignment and padding included; on WebGPU, which tells no
+        // allocation size, its texels' bytes), 0 for a texture placed in a shared heap (a transient render target) or an
+        // invalid handle.
         uint64_t                            getTextureMemoryBytes(const TextureHandle& texture) const;
         bool                                resizeBuffer(const BufferHandle& buffer, uint64_t size);
         void                                bindPipeline(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline);

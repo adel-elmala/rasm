@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- On WebGPU `TileStreamerDesc::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
+- On WebGPU `TileStreamerConfig::memoryBudget` counts the tiles' textures: `getTextureMemoryBytes` returned 0 there (`D86`).
 
 ## [0.2.0] - 2026-12-25
 

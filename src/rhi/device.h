@@ -91,7 +91,7 @@ namespace rasm::rhi
         uint32_t                            mipLevels           = 1;
         bool                                hostCopy            = false;    // filled on the host; otherwise copied from the staging ring
         bool                                ownershipTransfer   = false;    // filled on the transfer queue, released there and acquired on the graphics queue (CommandBuffer::acquireTextures)
-        uint64_t                            memoryBytes         = 0;        // its own allocation's size; 0 when placed in a shared heap
+        uint64_t                            memoryBytes         = 0;        // its own allocation's size (WebGPU: its texels'); 0 when placed in a shared heap
     };
 
     struct TextureCopy
