@@ -21,6 +21,7 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -30,7 +31,12 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Tile streaming under a memory budget</h1>
-<p class="lead">A map of a country, or an open-world level, does not fit in GPU memory. So it is cut into tiles, and only the tiles the camera needs are in memory. This page explains how an engine decides which tiles to load, which to keep and which to drop while the camera moves, with a fixed memory budget and no long frames: a tree of tiles, the screen-space error, the cut, a parent that stands in for its children, and the residency cache. The <a href="#in-rasm">last part</a> shows how RASM does it. Loading one file without freezing the frame is in <a href="asset-streaming.html">Streaming assets in the background</a>.</p>
+<p class="lead">A map of a country, or an open-world level, does not fit in GPU memory. So it is cut into tiles, and only the tiles the camera needs are in memory. This page explains how an engine decides which tiles to load, which to keep and which to drop while the camera moves, with a fixed memory budget and no long frames: a tree of tiles, the error on screen, a parent that stands in for its children, and a cache with a budget. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> A world is far larger than the GPU's memory. Which parts should be in memory now, and what do we draw where a part is not there yet?</p>
+  <p><b>Read first</b> <a href="lod-selection.html">LOD selection</a> (an error in units becomes an error in pixels) and <a href="asset-streaming.html">Streaming assets</a> (one file loads without a frozen frame).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -50,7 +56,7 @@
 <p>A map of 32 × 32 km with 256 m tiles at its finest level has 16 384 tiles there, and 21 845 with the coarser levels above them. At 200 KiB each (a mesh and an image) that is over 4 GiB. The GPU has room for a few hundred.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the whole map from above, cut into small tiles everywhere; 4 GiB. Right: the same map with small tiles only near the camera and large tiles far away; 40 MiB, which fits the budget bar.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the whole map from above, cut into small tiles everywhere; 4 GiB. Right: the same map with small tiles only near the camera and large tiles far away; they fit in the part of GPU memory that is the budget.">
     <text x="20" y="22" class="title">Every tile at full detail</text>
     <rect x="20" y="34" width="180" height="180" class="zone"/>
     <path d="M20,45.25H200M20,56.5H200M20,67.75H200M20,79H200M20,90.25H200M20,101.5H200M20,112.75H200M20,124H200M20,135.25H200M20,146.5H200M20,157.75H200M20,169H200M20,180.25H200M20,191.5H200M20,202.75H200M31.25,34V214M42.5,34V214M53.75,34V214M65,34V214M76.25,34V214M87.5,34V214M98.75,34V214M110,34V214M121.25,34V214M132.5,34V214M143.75,34V214M155,34V214M166.25,34V214M177.5,34V214M188.75,34V214" class="grid"/>
@@ -163,7 +169,7 @@
 <p>The <b>walk</b>: start at the root; if its error on screen is over a limit <var>τ</var>, go into its children, else stop. The tiles where the walk stops are the <b>cut</b>. A tile outside every view has an error of 0, so the walk stops there at once: far and unseen places stay coarse.</p>
 
 <figure class="lab" data-lab="tile-cut" data-title="Find the cut">
-  <figcaption>Drag the camera over the map and change its height and the pixel limit. Near the camera the walk goes deep; far away one coarse tile covers a large area. Raise τ: fewer, coarser tiles.</figcaption>
+  <figcaption>Drag the camera over the map, and change its height and the pixel limit. The <a href="#example">worked example</a> follows four tiles of the start picture by hand.</figcaption>
 </figure>
 
 <div class="callout">
@@ -202,7 +208,7 @@
   </div>
 </div>
 
-<p>The walk keeps one flag per tile: was it refined last frame. It is the application's walk, so the flag is the application's too.</p>
+<p>The walk keeps one flag per tile: was it refined in the last frame?</p>
 
 <h2 id="stand-in"><span class="n">5</span>A parent stands in</h2>
 
@@ -338,7 +344,7 @@
 <ol class="flow">
   <li class="mem"><b>nobody wants it</b>The oldest first: the camera left it longest ago (least recently used).</li>
   <li class="gpu"><b>wanted, lower error</b>A wanted tile whose error ranks below the one that needs the room, the lowest first, the deepest first.</li>
-  <li class="cpu"><b>else it waits</b>The new tile does not load; its parent stands in. Nothing is dropped for it.</li>
+  <li class="cpu"><b>else it waits</b>The new tile does not load; its parent stands in. Nothing is dropped for it. A tile larger than the whole budget always waits.</li>
 </ol>
 
 <div class="callout rule">
@@ -347,7 +353,7 @@
 </div>
 
 <figure class="lab" data-lab="tile-budget" data-title="Fly under a budget">
-  <figcaption>The camera flies a circle. Lower the budget until the wanted tiles do not fit: the far ones wait, their parents stand in, and the memory stays under the budget. Raise it: the tiles the camera left stay as a cache. With 1 load per frame, children arrive late and the parents stand in longer.</figcaption>
+  <figcaption>The camera flies a circle. In this lab all tiles have the same size, so the budget is a number of tiles, and each new tile needs the place of one old one. At most 32 tiles go per frame. Pause it to look at one frame.</figcaption>
 </figure>
 
 <h2 id="limits"><span class="n">7</span>Bounded work per frame</h2>
@@ -379,28 +385,153 @@
       <text x="120" y="96" class="mid small">destroy now, free later</text>
     </svg>
     <h4>Drops</h4>
-    <p>A few destroyed per frame. The memory comes back once the GPU is done with it (<a href="resource-lifetime.html">deferred destruction</a>), with no wait.</p>
+    <p>A few destroyed per frame. A large tile may need the room of many small ones: then the drops go on for several frames. The GPU finishes with a dropped tile a little later (<a href="resource-lifetime.html">deferred destruction</a>).</p>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: from the root to one tile</h2>
 
-<dl class="pitfalls">
-  <div><dt>Tiles flicker between two levels at one place</dt><dd>One limit for refine and merge. Merge only under a lower limit (hysteresis).</dd></div>
-  <div><dt>Holes appear when the camera dives in</dt><dd>The children were wanted, the parents were not. Keep the parents of the cut wanted, and rank them at least as high as their children.</dd></div>
-  <div><dt>The leaves load last, or never</dt><dd>Tiles ranked by their own error: a leaf's is 0. Rank by the parent's error.</dd></div>
-  <div><dt>Memory goes over the budget for a moment</dt><dd>A tile's real size was only known once its file was read. Count what its content holds as soon as it exists (a texture is allocated before its pixels come), and drop at once to get under again.</dd></div>
-  <div><dt>One huge tile empties the cache</dt><dd>It is larger than the whole budget, so dropping everything else still does not make room. Drop it first; it then waits with its measured size and never pushes others out.</dd></div>
-  <div><dt>A load nobody wants holds its place for seconds</dt><dd>Loads keep running after the camera turned away. Cancel a load that is no longer wanted when a wanted one needs its place.</dd></div>
-  <div><dt>A shared mesh is destroyed with a tile</dt><dd>Two tiles listed the same mesh (or a loader returned the same handle for the same file). A tile owns only what is its own; shared content stays outside the tiles.</dd></div>
-  <div><dt>The pools fill although the bytes fit</dt><dd>Texture slots or table rows ran out first. Every fixed pool is a budget too.</dd></div>
-</dl>
+<p>These are the start values of <a href="#cut">the first lab</a>. The map is 360 units wide, with levels 0 to 5. The camera is at (120, 250), 20 units above the ground, and <var>τ</var> is 16 pixels. The lab shows 260 pixels per unit at distance 1, and it takes the straight distance to the camera as the depth. Follow four tiles:</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 256" role="img" aria-label="The map from above. A, a level 1 tile, is the quarter on the upper right. B, a level 2 tile, is A's corner far from the camera. C, a level 2 tile, is A's corner near the center of the map. D, a level 3 tile, is a small square close to the camera. A and D refine; B and C stop.">
+    <rect x="30" y="20" width="216" height="216" class="zone"/>
+    <rect x="138" y="20" width="108" height="108" class="gpu o-25"/>
+    <rect x="192" y="20" width="54" height="54" class="gpu o-75"/>
+    <rect x="138" y="74" width="54" height="54" class="gpu o-75"/>
+    <rect x="111" y="155" width="27" height="27" class="gpu"/>
+    <circle cx="102" cy="170" r="6" class="cpu"/>
+    <text x="94" y="174" class="end small t-cpu">camera</text>
+    <text x="160" y="52" class="mid title">A</text>
+    <text x="219" y="52" class="mid title">B</text>
+    <text x="165" y="106" class="mid title">C</text>
+    <text x="124" y="173" class="mid title">D</text>
+    <text x="138" y="252" class="mid small">the map, 360 units wide</text>
 
-<p><code>TileStreamer</code> (<code>include/rasm/tileStreamer.h</code>, in the <code>rasm::renderer</code> library) keeps one scene's tiles under a byte budget. The application owns its tree and what a tile is; the streamer owns the budget, the residency, the eviction order, the limits per frame and what is drawn. The two talk through handles and arrays, with no callbacks, so the <a href="stable-c-abi.html">C API</a> has the same calls (<code>rasm_tile_streamer_*</code>).</p>
+    <text x="300" y="36" class="title">Error on screen</text>
+    <line x1="300" y1="50" x2="300" y2="220" class="grid"/>
+    <line x1="374" y1="46" x2="374" y2="224" class="arrow hot dashed"/><text x="374" y="240" class="mid small t-hot">τ = 16 px</text>
+    <rect x="300" y="58"  width="145" height="24" class="gpu o-25"/><text x="453" y="75"  class="small">A, level 1: 31.5 px, over τ, refine</text>
+    <rect x="300" y="98"  width="31"  height="24" class="gpu o-75"/><text x="382" y="115" class="small">B, level 2: 6.6 px, stop</text>
+    <rect x="300" y="138" width="72"  height="24" class="gpu o-75"/><text x="382" y="155" class="small">C, level 2: 15.7 px, stop, but only just</text>
+    <rect x="300" y="178" width="313" height="24" class="gpu"/><text x="456" y="195" class="mid small">D, level 3: 68.0 px, refine</text>
+  </svg>
+  <figcaption>B and C have the same size and the same error in units. C is nearer, so it has more than twice the pixels. The next small move of the camera refines C.</figcaption>
+</figure>
 
-<div class="callout"><strong>Exports</strong> While an <a href="tiled-export.html">export</a> of the scene runs, <code>TileStreamer::setViews</code> adds its view (the whole image's size, errors in its pixel-scaled pixels) to the views the screen error takes, so the application's cut loads the detail the export needs. The export waits until the streamer has nothing loading or changing, and from its first tile to its last <code>TileStreamer::update</code> only polls the loads: nothing drawn is shown, hidden or dropped (<code>isExportFrozen</code>), so every tile shows the same tiles. <code>examples/24_map_tiles --export-check</code> checks it.</div>
+<div class="table-wrap">
+<table>
+  <tr><th>Tile</th><th>Error (width / 16)</th><th>Distance to its center</th><th>− its radius</th><th>Error in pixels</th></tr>
+  <tr><td>A, 180 wide</td><td>11.25</td><td>220.2</td><td>− 127.3 = 92.9</td><td>11.25 · 260 / 92.9 = 31.5</td></tr>
+  <tr><td>B, 90 wide</td><td>5.625</td><td>283.6</td><td>− 63.6 = 220.0</td><td>5.625 · 260 / 220.0 = 6.6</td></tr>
+  <tr><td>C, 90 wide</td><td>5.625</td><td>157.0</td><td>− 63.6 = 93.4</td><td>5.625 · 260 / 93.4 = 15.7</td></tr>
+  <tr><td>D, 45 wide</td><td>2.8125</td><td>42.6</td><td>− 31.8 = 10.8</td><td>2.8125 · 260 / 10.8 = 68.0</td></tr>
+</table>
+</div>
+
+<p>The whole walk stops at 88 tiles. How much memory is that, at 200 KiB per tile?</p>
+
+<div class="stats">
+  <div><b>88</b><span>tiles in the cut</span><small>8 + 23 + 29 + 28, levels 2 to 5</small></div>
+  <div><b>29</b><span>tiles above them, the stand-ins</span><small>(88 − 1) / 3</small></div>
+  <div><b>22.9 MiB</b><span>for all wanted tiles</span><small>117 · 200 KiB</small></div>
+  <div><b>267 MiB</b><span>for every tile of every level</span><small>1365 · 200 KiB</small></div>
+</div>
+
+<p>Each refined tile replaces one tile by four, so it adds 3. That gives the 29. With a budget of 16 MiB, 81 tiles fit. The other 36 wait: the ones that would remove the fewest pixels of error. At 3 loads per frame, an empty cache needs 117 / 3 = 39 frames to fill, and until then the parents stand in.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A map with a coarse tile on the left and an empty hole on the right.">
+      <rect x="40" y="14" width="78" height="78" class="gpu o-50"/>
+      <rect x="122" y="14" width="78" height="78" class="ghost"/><text x="161" y="57" class="mid small t-bad">nothing</text>
+      <text x="120" y="116" class="mid small t-bad">no parent in memory here</text>
+    </svg>
+    <h4>Holes when the camera dives</h4>
+    <p>Only the cut was loaded and kept, not the tiles above it. So nothing can stand in.</p>
+    <p class="cost"><b>Fix:</b> want the parents too, and rank them at least as high as their children.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A queue of tiles sorted by their own error. The finest tile near the camera has error 0, so it is the last one.">
+      <rect x="16" y="34" width="48" height="36" rx="3" class="gpu o-25"/><text x="40" y="56" class="mid small">40 px</text>
+      <rect x="70" y="34" width="48" height="36" rx="3" class="gpu o-50"/><text x="94" y="56" class="mid small">22 px</text>
+      <rect x="124" y="34" width="48" height="36" rx="3" class="gpu o-75"/><text x="148" y="56" class="mid small">9 px</text>
+      <rect x="178" y="34" width="48" height="36" rx="3" class="bad"/><text x="202" y="56" class="mid small">leaf: 0</text>
+      <text x="120" y="100" class="mid small t-bad">the sharpest tile loads last</text>
+    </svg>
+    <h4>The ground at your feet stays blurry</h4>
+    <p>Tiles are ranked by their own error, and a leaf's is 0.</p>
+    <p class="cost"><b>Fix:</b> rank a tile by its parent's error (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A full budget of small tiles. A large tile waits. Each time two small tiles go, two other small ones take the room.">
+      <path d="M20,20h20v20h-20zM44,20h20v20h-20zM68,20h20v20h-20zM92,20h20v20h-20zM116,20h20v20h-20zM20,44h20v20h-20zM44,44h20v20h-20zM68,44h20v20h-20zM92,44h20v20h-20zM116,44h20v20h-20z" class="gpu o-50"/>
+      <rect x="168" y="20" width="54" height="44" rx="3" class="bad"/><text x="195" y="46" class="mid small">waits</text>
+      <path d="M126,68V84H30V70" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="112" class="mid small t-bad">small tiles take each free place</text>
+    </svg>
+    <h4>A large tile never loads</h4>
+    <p>It needs the room of 100 small tiles, but one frame drops only a few. Before the next frame, small tiles fill the gap.</p>
+    <p class="cost"><b>Fix:</b> let the tiles behind it wait until its room is there.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The budget as a line. The guessed size of a new tile stays under it, its real size goes over it.">
+      <rect x="20" y="24" width="130" height="24" class="gpu"/><rect x="150" y="24" width="24" height="24" class="mem"/><text x="85" y="40" class="mid small">held</text><text x="98" y="16" class="small">guess: it fits</text>
+      <rect x="20" y="62" width="130" height="24" class="gpu"/><rect x="150" y="62" width="74" height="24" class="bad"/><text x="85" y="78" class="mid small">held</text><text x="198" y="78" class="mid small">real</text>
+      <line x1="182" y1="18" x2="182" y2="94" class="arrow hot dashed"/><text x="182" y="112" class="mid small t-hot">budget</text>
+    </svg>
+    <h4>Over the budget for a moment</h4>
+    <p>The real size is known only when the file is read.</p>
+    <p class="cost"><b>Fix:</b> count a texture as soon as it is created, before its pixels arrive, and drop other tiles at once.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two tiles list the same tree mesh. When the first tile is dropped, the mesh is destroyed, and the second tile loses its trees.">
+      <rect x="20" y="20" width="64" height="40" rx="3" class="ghost"/><text x="52" y="44" class="mid small t-faint">dropped</text>
+      <rect x="156" y="20" width="64" height="40" rx="3" class="gpu"/><text x="188" y="44" class="mid small">drawn</text>
+      <rect x="88" y="78" width="64" height="26" rx="3" class="bad"/><text x="120" y="95" class="mid small">tree mesh</text>
+      <line x1="58" y1="60" x2="92" y2="78" class="arrow bad" marker-end="url(#ah-bad)"/><line x1="182" y1="60" x2="148" y2="78" class="arrow" marker-end="url(#ah)"/>
+      <text x="120" y="122" class="mid small t-bad">destroyed with the first tile</text>
+    </svg>
+    <h4>Trees vanish in the next tile</h4>
+    <p>Two tiles own the same mesh, and dropping one destroys it.</p>
+    <p class="cost"><b>Fix:</b> a tile owns only what is its own. Shared things stay outside the tiles.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two bars. The bytes are half used. The texture slots are full.">
+      <text x="20" y="22" class="small">bytes</text><rect x="20" y="28" width="200" height="20" class="zone"/><rect x="20" y="28" width="100" height="20" class="gpu"/>
+      <text x="20" y="70" class="small">texture slots</text><rect x="20" y="76" width="200" height="20" class="bad"/><text x="120" y="90" class="mid small">full</text>
+      <text x="120" y="118" class="mid small t-bad">half the memory is free, and nothing loads</text>
+    </svg>
+    <h4>Loads fail, but memory is free</h4>
+    <p>Another fixed table is full: texture slots, rows or vertices.</p>
+    <p class="cost"><b>Fix:</b> check every fixed pool like the bytes, or make the pools larger.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You double the height of the window from 720 to 1440 pixels and keep τ. What happens to the cut and to the memory?</summary>
+  <p>There are twice as many pixels per unit, so every error on screen doubles. The walk goes one level deeper in many places: more tiles and more memory. To keep the old cut, double <var>τ</var>. The image is then as blurry as before.</p>
+</details>
+
+<details class="quiz">
+  <summary>The camera turns around, looks back for a second, and turns to the front again. The tiles behind it had an error of 0 before. What decides whether the turn back needs any loads?</summary>
+  <p>The free part of the budget. The tiles in front are not wanted while the camera looks back, but they stay as a cache, and they are the newest unwanted ones, so they go last. If the wanted tiles of the back view fit beside them, nothing loads again.</p>
+</details>
+
+<details class="quiz">
+  <summary>A player flies so fast that children never arrive before they are out of view. What is on the screen, and what helps?</summary>
+  <p>Coarse parents, without holes. More loads per frame helps only if the disk or the server keeps up. It helps more to want less while the camera is fast: a higher <var>τ</var>, so that the walk stops at levels that can arrive in time.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p><code>TileStreamer</code> keeps the tiles of one scene under a budget. The application owns the tree and decides what a tile is. The streamer decides what loads, what stays and what is drawn. The two talk through handles and arrays, without callbacks, so the <a href="stable-c-abi.html">C API</a> has the same calls.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the application</span>
@@ -436,9 +567,9 @@
     <line x1="504" y1="130" x2="582" y2="130" class="arrow" marker-end="url(#ah)"/>
     <line x1="504" y1="283" x2="582" y2="283" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <line x1="286" y1="182" x2="208" y2="246" class="arrow gpu dashed" marker-end="url(#ah-gpu)"/>
-    <text x="212" y="280" class="small t-gpu">handed out</text>
+    <text x="245" y="250" class="mid small t-gpu">handed</text><text x="245" y="264" class="mid small t-gpu">out</text>
   </svg>
-  <figcaption>Call order in a frame: <code>setViews</code>, the walk, <code>update</code>, then <code>getTilesToLoad</code> and <code>setTileContent</code> (now or in a later frame), then <code>Renderer::render</code>. The policy itself is plain data with no renderer, in <code>TileResidency</code>, so it is unit-tested.</figcaption>
+  <figcaption>One frame, from top to bottom. <code>setTileContent</code> may also come in a later frame. The policy is plain data with no renderer (<code>TileResidency</code>), so unit tests cover it.</figcaption>
 </figure>
 
 <pre><code>// From examples/24_map_tiles/main.cpp, shortened: the frame of a map engine.
@@ -452,31 +583,34 @@ const rasm::TileHandle *toLoad = streamer.getTilesToLoad(count);
 streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 2});
 engine.render(views.data(), static_cast&lt;uint32_t&gt;(views.size()));</code></pre>
 
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Tree</td><td>any tree; the application's</td><td>The application makes tile records with <code>createTile</code> (<code>TileDesc</code>: <code>parent</code>, a sphere <code>center</code> in doubles and <code>radius</code>, <code>geometricError</code>, <code>refine</code>, <code>estimatedBytes</code>) as its walk reaches new places, and <code>destroyTile</code> when it forgets them (its children become roots). At most <code>TileStreamerConfig::maxTiles</code>.</td></tr>
-  <tr><td>Screen error</td><td>the largest over the views; 0 outside all of them</td><td><code>getScreenError</code> with the views of <code>setViews</code> (views of other scenes are skipped): |<var>P</var><sub>11</sub>| × the view's height in pixels / 2, over the depth of the sphere's near side, the four side planes of each view's frustum. The same rule as <code>selectLod</code> (<a href="lod-selection.html#in-rasm">LOD selection</a>).</td></tr>
-  <tr><td>The cut, hysteresis</td><td>the application's walk</td><td>The application's. <code>examples/24_map_tiles</code> refines over 24 px and merges under 0.8 × 24 px, and hangs each glTF landmark under an empty <code>ADD</code> tile, so the terrain around it does not wait for the model. A point cloud's octree is all <code>ADD</code> tiles (<a href="point-octree.html">Streaming point clouds</a>).</td></tr>
-  <tr><td>Stand-ins</td><td>nearest ready ancestor</td><td>The same, with <code>TileRefine::REPLACE</code> (the default) and <code>TileRefine::ADD</code> per tile. The cut's ancestors are wanted too. One drawn set per scene: every view of the scene draws it.</td></tr>
-  <tr><td>Rank</td><td>the parent's error at the tile's bounds; a parent at least its children's</td><td>The same, the shallower tile first among equals.</td></tr>
-  <tr><td>Bytes</td><td>what is really held</td><td>Textures: the allocation's size (<code>RenderContext::getTextureMemoryBytes</code>, VMA's; on WebGPU, which tells none, the size of the texels, without the driver's padding). Meshes: their vertices, colors, skins, morph deltas, indices and meshlets in the geometry pools, and a point chunk's points in the point pool (8 B a unit; its indices are the range every chunk shares and do not count); a glTF mesh's own materials and textures count with it. Measured once the tile is ready, and while it loads.</td></tr>
-  <tr><td>Pools</td><td>each a budget</td><td>Vertices, indices, sub-meshes, meshlets, instance rows, materials, bindless slots (<code>RendererConfig::maxBindlessTextures</code>) and the point pool's units (<code>RendererConfig::geometryPoolPoints</code>), each limited to its capacity minus what is not a tile's content (<code>getPoolStats</code>; slots that wait for the GPU, <code>getFreeBindlessTextureSlots</code>, count as taken). The reservations of tiles still loading are not in the pools yet, so they do not count as other users.</td></tr>
-  <tr><td>Budget</td><td>a share of what the device leaves</td><td><code>TileStreamerConfig::memoryBudget</code> in bytes; 0: <code>deviceShare</code> (0.8) of the device-local budget left after everything that is not a tile (<code>queryMemoryStats</code>, <samp>VK_EXT_memory_budget</samp>), read every 30 updates.</td></tr>
-  <tr><td>Estimate</td><td>its last cost, the application's, the mean</td><td>The same, in that order. A tile dropped while it loaded keeps what it held as its estimate.</td></tr>
-  <tr><td>Order of drops</td><td>unwanted oldest first, then wanted of a lower rank</td><td>The same. First of all, a tile that alone is over a limit. A tile that cannot fit even so waits, and the next ones still try (at most 16 misses an update). A tile whose bytes need more drops than one update may do gets its room over several, and the ones behind it wait meanwhile: else small tiles would take the room again, and a large one would never load.</td></tr>
-  <tr><td>Limits per frame</td><td>loads started, in flight, drops</td><td><code>maxLoadsPerFrame</code> (4), <code>maxLoadsInFlight</code> (16), <code>maxDropsPerFrame</code> (32). An unwanted load in flight is cancelled for a wanted one: its content is destroyed, which drops an <code>AssetLoader</code> load at once.</td></tr>
-  <tr><td>Content</td><td>the application's</td><td><code>setTileContent</code> with <code>TileContent</code> (entities, meshes, materials, textures), only for a tile it handed out and still waits for: the streamer owns them from then on and destroys them, entities first, when it drops the tile, or at once when the tile was cancelled meanwhile. The entities must not be in a scene: the streamer adds them while the tile is drawn. An empty content is fine: a tile that only groups its children. An application that makes its tiles' meshes builds them on its own threads (<code>buildMesh</code>, <code>buildVectorMesh</code>), so the frame only uploads them (<code>createMesh(MeshBuild&amp;&amp;)</code>).</td></tr>
-  <tr><td>Ready</td><td>its data is in</td><td>The renderer's own state: every mesh <code>READY</code> with its import's textures filled (<code>isLoaded</code>), every texture out of the loading set, every entity with its instance rows and its textures. A mesh that <code>FAILED</code>, or an entity with no instance rows 4 updates after its mesh is in (a full instance table), fails the tile (<code>TileState::FAILED</code>), handed out again after <code>retryFailedAfter</code> updates.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Tree</td><td>The application makes a record per tile with <code>createTile</code> as its walk reaches new places: parent, bounding sphere, error, and <code>TileRefine::REPLACE</code> or <code>TileRefine::ADD</code>. A point cloud's octree is all <code>ADD</code> tiles (<a href="point-octree.html">Streaming point clouds</a>).</td></tr>
+  <tr><td>Screen error</td><td><code>getScreenError</code>: the formula of section 3, the largest over the views of <code>setViews</code>.</td></tr>
+  <tr><td>Bytes</td><td>Measured, not guessed. Textures: the size of each allocation, on Vulkan, Direct3D 12 and Metal. WebGPU does not tell it, so there it is the size of the texels, without the driver's padding. Meshes: their part of the geometry pools. A glTF mesh counts with its own materials and textures.</td></tr>
+  <tr><td>Budget</td><td><code>TileStreamerConfig::memoryBudget</code>. With 0, the default, it is 80 % (<code>deviceShare</code>) of what the device's budget leaves after everything that is not a tile. It is read every 30 updates.</td></tr>
+  <tr><td>Pools</td><td>Vertices, indices, sub-meshes, meshlets, instances, materials, texture slots and points: each is limited to what other users leave.</td></tr>
+  <tr><td>Large tiles</td><td>When a tile needs more <i>bytes</i> than one update may drop, the drops go on in the next updates, and the tiles behind it wait. Rows and slots of a <i>pool</i> must come from the drops of one update: the GPU may still read what was dropped, so they are not free again in the next one. If one update's drops are too few, the tile waits and drops nothing.</td></tr>
+  <tr><td>Limits per update</td><td><code>maxLoadsPerFrame</code> (4), <code>maxLoadsInFlight</code> (16), <code>maxDropsPerFrame</code> (32). A load that nobody wants gives its place to a wanted one.</td></tr>
+  <tr><td>Content</td><td><code>setTileContent</code> gives a tile its entities, meshes, materials and textures. The streamer owns them from then on. It adds the entities to the scene while the tile is drawn, and destroys all of it when the tile goes.</td></tr>
+  <tr><td>Ready</td><td>Every mesh and texture is loaded, and every entity has its instance rows. A tile that failed is handed out again after 120 updates (<code>retryFailedAfter</code>).</td></tr>
+  <tr><td>Exports</td><td>A running <a href="tiled-export.html">export</a> counts as one more view, so the detail it needs loads first. While its tiles are drawn, the drawn set does not change.</td></tr>
 </table>
 </div>
 
+<div class="callout">
+  <strong>One drawn set per scene</strong>
+  <p>Two views of a scene draw the same tiles, also when one of them needs less detail (<code>D43</code>). Two scenes with a streamer each can differ.</p>
+</div>
+
+<h3>Measured</h3>
+
 <div class="stats">
-  <div><b>48 MiB</b><span>the budget of <code>examples/24_map_tiles</code>, held on every frame of a 1500-frame flight</span><small>Release, headless, RTX 3060</small></div>
-  <div><b>0.03 ms</b><span><code>update</code> on average, with up to 137 tiles drawn (0.6 ms at most)</span><small>about 500 tiles in memory, 965 records</small></div>
-  <div><b>2.6 ms</b><span>the longest frame after the first 30, with 4 tiles uploaded per frame</span><small>the tiles' data made on 3 threads</small></div>
+  <div><b>48 MiB</b><span>budget of <code>examples/24_map_tiles</code>, kept in every frame of a flight of 1500 frames</span><small>Release, no window, RTX 3060</small></div>
+  <div><b>0.03 ms</b><span>for <code>update</code> on average (0.6 ms at most)</span><small>about 500 tiles in memory</small></div>
 </div>
 
 <h3>Where it lives in code</h3>
@@ -484,37 +618,32 @@ engine.render(views.data(), static_cast&lt;uint32_t&gt;(views.size()));</code></
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The API</td><td><code>TileStreamer</code>, <code>TileDesc</code>, <code>TileContent</code>, <code>TileStreamerConfig</code>, <code>TileStreamerStats</code>, <code>TileState</code>, <code>TileRefine</code> in <code>include/rasm/tileStreamer.h</code></td></tr>
-  <tr><td>The policy: wanted set, ranks, budget, drops, loads, stand-ins</td><td><code>TileResidency::update</code>, <code>getTileScreenError</code> in <code>src/scene/tileResidency.cpp</code></td></tr>
-  <tr><td>Measuring, polling, the budget, scene membership</td><td><code>TileStreamer::Impl</code> (<code>measure</code>, <code>poll</code>, <code>getLimits</code>, <code>makeView</code>) in <code>src/scene/tileStreamer.cpp</code></td></tr>
-  <tr><td>A texture's allocation size</td><td><code>RenderContext::getTextureMemoryBytes</code>; <code>rhi::Texture::memoryBytes</code> set in each backend's <code>createTexture</code></td></tr>
-  <tr><td>The C API</td><td><code>rasm_tile_streamer_*</code> in <code>include/rasm/rasm_c.h</code>, <code>src/c/cTiles.cpp</code>; <code>examples/22_c_api</code> streams its ground as five tiles</td></tr>
-  <tr><td>Tests</td><td><code>tests/tileResidencyTests.cpp</code>; the image test <code>tile_streaming</code> (<code>tests/image/imageTests.cpp</code>)</td></tr>
-  <tr><td>Example</td><td><code>examples/24_map_tiles</code>: a 32 km quadtree of terrain tiles (<a href="terrain.html">height maps lifted on the GPU</a>) with roads and lakes draped on them (<a href="vector-rendering.html">vector features</a>), and glTF landmarks; <code>examples/25_vector_map</code>: a city's vector tiles under empty <code>ADD</code> tiles, two views</td></tr>
+  <tr><td>The API</td><td><code>include/rasm/tileStreamer.h</code>; in C, <code>rasm_tile_streamer_*</code> in <code>include/rasm/rasm_c.h</code></td></tr>
+  <tr><td>The policy</td><td><code>TileResidency::update</code>, <code>canFree</code>, <code>getTileScreenError</code> in <code>src/scene/tileResidency.cpp</code></td></tr>
+  <tr><td>Measuring, limits</td><td><code>TileStreamer::Impl</code> (<code>measure</code>, <code>poll</code>, <code>getLimits</code>, <code>show</code>) in <code>src/scene/tileStreamer.cpp</code></td></tr>
+  <tr><td>A texture's size</td><td><code>RenderContext::getTextureMemoryBytes</code>; <code>rhi::Texture::memoryBytes</code>, set in each backend's <code>createTexture</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/tileResidencyTests.cpp</code>; the image test <code>tile_streaming</code></td></tr>
+  <tr><td>Examples</td><td><code>examples/24_map_tiles</code> (<a href="terrain.html">terrain</a>, roads and glTF landmarks), <code>examples/25_vector_map</code> (a city's <a href="vector-rendering.html">vector</a> tiles), <code>examples/29_point_streaming</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li><code>TileResidency</code> stays plain data: no renderer, so every rule of the policy has a unit test.</li>
-    <li>A frame where no tile changes allocates nothing: every list keeps its capacity (the image test <code>tile_streaming</code> counts).</li>
-    <li>Hide before destroy, and show in the same update that hides the stand-in, so a tile and its stand-in never draw together and never both go missing.</li>
-    <li>A tile owns only what is listed in its content. Never list content another tile or the application still uses.</li>
+    <li><code>TileResidency</code> stays plain data without a renderer, so every rule of the policy has a unit test.</li>
+    <li>A frame in which no tile changes allocates nothing.</li>
+    <li>Hide first, then destroy, then show, all in one update. So a tile and its stand-in are never drawn together and never both missing.</li>
+    <li>A tile owns only what its content lists. Never list what another tile or the application still uses.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>One drawn set per scene: two views of a scene cannot draw different cuts; two scenes and two streamers can (<code>D43</code>). No cross-fade when a parent and its children swap. No partial residency of one texture (only its high mips).</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Open Geospatial Consortium, <i>3D Tiles Specification</i> 1.1: tile trees, geometric error, replace and add refinement.</li>
-  <li>Thatcher Ulrich, <i>Rendering Massive Terrains using Chunked Level of Detail Control</i>, SIGGRAPH 2002 course notes.</li>
-  <li>Patrick Cozzi and Kevin Ring, <i>3D Engine Design for Virtual Globes</i> (2011): terrain and imagery tiles, out-of-core rendering.</li>
-  <li>Cesium, <i>Tile traversal and loading</i> in the CesiumJS and Cesium Native sources: the cut, the load queue and the cache.</li>
+  <li>Open Geospatial Consortium, <a href="https://docs.ogc.org/cs/22-025r4/22-025r4.html">3D Tiles Specification 1.1</a>: tile trees, geometric error, replace and add refinement.</li>
+  <li>Thatcher Ulrich, <a href="http://tulrich.com/geekstuff/sig-notes.pdf">Rendering Massive Terrains using Chunked Level of Detail Control</a>, SIGGRAPH 2002 course notes.</li>
+  <li>Cesium, <a href="https://cesium.com/learn/cesium-native/ref-doc/selection-algorithm-details.html">Cesium Native: selection algorithm details</a>: the cut, the load queue and the cache of a real globe engine.</li>
+  <li>Patrick Cozzi and Kevin Ring, <a href="https://virtualglobebook.com/"><i>3D Engine Design for Virtual Globes</i></a> (2011): terrain and imagery that do not fit in memory.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VK_EXT_memory_budget.html">VK_EXT_memory_budget</a>: how a program asks for its budget.</li>
 </ul>
 
 </main>

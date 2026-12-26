@@ -74,7 +74,7 @@ const TileLabWorld = (function () {
 })();
 
 // Section 3: the cut. Drag the camera and change the pixel limit; the tiles where the walk stops are drawn, with their
-// level.
+// level. The page's worked example uses the start values (camera at 120, 250, height 20, 16 px).
 RasmLab.register("tile-cut", function (lab) {
     const W = TileLabWorld;
     const svg = lab.svg(760, 420, "A square map cut into tiles from above. Near the camera the tiles are small, far from it they are large.");
@@ -84,6 +84,8 @@ RasmLab.register("tile-cut", function (lab) {
     const deepOut = lab.readout("the finest level");
     const allOut = lab.readout("tiles at the finest level everywhere");
     const note = lab.note();
+    const taskHigh = lab.task("Keep τ at 16 px or less, and raise the camera until no tile of level 5 is left.");
+    const taskFew = lab.task("Keep the camera at 20 units or lower, and get a cut of 40 tiles or fewer.");
 
     lab.el(svg, "text", { x: W.WORLD.x, y: 26, class: "title", text: "The cut, seen from above" });
     lab.el(svg, "rect", { x: W.WORLD.x, y: W.WORLD.y, width: W.WORLD.size, height: W.WORLD.size, class: "zone" });
@@ -125,18 +127,23 @@ RasmLab.register("tile-cut", function (lab) {
         allOut.set(`${Math.pow(4, W.MAX_LEVEL)}`);
         if (finest === W.MAX_LEVEL) note.set(`The finest tiles sit under the camera; ${result.tiles.length} tiles cover the whole map, against ${Math.pow(4, W.MAX_LEVEL)} at full detail everywhere.`, "ok");
         else note.set(`From this height even level ${finest}'s error is under τ near the camera: ${result.tiles.length} tiles cover the map.`, "ok");
+
+        taskHigh.reach(tau.value <= 16 && finest < W.MAX_LEVEL);
+        taskFew.reach(height.value <= 20 && result.tiles.length <= 40);
     });
 });
 
 // Section 6: the budget. The camera flies a circle; every frame the cut is computed (with hysteresis), its tiles and
 // their parents are wanted, and a residency cache of BUDGET tiles decides what loads (by screen error, at most a few
 // per frame, each arriving LATENCY frames later), what is dropped (unwanted tiles first, the oldest first; then wanted
-// ones of a lower error) and what is drawn (a tile once ready, else its nearest ready parent).
+// ones of a lower error; at most DROPS per frame) and what is drawn (a tile once ready, else its nearest ready parent).
+// Every tile has the same size here, so a new one needs one drop at most, never the drops of several frames.
 RasmLab.register("tile-budget", function (lab) {
     const W = TileLabWorld;
     const LATENCY = 6;      // frames from a request to its data
     const TAU = 16;
     const MERGE = 0.8;
+    const DROPS = 32;       // tiles dropped per frame at most
     const svg = lab.svg(760, 420, "The same map with a camera flying a circle. Drawn tiles, parents drawn in place of children that are not ready, and tiles on their way.");
     const budget = lab.slider({ label: "Budget", min: 12, max: 160, step: 4, value: 96, format: function (v) { return `${v} tiles`; } });
     const perFrame = lab.slider({ label: "Loads per frame", min: 1, max: 8, step: 1, value: 3, format: function (v) { return `${v}`; } });
@@ -144,6 +151,9 @@ RasmLab.register("tile-budget", function (lab) {
     const drawnOut = lab.readout("drawn");
     const standOut = lab.readout("parents in place of children");
     const note = lab.note();
+    const taskWait = lab.task("Lower the budget until more than 60 wanted tiles wait. Does the memory stay in the budget?");
+    const taskFit = lab.task("Find a budget of 140 tiles or less where no tile has to wait for 5 seconds.");
+    const taskSlow = lab.task("With a budget of 160 tiles, keep 8 parents or more on screen for 2 seconds.");
 
     lab.el(svg, "text", { x: W.WORLD.x, y: 26, class: "title", text: "What is drawn" });
     lab.el(svg, "rect", { x: W.WORLD.x, y: W.WORLD.y, width: W.WORLD.size, height: W.WORLD.size, class: "zone" });
@@ -180,6 +190,8 @@ RasmLab.register("tile-budget", function (lab) {
     let refined = {};
     let frame = 0;
     let angle = 0;
+    let fitFrames = 0;      // frames in a row in which no wanted tile waited for room
+    let slowFrames = 0;     // frames in a row with 8 stand-ins or more
     let lastStats = { used: 0, drawn: 0, standIns: 0, waiting: 0, wanted: 0, cached: 0, loading: 0, drawnTiles: [], standInTiles: [] };
 
     function step() {
@@ -221,7 +233,8 @@ RasmLab.register("tile-budget", function (lab) {
             });
         }
         let order = victims();
-        while (used() > budget.value && order.length > 0) delete state[order.shift()];
+        let dropsLeft = DROPS;
+        for (; used() > budget.value && dropsLeft > 0; dropsLeft--) delete state[order.shift()];
 
         const candidates = Object.keys(wanted).filter(function (key) { return !state[key]; }).sort(function (a, b) { return wanted[b].priority - wanted[a].priority; });
         let started = 0;
@@ -230,13 +243,16 @@ RasmLab.register("tile-budget", function (lab) {
             if (started >= perFrame.value) return;
             if (used() >= budget.value) {
                 order = victims();
-                const victim = order.find(function (v) { return !wanted[v] || wanted[v].priority < wanted[key].priority; });
+                const victim = dropsLeft === 0 ? undefined : order.find(function (v) { return !wanted[v] || wanted[v].priority < wanted[key].priority; });
                 if (victim === undefined) { waiting += 1; return; }
                 delete state[victim];
+                dropsLeft -= 1;
             }
             state[key] = { t: wanted[key].t, state: "loading", arrive: frame + LATENCY, lastWanted: frame };
             started += 1;
         });
+
+        fitFrames = waiting === 0 && used() <= budget.value ? fitFrames + 1 : 0;
 
         // drawn: each wanted tile once ready, else its nearest ready ancestor in its place (replace refinement)
         function ready(key) { return state[key] && state[key].state === "ready"; }
@@ -270,6 +286,8 @@ RasmLab.register("tile-budget", function (lab) {
         }
         cover("0/0/0");
         draw("0/0/0");
+
+        slowFrames = budget.value >= 160 && standInTiles.length >= 8 ? slowFrames + 1 : 0;
 
         let loading = 0;
         let cached = 0;
@@ -311,9 +329,14 @@ RasmLab.register("tile-budget", function (lab) {
         usedOut.set(`${s.used} / ${budget.value}`, s.used <= budget.value ? "ok" : "bad");
         drawnOut.set(`${s.drawn}`, "gpu");
         standOut.set(`${s.standIns}`, s.standIns > 0 ? "mem" : "ok");
-        if (s.waiting > 0) note.set(`${s.wanted} tiles are wanted (the cut and its parents), more than the budget holds: ${s.waiting} wait, and their parents stand in. The budget still holds.`);
+        if (s.used > budget.value) note.set(`The budget fell. At most ${DROPS} tiles go per frame, so the memory is under it again after a few frames.`, "bad");
+        else if (s.waiting > 0) note.set(`${s.wanted} tiles are wanted (the cut and its parents), more than the budget holds: ${s.waiting} wait, and parents stand in. The memory stays in the budget.`);
         else if (s.loading > 0 && s.standIns === 0) note.set(`${s.loading} tile${s.loading > 1 ? "s are" : " is"} on the way; what is drawn is what is in memory.`);
         else if (s.standIns > 0) note.set(`Children on their way: ${s.standIns} parent${s.standIns > 1 ? "s" : ""} drawn in their place until all four are ready.`);
         else note.set(`Everything wanted is in memory; ${s.cached} tiles the camera left are kept as a cache until the room is needed.`, "ok");
+
+        taskWait.reach(s.waiting > 60 && s.used <= budget.value);
+        taskFit.reach(budget.value <= 140 && fitFrames >= 100);
+        taskSlow.reach(slowFrames >= 40);
     });
 });

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Transfer Queues · RASM</title>
-<meta name="description" content="Transfer queues and ownership transfers: the GPU's copy engine next to the graphics queue, uploads that need no wait, using data only once its copy is done, exclusive and concurrent sharing, release and acquire barriers, where the staging buffer lives, big copies in parts, when it pays off, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/uploadManager.cpp src/rhi/uploadManager.h src/rhi/renderContext.cpp src/rhi/releaseQueue.h src/rhi/device.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/renderer/renderer.cpp src/assets/texture.cpp src/assets/mesh.cpp src/renderer/environmentBake.cpp src/renderer/frameStats.cpp include/rasm/render/renderContext.h include/rasm/render/resource.h include/rasm/types.h include/rasm/renderer.h examples/exampleArgs.h examples/10_ktx2_textures/main.cpp examples/17_streaming/main.cpp tools/load_bench.py">
+<meta name="description" content="Transfer queues and ownership transfers: the GPU's copy engine next to the graphics queue, uploads that need no wait, using data only once its copy is done, exclusive and concurrent sharing, release and acquire barriers, when it pays off, and how RASM does it.">
+<meta name="rasm-sources" content="src/rhi/uploadManager.cpp src/rhi/uploadManager.h src/rhi/renderContext.cpp src/rhi/releaseQueue.h src/rhi/device.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/assets/assetLoader.cpp src/assets/textureLoad.cpp src/renderer/environmentBake.cpp src/renderer/frameStats.cpp include/rasm/render/renderContext.h include/rasm/render/resource.h include/rasm/types.h include/rasm/renderer.h examples/exampleArgs.h examples/10_ktx2_textures/main.cpp examples/17_streaming/main.cpp tools/load_bench.py">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -34,21 +34,26 @@
 <h1>Transfer queues and ownership transfers</h1>
 <p class="lead">Most desktop GPUs have a copy engine: a part that only moves bytes, with a queue of its own. Uploads can run there, next to the frames, instead of in front of them. This page explains which copies may move there, how the frames learn that a copy is done, and how an image moves from one queue to another. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> A game loads a level while it draws. How can the GPU copy the new data without making the frames longer?</p>
+  <p><b>Read first</b> <a href="gpu-memory.html">GPU memory and uploads</a> (what a staging buffer is) and <a href="gpu-sync.html">GPU synchronization</a> (barriers, layouts and semaphores).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>On one queue, upload copies run <b>between frames</b> and make the GPU's frame longer while a level loads.</li>
-    <li>A <b>transfer queue</b> from a family that only copies is the <b>copy engine</b> (DMA). Its copies run <b>next to</b> the frames.</li>
+    <li>A <b>transfer queue</b> from a family that only copies is the <b>copy engine</b>. Its copies run <b>next to</b> the frames.</li>
     <li>Copies into <b>new memory</b> need no wait for the frames. Copies that <b>overwrite</b> what a frame reads must stay ordered with the frames.</li>
-    <li><b>Use the data only once its copy is done.</b> Then a frame never waits for a copy in flight; its semaphore wait is on a value already reached.</li>
+    <li><b>Use the data only once its copy is done.</b> Then a frame never waits for a copy that still runs.</li>
     <li>A resource used by two queue families is <b>concurrent</b>, or <b>exclusive</b> and moved by a <b>release</b> and an <b>acquire</b> barrier. Buffers are usually concurrent; textures exclusive.</li>
-    <li>It pays off when the <b>GPU is busy</b>. With an idle GPU it changes nothing. <b>Measure</b> it.</li>
+    <li>It pays off when the <b>GPU sets the pace</b>. When the CPU is the slower one, it changes nothing.</li>
   </ul>
 </div>
 
 <h2 id="problem"><span class="n">1</span>Copies on the graphics queue</h2>
 
-<p>A loaded texture goes into a staging buffer, then a copy command moves it into the image. On a GPU with one queue, those copies run in the queue's order: after the last frame, before the next one. Look at the graphics queue in the top row: each frame starts late by the copies in front of it.</p>
+<p>A loaded texture goes into a staging buffer, then a copy command moves it into the image. On a GPU with one queue, the copies run in the queue's order: after the last frame, before the next one. In the top row, each frame starts later because of the copies in front of it.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Two timelines. With one queue, copies run between frames on the graphics queue, so each frame starts later. With a copy engine, the copies run on their own queue under the frames, and the frames follow each other without a gap.">
@@ -111,16 +116,16 @@
     <svg viewBox="0 0 240 130" role="img" aria-label="A transfer family: it only copies. It is the copy engine, which moves bytes over the bus without shader cores.">
       <rect x="20" y="20" width="200" height="90" rx="6" class="zone"/>
       <rect x="94" y="34" width="52" height="26" rx="4" class="mem"/><text x="120" y="51" class="mid small">copy</text>
-      <text x="120" y="88" class="mid small">the copy engine (DMA)</text>
+      <text x="120" y="88" class="mid small">the copy engine</text>
     </svg>
     <h4>Transfer family</h4>
-    <p>Only <code>VK_QUEUE_TRANSFER_BIT</code>. NVIDIA and AMD GPUs have one; lavapipe, MoltenVK and most Intel GPUs do not.</p>
+    <p>It has <code>VK_QUEUE_TRANSFER_BIT</code>, but not the graphics or the compute bit. NVIDIA and AMD desktop GPUs have one. Most Intel GPUs do not, and neither does MoltenVK, a Vulkan driver for the Mac.</p>
   </div>
 </div>
 
 <div class="callout">
   <strong>Check how exact its copies are</strong>
-  <p>Each family has a <code>minImageTransferGranularity</code>. (1, 1, 1) means a copy may start at any texel. A larger value means image copies must start and end on multiples of it, and (0, 0, 0) means whole mip levels only. An uploader that copies a few rows at a time needs (1, 1, 1), or must round its copies.</p>
+  <p>Each family has a <code>minImageTransferGranularity</code>. (1, 1, 1) means a copy may start at any texel. A larger value means that image copies start and end on multiples of it, and (0, 0, 0) means whole mip levels only. A program that copies a few rows at a time needs (1, 1, 1), or it must round its copies.</p>
 </div>
 
 <h2 id="two-kinds"><span class="n">3</span>Two kinds of uploads</h2>
@@ -161,7 +166,7 @@
 
 <h2 id="publish"><span class="n">4</span>Use the data only once its copy is done</h2>
 
-<p>The frame that first draws the new texture needs the copy finished. One way is to make that frame's submit wait for the copy's semaphore value. But if the copy is still running, the whole frame waits for it, and the overlap is gone. The better way is to <b>publish</b> the data only once the CPU sees the copy done.</p>
+<p>The copy signals a <b>timeline semaphore</b> when it ends: a counter that the GPU raises and that the CPU can read (<a href="gpu-sync.html#beyond">more</a>). The frame that first draws the new texture needs that copy finished. Its submit could wait for the counter. But if the copy still runs, the whole frame waits, and the gain is lost. The better way is to <b>publish</b> the data, which means to let the frames use it, only once the CPU sees the copy done.</p>
 
 <div class="stepper">
   <div class="step">
@@ -207,7 +212,7 @@
 
 <div class="callout rule">
   <strong>Why still wait on the semaphore?</strong>
-  <p>Reading the value on the CPU tells the CPU, not the graphics queue. The spec makes the copy's writes visible to another queue only through a semaphore wait (or a fence and a later submit). A wait for a value already reached is free, so keep it.</p>
+  <p>When the CPU reads the value, the CPU knows that the copy is done. The graphics queue does not. In Vulkan, a semaphore wait makes the copy's writes visible to another queue. A wait for a value already reached costs almost nothing, so keep it.</p>
 </div>
 
 <h2 id="sharing"><span class="n">5</span>Exclusive or concurrent</h2>
@@ -229,7 +234,7 @@
     </svg>
     <h4>Buffers: concurrent</h4>
     <p>A pool of geometry is copied into in one range while frames draw from the others. An ownership transfer moves the whole buffer, so copies and draws would have to take turns.</p>
-    <p class="cost"><b>Cost:</b> none known for buffers; drivers do not compress them.</p>
+    <p class="cost"><b>Cost:</b> usually none: the compression that sharing can turn off is for images.</p>
   </div>
   <div class="vcard good">
     <svg viewBox="0 0 320 130" role="img" aria-label="A texture is written once on the transfer queue, then only sampled on the graphics queue. A release and an acquire move it once, from one family to the other.">
@@ -294,96 +299,196 @@ acquire.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;</code></pre>
   <p>A new exclusive resource is owned by no family: the first queue that uses it takes it. And a resource whose old contents are not needed (a barrier from <code>VK_IMAGE_LAYOUT_UNDEFINED</code>) can be used by any family without a transfer, once the semaphores order it after the last use.</p>
 </div>
 
-<h2 id="staging"><span class="n">7</span>Where the staging buffer lives</h2>
+<div class="callout">
+  <strong>Two questions that other guides answer</strong>
+  <p>Where should the staging buffer live, in system or in video memory? See <a href="gpu-memory.html#memory-types">memory types</a>. How does the CPU fill a big texture without one long frame? In parts, over several frames: see <a href="texture-uploads.html#budget">many textures, no long frame</a>.</p>
+</div>
 
-<p>The CPU writes the staging buffer; the copy reads it. Where it lives decides who crosses the bus.</p>
+<h2 id="pays-off"><span class="n">7</span>When it pays off</h2>
 
-<div class="vgrid">
-  <div class="vcard good">
-    <svg viewBox="0 0 240 130" role="img" aria-label="The staging buffer in system memory. The CPU writes it at memory speed, and the copy engine reads it across the bus.">
-      <rect x="14" y="40" width="84" height="44" rx="5" class="cpu"/><text x="56" y="66" class="mid small">RAM: staging</text>
-      <rect x="142" y="40" width="84" height="44" rx="5" class="gpu"/><text x="184" y="66" class="mid small">video memory</text>
-      <line x1="100" y1="62" x2="140" y2="62" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
-      <text x="120" y="108" class="mid small">the copy crosses the bus</text>
+<p>The CPU and the GPU work side by side, so the slower one decides how long a frame takes. The copies count only where they stand in the way of the slower one:</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The GPU is the slower one. With copies on the graphics queue the frame ends later than the GPU frame alone. The copy engine takes the copies away, and the frame gets shorter.">
+      <text x="10" y="35" class="small">CPU</text><rect x="70" y="22" width="120" height="20" rx="3" class="cpu"/>
+      <text x="10" y="69" class="small">graphics</text><rect x="70" y="56" width="50" height="20" rx="3" class="mem"/><text x="95" y="70" class="mid small">copies</text><rect x="122" y="56" width="168" height="20" rx="3" class="gpu"/><text x="206" y="70" class="mid small">frame</text>
+      <line x1="238" y1="14" x2="238" y2="104" class="arrow ok dashed"/><line x1="290" y1="14" x2="290" y2="104" class="arrow dashed"/>
+      <line x1="288" y1="94" x2="242" y2="94" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="264" y="122" class="mid small t-ok">saved</text>
     </svg>
-    <h4>System memory</h4>
-    <p>The usual place. The CPU writes fast; the copy engine pulls the bytes across the bus.</p>
+    <h4>The GPU is the slower one</h4>
+    <p>The copies make each frame longer. The copy engine takes them away.</p>
   </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A small BAR heap of 256 MiB: a big staging buffer there takes room that buffers the CPU writes every frame need.">
-      <rect x="40" y="30" width="160" height="56" rx="5" class="zone"/>
-      <rect x="40" y="30" width="110" height="56" rx="5" class="mem"/>
-      <text x="95" y="62" class="mid small">staging</text>
-      <text x="120" y="108" class="mid small">256 MiB BAR heap: full</text>
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The CPU is the slower one. The copies and the GPU frame together end before the CPU does, so the frame time does not depend on the copies.">
+      <text x="10" y="35" class="small">CPU</text><rect x="70" y="22" width="220" height="20" rx="3" class="cpu"/>
+      <text x="10" y="69" class="small">graphics</text><rect x="70" y="56" width="50" height="20" rx="3" class="mem"/><text x="95" y="70" class="mid small">copies</text><rect x="122" y="56" width="100" height="20" rx="3" class="gpu"/><text x="172" y="70" class="mid small">frame</text>
+      <rect x="224" y="56" width="66" height="20" rx="3" class="ghost"/><text x="257" y="70" class="mid small">idle</text>
+      <line x1="290" y1="14" x2="290" y2="104" class="arrow dashed"/>
+      <text x="180" y="122" class="mid small">the CPU decides: nothing to save</text>
     </svg>
-    <h4>A small BAR heap</h4>
-    <p>Video memory the CPU can map, but only 256 MiB of it. A staging ring there takes room the per-frame buffers need.</p>
-  </div>
-  <div class="vcard good">
-    <svg viewBox="0 0 240 130" role="img" aria-label="With resizable BAR all of video memory is mappable: the CPU writes the staging buffer across the bus, and the copy stays inside video memory.">
-      <rect x="20" y="30" width="200" height="56" rx="5" class="gpu"/>
-      <rect x="32" y="42" width="70" height="32" rx="4" class="mem"/><text x="67" y="62" class="mid small">staging</text>
-      <rect x="138" y="42" width="70" height="32" rx="4" class="mem"/><text x="173" y="62" class="mid small">texture</text>
-      <line x1="104" y1="58" x2="136" y2="58" class="arrow mem" marker-end="url(#ah-mem)"/>
-      <text x="120" y="108" class="mid small">resizable BAR: all mappable</text>
-    </svg>
-    <h4>All of video memory</h4>
-    <p>With resizable BAR (or memory shared with the CPU) there is no small heap to fill. The CPU crosses the bus once, and the GPU's copy stays in video memory: shorter.</p>
+    <h4>The CPU is the slower one</h4>
+    <p>The copies fit in the GPU's idle time. A copy engine changes nothing.</p>
   </div>
 </div>
 
-<h2 id="parts"><span class="n">8</span>Big copies in parts</h2>
-
-<p>The CPU side of an upload is a copy into the staging buffer, a few milliseconds for a big texture. Done in one go, it makes one long frame. A texture that is used only once its copy is done can be filled in <b>parts</b>, a few megabytes per frame: no frame samples it half filled.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 150" role="img" aria-label="A 2048 by 2048 texture with its mips is 21 MiB. It is filled in parts of 4 MiB over two frames under a time budget per frame. It is published after its last part is on the GPU.">
-    <text x="10" y="22" class="title">One 2048 × 2048 RGBA8 texture, mips included: 21 MiB</text>
-    <rect x="20" y="40" width="720" height="34" rx="4" class="zone"/>
-    <rect x="20" y="40" width="137" height="34" rx="4" class="mem"/><text x="88" y="61" class="mid small">4 MiB</text>
-    <rect x="160" y="40" width="137" height="34" rx="4" class="mem"/><text x="228" y="61" class="mid small">4 MiB</text>
-    <rect x="300" y="40" width="137" height="34" rx="4" class="mem"/><text x="368" y="61" class="mid small">4 MiB</text>
-    <rect x="440" y="40" width="137" height="34" rx="4" class="mem o-50"/><text x="508" y="61" class="mid small">4 MiB</text>
-    <rect x="580" y="40" width="137" height="34" rx="4" class="mem o-50"/><text x="648" y="61" class="mid small">4 MiB</text>
-    <rect x="720" y="40" width="20" height="34" rx="2" class="mem o-50"/>
-    <path d="M20,84V92H437V84" class="arrow cpu"/>
-    <text x="228" y="108" class="mid small t-cpu">frame N: until the budget is spent</text>
-    <path d="M440,84V92H740V84" class="arrow cpu"/>
-    <text x="590" y="108" class="mid small t-cpu">frame N+1: the rest, then publish</text>
-    <text x="380" y="138" class="mid small t-faint">a part also stops when the staging ring is full, instead of waiting for the GPU to free it</text>
-  </svg>
-</figure>
-
-<h2 id="pays-off"><span class="n">9</span>When it pays off</h2>
-
-<p>The copy engine saves the copies' time on the graphics queue. That is time on a busy GPU only: when the CPU sets the pace and the GPU idles half the frame, copies in front of a frame cost nothing visible. Move the sliders and watch the frame time of each case.</p>
+<div class="formula">
+  <p class="eq">copies on the graphics queue: frame = max(C, K + G)</p>
+  <p class="eq">copies on the copy engine: frame = max(C, G)</p>
+  <dl>
+    <dt>C</dt><dd>the CPU's time for one frame</dd>
+    <dt>G</dt><dd>the GPU's time to draw one frame</dd>
+    <dt>K</dt><dd>the time of the copies that go with one frame</dd>
+  </dl>
+</div>
 
 <figure class="lab" data-lab="copy-queue" data-title="Copies on which queue?">
-  <figcaption>Make the GPU frame longer than the CPU frame: the copies on the graphics queue now add to every frame, and the copy engine saves them. Make the CPU frame the longest: both cases take the same time.</figcaption>
+  <figcaption>Three frames in a row, drawn twice to the same scale. The lab uses the two formulas above. The start values are the ones of the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
-<dl class="pitfalls">
-  <div><dt>A frame waits for a copy in flight</dt><dd>Its submit waits for the newest value, not for one the CPU saw reached. Publish first, then wait for the published value.</dd></div>
-  <div><dt>Validation: an image used by a family that does not own it</dt><dd>A release without its acquire, or an acquire in a submit that does not wait for the release's semaphore. Record the acquire in a submit that waits, before any use.</dd></div>
-  <div><dt>Garbage in the first frame that samples a texture</dt><dd>The data was used before its copy was done, or the frame skipped the semaphore wait that makes the writes visible.</dd></div>
-  <div><dt>A copy writes into memory a frame still reads</dt><dd>A reused range went back to the allocator before every queue was done with it, or a per-frame write went to the transfer queue. Free ranges only after all queues' fences, and keep overwrites on the frames' queue.</dd></div>
-  <div><dt>The acquire is lost when a frame is dropped</dt><dd>Forget a texture's acquire only once the submit that carries it went out; a skipped or failed frame must take it again.</dd></div>
-  <div><dt>Copies fail on another GPU</dt><dd>Its transfer family has a coarser <code>minImageTransferGranularity</code>: row copies at any offset are not allowed there.</dd></div>
-</dl>
+<h2 id="example"><span class="n">8</span>Worked example: a level that loads in 20 frames</h2>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<p>These are the start values of the lab. The CPU needs 4 ms per frame, and the GPU draws a frame in 6 ms. A level loads meanwhile: each frame brings 2 ms of copies, and there are 40 ms of copies in all. So the load takes 40 / 2 = 20 frames.</p>
 
-<p>RASM has a transfer queue for the loads' copies, on by default (<code>EngineConfig::transferQueue</code>). Everything a load fills goes there; the frames' own fills stay on the graphics queue. A load counts as loaded once its copies are on the GPU, so the frames never wait for copies in flight. On a GPU without a copy-only family the same code runs with the graphics queue in place of the transfer queue. On Direct3D 12 the transfer queue is a copy queue, which every device has, and a texture crosses from it to the graphics queue through the <samp>COMMON</samp> layout instead of queue family indices (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</p>
+<div class="stats">
+  <div><b>8 ms</b><span>a frame, copies on the graphics queue</span><small>max(4, 2 + 6)</small></div>
+  <div><b>6 ms</b><span>a frame, copies on the copy engine</span><small>max(4, 6)</small></div>
+  <div><b>160 → 120 ms</b><span>the 20 frames of the load</span><small>20 · 8 → 20 · 6</small></div>
+  <div><b>33 %</b><span>of the time the copy engine works</span><small>2 / 6</small></div>
+</div>
+
+<p>Now follow one texture whose copies go out with frame 1:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 206" role="img" aria-label="A timeline in milliseconds with the copy engine. Frame 1 runs on the graphics queue from 0 to 6, frame 2 from 6 to 12, frame 3 from 12 to 18. The copies of the texture run on the transfer queue from 0.5 to 2.5. The CPU reads the semaphore at the start of frame 2, at 6 ms, and publishes the texture. Frame 2 is the first frame that draws it.">
+    <path d="M110,26V168M310,26V168M510,26V168M710,26V168" class="grid"/>
+    <text x="110" y="184" class="mid small">0 ms</text><text x="310" y="184" class="mid small">6 ms</text><text x="510" y="184" class="mid small">12 ms</text><text x="710" y="184" class="mid small">18 ms</text>
+    <text x="10" y="50" class="small t-cpu">CPU</text>
+    <text x="10" y="98" class="small">graphics</text>
+    <text x="10" y="146" class="small">transfer</text>
+    <rect x="112" y="34" width="131" height="26" rx="4" class="cpu"/><text x="177" y="51" class="mid small">frame 1: submit copy</text>
+    <rect x="312" y="34" width="131" height="26" rx="4" class="hot"/><text x="377" y="51" class="mid small">frame 2: publish</text>
+    <rect x="512" y="34" width="131" height="26" rx="4" class="cpu"/><text x="577" y="51" class="mid small">frame 3</text>
+    <rect x="112" y="82" width="196" height="26" rx="4" class="gpu"/><text x="210" y="99" class="mid small">frame 1: without it</text>
+    <rect x="312" y="82" width="196" height="26" rx="4" class="gpu"/><text x="410" y="99" class="mid small">frame 2: draws the texture</text>
+    <rect x="512" y="82" width="196" height="26" rx="4" class="gpu"/><text x="610" y="99" class="mid small">frame 3</text>
+    <rect x="127" y="130" width="67" height="26" rx="4" class="mem"/><text x="160" y="147" class="mid small">copies</text>
+    <path d="M196,143H310V62" class="arrow hot dashed" marker-end="url(#ah-hot)"/>
+    <text x="206" y="137" class="small t-hot halo">done at 2.5 ms</text>
+    <text x="410" y="202" class="mid small t-faint">the CPU looks once per frame, so it learns this at 6 ms</text>
+  </svg>
+  <figcaption>The texture appears one frame later than it could. That is the price for frames that never wait. On screen it is 6 ms, which nobody sees.</figcaption>
+</figure>
+
+<p>The same rule for other games, always with 2 ms of copies per frame:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>CPU frame</th><th>GPU frame</th><th>On the graphics queue</th><th>On the copy engine</th><th>Saved per frame</th></tr>
+  <tr><td>4 ms</td><td>6 ms</td><td>8 ms</td><td>6 ms</td><td><b class="c-ok">2 ms</b>: all of the copies</td></tr>
+  <tr><td>7 ms</td><td>6 ms</td><td>8 ms</td><td>7 ms</td><td>1 ms: a part of them</td></tr>
+  <tr><td>10 ms</td><td>6 ms</td><td>10 ms</td><td>10 ms</td><td>nothing</td></tr>
+</table>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The graphics queue stands still until the copy on the transfer queue ends, then draws the frame.">
+      <text x="8" y="37" class="small">graphics</text><text x="8" y="83" class="small">transfer</text>
+      <rect x="60" y="20" width="90" height="26" rx="3" class="bad"/><text x="105" y="37" class="mid small">waits</text>
+      <rect x="152" y="20" width="80" height="26" rx="3" class="gpu"/><text x="192" y="37" class="mid small">frame</text>
+      <rect x="60" y="66" width="90" height="26" rx="3" class="mem"/><text x="105" y="83" class="mid small">copies</text>
+      <line x1="150" y1="66" x2="150" y2="50" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="118" class="mid small t-bad">two queues, but one after the other</text>
+    </svg>
+    <h4>Frames are as long as before</h4>
+    <p>Each frame waits for the newest copy, which still runs.</p>
+    <p class="cost"><b>Fix:</b> publish first. Wait only for a value that the CPU has seen.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An image is released by the transfer family, but the graphics family never acquires it. The graphics queue samples an image that belongs to nobody.">
+      <rect x="14" y="18" width="84" height="30" rx="4" class="mem"/><text x="56" y="37" class="mid small">release</text>
+      <rect x="142" y="18" width="84" height="30" rx="4" class="ghost"/><text x="184" y="37" class="mid small t-faint">no acquire</text>
+      <line x1="100" y1="33" x2="138" y2="33" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <rect x="142" y="66" width="84" height="30" rx="4" class="bad"/><text x="184" y="85" class="mid small">sample: ?</text>
+      <text x="120" y="120" class="mid small t-bad">contents undefined</text>
+    </svg>
+    <h4>A texture is wrong on some GPUs</h4>
+    <p>Half of the ownership transfer is missing. Many drivers hide the mistake; the validation layers report it.</p>
+    <p class="cost"><b>Fix:</b> record both halves, with the same families and layouts, and a semaphore between them.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A texture whose upper half is filled and whose lower half still holds old bytes, drawn in a frame.">
+      <rect x="80" y="12" width="80" height="80" class="bad"/>
+      <rect x="80" y="12" width="80" height="44" class="mem"/>
+      <text x="120" y="38" class="mid small">copied</text>
+      <text x="120" y="78" class="mid small">old bytes</text>
+      <text x="120" y="116" class="mid small t-bad">drawn too early</text>
+    </svg>
+    <h4>One frame shows noise</h4>
+    <p>The data was used before its copy was done, or the frame did not wait on the semaphore.</p>
+    <p class="cost"><b>Fix:</b> a new texture or mesh counts as loaded only when its value is reached.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A mesh was destroyed and its range in the pool given to a new mesh. The copy writes the range while an old frame still draws the old mesh.">
+      <rect x="20" y="52" width="200" height="28" class="mem"/>
+      <rect x="90" y="52" width="60" height="28" class="bad"/><text x="120" y="70" class="mid small">reused</text>
+      <line x1="104" y1="22" x2="104" y2="48" class="arrow gpu" marker-end="url(#ah-gpu)"/><text x="98" y="22" class="end small t-gpu">old frame reads</text>
+      <line x1="136" y1="22" x2="136" y2="48" class="arrow mem" marker-end="url(#ah-mem)"/><text x="142" y="22" class="small t-mem">copy writes</text>
+      <text x="120" y="112" class="mid small t-bad">“new” memory that is not free yet</text>
+    </svg>
+    <h4>An old mesh looks broken for a frame</h4>
+    <p>Its memory went to a new load while a frame still used it.</p>
+    <p class="cost"><b>Fix:</b> give memory back only after every queue is done with it (<a href="resource-lifetime.html">deferred destruction</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An image with a grid of 16 by 16 texel blocks. A copy of a few rows starts between two grid lines, which this queue family does not allow.">
+      <rect x="60" y="10" width="120" height="84" class="zone"/>
+      <path d="M90,10V94M120,10V94M150,10V94M60,38H180M60,66H180" class="grid"/>
+      <rect x="60" y="24" width="120" height="22" class="bad o-75"/>
+      <text x="120" y="118" class="mid small t-bad">starts between the grid lines</text>
+    </svg>
+    <h4>Copies fail on another GPU</h4>
+    <p>Its transfer family copies only whole blocks of texels (section 2).</p>
+    <p class="cost"><b>Fix:</b> check the value. Round the copies, or use the graphics queue there.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A game has a frame rate limit: 16.7 ms per frame. Its CPU needs 5 ms and its GPU 9 ms. A level brings 3 ms of copies per frame. What does a copy engine gain?</summary>
+  <p>No frame time. The limit is the slowest part here, and 3 + 9 = 12 ms still fit in 16.7 ms. The graphics queue has 3 ms less work per frame, so there is room for more copies: the level could load faster if the CPU can fill them.</p>
+</details>
+
+<details class="quiz">
+  <summary>Each frame you upload a table with the positions of all moving objects, always into the same buffer. Why not on the copy engine?</summary>
+  <p>The frame before may still read the table while the new values arrive. On the copy engine the copy would have to wait for that frame, and the next frame would have to wait for the copy. All three run one after the other, so nothing is gained. The table is also needed at once, not a frame later.</p>
+</details>
+
+<details class="quiz">
+  <summary>A texture is released by the transfer queue, and frame 8 is to acquire it. Frame 8 is dropped because the window was resized. What must frame 9 do?</summary>
+  <p>It must acquire the texture. The release already happened, but its other half never ran. So the program may forget an acquire only when the submit that holds it went out, not when it was recorded.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>All that a load copies goes on the transfer queue; the frames' own fills stay on the graphics queue. This is on by default (<code>EngineConfig::transferQueue</code>). A mesh or a texture counts as loaded once its copies are on the GPU.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>main thread</span>
-  <span><i class="mem"></i>load uploads (transfer queue)</span>
+  <span><i class="mem"></i>copies of loads (transfer queue)</span>
   <span><i class="gpu"></i>frames (graphics queue)</span>
   <span><i class="hot"></i>waits and barriers</span>
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 250" role="img" aria-label="Frame N: finishReadyLoads publishes what is done, fills ready loads between beginLoadUploads and endLoadUploads, which submits the copies on the transfer queue with value V. The copies release each texture. Frame N plus k: publishUploadedLoads sees the fence reach V, the texture and mesh count as loaded, and the frame's first graphics submit waits for V and runs the acquires first.">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Frame N: finishReadyLoads fills ready loads between beginLoadUploads and endLoadUploads, which submits the copies on the transfer queue with value V. The copies release each texture. Frame N plus k: publishUploadedLoads sees the fence reach V, the texture and mesh count as loaded, and the frame's first graphics submit waits for V and runs the acquires first.">
     <rect x="110" y="20" width="640" height="56" rx="6" class="zone"/>
     <rect x="110" y="98" width="640" height="48" rx="6" class="zone"/>
     <rect x="110" y="168" width="640" height="56" rx="6" class="zone"/>
@@ -411,49 +516,45 @@ acquire.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;</code></pre>
     <rect x="118" y="178" width="436" height="36" rx="4" class="gpu o-50"/>
     <text x="336" y="200" class="mid small">frames N … N+k−1 draw without it, and wait for nothing</text>
   </svg>
-  <figcaption>The copies wait only for the frame and compute values the CPU saw reached, since what they write is new. Each graphics or compute submit waits for the newest load value the CPU saw done, once per new value; the first graphics submit after it runs the acquires first. The release queue waits for the load uploads' timeline too, so a destroyed texture or a freed pool range outlives its copies.</figcaption>
+  <figcaption>The CPU reads the fence once a frame. A graphics or compute submit waits for the newest value that was seen, once per new value.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Which queue</td><td>a family that only copies</td><td><code>VulkanDevice::initialize</code> takes the first family with only <code>VK_QUEUE_TRANSFER_BIT</code> (and sparse binding or protected) and a <code>minImageTransferGranularity</code> of (1, 1, 1). None: the loads' copies use the graphics queue. <code>QueueType::TRANSFER</code> is the engine's own: <code>RenderContext::createCommandBuffer</code> and <code>submit</code> refuse it.</td></tr>
-  <tr><td>Which copies</td><td>new memory on the transfer queue</td><td>Every fill between <code>RenderContext::beginLoadUploads</code> and <code>endLoadUploads</code>, which <code>AssetLoader::Impl::finishReadyLoads</code> brackets: texture levels, geometry and animation pool ranges, an environment's image. An application's <code>fillBuffer</code> and <code>fillTexture</code> stay on the graphics queue, ready for the next frame.</td></tr>
-  <tr><td>Publish</td><td>after the copy is done</td><td><code>AssetLoader::Impl::publishUploadedLoads</code>, at the start of the next <code>finishReadyLoads</code>: a mesh becomes <code>READY</code>, a texture leaves <code>pendingTextures</code>, an environment may bake. Entities already wait for their mesh and textures, so they appear then.</td></tr>
-  <tr><td>Waits</td><td>for a value already reached</td><td><code>updateLoadUploadsDone</code> reads the fence once a frame; every graphics and compute submit waits for that value, once per new value (<code>loadWaited</code>).</td></tr>
-  <tr><td>Sharing</td><td>buffers concurrent, textures exclusive</td><td>The same without a compute queue: <code>rhi::Texture::ownershipTransfer</code>. With one, images filled from the ring are concurrent for the graphics, compute and transfer families (they were already concurrent for two, <code>P11</code>).</td></tr>
-  <tr><td>Release, acquire</td><td>one barrier recorded twice</td><td><code>copyToTextures</code> releases a texture with its fill's last copy (<code>TextureCopy::last</code>). <code>UploadManager::recordAcquires</code> records the acquires (<code>acquireTextures</code>) into one of three graphics command buffers, which <code>RenderContext::submit</code> puts first; <code>acquiresSubmitted</code> forgets them only once that submit went out. The device decides which textures move (it sets <code>ownershipTransfer</code>), and <code>acquireTextures</code> is an optional hook: the base <code>CommandBuffer</code>'s does nothing, so a backend whose queues share textures without a transfer has nothing to write.</td></tr>
-  <tr><td>Staging</td><td>system memory, or all of video memory</td><td>Each upload manager has a 64 MB ring of <code>BufferUsage::TRANSFER</code>: system memory, or video memory where all of it is host-visible (<code>P10</code>).</td></tr>
-  <tr><td>Parts</td><td>a few MiB per frame</td><td><code>RenderContext::fillTexturePart</code> with <code>TextureFillProgress</code>, 4 MiB at a time under the 4 ms load budget, begun textures first; a part stops at a full ring. A model's geometry is still one step (<code>P24</code>).</td></tr>
-  <tr><td>Timing</td><td>time the copies on their queue</td><td>Each upload batch has two timestamps; <code>FrameStats::uploadGpuMs</code> sums the batches that finished since the last frame.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Which queue</td><td>Vulkan: the first family that only copies and has a <code>minImageTransferGranularity</code> of (1, 1, 1). Direct3D 12: a copy queue, which every device has; a texture crosses to the graphics queue through the <samp>COMMON</samp> layout (<a href="d3d12.html">Direct3D 12</a>). Metal, WebGPU and a Vulkan GPU without such a family: the graphics queue, with the same code.</td></tr>
+  <tr><td>Which copies</td><td>Every fill between <code>RenderContext::beginLoadUploads</code> and <code>endLoadUploads</code>: textures, geometry, animation data, environment images. An application's own <code>fillBuffer</code> and <code>fillTexture</code> stay on the graphics queue, ready for the next frame.</td></tr>
+  <tr><td>Textures without a copy</td><td>Where Vulkan's host image copy is safe, the CPU writes the texture itself, and no queue copies it (<a href="texture-uploads.html#two-paths">Texture uploads</a>).</td></tr>
+  <tr><td>Sharing</td><td>Buffers are concurrent. Textures are exclusive and move once (<code>rhi::Texture::ownershipTransfer</code>). With a compute queue (<code>EngineConfig::asyncCompute</code>, off by default) textures are concurrent too.</td></tr>
+  <tr><td>Acquire</td><td><code>RenderContext::submit</code> puts a command buffer with the acquires before the frame's own. <code>acquiresSubmitted</code> forgets them only once that submit went out.</td></tr>
+  <tr><td>Staging</td><td>A second ring of 64 MiB for the loads. It is in system memory, or in video memory where the CPU can reach all of it.</td></tr>
+  <tr><td>Parts</td><td>4 MiB of a texture at a time, up to 4 ms per frame. A model's geometry is still one step (<code>P24</code>).</td></tr>
+  <tr><td>Timing</td><td><code>FrameStats::uploadGpuMs</code>: the GPU time of the copies that finished since the last frame.</td></tr>
 </table>
 </div>
 
-<h3>Is it faster?</h3>
+<h3>Measured</h3>
 
 <div class="stats">
-  <div><b>220 → 195 ms</b><span>PNG Flight Helmet load, busy GPU</span><small>4.5 ms frames: 3840 × 2160, 8× MSAA, bloom</small></div>
-  <div><b>190 = 190 ms</b><span>the same load, idle GPU</span><small>0.16 ms frames at 1280 × 720</small></div>
-  <div><b>9.2 → 5.0 ms</b><span>longest frame while it loads</span><small>textures filled in 4 MiB parts</small></div>
-  <div><b>1.28 → 1.27 ms</b><span><samp>05_city</samp> steady GPU frame</span><small>every buffer concurrent: no cost</small></div>
+  <div><b>220 → 195 ms</b><span>Flight Helmet with PNG textures, busy GPU</span><small>frames of 4.5 ms: 3840 × 2160, 8× MSAA, bloom</small></div>
+  <div><b>199 → 201 ms</b><span>Sponza, idle GPU: no gain</span><small>frames of 0.16 ms</small></div>
+  <div><b>1.28 → 1.27 ms</b><span>GPU frame of <samp>05_city</samp>, nothing loads</span><small>concurrent buffers cost nothing here</small></div>
 </div>
 
-<p>Measured with <code>tools/load_bench.py</code> (Release, headless, RTX 3060, median of 5 runs, both queues; the examples take <code>--transfer-queue on|off</code>). With a busy GPU, loads end 6 to 11 % sooner; with an idle one, nothing changes, and the 300-image burst of <code>17_streaming</code> takes 433 ms against 421 ms. The staging rings stay in video memory on this GPU, which has resizable BAR: in system memory the copies took 2.6 times as long on the GPU. So the option is on by default. Uploads are still recorded on the main thread (<code>D13</code>).</p>
+<p>Graphics queue → transfer queue, with <code>tools/load_bench.py</code> (Release, no window, RTX 3060, median of 5 runs). The examples take <code>--transfer-queue on|off</code>, so you can compare on your GPU.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The option</td><td><code>EngineConfig::transferQueue</code> in <code>include/rasm/types.h</code></td></tr>
-  <tr><td>Picking the queue, sharing, ring placement</td><td><code>VulkanDevice::initialize</code>, <code>getImageFamilies</code>, <code>createBuffer</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
+  <tr><td>Picking the queue, sharing, the ring's memory</td><td><code>VulkanDevice::initialize</code>, <code>getImageFamilies</code>, <code>createBuffer</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Release and acquire barriers</td><td><code>copyToTextures</code>, <code>acquireTextures</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
-  <tr><td>Rings, batches, releases, timers</td><td><code>UploadManager</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
-  <tr><td>The two upload managers, waits, acquires in a submit</td><td><code>beginLoadUploads</code>, <code>endLoadUploads</code>, <code>submit</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Fill and publish loads</td><td><code>AssetLoader::Impl::finishReadyLoads</code>, <code>publishUploadedLoads</code> in <code>src/renderer/renderer.cpp</code>; <code>finishTextureLoad</code> in <code>src/assets/texture.cpp</code></td></tr>
-  <tr><td>Release queue timelines</td><td><code>RELEASE_TIMELINES</code> in <code>src/rhi/releaseQueue.h</code></td></tr>
+  <tr><td>Ring, batches, releases, timers</td><td><code>UploadManager</code> in <code>src/rhi/uploadManager.cpp</code></td></tr>
+  <tr><td>Waits, and the acquires in a submit</td><td><code>beginLoadUploads</code>, <code>endLoadUploads</code>, <code>submit</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Fill and publish loads</td><td><code>finishReadyLoads</code>, <code>publishUploadedLoads</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
   <tr><td>Tests</td><td><code>tests/uploadManagerTests.cpp</code>, <code>tests/releaseQueueTests.cpp</code></td></tr>
 </table>
 </div>
@@ -461,19 +562,21 @@ acquire.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;</code></pre>
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>A fill between <code>beginLoadUploads</code> and <code>endLoadUploads</code> writes only memory no submitted work uses, and its data is used only after <code>isLoadUploadDone</code>.</li>
-    <li>A graphics or compute submit waits only for a load value the CPU saw reached; never for one in flight.</li>
-    <li>An exclusive texture is sampled only after the graphics submit that acquired it; its acquire is forgotten only once that submit went out.</li>
-    <li>What a destroy frees waits for all four timelines (<code>RELEASE_TIMELINES</code>).</li>
+    <li>A fill between <code>beginLoadUploads</code> and <code>endLoadUploads</code> writes only memory that no submitted work uses. Its data is used only after <code>isLoadUploadDone</code>.</li>
+    <li>A graphics or compute submit waits only for a load value that the CPU saw reached.</li>
+    <li>An exclusive texture is sampled only after the graphics submit that acquired it.</li>
+    <li>What a destroy frees waits for all four timelines: frames, compute, the frames' uploads and the loads' uploads (<code>RELEASE_TIMELINES</code>).</li>
   </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Vulkan specification: the sections on queue family ownership transfer, resource sharing modes and <code>minImageTransferGranularity</code>.</li>
-  <li>The Khronos <i>Vulkan Guide</i> and synchronization examples: transferring a resource between queue families.</li>
-  <li>The VMA documentation: the usage patterns for staging buffers and resizable BAR.</li>
-  <li>Related guides: <a href="gpu-memory.html">GPU memory and uploads</a>, <a href="texture-uploads.html">texture uploads</a>, <a href="asset-streaming.html">streaming assets</a>, <a href="async-compute.html">async compute</a>, <a href="gpu-sync.html">GPU synchronization</a>.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-queue-transfers">Vulkan specification: Queue Family Ownership Transfer</a>: the rules for release and acquire.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/resources.html#resources-sharing">Vulkan specification: Resource Sharing Mode</a>: exclusive and concurrent.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/guide/latest/queues.html">Vulkan Guide: Queues</a>: families and what each can do.</li>
+  <li>Khronos, <a href="https://github.com/KhronosGroup/Vulkan-Docs/wiki/Synchronization-Examples">Synchronization examples</a>: an upload on a transfer queue, barrier by barrier.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization">Multi-engine synchronization</a>: copy queues in Direct3D 12.</li>
+  <li>Guides: <a href="async-compute.html">Async compute</a>, <a href="asset-streaming.html">Streaming assets in the background</a>.</li>
 </ul>
 
 </main>

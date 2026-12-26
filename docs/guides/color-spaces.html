@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Color Spaces: sRGB and Linear · RASM</title>
 <meta name="description" content="How sRGB and linear color work: the sRGB transfer function, why lighting, filtering and blending must happen in linear light, which textures are color and which are data, how _SRGB formats convert in hardware, tone mapping, and how RASM does it.">
-<meta name="rasm-sources" content="src/assets/material.cpp src/assets/texture.cpp src/assets/ktxImage.cpp src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/offscreenSwapchain.h src/renderer/renderer.cpp include/rasm/types.h include/rasm/renderer.h shaders/lib/pbr.slang shaders/lib/unlit.slang shaders/lib/core.slang shaders/passes/rasm.slang shaders/passes/statsOverlay.slang shaders/passes/toneMap.slang src/renderer/toneMap.cpp src/renderer/viewGraph.cpp examples/05_city/main.cpp shaders/lib/agx.slang">
+<meta name="rasm-sources" content="src/assets/materialImport.cpp src/assets/meshImport.cpp src/assets/textureLoad.cpp src/assets/ktxImage.cpp src/assets/mesh.cpp src/rhi/mipChain.cpp src/rhi/vulkan/vulkanSwapchain.cpp src/rhi/d3d12/d3d12Swapchain.cpp src/rhi/metal/metalSwapchain.cpp src/rhi/webgpu/webgpuSwapchain.cpp src/rhi/offscreenSwapchain.h include/rasm/types.h include/rasm/assetLoader.h shaders/lib/pbr.slang shaders/lib/unlit.slang shaders/lib/core.slang shaders/lib/points.slang shaders/lib/glyphs.slang shaders/lib/agx.slang shaders/passes/rasm.slang shaders/passes/toneMap.slang shaders/passes/ui.slang src/renderer/toneMap.cpp src/renderer/ui.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -32,17 +32,22 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Color spaces: sRGB and linear</h1>
-<p class="lead">A color value can mean two different things: an <b>amount of light</b>, or a <b>code</b> chosen to look even to the eye. Images are stored as codes (sRGB). Light must be computed as amounts (linear). This page explains the sRGB curve, why the math must happen in linear, which textures are colors and which are data, and how the GPU converts between the two for free. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A color value can mean two different things: an <b>amount of light</b>, or a <b>code</b> chosen to look even to the eye. Images are stored as codes (sRGB). Light must be computed as amounts (linear). This page explains the curve between the two, why the math must be linear, which textures are colors, and how the GPU converts for free.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Why is a pixel of 128 not half as bright as one of 255, and where in a frame must a program care about it?</p>
+  <p><b>Read first</b> Nothing, if you know what a texture is and that a shader computes the color of a pixel. If not, start with <a href="graphics-apis-rhi.html">Graphics APIs</a>.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A <b>linear</b> value is proportional to the light: 0.5 is half as much light as 1.0.</li>
-    <li>An <b>sRGB</b> value is a code on a curve that spends more of the 256 steps on dark tones, where eyes are sensitive. Linear 0.5 is sRGB <b>0.735</b> (byte 188); sRGB 0.5 is only <b>21%</b> of the light.</li>
-    <li>Lighting, blending, filtering and averaging must use <b>linear</b> values. Doing them on sRGB codes gives wrong, usually too dark, results.</li>
-    <li><b>Color</b> textures (base color, emissive) are sRGB. <b>Data</b> textures (normals, roughness, metalness, occlusion) are plain numbers and must not be converted.</li>
-    <li>Formats ending in <b>_SRGB</b> make the GPU decode on read and encode on write, in hardware. The shader sees and writes linear values only.</li>
-    <li>Light can be brighter than 1.0. <b>Tone mapping</b> squeezes it into 0 to 1 before the final encode.</li>
+    <li>A <b>linear</b> value is an amount of light: 0.5 is half as much light as 1.0.</li>
+    <li>An <b>sRGB</b> value is a code. The byte 128 shows only <b>22%</b> of full light. Half of the light is the byte <b>188</b>.</li>
+    <li>Lighting, blending, filtering and averaging need <b>linear</b> values. On codes the result is wrong, and usually too dark.</li>
+    <li><b>Color</b> textures (base color, emissive) are sRGB. <b>Data</b> textures (normals, roughness, metalness, occlusion) are plain numbers.</li>
+    <li>A format that ends in <b>_SRGB</b> makes the GPU decode on read and encode on write. The shader sees linear values only.</li>
+    <li>Light can be brighter than 1.0. <b>Tone mapping</b> brings it into 0 to 1 before the encode.</li>
   </ul>
 </div>
 
@@ -68,7 +73,7 @@
       <text x="176" y="122" class="mid small">2</text>
     </svg>
     <h4>Light adds up: linear</h4>
-    <p>Light is made of photons. Twice the photons is twice the light, and two lamps together give the sum of both. A number that works like that is <b>linear</b>: it is proportional to the physical amount of light. All of physics, and so all lighting math, works on linear numbers.</p>
+    <p>Two equal lamps give twice the light of one. A number that works like that is <b>linear</b>: it is proportional to the amount of light. All lighting math works on linear numbers.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Four bars of light. 1 percent and 2 percent are two tiny bars, one twice as high as the other. 50 percent and 51 percent are two tall bars that look the same.">
@@ -117,10 +122,10 @@
     <rect x="130" y="44" width="60" height="110" class="hot"/>
     <text x="198" y="172" class="small t-hot">below 10% of the light: 26 of the 256 linear codes, but 90 of the 256 sRGB codes</text>
   </svg>
-  <figcaption>Each mark is every 16th code (0, 16, 32 … 255), placed at the amount of light it stands for. sRGB puts its steps where eyes can tell them apart. Same 8 bits, same 256 codes. sRGB is a smarter way to spend them, not a different set of colors.</figcaption>
+  <figcaption>Each mark is every 16th code (0, 16, 32 … 255), placed at the amount of light it stands for. Both have 256 codes. sRGB puts them where eyes can tell them apart.</figcaption>
 </figure>
 
-<p>So images are stored as <b>codes</b> on a curve that roughly matches the eye. The curve used by almost every screen, photo and web page is <b>sRGB</b>. A program that wants to do math on light must first <b>decode</b> the code to a linear value, do the math, and <b>encode</b> the result for the screen.</p>
+<p>So images are stored as <b>codes</b> on a curve that roughly matches the eye. Most screens, photos and web pages use the curve of <b>sRGB</b>. A program that does math on light must first <b>decode</b> the code, and <b>encode</b> the result for the screen.</p>
 
 <ol class="flow">
   <li class="mem"><b>sRGB code</b><span>what the image stores</span></li>
@@ -132,18 +137,10 @@
 
 <h2 id="srgb-curve"><span class="n">2</span>The sRGB curve</h2>
 
-<p>The sRGB standard (IEC 61966-2-1) defines the curve exactly. It is a power curve with a short straight piece near black, so that the slope at 0 is not infinite. Values are between 0 and 1 (divide a byte by 255).</p>
-
-<pre><code class="lang-text">decode (sRGB code s → linear light L):
-    L = s / 12.92                          if s ≤ 0.04045
-    L = ((s + 0.055) / 1.055) ^ 2.4        otherwise
-
-encode (linear light L → sRGB code s):
-    s = 12.92 · L                          if L ≤ 0.0031308
-    s = 1.055 · L ^ (1 / 2.4) − 0.055      otherwise</code></pre>
+<p>All values here are between 0 and 1. A byte is divided by 255 first.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="Left: plot of the sRGB encode curve, linear light on the x axis and sRGB code on the y axis, both 0 to 1. The curve rises steeply near 0 and flattens. Linear 0.5 maps to code 0.735, and linear 0.214 maps to code 0.5. A dashed straight line shows where linear equals code. Right: three bars of light. Byte 128 shows 21 percent of full light, byte 188 shows 50 percent, byte 255 shows 100 percent.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Left: plot of the sRGB encode curve, linear light on the x axis and sRGB code on the y axis, both 0 to 1. The curve rises steeply near 0 and flattens. Linear 0.5 maps to code 0.735, and linear 0.214 maps to code 0.5. A dashed straight line shows where linear equals code. Right: three bars of light. Byte 128 shows 22 percent of full light, byte 188 shows 50 percent, byte 255 shows 100 percent.">
     <rect x="60" y="40" width="220" height="220" class="zone"/>
     <line x1="60" y1="260" x2="280" y2="40" class="arrow dashed"/>
     <path d="M60.0,260.0 L60.2,257.2 L60.7,251.1 L61.3,244.6 L62.2,238.0 L64.4,226.6 L67.7,214.7 L71.0,205.5 L76.5,193.2 L82.0,183.2 L93.0,166.8 L104.0,153.4 L115.0,141.8 L126.0,131.6 L148.0,113.7 L170.0,98.2 L192.0,84.5 L214.0,72.1 L236.0,60.6 L258.0,50.0 L280.0,40.0" class="arrow gpu thick"/>
@@ -165,8 +162,8 @@ encode (linear light L → sRGB code s):
     <text x="350" y="56" class="title">The light a stored byte shows</text>
     <text x="390" y="98" class="end mono">128</text>
     <rect x="400" y="82" width="320" height="24" class="zone"/>
-    <rect x="400" y="82" width="68.5" height="24" class="cpu"/>
-    <text x="478" y="99" class="small">21% of full light</text>
+    <rect x="400" y="82" width="69" height="24" class="cpu"/>
+    <text x="478" y="99" class="small">22% of full light</text>
     <text x="390" y="150" class="end mono">188</text>
     <rect x="400" y="134" width="320" height="24" class="zone"/>
     <rect x="400" y="134" width="160" height="24" class="accent"/>
@@ -176,165 +173,65 @@ encode (linear light L → sRGB code s):
     <text x="710" y="203" class="end small">100%</text>
     <text x="350" y="244" class="small">Blue and orange are the same two points as on the curve.</text>
   </svg>
-  <figcaption>The two directions are exact inverses. The knee at <var>L</var> = 0.0031308 and <var>s</var> = 0.04045 is where the straight piece meets the power curve.</figcaption>
+  <figcaption>The curve is steep near black, so dark tones get many codes.</figcaption>
 </figure>
 
-<p>The value people find surprising: a pixel stored as byte <b>128</b>, "half" of 255, shows only <b>21%</b> of full light. And half of full light is byte <b>188</b>.</p>
+<p>The sRGB standard defines the curve exactly. It is a power curve with a short straight piece near black, because a power curve alone would be infinitely steep at 0.</p>
 
-<p>Try any byte. The picture below runs the decode formula on it.</p>
+<pre><code class="lang-text">decode (sRGB code s → linear light L):
+    L = s / 12.92                          if s ≤ 0.04045
+    L = ((s + 0.055) / 1.055) ^ 2.4        otherwise
+
+encode (linear light L → sRGB code s):
+    s = 12.92 · L                          if L ≤ 0.0031308
+    s = 1.055 · L ^ (1 / 2.4) − 0.055      otherwise</code></pre>
+
+<p>Try any byte. The lab runs the decode formula on it.</p>
 
 <figure class="lab" data-lab="srgb-byte" data-title="What light does a byte show?">
-  <figcaption>Find the byte that shows half of full light. Then go below byte 10, where the curve is a straight line, and compare the last two numbers.</figcaption>
+  <figcaption>The shortcut in the last number is a plain power of 2.2. Many programs use it because it is close to the real curve, except near black.</figcaption>
 </figure>
-
-<h3>Values to remember</h3>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Linear</th><th>sRGB code</th><th>Byte</th><th></th></tr>
-  <tr><td>0.0</td><td>0.000</td><td>0</td><td></td></tr>
-  <tr><td>0.01</td><td>0.100</td><td>25</td><td></td></tr>
-  <tr><td>0.18</td><td>0.461</td><td>118</td><td>"middle gray"</td></tr>
-  <tr><td>0.214</td><td>0.500</td><td>128</td><td></td></tr>
-  <tr><td>0.5</td><td>0.735</td><td>188</td><td></td></tr>
-  <tr><td>1.0</td><td>1.000</td><td>255</td><td></td></tr>
-</table>
-</div>
-
-<div class="callout">
-  <strong>The 2.2 shortcut</strong>
-  <p>A plain power of 2.2 is a common shortcut: 0.5 ^ (1/2.2) = 0.730, close to 0.735. It differs most near black, where the real curve is a straight line.</p>
-</div>
 
 <h2 id="why-linear"><span class="n">3</span>Why the math must be linear</h2>
 
-<p>Lighting is adding and scaling amounts of light: a surface under two lamps gets the sum of both, a surface turned away gets a fraction. That is only true for linear values. On sRGB codes, "half" and "plus" mean something else, and every result comes out wrong.</p>
-
-<p>Follow one texel from the texture to the screen. The texture says the surface is gray, stored as byte 128. Two lamps each give it half of full light.</p>
-
-<div class="stepper">
-  <div class="step">
-    <h4>1. The texel: byte 128, an sRGB code</h4>
-    <svg viewBox="0 0 720 170" role="img" aria-label="The texel stores byte 128, which is the sRGB code 0.502.">
-      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
-      <rect x="16" y="36" width="168" height="78" rx="8" class="hot"/>
-      <text x="100" y="66" class="mid title">texel</text>
-      <text x="100" y="92" class="mid mono">128 → s = 0.502</text>
-      <rect x="210" y="40" width="160" height="70" rx="6" class="ghost"/><text x="290" y="80" class="mid small t-faint">decode</text>
-      <rect x="400" y="40" width="140" height="70" rx="6" class="ghost"/><text x="470" y="80" class="mid small t-faint">light</text>
-      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
-      <text x="20" y="150" class="small">The number is a code, not an amount of light. Nothing can be computed with it yet.</text>
-    </svg>
-    <p>This is what the artist's image file holds: a code chosen so that it looks like a mid gray on screen.</p>
-  </div>
-
-  <div class="step">
-    <h4>2. Decode to linear</h4>
-    <svg viewBox="0 0 720 170" role="img" aria-label="Decoding 0.502 gives 0.216 linear.">
-      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
-      <text x="100" y="66" class="mid title">texel</text>
-      <text x="100" y="92" class="mid mono">s = 0.502</text>
-      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
-      <rect x="206" y="36" width="168" height="78" rx="8" class="hot"/>
-      <text x="290" y="66" class="mid title">decode</text>
-      <text x="290" y="92" class="mid mono">L = 0.216</text>
-      <rect x="400" y="40" width="140" height="70" rx="6" class="ghost"/><text x="470" y="80" class="mid small t-faint">light</text>
-      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
-      <text x="20" y="150" class="mono small">((0.502 + 0.055) / 1.055) ^ 2.4 = 0.216: the surface reflects 21.6% of the light.</text>
-    </svg>
-    <p>Now the number means something physical: the fraction of light the surface reflects (its <b>albedo</b>).</p>
-  </div>
-
-  <div class="step">
-    <h4>3. Light it: two lamps, half light each</h4>
-    <svg viewBox="0 0 720 170" role="img" aria-label="Lamp A gives 0.216 times 0.5 equals 0.108, lamp B the same, together 0.216.">
-      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
-      <text x="100" y="66" class="mid title">texel</text>
-      <text x="100" y="92" class="mid mono">s = 0.502</text>
-      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
-      <text x="290" y="66" class="mid title">decode</text>
-      <text x="290" y="92" class="mid mono">L = 0.216</text>
-      <line x1="370" y1="75" x2="398" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="400" y="40" width="140" height="70" rx="6" class="shader"/>
-      <rect x="396" y="36" width="148" height="78" rx="8" class="hot"/>
-      <text x="470" y="62" class="mid title">light</text>
-      <text x="470" y="82" class="mid mono small">A: 0.216 · 0.5 = 0.108</text>
-      <text x="470" y="100" class="mid mono small">+ B: 0.108 = 0.216</text>
-      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
-      <text x="20" y="150" class="small">Two half lamps make one full lamp, and the surface sends back exactly its albedo: 0.216.</text>
-    </svg>
-    <p>Adding and scaling linear values is just physics. This is the part the shader does.</p>
-  </div>
-
-  <div class="step">
-    <h4>4. Encode for the screen</h4>
-    <svg viewBox="0 0 720 170" role="img" aria-label="Encoding 0.216 gives 0.502, byte 128. With only lamp A, encoding 0.108 gives byte 92.">
-      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
-      <text x="100" y="66" class="mid title">texel</text>
-      <text x="100" y="92" class="mid mono">s = 0.502</text>
-      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
-      <text x="290" y="66" class="mid title">decode</text>
-      <text x="290" y="92" class="mid mono">L = 0.216</text>
-      <line x1="370" y1="75" x2="398" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="400" y="40" width="140" height="70" rx="6" class="shader"/>
-      <text x="470" y="66" class="mid title">light</text>
-      <text x="470" y="92" class="mid mono">0.216</text>
-      <line x1="540" y1="75" x2="568" y2="75" class="arrow" marker-end="url(#ah)"/>
-      <rect x="570" y="40" width="130" height="70" rx="6" class="gpu"/>
-      <rect x="566" y="36" width="138" height="78" rx="8" class="hot"/>
-      <text x="635" y="66" class="mid title">encode</text>
-      <text x="635" y="92" class="mid mono">0.502 → 128</text>
-      <text x="20" y="144" class="small">Full light gives back the texture's own color, as it should.</text>
-      <text x="20" y="162" class="small">With lamp A alone: encode(0.108) = 0.362 → byte 92.</text>
-    </svg>
-    <p>The screen's own curve then turns the code back into light. The round trip is exact.</p>
-  </div>
-</div>
-
-<p>Now the same with one lamp, done wrong and done right. One lamp must give half the light of two:</p>
+<p>Lighting adds and scales amounts of light. A surface under two lamps gets the sum of both. A surface that is turned away gets a part. On codes, "half" and "plus" mean something else. Take a gray surface that two equal lamps light to byte 128. Now one lamp goes out, so half the light must be left:</p>
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 84" role="img" aria-label="Two bars of light on screen. Two lamps give 21.6 percent. One lamp, computed on codes, gives 5.1 percent: a quarter of the first bar, not half.">
+    <svg viewBox="0 0 320 84" role="img" aria-label="Two bars of light on screen. Two lamps give 22 percent. One lamp, computed on codes, gives 5 percent: a quarter of the first bar, not half.">
       <text x="84" y="26" class="end small">two lamps</text>
       <rect x="90" y="14" width="210" height="16" class="light"/>
-      <text x="294" y="26" class="end small">21.6%</text>
+      <text x="294" y="26" class="end small">22%</text>
       <text x="84" y="58" class="end small">one lamp</text>
       <rect x="90" y="46" width="50" height="16" class="bad"/>
       <line x1="195" y1="8" x2="195" y2="68" class="dashed"/>
-      <text x="146" y="58" class="small t-bad">5.1%</text>
+      <text x="146" y="58" class="small t-bad">5%</text>
       <text x="199" y="80" class="small t-faint">half</text>
     </svg>
     <h4>Wrong: math on codes</h4>
-    <p>0.502 × 0.5 = 0.251, written as is. Byte on screen: 64. Light on screen: 5.1%. A quarter, not half.</p>
+    <p>128 × 0.5 = 64. That byte shows 5% of full light: a quarter, not half.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 84" role="img" aria-label="Two bars of light on screen. Two lamps give 21.6 percent. One lamp, computed in linear, gives 10.8 percent: exactly half of the first bar.">
+    <svg viewBox="0 0 320 84" role="img" aria-label="Two bars of light on screen. Two lamps give 22 percent. One lamp, computed in linear, gives 11 percent: exactly half of the first bar.">
       <text x="84" y="26" class="end small">two lamps</text>
       <rect x="90" y="14" width="210" height="16" class="light"/>
-      <text x="294" y="26" class="end small">21.6%</text>
+      <text x="294" y="26" class="end small">22%</text>
       <text x="84" y="58" class="end small">one lamp</text>
       <rect x="90" y="46" width="105" height="16" class="ok"/>
       <line x1="195" y1="8" x2="195" y2="68" class="dashed"/>
-      <text x="202" y="58" class="small t-ok">10.8%</text>
+      <text x="202" y="58" class="small t-ok">11%</text>
       <text x="199" y="80" class="small t-faint">half</text>
     </svg>
     <h4>Right: linear math</h4>
-    <p>Decode 128 → 0.216, × 0.5 = 0.108, encode → 0.362. Byte on screen: <b>92</b>. Light on screen: 10.8%, half of 21.6%.</p>
+    <p>Decode, × 0.5, encode: byte <b>92</b>. It shows 11%, half of 22%. The <a href="#example">worked example</a> has each step.</p>
   </div>
 </div>
 
-<div class="callout warn">
-  <strong>What math on codes looks like</strong>
-  <p>Every shadow and every falloff is too dark. Light sources add up wrongly: two lamps that each give a mid gray do not add to the brightness one lamp twice as strong would give. The look is harsh, with sudden dark edges. Linear lighting gives soft, physically plausible falloff.</p>
-</div>
+<p>With math on codes, light falls off too fast and shadows get hard, dark edges.</p>
 
 <h2 id="color-vs-data"><span class="n">4</span>Color textures and data textures</h2>
 
-<p>Only textures that hold <b>colors meant to be seen</b> are stored as sRGB. Many textures hold <b>numbers</b>: a direction, a roughness, a mask. Those are already linear, and decoding them as sRGB changes the numbers.</p>
+<p>Only a texture that holds a <b>color</b> is stored as sRGB. Many textures hold <b>numbers</b>: a direction, a roughness, a mask. To decode them would change the numbers. UNORM is the name of the plain format: byte / 255, with no curve.</p>
 
 <h3>Colors: store as sRGB</h3>
 
@@ -346,7 +243,7 @@ encode (linear light L → sRGB code s):
       <rect x="52" y="65" width="42" height="20" class="accent"/><rect x="98" y="65" width="42" height="20" class="accent"/><rect x="144" y="65" width="42" height="20" class="accent"/>
     </svg>
     <h4>Base color</h4>
-    <p>Also called albedo or diffuse. Holds a color.</p>
+    <p>The color of the surface.</p>
     <p class="cost">Store as <b>sRGB</b></p>
   </div>
   <div class="vcard">
@@ -355,7 +252,7 @@ encode (linear light L → sRGB code s):
       <circle cx="120" cy="50" r="17" class="light"/>
     </svg>
     <h4>Emissive</h4>
-    <p>Holds a color: the light the surface gives off.</p>
+    <p>The color of the light that the surface gives off.</p>
     <p class="cost">Store as <b>sRGB</b></p>
   </div>
   <div class="vcard">
@@ -367,7 +264,7 @@ encode (linear light L → sRGB code s):
       <text x="175" y="54" class="mid small">OK</text>
     </svg>
     <h4>UI images, sprites, photos</h4>
-    <p>Hold colors.</p>
+    <p>Colors, made for a screen.</p>
     <p class="cost">Store as <b>sRGB</b></p>
   </div>
 </div>
@@ -420,7 +317,7 @@ encode (linear light L → sRGB code s):
       <rect x="120" y="38" width="20" height="46" class="box"/><rect x="140" y="56" width="20" height="28" class="box"/><rect x="160" y="44" width="20" height="40" class="box"/><rect x="180" y="26" width="20" height="58" class="box"/>
     </svg>
     <h4>Height, masks, lookup tables</h4>
-    <p>Hold numbers.</p>
+    <p>Numbers, one per texel.</p>
     <p class="cost">Store as <b>linear (UNORM)</b></p>
   </div>
 </div>
@@ -436,7 +333,7 @@ encode (linear light L → sRGB code s):
       <path d="M60,8H180M60,36H180M60,64H180M60,92H180M60,8V92M90,8V92M120,8V92M150,8V92M180,8V92" class="grid"/>
     </svg>
     <h4>Alpha channel of any texture</h4>
-    <p>Holds coverage.</p>
+    <p>How much of the texel is covered.</p>
     <p class="cost">Always <b>linear</b>, even in an sRGB format</p>
   </div>
   <div class="vcard">
@@ -505,12 +402,12 @@ encode (linear light L → sRGB code s):
     <line x1="688" y1="202" x2="715.3" y2="162.5" class="arrow dashed"/>
     <line x1="688" y1="202" x2="695.4" y2="154.6" class="arrow bad thick" marker-end="url(#ah-bad)"/>
   </svg>
-  <figcaption>Dashed: the normal that was stored. A flat surface now leans strongly to one side. The whole model looks lit from the wrong direction. The same mistake on a roughness map makes every surface shinier than intended, because decoding pushes values toward 0.</figcaption>
+  <figcaption>Dashed: the normal that was stored. A flat surface now leans to one side, so the light seems to come from the wrong direction. The same mistake makes every rough surface too shiny, because the decode moves values toward 0.</figcaption>
 </figure>
 
 <h2 id="hardware"><span class="n">5</span>The GPU converts for free</h2>
 
-<p>Modern GPUs do the sRGB curve in hardware. The <b>format</b> of an image says whether its bytes are sRGB codes. A format ending in <b>_SRGB</b> (for example <samp>R8G8B8A8_SRGB</samp>) means: decode when read, encode when written. The same bytes in a <b>_UNORM</b> format are read as plain numbers divided by 255.</p>
+<p>The <b>format</b> of an image says what its bytes mean. A format that ends in <b>_SRGB</b> (for example <samp>R8G8B8A8_SRGB</samp>) tells the GPU: decode when you read, encode when you write. The same bytes in a <b>_UNORM</b> format are read and written with no curve.</p>
 
 <div class="legend">
   <span><i class="mem"></i>images: bytes in memory</span>
@@ -553,7 +450,7 @@ encode (linear light L → sRGB code s):
     <text x="700" y="128" class="mid small">code → light</text>
 
     <path d="M190,215 H490" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
-    <text x="340" y="236" class="mid small t-hot">the only place values are linear: the shader never sees an sRGB code</text>
+    <text x="340" y="236" class="mid small t-hot">linear values only: the shader never sees an sRGB code</text>
   </svg>
   <figcaption>The decode happens <b>before</b> filtering, and the encode <b>after</b> blending. That order is what makes filtering and blending correct.</figcaption>
 </figure>
@@ -620,11 +517,11 @@ encode (linear light L → sRGB code s):
   </div>
 </div>
 
-<p>Can the shader convert instead: read a UNORM texture and call <var>pow</var>? That works for a single read but is wrong with filtering. Take a sample halfway between a black texel and a white one:</p>
+<p>Can the shader decode by itself, with a <var>pow</var> on a UNORM texture? For one exact texel, yes. With filtering it is too late. Take a sample halfway between a black texel and a white one:</p>
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="A black texel, 0, and a white texel, 255. The sampler filters the codes to 128. The shader then decodes 128 to 0.216: 21 percent of the light.">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A black texel, 0, and a white texel, 255. The sampler filters the codes to 128. The shader then decodes 128 to 0.216: 22 percent of the light.">
       <rect x="10" y="14" width="40" height="40" class="lit"/><rect x="10" y="14" width="40" height="40" class="shade"/><rect x="10" y="14" width="40" height="40" class="shade"/>
       <rect x="10" y="58" width="40" height="40" class="lit"/>
       <path d="M10,14H50V98H10ZM10,56H50" class="grid"/>
@@ -641,7 +538,7 @@ encode (linear light L → sRGB code s):
       <text x="76" y="124" class="end small">light</text>
       <rect x="82" y="112" width="200" height="16" class="zone"/>
       <rect x="82" y="112" width="43" height="16" class="bad"/>
-      <text x="288" y="124" class="small t-bad">21%</text>
+      <text x="288" y="124" class="small t-bad">22%</text>
     </svg>
     <h4>UNORM format, pow in the shader</h4>
     <p>The GPU filters the codes, before the shader can decode them.</p>
@@ -667,13 +564,18 @@ encode (linear light L → sRGB code s):
       <text x="288" y="124" class="small t-ok">50%</text>
     </svg>
     <h4>_SRGB format</h4>
-    <p>The sampler decodes first, then filters. Use the _SRGB format and let the sampler do it.</p>
+    <p>The sampler decodes first, then filters.</p>
   </div>
+</div>
+
+<div class="callout">
+  <strong>Only an image has a format</strong>
+  <p>Colors in a buffer, such as a color per vertex, are just bytes to the GPU. If they are sRGB codes, the shader must decode them itself. A compute shader that writes a picture into a buffer must also encode it itself.</p>
 </div>
 
 <h2 id="filtering-blending"><span class="n">6</span>Filtering and blending are math too</h2>
 
-<p>Any operation that mixes colors must mix linear values. The same black-and-white example comes up again and again. Each picture mixes white and black 50/50:</p>
+<p>Every step that mixes colors must mix linear values. Each picture mixes white and black, half and half:</p>
 
 <div class="vgrid two">
   <div class="vcard">
@@ -730,22 +632,17 @@ encode (linear light L → sRGB code s):
   </div>
 </div>
 
-<div class="stats">
-  <div><b>128</b><span>the mix computed on codes</span><small>21% light: too dark</small></div>
-  <div><b>188</b><span>the mix computed in linear</span><small>50% light: correct</small></div>
-</div>
-
-<p>The same mix at any ratio, and with colors. Both bars below go from the first color to the second in small steps; only the space of the math differs.</p>
+<p>The lab makes the same mix at any ratio, and with colors. Both bars go from the first color to the second. Only the math differs.</p>
 
 <figure class="lab" data-lab="mix-colors" data-title="Mix two colors, on codes and in linear">
-  <figcaption>Keep black + white at 50 % and read the two bytes: they are the 128 and 188 from above. Then try red + green and look at the middle of the top bar.</figcaption>
+  <figcaption>At the start you see the 128 and the 188 from above. Then try red + green and look at the middle of the top bar.</figcaption>
 </figure>
 
-<p>On codes, every mix is too dark. Thin bright lines (text, wires, stars) look thinner and darker than they should, and edges look jagged even with anti-aliasing.</p>
+<p>On codes, every mix is too dark. Thin bright lines, such as wires and stars, look thinner than they are.</p>
 
 <h2 id="tone-mapping"><span class="n">7</span>Light above 1.0: tone mapping</h2>
 
-<p>Linear light has no upper limit. A lamp-lit white wall can be 4.0, a spot of sunlight 20.0. The screen's codes stop at 1.0. Simply clipping everything above 1 turns all bright areas into the same flat white. <b>Tone mapping</b> is a curve that squeezes the whole range into 0 to 1, keeping the order of brightness. It runs on linear values, <b>before</b> the sRGB encode.</p>
+<p>Linear light has no upper limit. A white wall near a lamp can be 4.0. The screen stops at 1.0. If you cut everything above 1, all bright areas become the same flat white. <b>Tone mapping</b> is a curve that brings the whole range into 0 to 1 and keeps the order of brightness. It works on linear values, <b>before</b> the encode.</p>
 
 <div class="legend">
   <span><i class="bad"></i>clip: everything above 1 is the same white</span>
@@ -769,52 +666,224 @@ encode (linear light L → sRGB code s):
     <text x="380" y="240" class="mid small t-faint">a lamp-lit white wall</text>
     <text x="14" y="120" class="small">display</text>
   </svg>
-  <figcaption>Reinhard is the simplest tone map. Film-like curves (filmic, ACES, AgX) keep more contrast in the mid tones and handle saturated colors better. Most also multiply by an <b>exposure</b> first, like a camera. The <a href="tone-mapping.html">tone mapping</a> guide explains exposure and these curves in full.</figcaption>
+  <figcaption>Reinhard is the simplest tone map. The <a href="tone-mapping.html">tone mapping</a> guide explains better curves, and the exposure that comes before them.</figcaption>
 </figure>
 
-<h3>Reinhard, then encode</h3>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Light</th><th>Mapped</th><th>Byte</th><th>Byte if clipped</th></tr>
-  <tr><td>0.5</td><td>0.333</td><td>156</td><td>188</td></tr>
-  <tr><td>1.0</td><td>0.500</td><td>188</td><td>255</td></tr>
-  <tr><td>2.0</td><td>0.667</td><td>213</td><td>255</td></tr>
-  <tr><td>4.0</td><td>0.800</td><td>231</td><td>255</td></tr>
-  <tr><td>8.0</td><td>0.889</td><td>242</td><td>255</td></tr>
-</table>
-</div>
-
-<p>Every brightness keeps its own value. The price: mid tones get darker and colors lose saturation.</p>
-
-<p>To have values above 1 to map, the scene must be rendered into a target that can store them: a 16-bit float format, not an 8-bit one. A typical frame:</p>
+<p>So the scene is drawn into a target that can hold values above 1: a 16-bit float format. A typical frame:</p>
 
 <ol class="flow">
   <li class="gpu"><b>Render the scene</b><span>in linear float</span></li>
   <li class="shader"><b>Exposure and tone mapping</b><span>in one full-screen pass</span></li>
-  <li class="mem"><b>sRGB swapchain</b><span>the result is written to it</span></li>
+  <li class="mem"><b>sRGB image of the window</b><span>encodes the result as it is written</span></li>
 </ol>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: one gray texel</h2>
 
-<dl class="pitfalls">
-  <div><dt>Washed out, gray, low contrast</dt><dd>Encode twice: the shader applies the curve, and the _SRGB target encodes again. Linear 0.5 → 0.735 → 0.873 (byte 223 instead of 188).</dd></div>
-  <div><dt>Too dark, harsh shadows</dt><dd>Never encode: linear output to a UNORM target. Linear 0.5 stored as 128, shown as 21% light.</dd></div>
-  <div><dt>Bent normals, too-shiny surfaces</dt><dd>Data texture loaded as sRGB. See <a href="#color-vs-data">section 4</a>.</dd></div>
-  <div><dt>Pale, washed-out materials</dt><dd>Color texture loaded as UNORM. Byte 128 used as 0.502 albedo instead of 0.216.</dd></div>
-  <div><dt>Tints too bright</dt><dd>Color from a color picker used as a linear factor. The picker's 128 is 0.216 linear, not 0.5; decode it first.</dd></div>
-  <div><dt>Banding in dark gradients</dt><dd>Lighting into an 8-bit linear target. Only 26 codes below 10% light (section 1).</dd></div>
-  <div><dt>Wrong contrast</dt><dd>Tone mapping after the encode. Tone map in linear, then encode.</dd></div>
-</dl>
+<p>These are the start values of <a href="#path-lab">the lab below</a>. A color texture stores the byte 128. One lamp gives the surface half of full light. Which byte must the screen get?</p>
+
+<div class="stepper">
+  <div class="step">
+    <h4>1. The texel: byte 128, an sRGB code</h4>
+    <svg viewBox="0 0 720 160" role="img" aria-label="The texel stores byte 128, which is the sRGB code 0.502.">
+      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
+      <rect x="16" y="36" width="168" height="78" rx="8" class="hot"/>
+      <text x="100" y="66" class="mid title">texel</text>
+      <text x="100" y="92" class="mid mono">128 → s = 0.502</text>
+      <rect x="210" y="40" width="160" height="70" rx="6" class="ghost"/><text x="290" y="80" class="mid small t-faint">decode</text>
+      <rect x="400" y="40" width="140" height="70" rx="6" class="ghost"/><text x="470" y="80" class="mid small t-faint">light</text>
+      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
+      <text x="20" y="144" class="mono small">128 / 255 = 0.502</text>
+    </svg>
+    <p>The number is a code. Nothing can be computed with it yet.</p>
+  </div>
+
+  <div class="step">
+    <h4>2. The sampler decodes it</h4>
+    <svg viewBox="0 0 720 160" role="img" aria-label="Decoding 0.502 gives 0.216 linear.">
+      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
+      <text x="100" y="66" class="mid title">texel</text>
+      <text x="100" y="92" class="mid mono">s = 0.502</text>
+      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
+      <rect x="206" y="36" width="168" height="78" rx="8" class="hot"/>
+      <text x="290" y="66" class="mid title">decode</text>
+      <text x="290" y="92" class="mid mono">L = 0.216</text>
+      <rect x="400" y="40" width="140" height="70" rx="6" class="ghost"/><text x="470" y="80" class="mid small t-faint">light</text>
+      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
+      <text x="20" y="144" class="mono small">((0.502 + 0.055) / 1.055) ^ 2.4 = 0.216</text>
+    </svg>
+    <p>Now the number means something physical: the surface sends back 21.6% of the light it gets. That share is its <b>albedo</b>.</p>
+  </div>
+
+  <div class="step">
+    <h4>3. The shader lights it</h4>
+    <svg viewBox="0 0 720 160" role="img" aria-label="0.216 times the lamp's 0.5 is 0.108.">
+      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
+      <text x="100" y="66" class="mid title">texel</text>
+      <text x="100" y="92" class="mid mono">s = 0.502</text>
+      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
+      <text x="290" y="66" class="mid title">decode</text>
+      <text x="290" y="92" class="mid mono">L = 0.216</text>
+      <line x1="370" y1="75" x2="398" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="400" y="40" width="140" height="70" rx="6" class="shader"/>
+      <rect x="396" y="36" width="148" height="78" rx="8" class="hot"/>
+      <text x="470" y="66" class="mid title">light</text>
+      <text x="470" y="92" class="mid mono">0.108</text>
+      <rect x="570" y="40" width="130" height="70" rx="6" class="ghost"/><text x="635" y="80" class="mid small t-faint">encode</text>
+      <text x="20" y="144" class="mono small">0.216 × 0.5 = 0.108</text>
+    </svg>
+    <p>This is plain physics: half the light in, half the light out.</p>
+  </div>
+
+  <div class="step">
+    <h4>4. The target encodes it</h4>
+    <svg viewBox="0 0 720 160" role="img" aria-label="Encoding 0.108 gives 0.362, byte 92.">
+      <rect x="20" y="40" width="160" height="70" rx="6" class="mem"/>
+      <text x="100" y="66" class="mid title">texel</text>
+      <text x="100" y="92" class="mid mono">s = 0.502</text>
+      <line x1="180" y1="75" x2="208" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="210" y="40" width="160" height="70" rx="6" class="gpu"/>
+      <text x="290" y="66" class="mid title">decode</text>
+      <text x="290" y="92" class="mid mono">L = 0.216</text>
+      <line x1="370" y1="75" x2="398" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="400" y="40" width="140" height="70" rx="6" class="shader"/>
+      <text x="470" y="66" class="mid title">light</text>
+      <text x="470" y="92" class="mid mono">0.108</text>
+      <line x1="540" y1="75" x2="568" y2="75" class="arrow" marker-end="url(#ah)"/>
+      <rect x="570" y="40" width="130" height="70" rx="6" class="gpu"/>
+      <rect x="566" y="36" width="138" height="78" rx="8" class="hot"/>
+      <text x="635" y="66" class="mid title">encode</text>
+      <text x="635" y="92" class="mid mono">0.362 → 92</text>
+      <text x="20" y="144" class="mono small">1.055 · 0.108 ^ (1 / 2.4) − 0.055 = 0.362, × 255 = 92</text>
+    </svg>
+    <p>The answer is byte <b>92</b>, not 64. The screen decodes it again and shows 10.7% of full light. The missing 0.1% is the rounding to a whole byte.</p>
+  </div>
+</div>
+
+<p>One wrong format or one extra curve gives another byte. The lab uses the same rule for each of these paths:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>The path</th><th>The math</th><th>Byte</th><th>Light on screen</th></tr>
+  <tr><td><b>Right</b>: both formats are sRGB</td><td>decode, × 0.5, encode</td><td><b>92</b></td><td><b>10.7%</b></td></tr>
+  <tr><td>The color texture is UNORM</td><td>× 0.5, encode</td><td>137</td><td>25.0%</td></tr>
+  <tr><td>The target is UNORM</td><td>decode, × 0.5</td><td>28</td><td>1.2%</td></tr>
+  <tr><td>Both are UNORM</td><td>× 0.5</td><td>64</td><td>5.1%</td></tr>
+  <tr><td>The shader encodes too</td><td>decode, × 0.5, encode, encode</td><td>162</td><td>36.1%</td></tr>
+</table>
+</div>
+
+<div class="legend">
+  <span><i class="mem"></i>bytes in memory</span>
+  <span><i class="gpu"></i>a fixed hardware step</span>
+  <span><i class="shader"></i>the shader</span>
+  <span><i class="bad"></i>a step that is missing or done twice</span>
+</div>
+
+<figure class="lab" data-lab="texel-path" data-title="From the texel to the screen, right and wrong" id="path-lab">
+  <figcaption>The two squares on the right show the byte this path stores and the byte it should store.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Linear 0.5 is encoded to 188 by the shader, then to 223 by the target.">
+      <rect x="10" y="40" width="56" height="40" rx="6" class="shader"/><text x="38" y="64" class="mid small">0.5</text>
+      <line x1="66" y1="60" x2="92" y2="60" class="arrow" marker-end="url(#ah)"/>
+      <rect x="94" y="40" width="56" height="40" rx="6" class="ok"/><text x="122" y="64" class="mid small">188</text>
+      <line x1="150" y1="60" x2="176" y2="60" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="178" y="40" width="52" height="40" rx="6" class="bad"/><text x="204" y="64" class="mid small">223</text>
+      <text x="80" y="100" class="mid small">the shader encodes</text><text x="230" y="24" class="end small t-bad">the target encodes again</text>
+    </svg>
+    <h4>Pale image, low contrast</h4>
+    <p>The curve is applied twice: once in the shader and once by the _SRGB target.</p>
+    <p class="cost"><b>Fix:</b> let the shader write linear values.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Linear 0.5 is stored as byte 128. The screen shows 22 percent of the light, not 50.">
+      <rect x="10" y="24" width="60" height="40" rx="6" class="shader"/><text x="40" y="48" class="mid small">0.5</text>
+      <line x1="70" y1="44" x2="148" y2="44" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="109" y="36" class="mid small t-bad">no curve</text>
+      <rect x="150" y="24" width="60" height="40" rx="6" class="mem"/><text x="180" y="48" class="mid small">128</text>
+      <text x="10" y="98" class="small">light</text>
+      <rect x="50" y="86" width="150" height="16" class="zone"/><rect x="50" y="86" width="33" height="16" class="bad"/>
+      <line x1="125" y1="80" x2="125" y2="108" class="dashed"/><text x="125" y="122" class="mid small">50%</text><text x="88" y="98" class="small t-bad">22%</text>
+    </svg>
+    <h4>Too dark, hard shadows</h4>
+    <p>The target has a UNORM format, so nothing encodes.</p>
+    <p class="cost"><b>Fix:</b> draw through an _SRGB format, or an _SRGB view of the image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A color texel of 128 is used as 0.502 and not as 0.216: more than twice the light.">
+      <rect x="14" y="44" width="50" height="40" class="mem"/><text x="39" y="68" class="mid small">128</text>
+      <path d="M64,58L100,40" class="arrow bad" marker-end="url(#ah-bad)"/><path d="M64,70L100,92" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <rect x="104" y="28" width="75" height="20" class="bad"/><text x="186" y="42" class="small t-bad">0.502</text>
+      <rect x="104" y="84" width="32" height="20" class="ok"/><text x="144" y="98" class="small t-ok">0.216</text>
+    </svg>
+    <h4>Materials look pale</h4>
+    <p>A color texture was made with a UNORM format. Its codes are used as light.</p>
+    <p class="cost"><b>Fix:</b> use the _SRGB format for base color and emissive.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A flat floor. The stored normal points up, the decoded one leans far to the left.">
+      <line x1="30" y1="104" x2="210" y2="104" class="surface"/>
+      <line x1="120" y1="104" x2="120" y2="34" class="arrow dashed"/><text x="128" y="42" class="small">stored</text>
+      <line x1="120" y1="104" x2="80" y2="46" class="arrow bad thick" marker-end="url(#ah-bad)"/><text x="72" y="42" class="end small t-bad">decoded</text>
+    </svg>
+    <h4>Light comes from the wrong side</h4>
+    <p>A normal map or a roughness map was made with an _SRGB format (<a href="#color-vs-data">section 4</a>).</p>
+    <p class="cost"><b>Fix:</b> use UNORM for every texture that holds numbers.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A color picker shows 128. Dividing by 255 gives 0.5, but the linear value is 0.216.">
+      <rect x="14" y="26" width="70" height="78" rx="6" class="paper"/><rect x="22" y="34" width="54" height="36" class="solid"/>
+      <text x="49" y="92" class="mid mono small">128</text>
+      <path d="M84,52L126,44" class="arrow bad" marker-end="url(#ah-bad)"/><text x="132" y="48" class="small t-bad">÷ 255 = 0.502</text>
+      <path d="M84,78L126,88" class="arrow ok" marker-end="url(#ah-ok)"/><text x="132" y="92" class="small t-ok">decode = 0.216</text>
+    </svg>
+    <h4>A tint is too bright</h4>
+    <p>A color from a color picker is a code. It was copied into a linear factor or a light's color.</p>
+    <p class="cost"><b>Fix:</b> decode it on the CPU first.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A dark gradient drawn as a few wide steps, not a smooth ramp.">
+      <path d="M20,104V96H70V84H120V68H170V48H220V104Z" class="bad"/>
+      <path d="M20,102C90,96 150,76 220,38" class="arrow dashed"/>
+      <text x="20" y="36" class="small">dark tones:</text><text x="20" y="54" class="small t-bad">few steps</text>
+    </svg>
+    <h4>Bands in dark gradients</h4>
+    <p>Linear light was stored in an 8-bit UNORM image. It has only 26 codes below 10% of the light.</p>
+    <p class="cost"><b>Fix:</b> keep linear light in a 16-bit float target.</p>
+  </div>
+</div>
 
 <div class="callout">
   <strong>sRGB is also a set of colors</strong>
-  <p>This page is about the <b>transfer function</b>: the curve between light and code. A color space also fixes its <b>primaries</b>: which exact red, green and blue the channels mean. sRGB shares its primaries with Rec. 709 (HDTV). Wide-gamut and HDR displays use other primaries (Display P3, Rec. 2020) and other curves (PQ for HDR10). The rule stays the same: decode to linear, compute, encode for the display.</p>
+  <p>This page is about the <b>curve</b>. A color space also fixes which exact red, green and blue the three channels mean: its <b>primaries</b>. Wide-gamut and HDR displays use other primaries (Display P3, Rec. 2020) and other curves (PQ). The rule stays the same: decode to linear, compute, encode for the display.</p>
 </div>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h2 id="questions"><span class="n">10</span>Check yourself</h2>
 
-<p>RASM follows the textbook pipeline with 8-bit textures, a 16-bit float scene target and an 8-bit sRGB swapchain. The GPU decodes color textures and encodes the output. Shaders work in linear only. The material shaders write unbounded light, and one tone-map pass brings it to the swapchain.</p>
+<details class="quiz">
+  <summary>An artist paints in an image editor where the ground is wet: black is dry, white is wet, and a middle gray of 128 is half wet. The shader mixes two materials with this value. Which format do you give the texture?</summary>
+  <p>UNORM. The image looks like a gray photo, but it holds a number. The artist means 128 to be 0.5, and UNORM gives 0.502. An sRGB format gives 0.216, so half-wet ground looks almost dry. What counts is what the shader does with the value, not which program made the file.</p>
+</details>
+
+<details class="quiz">
+  <summary>A screenshot shows a wall as byte 188. You make the only lamp twice as strong. There is no tone mapping. Which byte does the wall get, and which byte did it need for a quarter of the first light?</summary>
+  <p>Byte 188 is half of full light, so twice the lamp is 1.0: byte 255. Not 376, because bytes are codes and codes cannot be doubled. A quarter of the first light is 0.125. Its code is 0.389, byte 99, which is still more than half of 188.</p>
+</details>
+
+<details class="quiz">
+  <summary>Two programs draw the same smooth text. One blends the edge pixels on codes, the other in linear light. Compare black text on white, and white text on black. Which program draws which text bolder?</summary>
+  <p>A half-covered edge pixel is 128 on codes and 188 in linear. So the edges on codes are always darker. Dark edges belong to the letter in black text: it looks bolder on codes. In white text they belong to the background: it looks thinner on codes. This is why a user interface that was designed with one kind of blending looks wrong with the other.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>Color textures have sRGB formats, the scene is drawn into a 16-bit float target, and the window's images encode. The material shaders see linear values only.</p>
 
 <div class="legend">
   <span><i class="mem"></i>images and their formats</span>
@@ -863,26 +932,22 @@ encode (linear light L → sRGB code s):
     <text x="690" y="274" class="mid mono small">B8G8R8A8_SRGB</text>
     <text x="614" y="264" class="end small">encodes on write</text>
   </svg>
-  <figcaption>glTF factors (base color, emissive, metallic, roughness) are linear in the file and are copied as they are. No scene shader applies the sRGB curve: the formats do it. The see-through materials blend in the float scene target, so in linear. Only the UI's shader and the debug views' display convert, by hand (rows below). A headless engine's swapchain is <code>R8G8B8A8_SRGB</code>, which encodes the same way.</figcaption>
+  <figcaption>glTF factors are linear in the file and are used as they are. See-through materials blend in the float target, so in linear light.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Color vs data textures</td><td>section 4</td><td>glTF: base color and emissive are uploaded as <code>R8G8B8A8_SRGB</code>, metallic-roughness, normal and occlusion as <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image (<code>loadMaterial</code>). <code>loadTexture</code> takes the format from the caller, <code>R8G8B8A8_SRGB</code> by default, and refuses any other format than these two. A KTX2 texture follows the slot too, not the file: a color slot gets an sRGB format (<code>BC7_SRGB</code>, <code>ASTC_4x4_SRGB</code>, …), a data slot a UNORM one, whatever transfer function the file names (<a href="texture-compression.html#mips-color">texture compression</a>).</td></tr>
-  <tr><td>Decoding</td><td>by the format, before filtering</td><td>The same: the sampler decodes <samp>_SRGB</samp> textures. No shader calls the curve.</td></tr>
-  <tr><td>Mips</td><td>averaged in linear</td><td>Yes, for sRGB formats (see <a href="mipmaps-sampling.html#in-rasm">mipmaps</a>).</td></tr>
-  <tr><td>Factors</td><td>linear</td><td>glTF factors are linear and copied as they are. Hand-made materials start with white base color (<code>createMaterial</code>); a color typed in by hand must be linear.</td></tr>
-  <tr><td>Lighting</td><td>linear</td><td>Yes: <code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>.</td></tr>
-  <tr><td>HDR target</td><td>16-bit float, tone map in a final pass</td><td>The same: the scene passes draw into a <code>SCENE_COLOR_FORMAT</code> (<code>R16G16B16A16_SFLOAT</code>) target, and <code>Renderer::addToneMapPass</code> maps it to the swapchain in a pass of its own.</td></tr>
-  <tr><td>Tone mapping</td><td>exposure + a curve, before the encode</td><td>The camera's <code>exposure</code>, then AgX (<a href="tone-mapping.html#in-rasm">tone mapping</a>). Unlit materials and the clear color go through the same curve, so an unlit texture does not show its exact colors.</td></tr>
-  <tr><td>Output and encode</td><td>an _SRGB target encodes</td><td>The swapchain asks for <code>VK_FORMAT_B8G8R8A8_SRGB</code> with <code>VK_COLOR_SPACE_SRGB_NONLINEAR_KHR</code>, then for <code>VK_FORMAT_R8G8B8A8_SRGB</code>. The scene targets are float, with no curve; only the swapchain encodes. A headless engine draws into an <code>OffscreenSwapchain</code> of <code>R8G8B8A8_SRGB</code> images instead (<a href="headless-readback.html#in-rasm">headless rendering</a>).</td></tr>
-  <tr><td>Blending</td><td>in linear, by the _SRGB target</td><td>The <code>Transparent</code> pass blends in the float scene target, so in linear light.</td></tr>
-  <tr><td>UI colors</td><td>codes, meant to be blended as codes</td><td>Dear ImGui's colors are sRGB codes. The UI pass draws through the swapchain's <code>B8G8R8A8_UNORM</code> view (headless, the <code>OffscreenSwapchain</code> images' <code>R8G8B8A8_UNORM</code> view, <code>TextureDesc::encodedView</code>), which stores and blends the codes as they are; an sRGB texture in an image is encoded back to codes in <code>ui.slang</code>. Without the view (<code>D31</code>) the shader decodes the colors and the blend is in linear light. See <a href="immediate-mode-ui.html#blending">Immediate-mode UI</a>.</td></tr>
-  <tr><td>Debug views</td><td>show values, not light</td><td>A debug view (<code>Renderer::setDebugView</code>) writes display values (a normal as a color, a count) into <code>scene_hdr</code>. The tone map then draws <code>fragDebug</code> or <code>fragDebugHeat</code> in <code>shaders/passes/toneMap.slang</code>: no exposure, no curve, and <code>decodeSrgb</code> first, so the swapchain's encode gives back the value as it is.</td></tr>
-  <tr><td>Linear constants</td><td>clear colors are linear</td><td><code>Renderer::render</code> clears <code>scene_hdr</code> to <code>BACKGROUND_COLOR</code>, 0.018 linear, which then goes through the tone map. The same constant clears passes that draw straight to the swapchain, not tone mapped; the encode turns it into byte 36. The stats overlay's colors in <code>statsOverlay.slang</code> are linear too, and are not tone mapped.</td></tr>
+  <tr><th>Part</th><th>The rule</th></tr>
+  <tr><td>Images</td><td>The material slot picks the format. Base color and emissive get <code>R8G8B8A8_SRGB</code>. Normal, metallic-roughness and occlusion get <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> for a 16-bit image if the device can filter it. A 16-bit color image is loaded with 8 bits.</td></tr>
+  <tr><td><code>loadTexture</code></td><td>The caller names the kind of slot: <code>R8G8B8A8_SRGB</code> (the default) or <code>R8G8B8A8_UNORM</code>. Any other format is an error.</td></tr>
+  <tr><td>KTX2 files</td><td>The slot decides here too, not the file: <code>BC7_SRGB</code> for a color, <code>BC7_UNORM</code> for data (<a href="texture-compression.html#mips-color">texture compression</a>).</td></tr>
+  <tr><td>Window images</td><td>Vulkan asks for sRGB images and Metal's layer has them. D3D12 has UNORM memory with an sRGB view, and so has WebGPU where the surface allows it. All look like an sRGB swapchain to the renderer. Without a window, the images are <code>R8G8B8A8_SRGB</code> (<a href="headless-readback.html#in-rasm">headless rendering</a>).</td></tr>
+  <tr><td>Colors in buffers</td><td>Vertex colors, point colors and glyph colors are sRGB bytes in a buffer, so 8 bits are enough. A buffer has no format, so the shader decodes them (<code>decodeSrgb</code>).</td></tr>
+  <tr><td>The UI</td><td>Dear ImGui's colors are codes, and they are meant to be blended as codes. So the UI draws through a UNORM view of the window's image (<a href="immediate-mode-ui.html#blending">immediate-mode UI</a>). Without that view its blend is in linear light (<code>D31</code>).</td></tr>
+  <tr><td>Unlit materials</td><td>They go through exposure and the tone map like everything else. So an unlit texture does not show its exact colors.</td></tr>
+  <tr><td>Debug views</td><td>They show values, not light. The tone-map pass decodes them, so that the window's encode gives the same value back.</td></tr>
 </table>
 </div>
 
@@ -891,40 +956,35 @@ encode (linear light L → sRGB code s):
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>Formats</td><td><code>Format</code> in <code>include/rasm/types.h</code></td></tr>
-  <tr><td>glTF color vs data</td><td><code>AssetLoader::Impl::loadMaterial</code> (its texture upload, with an sRGB flag per texture) in <code>src/assets/material.cpp</code></td></tr>
-  <tr><td>Loading a texture file</td><td><code>AssetLoader::loadTexture</code> in <code>src/assets/texture.cpp</code>; its default format in <code>include/rasm/renderer.h</code></td></tr>
-  <tr><td>sRGB-correct mips</td><td><code>VulkanDevice::fillTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>Swapchain format</td><td><code>buildSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code>; headless, <code>OffscreenSwapchain::FORMAT</code> in <code>src/rhi/offscreenSwapchain.h</code></td></tr>
-  <tr><td>Lighting</td><td><code>shadePBR</code> in <code>shaders/lib/pbr.slang</code>; <code>shadeUnlit</code> in <code>shaders/lib/unlit.slang</code></td></tr>
-  <tr><td>Tone mapping</td><td><code>Renderer::addToneMapPass</code> in <code>src/renderer/toneMap.cpp</code>; the curve in <code>shaders/lib/agx.slang</code>, the debug views' display (<code>fragDebug</code>) in <code>shaders/passes/toneMap.slang</code></td></tr>
-  <tr><td>Hand-made textures, both kinds</td><td><code>createFilledTexture</code> calls in <code>examples/05_city/main.cpp</code></td></tr>
+  <tr><td>Formats</td><td><code>Format</code>, <code>SCENE_COLOR_FORMAT</code> in <code>include/rasm/types.h</code></td></tr>
+  <tr><td>Color or data, from a glTF slot</td><td><code>AssetLoader::Impl::loadMaterial</code> in <code>src/assets/materialImport.cpp</code>; the format in <code>src/assets/meshImport.cpp</code></td></tr>
+  <tr><td>Color or data, from a file</td><td><code>AssetLoader::loadTexture</code> in <code>src/assets/textureLoad.cpp</code>; <code>chooseKtxFormat</code> in <code>src/assets/ktxImage.cpp</code></td></tr>
+  <tr><td>Mips in linear light</td><td><code>buildMipChain</code> in <code>src/rhi/mipChain.cpp</code> (<a href="mipmaps-sampling.html#in-rasm">mipmaps</a>)</td></tr>
+  <tr><td>Exposure and tone map</td><td><code>Renderer::addToneMapPass</code> in <code>src/renderer/toneMap.cpp</code>; <code>shaders/passes/toneMap.slang</code>, <code>shaders/lib/agx.slang</code></td></tr>
+  <tr><td>Window images</td><td><code>buildSwapchain</code> in <code>src/rhi/vulkan/vulkanSwapchain.cpp</code>; <code>OffscreenSwapchain::FORMAT</code> in <code>src/rhi/offscreenSwapchain.h</code></td></tr>
+  <tr><td>Decoding in a shader</td><td><code>decodeSrgb</code>, <code>getVertexColor</code> in <code>shaders/lib/core.slang</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Normal, metallic-roughness and occlusion textures are UNORM (<code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image); color and emissive textures are <code>R8G8B8A8_SRGB</code>.</li>
-    <li>Shaders output linear color. Never apply the sRGB curve in a shader: the swapchain format encodes.</li>
-    <li>The swapchain must be an sRGB format; with a UNORM one, the image comes out too dark.</li>
-    <li>Tone map once, in the tone-map pass. Material shaders write unbounded linear light.</li>
-    <li>Material factors are linear. Convert a color from an sRGB color picker before storing it.</li>
+    <li>A texture for base color or emissive has an sRGB format. A texture for normals, metallic-roughness or occlusion has a UNORM format.</li>
+    <li>A scene shader writes linear color. The window's image encodes it.</li>
+    <li>Tone map once, in the tone-map pass. Material shaders may write values above 1.</li>
+    <li>Material factors and light colors are linear. Decode a color from a color picker before you store it.</li>
+    <li>RASM logs a warning when a Vulkan window has no sRGB format. Its image is then too dark.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>No automatic exposure and no output to HDR displays. The swapchain format is a request: vk-bootstrap is asked for <code>VK_FORMAT_B8G8R8A8_SRGB</code>, then for <code>VK_FORMAT_R8G8B8A8_SRGB</code>. A window that has neither gets a UNORM format, and its image is too dark: RASM logs a warning, but does not encode in the shader instead.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>IEC 61966-2-1:1999, <i>Default RGB colour space – sRGB</i>: the standard that defines the curve.</li>
-  <li>Larry Gritz and Eugene d'Eon, <i>The Importance of Being Linear</i>, in <i>GPU Gems 3</i> (2007), chapter 24.</li>
-  <li>Charles Poynton, <i>Digital Video and HD: Algorithms and Interfaces</i>, 2nd edition (2012): transfer functions and gamma.</li>
-  <li>Erik Reinhard and others, <i>Photographic Tone Reproduction for Digital Images</i>, SIGGRAPH 2002.</li>
-  <li>The Vulkan specification: "sRGB EOTF" in the chapter on formats, and the texel input and output operations.</li>
+  <li><a href="https://webstore.iec.ch/en/publication/6169">IEC 61966-2-1:1999</a>, the standard that defines sRGB (the page describes it; the text is sold), and <a href="https://www.w3.org/Graphics/Color/sRGB.html">A Standard Default Color Space for the Internet: sRGB</a> (1996), the free proposal before it.</li>
+  <li><a href="https://registry.khronos.org/DataFormat/specs/1.3/dataformat.1.3.html">Khronos Data Format Specification</a>: the sRGB transfer functions that Vulkan's <samp>_SRGB</samp> formats use.</li>
+  <li>The Vulkan specification: <a href="https://docs.vulkan.org/spec/latest/chapters/textures.html">image operations</a> (sRGB to linear before filtering) and <a href="https://docs.vulkan.org/spec/latest/chapters/framebuffer.html">the framebuffer</a> (blending in linear, then the encode).</li>
+  <li><a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html">glTF 2.0</a>, materials: which textures are sRGB and which are linear.</li>
+  <li>Larry Gritz and Eugene d'Eon, <a href="https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-24-importance-being-linear">The Importance of Being Linear</a>, <i>GPU Gems 3</i> (2007), chapter 24.</li>
+  <li>Erik Reinhard and others, <a href="https://www-old.cs.utah.edu/docs/techreports/2002/pdf/UUCS-02-001.pdf">Photographic Tone Reproduction for Digital Images</a> (2002).</li>
 </ul>
 
 </main>
