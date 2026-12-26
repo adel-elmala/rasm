@@ -41,7 +41,7 @@ int main(int argc, char **argv)
         .preferredBackend = rasm::Backend::VULKAN,
         .assetRoot = RASM_EXAMPLE_ASSET_ROOT,
         .shaderDir = RASM_EXAMPLE_SHADER_DIR,
-        .antiAliasing = rasm::AntiAliasing::MSAA_4X};
+        .antiAliasing = pageAntiAliasing(rasm::AntiAliasing::MSAA_4X)};
     applyExampleArgs(args, config);
     rasm::Engine engine(config);
     if (!engine.running())

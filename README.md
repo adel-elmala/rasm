@@ -102,7 +102,7 @@ Vulkan is the default backend. The others are build options, picked at run time 
 | Vulkan | on by default (`-DRASM_VULKAN=OFF` leaves it out) | A driver with Vulkan 1.4 |
 | Direct3D 12 | `-DRASM_D3D12=ON` | Windows, and a GPU with shader model 6.6, resource binding tier 3 and enhanced barriers |
 | Metal | `-DRASM_METAL=ON` | macOS 26 or newer on Apple silicon |
-| WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, a first page runs in Chrome, not yet in Safari |
+| WebGPU | `-DRASM_WEBGPU=ON` | Windows or macOS, through [Dawn](https://dawn.googlesource.com/dawn). In a browser, it runs in Chrome and Safari (tried on a Mac) |
 
 On a Mac, take Vulkan's driver KosmicKrisp from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or use Metal. RASM does not start on MoltenVK, so not on Intel Macs or an older macOS (`D89`).
 
@@ -245,7 +245,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 | Phase | What it brings |
 |---|---|
-| 8. In the browser | RASM on WebGPU from a link. A first test page runs in Chrome, not yet in Safari |
+| 8. In the browser | RASM on WebGPU from a link. The first pages run in Chrome and Safari |
 | 9. The viewer | A real application for point clouds on maps |
 | 10. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
 | 11. CAD | Section planes, part outlines, hidden-line drawings |

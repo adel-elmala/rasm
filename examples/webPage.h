@@ -138,6 +138,17 @@ inline void applyPage(rasm::EngineConfig& config, bool headless)
     config.nativeWindow.pixelHeight = static_cast<uint32_t>(size[3]);
 }
 
+// Safari 26 guards every loop and switch of a shader with a volatile variable, and a pixel shader that has one runs once
+// a sample under MSAA: example 21 takes 57 ms a frame there with 4x MSAA and 5 with TAA (P56).
+EM_JS(int, isSafari, (), { return /AppleWebKit/.test(navigator.userAgent) && !/Chrom(e|ium)/.test(navigator.userAgent) ? 1 : 0; });
+
+// The anti-aliasing an example asks for, or TAA in place of MSAA in Safari.
+inline rasm::AntiAliasing pageAntiAliasing(rasm::AntiAliasing wanted)
+{
+    const bool msaa = wanted == rasm::AntiAliasing::MSAA_2X || wanted == rasm::AntiAliasing::MSAA_4X || wanted == rasm::AntiAliasing::MSAA_8X;
+    return msaa && isSafari() ? rasm::AntiAliasing::TAA : wanted;
+}
+
 // Whether the file path under the asset root is there to load. In a page the first call starts to fetch it, and it is
 // also true when that failed: its load then fails too.
 inline bool assetReady(const char* path)
@@ -155,6 +166,7 @@ inline void waitForAsset(const char* path)
 }
 #else
 inline void setPageStatus(const char*) {}
+inline rasm::AntiAliasing pageAntiAliasing(rasm::AntiAliasing wanted) { return wanted; }
 inline bool assetReady(const char*) { return true; }
 inline void waitForAsset(const char*) {}
 #endif
