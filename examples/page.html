@@ -21,6 +21,8 @@ let missing = navigator.gpu ? "" : "WebGPU";
 #if ASYNCIFY == 2
 if (!("Suspending" in WebAssembly)) missing = "JSPI (WebAssembly.Suspending)"; // built with RASM_WEB_SUSPEND=JSPI
 #endif
+let firstError; // RASM's first error, the cause of those after it, without the log's time and level
+const keepError = (text) => { firstError ??= text.match(/\[(?:\x1b\[\w*)?(?:error|critical)(?:\x1b\[\w*)?\] (.*)/)?.[1]; };
 const stopped = (why) => { if (!missing) statusLine.textContent = "The program stopped: " + why; };
 if (missing) statusLine.textContent = "This browser has no " + missing + ".";
 addEventListener("error", (event) => stopped(event.message));
@@ -43,10 +45,10 @@ async function unpack(bytes) {
     return pack.subarray(0, size);
 }
 var Module = {
-    print: (text) => console.log(text),
-    printErr: (text) => console.warn(text),
+    print: (text) => { console.log(text); keepError(text); },
+    printErr: (text) => { console.warn(text); keepError(text); },
     onAbort: stopped,
-    onExit: () => stopped("the console says why."),
+    onExit: () => stopped(firstError ?? "the console says why."),
     preRun: [() => {
         if (missing) {
             Module.addRunDependency("gpu"); // never removed: the program does not start

@@ -111,7 +111,7 @@ namespace rasm::rhi
         const uint32_t samplers = PASS_SAMPLERS + 1 + PASS_CUBE_TEXTURES + MATERIAL_TEXTURES;
         if (layouts && (limits.maxSampledTexturesPerShaderStage < sampledTextures || limits.maxSamplersPerShaderStage < samplers))
         {
-            spdlog::error("WebGPU: tier B binds {} sampled textures and {} samplers per stage; this adapter has {} and {}.", sampledTextures, samplers,
+            spdlog::error("WebGPU: RASM needs {} sampled textures and {} samplers per shader stage; this device gives {} and {}.", sampledTextures, samplers,
                           limits.maxSampledTexturesPerShaderStage, limits.maxSamplersPerShaderStage);
             return false;
         }
