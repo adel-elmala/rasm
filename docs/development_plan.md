@@ -82,8 +82,8 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
 
   | | Chrome | Safari |
   |---|---|---|
-  | Draws the scene | yes | not yet: it refuses the shaders (`B57`, `B58`, and `D76`, fixed since). With all three worked around in the page, yes, with Chrome's image |
-  | A frame (limit 16.7 ms) | **2.0 ms**; 8.3 ms on the screen, its 120 Hz (24 ms before `P55`) | **54 ms** with the workarounds, 22 ms with the best changes tried (`P56`) |
+  | Draws the scene | yes | yes, with Chrome's image, since `B57`, `B58` and `D76` are fixed (in the test it refused the shaders) |
+  | A frame (limit 16.7 ms) | **2.0 ms**; 8.3 ms on the screen, its 120 Hz (24 ms before `P55`) | **5 ms** with TAA, 3 with no anti-aliasing; 57 with 4x MSAA, which Safari draws 20 times slower (`P56`) |
   | First download (limit 15 MB) | **2.7 MB** (JSPI) | **2.8 MB** (Asyncify) |
 
   | Question | Answer |
@@ -103,9 +103,9 @@ A mark belongs to the part it stands behind, not to the whole item. "All four ba
   - [x] The pages: examples 40, 24 and 28 with the visitor's mouse, 8.3 ms a frame in Chrome on the owner's Mac (its screen's 120 Hz), 15 for the point cloud, and `tools/web_site.py`, which puts them together.
   - [ ] Published with the docs, and linked from the README.
 - [ ] Safari:
-  - [ ] The shaders it refuses: push constants (`B57`) and variables (`B58`).
+  - [x] The shaders it refused: push constants (`B57`) and variables (`B58`), rewritten in the WGSL that Slang gives.
   - [x] Storage images without the tier 2 feature (`D76`): a shader only writes them, and the one image a pass reads is a sampled texture.
-  - [ ] A frame within the limit: the material's reads (`P56`).
+  - [x] A frame within the limit: 5 ms. The slow part was MSAA, so the example pages use TAA in Safari (`P56`). The three live pages draw there, the map in 8 ms a frame, the model in 3 and the point cloud in 24.
 - [ ] Binding counts that follow the adapter (`D79`), for browsers and GPUs with fewer than 39 sampled textures.
 
 **Done when:** the README's first link opens a live scene in Chrome and Safari on the Mac, or the decision to stop is written here with its reasons.
