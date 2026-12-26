@@ -143,6 +143,8 @@ Every example can also run without a window and save a frame as a PNG:
 ./build/x64-debug/examples/02_gltf --headless --frames 120 --out frame.png
 ```
 
+**Have a LiDAR scan of your own?** `./build/x64-debug/apps/viewer/rasm_viewer scan.laz` opens it, or drop the file on its window. The viewer is [just starting](apps/viewer/README.md).
+
 ## Using RASM in your project
 
 Install RASM, then find it with CMake:

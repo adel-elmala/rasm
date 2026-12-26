@@ -206,20 +206,24 @@ TEST_CASE("loadPointCloud refuses a file that is not LAS, an unknown format and 
     rasm::AssetLoader loader(renderer, {.loadThreads = 1});
     rasm::PointCloudData cloud;
     CHECK_FALSE(loader.loadPointCloud((std::filesystem::temp_directory_path() / "rasm_missing.las").string(), cloud));
+    CHECK(cloud.error == "it cannot be read");
     const std::vector<TestPoint> points = makePoints(true);
     std::vector<uint8_t> bytes = writeLas({.format = 1}, points);
     std::vector<uint8_t> broken = bytes;
     broken[0] = 'X';
     const std::string notLas = writeFile("notlas.las", broken);
     CHECK_FALSE(loader.loadPointCloud(notLas, cloud));
+    CHECK(cloud.error == "it is not a LAS file (no LASF signature)");
     broken = bytes;
     broken[104] = 11;
     const std::string unknown = writeFile("format11.las", broken);
     CHECK_FALSE(loader.loadPointCloud(unknown, cloud));
+    CHECK(cloud.error == "point format 11 is unknown (0 to 10 are)");
     broken = bytes;
     broken.resize(broken.size() - 100);
     const std::string cut = writeFile("cut.las", broken);
     CHECK_FALSE(loader.loadPointCloud(cut, cloud));
+    CHECK(cloud.error.starts_with("it ends before"));
     CHECK(cloud.positions.empty());
     for (const std::string &path : {notLas, unknown, cut})
         std::filesystem::remove(path);

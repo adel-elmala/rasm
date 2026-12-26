@@ -299,6 +299,19 @@ jobs:
           test "${PIPESTATUS[0]}" = 0
           if grep -E "\[(ERROR|WARNING): Validation\]" $dir/c_ui.log; then exit 1; fi
 
+      # The viewer (apps/viewer) opens the scan that example 29 writes, and says why it cannot open a file that is no scan.
+      - name: Viewer on lavapipe
+        if: ${{ !cancelled() && steps.lavapipe.outcome == 'success' && matrix.tests == 'vulkan' }}
+        run: |
+          dir=build/${{ matrix.release }}
+          log=$dir/apps/viewer/viewer.log
+          $dir/examples/29_point_streaming --points 300000 --headless --frames 2 --out $dir/apps/viewer/scan.png
+          $dir/apps/viewer/rasm_viewer $dir/examples/29_point_streaming_scan.las --backend vulkan --headless --wait-for-loads --frames 5 --out $dir/apps/viewer/viewer.png 2>&1 | tee $log
+          test "${PIPESTATUS[0]}" = 0
+          if grep -E "\[error\]|\[(ERROR|WARNING): Validation\]" $log; then exit 1; fi
+          if $dir/apps/viewer/rasm_viewer README.md --backend vulkan --headless --wait-for-loads --frames 2 --out $dir/apps/viewer/none.png > $log 2>&1; then exit 1; fi
+          grep -q "it is not a LAS file" $log
+
       # A renderer built without Slang (-DRASM_SLANG=OFF), and without Tracy, as a shipped one, draws from the shader pack the release build cooked
       # (examples/cooked/shaders.spirv.rpak): no shader is compiled, and its frames are the release build's own, byte for byte.
       # Then from the pack alone (--shader-pack-only), with the shaders/ folder gone, as a game that ships no .slang file:

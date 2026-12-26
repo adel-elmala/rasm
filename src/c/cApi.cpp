@@ -361,6 +361,7 @@ namespace rasm::c
         static_assert(RASM_INPUT_EVENT_TYPE_TEXT == asNumber(InputEventType::TEXT));
         static_assert(RASM_INPUT_EVENT_TYPE_FOCUS == asNumber(InputEventType::FOCUS));
         static_assert(RASM_INPUT_EVENT_TYPE_WINDOW_CLOSE == asNumber(InputEventType::WINDOW_CLOSE));
+        static_assert(RASM_INPUT_EVENT_TYPE_FILE_DROP == asNumber(InputEventType::FILE_DROP));
         static_assert(RASM_KEY_MOD_SHIFT == KEY_MOD_SHIFT && RASM_KEY_MOD_CTRL == KEY_MOD_CTRL && RASM_KEY_MOD_ALT == KEY_MOD_ALT && RASM_KEY_MOD_SUPER == KEY_MOD_SUPER);
         static_assert(RASM_VIEW_TOGGLE_DEFAULT == asNumber(ViewToggle::DEFAULT) && RASM_VIEW_TOGGLE_OFF == asNumber(ViewToggle::OFF) && RASM_VIEW_TOGGLE_ON == asNumber(ViewToggle::ON));
         static_assert(RASM_CAMERA_CONTROLLER_TYPE_TRACK_BALL == asNumber(CameraController::Type::TRACK_BALL));
@@ -1001,7 +1002,7 @@ namespace rasm::c
     }
     bool checkInputEvent(const rasm_input_event &event, const char *function)
     {
-        return checkEnum(event.type, RASM_INPUT_EVENT_TYPE_WINDOW_CLOSE + 1, function, "event->type") && checkEnum(event.key, RASM_KEY_COUNT, function, "event->key") &&
+        return checkEnum(event.type, RASM_INPUT_EVENT_TYPE_FILE_DROP + 1, function, "event->type") && checkEnum(event.key, RASM_KEY_COUNT, function, "event->key") &&
                checkEnum(event.physical_key, RASM_KEY_COUNT, function, "event->physical_key") && checkEnum(event.button, RASM_MOUSE_BUTTON_FORWARD + 1, function, "event->button") &&
                checkEnum(event.modifiers, (RASM_KEY_MOD_SUPER << 1), function, "event->modifiers");
     }
@@ -1044,7 +1045,8 @@ namespace rasm::c
                 .y = event.y,
                 .codepoint = event.codepoint,
                 .dx = event.dx,
-                .dy = event.dy};
+                .dy = event.dy,
+                .path = event.path != nullptr ? event.path : ""};
     }
 
     rasm_input_event toC(const InputEvent &event)
@@ -1062,7 +1064,8 @@ namespace rasm::c
                 .y = event.y,
                 .codepoint = event.codepoint,
                 .dx = event.dx,
-                .dy = event.dy};
+                .dy = event.dy,
+                .path = event.path.empty() ? nullptr : event.path.c_str()};
     }
 
     CameraInput toCpp(const rasm_camera_input &input)

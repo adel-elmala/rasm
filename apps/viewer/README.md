@@ -2,7 +2,14 @@
 
 Open a LiDAR scan, see where it is on the map, measure it, and send what you see.
 
-*Status: this page says what the viewer will be. There is no code yet.*
+*Status: started. The desktop app opens a LAS or LAZ file, sorts it in memory, and shows it by its own colors or by height. The rest of this page is what it will be.*
+
+```sh
+cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
+./build/macOS-release/apps/viewer/rasm_viewer scan.laz          # or start it alone and drop a file on it
+```
+
+Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back.
 
 ## Who it is for
 

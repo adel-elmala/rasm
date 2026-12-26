@@ -988,6 +988,7 @@ struct PointCloudData
     uint32_t                    pointFormat     = 0;
     uint32_t                    versionMinor    = 0;
     bool                        compressed      = false;
+    std::string                 error;
 };</pre>
   <div class="body">
     <dl>
@@ -996,6 +997,7 @@ struct PointCloudData
       <dt>colors</dt><dd>Empty for a format without color.</dd>
       <dt>boundsMin, boundsMax</dt><dd>The header's, turned like the points.</dd>
       <dt>pointFormat, versionMinor, compressed</dt><dd>The file's point format (0 to 10), its LAS 1.<var>x</var> version, and LAZ.</dd>
+      <dt>error</dt><dd>Why <code>loadPointCloud</code> returned false, in words a program can show; the log has the same text. Empty when the file was read.</dd>
     </dl>
   </div>
 </div>

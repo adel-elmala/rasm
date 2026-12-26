@@ -151,7 +151,7 @@ def main():
     args = parser.parse_args()
 
     build = os.path.join(ROOT, "build", PRESET + "-package")
-    run(["cmake", "--preset", PRESET, "-B", build, "-DRASM_EXAMPLE_PORTABLE=ON", "-DRASM_TRACY=OFF", "-DRASM_BUILD_TESTS=OFF"] + BACKENDS)
+    run(["cmake", "--preset", PRESET, "-B", build, "-DRASM_EXAMPLE_PORTABLE=ON", "-DRASM_TRACY=OFF", "-DRASM_BUILD_TESTS=OFF", "-DRASM_BUILD_VIEWER=OFF"] + BACKENDS)
     run(["cmake", "--build", build])
 
     name = "rasm-examples-%s-%s" % (args.version, SYSTEM)
