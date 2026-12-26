@@ -654,7 +654,7 @@ uint findStorageSlot(uint index)
 
 // The sample call c(texture, sampler) on the slot's texture; 0 for no slot. The cases break instead of returning: the
 // Tint in Chrome puts a test of a volatile variable around every return in a switch, which the Metal compiler cannot
-// remove. With 27 of them at each sample call, the scene's pixels took 11 times as long in Chrome on an M4 Pro (P55).
+// remove. With 28 of them at each sample call, the scene's pixels took 11 times as long in Chrome on an M4 Pro (P55).
 #define PASS_TEXTURE_SWITCH(slot, c)                                                                                    \
     float4 picked = float4(0.0);                                                                                        \
     switch (slot)                                                                                                       \

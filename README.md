@@ -244,7 +244,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 
 | Phase | What it brings |
 |---|---|
-| 8. In the browser | RASM on WebGPU from a link, if a first test shows it works well enough |
+| 8. In the browser | RASM on WebGPU from a link. A first test page runs in Chrome, not yet in Safari |
 | 9. The viewer | A real application for point clouds on maps |
 | 10. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
 | 11. CAD | Section planes, part outlines, hidden-line drawings |
