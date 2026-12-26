@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Struct Layout Rules · RASM</title>
-<meta name="description" content="How the CPU and the GPU agree on the bytes of a struct: size, alignment and offsets, C++ padding, the std140, std430 and scalar layouts byte by byte, vec3 and matrix traps, push constant limits, and the checks that catch a mismatch, and how RASM does it.">
-<meta name="rasm-sources" content="src/renderer/uberMaterialTypes.h shaders/lib/core.slang src/renderer/shaderCompiler.cpp src/renderer/shaderCompiler.h src/renderer/geometryPool.cpp src/renderer/statsOverlay.cpp src/rhi/renderContext.cpp src/rhi/vulkan/vulkanDevice.cpp include/rasm/types.h include/rasm/mesh.h include/rasm/light.h tools/compile-shaders.bat .claude/skills/gpu-struct-sync/SKILL.md">
+<meta name="description" content="How the CPU and the GPU agree on the bytes of a struct: size, alignment, offset and padding, the C++, std140, std430 and scalar layouts byte by byte, the 16-byte rows of constant buffers, what goes wrong, the checks that catch a mismatch, and how RASM does it.">
+<meta name="rasm-sources" content="src/renderer/uberMaterialTypes.h shaders/lib/core.slang shaders/lib/gpuPtr.slang src/renderer/shaderCompiler.cpp src/renderer/slangCompiler.cpp src/renderer/geometryPool.cpp src/rhi/vulkan/vulkanDevice.cpp include/rasm/types.h include/rasm/mesh.h tests/gpuPtrTests.cpp .claude/skills/gpu-struct-sync/SKILL.md">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -31,25 +31,30 @@
 
 <p class="eyebrow">GPU data</p>
 <h1>Struct layout rules</h1>
-<p class="lead">The CPU writes a struct into a buffer, and a shader reads it. Two different compilers decide where each field goes, and they must agree on every byte. This page explains the rules each side uses, where they differ, and how to check that they match. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">The CPU writes a struct into a buffer, and a shader reads it. Two compilers decide where each field goes, and they must agree on every byte. This page explains the rules each side uses, where they differ, and how to check that they match. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> At which byte does each field of a struct sit, in C++ and in a shader?</p>
+  <p><b>Read first</b> <a href="gpu-memory.html">GPU memory and uploads</a> (how the CPU's bytes reach a buffer). You should know what a struct is in C++.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>Every type has a <b>size</b> and an <b>alignment</b>. A field goes at the next offset that is a multiple of its alignment; the gap before it is <b>padding</b>.</li>
-    <li>C++ aligns each type to its own size (a <var>float</var> to 4, a <var>double</var> to 8). A <var>vec3</var> of floats is 12 bytes, aligned to 4.</li>
-    <li>GPU languages have several rule sets. <b>std140</b> aligns a <var>vec3</var> to 16 and pads arrays to 16. <b>std430</b> drops the array padding. <b>scalar</b> aligns everything to its scalar, like C++.</li>
-    <li>The same struct can be 112, 96 or 72 bytes depending on the rules. A mismatch does not crash; the shader just reads the wrong bytes.</li>
-    <li>Check it: <var>static_assert</var> the C++ offsets, and compare them with the shader compiler's reflection at startup.</li>
+    <li>Every type has a <b>size</b> and an <b>alignment</b>. A field goes to the next offset that is a multiple of its alignment. The gap before it is <b>padding</b>.</li>
+    <li>C++ aligns three floats to 4 bytes. Shader languages often align them to 16.</li>
+    <li>Shaders have several rule sets. <b>std140</b> pads the most, <b>std430</b> less, and <b>scalar</b> gives the layout of C++.</li>
+    <li>The same five fields take 112, 96 or 72 bytes. A mismatch gives no error: the shader reads the wrong bytes.</li>
+    <li>So check it: pin the C++ offsets in the build, and compare them with the ones the shader compiler reports.</li>
   </ul>
 </div>
 
 <h2 id="problem"><span class="n">1</span>The problem: two compilers, one buffer</h2>
 
-<p>A C++ compiler lays out the CPU struct. A shader compiler lays out the GPU struct. Nothing connects the two. The bytes in the buffer are whatever the CPU wrote; the shader reads each field at the offset <i>its</i> compiler chose.</p>
+<p>A C++ compiler lays out the CPU struct. A shader compiler lays out the GPU struct. Nothing connects the two. The buffer holds the bytes the CPU wrote, and the shader reads each field at the offset that <i>its</i> compiler chose. Here <var>b</var> is a <var>float3</var>: three floats, called <var>vec3</var> in GLSL and in many math libraries.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 152" role="img" aria-label="The CPU writes a struct of a float and a vec3 with the vec3 at offset 4. The shader expects the vec3 at offset 16. It reads bytes 16 to 28, which belong to the next field, so it sees wrong values without any error.">
+  <svg viewBox="0 0 760 152" role="img" aria-label="The CPU writes a struct of a float and a float3 with the float3 at offset 4. The shader expects the float3 at offset 16. It reads bytes 16 to 28, which belong to the next field, so it sees wrong values without any error.">
     <text x="20" y="28" class="title t-cpu">CPU writes (C++)</text>
     <rect x="160" y="12" width="40" height="30" rx="2" class="cpu"/><text x="180" y="32" class="mid small">a</text>
     <rect x="200" y="12" width="120" height="30" rx="2" class="cpu"/><text x="260" y="32" class="mid small">b = (1, 2, 3)</text>
@@ -57,7 +62,7 @@
     <rect x="360" y="12" width="160" height="30" rx="2" class="cpu"/><text x="440" y="32" class="mid small">next fields …</text>
     <text x="160" y="58" class="mid mono small">0</text><text x="200" y="58" class="mid mono small">4</text><text x="320" y="58" class="mid mono small">16</text><text x="360" y="58" class="mid mono small">20</text>
 
-    <text x="20" y="110" class="title t-shader">shader reads (std430)</text>
+    <text x="20" y="110" class="title t-shader">shader (std430)</text>
     <rect x="160" y="94" width="40" height="30" rx="2" class="shader"/><text x="180" y="114" class="mid small">a</text>
     <rect x="200" y="94" width="120" height="30" rx="2" class="ghost"/><text x="260" y="114" class="mid small t-faint">padding</text>
     <rect x="320" y="94" width="120" height="30" rx="2" class="bad"/><text x="380" y="114" class="mid small t-bad">b ?</text>
@@ -66,16 +71,17 @@
     <text x="540" y="110" class="small t-bad">b is read from bytes 16–28:</text>
     <text x="540" y="126" class="small t-bad">c and the next field</text>
   </svg>
-  <figcaption>Scale: 10 px per byte. The most common layout bug: a three-component vector after a scalar. C++ puts it at 4, std140 and std430 put it at 16.</figcaption>
+  <figcaption>Scale: 10 px per byte. The C++ compiler puts <var>b</var> at byte 4. The shader compiler, with the rules called std430, puts it at byte 16.</figcaption>
 </figure>
 
 <div class="callout warn">
   <strong>No error, no crash</strong>
-  <p>The shader's <var>b</var> is (<var>c</var>, next, next). The values are real floats from the wrong place, so there is no error and no crash. The picture is simply wrong, or, if a pointer field moves, the GPU follows a garbage address and the device is lost.</p>
+  <p>The shader's <var>b</var> holds <var>c</var> and the next two values. They are real floats from the wrong place, so nothing fails, and the picture is wrong. If a <a href="device-addresses.html">GPU address</a> moves, it is worse: the GPU follows a garbage address, and the device can be lost.</p>
 </div>
+
 <h2 id="terms"><span class="n">2</span>Size, alignment and offset</h2>
 
-<p>Every layout rule set, CPU or GPU, uses the same algorithm. Only the numbers in it differ. Here are its five words, on an array of a struct with a <var>float</var> <var>a</var> and a <var>double</var> <var>b</var>:</p>
+<p>Every rule set, on the CPU and on the GPU, uses the same algorithm. Only its numbers differ. Here are its words, on an array of a struct with a <var>float</var> <var>a</var> and a <var>double</var> <var>b</var>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 200" role="img" aria-label="Two array elements of a struct, drawn as bytes. In each, a takes bytes 0 to 4, then 4 bytes of padding, then b takes bytes 8 to 16. The offset of b is 8, its size is 8, and the stride from one element to the next is 16.">
@@ -98,16 +104,8 @@
   </svg>
   <figcaption>Scale: 20 px per byte. Dashed boxes are padding.</figcaption>
 </figure>
-<div class="table-wrap">
-<table>
-  <tr><th>Word</th><th>Meaning</th></tr>
-  <tr><td><b>size</b></td><td>how many bytes the value takes</td></tr>
-  <tr><td><b>alignment</b></td><td>its offset must be a multiple of this number</td></tr>
-  <tr><td><b>offset</b></td><td>where the field starts, from the start of the struct</td></tr>
-  <tr><td><b>padding</b></td><td>unused bytes added so the next field is aligned, or so the struct size is</td></tr>
-  <tr><td><b>stride</b></td><td>the distance from one array element to the next</td></tr>
-</table>
-</div>
+
+<p>The algorithm walks over the fields. It rounds the offset up before each field, and rounds the size up at the end:</p>
 
 <pre><code class="lang-text">offset = 0
 maxAlign = 1
@@ -119,11 +117,11 @@ for each field:
 structSize  = roundUp(offset, maxAlign)          // padding at the end
 structAlign = maxAlign</code></pre>
 
-<p><var>roundUp</var>(<var>x</var>, <var>a</var>) is the smallest multiple of <var>a</var> that is ≥ <var>x</var>. The padding at the end makes the size a multiple of the alignment, so that in an array every element is aligned too: the array stride is the struct size.</p>
+<p><var>roundUp</var>(<var>x</var>, <var>a</var>) is the smallest multiple of <var>a</var> that is not below <var>x</var>: <var>roundUp</var>(4, 8) = 8. The rounding at the end is for arrays. The <b>stride</b>, from one element to the next, is the struct's size, so every element is aligned like the first.</p>
 
 <h2 id="cpp"><span class="n">3</span>C++ layout</h2>
 
-<p>On every desktop platform, C++ aligns each scalar to its size: <var>int32_t</var> and <var>float</var> to 4, <var>double</var>, <var>int64_t</var> and pointers to 8. A struct aligns to its largest member. Order matters: the same fields can need more or less padding.</p>
+<p>On desktop platforms C++ aligns each number to its own size: a <var>float</var> to 4, a <var>double</var> and a pointer to 8. A struct aligns to its largest member. So the order of the fields matters:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 168" role="img" aria-label="A struct of a float, a double and an int is 24 bytes: 4 bytes of padding after the float and 4 at the end. The same fields with the double first is 16 bytes, with no padding.">
@@ -143,60 +141,71 @@ structAlign = maxAlign</code></pre>
     <rect x="372" y="106" width="64" height="34" rx="2" class="cpu"/><text x="404" y="128" class="mid small">int</text>
     <text x="180" y="156" class="mid mono small">0</text><text x="308" y="156" class="mid mono small">8</text><text x="372" y="156" class="mid mono small">12</text><text x="436" y="156" class="mid mono small">16</text>
   </svg>
-  <figcaption>Scale: 16 px per byte. The end padding of the first struct is there so that a second element of an array starts at 24, a multiple of 8. Sorting fields from the biggest alignment to the smallest removes most padding. It does not change what the fields mean, only where they are.</figcaption>
+  <figcaption>Scale: 16 px per byte. The padding at the end keeps the <var>double</var> of the next array element at a multiple of 8. Fields sorted from the biggest alignment to the smallest need the least padding.</figcaption>
 </figure>
 
-<p>Math libraries follow the same rules. In <var>glm</var> (by default):</p>
+<p>The vectors of a math library are structs of floats. By default they align to 4: a <var>float3</var> is 12 bytes, a <var>float4</var> 16, a 3 × 3 matrix 36. Some libraries have an option that aligns them to 16 for SIMD, and that moves every field after them.</p>
 
-<div class="stats">
-  <div><b>12 bytes</b><span>a <var>vec3</var>: three floats, aligned to 4</span></div>
-  <div><b>36 bytes</b><span>a <var>mat3</var>: three <var>vec3</var> columns</span></div>
-  <div><b>16 bytes</b><span>a <var>vec4</var>: also aligned to only 4</span></div>
-</div>
-
-<p>Some libraries (and glm with special options) align <var>vec4</var>, or even <var>vec3</var>, to 16 for SIMD; that changes every offset after them.</p>
-
-<p>The C++ side can be pinned with checks the compiler runs:</p>
-
-<pre><code>struct Light
-{
-    glm::vec3 position;
-    float intensity;
-};
-
-static_assert(sizeof(Light) == 16);
-static_assert(offsetof(Light, intensity) == 12);</code></pre>
+<p>Some C++ types have no fixed size: <var>long</var>, <var>size_t</var> and a plain <var>enum</var> depend on the platform or the compiler. In a shared struct, use <var>uint32_t</var>, <var>int32_t</var> and <var>uint64_t</var>, and give each enum its type.</p>
 
 <h2 id="gpu-layouts"><span class="n">4</span>GPU layouts: std140, std430, scalar</h2>
 
-<p>Vulkan GLSL and SPIR-V know three rule sets for buffer memory. They differ in two places: how a three-component vector aligns, and whether arrays and structs are rounded up to 16 bytes.</p>
+<p>Vulkan has three rule sets for the memory of a buffer. They differ in two places: where a <var>float3</var> may start, and how far apart the elements of an array are.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="std140: b, after a float, starts at byte 16. The second float of an array starts at byte 16 too.">
+      <text x="20" y="16" class="small">float a; float3 b;</text>
+      <rect x="20" y="22" width="28" height="24" class="mem"/><text x="34" y="39" class="mid small">a</text><rect x="48" y="22" width="84" height="24" class="ghost"/><rect x="132" y="22" width="84" height="24" class="mem"/><text x="174" y="39" class="mid small">b</text><text x="132" y="60" class="mid mono small">16</text>
+      <text x="20" y="80" class="small">float x[2];</text>
+      <rect x="20" y="86" width="28" height="24" class="mem"/><text x="34" y="103" class="mid small">x0</text><rect x="48" y="86" width="84" height="24" class="ghost"/><rect x="132" y="86" width="28" height="24" class="mem"/><text x="146" y="103" class="mid small">x1</text><rect x="160" y="86" width="56" height="24" class="ghost"/><text x="132" y="124" class="mid mono small">16</text>
+    </svg>
+    <h4>std140</h4>
+    <p>Both start at a multiple of 16. GLSL uses it for uniform buffers.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="std430: b, after a float, starts at byte 16. The second float of an array starts at byte 4.">
+      <text x="20" y="16" class="small">float a; float3 b;</text>
+      <rect x="20" y="22" width="28" height="24" class="mem"/><text x="34" y="39" class="mid small">a</text><rect x="48" y="22" width="84" height="24" class="ghost"/><rect x="132" y="22" width="84" height="24" class="mem"/><text x="174" y="39" class="mid small">b</text><text x="132" y="60" class="mid mono small">16</text>
+      <text x="20" y="80" class="small">float x[2];</text>
+      <rect x="20" y="86" width="28" height="24" class="mem"/><text x="34" y="103" class="mid small">x0</text><rect x="48" y="86" width="28" height="24" class="mem"/><text x="62" y="103" class="mid small">x1</text><text x="48" y="124" class="mid mono small">4</text>
+    </svg>
+    <h4>std430</h4>
+    <p>Arrays are tight, but a <var>float3</var> still moves to 16. GLSL uses it for storage buffers and push constants.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="scalar: b, after a float, starts at byte 4. The second float of an array starts at byte 4.">
+      <text x="20" y="16" class="small">float a; float3 b;</text>
+      <rect x="20" y="22" width="28" height="24" class="mem"/><text x="34" y="39" class="mid small">a</text><rect x="48" y="22" width="84" height="24" class="mem"/><text x="90" y="39" class="mid small">b</text><text x="48" y="60" class="mid mono small">4</text>
+      <text x="20" y="80" class="small">float x[2];</text>
+      <rect x="20" y="86" width="28" height="24" class="mem"/><text x="34" y="103" class="mid small">x0</text><rect x="48" y="86" width="28" height="24" class="mem"/><text x="62" y="103" class="mid small">x1</text><text x="48" y="124" class="mid mono small">4</text>
+    </svg>
+    <h4>scalar</h4>
+    <p>Every value aligns to one number of it, as in C++. A shader compiler has an option for it.</p>
+  </div>
+</div>
+
+<p>The numbers for each type:</p>
 
 <div class="table-wrap">
 <table>
   <tr><th>Type</th><th>std140</th><th>std430</th><th>scalar</th></tr>
   <tr><td><var>float</var>, <var>int</var>, <var>uint</var></td><td>size 4, align 4</td><td>size 4, align 4</td><td>size 4, align 4</td></tr>
-  <tr><td><var>vec2</var></td><td>size 8, align 8</td><td>size 8, align 8</td><td>size 8, align <b>4</b></td></tr>
-  <tr><td><var>vec3</var></td><td>size 12, align <b>16</b></td><td>size 12, align <b>16</b></td><td>size 12, align <b>4</b></td></tr>
-  <tr><td><var>vec4</var></td><td>size 16, align 16</td><td>size 16, align 16</td><td>size 16, align <b>4</b></td></tr>
-  <tr><td>array of <var>T</var></td><td>stride and align rounded up to <b>16</b></td><td>stride = size of <var>T</var> (rounded to its align)</td><td>stride = size of <var>T</var></td></tr>
+  <tr><td><var>float2</var></td><td>size 8, align 8</td><td>size 8, align 8</td><td>size 8, align <b>4</b></td></tr>
+  <tr><td><var>float3</var></td><td>size 12, align <b>16</b></td><td>size 12, align <b>16</b></td><td>size 12, align <b>4</b></td></tr>
+  <tr><td><var>float4</var></td><td>size 16, align 16</td><td>size 16, align 16</td><td>size 16, align <b>4</b></td></tr>
+  <tr><td>64-bit number, address</td><td>size 8, align 8</td><td>size 8, align 8</td><td>size 8, align 8</td></tr>
+  <tr><td>array of <var>T</var></td><td>stride and align rounded up to <b>16</b></td><td>stride = size of <var>T</var>, rounded up to its align</td><td>the same as std430</td></tr>
   <tr><td>struct</td><td>align = largest member, rounded up to <b>16</b></td><td>align = largest member</td><td>align = largest member</td></tr>
-  <tr><td>matrix (column-major)</td><td>an array of column vectors: <var>mat3</var> = 3 × 16 = 48 bytes</td><td>the same: <var>mat3</var> = 48 bytes</td><td>3 × 12 = 36 bytes</td></tr>
-  <tr><td>64-bit (<var>uint64_t</var>, <var>double</var>, a pointer)</td><td>size 8, align 8</td><td>size 8, align 8</td><td>size 8, align 8</td></tr>
+  <tr><td><var>float3x3</var>, by columns</td><td>an array of 3 <var>float3</var>: 48 bytes</td><td>48 bytes</td><td><b>36</b> bytes</td></tr>
 </table>
 </div>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Rule set</th><th>Where it is used</th></tr>
-  <tr><td><b>std140</b></td><td>The oldest. The default for uniform buffers in GLSL. Wastes the most space.</td></tr>
-  <tr><td><b>std430</b></td><td>The default for storage buffers and push constants in Vulkan GLSL.</td></tr>
-  <tr><td><b>scalar</b></td><td>Needs the Vulkan feature <var>scalarBlockLayout</var> (core in 1.2 as an optional feature, required since 1.4). Can be turned on per block, or for a whole shader by a compiler option. Closest to C++.</td></tr>
-</table>
-</div>
+<p>In Vulkan, scalar layout is a feature of the device, <var>scalarBlockLayout</var>. Vulkan 1.4 requires it.</p>
 
-<h2 id="example"><span class="n">5</span>One struct, three layouts</h2>
+<h2 id="example"><span class="n">5</span>Worked example: one struct, three layouts</h2>
 
-<p>Here is one struct, laid out under all three rule sets. <var>d</var> is an array of two <var>vec2</var>; <var>m</var> is a 3 × 3 matrix stored as three columns (c0, c1, c2).</p>
+<p>The struct has 72 bytes of data: 4 + 12 + 4 + 16 + 36. The matrix <var>m</var> is stored as three columns, c0, c1 and c2.</p>
 
 <pre><code class="lang-slang">struct Example
 {
@@ -294,10 +303,10 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
     <text x="276" y="272" class="mid mono small">36</text>
     <text x="492" y="272" class="mid mono small">72</text>
   </svg>
-  <figcaption>Scale: 6 px per byte. Dashed boxes are padding. The same five fields: 112, 96 or 72 bytes. Only the scalar layout matches what a C++ compiler makes from the same struct: the C++ struct with glm's default <var>vec3</var> and <var>mat3</var> is exactly the scalar row.</figcaption>
+  <figcaption>Scale: 6 px per byte. Dashed boxes are padding. The scalar row is also what a C++ compiler makes from the same fields.</figcaption>
 </figure>
 
-<p>Click through the std430 row, field by field, with the algorithm of section 2.</p>
+<p>Go through the std430 row field by field, with the algorithm of <a href="#terms">section 2</a>:</p>
 
 <div class="stepper">
   <div class="step">
@@ -332,7 +341,7 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
       <text x="40" y="156">b is a float3: size 12, but align 16 in std430. offset = roundUp(4, 16) = 16.</text>
       <text x="40" y="178">Bytes 4 to 16 become padding. Next free byte: 28. maxAlign = 16.</text>
     </svg>
-    <p>The only padding between fields in this struct: 12 bytes before <var>b</var>.</p>
+    <p>This is where C++ and std430 part: C++ puts <var>b</var> at 4.</p>
   </div>
   <div class="step">
     <h4>3. c: float</h4>
@@ -459,11 +468,12 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
       <text x="40" y="156">maxAlign is 16 (from b and m). structSize = roundUp(96, 16) = 96.</text>
       <text x="40" y="178">No padding at the end. In an array, element 1 starts at 96.</text>
     </svg>
-    <p>The size is 96. The C++ struct is 72, so the two sides disagree from <var>b</var> on.</p>
+    <p>The size is 96: 72 bytes of data and 24 of padding, 12 before <var>b</var> and 4 after each column.</p>
   </div>
 </div>
 
-<p>Now try it yourself. The picture below runs the same algorithm twice on these five fields: with the C++ rules, and with the shader rules you pick.</p>
+
+<p>The lab starts with this result. It runs the algorithm twice on the five fields: with the C++ rules, and with the shader rules you pick.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>where C++ writes a field</span>
@@ -473,129 +483,55 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
 </div>
 
 <figure class="lab" data-lab="layout-rules" data-title="Lay out the struct">
-  <figcaption>In std430, move the fields until only <var>m</var> is wrong (hint: put a <var>float</var> right after the <var>float3</var>). Then pick scalar: every order matches C++, with no padding.</figcaption>
+  <figcaption>Click a field to move it, and watch which fields turn green. A <var>float</var> right after a <var>float3</var> fills its 16 bytes.</figcaption>
 </figure>
 
-<h2 id="traps"><span class="n">6</span>The usual traps</h2>
+<h2 id="other-apis"><span class="n">6</span>Other APIs, other rules</h2>
 
-<p>Four traps you can see in the bytes. Blue is the C++ struct, purple is what the shader expects.</p>
+<p>The constant buffer of Direct3D has a rule of its own. It is a stack of 16-byte rows. A vector may not cross into the next row, and each array element starts a new row:</p>
 
-<div class="vgrid two">
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Two vec3 in a row. In C++ the second starts at byte 12. In std430 there are 4 bytes of padding and the second starts at 16.">
-      <text x="20" y="16" class="small">C++</text>
-      <rect x="20" y="22" width="84" height="24" class="cpu"/><text x="62" y="39" class="mid small">v1</text>
-      <rect x="104" y="22" width="84" height="24" class="cpu"/><text x="146" y="39" class="mid small">v2</text>
-      <text x="104" y="60" class="mid mono small">12</text>
-      <text x="20" y="80" class="small">std430</text>
-      <rect x="20" y="86" width="84" height="24" class="shader"/><text x="62" y="103" class="mid small">v1</text>
-      <rect x="104" y="86" width="28" height="24" class="ghost"/>
-      <rect x="132" y="86" width="84" height="24" class="bad"/><text x="174" y="103" class="mid small">v2</text>
-      <text x="132" y="124" class="mid mono small t-bad">16</text>
-    </svg>
-    <h4>Two <var>vec3</var> in a row</h4>
-    <p>std430: the second starts at 16, not 12. A <var>vec3</var> after a scalar moves in the same way (section 1).</p>
-    <p class="cost"><b>Fix:</b> use scalar layout, or put a <var>float</var> <i>after</i> each <var>vec3</var> (a <var>vec3</var> + <var>float</var> pair fills 16 bytes in every rule set), or use <var>vec4</var>.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="An array of four floats. In C++ it is 16 bytes. In std140 every element is padded to 16 bytes, so the array is 64 bytes.">
-      <text x="20" y="16" class="small">C++: 16 bytes</text>
-      <path d="M20,22h12v24h-12zM32,22h12v24h-12zM44,22h12v24h-12zM56,22h12v24h-12z" class="cpu"/>
-      <text x="20" y="80" class="small">std140: 64 bytes</text>
-      <path d="M20,86h12v24h-12zM68,86h12v24h-12zM116,86h12v24h-12zM164,86h12v24h-12z" class="shader"/>
-      <path d="M32,86h36v24h-36zM80,86h36v24h-36zM128,86h36v24h-36zM176,86h36v24h-36z" class="ghost"/>
-      <text x="68" y="124" class="mid mono small t-bad">16</text><text x="116" y="124" class="mid mono small t-bad">32</text><text x="164" y="124" class="mid mono small t-bad">48</text>
-    </svg>
-    <h4>Arrays of scalars in std140</h4>
-    <p><var>float</var> <var>x</var>[4] has a stride of 16: 64 bytes, not 16.</p>
-    <p class="cost"><b>Fix:</b> use <var>vec4</var> <var>x</var>[1], or std430/scalar.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A 3 by 3 matrix. In C++ its three columns take 36 bytes. In std140 and std430 each column is padded to 16 bytes: 48 bytes.">
-      <text x="20" y="16" class="small">C++: 36 bytes</text>
-      <path d="M20,22h48v24h-48zM68,22h48v24h-48zM116,22h48v24h-48z" class="cpu"/>
-      <text x="44" y="39" class="mid small">c0</text><text x="92" y="39" class="mid small">c1</text><text x="140" y="39" class="mid small">c2</text>
-      <text x="20" y="80" class="small">std140, std430: 48 bytes</text>
-      <path d="M20,86h48v24h-48zM84,86h48v24h-48zM148,86h48v24h-48z" class="shader"/>
-      <path d="M68,86h16v24h-16zM132,86h16v24h-16zM196,86h16v24h-16z" class="ghost"/>
-      <text x="44" y="103" class="mid small">c0</text><text x="108" y="103" class="mid small">c1</text><text x="172" y="103" class="mid small">c2</text>
-    </svg>
-    <h4><var>mat3</var></h4>
-    <p>48 bytes in std140/std430, 36 in C++.</p>
-    <p class="cost"><b>Fix:</b> scalar layout, or store a <var>mat3x4</var> / three <var>vec4</var>.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A bool followed by another field. In C++ the bool is 1 byte. In a shader it is 4 bytes, so the next field is somewhere else.">
-      <text x="20" y="16" class="small">C++: 1 byte</text>
-      <rect x="20" y="22" width="12" height="24" class="cpu"/>
-      <rect x="32" y="22" width="36" height="24" class="ghost"/>
-      <rect x="68" y="22" width="48" height="24" class="box"/><text x="92" y="39" class="mid small">next</text>
-      <text x="20" y="80" class="small">GLSL, HLSL, Slang: 4 bytes</text>
-      <rect x="20" y="86" width="48" height="24" class="shader"/><text x="44" y="103" class="mid small">bool</text>
-      <rect x="68" y="86" width="48" height="24" class="box"/><text x="92" y="103" class="mid small">next</text>
-    </svg>
-    <h4><var>bool</var></h4>
-    <p>1 byte in C++, 4 bytes in GLSL, HLSL and Slang.</p>
-    <p class="cost"><b>Fix:</b> use <var>uint32_t</var> on the CPU side.</p>
-  </div>
-</div>
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="The fields float3 a, float2 b and float c[2]. In C++ they are packed: a at 0, b at 12, c at 20 and 24, 28 bytes in all. In a constant buffer a is in row 0, b starts row 1 at byte 16, c0 starts row 2 at byte 32 and c1 starts row 3 at byte 48.">
+    <text x="20" y="28" class="title t-cpu">C++</text>
+    <text x="20" y="46" class="small">float3 a; float2 b; float c[2];</text>
+    <rect x="20" y="66" width="120" height="34" rx="2" class="cpu"/><text x="80" y="88" class="mid small">a</text>
+    <rect x="140" y="66" width="80" height="34" rx="2" class="cpu"/><text x="180" y="88" class="mid small">b</text>
+    <rect x="220" y="66" width="40" height="34" rx="2" class="cpu"/><text x="240" y="88" class="mid small">c0</text>
+    <rect x="260" y="66" width="40" height="34" rx="2" class="cpu"/><text x="280" y="88" class="mid small">c1</text>
+    <text x="20" y="118" class="mid mono small">0</text><text x="140" y="118" class="mid mono small">12</text><text x="220" y="118" class="mid mono small">20</text><text x="260" y="118" class="mid mono small">24</text><text x="300" y="118" class="mid mono small">28</text>
+    <text x="20" y="150" class="small">one tight strip of 28 bytes</text>
 
-<p>And six more, without a picture:</p>
-
-<dl class="pitfalls">
-  <div><dt>Row-major vs column-major</dt><dd>The matrix arrives transposed. Pick one majorness for the shader compiler and match the math library (glm is column-major).</dd></div>
-  <div><dt><var>size_t</var>, <var>long</var>, <var>int</var></dt><dd>Their size depends on the platform. Use fixed-size types: <var>uint32_t</var>, <var>int32_t</var>, <var>uint64_t</var>.</dd></div>
-  <div><dt>A 64-bit field after an odd number of 4-byte fields</dt><dd>Both sides insert 4 hidden padding bytes. Fine if both do it, but a hand-written offset table forgets them. Keep 64-bit fields at offsets that are multiples of 8, with explicit padding fields.</dd></div>
-  <div><dt>The struct's end</dt><dd>A struct with a 64-bit field rounds its size up to 8 in C++. A GPU rule may round differently. Add an explicit padding field so the size is a multiple of 8 (or 16) on both sides.</dd></div>
-  <div><dt>Enums</dt><dd>The size of a plain C++ enum is up to the compiler. Use <var>enum class</var> <var>E</var> : <var>uint32_t</var> on both sides.</dd></div>
-  <div><dt><var>vec3</var> after a scalar</dt><dd>std140/std430 move it to the next 16; C++ does not (section 1). The fix is the same as for two <var>vec3</var> in a row.</dd></div>
-</dl>
-<h2 id="other-apis"><span class="n">7</span>Other APIs</h2>
+    <text x="440" y="28" class="title t-shader">Direct3D constant buffer: rows of 16 bytes</text>
+    <text x="430" y="62" class="end mono small">0</text>
+    <rect x="440" y="42" width="180" height="32" rx="2" class="shader"/><text x="530" y="62" class="mid small">a</text><rect x="620" y="42" width="60" height="32" rx="2" class="ghost"/>
+    <text x="430" y="100" class="end mono small">16</text>
+    <rect x="440" y="80" width="120" height="32" rx="2" class="shader"/><text x="500" y="100" class="mid small">b</text><rect x="560" y="80" width="120" height="32" rx="2" class="ghost"/>
+    <text x="430" y="138" class="end mono small">32</text>
+    <rect x="440" y="118" width="60" height="32" rx="2" class="shader"/><text x="470" y="138" class="mid small">c0</text><rect x="500" y="118" width="180" height="32" rx="2" class="ghost"/>
+    <text x="430" y="176" class="end mono small">48</text>
+    <rect x="440" y="156" width="60" height="32" rx="2" class="shader"/><text x="470" y="176" class="mid small">c1</text><rect x="500" y="156" width="180" height="32" rx="2" class="ghost"/>
+    <text x="20" y="168" class="small">Only 4 bytes of row 0 are free, so b, which needs 8, starts row 1.</text>
+  </svg>
+  <figcaption>A <var>float2</var> in place of the array would fit in one row. That is why small arrays are a bad idea in constant buffers.</figcaption>
+</figure>
 
 <div class="table-wrap">
 <table>
-  <tr><th>API, memory kind</th><th>Rule</th><th>Our <var>Example</var>: where is <var>b</var>?</th></tr>
-  <tr><td>Vulkan GLSL, uniform buffer</td><td>std140</td><td>16</td></tr>
-  <tr><td>Vulkan GLSL, storage buffer</td><td>std430</td><td>16</td></tr>
-  <tr><td>Vulkan with scalar layout</td><td>scalar</td><td>4</td></tr>
-  <tr><td>HLSL constant buffer</td><td>16-byte "registers": a vector may not cross a 16-byte boundary; arrays and structs start a new register</td><td>4 (4 + 12 = 16 does not cross)</td></tr>
-  <tr><td>HLSL structured buffer</td><td>packed, like scalar</td><td>4</td></tr>
-  <tr><td>Metal</td><td><var>float3</var> is 16 bytes, aligned to 16; <var>packed_float3</var> is 12, aligned to 4</td><td>16 (or 4 with <var>packed_float3</var>)</td></tr>
-  <tr><td>WGSL (WebGPU)</td><td><var>vec3</var> aligned to 16; uniform buffers add std140-like array rules</td><td>16</td></tr>
+  <tr><th>API, memory</th><th>Rule</th><th>Second field of the <a href="#example">example</a> starts at</th></tr>
+  <tr><td>Direct3D constant buffer</td><td>rows of 16 bytes, as above</td><td>4: bytes 4 to 16 stay in row 0</td></tr>
+  <tr><td>Direct3D structured buffer</td><td>tight, like scalar</td><td>4</td></tr>
+  <tr><td>Metal</td><td>a <var>float3</var> is <b>16 bytes</b>, aligned to 16; a <var>packed_float3</var> is 12, aligned to 4 (<a href="metal.html">Metal</a>)</td><td>16, or 4 when packed</td></tr>
+  <tr><td>WebGPU</td><td>a <var>vec3</var> is 12 bytes, aligned to 16; uniform buffers also need array strides of 16 (<a href="webgpu.html">WebGPU</a>)</td><td>16</td></tr>
 </table>
 </div>
 
-<h2 id="push-constants"><span class="n">8</span>Push constants</h2>
+<p>A shader can also avoid all these rules: it reads the buffer as plain 32-bit words and builds the struct from them. See <a href="portable-gpu-references.html">portable GPU references</a>.</p>
 
-<p><b>Push constants</b> are a few bytes written straight into the command buffer, the fastest way to give a draw small per-draw values. Their layout follows the same rules (std430 by default in Vulkan GLSL). Extra limits apply:</p>
+<p><b>Push constants</b> are a few bytes that travel inside the command buffer. They follow the same layout rules, but there is little room: a Vulkan 1.4 device has at least 256 bytes, an older one at least 128. So programs put one address and a few numbers there (<a href="device-addresses.html#root-pointer">the root pointer</a>), and the rest in buffers.</p>
 
-<div class="stats">
-  <div><b>128 bytes</b><span>total size, at least, in Vulkan 1.0 to 1.3</span><small>maxPushConstantsSize</small></div>
-  <div><b>256 bytes</b><span>at least, in Vulkan 1.4. Many desktop GPUs allow 256.</span><small>maxPushConstantsSize</small></div>
-  <div><b>× 4</b><span>offsets and sizes are multiples of 4</span></div>
-</div>
+<h2 id="checks"><span class="n">7</span>Making sure both sides agree</h2>
 
-<p>The Direct3D 12 equivalent is root constants: the whole root signature is 64 DWORDs (256 bytes), shared with root descriptors and tables.</p>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 130" role="img" aria-label="A strip of 128 bytes of push constant space. The pipeline layout declares one range for the vertex stage and one for the fragment stage. A push inside a declared range is accepted. A push that reaches past the range is refused.">
-    <rect x="60" y="40" width="640" height="34" rx="2" class="box"/>
-    <rect x="60" y="40" width="160" height="34" rx="2" class="shader"/><text x="140" y="62" class="mid small">vertex stage: 0 to 32</text>
-    <rect x="220" y="40" width="240" height="34" rx="2" class="shader"/><text x="340" y="62" class="mid small">fragment stage: 32 to 80</text>
-    <text x="580" y="62" class="mid small t-faint">not declared</text>
-    <text x="60" y="90" class="mid mono small">0</text><text x="220" y="90" class="mid mono small">32</text><text x="460" y="90" class="mid mono small">80</text><text x="700" y="90" class="mid mono small">128</text>
-    <path d="M240,30 V22 H400 V30" class="arrow ok"/>
-    <text x="320" y="16" class="mid small t-ok">a push inside a range: fine</text>
-    <path d="M420,112 V120 H540 V112" class="arrow bad"/>
-    <text x="552" y="122" class="small t-bad">a push past the range: refused</text>
-  </svg>
-  <figcaption><b>Ranges.</b> The pipeline layout declares which byte ranges each shader stage sees. A push must stay inside a declared range. The numbers here are an example.</figcaption>
-</figure>
-<p>Because the space is small, a common design puts just one pointer (8 bytes) and a couple of indices there, and everything else in buffers. See <a href="device-addresses.html">Buffer device addresses</a>.</p>
-
-<h2 id="checks"><span class="n">9</span>Making sure both sides agree</h2>
-
-<p>A layout mismatch gives no error by itself. So each project picks one or more ways to catch it:</p>
+<p>A mismatch gives no error by itself, so a program has to look for it. Each compiler can report its own numbers:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 166" role="img" aria-label="The C++ struct is pinned by static_asserts at compile time. The shader struct is described by the compiler's reflection. A check at startup compares sizes and offsets from both. A third option generates one side from the other.">
@@ -620,30 +556,144 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
     <line x1="510" y1="90" x2="482" y2="90" class="arrow" marker-end="url(#ah)"/>
 
   </svg>
-  <figcaption>Offsets and sizes catch a moved field. They do not catch a <var>uint</var> on one side and a <var>float</var> on the other, or two swapped fields of the same size. For that, also compare each field's type.</figcaption>
+  <figcaption>Compare the fields by name. Then the check finds a field that moved, and two fields that changed places. It does not find a <var>uint</var> on one side and a <var>float</var> on the other: for that, compare the types too.</figcaption>
 </figure>
 
-<div class="callout">
-  <strong>Other ways</strong>
-  <p>Generate one side from the other: a tool writes the C++ header from the shader's reflection, or the shader from a shared description. Or write the struct once in a header that both compilers read (HLSL and C++ can share simple structs).</p>
+<p>The C++ side takes two lines for each struct. This <var>Light</var> is a <var>float3</var> position and a <var>float</var> intensity:</p>
+
+<pre><code>static_assert(sizeof(Light) == 16);
+static_assert(offsetof(Light, intensity) == 12);</code></pre>
+
+<p>Another way is to write the struct once. A tool can make the C++ header from the shader's reflection, or both compilers can read one shared header.</p>
+
+<h2 id="pitfalls"><span class="n">8</span>What goes wrong</h2>
+
+<p>Blue is what C++ wrote. Purple and red are what the shader reads.</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two float3 in a row. In C++ the second starts at byte 12. In std430 there are 4 bytes of padding and the second starts at 16.">
+      <text x="20" y="16" class="small">C++</text>
+      <rect x="20" y="22" width="84" height="24" class="cpu"/><text x="62" y="39" class="mid small">v1</text>
+      <rect x="104" y="22" width="84" height="24" class="cpu"/><text x="146" y="39" class="mid small">v2</text>
+      <text x="104" y="60" class="mid mono small">12</text>
+      <text x="20" y="80" class="small">std430</text>
+      <rect x="20" y="86" width="84" height="24" class="shader"/><text x="62" y="103" class="mid small">v1</text>
+      <rect x="104" y="86" width="28" height="24" class="ghost"/>
+      <rect x="132" y="86" width="84" height="24" class="bad"/><text x="174" y="103" class="mid small">v2</text>
+      <text x="132" y="124" class="mid mono small t-bad">16</text>
+    </svg>
+    <h4>Every field after the first <var>float3</var> is wrong</h4>
+    <p>In std140 and std430 the second <var>float3</var> starts at 16, not at 12.</p>
+    <p class="cost"><b>Fix:</b> use scalar layout, or put a <var>float</var> after each <var>float3</var>: the pair fills 16 bytes under every rule set.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An array of four floats. In C++ it is 16 bytes. In std140 every element is padded to 16 bytes, so the array is 64 bytes.">
+      <text x="20" y="16" class="small">C++: 16 bytes</text>
+      <path d="M20,22h12v24h-12zM32,22h12v24h-12zM44,22h12v24h-12zM56,22h12v24h-12z" class="cpu"/>
+      <text x="20" y="80" class="small">std140: 64 bytes</text>
+      <path d="M20,86h12v24h-12zM68,86h12v24h-12zM116,86h12v24h-12zM164,86h12v24h-12z" class="shader"/>
+      <path d="M32,86h36v24h-36zM80,86h36v24h-36zM128,86h36v24h-36zM176,86h36v24h-36z" class="ghost"/>
+      <text x="68" y="124" class="mid mono small t-bad">16</text><text x="116" y="124" class="mid mono small t-bad">32</text><text x="164" y="124" class="mid mono small t-bad">48</text>
+    </svg>
+    <h4>Only the first element of a small array is right</h4>
+    <p>In std140, and in a Direct3D constant buffer, each <var>float</var> of the array starts at a multiple of 16.</p>
+    <p class="cost"><b>Fix:</b> use a <var>float4</var> in place of four floats, or another rule set.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A 3 by 3 matrix. In C++ its three columns take 36 bytes. In std140 and std430 each column is padded to 16 bytes: 48 bytes.">
+      <text x="20" y="16" class="small">C++: 36 bytes</text>
+      <path d="M20,22h48v24h-48zM68,22h48v24h-48zM116,22h48v24h-48z" class="cpu"/>
+      <text x="44" y="39" class="mid small">c0</text><text x="92" y="39" class="mid small">c1</text><text x="140" y="39" class="mid small">c2</text>
+      <text x="20" y="80" class="small">std140, std430: 48 bytes</text>
+      <path d="M20,86h48v24h-48zM84,86h48v24h-48zM148,86h48v24h-48z" class="shader"/>
+      <path d="M68,86h16v24h-16zM132,86h16v24h-16zM196,86h16v24h-16z" class="ghost"/>
+      <text x="44" y="103" class="mid small">c0</text><text x="108" y="103" class="mid small">c1</text><text x="172" y="103" class="mid small">c2</text>
+    </svg>
+    <h4>The lighting is wrong, the positions are right</h4>
+    <p>The 3 × 3 matrix for the normals has columns of 12 bytes in C++, and of 16 in std140 and std430.</p>
+    <p class="cost"><b>Fix:</b> use scalar layout, or store three <var>float4</var>.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A bool that is false. C++ writes one byte, 0, and leaves three bytes of padding with old values. The shader reads all four bytes, and the number is not zero.">
+      <text x="20" y="16" class="small">C++ writes 1 byte: false</text>
+      <rect x="20" y="22" width="40" height="24" class="cpu"/><text x="40" y="39" class="mid small">0</text>
+      <path d="M60,22h40v24h-40zM100,22h40v24h-40zM140,22h40v24h-40z" class="ghost"/>
+      <text x="80" y="39" class="mid small t-faint">?</text><text x="120" y="39" class="mid small t-faint">?</text><text x="160" y="39" class="mid small t-faint">?</text>
+      <text x="20" y="80" class="small">the shader reads 4 bytes: true</text>
+      <rect x="20" y="86" width="160" height="24" class="bad"/><text x="100" y="103" class="mid small">not 0</text>
+    </svg>
+    <h4>A flag is on that should be off</h4>
+    <p>A <var>bool</var> is 1 byte in C++ and 4 bytes in GLSL and HLSL. The other 3 bytes hold anything.</p>
+    <p class="cost"><b>Fix:</b> use a <var>uint32_t</var> in the C++ struct.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four numbers in memory, 1 2 3 4. Read as columns, the matrix is 1 3 over 2 4. Read as rows, it is 1 2 over 3 4: the transpose.">
+      <path d="M56,10h32v22h-32zM88,10h32v22h-32zM120,10h32v22h-32zM152,10h32v22h-32z" class="mem"/>
+      <text x="72" y="26" class="mid small">1</text><text x="104" y="26" class="mid small">2</text><text x="136" y="26" class="mid small">3</text><text x="168" y="26" class="mid small">4</text>
+      <rect x="32" y="50" width="28" height="44" class="ok"/><rect x="60" y="50" width="28" height="44" class="ok"/>
+      <text x="46" y="67" class="mid small">1</text><text x="46" y="87" class="mid small">2</text><text x="74" y="67" class="mid small">3</text><text x="74" y="87" class="mid small">4</text>
+      <text x="60" y="114" class="mid small t-ok">columns</text>
+      <rect x="152" y="50" width="56" height="22" class="bad"/><rect x="152" y="72" width="56" height="22" class="bad"/>
+      <text x="166" y="66" class="mid small">1</text><text x="194" y="66" class="mid small">2</text><text x="166" y="88" class="mid small">3</text><text x="194" y="88" class="mid small">4</text>
+      <text x="180" y="114" class="mid small t-bad">rows</text>
+    </svg>
+    <h4>Objects are turned the wrong way, or fly away</h4>
+    <p>The CPU stores a matrix by columns, and the shader reads it by rows. The offsets are right, the matrix is transposed.</p>
+    <p class="cost"><b>Fix:</b> choose one order, and set it in the shader compiler.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An array of a struct of a float4 and a float. In C++ row 1 starts at byte 20. In std430 the struct is rounded up to 32 bytes, so row 1 starts at byte 32.">
+      <text x="16" y="16" class="small">C++: a row is 20 bytes</text>
+      <rect x="16" y="22" width="80" height="24" class="cpu"/><text x="56" y="39" class="mid small">row 0</text>
+      <rect x="96" y="22" width="80" height="24" class="cpu"/><text x="136" y="39" class="mid small">row 1</text>
+      <text x="96" y="60" class="mid mono small">20</text>
+      <text x="16" y="80" class="small">std430: 32 bytes</text>
+      <rect x="16" y="86" width="80" height="24" class="shader"/><text x="56" y="103" class="mid small">row 0</text>
+      <rect x="96" y="86" width="48" height="24" class="ghost"/>
+      <rect x="144" y="86" width="80" height="24" class="bad"/><text x="184" y="103" class="mid small">row 1</text>
+      <text x="144" y="124" class="mid mono small t-bad">32</text>
+    </svg>
+    <h4>Row 0 of a table is right, row 1 is not</h4>
+    <p>A <var>float4</var> and a <var>float</var> are 20 bytes in C++. std430 rounds the struct up to 32.</p>
+    <p class="cost"><b>Fix:</b> add padding fields, so the size is the same on both sides, and compare the sizes too.</p>
+  </div>
 </div>
+
+<h2 id="check"><span class="n">9</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>A struct has three <var>float3</var> and three <var>float</var>. In which order do std430 and C++ agree on every byte, and what is the size?</summary>
+  <p>In pairs: <var>float3</var>, <var>float</var>, and again. Each pair fills 16 bytes, so the next <var>float3</var> starts at a multiple of 16 without padding. The size is 48 on both sides.</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone swaps two <var>uint</var> fields in the C++ struct and forgets the shader. The struct's size is checked. Is the mistake found?</summary>
+  <p>Not by the size: it is the same. Every other field is also where it was. Only a check of these two fields finds it: each name must have the same offset on both sides.</p>
+</details>
+
+<details class="quiz">
+  <summary>A row holds one 64-bit address and one <var>uint</var>, 12 bytes of data. Even scalar layout makes it 16 bytes. Why not 12?</summary>
+  <p>The address aligns to 8, so the struct aligns to 8, and its size rounds up to 16. With rows of 12 bytes, row 1 would start at byte 12, and its address would not be at a multiple of 8. The GPU needs that for a 64-bit load (<a href="device-addresses.html#alignment">alignment of an address</a>).</p>
+</details>
+
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM uses <b>scalar layout</b> for everything, so its C++ structs (with glm's default packing) and its Slang structs follow the same rules. The structs live twice: in <code>src/renderer/uberMaterialTypes.h</code> (namespace <code>rasm::gfx</code>) and in <code>shaders/lib/core.slang</code>. Two checks hold them together.</p>
+<p>RASM uses <b>scalar layout</b> for every buffer. Each shared struct is written twice: in <code>src/renderer/uberMaterialTypes.h</code> for C++, and in <code>shaders/lib/core.slang</code> for the shaders. Two checks hold the copies together.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 252" role="img" aria-label="The Slang session uses GLSLForceScalarLayout and column-major matrices. uberMaterialTypes.h holds the C++ structs and static_asserts. core.slang holds the Slang structs. After each link, validateRasmStructs walks from the push constant pc to scene and its pointers, and compares each struct's size and field offsets with the C++ offsetof values. It runs in every build, and a mismatch fails the shader.">
+  <svg viewBox="0 0 760 252" role="img" aria-label="The Slang session uses GLSLForceScalarLayout and column-major matrices. uberMaterialTypes.h holds the C++ structs and static_asserts. core.slang holds the Slang structs. For each shader, validateRasmStructs walks from the push constant pc to scene and its pointers, and compares each struct's size and field offsets with the C++ offsetof values. It runs in every build, and a mismatch fails the shader.">
     <rect x="15" y="20" width="235" height="140" rx="6" class="cpu"/>
     <text x="132" y="42" class="mid title">uberMaterialTypes.h</text>
     <text x="132" y="58" class="mid small">C++, glm default packing</text>
     <text x="28" y="84" class="small">struct SceneData { … }</text>
-    <text x="28" y="104" class="small">static_assert(sizeof(SceneData) == 2520)</text>
-    <text x="28" y="124" class="small">static_assert(offsetof(…) == …)</text>
+    <text x="28" y="104" class="small">static_assert: size == 2520</text>
+    <text x="28" y="124" class="small">static_assert: offsets == …</text>
     <text x="28" y="146" class="small">compile time: pins the C++ side</text>
 
     <rect x="510" y="20" width="235" height="140" rx="6" class="shader"/>
     <text x="627" y="42" class="mid title">core.slang</text>
-    <text x="627" y="58" class="mid small">Slang, compiled at startup</text>
+    <text x="627" y="58" class="mid small">Slang</text>
     <text x="523" y="84" class="small">struct SceneData { … }</text>
     <text x="523" y="104" class="small">session options:</text>
     <text x="523" y="122" class="small">GLSLForceScalarLayout</text>
@@ -651,10 +701,10 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
 
     <rect x="281" y="26" width="198" height="128" rx="8" class="hot"/>
     <text x="380" y="50" class="mid title">validateRasmStructs</text>
-    <text x="380" y="72" class="mid small">after each link:</text>
+    <text x="380" y="72" class="mid small">for each shader:</text>
     <text x="380" y="90" class="mid small">reflection size + offsets</text>
     <text x="380" y="108" class="mid small">vs C++ sizeof / offsetof</text>
-    <text x="380" y="130" class="mid small">every build: fails the shader</text>
+    <text x="380" y="130" class="mid small">a mismatch: no shader</text>
     <line x1="250" y1="90" x2="279" y2="90" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <line x1="510" y1="90" x2="481" y2="90" class="arrow" marker-end="url(#ah)"/>
 
@@ -663,152 +713,73 @@ static_assert(offsetof(Light, intensity) == 12);</code></pre>
     <line x1="105" y1="225" x2="128" y2="225" class="arrow" marker-end="url(#ah)"/>
     <rect x="130" y="210" width="110" height="30" rx="4" class="mem"/><text x="185" y="230" class="mid mono small">scene</text>
     <line x1="240" y1="225" x2="263" y2="225" class="arrow" marker-end="url(#ah)"/>
-    <rect x="265" y="210" width="480" height="30" rx="4" class="mem"/><text x="505" y="230" class="mid small">lights, vertsPtr, drawInfoPtr, instancesPtr, geometryPtr → lods, materialsPtr → material → 4 parts</text>
+    <rect x="265" y="210" width="480" height="30" rx="4" class="mem"/><text x="505" y="230" class="mid small">vertsPtr, instancesPtr, geometryPtr → lods, materialsPtr → material, …</text>
   </svg>
-  <figcaption>The two checks together catch a wrong size or a moved field, in every build. Field types are not compared. Slang reports scalar offsets only along this path. Asked directly, a type behind a pointer gets std140/std430 padding, so the check starts at the push constant and follows the fields (<code>fieldStruct</code>). A shader whose <code>pc.scene</code> is not <code>SceneData</code> is skipped.</figcaption>
+  <figcaption>The check starts at the push constant struct and follows its fields and references to every struct behind them. Then it compares the C++ offsets with the shader's, by field name.</figcaption>
 </figure>
 
-<h3>The shared structs</h3>
+<p>Two structs of big tables, one row for each instance and one for each sub-mesh, show what scalar layout saves:</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Struct</th><th>Bytes</th><th>Read through</th></tr>
-  <tr><td><code>PushConstants</code></td><td>16</td><td>the push constant <code>pc</code></td></tr>
-  <tr><td><code>SceneData</code></td><td>2520</td><td><code>pc.scene</code></td></tr>
-  <tr><td><code>Light</code></td><td>68</td><td><code>lightsPtr</code>, the light table</td></tr>
-  <tr><td><code>ShadowMap</code></td><td>72</td><td><code>SceneData::shadowMaps</code>, 16 of them</td></tr>
-  <tr><td><code>VertexFull</code></td><td>64</td><td><code>vertsPtr</code>; also tied to <code>rasm::Vertex</code></td></tr>
-  <tr><td><code>DrawInfo</code></td><td>20</td><td><code>drawInfoPtr</code>, <code>allDrawsPtr</code>; also the indirect draw command</td></tr>
-  <tr><td><code>InstanceData</code></td><td>164</td><td><code>instancesPtr</code></td></tr>
-  <tr><td><code>Decal</code></td><td>120</td><td><code>decalsPtr</code>, the decal table (<a href="decals.html#in-rasm">decals</a>)</td></tr>
-  <tr><td><code>GeometryData</code>, <code>GeometryLod</code>, <code>MorphDelta</code></td><td>200, 20, 24</td><td><code>geometryPtr</code>; <code>MorphDelta</code> through <code>AnimationFrame::morphs</code></td></tr>
-  <tr><td><code>MaterialData</code>, <code>Material</code>, <code>TextureTransform</code></td><td>312, 84, 24</td><td><code>materialsPtr</code></td></tr>
-  <tr><td><code>MetallicRoughnessMaterial</code>, <code>NormalMaterial</code>, <code>OcclusionMaterial</code>, <code>EmissiveMaterial</code></td><td>40, 12, 12, 20</td><td>the four parts of <code>Material</code></td></tr>
+  <tr><th>Struct</th><th>Scalar</th><th>std430 would be</th><th>Why</th></tr>
+  <tr><td><code>InstanceData</code></td><td>164 bytes</td><td>192 bytes</td><td><code>normalMatrix</code> would take 48 bytes, not 36, and <code>previousWorld</code> would start at 128, not 104.</td></tr>
+  <tr><td><code>GeometryData</code></td><td>200 bytes</td><td>224 bytes</td><td><code>boundsCenter</code>, a <var>float3</var>, would move from 4 to 16.</td></tr>
 </table>
 </div>
 
-<h3>What scalar layout buys: two real structs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Struct</th><th>Scalar (used)</th><th>std430 would give</th><th>Where the difference comes from</th></tr>
-  <tr><td><code>GeometryData</code></td><td>200 bytes</td><td>224 bytes</td><td><code>boundsCenter</code> (a <var>float3</var> at offset 4) would move to 16, and the size would round up to 16</td></tr>
-  <tr><td><code>InstanceData</code></td><td>164 bytes</td><td>192 bytes</td><td><code>normalMatrix</code> (a <var>float3x3</var>) would be 48 bytes, not 36, <code>previousWorld</code> (three <var>float4</var>s) would move from 104 to 128, and the size would round up to 16</td></tr>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Rule set</td><td>Scalar on every backend. On Vulkan it is the Slang option <code>GLSLForceScalarLayout</code>. On WebGPU and Metal the shaders read words, at the offsets of the scalar layout.</td></tr>
+  <tr><td>Matrices</td><td>By columns on both sides: the Slang option <code>MatrixLayoutColumn</code>, and glm without its alignment options.</td></tr>
+  <tr><td>Check in the build</td><td>A list of <code>static_assert</code> lines at the end of <code>uberMaterialTypes.h</code>. More lines in <code>geometryPool.cpp</code> tie <code>rasm::Vertex</code> to the shader's <code>VertexFull</code>.</td></tr>
+  <tr><td>Check of the shader's offsets</td><td><code>validateRasmStructs</code>, for each of RASM's shaders but the stats overlay's, in every build. A shader from the <a href="shader-caching.html">cache</a> or a shader pack is checked too. An application's own push constants are not.</td></tr>
+  <tr><td>Check of the types</td><td>Not done (C11): a <code>uint32_t</code> against a <var>float</var> passes. Shared constants, such as <code>MAX_MESH_LODS</code>, are not compared either.</td></tr>
+  <tr><td>Padding</td><td>Written as fields. <code>SceneData</code> is 2520 bytes, a multiple of 8, so the addresses in it stay aligned.</td></tr>
+  <tr><td>Push constants</td><td><code>PUSH_CONSTANTS_SIZE</code>, 16 bytes. Two words of padding there are a <code>PushConstantPadding2</code>, because on D3D12 and WebGPU an array would take rows of 16 bytes.</td></tr>
 </table>
 </div>
 
-<h3>SceneData, byte by byte</h3>
-
-<figure class="diagram">
-  <svg viewBox="0 0 760 116" role="img" aria-label="SceneData is 2520 bytes: two matrices, the view's origin (high part) and shadowedLightCount to 144, eighteen 8-byte pointers to 288, six frustum planes, 4-byte counts, run starts, sizes and LOD values to 468, sixteen 72-byte shadow maps to 1620, the LOD camera, the environment's slots, the shadowed lights, the light counts, nearZ and depthSamples to 1736, the last view-projection, the jitter, the texture mip bias and the debug view to 1816, three pointers to 1840, nine pointers of meshlet culling to 1912, the meshlet culling's view point, run arrays, masks and view flags to 2064, the meshlet data pointer to 2072, the origin's low part, the zero and the environment's orientation to 2104, the labels pointer to 2112, the camera's grid to 2280, the label probes and fades to 2304, the point raster's pointers and capacity to 2344, the glyph cull's pointers and capacities to 2400, the weighted runs, range, depths, targets, samples and pixel scale to 2440, and the decal table, the scene's decal list, the view's decal clusters and the decal count to 2472, and tier B's four draw slot pointers, the slot count and padding to 2520.">
-    <rect x="20.0" y="30" width="40.0" height="40" rx="2" class="mem"/>
-    <rect x="60.0" y="30" width="40.0" height="40" rx="2" class="hot"/>
-    <rect x="99.9" y="30" width="49.9" height="40" rx="2" class="mem"/>
-    <rect x="150.1" y="30" width="320.0" height="40" rx="2" class="mem"/>
-    <rect x="470.1" y="30" width="32.3" height="40" rx="2" class="mem"/>
-    <rect x="502.2" y="30" width="22.3" height="40" rx="2" class="mem"/>
-    <rect x="524.5" y="30" width="6.7" height="40" rx="2" class="hot"/>
-    <rect x="531.2" y="30" width="20.0" height="40" rx="2" class="hot"/>
-    <rect x="551.1" y="30" width="42.2" height="40" rx="2" class="mem"/>
-    <rect x="593.3" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="595.5" y="30" width="8.9" height="40" rx="2" class="mem"/>
-    <rect x="604.5" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="606.7" y="30" width="46.7" height="40" rx="2" class="mem"/>
-    <rect x="653.3" y="30" width="4.4" height="40" rx="2" class="hot"/>
-    <rect x="657.8" y="30" width="2.3" height="40" rx="2" class="mem"/>
-    <rect x="660.0" y="30" width="8.9" height="40" rx="2" class="hot"/>
-    <rect x="668.9" y="30" width="2.3" height="40" rx="2" class="mem"/>
-    <rect x="671.2" y="30" width="13.3" height="40" rx="2" class="hot"/>
-    <rect x="684.4" y="30" width="4.4" height="40" rx="2" class="mem"/>
-    <rect x="688.9" y="30" width="2.3" height="40" rx="2" class="hot"/>
-    <rect x="691.1" y="30" width="6.7" height="40" rx="2" class="mem"/>
-    <rect x="697.7" y="30" width="6.7" height="40" rx="2" class="hot"/>
-    <rect x="704.4" y="30" width="2.3" height="40" rx="2" class="mem"/>
-    <rect x="706.7" y="30" width="8.9" height="40" rx="2" class="hot"/>
-    <rect x="715.6" y="30" width="4.4" height="40" rx="2" class="mem"/>
-    <text x="310.0" y="54" class="mid small">shadowMaps[16] · 16 × 72</text>
-    <text x="630.0" y="54" class="mid small">grid</text>
-    <text x="20.0" y="88" class="mid mono small">0</text>
-    <text x="60.0" y="88" class="mid mono small">144</text>
-    <text x="99.9" y="88" class="mid mono small">288</text>
-    <text x="150.1" y="88" class="mid mono small">468</text>
-    <text x="531.2" y="88" class="mid mono small">1840</text>
-    <text x="720.0" y="88" class="mid mono small">2520</text>
-    <text x="20"  y="22" class="small">matrices, origin</text>
-    <text x="80.0" y="106" class="mid small">pointers</text>
-    <text x="150" y="22" class="small">planes, counts, runs, sizes, LOD →</text>
-    <text x="740" y="22" class="end small">meshlets, grid, points, glyphs, weighted, decals, slots ↓</text>
-    <text x="740" y="106" class="end small">1620 to 2520: LOD camera, lights, last frame, meshlets, labels, grid, points, glyphs, weighted, decals, slots</text>
-  </svg>
-  <figcaption>Scale: 700 px for 2520 bytes. The pointers (outlined) start at 144, a multiple of 8, so no hidden padding is needed before them; the last three of that run are the light table, the scene's light list and the view's light clusters. The frustum planes fill 288 to 384; the 4-byte values from 384 (the seven run starts and the blend run among them) end with <code>forcedLod</code> at 468. <code>shadowMaps</code> (sixteen <code>ShadowMap</code>s of 72 bytes: a <var>float4x4</var>, a texture index and a split) fills 468 to 1620. The LOD camera, the environment's slots, the four <code>ShadowedLight</code>s (12 bytes each), the two light counts, <code>nearZ</code> and <code>depthSamples</code> end at 1736. TAA's fields follow: <code>previousViewProjection</code> (a <var>float4x4</var>), <code>jitter</code>, <code>textureLodBias</code> and the 4-byte <code>debugView</code> end at 1816, so the next three pointers, <code>animatedTransformsPtr</code> (the Animate pass's matrices), <code>skinnedVertsPtr</code> and <code>previousSkinnedVertsPtr</code> (the Skin pass's vertices of this frame and the frame before), sit 8-aligned from 1816 and end at 1840. The nine pointers of <a href="meshlets.html#in-rasm">meshlet culling</a> follow, 1840 to 1912, then <code>cullViewPoint</code>, the three per-run arrays, <code>meshletRuns</code>, <code>coneRuns</code>, <code>viewFlags</code> and a <code>padding</code> word to 2064, and <code>meshletDataPtr</code> to 2072. The render space's <code>originLow</code> and the 4-byte <code>zero</code> (<a href="large-world-precision.html">large worlds</a>) end at 2088, and <code>environmentOrientation</code>, a <var>float4</var>, at 2104. <code>labelsPtr</code>, the view's label alphas (<a href="text-and-labels.html#in-rasm">labels</a>), ends at 2112. The camera's <code>GridData</code> (<a href="reference-grid.html#in-rasm">reference grid</a>, 168 bytes of 4-byte values, its own <code>zero</code> last) ends at 2280. The label probes and fades, the point raster's pointers and the glyph cull's pointers (<a href="instanced-glyphs.html#in-rasm">instanced glyphs</a>) each come with their 4-byte counts, a padding word keeping the next pointer 8-aligned; the weighted runs, range pointer, depths, targets, samples and <code>pixelScale</code> end at 2440. The three decal pointers (<code>decalsPtr</code>, <code>sceneDecalsPtr</code>, <code>decalClustersPtr</code>, <a href="decals.html#in-rasm">decals</a>), <code>decalCount</code> and a padding word end at 2472. Tier B's draw slots end it (<a href="webgpu.html#in-rasm">WebGPU</a>): <code>drawSlotsPtr</code>, <code>slotRangesPtr</code>, <code>slotRecordsPtr</code>, <code>slotCountsPtr</code>, then <code>slotCount</code> and <code>slotPadding</code> to 2520, a multiple of 8: the next view's <code>SceneData</code> keeps its pointers aligned too (a <code>static_assert</code> checks it).</figcaption>
-</figure>
-
-<h3>Where RASM follows the textbook, and where it differs</h3>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Rule set</td><td>std140, std430 or scalar</td><td>Scalar for every buffer and the push constant: the Slang session option <code>GLSLForceScalarLayout</code>, and the device feature <var>scalarBlockLayout</var>.</td></tr>
-  <tr><td>Matrices</td><td>pick one majorness</td><td>Column-major on both sides: <code>MatrixLayoutColumn</code> in the session, glm on the CPU.</td></tr>
-  <tr><td>C++ side</td><td>a math library's default packing</td><td>glm with no alignment options: <var>vec3</var> is 12 bytes, <var>mat3</var> 36.</td></tr>
-  <tr><td>One definition or two</td><td>generate, or share, or check</td><td>Two hand-written copies, checked. Field names may differ: C++ <code>Material::pbr</code> is Slang <code>metallicRoughness</code>.</td></tr>
-  <tr><td>Compile-time check</td><td><var>static_assert</var></td><td>The <code>static_assert</code>s at the end of <code>uberMaterialTypes.h</code>, more in <code>geometryPool.cpp</code> (tying <code>rasm::Vertex</code> to <code>VertexFull</code>), and one per push-constant struct.</td></tr>
-  <tr><td>Reflection check</td><td>at startup, refuse on mismatch</td><td><code>validateRasmStructs</code>, in <code>ShaderCompiler::compileFromString</code>, on the layouts Slang reported after the link, or on the ones a <a href="shader-caching.html">shader cache</a> entry stored with them, so a cached shader is checked like a compiled one. It checks a program whose push constants hold the scene (<code>SceneData</code> and every struct behind its pointers), and the engine passes' own push constants, found by name: <code>ToneMapPushConstants</code>, <code>ResolvePushConstants</code>, <code>TaaPushConstants</code>, <code>BloomPushConstants</code>, <code>UiPushConstants</code>, <code>InspectPushConstants</code> (with the <code>InspectParams</code> behind it), <code>EnvironmentPushConstants</code> and <code>AnimatePushConstants</code>. An application's own pipelines are not checked. It logs each mismatch, and the shader is not compiled, so its pipeline is not created and nothing reads the wrong layout. It runs in every build, and on DXIL too: the reflection reads DXIL's <code>GpuPtr</code>&lt;<var>T</var>&gt; as a pointer, and <samp>rasm-cook shaders</samp> checks every shader it compiles (<code>tools/dxil_check.py</code>, <a href="portable-gpu-references.html#in-rasm">portable GPU references</a>).</td></tr>
-  <tr><td>Layouts for tools</td><td>read the layout from the compiler</td><td>Each compile keeps the fields of every struct its push constants reach, with the same walk (<code>collectStructLayouts</code>), and the shader cache stores them. The RASM window's GPU tables section prints rows with them, so no field list is written by hand (<a href="inspecting-gpu-resources.html#tables">Inspecting GPU resources</a>).</td></tr>
-  <tr><td>Type check</td><td>also compare types</td><td>Not done (C11): a <code>uint32_t</code> against a <var>float</var> passes.</td></tr>
-  <tr><td>Explicit padding</td><td>keep the end a multiple of 8</td><td>Smaller structs have <code>padding</code> fields. In <code>SceneData</code>, the 4-byte <code>debugView</code> after <code>textureLodBias</code> also keeps <code>animatedTransformsPtr</code> 8-aligned: the size is 1824, a multiple of 8, which a <code>static_assert</code> checks. A new 4-byte field there needs a <code>padding</code> word with it.</td></tr>
-  <tr><td>Push constants</td><td>≤ 128 or 256 bytes</td><td>16 bytes, <code>PUSH_CONSTANTS_SIZE</code>: one range that the vertex, fragment and compute stages all see (and the task and mesh stages where the GPU has them), in the one pipeline layout every pipeline shares. <code>RenderContext::pushConstants</code> refuses a push past it. The stats overlay's <code>OverlayPushConstants</code> is 16 bytes too. Two words of padding in a push constant struct are a <code>PushConstantPadding2</code>, not a <code>uint[2]</code>: on DXIL push constants are a constant buffer, which puts each array element in a 16-byte row.</td></tr>
-  <tr><td>Shared constants</td><td>—</td><td><code>MAX_VIEW_SHADOWS</code>, <code>MAX_CLUSTER_LIGHTS</code>, <code>MAX_VERTEX_UV_SETS</code>, <code>MAX_MESH_LODS</code>, <code>MAX_DRAW_RUNS</code>, <code>MaterialId</code>, <code>LightType</code> are written on both sides with the same values. Nothing checks them. The <code>*_OFFSET</code> constants of <code>core.slang</code> (a field's byte offset, for <code>storeField</code> and the <code>atomic*Field</code> forms) are checked against <code>offsetof</code> by <code>tests/gpuPtrTests.cpp</code>.</td></tr>
-</table>
-</div>
-
-<p>A mismatch shows up at startup, in any build, with messages in this form (from <code>validateStruct</code>), and the shader is not compiled:</p>
+<p>On a mismatch the shader is not used, and the log names the field:</p>
 
 <pre><code class="lang-text">Size mismatch for &lt;struct&gt;: C++ &lt;bytes&gt;, shader &lt;bytes&gt;
 Offset mismatch for &lt;struct&gt;.&lt;field&gt;: C++ &lt;offset&gt;, shader &lt;offset&gt;</code></pre>
-
-<h3>Shaders are compiled at startup</h3>
-
-<p>RASM compiles its Slang shaders when the engine starts, from <code>EngineConfig::shaderDir</code>, or reads them from its <a href="shader-caching.html">shader cache</a>, whose key holds every shader file. So the check runs on every start, and a shader edit needs no build step. <code>tools/compile-shaders.bat</code> compiles every pass offline with the same flags (<samp>-force-glsl-scalar-layout</samp>, <samp>-matrix-layout-column-major</samp>), only as a syntax check; the engine does not use its output.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>C++ structs and <code>static_assert</code>s</td><td><code>src/renderer/uberMaterialTypes.h</code></td></tr>
+  <tr><td>C++ structs, with each <code>static_assert</code></td><td><code>src/renderer/uberMaterialTypes.h</code></td></tr>
   <tr><td>Slang structs</td><td><code>shaders/lib/core.slang</code></td></tr>
-  <tr><td>Session options</td><td><code>ShaderCompiler::initialize</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
-  <tr><td>The reflection check</td><td><code>validateRasmStructs</code>, <code>validateStruct</code>, <code>fieldStruct</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
-  <tr><td>Vertex ties</td><td><code>src/renderer/geometryPool.cpp</code></td></tr>
-  <tr><td>Push-constant size</td><td><code>PUSH_CONSTANTS_SIZE</code> in <code>include/rasm/types.h</code>; <code>createPipelineLayout</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>RenderContext::pushConstants</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Offline compile check</td><td><code>tools/compile-shaders.bat</code></td></tr>
+  <tr><td>Slang's options, and the offsets it reports</td><td><code>collectStructLayouts</code> in <code>src/renderer/slangCompiler.cpp</code></td></tr>
+  <tr><td>The check</td><td><code>validateRasmStructs</code>, <code>validateStruct</code> in <code>src/renderer/shaderCompiler.cpp</code></td></tr>
+  <tr><td>The test of the <code>*_OFFSET</code> constants</td><td><code>tests/gpuPtrTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
-  <strong>Keep these true</strong>
+  <strong>Rules to keep</strong>
   <ul>
-    <li>Change a shared struct on both sides in the same change: the C++ struct, the Slang struct, the <code>static_assert</code>s, the table in <code>validateRasmStructs</code>, and the struct's <code>*_OFFSET</code> constants if it has them. The <code>gpu-struct-sync</code> skill lists every place.</li>
-    <li>Run an example after the change: the reflection check runs at startup and logs any mismatch.</li>
-    <li>Never use <var>bool</var>, <var>size_t</var>, <var>int</var> or glm's aligned types in a shared struct.</li>
-    <li>Keep 64-bit fields at offsets that are multiples of 8, and the struct size a multiple of 8.</li>
-    <li>Compare the two definitions field by field by eye: types are not checked.</li>
+    <li>Change a shared struct on both sides in one change: the C++ struct, the Slang struct, each <code>static_assert</code>, the table in <code>validateRasmStructs</code>, and its <code>*_OFFSET</code> constants. The <code>gpu-struct-sync</code> skill lists every place.</li>
+    <li>Then run an example: the check of the shader's offsets runs when it starts.</li>
+    <li>Compare the types by eye. No check does it.</li>
+    <li>Never use <var>bool</var>, <var>size_t</var> or glm's aligned types in a shared struct.</li>
+    <li>Keep 64-bit fields at multiples of 8, and the size of a struct that holds one a multiple of 8.</li>
   </ul>
-</div>
-
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p><b>C11</b>: the reflection check compares sizes and offsets, not types. The shared constants and enums are not checked at all.</p>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Vulkan specification: "Offset and Stride Assignment" in the chapter on shader interfaces (std140, std430 and scalar alignment).</li>
-  <li>The OpenGL 4.6 specification, section 7.6.2.2 "Standard Uniform Block Layout": the original std140 and std430 rules.</li>
-  <li>The Vulkan extension <var>VK_EXT_scalar_block_layout</var>.</li>
-  <li>Microsoft, "Packing Rules for Constant Variables" in the HLSL documentation.</li>
-  <li>The Slang user guide: reflection, and target-specific layout options.</li>
+  <li><a href="https://docs.vulkan.org/guide/latest/shader_memory_layout.html">Vulkan Guide: Shader Memory Layout</a>, std140, std430 and scalar with examples.</li>
+  <li><a href="https://docs.vulkan.org/spec/latest/chapters/interfaces.html">Vulkan specification: Shader Interfaces</a>, "Offset and Stride Assignment": the exact alignment rules.</li>
+  <li><a href="https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-packing-rules">Microsoft: Packing rules for constant variables</a>, the 16-byte rows.</li>
+  <li><a href="https://www.w3.org/TR/WGSL/">W3C: WebGPU Shading Language</a>, "Memory Layout": alignment and size of each type.</li>
+  <li><a href="https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf">Apple: Metal Shading Language Specification</a>, the size and alignment of vectors and packed vectors.</li>
+  <li><a href="https://shader-slang.org/slang/user-guide/reflection.html">Slang user guide: Reflection</a>, how a program asks for the offsets.</li>
 </ul>
 
 </main>

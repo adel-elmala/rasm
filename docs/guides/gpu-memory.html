@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GPU Memory and Uploads · RASM</title>
-<meta name="description" content="How data gets into GPU memory: heaps and memory types, mapping and coherence, staging buffers, ring allocators, batched copies, sub-allocation, per-frame copies, texture uploads, host image copy and readback, and how RASM does it.">
-<meta name="rasm-sources" content="src/rhi/uploadManager.h src/rhi/uploadManager.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h include/rasm/render/resource.h src/rhi/device.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanTypes.h src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/geometryPool.h src/renderer/geometryPool.cpp src/renderer/gpuScene.cpp src/renderer/frameStats.cpp include/rasm/types.h src/assets/texture.cpp src/renderer/readback.cpp tests/uploadManagerTests.cpp tests/gpuTableTests.cpp">
+<meta name="description" content="How data gets into GPU memory: heaps and memory types, mapping and coherence, staging buffers and the staging ring with a worked example, batched copies, sub-allocation and per-frame copies, what goes wrong, and how RASM does it.">
+<meta name="rasm-sources" content="src/rhi/uploadManager.h src/rhi/uploadManager.cpp src/rhi/renderContext.cpp include/rasm/render/renderContext.h include/rasm/render/resource.h src/rhi/device.h src/rhi/vulkan/vulkanDevice.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanTypes.h src/renderer/gpuTable.h src/renderer/gpuTable.cpp src/renderer/geometryPool.h src/renderer/geometryPool.cpp src/renderer/gpuScene.cpp src/renderer/frameStats.cpp include/rasm/types.h src/renderer/readback.cpp tests/uploadManagerTests.cpp tests/gpuTableTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -34,10 +34,9 @@
 <h1>GPU memory and uploads</h1>
 <p class="lead">A GPU reads its data fastest from its own memory, but the data starts on the CPU. This page explains the kinds of GPU memory, how the CPU writes into them, and the usual ways to move data across: mapped writes, staging copies, ring buffers and per-frame copies. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
-<div class="legend">
-  <span><i class="cpu"></i>CPU work / CPU memory</span>
-  <span><i class="gpu"></i>GPU work</span>
-  <span><i class="mem"></i>GPU buffer / memory</span>
+<div class="before">
+  <p><b>This page answers</b> How do bytes get from the CPU into the memory the GPU reads fast, without stopping either of them?</p>
+  <p><b>Read first</b> <a href="frames-in-flight.html">Frames in flight</a> (fences, and why the CPU is ahead of the GPU) and <a href="gpu-sync.html">GPU synchronization</a> (barriers).</p>
 </div>
 
 <div class="tldr">
@@ -47,7 +46,7 @@
     <li>The API lists <b>memory types</b> with flags: <b>device-local</b> (fast for the GPU), <b>host-visible</b> (the CPU can map it), <b>coherent</b>, <b>cached</b>.</li>
     <li>Memory the CPU cannot map is filled with a <b>staging</b> copy: the CPU writes a host-visible buffer, and the GPU copies it over.</li>
     <li>A <b>ring buffer</b> reuses one staging buffer forever. A fence tells when the GPU has finished reading each part.</li>
-    <li>Many small copies go out in one <b>batch</b>. Barriers order them against the frames that read the data.</li>
+    <li>Many small copies go out in one <b>batch</b>, between two barriers.</li>
     <li>Data the GPU reads every frame and the CPU changes every frame needs <b>one copy per frame in flight</b>.</li>
     <li>Engines <b>sub-allocate</b>: a few big memory blocks, with many buffers inside each.</li>
   </ul>
@@ -55,10 +54,16 @@
 
 <h2 id="two-memories"><span class="n">1</span>Two memories, one bus</h2>
 
+<div class="legend">
+  <span><i class="cpu"></i>CPU work / CPU memory</span>
+  <span><i class="gpu"></i>GPU work</span>
+  <span><i class="mem"></i>GPU buffer / memory</span>
+</div>
+
 <p>A <b>discrete GPU</b> is a card with its own memory chips, called VRAM. VRAM is very fast for the GPU. The CPU's memory (system RAM) is on the other side of the <b>PCIe bus</b>, which is much slower. An <b>integrated GPU</b> (most laptops, phones, Apple silicon) has no VRAM: CPU and GPU share the same RAM.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 236" role="img" aria-label="Left: a discrete GPU. CPU and system RAM on one side, GPU and VRAM on the other, joined by a thin PCIe link at about 16 to 32 GB per second. The GPU reads VRAM over a thick link at hundreds of GB per second. Right: an integrated GPU, where CPU and GPU share one RAM.">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Left: a discrete GPU. CPU and system RAM on one side, GPU and VRAM on the other, joined by a thin PCIe link at about 32 GB per second. The GPU reads VRAM over a thick link at hundreds of GB per second. Right: an integrated GPU, where CPU and GPU share one RAM.">
     <text x="210" y="20" class="mid title">Discrete GPU</text>
     <rect x="20" y="40" width="140" height="50" rx="6" class="cpu"/><text x="90" y="70" class="mid">CPU</text>
     <rect x="20" y="170" width="140" height="56" rx="6" class="cpu"/><text x="90" y="194" class="mid">system RAM</text><text x="90" y="212" class="mid small">e.g. 32 GB</text>
@@ -70,7 +75,7 @@
     <text x="362" y="142" class="small t-gpu">100s of GB/s</text>
     <line x1="162" y1="65" x2="258" y2="65" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
     <text x="210" y="56" class="mid small t-hot">PCIe: narrow</text>
-    <text x="210" y="84" class="mid small t-hot">16–32 GB/s</text>
+    <text x="210" y="84" class="mid small t-hot">about 32 GB/s</text>
 
     <line x1="440" y1="20" x2="440" y2="226" class="arrow dashed"/>
 
@@ -84,11 +89,8 @@
   <figcaption>The bus is the narrow part. Every byte the CPU makes must cross it once; the GPU then reads it many times from VRAM. The rule that follows: put data the GPU reads often in VRAM, and move it across the bus as few times as possible.</figcaption>
 </figure>
 
-<div class="stats">
-  <div><b>100s of GB/s</b><span>the GPU reading its own VRAM</span><small>sometimes more than 1 TB/s</small></div>
-  <div><b>≈ 16 GB/s</b><span>the bus between CPU and GPU</span><small>PCIe 3.0 x16</small></div>
-  <div><b>≈ 32 GB/s</b><span>the same bus, one generation later</span><small>PCIe 4.0 x16</small></div>
-</div>
+<p>The bus speed here is PCIe 4.0 with 16 lanes. Each PCIe generation doubles it, and it stays far below the speed of VRAM.</p>
+
 <h2 id="memory-types"><span class="n">2</span>Heaps and memory types</h2>
 
 <p>Vulkan (and Direct3D 12 and Metal, with other names) describe the memory as <b>heaps</b> and <b>memory types</b>. A heap is a pool of physical memory with a size. A memory type is a way to use a heap, described by flags. Every allocation picks one memory type. The four flags:</p>
@@ -142,6 +144,7 @@
     <p>CPU reads go through the CPU cache, so reading is fast. Without it, reads are very slow.</p>
   </div>
 </div>
+
 <p>A typical discrete GPU on a desktop PC shows something like this:</p>
 
 <figure class="diagram">
@@ -269,6 +272,7 @@
   <strong>Big buffers</strong>
   <p>Put a big buffer the CPU does not map in device-local-only memory, and make it at startup, not while frames run.</p>
 </div>
+
 <h2 id="filling"><span class="n">3</span>Two ways to fill a buffer</h2>
 
 <p>There are two ways to get bytes from the CPU into a buffer that the GPU reads.</p>
@@ -303,16 +307,49 @@
   <tr><th>Data</th><th>Size</th><th>Changes</th><th>Usual path</th></tr>
   <tr><td>Per-frame constants (camera, lights)</td><td>bytes to KB</td><td>every frame</td><td>A, into host-visible memory, one copy per frame in flight</td></tr>
   <tr><td>Meshes, static tables</td><td>MB to GB</td><td>once, at load</td><td>B, into device-local memory</td></tr>
-  <tr><td>Textures</td><td>MB to GB</td><td>once</td><td>B (images need a copy into their tiled layout, see section 8)</td></tr>
+  <tr><td>Textures</td><td>MB to GB</td><td>once</td><td>B: the GPU puts the texels in its own order (<a href="#textures">section 9</a>)</td></tr>
   <tr><td>Big tables with a few changed rows</td><td>MB</td><td>a few rows per frame</td><td>B with only the changed rows, or A with ReBAR</td></tr>
 </table>
 </div>
 
 <h2 id="staging-ring"><span class="n">4</span>The staging ring</h2>
 
-<p>Making a new staging buffer for every upload is slow, and freeing it needs to wait for the GPU copy. Instead, engines keep <b>one</b> big staging buffer and use it as a <b>ring</b>. Two counters describe it: <var>head</var>, where the next write goes, and <var>tail</var>, the oldest byte the GPU may still read. Bytes between them are in use. A fence (or a timeline value) per submitted batch tells when its bytes are free again.</p>
+<p>A new staging buffer for every upload is slow to make, and it can be freed only after the GPU's copy. Instead, engines keep <b>one</b> big staging buffer and use it as a <b>ring</b>. The CPU writes at one end of the used part, and the GPU frees the other end:</p>
 
-<p>This example uses a 64 MiB ring. A piece is never split across the end of the ring; a piece that does not fit before the end skips to the start. Click through it.</p>
+<figure class="diagram">
+  <svg viewBox="0 0 760 176" role="img" aria-label="The ring drawn as a strip. Between tail and head the bytes are in use: first a submitted batch that the GPU copies, then pending bytes the CPU has written. The rest is free. The CPU writes next at head. A fence moves tail to the end of the batch. At the end of the strip the ring goes on at its start.">
+    <path d="M676,50 C640,8 120,8 84,50" class="arrow dashed" marker-end="url(#ah)"/>
+    <text x="380" y="12" class="mid small">after the end, go on at the start</text>
+    <rect x="60" y="56" width="640" height="40" rx="4" class="box"/>
+    <rect x="200" y="56" width="180" height="40" class="gpu"/><text x="290" y="80" class="mid small">batch 1: the GPU copies it</text>
+    <rect x="380" y="56" width="200" height="40" class="mem"/><text x="480" y="80" class="mid small">not submitted yet</text>
+    <text x="130" y="80" class="mid small t-faint">free</text><text x="640" y="80" class="mid small t-faint">free</text>
+    <line x1="200" y1="124" x2="200" y2="102" class="arrow" marker-end="url(#ah)"/>
+    <text x="200" y="140" class="mid title">tail</text><text x="200" y="157" class="mid small">the oldest byte in use</text>
+    <line x1="380" y1="124" x2="380" y2="102" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="380" y="140" class="mid small t-gpu">tail moves here when</text><text x="380" y="157" class="mid small t-gpu">batch 1's fence is reached</text>
+    <line x1="580" y1="124" x2="580" y2="102" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="580" y="140" class="mid title t-hot">head</text><text x="580" y="157" class="mid small">the CPU writes here next</text>
+  </svg>
+  <figcaption>Each submitted batch remembers two numbers: its fence value and where it ends in the ring. That is all the ring needs to free the space later.</figcaption>
+</figure>
+
+<p>Both counters count bytes since the start and never go back. This makes the math simple:</p>
+
+<div class="formula">
+  <p class="eq">position = head mod ring size</p>
+  <p class="eq">in use = head − tail</p>
+  <p class="eq">a piece fits when in use + skipped + piece ≤ ring size</p>
+  <dl>
+    <dt>skipped</dt><dd>A piece is never split at the end of the ring. If it does not fit there, <var>head</var> skips the rest and the piece goes to position 0. The skipped bytes count as used.</dd>
+  </dl>
+</div>
+
+<p>If a piece does not fit, the CPU has to wait for the GPU. The ring's size is thus a trade: a bigger ring waits less often, but most of its memory is idle most of the time.</p>
+
+<h2 id="example"><span class="n">5</span>Worked example: 40, 16 and 12 MiB in a ring of 64</h2>
+
+<p>The program uploads 40 MiB in one frame. In the next frame it uploads A, 16 MiB, and B, 12 MiB. Click through the steps. Steps 4 and 5 are the two ways it can end.</p>
 
 <div class="stepper">
   <div class="step">
@@ -324,9 +361,8 @@
       <line x1="40" y1="124" x2="40" y2="102" class="arrow hot" marker-end="url(#ah-hot)"/>
       <text x="48" y="128" class="small t-hot">tail = head = 0</text>
       <text x="40" y="156" class="small">One mapped buffer, made once. Every upload copies into it first.</text>
-      <text x="40" y="172" class="small">head and tail only grow; the position in the ring is the counter modulo 64 MiB.</text>
     </svg>
-    <p>Counters that never wrap make the math simple: <var>head</var> − <var>tail</var> is the space in use, and <var>head</var> mod size is the next position.</p>
+    <p>Nothing is in use, so <var>head</var> − <var>tail</var> = 0.</p>
   </div>
 
   <div class="step">
@@ -360,8 +396,7 @@
       <text x="48" y="128" class="small">tail = 0</text>
       <line x1="440" y1="124" x2="440" y2="102" class="arrow hot" marker-end="url(#ah-hot)"/>
       <text x="448" y="128" class="small t-hot">head = 40 MiB</text>
-      <text x="40" y="156" class="small">The batch remembers two numbers: its fence value (1) and where it ends in the ring (40 MiB).</text>
-      <text x="40" y="172" class="small">That is all the ring needs to free the space later.</text>
+      <text x="40" y="156" class="small">The batch remembers its fence value (1) and where it ends in the ring (40 MiB).</text>
     </svg>
     <p>The CPU does not wait. It goes on recording the next frame.</p>
   </div>
@@ -406,6 +441,20 @@
   </div>
 </div>
 
+<p>The same two endings as numbers, at the moment B arrives:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>In MiB</th><th>the GPU is done with batch 1</th><th>the GPU is late</th></tr>
+  <tr><td><var>head</var>, after A</td><td>40 + 16 = 56</td><td>56</td></tr>
+  <tr><td><var>tail</var></td><td>40</td><td>0</td></tr>
+  <tr><td>skipped: B would end at 56 + 12 = 68, past 64</td><td>64 − 56 = 8</td><td>8</td></tr>
+  <tr><td>in use + skipped + B</td><td>16 + 8 + 12 = <b class="c-ok">36</b>, fits in 64</td><td>56 + 8 + 12 = <b class="c-bad">76</b>, does not fit</td></tr>
+  <tr><td>what the CPU does</td><td>it writes B at position 0</td><td>it waits for every copy, sets <var>tail</var> to 56, then writes B</td></tr>
+  <tr><td>in use afterwards</td><td>76 − 40 = 36</td><td>76 − 56 = 20</td></tr>
+</table>
+</div>
+
 <p>Now run the ring yourself. It starts at step 3: 40 MiB are submitted as batch 1, and the GPU has not finished them.</p>
 
 <div class="legend">
@@ -415,18 +464,10 @@
 </div>
 
 <figure class="lab" data-lab="staging-ring" data-title="Fill the ring">
-  <figcaption>Click the GPU, then upload 16 MiB and 12 MiB: this is step 4. Reload the page and upload them without clicking the GPU: the 12 MiB do not fit, and the CPU stalls, as in step 5.</figcaption>
+  <figcaption>For step 4, click the GPU, then upload 16 and 12 MiB. For step 5, press "Start over" and upload them without clicking the GPU.</figcaption>
 </figure>
 
-<p>The ring size is a trade-off. Bigger means fewer stalls but more memory that sits idle most of the time. As a rough number, a 64 MiB ring can move a lot per frame before the bus itself becomes the limit:</p>
-
-<div class="stats">
-  <div><b>64 MiB</b><span>the ring in this example</span></div>
-  <div><b>≈ 25 GB/s</b><span>a rough speed over PCIe</span></div>
-  <div><b>≈ 2.7 ms</b><span>to copy a whole ring across the bus</span><small>64 MiB / 25 GB/s</small></div>
-</div>
-
-<h2 id="batching"><span class="n">5</span>Batching and ordering the copies</h2>
+<h2 id="batching"><span class="n">6</span>Batching and ordering the copies</h2>
 
 <p>A copy command is cheap, but a submit is not. So uploads are collected and sent as one <b>batch</b>: one command buffer with many copies, submitted once per frame, before the frame's own work.</p>
 
@@ -468,6 +509,8 @@
   <figcaption>On one queue, two barriers are enough to order the copies. The first protects data that frame N−1 still reads. The second makes the copies visible to frame N.</figcaption>
 </figure>
 
+<p>Two ways to make the copies cheaper:</p>
+
 <div class="vgrid two">
   <div class="vcard good">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two source ranges next to each other in the staging buffer go to two destination ranges next to each other in the buffer. One thick arrow replaces two copies.">
@@ -483,19 +526,6 @@
     <h4>Merging</h4>
     <p>Two copies whose source and destination ranges both continue each other become one bigger copy.</p>
   </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Two copies, A and B, in one batch write the same bytes of the destination. Which one wins is not defined.">
-      <rect x="24" y="8" width="56" height="24" class="mem"/><text x="52" y="25" class="mid small">A</text>
-      <rect x="160" y="8" width="56" height="24" class="mem"/><text x="188" y="25" class="mid small">B</text>
-      <rect x="20" y="84" width="200" height="24" class="box"/>
-      <rect x="92" y="84" width="56" height="24" class="bad"/><text x="120" y="101" class="mid small t-bad">?</text>
-      <line x1="60" y1="34" x2="108" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
-      <line x1="180" y1="34" x2="132" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
-      <text x="120" y="124" class="mid small t-bad">same bytes: A or B last?</text>
-    </svg>
-    <h4>Overlapping writes</h4>
-    <p>Copies in one batch have no barrier between them, so their order is not defined. Two writes to the same bytes in one batch must go into two batches (or the second must replace the first on the CPU).</p>
-  </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two lanes side by side. The copy queue runs copies while the graphics queue runs frames. A semaphore from the end of the copies to a frame orders them.">
       <text x="10" y="18" class="small">graphics queue</text>
@@ -507,22 +537,11 @@
       <text x="158" y="84" class="small t-hot">semaphore</text>
     </svg>
     <h4>A transfer queue</h4>
-    <p>Many GPUs have a separate copy queue that runs next to the graphics queue. Copies there do not slow the frame, but they need a <b>semaphore</b> to order them, and buffers may need a <b>queue ownership transfer</b>. See <a href="gpu-sync.html">GPU synchronization</a>.</p>
-  </div>
-  <div class="vcard bad">
-    <svg viewBox="0 0 240 130" role="img" aria-label="A pending copy still points at a buffer that was destroyed. The GPU would copy into freed memory.">
-      <rect x="16" y="10" width="70" height="26" class="mem"/><text x="51" y="28" class="mid small">staging</text>
-      <path d="M51,38 V95 H138" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
-      <text x="60" y="86" class="small t-bad">pending copy</text>
-      <rect x="140" y="80" width="90" height="30" class="ghost"/>
-      <text x="185" y="99" class="mid small t-faint">destroyed</text>
-      <path d="M146,84L224,106M224,84L146,106" class="arrow bad"/>
-    </svg>
-    <h4>Destroying a buffer with pending copies</h4>
-    <p>Drop its pending copies, and wait for submitted batches that write it. Otherwise the GPU copies into freed memory.</p>
+    <p>Many GPUs have a separate copy queue that runs next to the graphics queue. Copies there do not slow the frame, but they need a <b>semaphore</b> to order them, and buffers may need a <b>queue ownership transfer</b>. See <a href="transfer-queue.html">Transfer queues</a>.</p>
   </div>
 </div>
-<h2 id="sub-allocation"><span class="n">6</span>Sub-allocation</h2>
+
+<h2 id="sub-allocation"><span class="n">7</span>Sub-allocation</h2>
 
 <p>Asking the driver for memory (<var>vkAllocateMemory</var>) is slow, and the number of live allocations is limited: the Vulkan spec only promises 4096 (<var>maxMemoryAllocationCount</var>). A scene can have far more buffers than that. So engines allocate a few big <b>blocks</b> and place many buffers inside each one: <b>sub-allocation</b>.</p>
 
@@ -576,7 +595,7 @@
       <text x="164" y="116" class="mid small t-hot">head</text>
     </svg>
     <h4>Ring</h4>
-    <p>A linear allocator that wraps around, freed in the order it was used (section 4).</p>
+    <p>A linear allocator that wraps around, freed in the order it was used (<a href="#staging-ring">section 4</a>).</p>
     <p class="cost">Good for: staging, per-frame constants.</p>
   </div>
   <div class="vcard">
@@ -605,44 +624,13 @@
     <p class="cost">Good for: many objects of the same size.</p>
   </div>
 </div>
+
 <p>Most Vulkan engines do not write this themselves. The <b>Vulkan Memory Allocator</b> (VMA) library from AMD picks memory types from usage hints, manages blocks with a free-list allocator, and handles alignment, dedicated allocations and memory budgets. Direct3D 12 has the same idea in D3D12MA.</p>
 
-<h2 id="per-frame-copies"><span class="n">7</span>Changing data the GPU is reading</h2>
+<h2 id="per-frame-copies"><span class="n">8</span>Changing data the GPU is reading</h2>
 
-<p>The CPU is usually a frame ahead of the GPU (see <a href="frames-in-flight.html">Frames in flight</a>). If the CPU writes a buffer while the GPU still reads it for the previous frame, the GPU can see half old and half new data.</p>
+<p>A staging copy is ordered: its barrier waits for the frame that still reads the old bytes. A direct write into mapped memory is not ordered at all, so the frame that reads the buffer can see half old and half new data (<a href="frames-in-flight.html#shared-data">Frames in flight</a>). The usual answer is one buffer per frame in flight:</p>
 
-<div class="split">
-  <div class="bad">
-    <svg viewBox="0 0 320 140" role="img" aria-label="The CPU writes a mapped buffer for frame N while the GPU still reads it for frame N minus 1. The first half already holds new values, the second half still old ones.">
-      <text x="14" y="18" class="small t-cpu">the CPU writes for frame N</text>
-      <line x1="158" y1="24" x2="158" y2="44" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <path d="M14,48h36v30h-36zM50,48h36v30h-36zM86,48h36v30h-36zM122,48h36v30h-36z" class="cpu"/>
-      <path d="M158,48h36v30h-36zM194,48h36v30h-36zM230,48h36v30h-36zM266,48h36v30h-36z" class="mem"/>
-      <text x="68" y="67" class="mid small">new</text>
-      <text x="212" y="67" class="mid small">old</text>
-      <path d="M14,86 V96 H302 V86" class="arrow bad"/>
-      <text x="158" y="118" class="mid small t-bad">frame N−1 reads: half new, half old</text>
-    </svg>
-    <h4>A direct mapped write</h4>
-    <p>It is not ordered at all: the bytes change under the frame that reads them.</p>
-  </div>
-  <div class="good">
-    <svg viewBox="0 0 320 140" role="img" aria-label="On one queue: frame N minus 1 reads, then a barrier, then the copy, then a barrier, then frame N reads the new data.">
-      <text x="10" y="28" class="small">one queue, in order</text>
-      <rect x="10" y="48" width="88" height="30" rx="4" class="gpu"/><text x="54" y="67" class="mid small">N−1 reads</text>
-      <line x1="106" y1="40" x2="106" y2="86" class="hot"/>
-      <rect x="114" y="48" width="70" height="30" rx="4" class="gpu"/><text x="149" y="67" class="mid small">copy</text>
-      <line x1="192" y1="40" x2="192" y2="86" class="hot"/>
-      <rect x="200" y="48" width="110" height="30" rx="4" class="gpu"/><text x="255" y="67" class="mid small">N reads new</text>
-      <text x="106" y="104" class="mid small t-hot">barrier</text>
-      <text x="192" y="104" class="mid small t-hot">barrier</text>
-    </svg>
-    <h4>A staging copy</h4>
-    <p>It is safe: its barrier waits for the frame that still reads.</p>
-  </div>
-</div>
-
-<p>For data that is written directly, the usual answer is one buffer per frame in flight:</p>
 <figure class="diagram">
   <svg viewBox="0 0 760 208" role="img" aria-label="One buffer per frame in flight. In frame 10 the CPU writes copy 0 while the GPU reads copy 1 for frame 9. In frame 11 the CPU writes copy 1, after waiting for frame 9's fence. A CPU-side shadow copy plus a dirty list per copy means only changed rows are written.">
     <text x="20" y="34" class="title">frame 10</text>
@@ -693,7 +681,8 @@
     <p>For data that only grows (a mesh pool), write each new range once, in a part no frame has read yet. One copy is enough.</p>
   </div>
 </div>
-<h2 id="textures"><span class="n">8</span>Textures</h2>
+
+<h2 id="textures"><span class="n">9</span>Textures and readback</h2>
 
 <p>A texture is not stored row by row in GPU memory. The GPU uses an <b>optimal tiling</b>: a hidden, vendor-specific order (blocks, swizzles) that makes nearby texels close in memory. The CPU cannot write that order itself.</p>
 
@@ -724,67 +713,125 @@
   <figcaption>The numbers show the order in memory. The order on the right is only an example: the real one is hidden and differs per vendor. Texels that are neighbours in the image stay close in memory.</figcaption>
 </figure>
 
-<p>So textures need either a copy command or a special CPU path:</p>
-<figure class="diagram">
-  <svg viewBox="0 0 760 214" role="img" aria-label="Classic path: the CPU writes rows to a staging buffer; the GPU changes the image layout to transfer destination, copies the buffer into the image, makes the other mips by blits, and changes the layout to shader read. Host image copy path: the CPU changes the layout and copies the rows into the image directly, with no command buffer.">
-    <text x="20" y="28" class="title">Classic: staging + GPU copy</text>
-    <rect x="20" y="40" width="120" height="50" rx="6" class="cpu"/><text x="80" y="62" class="mid">rows</text><text x="80" y="80" class="mid small">to staging</text>
-    <line x1="140" y1="65" x2="168" y2="65" class="arrow" marker-end="url(#ah)"/>
-    <rect x="170" y="40" width="130" height="50" rx="6" class="gpu"/><text x="235" y="62" class="mid">layout</text><text x="235" y="80" class="mid small">→ copy destination</text>
-    <line x1="300" y1="65" x2="328" y2="65" class="arrow" marker-end="url(#ah)"/>
-    <rect x="330" y="40" width="130" height="50" rx="6" class="gpu"/><text x="395" y="62" class="mid">copy buffer</text><text x="395" y="80" class="mid small">→ image, level 0</text>
-    <line x1="460" y1="65" x2="488" y2="65" class="arrow" marker-end="url(#ah)"/>
-    <rect x="490" y="40" width="110" height="50" rx="6" class="gpu"/><text x="545" y="62" class="mid">blit mips</text><text x="545" y="80" class="mid small">level by level</text>
-    <line x1="600" y1="65" x2="628" y2="65" class="arrow" marker-end="url(#ah)"/>
-    <rect x="630" y="40" width="110" height="50" rx="6" class="gpu"/><text x="685" y="62" class="mid">layout</text><text x="685" y="80" class="mid small">→ shader read</text>
+<p>So a texture always takes path B, with a copy into an image as the second step, or the driver writes it from the CPU. <a href="texture-uploads.html">Texture uploads</a> compares the two.</p>
 
-    <text x="20" y="140" class="title">Host image copy</text>
-    <rect x="20" y="152" width="200" height="50" rx="6" class="cpu"/><text x="120" y="174" class="mid">layout on the CPU</text><text x="120" y="192" class="mid small">undefined → shader read</text>
-    <line x1="220" y1="177" x2="258" y2="177" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="260" y="152" width="230" height="50" rx="6" class="cpu"/><text x="375" y="174" class="mid">copy memory → image</text><text x="375" y="192" class="mid small">every mip level, from CPU memory</text>
-    <line x1="490" y1="177" x2="528" y2="177" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-    <rect x="530" y="152" width="210" height="50" rx="6" class="mem"/><text x="635" y="174" class="mid">ready to sample</text><text x="635" y="192" class="mid small">no command buffer, no staging</text>
-  </svg>
-  <figcaption>Host image copy (Vulkan 1.4 core, before that VK_EXT_host_image_copy) lets the driver do the tiling on the CPU. The mips must then come from the CPU too: resized in software, or stored in the file. The classic path works everywhere and uses the GPU's fast blit. Host image copy is simpler and needs no GPU time, but needs the feature, and the driver may then keep the image in host-visible memory, which can cost the GPU (<a href="texture-uploads.html#memory">texture uploads</a>).</figcaption>
-</figure>
+<h3 id="readback">The other direction</h3>
 
-<p>Mip levels add about a third. Formats with block compression (BC7, ASTC) are usually made offline. See <a href="mipmaps-sampling.html">Mipmaps and texture sampling</a>.</p>
+<p>Sometimes the CPU needs a result of the GPU: a count, a picked object, a screenshot. The same rules hold, in the other direction:</p>
 
-<div class="stats">
-  <div><b>64 MiB</b><span>a 4096 × 4096 RGBA8 texture</span><small>4096 · 4096 · 4 bytes</small></div>
-  <div><b>85 MiB</b><span>the same texture with all its mips</span><small>about a third more</small></div>
-  <div><b>4× or more</b><span>smaller with block compression</span><small>BC7, ASTC</small></div>
-</div>
-<h2 id="readback"><span class="n">9</span>Reading data back</h2>
-
-<p>Sometimes the CPU needs a result the GPU computed: a count, a picked object, a timing. Reading back has its own steps, in this order:</p>
-
-<ol class="steps">
-  <li><b>Use host-cached memory.</b> Reading write-combined memory is very slow (section 2). Ask for host-visible <i>and</i> host-cached.</li>
-  <li><b>On the GPU: a barrier to the host.</b> After the shader or copy that writes the data, a barrier with the host as the destination stage makes the writes available to the CPU.</li>
-  <li><b>On the CPU: wait for the fence.</b> Wait for the fence of that submit. Until then the data may not be there yet.</li>
-  <li><b>Invalidate, then copy.</b> If the memory is not coherent, invalidate the range first. Then copy the bytes out.</li>
+<ol class="flow">
+  <li class="mem"><b>Cached memory</b><span>the CPU reads it fast</span></li>
+  <li class="gpu"><b>Barrier to the host</b><span>after the GPU's write or copy</span></li>
+  <li class="cpu"><b>Wait for the fence</b><span>of that submit</span></li>
+  <li class="cpu"><b>Invalidate, then read</b><span>if the memory is not coherent</span></li>
 </ol>
 
-<p>Waiting for this frame's fence would stall the CPU until the GPU catches up. So engines read results <b>a frame or two late</b>: in frame <var>N</var> they read what frame <var>N</var> − 2 wrote, after the fence they already wait for anyway.</p>
+<p>To wait for the fence at once would stop the CPU. So engines read a result a frame or two later (<a href="headless-readback.html#when">Headless rendering and readback</a>).</p>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 140" role="img" aria-label="A timeline. On the GPU, frame N minus 2 is done and its result is written, and frame N minus 1 runs. On the CPU, frame N waits for the fence of frame N minus 2, as it does anyway, and then reads that frame's result.">
-    <text x="20" y="42" class="title t-gpu">GPU</text>
-    <rect x="90" y="20" width="210" height="34" rx="6" class="ghost"/><text x="195" y="42" class="mid small">frame N−2: done, result written</text>
-    <rect x="310" y="20" width="210" height="34" rx="6" class="gpu"/><text x="415" y="42" class="mid small">frame N−1 runs</text>
-    <text x="20" y="112" class="title t-cpu">CPU</text>
-    <rect x="310" y="90" width="210" height="34" rx="6" class="cpu"/><text x="415" y="112" class="mid small">frame N: wait for the fence of N−2</text>
-    <rect x="530" y="90" width="210" height="34" rx="6" class="cpu"/><text x="635" y="112" class="mid small">read the result of N−2</text>
-    <path d="M195,54 V72 H635 V88" class="arrow mem flowing" marker-end="url(#ah-mem)"/>
-    <text x="630" y="64" class="mid small t-mem">two frames late, no extra wait</text>
-  </svg>
-  <figcaption>The CPU never waits for the frame it has just submitted.</figcaption>
-</figure>
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU adds 1 to a value in mapped memory. The value crosses the bus to the CPU and back again, for each element.">
+      <rect x="6" y="40" width="80" height="44" rx="6" class="cpu"/><text x="46" y="60" class="mid small">CPU</text><text x="46" y="76" class="mid small mono">p[i] += 1</text>
+      <rect x="158" y="40" width="70" height="44" rx="6" class="mem"/><text x="193" y="67" class="mid small">mapped</text>
+      <line x1="156" y1="52" x2="90" y2="52" class="arrow bad" marker-end="url(#ah-bad)"/><text x="123" y="44" class="mid small t-bad">read, wait</text>
+      <line x1="88" y1="72" x2="154" y2="72" class="arrow" marker-end="url(#ah)"/><text x="121" y="90" class="mid small">write</text>
+      <text x="120" y="118" class="mid small t-bad">one trip per element</text>
+    </svg>
+    <h4>A simple loop is very slow</h4>
+    <p>It reads mapped upload memory. That memory is not in the CPU's cache, so each read goes to the memory itself, often over the bus. The read can hide in a <samp>+=</samp>.</p>
+    <p class="cost"><b>Fix:</b> change a copy in normal memory, then copy it over in one go.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two GPUs. On the first, a staged copy waits behind a barrier until the old frame has read. On the second, the buffer is mapped and the write lands while the old frame reads.">
+      <text x="10" y="18" class="small">GPU 1: staged</text>
+      <rect x="10" y="26" width="82" height="22" class="gpu"/><text x="51" y="41" class="mid small">frame reads</text>
+      <line x1="100" y1="22" x2="100" y2="52" class="hot"/>
+      <rect x="108" y="26" width="60" height="22" class="mem"/><text x="138" y="41" class="mid small">copy</text><text x="180" y="41" class="small t-ok">right</text>
+      <text x="10" y="78" class="small">GPU 2: mapped</text>
+      <rect x="10" y="86" width="82" height="22" class="gpu"/><text x="51" y="101" class="mid small">frame reads</text>
+      <rect x="56" y="110" width="60" height="16" class="bad"/><text x="86" y="122" class="mid small">write</text><text x="180" y="101" class="small t-bad">flickers</text>
+    </svg>
+    <h4>Right on one GPU, flicker on another</h4>
+    <p>The same upload call is a staged copy on one GPU, and a direct write where the buffer is mapped. Only the copy waits for the frame that reads.</p>
+    <p class="cost"><b>Fix:</b> write only what no frame reads: this frame's copy, or a new range.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two copies, A and B, in one batch write the same bytes of the destination. Which one wins is not defined.">
+      <rect x="24" y="8" width="56" height="24" class="mem"/><text x="52" y="25" class="mid small">A</text>
+      <rect x="160" y="8" width="56" height="24" class="mem"/><text x="188" y="25" class="mid small">B</text>
+      <rect x="20" y="84" width="200" height="24" class="box"/>
+      <rect x="92" y="84" width="56" height="24" class="bad"/><text x="120" y="101" class="mid small t-bad">?</text>
+      <line x1="60" y1="34" x2="108" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <line x1="180" y1="34" x2="132" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="124" class="mid small t-bad">same bytes: A or B last?</text>
+    </svg>
+    <h4>The old value stays, sometimes</h4>
+    <p>Two copies in one batch write the same bytes. There is no barrier between them, so either can be the last.</p>
+    <p class="cost"><b>Fix:</b> send the first batch before the second write, or replace the first data on the CPU.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A pending copy still points at a buffer that was destroyed. The GPU would copy into freed memory.">
+      <rect x="16" y="10" width="70" height="26" class="mem"/><text x="51" y="28" class="mid small">staging</text>
+      <path d="M51,38 V95 H138" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="60" y="86" class="small t-bad">pending copy</text>
+      <rect x="140" y="80" width="90" height="30" class="ghost"/>
+      <text x="185" y="99" class="mid small t-faint">destroyed</text>
+      <path d="M146,84L224,106M224,84L146,106" class="arrow bad"/>
+    </svg>
+    <h4>Another buffer gets wrong bytes</h4>
+    <p>A buffer is freed while a copy into it waits in the list. The copy writes into memory that now belongs to something else.</p>
+    <p class="cost"><b>Fix:</b> drop its pending copies, and free it after the batches that write it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A time line. A big buffer is made, and new memory is cleared for a long time. The first frame waits until the clear is done, and the next frames are short.">
+      <line x1="10" y1="92" x2="232" y2="92" class="arrow" marker-end="url(#ah)"/>
+      <rect x="14" y="26" width="110" height="24" class="bad"/><text x="69" y="42" class="mid small">clear new memory</text>
+      <rect x="14" y="62" width="110" height="24" class="ghost"/><text x="69" y="78" class="mid small t-bad">frame 1 waits</text>
+      <rect x="126" y="62" width="30" height="24" class="gpu"/><text x="141" y="78" class="mid small">1</text>
+      <rect x="160" y="62" width="30" height="24" class="gpu"/><text x="175" y="78" class="mid small">2</text>
+      <rect x="194" y="62" width="30" height="24" class="gpu"/><text x="209" y="78" class="mid small">3</text>
+      <text x="120" y="116" class="mid small">time</text>
+    </svg>
+    <h4>The first frame is long</h4>
+    <p>A big buffer is new, and the system clears its memory before the next submit runs (<a href="#cleared">section 2</a>).</p>
+    <p class="cost"><b>Fix:</b> make it at startup, in memory the CPU does not map.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A level's data is several times larger than the ring. The CPU fills the ring, waits, fills it again and waits again, all in one frame.">
+      <text x="10" y="24" class="small">CPU, one frame</text>
+      <rect x="10" y="34" width="36" height="26" class="cpu"/><rect x="46" y="34" width="38" height="26" class="bad"/><rect x="84" y="34" width="36" height="26" class="cpu"/><rect x="120" y="34" width="38" height="26" class="bad"/><rect x="158" y="34" width="36" height="26" class="cpu"/>
+      <text x="28" y="51" class="mid small">fill</text><text x="65" y="51" class="mid small">wait</text><text x="102" y="51" class="mid small">fill</text><text x="139" y="51" class="mid small">wait</text><text x="176" y="51" class="mid small">fill</text>
+      <text x="10" y="86" class="small">data</text><rect x="46" y="74" width="180" height="16" class="mem"/>
+      <text x="10" y="112" class="small">ring</text><rect x="46" y="100" width="60" height="16" class="mem"/>
+    </svg>
+    <h4>The game stops while a level loads</h4>
+    <p>One frame uploads more than the ring holds, so the CPU waits for the GPU again and again.</p>
+    <p class="cost"><b>Fix:</b> upload a few MiB per frame (<a href="texture-uploads.html#budget">a budget</a>), or use a second ring on a copy queue.</p>
+  </div>
+</div>
 
-<p>RASM uses VMA for all memory. A buffer is one of three kinds, set by two flags in <code>BufferDesc</code>. <code>RenderContext::fillBuffer</code> then picks path A or B of section 3 by itself: a mapped buffer gets a <var>memcpy</var>, any other buffer goes through the staging ring in <code>UploadManager</code>.</p>
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<details class="quiz">
+  <summary>A game uploads 40 MiB in every frame and keeps two frames in flight. The ring has 64 MiB. Would 128 MiB help, and would the CPU then never wait?</summary>
+  <p>It helps. While the CPU fills frame N, the bytes of frame N − 1 may still be in use: 40 + 40 = 80 MiB. In 64 MiB the CPU waits in every frame, and the two take turns. In 128 MiB there is room, also for a skipped end. But a ring only evens out short peaks. If the GPU copies slower than the CPU writes, every ring is full at some point.</p>
+</details>
+
+<details class="quiz">
+  <summary>With resizable BAR the CPU can write all of VRAM. Can an engine for such machines drop the staging path?</summary>
+  <p>Not for everything. A direct write has no order: data that a running frame reads still needs a copy per frame, or a staged copy behind a barrier. The CPU does not know the texel order of an image, so textures need the GPU or the driver. And a big host-visible buffer takes longer to clear, which delays the first submit.</p>
+</details>
+
+<details class="quiz">
+  <summary>A table has one copy per frame in flight, two in all. A row changes once, in frame 10. From then on the object jumps between its old and its new place in every frame. What is wrong?</summary>
+  <p>Only one of the two copies got the new row. Even frames read the copy with the new value, and odd frames read the other one. The row must stay marked as changed for each copy until that copy has received it, so frame 11 sends it again.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>On Vulkan, VMA manages all memory. Flags in <code>BufferDesc</code> say how a buffer is used, and VMA picks the memory. <code>hostReadable</code> wins over <code>hostVisible</code>, and both win over <code>staged</code>:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 390" role="img" aria-label="hostReadable asks VMA for random host access and gets cached host memory, mapped. hostVisible asks for sequential write and gets host-visible memory, mapped. The default asks for sequential write with transfer allowed instead: memory that is both device-local and host-visible when there is some, mapped, or else device-local only, filled through the staging ring. A staged buffer (staged = true, neither other flag) on a discrete GPU asks for no host access: device-local only, not mapped, filled through the staging ring.">
@@ -846,7 +893,7 @@
     <text x="630" y="337" class="mid">device-local only</text>
     <text x="630" y="357" class="mid small">not mapped → staging ring</text>
   </svg>
-  <figcaption>The last row keeps big buffers out of host-visible memory, whose clear held back the first frame (<a href="#cleared">section 2</a>, P35): the geometry pools (about 280 MiB) and the animation pool are staged. <code>Buffer::mapped</code> says which case you got: it is true when VMA returned a mapped pointer. <code>hostReadable</code> replaces the other flags, so it wins over <code>hostVisible</code>; with <code>gpuAtomics</code> (counters the GPU's atomics add to) it keeps the sequential-write row instead, so the counters sit in video memory.</figcaption>
+  <figcaption><code>Buffer::mapped</code> says which case you got. Staged: the geometry pools (about 280 MiB) and the animation pool, so their clear does not delay the first frame. One exception is not in the picture: a <code>hostReadable</code> buffer with <code>gpuAtomics</code>, for counters that shaders add to, gets the memory of the <code>hostVisible</code> row, near the GPU.</figcaption>
 </figure>
 
 <figure class="diagram">
@@ -867,51 +914,25 @@
     <text x="570" y="155" class="mid mono">UploadManager::upload</text>
     <text x="570" y="175" class="mid small">into the ring: there after the next submit</text>
   </svg>
-  <figcaption>The caller does not choose the path. The same call is a <var>memcpy</var> on one GPU and a staged copy on another, so code that calls <code>fillBuffer</code> must be correct on both.</figcaption>
+  <figcaption><code>RenderContext::fillBuffer</code> takes path A or B of <a href="#filling">section 3</a> by itself. The same call is a <var>memcpy</var> on one GPU and a staged copy on another, so code that calls <code>fillBuffer</code> must be correct on both.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Picking memory types</td><td>ask for flags, never hard-code types</td><td>VMA with <code>VMA_MEMORY_USAGE_AUTO</code> and host-access flags (<code>VulkanDevice::createBuffer</code>). The allocator is made with the memory-budget and device-address flags.</td></tr>
-  <tr><td>Direct3D 12</td><td>the BAR window as a heap type</td><td>D3D12 shows the BAR window only as the GPU upload heap, which needs resizable BAR: without it (an RTX 3060 with ReBAR off) a host-visible buffer is in system memory and a GPU table goes through the staging ring, where Vulkan maps both in the 256 MB window. With it, <code>D3D12Device::createBuffer</code> makes the same choice as VMA. Giving Vulkan D3D12's choice on that GPU costs 1 to 3 % of the GPU frame in examples 02, 05, 09 and 11 (<a href="d3d12.html#in-rasm">Direct3D 12</a>, <code>P38</code>).</td></tr>
-  <tr><td>New memory is cleared</td><td>big buffers the CPU does not map in device-local-only memory, made at startup</td><td>The pools the CPU fills once are <code>BufferDesc::staged</code>: the geometry pools and the animation pool. On a discrete GPU they ask for no host access. Before (P35) they were in resizable-BAR memory: about 280 MiB made the first frame's fence wait up to 50 ms on an RTX 3060, and now about 1 ms. They are made when the renderer starts, except the point pool, which comes with the first point cloud. Other buffers stay mappable where all of video memory is host-visible, so the scene tables are written at once each frame; they come out of host-visible VMA blocks, and a new block is cleared too.</td></tr>
-  <tr><td>Sub-allocation</td><td>a few blocks, many buffers</td><td>VMA does it for buffers and sampled textures, which ask for no host access. Attachments and storage textures each get a dedicated allocation (<code>VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT</code>), except transient render targets: the render graph places them in shared heaps, and two that are never used at the same time share bytes (<a href="memory-aliasing.html">Transient memory and aliasing</a>).</td></tr>
-  <tr><td>Staging ring</td><td>one buffer, <var>head</var>/<var>tail</var>, a fence per batch</td><td>The same, in <code>UploadManager</code>: <code>RING_SIZE</code> = 64 MiB, chunks of at most <code>MAX_CHUNK_SIZE</code> = 16 MiB, counters that never wrap, one timeline fence. The stepper in section 4 is RASM's real behaviour. A ring is a <code>BufferUsage::TRANSFER</code> buffer: system memory, or video memory where all of it is host-visible (resizable BAR), never a small BAR heap (P10). With a transfer queue a second ring serves the loads.</td></tr>
-  <tr><td>Batches</td><td>one per frame, before the frame</td><td>Two command buffers take turns (<code>batches</code>). <code>RenderContext::submit</code> calls <code>flush</code> before every submit. <code>flush</code> also runs when the ring is full, and when a write overlaps bytes the batch already writes to the same buffer.</td></tr>
-  <tr><td>Merging</td><td>neighbouring copies become one</td><td>The same (<code>addCopy</code>).</td></tr>
-  <tr><td>Ordering</td><td>two barriers, or a transfer queue and a semaphore</td><td>Two global barriers in <code>VulkanCommandBuffer::copyBuffers</code>, on the graphics queue. With <a href="async-compute.html">async compute</a>, the compute queue is outside those barriers: the upload submit waits for the last compute submit, and each compute submit waits for the last upload (<code>UploadManager::lastSubmit</code>). The loads' copies have a second <code>UploadManager</code> on a transfer queue, with its own ring, and the frames wait only for load values the CPU saw reached (<a href="transfer-queue.html">transfer queues</a>).</td></tr>
-  <tr><td>Sharing between queues</td><td>exclusive, or concurrent</td><td>Exclusive with one queue. With a compute queue, every buffer and image is created <code>VK_SHARING_MODE_CONCURRENT</code> for both queue families, so nothing moves ownership. Some GPUs compress such images less (P11). With a transfer queue, buffers are concurrent for it too, and a texture filled from the ring moves to the graphics family by a release and an acquire (<a href="transfer-queue.html">transfer queues</a>).</td></tr>
-  <tr><td>Destroy with pending copies</td><td>drop them, wait for submitted ones</td><td>The same, later: <code>destroyBuffer</code> hands the buffer to the release queue, whose free calls <code>cancelUploads</code> once the frame fences and the upload fence have passed its last use (<a href="resource-lifetime.html">deferred destruction</a>), so nothing waits.</td></tr>
-  <tr><td>The staging buffer's memory</td><td>system RAM</td><td>Created <code>hostVisible</code>. Every RASM buffer has the device-address usage bit, which VMA counts as GPU access, so VMA <i>prefers</i> device-local memory for it. On a GPU with a BAR heap the ring may land in VRAM.</td></tr>
-  <tr><td>Data the GPU reads every frame</td><td>one copy per frame in flight</td><td><code>GpuTable</code> (the instance, material and light tables, the animated entities and the morph weight overrides): a CPU <code>shadow</code>, one buffer per frame slot, dirty rows per slot merged into ranges by <code>mergeRows</code>, uploaded in <code>syncGpuScene</code> after that slot's fence wait. <code>SceneData</code>: one <code>hostVisible</code> buffer per slot. See <a href="gpu-scene.html">The GPU scene tables</a>.</td></tr>
-  <tr><td>Data that only grows</td><td>write only new ranges</td><td><code>GeometryPool</code>: a range allocator (<code>RangeAllocator</code>, first fit) over each of six device-local buffers (vertices, indices, colors, skin weights, morph deltas, the geometry table), sized from <code>EngineConfig</code>. The animation pool is one more, sized by <code>EngineConfig::animationPoolBytes</code>. A destroyed mesh's ranges come back once the GPU is done with them (<a href="resource-lifetime.html">deferred destruction</a>).</td></tr>
-  <tr><td>Buffers that grow</td><td>—</td><td>Draw lists, visible draws and Hi-Z buffers are per frame slot. When one is too small, it is destroyed and a bigger one is made (draw buffers at least double), right after that slot's fence wait. Visible draws and Hi-Z grow with <code>RenderContext::resizeBuffer</code>, which keeps the handle, so the render graph passes that declared it stay valid; the contents and the device address change.</td></tr>
-  <tr><td>Textures</td><td>classic, or host image copy</td><td>Both, per format. <code>RenderContext::fillTexture</code> takes every mip (a load's are made on its worker, <code>buildTextureLevels</code>). Where host copy costs the GPU nothing for the format (<code>VulkanDevice::queryFormatSupport</code>, <a href="texture-uploads.html#in-rasm">texture uploads</a>), <code>VulkanDevice::fillTexture</code> changes the layout with <code>vkTransitionImageLayout</code> and copies all levels with <code>vkCopyMemoryToImage</code>. Otherwise, or with <code>EngineConfig::hostImageCopy</code> false, <code>UploadManager::uploadTexture</code> puts the levels in the staging ring as whole rows of blocks, 16-byte aligned, at most a chunk each, so a texture larger than the ring spans batches; <code>copyToTextures</code> records, per batch, UNDEFINED (the texture's first copy) or SHADER_READ_ONLY → TRANSFER_DST, the copies, and → SHADER_READ_ONLY.</td></tr>
-  <tr><td>Readback</td><td>cached memory, barrier, fence, invalidate</td><td>The same: a <code>hostReadable</code> buffer, <code>readBuffer</code> calls <code>vmaInvalidateAllocation</code>. <code>updateFrameStats</code> reads a slot's cull stats right after <code>beginFrame</code> waited for that slot's fence: the numbers of the slot's last frame, two frames ago. <code>Renderer::readFrame</code> and <code>readTexture</code> copy an image into a <code>hostReadable</code> buffer of its own, read after the fence of the frame that copied it (<a href="headless-readback.html">Headless rendering and readbacks</a>).</td></tr>
+  <tr><th>This page</th><th>RASM</th></tr>
+  <tr><td>Staging ring</td><td><code>UploadManager</code>: <code>RING_SIZE</code> = 64 MiB, pieces of at most <code>MAX_CHUNK_SIZE</code> = 16 MiB, one timeline fence. The worked example is its real behaviour. The ring is in system memory, or in video memory where all of it can be mapped.</td></tr>
+  <tr><td>Batches</td><td>Two command buffers take turns. <code>flush</code> sends the batch before each submit, when the ring is full, and when a write overlaps bytes the batch already writes.</td></tr>
+  <tr><td>Order</td><td>Two global barriers in <code>VulkanCommandBuffer::copyBuffers</code>. Loads have a second <code>UploadManager</code> on the <a href="transfer-queue.html">transfer queue</a>, where there is one, with a ring of its own.</td></tr>
+  <tr><td>Sub-allocation</td><td>VMA, for buffers and sampled textures. Attachments and storage textures get dedicated memory. A frame's temporary targets share heaps (<a href="memory-aliasing.html">memory aliasing</a>).</td></tr>
+  <tr><td>Freeing</td><td>A destroyed buffer waits in the release queue (<a href="resource-lifetime.html">deferred destruction</a>). Then <code>cancelUploads</code> drops its pending copies.</td></tr>
+  <tr><td>One copy per frame</td><td><code>GpuTable</code>: a CPU <code>shadow</code>, one buffer per frame slot, and the changed rows per slot, merged by <code>mergeRows</code> (<a href="gpu-scene.html">The GPU scene tables</a>). <code>SceneData</code> is <code>hostVisible</code>, one buffer per slot.</td></tr>
+  <tr><td>Only new ranges</td><td><code>GeometryPool</code>: one buffer for each kind of geometry data, sized by <code>EngineConfig</code>, and a <code>RangeAllocator</code> for each. A destroyed mesh gives its ranges back.</td></tr>
+  <tr><td>Readback</td><td><code>hostReadable</code> buffers and <code>readBuffer</code>. The culling counters stay near the GPU, and the frame's last copy puts them into cached memory. The CPU reads them two frames later (<code>updateFrameStats</code>).</td></tr>
+  <tr><td>Other backends</td><td>The ring and the tables are the same code. D3D12 has mapped video memory only with resizable BAR (<a href="d3d12.html#in-rasm">Direct3D 12</a>).</td></tr>
 </table>
 </div>
-
-<h3>Which buffer is which kind</h3>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Buffer</th><th>Kind</th><th>Copies</th><th>Written by</th></tr>
-  <tr><td>Upload staging rings</td><td><code>hostVisible</code>, <code>BufferUsage::TRANSFER</code></td><td>1, or 2 with a transfer queue</td><td><code>UploadManager::upload</code></td></tr>
-  <tr><td>Scene data</td><td><code>hostVisible</code></td><td>1 per frame slot, room for <code>MAX_SCENE_VIEWS</code> = 32 scene views</td><td><code>prepareSceneView</code></td></tr>
-  <tr><td>Cull stats</td><td><code>hostVisible</code> + <code>hostReadable</code> + <code>gpuAtomics</code>: mapped video memory, not cached memory, as the GPU's atomics add to it all frame (P39)</td><td>1 per frame slot</td><td>the GPU; read by <code>updateFrameStats</code></td></tr>
-  <tr><td>Readback buffers</td><td><code>hostReadable</code></td><td>1 per readback, freed when it is taken</td><td>the GPU's copy; read by <code>takeReadback</code></td></tr>
-  <tr><td>Instance, material and light tables, animated entities, morph weight overrides</td><td>default</td><td>1 per frame slot</td><td><code>GpuTable::upload</code></td></tr>
-  <tr><td>Vertex, index, color, skin and morph pools, geometry table</td><td>default</td><td>1</td><td><code>GeometryPool::upload</code></td></tr>
-  <tr><td>Animation pool</td><td>default</td><td>1</td><td><code>Renderer::uploadMeshAnimation</code></td></tr>
-  <tr><td>Draw info</td><td>default</td><td>1 per scene and frame slot</td><td><code>uploadDrawList</code></td></tr>
-  <tr><td>Visible draws, draw counts, Hi-Z, visibility</td><td>default</td><td>per scene view (and slot, except visibility)</td><td>only the GPU, except visibility's first fill</td></tr>
-</table>
-</div>
-
-<p>Every buffer also gets the device-address bit and both transfer bits, whatever its <code>BufferUsage</code> (<code>toVkBufferUsageFlags</code>). So any buffer can be a copy source or destination, and can be read by a shader through its address (see <a href="device-addresses.html">Buffer device addresses</a>).</p>
 
 <h3>Where it lives in code</h3>
 
@@ -919,7 +940,7 @@
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Memory flags, buffer and texture creation</td><td><code>VulkanDevice::createBuffer</code>, <code>VulkanDevice::createTexture</code>, <code>toVkBufferUsageFlags</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
-  <tr><td>The two flags</td><td><code>BufferDesc</code> in <code>include/rasm/render/resource.h</code>; <code>Buffer::mapped</code> in <code>src/rhi/device.h</code></td></tr>
+  <tr><td>The flags</td><td><code>BufferDesc</code> in <code>include/rasm/render/resource.h</code>; <code>Buffer::mapped</code> in <code>src/rhi/device.h</code></td></tr>
   <tr><td>Path choice, submit, destroy, readback</td><td><code>RenderContext::fillBuffer</code>, <code>submit</code>, <code>destroyBuffer</code>, <code>readBuffer</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Direct write and read</td><td><code>VulkanDevice::fillBuffer</code>, <code>VulkanDevice::readBuffer</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Staging ring and batches</td><td><code>UploadManager</code> in <code>src/rhi/uploadManager.h</code>, <code>src/rhi/uploadManager.cpp</code></td></tr>
@@ -927,35 +948,29 @@
   <tr><td>Per-slot tables</td><td><code>GpuTable</code>, <code>mergeRows</code> in <code>src/renderer/gpuTable.cpp</code></td></tr>
   <tr><td>Geometry pool</td><td><code>GeometryPool</code> in <code>src/renderer/geometryPool.cpp</code></td></tr>
   <tr><td>Readback buffers</td><td><code>recordReadbacks</code>, <code>takeReadback</code> in <code>src/renderer/readback.cpp</code></td></tr>
-  <tr><td>Texture upload</td><td><code>RenderContext::fillTexture</code>; <code>VulkanDevice::fillTexture</code> (host copy) in <code>src/rhi/vulkan/vulkanDevice.cpp</code>; <code>UploadManager::uploadTexture</code> and <code>VulkanCommandBuffer::copyToTextures</code> (staging)</td></tr>
   <tr><td>Tests (no GPU)</td><td><code>tests/uploadManagerTests.cpp</code>, <code>tests/gpuTableTests.cpp</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
-  <strong>Keep these true</strong>
+  <strong>Rules to keep</strong>
   <ul>
-    <li>Never <code>fillBuffer</code> a range that a frame in flight reads. On a mapped buffer the write lands at once, with no ordering. Use one buffer per frame slot, or a new range.</li>
-    <li>GPU scene tables are written only in <code>syncGpuScene</code>, after that slot's fence wait, through <code>GpuTable::setRow</code>.</li>
-    <li>Staged data arrives with the next submit, not when <code>fillBuffer</code> returns.</li>
-    <li>Read only <code>hostReadable</code> buffers, and only after a barrier to the host stage and a fence wait.</li>
-    <li><code>createBuffer</code> always makes a new buffer (B1). Destroy the one you replace, and only when no frame in flight uses it.</li>
-    <li>Keep <code>MAX_CHUNK_SIZE</code> at most a quarter of <code>RING_SIZE</code>, so a skipped end plus a chunk always fit in an empty ring.</li>
-    <li>Normal, metallic-roughness and AO textures are <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> from a 16-bit image; color and emissive are <code>R8G8B8A8_SRGB</code>.</li>
+    <li>Never <code>fillBuffer</code> a range that a frame in flight reads: on a mapped buffer the write lands at once.</li>
+    <li>Staged data arrives with the next submit, not when <code>fillBuffer</code> returns. Code must be right in both cases.</li>
+    <li>Scene tables are written only in <code>syncGpuScene</code>, after that slot's fence wait, through <code>GpuTable::setRow</code>.</li>
+    <li>Read only <code>hostReadable</code> buffers, and only after a barrier to the host and a fence wait.</li>
+    <li>Keep <code>MAX_CHUNK_SIZE</code> at most a quarter of <code>RING_SIZE</code>, so a skipped end plus a piece always fit in an empty ring.</li>
   </ul>
 </div>
 
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p><b>D13</b>: uploads are recorded on the main thread. <b>D14</b>: some callers ignore the result of <code>fillBuffer</code>.</p>
-</div>
+<p>Open: some callers ignore the result of <code>fillBuffer</code> (<code>D14</code>).</p>
 
 <h3>Further reading</h3>
 <ul>
-  <li>The Vulkan specification, chapter "Memory Allocation": heaps, memory types and their property flags.</li>
-  <li>AMD GPUOpen, <i>Vulkan Memory Allocator</i> documentation, especially "Recommended usage patterns".</li>
-  <li>Adam Sawicki, <i>Vulkan Memory Types on PC and How to Use Them</i> (2021).</li>
-  <li>Graham Sellers and John Kessenich, <i>Vulkan Programming Guide</i> (2016): memory and data transfer.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/memory.html">Memory allocation</a>: heaps, memory types and their flags.</li>
+  <li>AMD, <a href="https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/usage_patterns.html">Vulkan Memory Allocator: recommended usage patterns</a>: which flags for which buffer, and the mapped-or-staged choice.</li>
+  <li>Adam Sawicki, <a href="https://asawicki.info/news_1740_vulkan_memory_types_on_pc_and_how_to_use_them">Vulkan memory types on PC and how to use them</a>: the lists that real GPUs show.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3d12/uploading-resources">Uploading resources</a>: the same steps in D3D12.</li>
 </ul>
 
 </main>

@@ -1,6 +1,6 @@
 // Labs of docs/guides/gpu-memory.html.
 
-// The staging ring of section 4: 64 MiB, chunks of at most 16 MiB that never cross the end, head and tail
+// The staging ring of the worked example: 64 MiB, chunks of at most 16 MiB that never cross the end, head and tail
 // counters that never wrap, and a fence value per submitted batch. It starts at step 3 of the page's stepper.
 RasmLab.register("staging-ring", function (lab) {
     const svg = lab.svg(760, 196, "A 64 MiB staging ring drawn as a strip, with pending chunks, submitted batches, skipped space, and the head and tail positions.");
@@ -9,21 +9,26 @@ RasmLab.register("staging-ring", function (lab) {
     const copiesOut = lab.readout("pending copies, not yet submitted");
     const stallsOut = lab.readout("stalls: the CPU waited for the GPU");
     const note = lab.note();
+    const wrapTask = lab.task("Skip the end of the ring and go on at its start, with no stall.");
+    const stallTask = lab.task("Make the CPU stall.");
+    const streamTask = lab.task("Upload 100 MiB with no stall in between: submit, and let the GPU finish, in time.");
 
     const RING = 64;
     const MAX_CHUNK = RING / 4;
     const X0 = 40;
     const PX = 10;
 
-    let head = 0;               // MiB written since the start; never wraps
-    let tail = 0;               // the oldest MiB the GPU may still read
-    let chunks = [];            // { from, size, kind: "pending" | "batch" | "skip", batch }
-    let copies = [];            // pending copy commands: { upload, from, size }
-    let batches = [];           // submitted, not finished: { value, end }
-    let submitted = 0;          // the last fence value handed out
-    let uploads = 0;
-    let stalls = 0;
-    let message = { text: "", cls: "" };
+    let head;                   // MiB written since the start; never wraps
+    let tail;                   // the oldest MiB the GPU may still read
+    let chunks;                 // { from, size, kind: "pending" | "batch" | "skip", batch }
+    let copies;                 // pending copy commands: { upload, from, size }
+    let batches;                // submitted, not finished: { value, end }
+    let submitted;              // the last fence value handed out
+    let uploads;
+    let stalls;
+    let streamed;               // MiB uploaded since the last stall
+    let wrapped = false;        // a chunk skipped the end, and nothing stalled for it
+    let message;
 
     function drop() {
         chunks = chunks.filter(function (c) { return c.from + c.size > tail; });
@@ -47,6 +52,7 @@ RasmLab.register("staging-ring", function (lab) {
             tail = head;
             drop();
             stalls += 1;
+            streamed = 0;
             happened.stalled = true;
         }
         if (padding) {
@@ -56,6 +62,7 @@ RasmLab.register("staging-ring", function (lab) {
         head += padding;
         chunks.push({ from: head, size: size, kind: "pending" });
         head += size;
+        streamed += size;
         return head - size;
     }
     function upload(size) {
@@ -71,12 +78,26 @@ RasmLab.register("staging-ring", function (lab) {
             happened.chunks += 1;
             size -= chunk;
         }
+        if (happened.skipped && !happened.stalled) wrapped = true;
         return happened;
     }
 
-    upload(40);
-    flush();
-    message = { text: "Batch 1 (40 MiB) is submitted. Its bytes stay in use until the GPU finishes it. Upload more now, or let the GPU finish first.", cls: "" };
+    // Step 3 of the worked example.
+    function reset() {
+        head = 0;
+        tail = 0;
+        chunks = [];
+        copies = [];
+        batches = [];
+        submitted = 0;
+        uploads = 0;
+        stalls = 0;
+        upload(40);
+        flush();
+        streamed = 0;
+        message = { text: "Batch 1 (40 MiB) is submitted. Its bytes stay in use until the GPU finishes it. Upload more now, or let the GPU finish first.", cls: "" };
+    }
+    reset();
 
     lab.button("Upload", function () {
         const size = sizeIn.value;
@@ -91,6 +112,7 @@ RasmLab.register("staging-ring", function (lab) {
         if (flush()) message = { text: `Batch ${submitted} is submitted. It remembers its fence value (${submitted}) and where it ends (${end} MiB).`, cls: "" };
         else message = { text: "Nothing is pending, so there is nothing to submit.", cls: "" };
     });
+    lab.button("Start over", reset);
 
     lab.el(svg, "rect", { x: X0, y: 46, width: RING * PX, height: 40, rx: 4, class: "box" });
     const strip = lab.el(svg, "g");
@@ -144,5 +166,8 @@ RasmLab.register("staging-ring", function (lab) {
         copiesOut.set(String(copies.length), "mem");
         stallsOut.set(String(stalls), stalls ? "bad" : "ok");
         note.set(message.text, message.cls);
+        wrapTask.reach(wrapped);
+        stallTask.reach(stalls > 0);
+        streamTask.reach(streamed >= 100);
     });
 });

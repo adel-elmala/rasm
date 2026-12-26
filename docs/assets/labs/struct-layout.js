@@ -9,6 +9,9 @@ RasmLab.register("layout-rules", function (lab) {
     const padOut = lab.readout("padding bytes in the shader");
     const rightOut = lab.readout("fields the shader reads at the right bytes");
     const note = lab.note();
+    const orderTask = lab.task("In std430, order the fields so that only m is wrong.");
+    const worstTask = lab.task("In std430, find an order that makes the struct bigger than 96 bytes.");
+    const matchTask = lab.task("Make all 5 fields right.");
 
     // count pieces of pieceSize bytes each: a vector is one piece, an array or a matrix has one per element or column
     const FIELDS = [
@@ -18,7 +21,7 @@ RasmLab.register("layout-rules", function (lab) {
         { name: "d", decl: "float2 d[2]", kind: "array", pieceSize: 8, count: 2, labels: ["d0", "d1"] },
         { name: "m", decl: "float3x3 m", kind: "matrix", pieceSize: 12, count: 3, labels: ["m c0", "m c1", "m c2"] },
     ];
-    const DATA_BYTES = 84;
+    const DATA_BYTES = 72;
     const X0 = 60;
     const PX = 5;
     let order = [0, 1, 2, 3, 4];
@@ -113,6 +116,10 @@ RasmLab.register("layout-rules", function (lab) {
         sizeOut.set(`${gpu.size} bytes`);
         padOut.set(String(gpu.size - DATA_BYTES), gpu.size === DATA_BYTES ? "ok" : "");
         rightOut.set(`${right} / ${FIELDS.length}`, right === FIELDS.length ? "ok" : "bad");
+
+        orderTask.reach(rule.value === "std430" && right === FIELDS.length - 1);
+        worstTask.reach(rule.value === "std430" && gpu.size > 96);
+        matchTask.reach(right === FIELDS.length);
 
         if (firstWrong < 0) {
             note.set("Both sides agree: every field is at the offset where C++ writes it, in any order.", "ok");
