@@ -32,6 +32,18 @@ namespace viewer
             scan.workers->read(node);
     }
 
+    void NodeReader::readPoints(uint32_t node)
+    {
+        askedPoints.push_back(node);
+        scan.workers->read(node);
+    }
+
+    void NodeReader::takePoints(std::vector<ReadPoints> &ready)
+    {
+        ready.clear();
+        ready.swap(donePoints);
+    }
+
     void NodeReader::take(std::vector<ReadNode> &ready)
     {
         ready.clear();
@@ -52,6 +64,17 @@ namespace viewer
                 retries.push_back({.node = message.node, .time = retries.empty() ? start + retryWait : retries.back().time});
                 continue;
             }
+            retryWait = 0.0; // the server answers again, also when it refuses
+            // A node's messages are alike, so the first one answers whoever asked for its points.
+            const auto asked = std::find(askedPoints.begin(), askedPoints.end(), message.node);
+            if (asked != askedPoints.end())
+            {
+                askedPoints.erase(asked);
+                donePoints.push_back({.node = message.node});
+                if (message.kind == PageWorkers::Kind::NODE)
+                    unpackPoints(message.bytes, donePoints.back().points);
+                continue;
+            }
             ReadNode node = {.node = message.node};
             if (message.kind == PageWorkers::Kind::NODE)
             {
@@ -60,7 +83,6 @@ namespace viewer
                 node.read = buildChunks(points, node.chunks);
                 node.classes = points.classes;
             }
-            retryWait = 0.0; // the server answers again, also when it refuses
             ready.push_back(std::move(node));
         }
     }

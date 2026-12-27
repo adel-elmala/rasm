@@ -1,6 +1,8 @@
 #include "cut.h"
 #include "cutControls.h"
 #include "mapView.h"
+#include "measure.h"
+#include "measureControls.h"
 #include "scan.h"
 #include "scanColors.h"
 #include "scanReader.h"
@@ -32,6 +34,7 @@
 //                          file could not be opened
 //   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
 //   --cut <what>           box or plane: starts with the scan cut by it, as the panel's switch does
+//   --measure <points>     x,y,z/x,y,z in the file's coordinates measures their distance, and three or more an area. More than once for more
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 //   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
 //                          flat without it
@@ -95,6 +98,7 @@ namespace
         bool utmSouth = false;
         char address[2048] = {}; // the text field's
         viewer::Cut cut;         // of this scan
+        viewer::MeasureTool measure;
         viewer::ColorMode colorMode = viewer::ColorMode::OWN;
         rasm::TextureHandle colormaps[static_cast<uint32_t>(viewer::ColorMode::COUNT)] = {}; // by mode, none for OWN
     };
@@ -129,7 +133,7 @@ namespace
         viewer.engine.updateMaterial(viewer.material, material);
     }
 
-    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, viewer::ColorMode colorMode, const std::string &cutWith)
+    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, viewer::ColorMode colorMode, const std::string &cutWith, const std::vector<viewer::Measurement> &measurements)
     {
         // The old scan's memory is free before the new one asks for its own.
         viewer.map.reset();
@@ -140,6 +144,9 @@ namespace
         viewer.cut = viewer::makeCut(*scan);
         viewer.cut.box = cutWith == "box";
         viewer.cut.plane = cutWith == "plane";
+        viewer.measure.clear();
+        for (const viewer::Measurement &measurement : measurements)
+            viewer.measure.add(measurement);
         const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
         viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), std::min(MEMORY_BUDGET, poolBytes / 5 * 4));
         applyColors(viewer);
@@ -435,6 +442,10 @@ namespace
         drawColorChoice(viewer);
         if (ImGui::CollapsingHeader("Cut"))
             viewer::drawCutPanel(viewer.cut, scan);
+        // Open when the scan came with measurements.
+        ImGui::SetNextItemOpen(!viewer.measure.isEmpty(), ImGuiCond_Appearing);
+        if (ImGui::CollapsingHeader("Measure"))
+            viewer.measure.drawPanel(viewer.system);
         if (ImGui::Button("Show all"))
             showAll(viewer);
         if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
@@ -451,6 +462,7 @@ namespace
         if (viewer.view)
         {
             viewer::drawCutHandles(viewer.cut, viewer.view->getScan(), viewer.engine, viewer.camera);
+            viewer.measure.drawPicture(viewer.system, viewer.engine, viewer.camera);
             drawScanPanel(viewer, reader);
         }
         if (viewer.view && viewer.colorMode != viewer::ColorMode::OWN)
@@ -483,6 +495,7 @@ int main(int argc, char **argv)
     args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
     viewer::ColorMode colorMode = viewer::ColorMode::OWN;
     std::string cutWith;
+    std::vector<viewer::Measurement> measurements;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
@@ -498,6 +511,15 @@ int main(int argc, char **argv)
             map = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
             terrain = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--measure") == 0)
+        {
+            measurements.emplace_back();
+            if (!viewer::parseMeasurement(argv[++i], measurements.back()))
+            {
+                std::fprintf(stderr, "--measure %s: two points or more, as x,y,z/x,y,z.\n", argv[i]);
+                return 1;
+            }
+        }
         else if (i + 1 < argc && std::strcmp(argv[i], "--cut") == 0)
         {
             cutWith = argv[++i];
@@ -596,7 +618,7 @@ int main(int argc, char **argv)
             {
                 failed = scan == nullptr;
                 if (scan)
-                    showScan(viewer, std::move(scan), colorMode, cutWith);
+                    showScan(viewer, std::move(scan), colorMode, cutWith, measurements);
                 else
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }
@@ -604,6 +626,7 @@ int main(int argc, char **argv)
             {
                 engine.setCameraClipPlanes(viewer.camera, viewer::getClipPlanes(viewer.cut, viewer.view->getScan()));
                 viewer.view->update(view, engine.getDeltaTime());
+                viewer.measure.update(engine, view, *viewer.view);
                 awaySeconds = viewer.view->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
                 if (args.headless && waiting && awaySeconds > SERVER_SECONDS)
                 {

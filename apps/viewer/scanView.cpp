@@ -3,6 +3,7 @@
 #include "cut.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace viewer
@@ -124,6 +125,46 @@ namespace viewer
     uint64_t ScanView::getDrawnPoints() const
     {
         return drawnPoints;
+    }
+
+    bool ScanView::findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3 &about)
+    {
+        for (const uint32_t n : wantedNodes)
+        {
+            if (std::find(nodes[n].entities.begin(), nodes[n].entities.end(), entity) == nodes[n].entities.end())
+                continue;
+            searches.push_back({.node = n, .point = {.id = id, .position = about}});
+            reader.readPoints(n);
+            return true;
+        }
+        return false;
+    }
+
+    const std::vector<FoundPoint> &ScanView::takeFoundPoints()
+    {
+        foundPoints.clear();
+        reader.takePoints(readyPoints);
+        for (const ReadPoints &read : readyPoints)
+        {
+            const auto search = std::find_if(searches.begin(), searches.end(), [&read](const Search &s)
+                                             { return s.node == read.node; });
+            if (search == searches.end())
+                continue;
+            const glm::dvec3 center = scan->nodes[read.node].center;
+            const glm::vec3 about(search->point.position - center);
+            float nearest = std::numeric_limits<float>::max();
+            for (const glm::vec3 &position : read.points.positions)
+            {
+                const float distance = glm::length(position - about);
+                if (distance >= nearest)
+                    continue;
+                nearest = distance;
+                search->point.position = center + glm::dvec3(position);
+            }
+            foundPoints.push_back(search->point);
+            searches.erase(search);
+        }
+        return foundPoints;
     }
 
     const PointClasses &ScanView::getClasses() const

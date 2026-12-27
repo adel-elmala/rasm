@@ -13,6 +13,12 @@
 namespace viewer
 {
 
+    struct FoundPoint
+    {
+        uint32_t                            id              = 0;            // ScanView::findPoint's
+        glm::dvec3                          position        = glm::dvec3(0.0);
+    };
+
     // Draws a scan in a scene: the octree's nodes the view needs, streamed into GPU memory under a budget. Each node adds
     // detail to its parent, fades in once it is there, and out before it goes.
     class ScanView
@@ -27,6 +33,11 @@ namespace viewer
         // Every node the last update asked for is drawn, or does not fit the budget.
         bool                                isComplete() const;
         uint64_t                            getDrawnPoints() const;         // of the nodes the last update drew
+        // Asks for the file's own position of a drawn point: the GPU's is rounded to a step of its node's size. about is the
+        // GPU's. False when the entity is not drawn any more.
+        bool                                findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3& about);
+        // Once a frame: the positions found since. A point whose node could not be read again keeps about.
+        const std::vector<FoundPoint>&      takeFoundPoints();
         const PointClasses&                 getClasses() const;             // of the points read so far
         uint32_t                            getFailedNodes() const;         // that the file could not give
         bool                                isWaiting() const;              // NodeReader's
@@ -41,6 +52,12 @@ namespace viewer
             bool                            failed          = false;        // it could not be read: it has no content
             bool                            shown           = false;        // its parent's points are too far apart on screen: it fades in, else out
             uint32_t                        lastWanted      = 0;            // the update that wanted it last
+        };
+
+        struct Search
+        {
+            uint32_t                        node            = 0;
+            FoundPoint                      point;                          // about, until it is found
         };
 
         void                                want(uint32_t node);
@@ -61,6 +78,9 @@ namespace viewer
         bool                                complete        = false;
         std::vector<uint32_t>               toRead;
         std::vector<ReadNode>               ready;
+        std::vector<Search>                 searches;
+        std::vector<ReadPoints>             readyPoints;
+        std::vector<FoundPoint>             foundPoints;
         NodeReader                          reader;                         // the last: it stops before the scan goes
     };
 

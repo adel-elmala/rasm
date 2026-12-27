@@ -438,6 +438,13 @@ namespace viewer
         return system.projection != Projection::NONE && system.projection != Projection::DEGREES;
     }
 
+    const char *getUnitName(double unit)
+    {
+        if (std::abs(unit - 1.0) < 1e-9)
+            return "m";
+        return std::abs(unit - 0.3048) < 1e-5 ? "ft" : "";
+    }
+
     glm::dvec3 toEarth(const CoordinateSystem &system, const glm::dvec3 &position)
     {
         const double east = position.x * system.unit - system.falseEasting;

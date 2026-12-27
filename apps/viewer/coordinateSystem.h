@@ -45,6 +45,8 @@ namespace viewer
     CoordinateSystem                        makeUtmSystem(uint32_t zone, bool south);
 
     bool                                    isConverted(const CoordinateSystem& system);
+    // "m" or "ft" for a unit of this many metres, empty for another.
+    const char*                             getUnitName(double unit);
     // Longitude and latitude in radians, and the height: over the ellipsoid in metres for GEOCENTRIC, else z as it is, in heightUnit.
     glm::dvec3                              toEarth(const CoordinateSystem& system, const glm::dvec3& position);
     glm::dvec3                              fromEarth(const CoordinateSystem& system, const glm::dvec3& earth);

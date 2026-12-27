@@ -106,8 +106,6 @@ namespace viewer
     {
         if (!isConverted(scan.system))
             return "";
-        const double unit = scan.earthCentered ? scan.system.unit : scan.system.heightUnit;
-        return std::abs(unit - 1.0) < 1e-9 ? "m" : std::abs(unit - 0.3048) < 1e-5 ? "ft"
-                                                                                  : "";
+        return getUnitName(scan.earthCentered ? scan.system.unit : scan.system.heightUnit);
     }
 }

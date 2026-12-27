@@ -37,7 +37,8 @@ namespace viewer
             return;
         {
             const std::lock_guard<std::mutex> lock(mutex);
-            queued.insert(queued.end(), nodes.begin(), nodes.end());
+            for (const uint32_t node : nodes)
+                queued.push_back({.node = node});
         }
         wake.notify_all();
     }
@@ -47,6 +48,22 @@ namespace viewer
         ready.clear();
         const std::lock_guard<std::mutex> lock(mutex);
         ready.swap(done);
+    }
+
+    void NodeReader::readPoints(uint32_t node)
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            queued.push_front({.node = node, .points = true});
+        }
+        wake.notify_one();
+    }
+
+    void NodeReader::takePoints(std::vector<ReadPoints> &ready)
+    {
+        ready.clear();
+        const std::lock_guard<std::mutex> lock(mutex);
+        ready.swap(donePoints);
     }
 
     bool NodeReader::isWaiting() const
@@ -60,28 +77,36 @@ namespace viewer
         rasm::lowerThreadPriority();
         for (;;)
         {
-            ReadNode job;
+            Job job;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait(lock, [this]()
                           { return stop || !queued.empty(); });
                 if (stop)
                     return;
-                job.node = queued.front();
+                job = queued.front();
                 queued.pop_front();
             }
+            ReadNode node = {.node = job.node};
+            ReadPoints read = {.node = job.node};
             try
             {
-                NodePoints points;
-                job.read = readNodePoints(scan, job.node, points) && buildChunks(points, job.chunks);
-                job.classes = points.classes;
+                if (!readNodePoints(scan, job.node, read.points))
+                    read.points = {};
+                else if (!job.points)
+                    node.read = buildChunks(read.points, node.chunks);
+                node.classes = read.points.classes;
             }
             catch (const std::exception &) // no memory for it
             {
-                job.chunks.clear();
+                node.chunks.clear();
+                read.points = {};
             }
             const std::lock_guard<std::mutex> lock(mutex);
-            done.push_back(std::move(job));
+            if (job.points)
+                donePoints.push_back(std::move(read));
+            else
+                done.push_back(std::move(node));
         }
     }
 }
