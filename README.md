@@ -251,8 +251,9 @@ The [development plan](docs/development_plan.md) holds what comes next:
 | Phase | What it brings |
 |---|---|
 | 9. The viewer | A real application for point clouds on maps |
-| 10. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
-| 11. CAD | Section planes, part outlines, hidden-line drawings |
+| 10. Benchmarks | RASM measured next to other engines, in the same scenes |
+| 11. Better images, for games | Ambient occlusion, auto exposure, sky and fog, soft shadows |
+| 12. CAD | Section planes, part outlines, hidden-line drawings |
 | Along the way | Better guides: worked examples, labs with tasks, questions to check yourself |
 
 Version 0.2.0 is the latest release, the first with all four backends, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
