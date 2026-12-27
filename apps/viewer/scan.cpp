@@ -12,6 +12,7 @@ namespace viewer
 {
     namespace
     {
+        constexpr double EQUATOR_RADIUS = 6378137.0;
         constexpr double POLAR_RADIUS = 6356752.314245;
         // The part of the points left out at each end of the view's box and of the height range.
         constexpr double OUTLIERS = 0.01;
@@ -83,12 +84,13 @@ namespace viewer
             scan.earthCentered = system.projection == Projection::GEOCENTRIC && system.unit * glm::length(scan.viewCenter) > 0.5 * POLAR_RADIUS;
             if (scan.earthCentered)
             {
-                const glm::dvec3 earth = toEarth(system, scan.viewCenter);
-                scan.up = glm::dvec3(std::cos(earth.y) * std::cos(earth.x), std::cos(earth.y) * std::sin(earth.x), std::sin(earth.y));
+                const glm::dvec3 center = scan.viewCenter;
+                const double equator = EQUATOR_RADIUS * EQUATOR_RADIUS;
+                scan.up = glm::normalize(glm::dvec3(center.x / equator, center.y / equator, center.z / (POLAR_RADIUS * POLAR_RADIUS)));
                 const glm::dvec3 east = glm::cross(glm::dvec3(0.0, 0.0, 1.0), scan.up);
                 scan.north = glm::length(east) > 1e-6 ? glm::cross(scan.up, glm::normalize(east)) : glm::dvec3(1.0, 0.0, 0.0);
             }
-            // Numbers that cannot be a place in the system they name, such as a scanner's own, are on no map.
+            // Numbers that are no place on Earth in the system they name are on no map.
             if ((system.projection != Projection::GEOCENTRIC || scan.earthCentered) && isOnEarth(system, scan.viewCenter))
                 scan.system = system;
             values.clear();

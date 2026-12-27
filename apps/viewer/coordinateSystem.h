@@ -24,7 +24,7 @@ namespace viewer
     struct CoordinateSystem
     {
         Projection                          projection      = Projection::NONE;
-        bool                                rough           = false;        // an old datum whose offset from WGS 84 is not known: up to some hundred metres off
+        bool                                rough           = false;        // a datum whose offset from WGS 84 is not known: up to some hundred metres off
         double                              unit            = 1.0;          // metres in one of the file's x and y
         double                              radius          = 6378137.0;    // the ellipsoid's, at the equator
         double                              flattening      = 1.0 / 298.257223563;

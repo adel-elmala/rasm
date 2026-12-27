@@ -1,9 +1,10 @@
 #include "assets/geoKeys.h"
 #include "assets/lasFormat.h"
 
+#include "fmt/format.h"
+
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <map>
 
@@ -163,6 +164,13 @@ namespace rasm
             return found != keys.end() ? found->second : without;
         }
 
+        // An EPSG code, or 0.
+        uint32_t getCode(const GeoKeys &keys, uint32_t id)
+        {
+            const double value = getKey(keys, id, 0.0);
+            return value >= 0.0 && value <= 65535.0 ? static_cast<uint32_t>(value) : 0;
+        }
+
         // The first of two keys that is there: files name an origin by either.
         double getKey(const GeoKeys &keys, uint32_t id, uint32_t other, double without)
         {
@@ -171,9 +179,7 @@ namespace rasm
 
         std::string toText(double value)
         {
-            char text[40] = {};
-            std::snprintf(text, sizeof(text), "%.15g", value);
-            return text;
+            return fmt::format("{:.15g}", value); // with a point in every locale
         }
 
         const Datum *findDatum(double system, double datum)
@@ -220,10 +226,13 @@ namespace rasm
             return wkt + "]";
         }
 
-        std::string makeUtm(const Datum &datum, uint32_t zone, bool south, uint32_t code)
+        // In the keys' own unit: some files keep a zone in feet, and then its code does not describe them.
+        std::string makeUtm(const Datum &datum, uint32_t zone, bool south, double unit, uint32_t code)
         {
-            const Projection projection = {.longitude = 6.0 * zone - 183.0, .scale = 0.9996, .easting = 500000.0, .northing = south ? 10000000.0 : 0.0};
-            return makeProjected(std::string(datum.name) + " / UTM zone " + std::to_string(zone) + (south ? "S" : "N"), datum, projection, 1.0, code);
+            if (!(unit > 0.0))
+                return {};
+            const Projection projection = {.longitude = 6.0 * zone - 183.0, .scale = 0.9996, .easting = 500000.0 / unit, .northing = south ? 10000000.0 / unit : 0.0};
+            return makeProjected(std::string(datum.name) + " / UTM zone " + std::to_string(zone) + (south ? "S" : "N"), datum, projection, unit, unit == 1.0 ? code : 0);
         }
 
         // Metres in the keys' unit of length, 0 for one not known.
@@ -243,7 +252,8 @@ namespace rasm
         {
             const double unit = getUnit(keys);
             const double method = getKey(keys, METHOD, 0.0);
-            if (!(unit > 0.0) || getKey(keys, ANGLE_UNIT, DEGREE) != DEGREE)
+            const bool placed = keys.count(ORIGIN_LONGITUDE) + keys.count(FALSE_ORIGIN_LONGITUDE) + keys.count(CENTER_LONGITUDE) > 0;
+            if (!placed || !(unit > 0.0) || getKey(keys, ANGLE_UNIT, DEGREE) != DEGREE)
                 return {};
             Projection projection = {.latitude = getKey(keys, ORIGIN_LATITUDE, FALSE_ORIGIN_LATITUDE, 0.0),
                                      .longitude = getKey(keys, ORIGIN_LONGITUDE, FALSE_ORIGIN_LONGITUDE, getKey(keys, CENTER_LONGITUDE, 0.0)),
@@ -281,21 +291,21 @@ namespace rasm
         if (model != MODEL_PROJECTED)
             return {};
 
-        const auto code = static_cast<uint32_t>(getKey(keys, PROJECTED_SYSTEM, 0.0));
+        const uint32_t code = getCode(keys, PROJECTED_SYSTEM);
         for (const UtmCodes &codes : UTM_CODES)
         {
             if (code >= codes.first && code <= codes.last)
-                return makeUtm(*findDatum(codes.system, 0.0), codes.zone + code - codes.first, codes.south, code);
+                return makeUtm(*findDatum(codes.system, 0.0), codes.zone + code - codes.first, codes.south, getUnit(keys), code);
         }
         if (code == 3857)
             return makeProjected("WGS 84 / Pseudo-Mercator", DATUMS[0], {.method = "Mercator_Auxiliary_Sphere"}, 1.0, code);
         if (datum == nullptr)
             return {};
         // UTM without a system's code of its own: 16001 to 16060 in the north, 16101 to 16160 in the south.
-        const auto projection = static_cast<uint32_t>(getKey(keys, PROJECTION, 0.0));
+        const uint32_t projection = getCode(keys, PROJECTION);
         const uint32_t zone = projection % 100;
-        if ((projection / 100 == 160 || projection / 100 == 161) && zone >= 1 && zone <= 60 && getUnit(keys) == 1.0)
-            return makeUtm(*datum, zone, projection / 100 == 161, 0);
+        if ((projection / 100 == 160 || projection / 100 == 161) && zone >= 1 && zone <= 60)
+            return makeUtm(*datum, zone, projection / 100 == 161, getUnit(keys), 0);
         return makeFromParameters(keys, *datum);
     }
 }

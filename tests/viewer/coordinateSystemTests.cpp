@@ -30,6 +30,7 @@ namespace
         const glm::dvec3 earth = viewer::toEarth(system, position);
         CHECK(std::abs(glm::degrees(earth.x) - longitude) < 1e-8);
         CHECK(std::abs(glm::degrees(earth.y) - latitude) < 1e-8);
+        // The way through another ellipsoid drops the height, which moves an old datum's place by less than a millimetre.
         const bool oldDatum = system.datumOffset != glm::dvec3(0.0);
         CHECK(glm::length(viewer::fromEarth(system, earth) - position) * system.unit < (oldDatum ? 1e-2 : 1e-6));
         CHECK_FALSE(system.rough);
@@ -105,6 +106,9 @@ TEST_CASE("An old datum is moved to WGS 84")
     // Neither: the place is only roughly right, and says so.
     const std::string unknown = R"(GEOGCS["own",DATUM["own",SPHEROID["Airy 1830",6377563.396,299.3249646]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]])";
     CHECK(viewer::parseCoordinateSystem(makeTransverse(unknown, grid)).rough);
+    // A modern ellipsoid does not make a datum WGS 84's: this one is 320 m away.
+    const std::string greek = R"(GEOGCS["GGRS87",DATUM["Greek_Geodetic_Reference_System_1987",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]])";
+    checkPlace(makeTransverse(greek, R"(PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",24],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0])"), {476000.0, 4204000.0, 0.0}, 23.7284001293, 37.9859228007);
     // Angles in grads, from Paris.
     checkPlace(R"(PROJCS["NTF (Paris) / Lambert zone II",GEOGCS["NTF",DATUM["Nouvelle_Triangulation_Francaise_Paris",SPHEROID["Clarke 1880 (IGN) ellipsoid",6378249.2,293.466021293627]],)"
                R"(PRIMEM["Paris",2.33722917],UNIT["grad",0.0157079632679489]],PROJECTION["Lambert_Conformal_Conic_1SP"],PARAMETER["latitude_of_origin",52],PARAMETER["central_meridian",0],)"
@@ -140,6 +144,9 @@ TEST_CASE("A coordinate system that is not known, or is broken, is not converted
         const glm::dvec3 earth = viewer::toEarth(system, {637000.0, 851000.0, 0.0});
         CHECK((!viewer::isConverted(system) || std::isfinite(earth.x + earth.y) || !viewer::isOnEarth(system, {637000.0, 851000.0, 0.0})));
     }
+    CHECK(viewer::parseCoordinateSystem(OREGON + std::string(2u << 20, ' ')).projection == viewer::Projection::NONE);
+    // Earth-centered with broken numbers is still Earth-centered, so that the scan stands upright.
+    CHECK(viewer::parseCoordinateSystem(R"(GEOCCS["own",DATUM["own",SPHEROID["own"]],UNIT["metre"]])").projection == viewer::Projection::GEOCENTRIC);
     std::string nested;
     for (int i = 0; i < 100000; ++i)
         nested += "A[";

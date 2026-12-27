@@ -78,6 +78,9 @@ TEST_CASE("makeGeoKeyWkt names a UTM zone by its EPSG code")
     CHECK(contains(south, R"(PARAMETER["central_meridian",153])"));
     CHECK(contains(south, R"(PARAMETER["false_northing",10000000])"));
     CHECK(contains(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 2958}})), R"("NAD83(CSRS) / UTM zone 17N")"));
+    // In feet, which its code would deny.
+    const std::string feet = rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 26910}, {3076, 9002}}));
+    CHECK(contains(feet, R"(PARAMETER["false_easting",1640419.94750656],PARAMETER["false_northing",0],UNIT["foot",0.3048],AXIS["Easting",EAST],AXIS["Northing",NORTH]])"));
     // By its datum and its projection's code.
     CHECK(contains(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3072, 32767}, {3074, 16016}})), R"("NAD83 / UTM zone 16N")"));
 }
@@ -104,8 +107,10 @@ TEST_CASE("makeGeoKeyWkt is empty for a system it does not know, and for broken 
     CHECK(rasm::makeGeoKeyWkt({}).empty());
     CHECK(rasm::makeGeoKeyWkt(makeRecords({})).empty());
     CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 2285}, {2048, 4269}})).empty());                        // a state plane by its code alone
-    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {3076, 32767}})).empty());              // a unit without a size
-    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {2054, 9105}})).empty());               // angles in grads
+    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {3080, -73.5, true}, {3076, 32767}})).empty()); // a unit without a size
+    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {3080, -73.5, true}, {2054, 9105}})).empty());  // angles in grads
+    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}})).empty());                                    // a projection without its place
+    CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 1e300, true}, {3074, -1e300, true}})).empty());                  // a code that is none
     CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {3080, std::nan(""), true}})).empty()); // no number
     const std::vector<uint8_t> whole = makeRecords({{1024, 1}, {2048, 4269}, {3075, 1}, {3080, -73.5, true}});
     for (size_t size = 0; size < whole.size(); ++size)

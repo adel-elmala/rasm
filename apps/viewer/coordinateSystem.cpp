@@ -18,6 +18,8 @@ namespace viewer
         constexpr double DEGREE = PI / 180.0;
         constexpr double ARC_SECOND = DEGREE / 3600.0;
         constexpr int MAX_DEPTH = 32;
+        // Real ones have a few thousand letters, and each bracket of a hostile one takes memory.
+        constexpr size_t MAX_TEXT = 1u << 20;
 
         // KEYWORD[value, "text", CHILD[...], ...]. The names are in capitals, without spaces or signs: programs write
         // False_Easting and "False easting".
@@ -28,7 +30,8 @@ namespace viewer
             std::vector<WktNode> children;
         };
 
-        // An old datum that has no TOWGS84 in most files: the offset for the whole country, right to about ten metres.
+        // A datum far from WGS 84, which most files name without a TOWGS84: the offset for the whole country, right to about
+        // ten metres.
         struct OldDatum
         {
             const char *name; // a part of it
@@ -44,6 +47,12 @@ namespace viewer
             {.name = "OSGB1936", .parameters = {446.448, -125.157, 542.06, 0.15, 0.247, 0.842, -20.489}},
             {.name = "DEUTSCHESHAUPTDREIECKSNETZ", .parameters = {598.1, 73.7, 418.2, 0.202, 0.045, -2.455, 6.7}},
             {.name = "NOUVELLETRIANGULATIONFRANCAISE", .parameters = {-168.0, -60.0, 320.0}},
+            {.name = "GREEKGEODETICREFERENCESYSTEM1987", .parameters = {-199.87, 74.79, 246.62}},
+            {.name = "GGRS1987", .parameters = {-199.87, 74.79, 246.62}},
+            {.name = "VIETNAM2000", .parameters = {-191.90441429, -39.30318279, -111.45032835, 0.00928836, -0.01975479, 0.00427372, 0.252906278}},
+            {.name = "ISRAEL", .parameters = {23.772, 17.49, 17.859, -0.3132, -1.85274, 1.67299, -5.4262}},
+            {.name = "IG05", .parameters = {23.772, 17.49, 17.859, -0.3132, -1.85274, 1.67299, -5.4262}},
+            {.name = "KUWAITUTILITY", .parameters = {226.702, -193.337, -35.371, -2.229, -4.391, 9.238, 0.9798}},
         };
     }
 
@@ -263,13 +272,19 @@ namespace viewer
             return system.datumOffset != glm::dvec3(0.0) || system.datumRotation != glm::dvec3(0.0) || system.datumScale != 0.0;
         }
 
-        // Earth-centered, from the file's datum to WGS 84 with sign 1, and back with -1: the numbers are so small that the way
-        // back is right to a few millimetres.
-        glm::dvec3 changeDatum(const CoordinateSystem &system, const glm::dvec3 &position, double sign)
+        // Earth-centered, from the file's datum to WGS 84.
+        glm::dvec3 leaveDatum(const CoordinateSystem &system, const glm::dvec3 &position)
         {
-            const glm::dvec3 from = sign > 0.0 ? position : position - system.datumOffset;
-            const glm::dvec3 turned = from + sign * (glm::cross(system.datumRotation, from) + system.datumScale * from);
-            return sign > 0.0 ? turned + system.datumOffset : turned;
+            return position + system.datumOffset + glm::cross(system.datumRotation, position) + system.datumScale * position;
+        }
+
+        glm::dvec3 enterDatum(const CoordinateSystem &system, const glm::dvec3 &position)
+        {
+            // Turning and scaling change so little that each step leaves less than a thousandth of the error.
+            glm::dvec3 own = position;
+            for (int i = 0; i < 5; ++i)
+                own = position - system.datumOffset - glm::cross(system.datumRotation, own) - system.datumScale * own;
+            return own;
         }
 
         void setDatum(CoordinateSystem &system, const double *parameters)
@@ -300,7 +315,7 @@ namespace viewer
                                                { return datum.find(known.name) != std::string::npos; });
             if (old != std::end(OLD_DATUMS))
                 setDatum(system, old->parameters);
-            else // the datums of today share this radius, and lie within two metres of WGS 84
+            else // the others with this radius lie within six metres of WGS 84
                 system.rough = system.radius != 6378137.0;
         }
 
@@ -371,6 +386,8 @@ namespace viewer
     CoordinateSystem parseCoordinateSystem(const std::string &wkt)
     {
         CoordinateSystem system;
+        if (wkt.size() > MAX_TEXT)
+            return system;
         size_t at = 0;
         const WktNode text = parseNode(wkt, at, 0);
         const WktNode *root = find(text, {"PROJCS", "PROJCRS", "PROJECTEDCRS", "GEOCCS", "GEODCRS", "GEODETICCRS", "GEOGCS", "GEOGCRS", "GEOGRAPHICCRS"});
@@ -391,9 +408,10 @@ namespace viewer
         const double all = system.unit + system.radius + system.flattening + system.meridian + system.falseEasting + system.falseNorthing + system.scale + system.cone +
                            glm::dot(system.datumOffset + system.datumRotation, glm::dvec3(1.0)) + system.datumScale;
         const bool possible = std::isfinite(all) && system.unit > 0.0 && system.radius > 0.0 && system.flattening >= 0.0 && system.flattening < 0.1 && system.scale != 0.0;
-        if (!possible && system.projection != Projection::DEGREES)
-            return {};
-        return system;
+        if (possible || system.projection == Projection::DEGREES)
+            return system;
+        // What is Earth-centered stands upright also with a broken ellipsoid.
+        return {.projection = system.projection == Projection::GEOCENTRIC ? Projection::GEOCENTRIC : Projection::NONE};
     }
 
     CoordinateSystem makeUtmSystem(uint32_t zone, bool south)
@@ -417,7 +435,7 @@ namespace viewer
         const double north = position.y * system.unit - system.falseNorthing;
         glm::dvec3 earth(0.0, 0.0, position.z);
         if (system.projection == Projection::GEOCENTRIC)
-            return fromGeocentric(changeDatum(system, system.unit * position, 1.0), CoordinateSystem().radius, CoordinateSystem().flattening);
+            return fromGeocentric(leaveDatum(system, system.unit * position), CoordinateSystem().radius, CoordinateSystem().flattening);
         if (system.projection == Projection::WEB_MERCATOR)
         {
             // Its longitudes and latitudes are WGS 84's, only its formula is a sphere's.
@@ -439,7 +457,7 @@ namespace viewer
         earth.x += system.meridian;
         if (hasDatumChange(system))
         {
-            const glm::dvec3 moved = changeDatum(system, toGeocentric(glm::dvec3(earth.x, earth.y, 0.0), system.radius, system.flattening), 1.0);
+            const glm::dvec3 moved = leaveDatum(system, toGeocentric(glm::dvec3(earth.x, earth.y, 0.0), system.radius, system.flattening));
             earth = fromGeocentric(moved, CoordinateSystem().radius, CoordinateSystem().flattening);
             earth.z = position.z;
         }
@@ -451,9 +469,9 @@ namespace viewer
     {
         glm::dvec3 own = earth;
         if (system.projection == Projection::GEOCENTRIC)
-            return changeDatum(system, toGeocentric(earth, CoordinateSystem().radius, CoordinateSystem().flattening), -1.0) / system.unit;
+            return enterDatum(system, toGeocentric(earth, CoordinateSystem().radius, CoordinateSystem().flattening)) / system.unit;
         if (hasDatumChange(system))
-            own = fromGeocentric(changeDatum(system, toGeocentric(glm::dvec3(earth.x, earth.y, 0.0), CoordinateSystem().radius, CoordinateSystem().flattening), -1.0), system.radius, system.flattening);
+            own = fromGeocentric(enterDatum(system, toGeocentric(glm::dvec3(earth.x, earth.y, 0.0), CoordinateSystem().radius, CoordinateSystem().flattening)), system.radius, system.flattening);
         const double longitude = std::remainder(own.x - system.meridian, 2.0 * PI);
         glm::dvec2 plane(0.0);
         if (system.projection == Projection::WEB_MERCATOR)
