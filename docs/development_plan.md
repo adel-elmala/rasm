@@ -131,9 +131,9 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
   - [x] Terrain tiles: the map lies on the ground's heights, moved to fit the scan (`apps/viewer/mapGround.h`, done 2026-12-27). Terrain Tiles on AWS by default, with a field for another service, a button that turns them off, and the credit beside the map's (the owner's decision, 2026-12-27).
 - [x] Color by height, class and intensity, with a legend (`apps/viewer/scanColors.h`, done 2026-12-27). A point keeps up to three scalars, so a switch reads nothing again.
 - [x] Clip box and clip planes in the engine, for points and meshes (`rasm/clipPlanes.h`, done 2026-12-27), and in the viewer with handles to drag (`apps/viewer/cut.h`). Phase 12 builds on them. Shadows and particles are not cut: `D102`.
-- [ ] Measure:
+- [x] Measure:
   - [x] Distance, height and area from points the user clicks (`apps/viewer/measure.h`, done 2026-12-28), in the file's units and with the file's own positions, not the GPU's rounded ones.
-  - [ ] Select points in a box of any size (`D48`), and count them by class.
+  - [x] Count the points in the box by class, all of them and not only the drawn ones (done 2026-12-28). It reads the file and not the picture, so it needs no larger pick; `D48` stays open for applications.
 - [ ] Cameras: a perspective zoom toward the point under the pointer, and an orthographic zoom that uses the view's own shape (`D49`).
 - [ ] A set of drawn tiles per view, for a map and a detail view side by side (`D43`).
 - [ ] A smooth start: measure a cloud's first frames on the Mac. The long frame of `P35` was measured on Windows **[hardware]**.
@@ -306,6 +306,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 ### API and engine structure
 - [ ] GPU zones in Tracy (the rest of `D16`).
 - [ ] Consistent error handling (`D14`), limits from the config (`D15`), a typed PBR material (`C9`), a struct check that compares types (`C11`).
+- [ ] Picks of more than 256 × 256 pixels, for box selection in an application (`D48`).
 - [ ] No GPU waits on resize and graph rebuilds (`D35`).
 - [ ] Python bindings on the C API, for visualization users.
 - [ ] C API: streamers that outlive their renderer (`D57`), a shader pack in the C examples, errors only from RASM (`D41`, a Windows DLL: **[CI]**).

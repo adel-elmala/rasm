@@ -32,9 +32,9 @@ namespace viewer
             scan.workers->read(node);
     }
 
-    void NodeReader::readPoints(uint32_t node)
+    void NodeReader::readPoints(uint32_t request, uint32_t node, bool)
     {
-        askedPoints.push_back(node);
+        askedPoints.push_back({.request = request, .node = node});
         scan.workers->read(node);
     }
 
@@ -66,11 +66,12 @@ namespace viewer
             }
             retryWait = 0.0; // the server answers again, also when it refuses
             // A node's messages are alike, so the first one answers whoever asked for its points.
-            const auto asked = std::find(askedPoints.begin(), askedPoints.end(), message.node);
+            const auto asked = std::find_if(askedPoints.begin(), askedPoints.end(), [&message](const PointsRequest &asked)
+                                            { return asked.node == message.node; });
             if (asked != askedPoints.end())
             {
+                donePoints.push_back({.request = asked->request, .node = message.node});
                 askedPoints.erase(asked);
-                donePoints.push_back({.node = message.node});
                 if (message.kind == PageWorkers::Kind::NODE)
                     unpackPoints(message.bytes, donePoints.back().points);
                 continue;

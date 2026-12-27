@@ -26,6 +26,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -44,7 +45,7 @@ CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "googl
 
 # The top left of the viewer's picture, which is not compared: its panel has other words, and one line more, in a page.
 PANEL = (330, 360)
-MEASURE_PANEL = (330, 640)  # open, with the results of --measure
+OPEN_PANEL = (330, 800)  # with the results of --measure or --count
 
 # Before the page's script: WebGPU's errors, and the console's text.
 HEAD = """<script>
@@ -259,6 +260,8 @@ def main():
     parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
     parser.add_argument("--cut", choices=["box", "plane"], help="for rasm_viewer: cut the scan with this")
     parser.add_argument("--measure", action="append", help="for rasm_viewer: measure between these points, x,y,z/x,y,z. More than once for more")
+    parser.add_argument("--count", action="store_true", help="for rasm_viewer: count the points by class, and compare the numbers with the native program's: its output, "
+                                                             "or beside --reference a .txt with it")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
@@ -279,8 +282,8 @@ def main():
     args.max_pixels = (1.5 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
     if viewer != (args.scan is not None):
         sys.exit("rasm_viewer needs --scan, and only it takes one.")
-    if (args.color or args.cut or args.measure) and not viewer:
-        sys.exit("Only rasm_viewer takes --color, --cut and --measure.")
+    if (args.color or args.cut or args.measure or args.count) and not viewer:
+        sys.exit("Only rasm_viewer takes --color, --cut, --measure and --count.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
@@ -297,6 +300,8 @@ def main():
             flags += ["--cut", args.cut]
         for points in args.measure or []:
             flags += ["--measure", points]
+        if args.count:
+            flags.append("--count")
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:
@@ -312,7 +317,8 @@ def main():
     if reference is None:
         reference = args.out / "native.png"
         program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve()), "--triangles"] if viewer else [str(examples / args.example)]
-        subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.DEVNULL)
+        output = subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+        reference.with_suffix(".txt").write_text(output, encoding="utf-8")
 
     options = ["--headless=new", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-webgpu"]
     if args.lavapipe:
@@ -345,12 +351,18 @@ def main():
     elif report.get("exit") != 0:
         problems.append(f"the program's exit code is {report.get('exit')}: {report.get('status', '')}")
     print(f"Chrome's adapter: {report.get('adapter', 'none')}")
+    if args.count:
+        page, wanted = (re.findall(r"^(\d+ points|class \d+: \d+)$", output, re.MULTILINE)
+                        for output in ("\n".join(line for _, line in text), reference.with_suffix(".txt").read_text(encoding="utf-8")))
+        print(f"The page counted {', '.join(page) or 'nothing'}")
+        if page != wanted or not wanted:
+            problems.append(f"the native program counted {', '.join(wanted) or 'nothing'}")
     native = read_png(reference.read_bytes())
     for path, name in (("/frame", "page.png"), ("/canvas", "canvas.png")):
         if path not in server.results:
             continue
         (args.out / name).write_bytes(server.results[path])
-        percent, largest = compare(read_png(server.results[path]), native, args.threshold, (MEASURE_PANEL if args.measure else PANEL) if viewer else (0, 0))
+        percent, largest = compare(read_png(server.results[path]), native, args.threshold, (OPEN_PANEL if args.measure or args.count else PANEL) if viewer else (0, 0))
         print(f"{name}, frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
         if percent > args.max_pixels:
             problems.append(f"{name} differs from the native program's frame (compare it in {args.out} with {reference})")

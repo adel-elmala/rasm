@@ -72,20 +72,6 @@ namespace viewer
             }
             return false;
         }
-
-        // "1,234,567.8"
-        std::string formatNumber(double value, int decimals)
-        {
-            char digits[352]; // the largest double has 309 digits
-            std::snprintf(digits, sizeof(digits), "%.*f", decimals, value);
-            std::string text = digits;
-            if (text.find_first_of("123456789") == std::string::npos && text[0] == '-')
-                text.erase(0, 1);
-            const size_t first = text[0] == '-' ? 1 : 0;
-            for (size_t at = std::min(text.find('.'), text.size()); at > first + 3; at -= 3)
-                text.insert(at - 3, ",");
-            return text;
-        }
     }
 
     std::vector<glm::dvec3> getOffsets(const CoordinateSystem &system, const std::vector<glm::dvec3> &points)
@@ -134,6 +120,19 @@ namespace viewer
             outline += glm::length(next - offsets[i]);
         }
         return {.fromAbove = 0.5 * std::abs(sum.z), .sloped = 0.5 * glm::length(sum), .outline = outline, .crossed = isOutlineCrossed(offsets)};
+    }
+
+    std::string formatNumber(double value, int decimals)
+    {
+        char digits[352]; // the largest double has 309 digits
+        std::snprintf(digits, sizeof(digits), "%.*f", decimals, value);
+        std::string text = digits;
+        if (text.find_first_of("123456789") == std::string::npos && text[0] == '-')
+            text.erase(0, 1);
+        const size_t first = text[0] == '-' ? 1 : 0;
+        for (size_t at = std::min(text.find('.'), text.size()); at > first + 3; at -= 3)
+            text.insert(at - 3, ",");
+        return text;
     }
 
     std::string formatLength(double length, const char *unit)

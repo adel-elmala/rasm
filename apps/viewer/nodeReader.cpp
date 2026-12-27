@@ -50,11 +50,11 @@ namespace viewer
         ready.swap(done);
     }
 
-    void NodeReader::readPoints(uint32_t node)
+    void NodeReader::readPoints(uint32_t request, uint32_t node, bool first)
     {
         {
             const std::lock_guard<std::mutex> lock(mutex);
-            queued.push_front({.node = node, .points = true});
+            queued.insert(first ? queued.begin() : queued.end(), {.node = node, .points = true, .request = request});
         }
         wake.notify_one();
     }
@@ -88,7 +88,7 @@ namespace viewer
                 queued.pop_front();
             }
             ReadNode node = {.node = job.node};
-            ReadPoints read = {.node = job.node};
+            ReadPoints read = {.request = job.request, .node = job.node};
             try
             {
                 if (!readNodePoints(scan, job.node, read.points))

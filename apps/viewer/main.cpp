@@ -34,6 +34,7 @@
 //                          file could not be opened
 //   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
 //   --cut <what>           box or plane: starts with the scan cut by it, as the panel's switch does
+//   --count                counts the points that the cut keeps, by class, and prints them
 //   --measure <points>     x,y,z/x,y,z in the file's coordinates measures their distance, and three or more an area. More than once for more
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 //   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
@@ -387,6 +388,17 @@ namespace
         }
     }
 
+    // A class's color and name, in a line.
+    void drawClass(uint32_t pointClass)
+    {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float side = ImGui::GetTextLineHeight();
+        ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + side, at.y + side), rasm::packVertexColor(viewer::getShownColor(viewer::getClassColor(pointClass))));
+        ImGui::Dummy(ImVec2(side, side));
+        ImGui::SameLine();
+        ImGui::TextUnformatted(viewer::getClassName(pointClass).c_str());
+    }
+
     // What the colors mean, in the window's other lower corner.
     void drawLegend(const Viewer &viewer)
     {
@@ -407,16 +419,47 @@ namespace
             drawColorBar(INTENSITY_COLORS, scan.intensities, "%.0f");
         for (uint32_t c = 0; c < viewer.view->getClasses().size() && viewer.colorMode == viewer::ColorMode::CLASS; ++c)
         {
-            if (!viewer.view->getClasses().test(c))
-                continue;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float side = ImGui::GetTextLineHeight();
-            ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + side, at.y + side), rasm::packVertexColor(viewer::getShownColor(viewer::getClassColor(c))));
-            ImGui::Dummy(ImVec2(side, side));
-            ImGui::SameLine();
-            ImGui::TextUnformatted(viewer::getClassName(c).c_str());
+            if (viewer.view->getClasses().test(c))
+                drawClass(c);
         }
         ImGui::End();
+    }
+
+    // How many points the cut keeps, by class. The count reads them all, so it waits for a click.
+    void drawCount(const Viewer &viewer)
+    {
+        const viewer::PointCounter &counter = viewer.view->getCounter();
+        if (counter.isRunning())
+        {
+            const auto read = static_cast<double>(counter.getReadPoints());
+            const auto all = static_cast<double>(counter.getAllPoints());
+            char text[64];
+            std::snprintf(text, sizeof(text), "%.1f of %.1f million", read / 1e6, all / 1e6);
+            ImGui::ProgressBar(static_cast<float>(read / all), ImVec2(180.0f * ImGui::GetStyle().FontScaleDpi, 0.0f), text);
+            ImGui::SameLine();
+            if (ImGui::Button("Stop"))
+                viewer.view->stopCounting();
+            return;
+        }
+        if (!counter.isDone())
+        {
+            if (ImGui::Button("Count the points"))
+                viewer.view->countPoints(viewer::getClipPlanes(viewer.cut, viewer.view->getScan()));
+            return;
+        }
+        const viewer::PointCounts &counts = counter.getCounts();
+        ImGui::Text("%s points", viewer::formatNumber(static_cast<double>(counts.total), 0).c_str());
+        if (counts.missingNodes > 0)
+            ImGui::TextWrapped("And more: %u parts could not be read.", counts.missingNodes);
+        for (uint32_t c = 0; c < counts.classes.size() && viewer.view->getScan().hasClasses; ++c)
+        {
+            if (counts.classes[c] == 0)
+                continue;
+            drawClass(c);
+            const auto count = static_cast<double>(counts.classes[c]);
+            ImGui::SameLine(180.0f * ImGui::GetStyle().FontScaleDpi);
+            ImGui::Text("%s (%.1f %%)", viewer::formatNumber(count, 0).c_str(), 100.0 * count / static_cast<double>(counts.total));
+        }
     }
 
     void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
@@ -440,8 +483,13 @@ namespace
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         drawColorChoice(viewer);
+        // Open when the scan came with a count.
+        ImGui::SetNextItemOpen(viewer.view->getCounter().isRunning(), ImGuiCond_Appearing);
         if (ImGui::CollapsingHeader("Cut"))
+        {
             viewer::drawCutPanel(viewer.cut, scan);
+            drawCount(viewer);
+        }
         // Open when the scan came with measurements.
         ImGui::SetNextItemOpen(!viewer.measure.isEmpty(), ImGuiCond_Appearing);
         if (ImGui::CollapsingHeader("Measure"))
@@ -496,6 +544,7 @@ int main(int argc, char **argv)
     viewer::ColorMode colorMode = viewer::ColorMode::OWN;
     std::string cutWith;
     std::vector<viewer::Measurement> measurements;
+    bool count = false;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
@@ -506,6 +555,7 @@ int main(int argc, char **argv)
 #endif
     for (int i = 1; i < argc; ++i)
     {
+        count = count || std::strcmp(argv[i], "--count") == 0;
         triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
             map = argv[++i];
@@ -599,6 +649,7 @@ int main(int argc, char **argv)
         engine.setUiCallback([&viewer, &reader]()
                              { drawUi(viewer, reader); });
         bool waiting = args.waitForLoads && !file.empty();
+        bool printCount = false;
         double awaySeconds = 0.0;
         while (waiting ? engine.running() : exampleRunning(engine, args))
         {
@@ -627,9 +678,30 @@ int main(int argc, char **argv)
             }
             if (viewer.view)
             {
-                engine.setCameraClipPlanes(viewer.camera, viewer::getClipPlanes(viewer.cut, viewer.view->getScan()));
+                const rasm::ClipPlanes planes = viewer::getClipPlanes(viewer.cut, viewer.view->getScan());
+                engine.setCameraClipPlanes(viewer.camera, planes);
+                // Another cut has other points.
+                const viewer::PointCounter &counter = viewer.view->getCounter();
+                if ((counter.isRunning() || counter.isDone()) && counter.getPlanes() != planes)
+                    viewer.view->stopCounting();
+                if (std::exchange(count, false))
+                {
+                    viewer.view->countPoints(planes);
+                    printCount = true;
+                }
                 viewer.view->update(view, engine.getDeltaTime());
                 viewer.measure.update(engine, view, *viewer.view);
+                if (printCount && viewer.view->getCounter().isDone())
+                {
+                    printCount = false;
+                    const viewer::PointCounts &counts = viewer.view->getCounter().getCounts();
+                    std::printf("%llu points\n", static_cast<unsigned long long>(counts.total));
+                    for (uint32_t c = 0; c < counts.classes.size(); ++c)
+                    {
+                        if (counts.classes[c] > 0)
+                            std::printf("class %u: %llu\n", c, static_cast<unsigned long long>(counts.classes[c]));
+                    }
+                }
                 awaySeconds = viewer.view->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
                 if (args.headless && waiting && awaySeconds > SERVER_SECONDS)
                 {
@@ -639,7 +711,7 @@ int main(int argc, char **argv)
             }
             updateMap(viewer, view);
             const bool wasWaiting = waiting;
-            waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete() && (!viewer.map || viewer.map->isComplete()));
+            waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete() && !viewer.view->getCounter().isRunning() && (!viewer.map || viewer.map->isComplete()));
             // A script's picture with a part of the map missing is no picture to compare.
             if (args.headless && wasWaiting && !waiting && viewer.map && !(viewer.map->getProblem() + viewer.map->getGroundProblem()).empty())
             {

@@ -25,6 +25,7 @@ namespace viewer
 
     struct ReadPoints
     {
+        uint32_t                            request         = 0;            // NodeReader::readPoints'
         uint32_t                            node            = 0;
         NodePoints                          points;                         // none when the file could not give them
     };
@@ -41,8 +42,9 @@ namespace viewer
         void                                read(const std::vector<uint32_t>& nodes);
         // Once a frame: the nodes that are ready. In a page only as many as fit in a few milliseconds.
         void                                take(std::vector<ReadNode>& ready);
-        // The same for a node's points as the file has them.
-        void                                readPoints(uint32_t node);
+        // The same for a node's points as the file has them. Two requests for a node are two reads. first: before the nodes
+        // that wait, where the reader has threads.
+        void                                readPoints(uint32_t request, uint32_t node, bool first);
         void                                takePoints(std::vector<ReadPoints>& ready);
         // The connection to the scan's server was lost, and is tried again.
         bool                                isWaiting() const;
@@ -57,7 +59,13 @@ namespace viewer
         };
 
         std::vector<Retry>                  retries;
-        std::vector<uint32_t>               askedPoints;                    // the nodes whose next message is for takePoints
+        struct PointsRequest
+        {
+            uint32_t                        request         = 0;
+            uint32_t                        node            = 0;
+        };
+
+        std::vector<PointsRequest>          askedPoints;                    // whose nodes' next messages are for takePoints
         std::vector<ReadPoints>             donePoints;
         double                              retryWait       = 0.0;          // the last one, 0 while the server answers
 #else
@@ -65,6 +73,7 @@ namespace viewer
         {
             uint32_t                        node            = 0;
             bool                            points          = false;        // for takePoints
+            uint32_t                        request         = 0;
         };
 
         void                                work();                         // a thread's loop
