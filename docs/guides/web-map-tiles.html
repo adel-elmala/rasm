@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map Tiles from the Web · RASM</title>
+<meta name="description" content="How a 3D program draws a web map under its scene: the pyramid of 256 pixel images and their z/x/y names, from longitude and latitude to a pixel and back, metres per pixel, which level a view needs, tiles bent into another projection, seams, and how to be a good guest of the map's server. Then how RASM's viewer does it.">
+<meta name="rasm-sources" content="apps/viewer/mapTiles.h apps/viewer/mapTiles.cpp apps/viewer/mapImages.h apps/viewer/mapImages.cpp apps/viewer/mapView.h apps/viewer/mapView.cpp apps/viewer/web/mapImages.cpp apps/viewer/main.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/map-projections.js"></script>
+<script defer src="../assets/labs/web-map-tiles.js"></script>
+</head>
+<body data-root="../" data-page="guides/web-map-tiles.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <path id="world" d="M86.0,187.7L81.1,194.7L84.6,207.9L73.2,216.5L75.4,219.8L72.5,223.4L86.8,241.8L107.4,227.3L103.1,219.8L123.0,200.8L155.7,198.7L167.1,191.1L177.1,194.7L176.4,203.1L177.8,203.1L190.6,191.1L211.2,192.9L224.0,189.4L249.6,200.8L244.6,213.5L246.8,223.4L241.8,231.6L256.0,255.6L256.0,256.0L0.0,256.0L0.7,248.1L26.3,255.6L18.5,248.1L19.2,236.4L16.4,231.6L24.2,227.3L15.6,216.5L46.9,207.9L56.2,210.6L54.0,205.4L74.7,207.9L80.4,203.1L79.6,192.9ZM163.6,138.1L161.4,146.4L159.3,146.4L158.6,143.3L159.3,139.5L162.8,136.6ZM230.4,138.1L236.8,147.2L234.0,157.3L228.3,157.3L225.4,154.6L226.1,152.9L224.7,154.6L221.2,151.2L211.2,154.6L209.8,149.6L209.1,144.0L214.0,142.5L217.6,138.1L224.7,136.6L224.7,138.8L227.6,141.0L229.0,135.9ZM223.3,128.7L224.0,130.1L226.1,129.4L231.1,130.8L235.4,135.1L231.1,133.7L226.1,133.7L226.1,131.6L221.2,128.7ZM203.4,132.3L195.6,124.4L197.0,124.4L202.0,128.0ZM211.9,126.6L209.8,130.8L206.2,130.1L206.2,126.6L211.2,123.0L212.6,124.4ZM228.3,99.6L224.7,103.1L221.2,102.3L221.2,104.8L219.7,103.1L226.8,98.7L227.6,96.0ZM125.9,75.7L128.7,85.7L123.7,86.8L125.9,82.2L123.7,78.4ZM63.3,59.3L66.1,63.1L69.0,57.3L70.4,61.3L61.9,71.4L60.4,75.7L62.6,78.4L69.7,81.0L71.1,85.7L71.1,81.0L73.2,78.4L72.5,71.4L75.4,71.4L79.6,77.1L81.8,74.3L88.2,84.6L81.1,86.8L77.5,90.0L81.8,87.9L82.5,91.1L85.3,91.1L81.8,93.1L82.5,92.1L80.4,92.1L74.0,99.6L74.0,97.8L74.0,100.5L70.4,104.8L71.1,109.6L68.3,105.6L59.0,107.2L59.7,114.2L66.1,112.0L64.7,116.5L69.0,117.2L70.4,121.6L73.2,121.6L76.8,119.4L76.8,121.6L78.2,119.4L83.9,120.1L91.7,125.2L92.4,128.0L99.6,130.1L103.1,133.0L98.8,144.0L93.9,146.4L89.6,153.7L86.8,153.7L87.5,156.4L81.8,160.0L83.2,161.9L80.4,164.9L81.1,166.0L79.6,171.4L77.5,173.8L74.7,171.4L78.2,142.5L70.4,132.3L70.4,128.7L73.2,125.2L72.5,122.3L70.4,123.0L66.1,118.7L54.0,115.0L46.9,104.0L50.5,111.2L48.4,109.6L39.8,96.9L39.1,89.0L40.5,90.0L40.5,87.9L32.7,77.1L23.5,72.9L19.9,75.7L20.6,72.9L10.7,82.2L16.4,75.7L10.0,71.4L13.5,66.6L8.5,64.9L12.8,64.9L9.2,61.3L16.4,55.2L50.5,63.1L59.7,63.1L60.4,52.9ZM46.9,50.6L53.3,50.6L56.2,57.3L51.9,59.3L45.5,59.3L48.4,57.3L43.4,52.9ZM66.1,50.6L76.8,52.9L83.9,63.1L82.5,66.6L79.6,64.9L81.8,69.9L78.9,68.3L81.1,71.4L71.8,66.6L76.1,61.3L64.7,57.3L64.0,52.9ZM169.2,55.2L164.3,52.9L171.4,42.5L177.1,39.5L169.2,48.1L167.1,52.9ZM204.1,39.5L209.1,42.5L205.5,48.1L218.3,48.1L221.2,55.2L227.6,50.6L255.3,59.3L256.0,66.6L253.9,66.6L255.3,69.9L244.6,74.3L243.2,81.0L239.6,85.7L238.9,78.4L244.6,69.9L238.2,75.7L229.0,75.7L224.0,81.0L228.3,84.6L226.1,91.1L219.0,96.9L219.7,101.4L217.6,102.3L216.9,96.9L214.0,97.8L214.8,96.0L211.9,97.8L214.8,99.6L212.6,101.4L214.8,107.2L210.5,111.2L203.4,113.5L205.5,118.7L202.7,121.6L199.1,118.7L198.4,121.6L202.0,127.3L197.7,122.3L197.0,115.7L194.8,116.5L192.7,111.2L184.9,116.5L183.5,122.3L179.9,112.7L174.9,109.6L168.5,108.8L162.1,105.6L165.0,110.4L167.8,108.8L170.7,112.0L167.1,115.7L158.6,118.7L152.9,105.6L152.2,107.2L150.8,105.6L158.6,119.4L164.3,119.4L164.3,121.6L156.4,130.1L155.7,132.3L157.2,138.8L152.9,142.5L152.9,145.6L147.9,152.9L140.8,153.7L138.0,144.0L136.5,140.3L138.0,135.9L134.4,128.7L134.4,125.2L130.8,123.7L121.6,124.4L115.9,119.4L115.9,112.0L123.7,100.5L135.1,99.6L135.1,102.3L141.5,105.6L143.6,103.1L152.2,104.8L153.6,99.6L147.9,99.6L146.5,97.8L157.9,95.0L154.3,92.1L155.7,90.0L152.2,93.1L150.0,90.0L148.6,96.0L144.4,96.9L143.6,100.5L142.2,95.0L137.2,91.1L140.8,96.9L139.4,98.7L134.4,93.1L130.1,94.1L126.6,99.6L121.6,99.6L121.6,94.1L127.3,93.1L124.4,87.9L133.7,82.2L134.4,78.4L135.8,77.1L135.8,82.2L142.2,82.2L143.6,78.4L145.1,78.4L144.4,75.7L148.6,74.3L142.9,72.9L145.8,66.6L143.6,64.9L140.8,69.9L141.5,74.3L139.4,79.7L137.2,81.0L135.1,75.7L132.3,75.7L131.6,71.4L145.8,55.2L156.4,61.3L151.5,63.1L154.3,68.3L159.3,64.9L158.6,59.3L160.7,63.1L171.4,57.3L177.1,61.3L175.6,55.2L179.9,50.6L179.2,64.9L181.3,61.3L179.9,55.2L181.3,50.6L186.3,52.9L185.6,48.1L189.9,45.4ZM79.6,14.2L83.9,19.6L73.2,32.6L71.1,39.5L72.5,39.5L65.4,36.2L67.6,36.2L65.4,36.2L67.6,32.6L66.1,28.7L69.7,28.7L62.6,19.6ZM108.8,7.9L113.1,14.2L106.0,19.6L119.5,24.4L113.8,28.7L115.2,28.7L113.8,32.6L115.2,39.5L112.4,39.5L114.5,48.1L110.2,52.9L112.4,55.2L109.5,57.3L112.4,57.3L99.6,66.6L97.4,74.3L95.3,72.9L89.6,64.9L91.7,57.3L88.9,57.3L91.7,55.2L88.2,52.9L87.5,45.4L76.1,36.2L85.3,19.6Z"/>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Map tiles from the web</h1>
+<p class="lead">A web map is a pyramid of small square images. Each image has three numbers as its name. To draw such a map under a 3D scan, a program chooses the numbers, bends the squares into the scan's own coordinates, and behaves as a polite guest of the server. This page explains each step. The <a href="#in-rasm">last part</a> shows how RASM's viewer does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> Which images of a web map does a 3D view need, where do they go, and what may a program ask of the server?</p>
+  <p><b>Read first</b> <a href="map-projections.html">Map projections</a> (Web Mercator, and the coordinates of a scan) and <a href="tile-streaming.html">Tile streaming</a> (the tree of tiles, the cut, and the parent that stands in).</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li><b>Level 0</b> is the whole world in one image of 256 × 256 pixels. Each level cuts every tile in four. A tile's name is <b>z/x/y</b>: the level, the column from the west, the row from the north.</li>
+    <li>Longitude and latitude give a place on the map from 0 to 1. Times 2<sup>z</sup>, the whole part is the tile and the rest is the pixel.</li>
+    <li>Choose the level where <b>a pixel of the image is about as large as a pixel of the screen</b>. Measure the distance to the flat tile, not to a sphere around it. Take less detail where the ground is seen at a slant.</li>
+    <li>A tile is square in Web Mercator, but a little curved in the scan's projection. So draw it as a <b>grid of small cells</b>, and move each corner.</li>
+    <li>The server belongs to somebody. <b>Keep the images</b> for as long as it says, load only what is on the screen, say who you are, and show the credit.</li>
+  </ul>
+</div>
+
+<h2 id="pyramid"><span class="n">1</span>The pyramid of images</h2>
+
+<p>These are the first three levels. Every tile, at every level, is an image of the same size. Follow the orange tile.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="Three levels of the web's world map. Level 0 is one tile with the whole world. Level 1 is two by two tiles, level 2 is four by four. The tile that holds Paris is marked in each: 0/0/0, 1/1/0 and 2/2/1. x counts from the west and y from the north.">
+    <text x="20" y="22" class="title">Level 0</text>
+    <rect x="20" y="52" width="64" height="64" class="accent"/>
+    <use href="#world" class="box" transform="translate(20,52) scale(0.25)"/>
+    <rect x="20" y="52" width="64" height="64" class="hot"/>
+    <text x="20" y="134" class="small">1 tile</text>
+    <text x="20" y="150" class="small mono t-hot">0/0/0</text>
+
+    <text x="128" y="22" class="title">Level 1</text>
+    <rect x="128" y="52" width="128" height="128" class="zone"/>
+    <rect x="192" y="52" width="64" height="64" class="accent"/>
+    <use href="#world" class="box" transform="translate(128,52) scale(0.5)"/>
+    <path class="arrow thin" d="M128,116h128M192,52v128M128,52h128v128h-128z"/>
+    <rect x="192" y="52" width="64" height="64" class="hot"/>
+    <text x="128" y="198" class="small">2 × 2 = 4 tiles</text>
+    <text x="128" y="214" class="small mono t-hot">1/1/0</text>
+
+    <text x="324" y="22" class="title">Level 2</text>
+    <rect x="324" y="52" width="256" height="256" class="zone"/>
+    <rect x="452" y="116" width="64" height="64" class="accent"/>
+    <use href="#world" class="box" transform="translate(324,52)"/>
+    <path class="arrow thin" d="M324,52h256v256h-256zM324,116h256M324,180h256M324,244h256M388,52v256M452,52v256M516,52v256"/>
+    <rect x="452" y="116" width="64" height="64" class="hot"/>
+    <text x="356" y="46" class="mid small">x = 0</text><text x="420" y="46" class="mid small">1</text><text x="484" y="46" class="mid small t-hot">2</text><text x="548" y="46" class="mid small">3</text>
+    <text x="318" y="88" class="end small">y = 0</text><text x="318" y="152" class="end small t-hot">1</text><text x="318" y="216" class="end small">2</text><text x="318" y="280" class="end small">3</text>
+    <text x="324" y="325" class="small">4 × 4 = 16 tiles</text>
+    <text x="516" y="325" class="mid small mono t-hot">2/2/1</text>
+
+    <text x="604" y="74" class="title">The name: z/x/y</text>
+    <text x="604" y="102" class="small">z  the level</text>
+    <text x="604" y="122" class="small">x  the column, from the west</text>
+    <text x="604" y="142" class="small">y  the row, from the north</text>
+    <text x="604" y="178" class="title">The parent</text>
+    <text x="604" y="200" class="small">halve x and y, round down</text>
+    <text x="604" y="220" class="small mono">2/2/1 → 1/1/0</text>
+  </svg>
+  <figcaption>The world is on Web Mercator, which is a square when it is cut at 85.05° north and south. A tile has the same size at every level. One level deeper it shows half the width of ground, with twice the detail.</figcaption>
+</figure>
+
+<p>The name is also the address. A map service gives a pattern, and the program puts the three numbers in:</p>
+
+<pre><code class="lang-text">pattern    https://tile.openstreetmap.org/{z}/{x}/{y}.png
+one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
+
+<p>Level z has 4<sup>z</sup> tiles. That number grows very fast:</p>
+
+<div class="stats">
+  <div><b>1 048 576</b><span>tiles at level 10: a tile is a large city</span><small>4¹⁰</small></div>
+  <div><b>17 billion</b><span>tiles at level 17: a tile is a few streets</span><small>4¹⁷</small></div>
+  <div><b>275 billion</b><span>tiles at level 19, the finest of OpenStreetMap</span><small>4¹⁹</small></div>
+  <div><b>11.6 years</b><span>to load all levels at 1000 images a second</span><small>(4²⁰ − 1) / 3 / 1000 s</small></div>
+</div>
+
+<p>So nobody downloads a web map. A program asks for the few images that it shows now. Even the servers do not keep all of them: most of these images show empty sea, and are drawn only when somebody asks.</p>
+
+<h2 id="find"><span class="n">2</span>From a place to its tile and pixel</h2>
+
+<p>The way has two steps. First the place gets a position on the whole map, from 0 to 1. Then the level cuts the map in 2<sup>z</sup> columns and rows.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 262" role="img" aria-label="Left: the world map as a square from 0 to 1 with the Eiffel Tower at 0.50637, 0.34402. Middle: times 2 to the power 17 this is 66371.402 and 45091.495; the whole parts are the tile and the rest, times 256, is the pixel. Right: the tile 17/66371/45091 with the pixel 102, 126 in it.">
+    <text x="16" y="18" class="title">1. A place on the map</text>
+    <rect x="30" y="40" width="190" height="190" class="zone"/>
+    <use href="#world" class="box" transform="translate(30,40) scale(0.742)"/>
+    <path class="arrow hot thin dashed" d="M30,105.4H126.2V40"/>
+    <circle cx="126.2" cy="105.4" r="5" class="badge"/>
+    <text x="30" y="35" class="mid small">0</text><text x="220" y="35" class="mid small">1</text><text x="22" y="233" class="end small">1</text>
+    <text x="126" y="35" class="mid small t-hot">0.50637</text>
+    <text x="36" y="101" class="small t-hot halo">0.34402</text>
+    <text x="30" y="250" class="small">2.2945° E, 48.8584° N</text>
+
+    <text x="262" y="18" class="title">2. Times 2¹⁷ = 131 072</text>
+    <line x1="228" y1="132" x2="256" y2="132" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="262" y="62" class="mono">x  66371.402</text>
+    <text x="262" y="82" class="mono">y  45091.495</text>
+    <path class="arrow thin" d="M277,90v7h34v-7M320,90v7h21v-7"/>
+    <rect x="262" y="124" width="116" height="42" rx="6" class="mem"/>
+    <text x="320" y="142" class="mid title">the tile</text><text x="320" y="158" class="mid small">whole part</text>
+    <rect x="390" y="124" width="116" height="42" rx="6" class="accent"/>
+    <text x="448" y="142" class="mid title">the pixel</text><text x="448" y="158" class="mid small">the rest × 256</text>
+    <line x1="294" y1="98" x2="312" y2="122" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="331" y1="98" x2="420" y2="122" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="320" y="186" class="mid mono">66371</text><text x="320" y="202" class="mid mono">45091</text>
+    <text x="448" y="186" class="mid mono">102</text><text x="448" y="202" class="mid mono">126</text>
+
+    <text x="556" y="18" class="title">The tile 17/66371/45091</text>
+    <line x1="514" y1="145" x2="550" y2="145" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="556" y="46" class="small">2.29340° E, 48.85929° N</text>
+    <rect x="556" y="54" width="170" height="170" class="mem"/>
+    <path class="arrow hot thin dashed" d="M556,138.1H624.3V54"/>
+    <circle cx="624.3" cy="138.1" r="5" class="badge"/>
+    <text x="634" y="142" class="small t-hot">pixel 102, 126</text>
+    <text x="641" y="214" class="mid small">256 × 256 pixels, 201 m wide</text>
+    <text x="726" y="241" class="end small">2.29614° E, 48.85749° N</text>
+  </svg>
+  <figcaption>The Eiffel Tower at level 17. Everything counts from a north-west corner: the tiles from the corner of the map, the pixels from the corner of the tile.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">X = (λ + 180) / 360</p>
+  <p class="eq">Y = ½ − asinh(tan φ) / (2π)</p>
+  <p class="eq">x = floor(X · 2ᶻ),  y = floor(Y · 2ᶻ)</p>
+  <dl>
+    <dt>λ, φ</dt><dd>longitude and latitude in degrees (φ in radians in most programs' tan)</dd>
+    <dt>X, Y</dt><dd>the position on the whole map, from 0 to 1. Y is <a href="map-projections.html#mercator">Mercator's formula</a>, turned so that it grows to the south.</dd>
+    <dt>pixel</dt><dd>(X · 2ᶻ − x) · 256, and the same for y</dd>
+  </dl>
+</div>
+
+<p>The way back gives a tile's corners. A corner is a place on the map too: X = x / 2<sup>z</sup> for the west side, and (x + 1) / 2<sup>z</sup> for the east side.</p>
+
+<div class="formula">
+  <p class="eq">λ = 360 · X − 180</p>
+  <p class="eq">φ = atan(sinh(π · (1 − 2 · Y)))</p>
+  <dl>
+    <dt>Y = 0</dt><dd>φ = atan(sinh π) = 85.0511°: the north end of the map</dd>
+  </dl>
+</div>
+
+<figure class="lab" data-lab="tile-name" data-title="Name the tile">
+  <figcaption>The start is the Eiffel Tower at level 17. Go down to level 2 and up again, and watch the name. Then move the place to the far north.</figcaption>
+</figure>
+
+<h2 id="meters"><span class="n">3</span>Metres per pixel</h2>
+
+<p>How much ground does one pixel show? Here is a football pitch, 105 × 68 m, in tiles of three levels near Paris.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A level 15 tile. The pitch is a small mark in it.">
+      <rect x="65" y="10" width="110" height="110" class="mem"/>
+      <rect x="112.8" y="60.4" width="14.4" height="9.3" class="ok"/>
+      <text x="120" y="112" class="mid small">805 m wide</text>
+    </svg>
+    <h4>Level 15: 3.1 m</h4>
+    <p>The pitch is 33 × 22 pixels. You see that there is one.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A level 17 tile. The pitch covers half of its width.">
+      <rect x="65" y="10" width="110" height="110" class="mem"/>
+      <rect x="91.3" y="46.4" width="57.4" height="37.2" class="ok"/>
+      <path class="arrow ok" d="M120,46.4v37.2"/><circle cx="120" cy="65" r="5" class="ok"/>
+      <text x="120" y="112" class="mid small">201 m wide</text>
+    </svg>
+    <h4>Level 17: 0.79 m</h4>
+    <p>134 × 87 pixels. The lines on the grass would be too thin to see.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A level 19 tile. It is smaller than the pitch, which goes out of the picture.">
+      <rect x="6" y="-9" width="229" height="149" class="ok"/>
+      <path class="arrow ok" d="M120,-9v149"/><circle cx="120" cy="65" r="20" class="ok"/>
+      <rect x="65" y="10" width="110" height="110" class="mem o-75"/>
+      <text x="120" y="112" class="mid small">50 m wide</text>
+    </svg>
+    <h4>Level 19: 0.20 m</h4>
+    <p>The pitch needs more than two tiles in each direction.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">metres per pixel = 156 543 · cos φ / 2ᶻ</p>
+  <dl>
+    <dt>156 543</dt><dd>the length of the equator, 40 075 017 m, over 256 pixels</dd>
+    <dt>cos φ</dt><dd>Mercator draws every parallel as long as the equator, so away from it the same pixel holds less ground</dd>
+  </dl>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Tile at 48.86°</th><th>Pixel at the equator</th><th>At 48.86° (Paris)</th><th>At 60° (Oslo)</th></tr>
+  <tr><td>10</td><td>25.7 km</td><td>153 m</td><td>101 m</td><td>76 m</td></tr>
+  <tr><td>13</td><td>3.2 km</td><td>19 m</td><td>12.6 m</td><td>9.6 m</td></tr>
+  <tr><td>15</td><td>805 m</td><td>4.8 m</td><td>3.1 m</td><td>2.4 m</td></tr>
+  <tr><td>17</td><td>201 m</td><td>1.19 m</td><td>0.79 m</td><td>0.60 m</td></tr>
+  <tr><td>19</td><td>50 m</td><td>0.30 m</td><td>0.20 m</td><td>0.15 m</td></tr>
+</table>
+</div>
+
+<p>At 60° the cosine is ½. So Oslo at level 16 is as fine as the equator at level 17.</p>
+
+<h2 id="level"><span class="n">4</span>Which level does the view need?</h2>
+
+<p>Compare two pixels: one of the image, drawn on the ground, and one of the screen. They should have about the same size.</p>
+
+<div class="vgrid">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A grid of screen pixels. One pixel of the image covers sixteen of them.">
+      <path class="grid" d="M60,5h120M60,20h120M60,35h120M60,50h120M60,65h120M60,80h120M60,95h120M60,110h120M60,125h120M60,5v120M75,5v120M90,5v120M105,5v120M120,5v120M135,5v120M150,5v120M165,5v120M180,5v120"/>
+      <path class="arrow mem thick" d="M60,5h120v120h-120zM120,5v120M60,65h120"/>
+      <rect x="60" y="5" width="60" height="60" class="mem"/>
+    </svg>
+    <h4>4 screen pixels: too coarse</h4>
+    <p>The map is blurry, and its names are too large.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A grid of screen pixels. One pixel of the image is a little larger than one of them.">
+      <path class="grid" d="M60,5h120M60,20h120M60,35h120M60,50h120M60,65h120M60,80h120M60,95h120M60,110h120M60,125h120M60,5v120M75,5v120M90,5v120M105,5v120M120,5v120M135,5v120M150,5v120M165,5v120M180,5v120"/>
+      <path class="arrow mem" d="M60,5h120v120h-120zM80,5v120M100,5v120M120,5v120M140,5v120M160,5v120M60,25h120M60,45h120M60,65h120M60,85h120M60,105h120"/>
+      <rect x="60" y="5" width="20" height="20" class="mem"/>
+    </svg>
+    <h4>About 1: right</h4>
+    <p>Streets are sharp, and names can be read. They were drawn for this size.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A grid of screen pixels. Nine pixels of the image lie in each of them.">
+      <path class="arrow mem thin" d="M60,5h120v120h-120zM65,5v120M70,5v120M75,5v120M80,5v120M85,5v120M90,5v120M95,5v120M100,5v120M105,5v120M110,5v120M115,5v120M120,5v120M125,5v120M130,5v120M135,5v120M140,5v120M145,5v120M150,5v120M155,5v120M160,5v120M165,5v120M170,5v120M175,5v120M60,10h120M60,15h120M60,20h120M60,25h120M60,30h120M60,35h120M60,40h120M60,45h120M60,50h120M60,55h120M60,60h120M60,65h120M60,70h120M60,75h120M60,80h120M60,85h120M60,90h120M60,95h120M60,100h120M60,105h120M60,110h120M60,115h120M60,120h120"/>
+      <path class="arrow" d="M105,50h15v15h-15z"/>
+    </svg>
+    <h4>⅓: too fine</h4>
+    <p>Nobody can read the small names, and nine times as many images were loaded.</p>
+  </div>
+</div>
+
+<p>The size on the screen is the rule of <a href="tile-streaming.html#cut">screen-space error</a>, where the "error" is one pixel of the image:</p>
+
+<div class="formula">
+  <p class="eq">size on the screen = m · P / d</p>
+  <dl>
+    <dt>m</dt><dd>metres per pixel of the image (section 3)</dd>
+    <dt>P</dt><dd>pixels of the screen per metre at a distance of one metre: (height / 2) / tan(angle / 2). For 800 pixels and a view of 50° it is 858.</dd>
+    <dt>d</dt><dd>the distance to the tile in metres</dd>
+  </dl>
+</div>
+
+<p>A tile is replaced by its four children while this size is over a limit, here 1.5. Each level halves the size. So most images in the view are drawn between 0.75 and 1.5 pixels.</p>
+
+<h3>Measure to the flat tile</h3>
+
+<p>A streamer of 3D tiles puts a sphere around each tile and measures to the sphere, because a building may stand anywhere in it. A map has no height. Look at what the sphere adds above it.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 266" role="img" aria-label="Two side views of a camera 449 metres over a flat tile that is 201 metres wide. Left: the distance to the sphere around the tile is 307 metres, so an image pixel seems 2.2 screen pixels large, and the tile is split. Right: the distance to the flat tile is 449 metres and the pixel is 1.5 screen pixels large: the tile is fine enough.">
+    <text x="20" y="22" class="title t-bad">To the sphere: 307 m</text>
+    <path class="bad o-50" d="M123,222a57,57 0 0 1 114,0z"/>
+    <path class="surface" d="M30,222H340"/>
+    <path class="arrow mem thick" d="M140,222h80"/>
+    <circle cx="180" cy="42" r="8" class="badge"/><text x="196" y="46">camera</text>
+    <line x1="180" y1="52" x2="180" y2="163" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    <text x="192" y="104" class="t-bad">an image pixel seems</text>
+    <text x="192" y="121" class="t-bad">2.2 pixels large: split</text>
+    <text x="180" y="246" class="mid small">a level 17 tile, 201 m wide</text>
+
+    <path class="grid" d="M380,14V252"/>
+
+    <text x="410" y="22" class="title t-ok">To the flat tile: 449 m</text>
+    <path class="surface" d="M420,222H730"/>
+    <path class="arrow mem thick" d="M530,222h80"/>
+    <circle cx="570" cy="42" r="8" class="badge"/><text x="586" y="46">camera</text>
+    <line x1="570" y1="52" x2="570" y2="218" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+    <text x="582" y="104" class="t-ok">an image pixel is</text>
+    <text x="582" y="121" class="t-ok">1.5 pixels large: keep it</text>
+    <text x="570" y="246" class="mid small">the same tile</text>
+  </svg>
+  <figcaption>Drawn to scale. The sphere reaches 0.71 tile widths above the ground, and all of that part is empty. Near the limit it makes the camera seem a third nearer, so the tile is split for nothing.</figcaption>
+</figure>
+
+<h3>Less detail at a slant</h3>
+
+<p>Far away you see the ground from the side. An image pixel is still wide there, but it is very flat.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 232" role="img" aria-label="Left: a camera 600 metres high looks at a tile 3059 metres away, at an angle of 11 degrees to the ground. Right: seen from straight above, a pixel of the image would be a square of 1.76 by 1.76 screen pixels. Seen at this slant it is 1.76 wide and 0.35 high, which covers as much as a square with a side of 0.78.">
+    <path class="surface" d="M20,196H410"/>
+    <circle cx="48" cy="120" r="8" class="badge"/>
+    <line x1="48" y1="130" x2="48" y2="192" class="arrow" marker-end="url(#ah)"/>
+    <text x="56" y="172" class="small">600 m</text>
+    <line x1="56" y1="122" x2="376" y2="192" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <text x="210" y="142" class="t-hot">d = 3059 m</text>
+    <path class="arrow mem thick" d="M350,196h56"/>
+    <text x="378" y="218" class="mid small">a level 14 tile</text>
+    <text x="290" y="190" class="end small">11°</text>
+    <path class="arrow thin" d="M300,196A78,78 0 0 1 301.5,178"/>
+
+    <text x="450" y="22" class="title">One image pixel on the screen</text>
+    <rect x="450" y="60" width="88" height="88" class="bad o-75"/>
+    <text x="494" y="108" class="mid small">1.76 × 1.76</text>
+    <text x="494" y="182" class="mid small">from above</text>
+    <rect x="560" y="130" width="88" height="17.5" class="accent"/>
+    <text x="604" y="120" class="mid small">1.76 × 0.35</text>
+    <text x="604" y="182" class="mid small">at this slant</text>
+    <text x="664" y="143" class="mid big">=</text>
+    <rect x="684" y="109" width="39" height="39" class="ok"/>
+    <text x="704" y="100" class="mid small">0.78 × 0.78</text>
+    <text x="704" y="182" class="mid small">the same area</text>
+    <text x="450" y="210" class="small">0.78 is under the limit of 1.5: level 14 is enough.</text>
+  </svg>
+  <figcaption>The height of the flat pixel is its width times sin 11° = 600 / 3059. The side of a square with the same area is the width times the root of that number.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">size on the screen = m · P / d · √(h / d)</p>
+  <dl>
+    <dt>h</dt><dd>the camera's height over the map. Straight below the camera h = d, and nothing changes.</dd>
+    <dt>h / d ≥ 0.1</dt><dd>a lower end, so that the horizon does not become a single blurry tile</dd>
+  </dl>
+</div>
+
+<div class="callout">
+  <strong>What the two rules save</strong>
+  <p>A scan of the Autzen stadium, seen whole in a window of 1280 × 800: with the spheres the viewer wanted 372 images, the coarser ones above them included. With the flat tile and the slant it needs 140. The server sends less than half, and the picture looks the same.</p>
+</div>
+
+<div class="legend">
+  <span><i class="mem"></i>a tile in the view, with its level</span>
+  <span><i></i>a tile outside the view</span>
+  <span><i class="hot"></i>the camera and what it sees</span>
+</div>
+
+<figure class="lab" data-lab="tile-levels" data-title="Which levels does the camera need?">
+  <figcaption>The start measures to the spheres. Change the distance first, then the height and the angle. The window has 1280 × 800 pixels and the ground is flat.</figcaption>
+</figure>
+
+<h2 id="bend"><span class="n">5</span>Bend the square into the scan's coordinates</h2>
+
+<p>The scan has its own x and y, from another <a href="map-projections.html#kinds">projection</a>. There, the same tile is turned a little, narrower on one side, and its edges are arcs.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 274" role="img" aria-label="Left: a tile in Web Mercator, a square with a grid of eight by eight cells. Middle: the same grid in the scan's projection, narrower at the top and with curved edges, drawn 800 times too strong. Right: the true outline and a tile drawn as one flat square: its straight edges miss the curved ones.">
+    <text x="105" y="22" class="mid title">In Web Mercator</text>
+    <rect x="15" y="50" width="180" height="180" class="mem"/>
+    <path class="arrow mem thin" d="M37.5,50v180M60,50v180M82.5,50v180M105,50v180M127.5,50v180M150,50v180M172.5,50v180M15,72.5h180M15,95h180M15,117.5h180M15,140h180M15,162.5h180M15,185h180M15,207.5h180"/>
+    <line x1="206" y1="140" x2="272" y2="140" class="arrow" marker-end="url(#ah)"/>
+    <text x="238" y="128" class="mid small">each corner</text>
+    <text x="400" y="22" class="mid title">In the scan's x and y: 8 × 8 cells</text>
+    <path class="mem" d="M335.1,57.5L338.3,58.4L341.5,59.2L344.8,60.0L348.0,60.7L351.3,61.4L354.5,62.0L357.8,62.6L361.0,63.2L364.3,63.7L367.5,64.1L370.8,64.5L374.0,64.9L377.3,65.3L380.5,65.5L383.8,65.8L387.0,66.0L390.3,66.1L393.5,66.2L396.8,66.3L400.0,66.3L403.2,66.3L406.5,66.2L409.7,66.1L413.0,66.0L416.2,65.8L419.5,65.5L422.7,65.3L426.0,64.9L429.2,64.5L432.5,64.1L435.7,63.7L439.0,63.2L442.2,62.6L445.5,62.0L448.7,61.4L452.0,60.7L455.2,60.0L458.5,59.2L461.7,58.4L464.9,57.5L465.8,60.8L466.7,64.1L467.6,67.5L468.5,70.9L469.3,74.3L470.2,77.8L471.1,81.3L472.0,84.9L472.8,88.5L473.7,92.2L474.6,95.9L475.5,99.7L476.4,103.5L477.2,107.3L478.1,111.2L479.0,115.1L479.9,119.1L480.7,123.1L481.6,127.2L482.5,131.3L483.4,135.4L484.3,139.6L485.1,143.9L486.0,148.1L486.9,152.5L487.8,156.8L488.6,161.2L489.5,165.7L490.4,170.2L491.3,174.7L492.2,179.3L493.0,183.9L493.9,188.6L494.8,193.3L495.7,198.1L496.5,202.9L497.4,207.7L498.3,212.6L499.2,217.5L500.1,222.5L495.0,223.4L490.0,224.2L485.0,225.0L480.0,225.7L475.0,226.4L470.0,227.0L465.0,227.6L460.0,228.2L455.0,228.7L450.0,229.1L445.0,229.5L440.0,229.9L435.0,230.3L430.0,230.5L425.0,230.8L420.0,231.0L415.0,231.1L410.0,231.2L405.0,231.3L400.0,231.3L395.0,231.3L390.0,231.2L385.0,231.1L380.0,231.0L375.0,230.8L370.0,230.5L365.0,230.3L360.0,229.9L355.0,229.5L350.0,229.1L345.0,228.7L340.0,228.2L335.0,227.6L330.0,227.0L325.0,226.4L320.0,225.7L315.0,225.0L310.0,224.2L305.0,223.4L299.9,222.5L300.8,217.5L301.7,212.6L302.6,207.7L303.5,202.9L304.3,198.1L305.2,193.3L306.1,188.6L307.0,183.9L307.8,179.3L308.7,174.7L309.6,170.2L310.5,165.7L311.4,161.2L312.2,156.8L313.1,152.5L314.0,148.1L314.9,143.9L315.7,139.6L316.6,135.4L317.5,131.3L318.4,127.2L319.3,123.1L320.1,119.1L321.0,115.1L321.9,111.2L322.8,107.3L323.6,103.5L324.5,99.7L325.4,95.9L326.3,92.2L327.2,88.5L328.0,84.9L328.9,81.3L329.8,77.8L330.7,74.3L331.5,70.9L332.4,67.5L333.3,64.1L334.2,60.8Z"/>
+    <path class="arrow mem thin" d="M335.1,57.5L351.3,61.4L367.5,64.1L383.8,65.8L400.0,66.3L416.2,65.8L432.5,64.1L448.7,61.4L464.9,57.5M335.1,57.5L330.7,74.3L326.3,92.2L321.9,111.2L317.5,131.3L313.1,152.5L308.7,174.7L304.3,198.1L299.9,222.5M330.7,74.3L348.0,78.2L365.3,80.9L382.7,82.6L400.0,83.2L417.3,82.6L434.7,80.9L452.0,78.2L469.3,74.3M351.3,61.4L348.0,78.2L344.7,96.1L341.4,115.1L338.1,135.2L334.8,156.3L331.5,178.6L328.3,201.9L325.0,226.4M326.3,92.2L344.7,96.1L363.1,98.8L381.6,100.5L400.0,101.1L418.4,100.5L436.9,98.8L455.3,96.1L473.7,92.2M367.5,64.1L365.3,80.9L363.1,98.8L360.9,117.8L358.8,137.9L356.6,159.1L354.4,181.3L352.2,204.7L350.0,229.1M321.9,111.2L341.4,115.1L360.9,117.8L380.5,119.5L400.0,120.0L419.5,119.5L439.1,117.8L458.6,115.1L478.1,111.2M383.8,65.8L382.7,82.6L381.6,100.5L380.5,119.5L379.4,139.6L378.3,160.7L377.2,183.0L376.1,206.3L375.0,230.8M317.5,131.3L338.1,135.2L358.8,137.9L379.4,139.6L400.0,140.1L420.6,139.6L441.3,137.9L461.9,135.2L482.5,131.3M400.0,66.3L400.0,83.2L400.0,101.1L400.0,120.0L400.0,140.1L400.0,161.3L400.0,183.6L400.0,206.9L400.0,231.3M313.1,152.5L334.8,156.3L356.6,159.1L378.3,160.7L400.0,161.3L421.7,160.7L443.4,159.1L465.2,156.3L486.9,152.5M416.2,65.8L417.3,82.6L418.4,100.5L419.5,119.5L420.6,139.6L421.7,160.7L422.8,183.0L423.9,206.3L425.0,230.8M308.7,174.7L331.5,178.6L354.4,181.3L377.2,183.0L400.0,183.6L422.8,183.0L445.6,181.3L468.5,178.6L491.3,174.7M432.5,64.1L434.7,80.9L436.9,98.8L439.1,117.8L441.3,137.9L443.4,159.1L445.6,181.3L447.8,204.7L450.0,229.1M304.3,198.1L328.3,201.9L352.2,204.7L376.1,206.3L400.0,206.9L423.9,206.3L447.8,204.7L471.7,201.9L495.7,198.1M448.7,61.4L452.0,78.2L455.3,96.1L458.6,115.1L461.9,135.2L465.2,156.3L468.5,178.6L471.7,201.9L475.0,226.4M299.9,222.5L325.0,226.4L350.0,229.1L375.0,230.8L400.0,231.3L425.0,230.8L450.0,229.1L475.0,226.4L500.1,222.5M464.9,57.5L469.3,74.3L473.7,92.2L478.1,111.2L482.5,131.3L486.9,152.5L491.3,174.7L495.7,198.1L500.1,222.5"/>
+    <text x="645" y="22" class="mid title">As one flat square</text>
+    <path class="mem" d="M580.1,57.5L583.3,58.4L586.5,59.2L589.8,60.0L593.0,60.7L596.3,61.4L599.5,62.0L602.8,62.6L606.0,63.2L609.3,63.7L612.5,64.1L615.8,64.5L619.0,64.9L622.3,65.3L625.5,65.5L628.8,65.8L632.0,66.0L635.3,66.1L638.5,66.2L641.8,66.3L645.0,66.3L648.2,66.3L651.5,66.2L654.7,66.1L658.0,66.0L661.2,65.8L664.5,65.5L667.7,65.3L671.0,64.9L674.2,64.5L677.5,64.1L680.7,63.7L684.0,63.2L687.2,62.6L690.5,62.0L693.7,61.4L697.0,60.7L700.2,60.0L703.5,59.2L706.7,58.4L709.9,57.5L710.8,60.8L711.7,64.1L712.6,67.5L713.5,70.9L714.3,74.3L715.2,77.8L716.1,81.3L717.0,84.9L717.8,88.5L718.7,92.2L719.6,95.9L720.5,99.7L721.4,103.5L722.2,107.3L723.1,111.2L724.0,115.1L724.9,119.1L725.7,123.1L726.6,127.2L727.5,131.3L728.4,135.4L729.3,139.6L730.1,143.9L731.0,148.1L731.9,152.5L732.8,156.8L733.6,161.2L734.5,165.7L735.4,170.2L736.3,174.7L737.2,179.3L738.0,183.9L738.9,188.6L739.8,193.3L740.7,198.1L741.5,202.9L742.4,207.7L743.3,212.6L744.2,217.5L745.1,222.5L740.0,223.4L735.0,224.2L730.0,225.0L725.0,225.7L720.0,226.4L715.0,227.0L710.0,227.6L705.0,228.2L700.0,228.7L695.0,229.1L690.0,229.5L685.0,229.9L680.0,230.3L675.0,230.5L670.0,230.8L665.0,231.0L660.0,231.1L655.0,231.2L650.0,231.3L645.0,231.3L640.0,231.3L635.0,231.2L630.0,231.1L625.0,231.0L620.0,230.8L615.0,230.5L610.0,230.3L605.0,229.9L600.0,229.5L595.0,229.1L590.0,228.7L585.0,228.2L580.0,227.6L575.0,227.0L570.0,226.4L565.0,225.7L560.0,225.0L555.0,224.2L550.0,223.4L544.9,222.5L545.8,217.5L546.7,212.6L547.6,207.7L548.5,202.9L549.3,198.1L550.2,193.3L551.1,188.6L552.0,183.9L552.8,179.3L553.7,174.7L554.6,170.2L555.5,165.7L556.4,161.2L557.2,156.8L558.1,152.5L559.0,148.1L559.9,143.9L560.7,139.6L561.6,135.4L562.5,131.3L563.4,127.2L564.3,123.1L565.1,119.1L566.0,115.1L566.9,111.2L567.8,107.3L568.6,103.5L569.5,99.7L570.4,95.9L571.3,92.2L572.2,88.5L573.0,84.9L573.9,81.3L574.8,77.8L575.7,74.3L576.5,70.9L577.4,67.5L578.3,64.1L579.2,60.8Z"/>
+    <path class="arrow bad thick" d="M580.1,57.5L709.9,57.5L745.1,222.5L544.9,222.5Z"/>
+    <text x="645" y="262" class="mid small t-bad">red: its straight edges</text>
+    <text x="400" y="262" class="mid small">bent 800 times too much, to see it</text>
+  </svg>
+  <figcaption>A tile of level 13 in Oregon, in the state's own Lambert projection. Really its edges bend by only 24 cm over 3.5 km. It is also turned by 1.8°, which is not drawn.</figcaption>
+</figure>
+
+<p>No single stretch or turn makes a curved edge from a straight one. So the tile is drawn as a grid of small cells. Each corner of the grid goes the whole way:</p>
+
+<ol class="flow">
+  <li class="mem"><b>u, v</b><span>on the tile, 0 to 1</span></li>
+  <li><b>X, Y</b><span>on the map: (x + u) / 2ᶻ</span></li>
+  <li><b>λ, φ</b><span>back through Mercator (section 2)</span></li>
+  <li class="cpu"><b>x, y</b><span>forward through the scan's projection</span></li>
+</ol>
+
+<p>The corners are then exact. Between two corners the edge is straight, and only there an error is left. It grows with the square of the length: an edge cut in 8 has 1/64 of the error.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Tile width there</th><th>Error as one square</th><th>With 8 × 8 cells</th><th>In pixels of the image</th></tr>
+  <tr><td>6</td><td>450 km</td><td>4.1 km</td><td>63 m</td><td>2.3, then 0.04</td></tr>
+  <tr><td>9</td><td>56 km</td><td>61 m</td><td>0.95 m</td><td>0.28, then 0.004</td></tr>
+  <tr><td>13</td><td>3.5 km</td><td>24 cm</td><td>4 mm</td><td>0.02, then 0.0003</td></tr>
+  <tr><td>17</td><td>220 m</td><td>0.9 mm</td><td>0.01 mm</td><td>0.001, then 0.00002</td></tr>
+</table>
+</div>
+
+<p>These are the numbers around the stadium, at 44° north. Fine tiles would be good enough as one square. The coarse tiles far around the scan need the grid. One rule for all is simpler, and 126 more triangles for a tile cost almost nothing.</p>
+
+<h2 id="seam"><span class="n">6</span>The seam between two tiles</h2>
+
+<p>A sampler mixes the four pixels nearest to a point. At the edge of an image one of them is missing. A texture that <b>repeats</b> takes it from the opposite side.</p>
+
+<div class="split">
+  <div class="bad">
+    <h4>From 0 to 1</h4>
+    <svg viewBox="0 0 320 150" role="img" aria-label="The pixels of one row of an image. At its left edge the sample lies half outside, and mixes the first pixel with the last one from the other side. A line shows at the edge.">
+      <rect x="60" y="40" width="40" height="40" class="gpu"/><rect x="100" y="40" width="40" height="40" class="gpu"/>
+      <text x="162" y="65" class="mid">…</text>
+      <rect x="184" y="40" width="40" height="40" class="mem"/><rect x="224" y="40" width="40" height="40" class="mem"/>
+      <rect x="20" y="40" width="40" height="40" class="mem dashed"/>
+      <path class="arrow bad thick" d="M60,32v56"/>
+      <circle cx="60" cy="60" r="5" class="bad"/>
+      <path class="arrow bad dashed" d="M244,40C230,8 60,8 42,36" marker-end="url(#ah-bad)"/>
+      <text x="60" y="106" class="mid small t-bad">the edge: half park,</text>
+      <text x="60" y="120" class="mid small t-bad">half sea</text>
+      <text x="244" y="106" class="mid small">the last pixel</text>
+    </svg>
+    <p>The west edge of a park gets the color of the sea at the east edge. A thin wrong line runs along every tile.</p>
+  </div>
+  <div class="good">
+    <h4>Half a pixel in from each side</h4>
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same row of pixels. The samples start in the middle of the first pixel and end in the middle of the last one, so the other side is never read.">
+      <rect x="60" y="40" width="40" height="40" class="gpu"/><rect x="100" y="40" width="40" height="40" class="gpu"/>
+      <text x="162" y="65" class="mid">…</text>
+      <rect x="184" y="40" width="40" height="40" class="mem"/><rect x="224" y="40" width="40" height="40" class="mem"/>
+      <path class="arrow ok thick" d="M80,32v56M244,32v56"/>
+      <circle cx="80" cy="60" r="5" class="ok"/><circle cx="244" cy="60" r="5" class="ok"/>
+      <text x="80" y="106" class="mid small t-ok">the tile starts here</text>
+      <text x="244" y="106" class="mid small t-ok">and ends here</text>
+    </svg>
+    <p>At the middle of a pixel the sampler reads that pixel alone. The other side is never touched.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">texture coordinate = (u · 255 + 0.5) / 256</p>
+  <dl>
+    <dt>u = 0</dt><dd>0.5 / 256: the middle of the first pixel</dd>
+    <dt>u = 1</dt><dd>255.5 / 256: the middle of the last one</dd>
+  </dl>
+</div>
+
+<p>The image is now stretched by 256 / 255. So the map is wrong by up to half a pixel at the edges, which nobody sees. A sampler that <b>clamps</b> to the edge solves the same problem without the stretch. The inset helps where all textures share a sampler that repeats. It is made for the full image. The smaller copies of a texture (<a href="mipmaps-sampling.html">mip levels</a>) have larger pixels, so far away, at a slant, a faint line can come back.</p>
+
+<h2 id="guest"><span class="n">7</span>Be a good guest</h2>
+
+<p>OpenStreetMap's tiles are free, and volunteers and donations pay for the servers. The service has a <a href="https://operations.osmfoundation.org/policies/tiles/">usage policy</a>, and it blocks programs that ignore it. Other services have similar rules.</p>
+
+<div class="vgrid three">
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An image in a disk with a clock beside it.">
+      <path class="mem" d="M40,40v56a40,12 0 0 0 80,0v-56"/><ellipse cx="80" cy="40" rx="40" ry="12" class="mem"/>
+      <rect x="62" y="64" width="36" height="30" class="paper"/><path class="arrow mem thin" d="M62,76l36,8M76,64l6,30"/>
+      <circle cx="176" cy="66" r="30" class="paper"/><path class="arrow" d="M176,46v20l14,9"/><circle cx="176" cy="66" r="30" class="ok nofill"/>
+    </svg>
+    <h4>Keep the images</h4>
+    <p>The answer's <samp>Cache-Control: max-age</samp> says for how many seconds, less its <samp>Age</samp>. Without it, a week.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A grid of tiles. Only the six in the window are loaded.">
+      <path class="grid" d="M30,5h180M30,35h180M30,65h180M30,95h180M30,125h180M30,5v120M60,5v120M90,5v120M120,5v120M150,5v120M180,5v120M210,5v120"/>
+      <rect x="90" y="35" width="90" height="60" class="mem"/><path class="arrow mem thin" d="M120,35v60M150,35v60M90,65h90"/>
+      <rect x="96" y="40" width="78" height="50" class="hot"/>
+    </svg>
+    <h4>Load only what is seen</h4>
+    <p>No download of an area, nothing in advance, no "save for offline".</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A request with the program's own name on it.">
+      <rect x="22" y="30" width="196" height="70" rx="8" class="cpu"/>
+      <text x="36" y="56" class="mono small">GET /17/66371/45091.png</text>
+      <text x="36" y="80" class="mono small t-cpu">User-Agent: my own name</text>
+    </svg>
+    <h4>Say who you are</h4>
+    <p>Send a name of the program's own, not the library's default and not a browser's.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A window with a map. Its lower right corner has the credit.">
+      <rect x="25" y="8" width="190" height="112" rx="6" class="mem"/>
+      <path class="arrow mem thin" d="M25,50l190,20M90,8l-14,112M160,8l10,112"/>
+      <rect x="43" y="98" width="172" height="22" class="paper"/>
+      <text x="129" y="113" class="mid small">© OpenStreetMap contributors</text>
+    </svg>
+    <h4>Show the credit</h4>
+    <p>On the map, always, and not behind a button. The license of the data asks for it.</p>
+  </div>
+  <div class="vcard good">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A program sends requests; the server answers that it is busy; the program waits before it asks again.">
+      <path class="arrow" d="M20,100H222" marker-end="url(#ah)"/>
+      <circle cx="50" cy="100" r="7" class="bad"/><circle cx="180" cy="100" r="7" class="ok"/>
+      <path class="arrow dashed" d="M50,88C80,40 150,40 180,88"/>
+      <text x="115" y="44" class="mid small">wait</text>
+      <text x="50" y="122" class="mid small t-bad">busy</text><text x="180" y="122" class="mid small t-ok">ask again</text>
+    </svg>
+    <h4>Do not insist</h4>
+    <p>A few connections at once. After an error, ask for nothing for a while, and longer each time. After a "no", stop.</p>
+  </div>
+</div>
+
+<div class="callout warn">
+  <strong>The server learns where you look</strong>
+  <p>Each request names a tile, and a tile of level 17 is a few streets. So the service knows the area of the scan and the user's network address, although the scan itself never leaves the computer. Say so, and let the user turn the map off or choose another service.</p>
+</div>
+
+<h3>What happens to one request</h3>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 292" role="img" aria-label="A tile is needed. Is it on the disk and still fresh? Yes: draw it, no request. No: ask the server. The server sends an image: keep it with its last day, and draw it. The server is away or busy: draw the old image if there is one, else the parent, and ask again later. The server says no: draw the parent, and do not ask again.">
+    <rect x="16" y="116" width="110" height="50" rx="8" class="box"/><text x="71" y="138" class="mid title">a tile</text><text x="71" y="154" class="mid small">is needed</text>
+    <line x1="126" y1="141" x2="160" y2="141" class="arrow" marker-end="url(#ah)"/>
+    <rect x="162" y="110" width="140" height="62" rx="8" class="mem"/><text x="232" y="136" class="mid title">on the disk</text><text x="232" y="154" class="mid small">and still fresh?</text>
+    <path class="arrow ok" d="M232,110V46H518" marker-end="url(#ah-ok)"/><text x="242" y="82" class="small t-ok">yes: no request</text>
+    <line x1="302" y1="141" x2="346" y2="141" class="arrow" marker-end="url(#ah)"/><text x="322" y="132" class="mid small">no</text>
+    <rect x="348" y="110" width="110" height="62" rx="8" class="cpu"/><text x="403" y="136" class="mid title">ask</text><text x="403" y="154" class="mid small">the server</text>
+    <rect x="520" y="22" width="224" height="48" rx="8" class="ok"/><text x="632" y="43" class="mid title">draw the image</text><text x="632" y="60" class="mid small">for the next visit it is on the disk</text>
+    <path class="arrow ok" d="M432,110V88H632V72" marker-end="url(#ah-ok)"/><text x="444" y="82" class="small t-ok">an image: keep it</text>
+    <rect x="520" y="116" width="224" height="50" rx="8" class="light"/><text x="632" y="137" class="mid title">the old image, or the parent</text><text x="632" y="155" class="mid small">ask again later</text>
+    <line x1="458" y1="141" x2="518" y2="141" class="arrow" marker-end="url(#ah)"/><text x="486" y="132" class="mid small">away</text>
+    <rect x="520" y="216" width="224" height="50" rx="8" class="bad"/><text x="632" y="237" class="mid title">the parent</text><text x="632" y="255" class="mid small">do not ask again</text>
+    <path class="arrow bad" d="M403,172V241H518" marker-end="url(#ah-bad)"/><text x="414" y="232" class="small t-bad">"no"</text>
+  </svg>
+  <figcaption>The parent is the coarser tile above, which is already on the screen in most cases (<a href="tile-streaming.html#stand-in">a parent stands in</a>). So a failed image is a blurry place, not a hole.</figcaption>
+</figure>
+
+<p>Which "no" is it? The answer's number tells:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Answer</th><th>What it means</th><th>What to draw</th><th>Ask again?</th></tr>
+  <tr><td>404, 410, 204</td><td>There is no such image. Below the service's finest level this is normal, and no error to show.</td><td>the parent</td><td>no</td></tr>
+  <tr><td>401, 403</td><td>The service refuses this program or this key. Tell the user.</td><td>the parent</td><td>no</td></tr>
+  <tr><td>429, 408</td><td>Too many requests, or too slow</td><td>the old image, or the parent</td><td>later</td></tr>
+  <tr><td>5xx, or no answer</td><td>The server or the connection is away.</td><td>the old image, or the parent</td><td>later</td></tr>
+  <tr><td>200, but no image</td><td>A web page, such as a hotel's login page. Look at the first bytes: a PNG or JPEG starts with fixed ones.</td><td>the parent</td><td>no, not now</td></tr>
+</table>
+</div>
+
+<div class="legend">
+  <span><i class="mem"></i>bar: the image on the disk is fresh</span>
+  <span><i class="cpu"></i>from the server</span>
+  <span><i class="ok"></i>from the disk</span>
+  <span><i class="light"></i>old, from the disk</span>
+  <span><i class="bad"></i>the coarser tile</span>
+</div>
+
+<figure class="lab" data-lab="tile-cache" data-title="Two weeks with a cache">
+  <figcaption>Look at the map, wait some days, and look again. Click one image to look only at it, and click the server to break it.</figcaption>
+</figure>
+
+<h2 id="example"><span class="n">8</span>Worked example: one image under the Eiffel Tower</h2>
+
+<p>A camera flies 600 m over the ground near the Eiffel Tower, at 2.2945° E, 48.8584° N. The window is 800 pixels high and the view 50°, so P = 858. Which image does the map need below the camera?</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Numbers</th></tr>
+  <tr><td>1. Is level 16 enough?</td><td>m = 156 543 · cos 48.8584° / 2¹⁶ = 1.572 m<br>1.572 · 858 / 600 = 2.25 pixels, over 1.5: no</td></tr>
+  <tr><td>2. Level 17?</td><td>m = 0.786 m, and 0.786 · 858 / 600 = 1.12 pixels: <b>yes</b></td></tr>
+  <tr><td>3. The place on the map</td><td>X = (2.2945 + 180) / 360 = 0.50637361<br>Y = ½ − asinh(tan 48.8584°) / (2π) = 0.34402080</td></tr>
+  <tr><td>4. Times 2¹⁷ = 131 072</td><td>66371.402 and 45091.495: the tile <b>17/66371/45091</b></td></tr>
+  <tr><td>5. The pixel</td><td>0.402 · 256 = 102.9 and 0.495 · 256 = 126.7: pixel <b>102, 126</b></td></tr>
+  <tr><td>6. The north-west corner</td><td>λ = 360 · 66371 / 131 072 − 180 = 2.29340°<br>φ = atan(sinh(π · (1 − 2 · 45091 / 131 072))) = 48.85929°</td></tr>
+  <tr><td>7. The south-east corner</td><td>the same with 66372 and 45092: 2.29614°, 48.85749°</td></tr>
+  <tr><td>8. The width on the ground</td><td>0.786 m · 256 = 201 m</td></tr>
+</table>
+</div>
+
+<p>The tower lies between the two corners, so the numbers agree. <a href="#find">The first lab</a> starts with this tile. Now look 3 km ahead from the same camera, d = 3059 m:</p>
+
+<div class="stats">
+  <div><b>1.76</b><span>pixels for level 14 without the slant: go to level 15</span><small>6.286 · 858 / 3059</small></div>
+  <div><b>0.78</b><span>pixels for level 14 with it: level 14 is enough</span><small>1.76 · √(600 / 3059)</small></div>
+  <div><b>1.56</b><span>pixels for level 13 with it: just too coarse</span><small>12.57 · 858 / 3059 · 0.443</small></div>
+</div>
+
+<p><a href="#level">The second lab</a> starts with this camera, looking down at 35°. It counts 184 images with the spheres, 144 with the flat tile, and 80 with the slant too.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two grids. One counts the rows from the north, the other from the south.">
+      <path class="arrow" d="M40,20h72v72h-72zM40,44h72M40,68h72M64,20v72M88,20v72"/><rect x="64" y="20" width="24" height="24" class="ok"/>
+      <path class="arrow" d="M140,20h72v72h-72zM140,44h72M140,68h72M164,20v72M188,20v72"/><rect x="164" y="68" width="24" height="24" class="bad"/>
+      <text x="34" y="37" class="end small">0</text><text x="34" y="85" class="end small">2</text>
+      <text x="218" y="37" class="small">2</text><text x="218" y="85" class="small">0</text>
+      <text x="76" y="112" class="mid small">z/x/y</text><text x="176" y="112" class="mid small">TMS</text>
+    </svg>
+    <h4>Paris shows only sea</h4>
+    <p>The service counts y from the south. TMS, an older standard, does. The tile is then at 48.86° south, in the ocean.</p>
+    <p class="cost"><b>Fix:</b> y becomes 2ᶻ − 1 − y: 45091 is 85980 there.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A map with two numbers of the address swapped. The tile of Paris goes to Brazil.">
+      <rect x="60" y="4" width="120" height="120" class="zone"/>
+      <use href="#world" class="box" transform="translate(60,4) scale(0.469)"/>
+      <circle cx="120.8" cy="45.3" r="5" class="ok"/><circle cx="101.3" cy="64.8" r="5" class="bad"/>
+      <line x1="117" y1="49" x2="106" y2="60" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="130" y="42" class="small t-ok halo">Paris</text><text x="92" y="84" class="end small t-bad halo">Brazil</text>
+    </svg>
+    <h4>Paris shows a forest</h4>
+    <p>Some services put y before x: z/y/x. Read as z/x/y, the tile is in the Amazon forest.</p>
+    <p class="cost"><b>Fix:</b> let the user's pattern say it: {z}/{y}/{x}. Never glue the numbers in a fixed order.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The square map ends at 85.05 degrees. A place at 88 degrees lies above it.">
+      <rect x="30" y="38" width="100" height="100" class="mem"/>
+      <text x="138" y="46" class="small">85.05° N, Y = 0</text>
+      <circle cx="80" cy="24" r="6" class="bad"/><text x="92" y="24" class="small t-bad">88° N, Y = −0.14</text>
+    </svg>
+    <h4>A tile with y = −1</h4>
+    <p>The map ends at 85.05°. Beyond it Y is under 0 or over 1, and at the pole it is infinite.</p>
+    <p class="cost"><b>Fix:</b> clamp the latitude to ±85.0511° first. For a scan at a pole, show no map.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The last column of the map at 180 degrees and the first column beside it. The view covers both.">
+      <rect x="30" y="30" width="45" height="60" class="mem"/><rect x="75" y="30" width="45" height="60" class="mem"/>
+      <rect x="120" y="30" width="45" height="60" class="bad"/><rect x="165" y="30" width="45" height="60" class="bad"/>
+      <path class="hot" d="M120,18v84"/>
+      <text x="52" y="64" class="mid small">2ᶻ−2</text><text x="97" y="64" class="mid small">2ᶻ−1</text><text x="142" y="64" class="mid small">0</text><text x="187" y="64" class="mid small">1</text>
+      <text x="120" y="118" class="mid small t-hot">180°</text>
+    </svg>
+    <h4>Half of Fiji is missing</h4>
+    <p>The view crosses 180°. The tile to the east of the last one is number 0, not 2ᶻ.</p>
+    <p class="cost"><b>Fix:</b> x modulo 2ᶻ. There is no such rule for y: north of the first row is nothing.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two tiles for the same area: one with 256 pixels and one with 512 pixels on a side.">
+      <rect x="28" y="24" width="80" height="80" class="mem"/><path class="arrow mem thin" d="M48,24v80M68,24v80M88,24v80M28,44h80M28,64h80M28,84h80"/>
+      <rect x="132" y="24" width="80" height="80" class="mem"/><path class="arrow mem thin" d="M142,24v80M152,24v80M162,24v80M172,24v80M182,24v80M192,24v80M202,24v80M132,34h80M132,44h80M132,54h80M132,64h80M132,74h80M132,84h80M132,94h80"/>
+      <text x="68" y="122" class="mid small">256</text><text x="172" y="122" class="mid small">512</text>
+    </svg>
+    <h4>Tiny names, four times the traffic</h4>
+    <p>The service's images have 512 pixels on a side for the same z/x/y. The program thinks they have 256.</p>
+    <p class="cost"><b>Fix:</b> divide the tile's width by the image's real size. The view then stops one level earlier.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A true place and a grid of the only positions a float can hold, 2.4 metres apart. The place jumps to the nearest one.">
+      <path class="grid" d="M30,20h180M30,60h180M30,100h180M40,10v100M100,10v100M160,10v100"/>
+      <circle cx="40" cy="20" r="3" class="solid"/><circle cx="100" cy="20" r="3" class="solid"/><circle cx="160" cy="20" r="3" class="solid"/><circle cx="40" cy="60" r="3" class="solid"/><circle cx="160" cy="60" r="3" class="solid"/><circle cx="40" cy="100" r="3" class="solid"/><circle cx="100" cy="100" r="3" class="solid"/><circle cx="160" cy="100" r="3" class="solid"/>
+      <circle cx="124" cy="78" r="5" class="ok"/><circle cx="100" cy="60" r="5" class="bad"/>
+      <line x1="120" y1="74" x2="106" y2="64" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="130" y="124" class="mid small">2.4 m</text><path class="arrow thin" d="M100,112h60"/>
+    </svg>
+    <h4>The map jumps by metres</h4>
+    <p>X and Y were kept as floats. Between 0.5 and 1 a float has steps of 2⁻²⁴, which is 2.4 m at the equator.</p>
+    <p class="cost"><b>Fix:</b> doubles up to the scan's coordinates, then offsets from the tile's middle (<a href="large-world-precision.html">Large worlds</a>).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A camera looks straight down from 1200 m and then goes down to 600 m. How does the number of images in the view change?</summary>
+  <p>Almost not at all. The view covers a quarter of the ground, but each image must be twice as fine, so it covers a quarter of the ground too. The number of images depends on the window's pixels, not on the height. Try it in <a href="#level">the second lab</a>: 92 and 104 images. But all of them are new ones for the server.</p>
+</details>
+
+<details class="quiz">
+  <summary>The image 17/66371/45091 is not there yet. Which image of level 15 can stand in for it, and which part of that image?</summary>
+  <p>Halve x and y twice and round down: 15/16592/11272. Two levels are a factor of 4, so the part is a quarter wide and a quarter high. The remainders of the division by 4 tell which one: 66371 − 4 · 16592 = 3, the last column, and 45091 − 4 · 11272 = 3, the last row. So it is the south-east corner, 64 × 64 pixels.</p>
+</details>
+
+<details class="quiz">
+  <summary>A server says max-age = 1 day. You look at a place on Monday. On Thursday the server is down, and you look again. On Friday it is back. What do you see, and how many requests were there?</summary>
+  <p>Monday: one request, and the image goes to the disk. Thursday: the image is too old, so there is a second request. It fails, and the old image is drawn, which is right in almost every street. Friday: it is still too old, so a third request brings a new one. Play it in <a href="#guest">the third lab</a>.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+
+<p>RASM has no map and no web client. The scan viewer (<code>apps/viewer</code>) draws the map with the engine's public API: a <a href="tile-streaming.html#in-rasm"><code>TileStreamer</code></a>, textures and small meshes. <code>MapView</code> chooses the tiles, <code>MapImages</code> gets the images.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the viewer, each frame</span>
+  <span><i class="gpu"></i>RASM</span>
+  <span><i class="mem"></i>images</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 352" role="img" aria-label="Each frame MapView::update sets the view and calls visit from four root tiles. The tiles where it stops go to TileStreamer::update, which gives back the tiles to load within its budget. MapImages::request takes them to a thread. It looks in the cache folder; a fresh image comes from there, another one from the server with up to six transfers. take gives the files back. addContent loads the texture and makes the grid of eight by eight cells, and setTileContent gives both to the streamer, which draws them.">
+    <text x="16" y="20" class="title t-cpu">MapView::update</text>
+    <rect x="16" y="32" width="170" height="60" rx="8" class="cpu"/>
+    <text x="101" y="54" class="mid mono">visit</text><text x="101" y="70" class="mid small">from 4 roots: the cut,</text><text x="101" y="84" class="mid small">with getTexelPixels</text>
+    <line x1="186" y1="62" x2="232" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="209" y="52" class="mid small">cut</text>
+    <rect x="234" y="32" width="190" height="60" rx="8" class="gpu"/>
+    <text x="329" y="54" class="mid mono">TileStreamer</text><text x="329" y="70" class="mid small">192 MiB, 12 loads at once,</text><text x="329" y="84" class="mid small">parents stand in</text>
+    <line x1="424" y1="62" x2="486" y2="62" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <text x="454" y="52" class="mid small">to load</text>
+    <rect x="488" y="32" width="256" height="60" rx="8" class="cpu"/>
+    <text x="616" y="56" class="mid mono">MapImages::request</text><text x="616" y="76" class="mid small">hands z/x/y to its thread</text>
+
+    <path class="arrow cpu" d="M616,92V120" marker-end="url(#ah-cpu)"/>
+    <rect x="396" y="122" width="348" height="118" rx="8" class="zone"/>
+    <text x="410" y="142" class="small">the thread of MapImages (in a web page: the browser)</text>
+    <rect x="596" y="156" width="134" height="66" rx="8" class="mem"/>
+    <text x="663" y="180" class="mid title">cache folder</text><text x="663" y="198" class="mid small">fresh? use it</text><text x="663" y="212" class="mid small">512 MiB at most</text>
+    <rect x="410" y="156" width="134" height="66" rx="8" class="mem"/>
+    <text x="477" y="180" class="mid title">map service</text><text x="477" y="198" class="mid small">else ask, 6 at once</text><text x="477" y="212" class="mid small">https://…/z/x/y.png</text>
+    <line x1="546" y1="189" x2="592" y2="189" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="569" y="180" class="mid small">keep</text>
+
+    <path class="arrow mem" d="M663,240V291H426" marker-end="url(#ah-mem)"/>
+    <text x="544" y="283" class="mid small">take: a file, or an error</text>
+    <rect x="234" y="258" width="190" height="66" rx="8" class="cpu"/>
+    <text x="329" y="280" class="mid mono">addContent</text><text x="329" y="297" class="mid small">loadTexture, 8 × 8 cells</text><text x="329" y="312" class="mid small">through place, UNLIT</text>
+    <line x1="329" y1="258" x2="329" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="320" y="180" class="end mono small">setTileContent</text>
+    <text x="320" y="196" class="end small">empty for a failed one</text>
+    <text x="16" y="292" class="small">The credit is drawn in the window's</text>
+    <text x="16" y="307" class="small">corner while there is a map.</text>
+    <text x="16" y="342" class="small">With the Autzen scan in a new window: 140 images, levels 9 to 17.</text>
+  </svg>
+  <figcaption>The map is a flat sheet a little below the scan. A tile whose image failed has no content, and <code>visit</code> then stops at its parent. So all four children go, until the failed one can be asked for again.</figcaption>
+</figure>
+
+<p>The corner of a cell on its way, from <code>MapView::place</code>:</p>
+
+<pre><code>const glm::dvec2 earth = fromMap(glm::dvec2(tile.x + u, tile.y + v) /
+                                 static_cast&lt;double&gt;(1u &lt;&lt; tile.level));
+return fromEarth(system, {earth, height});</code></pre>
+
+<h3>What the viewer chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>The viewer</th></tr>
+  <tr><td>Service</td><td>OpenStreetMap, or an address of the user's with {z}, {x} and {y} in any order. Images are whole PNG or JPEG files of at most 1024 × 1024 pixels (<code>findImageFault</code>). The first image shows how fine the service draws (<code>imageSide</code>): with 512 pixels the view stops one level earlier.</td></tr>
+  <tr><td>Reach</td><td>20 times the scan's radius (<code>SCAN_RADII</code>), at least 10 km and at most 200 km. Four root tiles around the scan cover it (<code>findRoots</code>), and x wraps at 180°.</td></tr>
+  <tr><td>Level</td><td>Children come in over 1.5 pixels (<code>REFINE_PIXELS</code>) and go below 1.2 (<code>MERGE_PIXELS</code>, <a href="tile-streaming.html#hysteresis">hysteresis</a>). The finest is 19 (<code>MAX_MAP_LEVEL</code>).</td></tr>
+  <tr><td>Distance</td><td>To the nearest point of the flat tile, times the root of the slope, which is at least 0.1 (<code>MIN_SLOPE</code>). <code>isVisible</code> tests 16 small spheres on the tile instead of the one around it.</td></tr>
+  <tr><td>Beside the view</td><td>A split tile needs all four children, also the ones outside the view. They are loaded while the tiles fit the budget (<code>MAX_WANTED_BYTES</code>), so the map stays sharp as the camera turns. In a very large window they are left out.</td></tr>
+  <tr><td>Shape</td><td><code>CELLS</code> = 8 along each side, with offsets from the tile's middle, and the texture half a pixel in.</td></tr>
+  <tr><td>Disk</td><td>For as long as <samp>max-age</samp> says, less the <samp>Age</samp> that the image already has, 30 days at most, a week without it, and not at all with <samp>no-cache</samp> or <samp>no-store</samp> (<code>getFreshSeconds</code>). The file's own time is the moment it stops being fresh. When the map starts, the oldest files over 512 MiB go.</td></tr>
+  <tr><td>Asking</td><td>As <samp>RASM-Viewer</samp>, with 6 transfers at once (<code>MAX_TRANSFERS</code>). An old image is loaded again as a whole: the viewer does not ask "has it changed?".</td></tr>
+  <tr><td>Failures</td><td>401, 403, 404 and the other "no" answers are <code>lasting</code>: not asked again while this map is shown. After the others the tile waits 15 seconds, then twice as long each time, at most 10 minutes (<code>ServicePause</code>). The whole service is left alone for as long after three failures in a row, after a 429, and when the server names a time itself (<samp>Retry-After</samp>, up to a day). One bad tile does not stop the others.</td></tr>
+  <tr><td>In a web page</td><td>The browser loads and keeps the images. The service must allow other pages to read them (CORS).</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The formulas of sections 2 and 3</td><td><code>toMap</code>, <code>fromMap</code>, <code>getMapTileSize</code> in <code>apps/viewer/mapTiles.cpp</code></td></tr>
+  <tr><td>Address, freshness, pause</td><td><code>getTileAddress</code>, <code>getFreshSeconds</code>, <code>findImageFault</code>, <code>ServicePause</code> in the same file</td></tr>
+  <tr><td>Which tiles</td><td><code>visit</code>, <code>getTexelPixels</code>, <code>isVisible</code> in <code>apps/viewer/mapView.cpp</code></td></tr>
+  <tr><td>Grid and texture</td><td><code>place</code>, <code>addContent</code> in the same file</td></tr>
+  <tr><td>Disk and server</td><td><code>apps/viewer/mapImages.cpp</code>, and <code>apps/viewer/web/mapImages.cpp</code> for a web page</td></tr>
+  <tr><td>Switch, service, credit</td><td><code>drawMapChoice</code>, <code>drawCredit</code> in <code>apps/viewer/main.cpp</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/viewer/mapTilesTests.cpp</code>, <code>tests/viewer/mapImagesTests.cpp</code>, with a made-up service (<code>tools/map_server.py</code> has one to run by hand)</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Only tiles that the view needs are asked for, with the coarser ones above them and the other children of a split tile. Never load an area in advance.</li>
+    <li>The credit is on the screen for as long as the map is.</li>
+    <li>Tests and headless runs never touch a real service: a headless run has no map without <samp>--map</samp>.</li>
+    <li>A longitude, a latitude and a place on the map are doubles. Only offsets from a tile's middle become floats.</li>
+    <li>The map is for finding your way. Measure in the scan's own coordinates.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>OpenStreetMap Foundation, <a href="https://operations.osmfoundation.org/policies/tiles/">Tile Usage Policy</a>: what a program must and must not do. Read it before you use the tiles.</li>
+  <li>OpenStreetMap Wiki, <a href="https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames">Slippy map tilenames</a>: the names, the formulas in many languages, and a table of metres per pixel.</li>
+  <li>IETF, <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111, HTTP Caching</a>: what <samp>max-age</samp> and the other words mean.</li>
+  <li>OSGeo Wiki, <a href="https://wiki.osgeo.org/wiki/Tile_Map_Service_Specification">Tile Map Service Specification</a>: TMS, which counts y from the south.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

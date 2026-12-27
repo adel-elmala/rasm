@@ -46,6 +46,7 @@ PAGES = {
     "rasm_viewer": (
         "Point cloud viewer",
         "Open a LAS or LAZ file from your computer, or a COPC file from the web. The file stays on your computer. "
+        'The map is loaded from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, which learns the area you look at; the panel turns it off. '
         'No scan at hand? <a href="?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz">Open Autzen Stadium</a> (81 MB, only the parts in view are downloaded).',
         "", [], []),
 }

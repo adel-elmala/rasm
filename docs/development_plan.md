@@ -127,7 +127,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
   - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only.
 - [ ] The map under the cloud:
   - [x] The file's coordinates to the map's: UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered, without a library (`apps/viewer/coordinateSystem.h`). Older files that name their system only by an EPSG code other than UTM's are `D94`.
-  - [ ] Map images: OpenStreetMap's when the user turns nothing else on, with a field for another service's tile address, a button that turns the map off, and the source's credit always visible (the owner's decision, 2026-12-27). A disk cache keeps them, as OpenStreetMap's tile policy asks. RASM has no HTTP client, so this is the viewer's.
+  - [x] Map images: OpenStreetMap's by default, with a field for another service's tile address, a button that turns the map off, and the source's credit always visible (the owner's decision, 2026-12-27). A disk cache keeps them, as OpenStreetMap's tile policy asks. They are the viewer's (`apps/viewer/mapView.h`, `mapImages.h`): RASM has no HTTP client.
   - [ ] Terrain tiles.
 - [ ] Color by height, class and intensity, with a legend.
 - [ ] Clip box and clip planes in the engine, for points and meshes. Phase 12 builds on them.
@@ -221,7 +221,7 @@ RASM draws triangles and does not read STEP or other CAD formats: the applicatio
 
 ## Track G: Better guides
 
-**Goal:** a reader who knows C++ but no graphics can learn one idea per page, test it by hand, and trust every number. There are 93 guides, and each has at least one lab. What is missing: about 37 seem to have no worked example in the concept part, none lets readers check themselves, and almost none says what to read first (a text search, 2026-12-24).
+**Goal:** a reader who knows C++ but no graphics can learn one idea per page, test it by hand, and trust every number. There are 94 guides, and each has at least one lab. What is missing: about 37 seem to have no worked example in the concept part, none lets readers check themselves, and almost none says what to read first (a text search, 2026-12-24).
 
 **The bar.** A guide is done when it has all of these:
 

@@ -6,8 +6,8 @@ include(RasmRuntimeDlls)
 # needs WGSL shaders beside it, as the examples' pages do (tools/web_site.py).
 if (EMSCRIPTEN)
     set(memory -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB)
-    add_executable(rasm_viewer main.cpp coordinateSystem.cpp scan.cpp scanView.cpp webAddress.cpp web/httpFile.cpp web/nodeReader.cpp web/page.cpp
-                               web/pageWorkers.cpp web/readerMessages.cpp web/scanReader.cpp)
+    add_executable(rasm_viewer main.cpp coordinateSystem.cpp mapTiles.cpp mapView.cpp scan.cpp scanView.cpp webAddress.cpp web/httpFile.cpp web/mapImages.cpp
+                               web/nodeReader.cpp web/page.cpp web/pageWorkers.cpp web/readerMessages.cpp web/scanReader.cpp)
     target_include_directories(rasm_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples")
     target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="" RASM_EXAMPLE_BACKEND=3)
     set_target_properties(rasm_viewer PROPERTIES SUFFIX ".html" LINK_DEPENDS "${PROJECT_SOURCE_DIR}/examples/page.html;${CMAKE_CURRENT_SOURCE_DIR}/web/page.js")
@@ -30,7 +30,8 @@ endif()
 # HTTP, for a scan at a web address: the system's on macOS and Linux (libcurl4-openssl-dev), vcpkg's on Windows.
 find_package(CURL 7.87 REQUIRED)
 
-add_executable(rasm_viewer main.cpp coordinateSystem.cpp scan.cpp scanReader.cpp scanView.cpp nodeReader.cpp sortedFiles.cpp webAddress.cpp httpFile.cpp)
+add_executable(rasm_viewer main.cpp cacheFolder.cpp coordinateSystem.cpp mapImages.cpp mapTiles.cpp mapView.cpp scan.cpp scanReader.cpp scanView.cpp nodeReader.cpp
+                           sortedFiles.cpp webAddress.cpp httpFile.cpp)
 target_link_libraries(rasm_viewer PRIVATE rasm::rasm CURL::libcurl)
 target_include_directories(rasm_viewer PRIVATE "${PROJECT_SOURCE_DIR}/examples")
 target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")

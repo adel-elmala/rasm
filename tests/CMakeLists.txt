@@ -82,8 +82,9 @@ add_executable(rasm_tests
 if (RASM_VULKAN)
     target_sources(rasm_tests PRIVATE "vulkanUtilsTests.cpp")
 endif()
-# The viewer's coordinate systems need nothing but glm.
-target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp")
+# The viewer's coordinate systems and map tiles need nothing but glm.
+target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "viewer/mapTilesTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp"
+                                  "${PROJECT_SOURCE_DIR}/apps/viewer/mapTiles.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/webAddress.cpp")
 target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps")
 # The shader cache tests compile with Slang.
 if (RASM_SLANG)
@@ -106,12 +107,13 @@ rasm_copy_runtime_dlls(rasm_tests)
 
 add_test(NAME rasm_tests COMMAND rasm_tests)
 
-# The viewer's web reader, against a web server of the test's own.
+# The viewer's web reader and its map's images, against a web server of the test's own.
 if (RASM_BUILD_VIEWER AND RASM_IMGUI)
     find_package(CURL 7.87 REQUIRED)
     find_package(Python3 COMPONENTS Interpreter)
-    add_executable(rasm_viewer_http_tests "main.cpp" "viewer/httpFileTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/httpFile.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/webAddress.cpp")
-    target_link_libraries(rasm_viewer_http_tests PRIVATE CURL::libcurl doctest::doctest)
+    add_executable(rasm_viewer_http_tests "main.cpp" "viewer/httpFileTests.cpp" "viewer/mapImagesTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/cacheFolder.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/httpFile.cpp"
+                                          "${PROJECT_SOURCE_DIR}/apps/viewer/mapImages.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/mapTiles.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/webAddress.cpp")
+    target_link_libraries(rasm_viewer_http_tests PRIVATE CURL::libcurl doctest::doctest glm::glm)
     target_include_directories(rasm_viewer_http_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viewer")
     target_compile_definitions(rasm_viewer_http_tests PRIVATE _CRT_SECURE_NO_WARNINGS) # std::getenv on Windows
     rasm_copy_runtime_dlls(rasm_viewer_http_tests)

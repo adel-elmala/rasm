@@ -36,12 +36,14 @@ import time
 import urllib.parse
 import zlib
 
+import map_server
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "google-chrome-stable", "chromium",
           r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 
 # The top left of the viewer's picture, which is not compared: its panel has other words in a page. The scan stays below.
-PANEL = (330, 240)
+PANEL = (330, 300)
 
 # Before the page's script: WebGPU's errors, and the console's text.
 HEAD = """<script>
@@ -159,6 +161,10 @@ class Page(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.split("?")[0].lstrip("/")
+        tile = map_server.get_tile(self.path)
+        if tile is not None:
+            self.reply(tile, "image/png")
+            return
         file = self.server.files.get(name)
         if file is None and name.startswith("assets/"):
             file = (ROOT / urllib.parse.unquote(name)).resolve()
@@ -273,15 +279,11 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
         (args.out / old).unlink(missing_ok=True)
-    reference = args.reference
-    if reference is None:
-        reference = args.out / "native.png"
-        program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve()), "--triangles"] if viewer else [str(examples / args.example)]
-        subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.DEVNULL)
-
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     server.files = {file.name: file for file in args.page.glob(f"{args.example}.*")}
     server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
+    if viewer:  # the scan lies on a map of map_server.py's
+        flags += ["--map", f"http://localhost:{server.server_address[1]}/tiles/{{z}}/{{x}}/{{y}}.png"]
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:
@@ -293,6 +295,11 @@ def main():
     if f"{args.example}.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
         sys.exit("The page or its shader pack is missing: build the web preset, and a native build with RASM_WEBGPU for the pack.")
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    reference = args.reference
+    if reference is None:
+        reference = args.out / "native.png"
+        program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve()), "--triangles"] if viewer else [str(examples / args.example)]
+        subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.DEVNULL)
 
     options = ["--headless=new", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-webgpu"]
     if args.lavapipe:
