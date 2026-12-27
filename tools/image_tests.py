@@ -110,7 +110,7 @@ PR_SUITE = [
 # the full run. A test left out counts 10 s; a stale number only makes the shares less even.
 TEST_SECONDS = {
     "webgpu-lavapipe": {
-        "render_graph": 274, "msaa4": 895, "labels_taa": 670, "glyphs": 769, "weighted_ortho": 961, "export_labels": 764,
+        "render_graph": 274, "msaa4": 895, "labels_taa": 670, "glyphs": 769, "clip": 1030, "weighted_ortho": 961, "export_labels": 764,
         "decals": 408, "attachments": 329, "particles": 304, "materials": 128, "animation_blend": 95, "points": 56,
         "points_msaa4": 38,
         "sponza": 96, "alpha_modes": 113, "taa": 169, "debug_normals": 96, "particles_taa": 233, "decals_taa": 290,
@@ -120,7 +120,7 @@ TEST_SECONDS = {
     },
     "d3d12-warp": {
         "render_graph": 66, "materials": 19, "many_lights": 115, "msaa4": 50, "points_msaa4": 72, "labels_taa": 105,
-        "mesh_helmet": 31, "glyphs": 42, "weighted_ortho": 228, "decals": 60, "animation_blend": 173, "attachments": 356,
+        "mesh_helmet": 31, "glyphs": 42, "clip": 206, "weighted_ortho": 228, "decals": 60, "animation_blend": 173, "attachments": 356,
         "export_labels": 28,
         "sponza": 59, "alpha_modes": 36, "sponza_msaa4": 36, "taa": 44, "ktx2": 30, "cooked_helmet": 19, "skinning": 78,
         "attachments_taa": 16, "particles_taa": 15, "decals_taa": 66, "decals_msaa4": 52, "views_shadows": 16,

@@ -1693,8 +1693,12 @@ namespace
         values.doubleSided = true;
         engine.updateMaterial(shell, values);
         const rasm::EntityHandle open = addEntity(engine, content, "open box", assets.cube, shell, rasm::Transform{glm::vec3(0.0f, 0.75f, 0.7f), noTurn, glm::vec3(1.0f)});
-        addEntity(engine, content, "glass", engine.createMesh(rasm::buildGlyphShape(rasm::GlyphShape::SPHERE)),
-                  createBlendMaterial(engine, rasm::MaterialType::PBR, glm::vec4(0.3f, 0.8f, 0.5f, 0.5f), rasm::BlendMethod::WEIGHTED), rasm::Transform{glm::vec3(-1.5f, 0.8f, 0.6f), noTurn, glm::vec3(0.9f)});
+        // One layer of glass: lavapipe draws two of them darker than every GPU does (C32).
+        const rasm::MaterialHandle glass = createBlendMaterial(engine, rasm::MaterialType::PBR, glm::vec4(0.3f, 0.8f, 0.5f, 0.5f), rasm::BlendMethod::WEIGHTED);
+        values = engine.getMaterial(glass);
+        values.doubleSided = false;
+        engine.updateMaterial(glass, values);
+        addEntity(engine, content, "glass", engine.createMesh(rasm::buildGlyphShape(rasm::GlyphShape::SPHERE)), glass, rasm::Transform{glm::vec3(-1.5f, 0.8f, 0.6f), noTurn, glm::vec3(0.9f)});
         const rasm::MaterialHandle floor = createColorMaterial(engine, glm::vec3(0.45f, 0.45f, 0.5f), 0.9f);
         values = engine.getMaterial(floor);
         values.clipped = false;
