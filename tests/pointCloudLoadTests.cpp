@@ -32,6 +32,7 @@ namespace
         glm::dvec3 scale = glm::dvec3(0.001);
         glm::dvec3 offset = glm::dvec3(4197000.0, 168000.0, 4786000.0);
         std::string wkt;
+        uint32_t utmCode = 0; // instead of the WKT, GeoTIFF keys with this EPSG code
     };
 
     // Point formats 0 to 10: record sizes and where the GPS time and the colors are (LAS 1.4 R15, section 2.6).
@@ -57,7 +58,7 @@ namespace
     {
         const bool v14 = file.versionMinor >= 4;
         const uint32_t headerSize = v14 ? 375 : 227;
-        const uint32_t vlrSize = file.wkt.empty() ? 0 : 54 + static_cast<uint32_t>(file.wkt.size()) + 1;
+        const uint32_t vlrSize = file.wkt.empty() ? (file.utmCode != 0 ? 54 + 24 : 0) : 54 + static_cast<uint32_t>(file.wkt.size()) + 1;
         const uint32_t recordLength = SIZES[file.format] + file.extraBytes;
         std::vector<uint8_t> bytes(headerSize, 0);
         std::memcpy(bytes.data(), "LASF", 4);
@@ -65,7 +66,7 @@ namespace
         putU8(bytes, 25, static_cast<uint8_t>(file.versionMinor));
         putU16(bytes, 94, static_cast<uint16_t>(headerSize));
         putU32(bytes, 96, headerSize + vlrSize);
-        putU32(bytes, 100, file.wkt.empty() ? 0 : 1);
+        putU32(bytes, 100, vlrSize > 0 ? 1 : 0);
         putU8(bytes, 104, static_cast<uint8_t>(file.format));
         putU16(bytes, 105, static_cast<uint16_t>(recordLength));
         putU32(bytes, 107, file.format >= 6 ? 0u : static_cast<uint32_t>(points.size()));
@@ -85,6 +86,15 @@ namespace
             putU16(bytes, at + 18, 2112);
             putU16(bytes, at + 20, static_cast<uint16_t>(file.wkt.size() + 1));
             put(bytes, at + 54, file.wkt.c_str(), file.wkt.size() + 1);
+        }
+        else if (file.utmCode != 0)
+        {
+            const size_t at = headerSize;
+            const uint16_t keys[12] = {1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, static_cast<uint16_t>(file.utmCode)};
+            put(bytes, at + 2, "LASF_Projection", 15);
+            putU16(bytes, at + 18, 34735);
+            putU16(bytes, at + 20, sizeof(keys));
+            put(bytes, at + 54, keys, sizeof(keys));
         }
         for (const TestPoint &point : points)
         {
@@ -178,6 +188,13 @@ TEST_CASE("loadPointCloud reads LAS point formats 0 to 10 in doubles, with their
         CHECK(cloud.coordinateSystem == file.wkt);
         std::filesystem::remove(path);
     }
+
+    // An older file names its system with GeoTIFF keys, which become WKT.
+    const std::string keyPath = writeFile("keys.las", writeLas({.format = 3, .utmCode = 32631}, points));
+    rasm::PointCloudData keyCloud;
+    REQUIRE(loader.loadPointCloud(keyPath, keyCloud));
+    CHECK(keyCloud.coordinateSystem.rfind("PROJCS[\"WGS 84 / UTM zone 31N\"", 0) == 0);
+    std::filesystem::remove(keyPath);
 
     // 8-bit values in the 16-bit colors are taken as they are; the scalars and axes as asked.
     const std::vector<TestPoint> narrow = makePoints(false);

@@ -77,6 +77,8 @@
   <div><b>0.93 nm</b><span>a double's step at 6378 km</span><small>2<sup>22 − 52</sup></small></div>
 </div>
 
+<p>Maps and scans use such numbers every day: a position in UTM is up to 10 000 km from its zero. <a href="map-projections.html">Map projections</a> explains where they come from.</p>
+
 <h2 id="cancellation"><span class="n">2</span>Big minus big: why it shakes</h2>
 
 <p>The GPU never needs the big numbers. It needs where a vertex is <b>seen from the camera</b>: object minus camera, a few metres. But if both are floats first, each is already rounded, and the subtraction keeps only the difference of the two roundings.</p>

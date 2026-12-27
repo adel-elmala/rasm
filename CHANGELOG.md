@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A point cloud viewer, `apps/viewer` (`-DRASM_BUILD_VIEWER=OFF` leaves it out): drop a LAS or LAZ file on its window and look around in it, in the file's own coordinates. It is the start of the application that [apps/viewer/README.md](apps/viewer/README.md) describes.
 - The viewer as a [web page](https://adel-elmala.github.io/rasm/live/rasm_viewer.html): open a LAS or LAZ file from your computer, which stays there, or a COPC file from a web address, also with a link (`?scan=`). Workers of the browser read and unpack the points.
+- The viewer says where a scan is on Earth, in longitude and latitude: from UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered coordinates. For a scan without a system you can choose its UTM zone.
+- A guide on [map projections](docs/guides/map-projections.html): how the x and y of a scan become a place on Earth, with three labs.
 - `readPointCloudFile` (`rasm/assetLoader.h`): `loadPointCloud` for a program without a loader or a renderer.
 - `CopcFile::getNodeRange`: where a node's bytes are in the file, to fetch them before `readNode` asks for them.
 - `CopcFile` (`rasm/copcFile.h`): opens a COPC scan, a LAZ file sorted into an octree, without reading its points, and reads one node at a time on any thread. A scan larger than memory opens as fast as a small one. The viewer streams COPC files with it.
@@ -45,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A damaged LAZ file of the point formats of LAS 1.4 could crash or hang `loadPointCloud`: LASzip trusted its sizes and its table of chunks. Each chunk is checked first now (`B61`).
 - A LAS file with a broken extended record could keep `loadPointCloud` reading for ever, and one whose LASzip record or scale is broken is refused with a reason.
+- `PointCloudData::coordinateSystem` was empty for LAS files that name their system with GeoTIFF keys, as most files before LAS 1.4 do. RASM makes the WKT from the keys now, and `writeCopcFile` writes it into the sorted file. So the viewer turns such an Earth-centered scan upright, and refuses such a file in degrees (`D94` lists what is not known yet).
 - `29_point_streaming` started with a relative path could not read the scan it had just written.
 - A Windows build could fail now and then with "Permission denied" when several examples finished linking at once and copied the same DLL into one folder: they now copy one at a time.
 - A `geometryPoolPoints` larger than the device's largest buffer (128 MiB on some that run WebGPU) made every point cloud fail to load: it is lowered to that now, and `getConfig` gives the size.

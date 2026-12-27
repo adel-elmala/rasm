@@ -189,7 +189,7 @@ namespace rasm
             LasHeader header;
             LasPointLayout layout;
             LasRecords records;
-            std::string sourceHead; // the file's first bytes
+            std::string sourceHead;                  // the file's first bytes
             std::vector<LazChunkPlace> sourceChunks; // of a layered file
             std::vector<SourcePart> sourceParts;
             uint32_t threadCount = 1;
@@ -500,7 +500,8 @@ namespace rasm
             getLasPointLayout(header.format, layout);
             if (layout.rgb >= 0)
                 format = header.format == 8 || header.format == 10 ? 8 : 7;
-            recordLength = format == 6 ? 30 : format == 7 ? 36 : 38;
+            recordLength = format == 6 ? 30 : format == 7 ? 36
+                                                          : 38;
 
             threadCount = desc.threads != 0 ? desc.threads : std::max(1u, std::thread::hardware_concurrency());
             static std::once_flag silenced;

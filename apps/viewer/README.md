@@ -48,9 +48,9 @@ A link holds the scan's web address and the view. For a scan that is only on the
 
 ## Where the scan is on Earth
 
-The viewer reads the coordinate system written in the file. It converts the common kinds itself: UTM and the other systems based on a Transverse Mercator or a Lambert Conformal Conic projection, Web Mercator, and Earth-centered coordinates. If the file names no system, or one we don't support, the scan still opens and can be measured, without a map, and the user can choose a UTM zone.
+The viewer reads the coordinate system written in the file. It converts the common kinds itself: UTM and the other systems based on a Transverse Mercator or a Lambert Conformal Conic projection, Web Mercator, and Earth-centered coordinates. The panel shows where the middle of the scan is, as latitude and longitude. If the file names no system, or one we don't support, the scan still opens and can be measured, without a map, and the user can choose a UTM zone.
 
-- The map is for finding your way, not for surveying: it can be a few metres off. Measurements use the file's own coordinates, never the map's.
+- The map is for finding your way, not for surveying: it can be a few metres off, and more for a system on an old datum: the viewer says when it can be some hundred metres. Measurements use the file's own coordinates, never the map's.
 - Heights are shown as the file has them, in the file's unit.
 - Map images come from a tile address the user gives, with the source's credit always visible.
 

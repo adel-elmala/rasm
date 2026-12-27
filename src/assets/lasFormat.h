@@ -53,7 +53,7 @@ namespace rasm
     // What the variable length records say.
     struct LasRecords
     {
-        std::string             coordinateSystem;           // the WKT, empty without
+        std::string             coordinateSystem;           // the WKT, also made from geoKeys, empty without
         std::vector<uint8_t>    laszip;                     // LASzip's record with its header, empty for a file that is not compressed
         std::vector<uint8_t>    copcInfo;                   // the COPC info record's content, empty without
         std::vector<uint8_t>    geoKeys;                    // the GeoTIFF records of older files, each whole, one after the other

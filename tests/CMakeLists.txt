@@ -63,6 +63,7 @@ add_executable(rasm_tests
             "pointCloudOctreeTests.cpp"
             "pointCloudLoadTests.cpp"
             "copcFileTests.cpp"
+            "geoKeysTests.cpp"
             "copcWriterTests.cpp"
             "glyphsTests.cpp"
             "tileResidencyTests.cpp"
@@ -81,6 +82,9 @@ add_executable(rasm_tests
 if (RASM_VULKAN)
     target_sources(rasm_tests PRIVATE "vulkanUtilsTests.cpp")
 endif()
+# The viewer's coordinate systems need nothing but glm.
+target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp")
+target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps")
 # The shader cache tests compile with Slang.
 if (RASM_SLANG)
     target_sources(rasm_tests PRIVATE "shaderCacheTests.cpp")

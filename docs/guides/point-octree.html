@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Streaming Point Clouds · RASM</title>
 <meta name="description" content="A point cloud larger than GPU memory, streamed as an octree of samples: each node a sample of its cube and its children the detail it lacks, a cut by the spacing on screen, nodes that fade in and out, points that grow where the sample is sparse, and LAS and LAZ files. Then how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/copcFile.h src/assets/copcFile.cpp include/rasm/copcWriter.h src/assets/copcWriter.cpp src/assets/lazChunkTable.cpp src/assets/lasFormat.cpp tests/copcFileTests.cpp apps/viewer/scan.cpp include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
+<meta name="rasm-sources" content="include/rasm/pointCloudOctree.h include/rasm/pointCloud.h include/rasm/assetLoader.h include/rasm/copcFile.h src/assets/copcFile.cpp include/rasm/copcWriter.h src/assets/copcWriter.cpp src/assets/lazChunkTable.cpp src/assets/lasFormat.cpp src/assets/geoKeys.cpp tests/copcFileTests.cpp apps/viewer/scan.cpp include/rasm/material.h include/rasm/renderer.h src/scene/pointCloudOctree.cpp src/scene/pointCloud.cpp src/scene/pointCloudInternal.h src/scene/entity.cpp src/scene/tileStreamer.cpp src/scene/tileResidency.h src/assets/pointCloudLoad.cpp src/renderer/pointRaster.cpp src/renderer/gpuScene.cpp shaders/lib/points.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang cmake/Findlaszip.cmake src/c/cPointCloud.cpp src/c/cLoader.cpp tests/pointCloudOctreeTests.cpp tests/pointCloudLoadTests.cpp examples/29_point_streaming/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -348,7 +348,7 @@
 </table>
 </div>
 
-<p>Colors are 16 bits a channel by the specification, but many files store 8-bit values in them: a reader takes the high byte, or the values as they are when none passes 255. A projected file (UTM and the like) has <var>z</var> up; an Earth-centred one (ECEF) has the Earth's axis as <var>z</var>.</p>
+<p>Colors are 16 bits a channel by the specification, but many files store 8-bit values in them: a reader takes the high byte, or the values as they are when none passes 255. A projected file (UTM and the like) has <var>z</var> up; an Earth-centred one (ECEF) has the Earth's axis as <var>z</var>. Which of them it is stands in the records: as WKT, a text, in newer files, and as GeoTIFF keys, a list of numbers, in older ones. What to do with it is the topic of <a href="map-projections.html">map projections</a>.</p>
 
 <h3 id="copc">COPC: the octree inside the file</h3>
 
