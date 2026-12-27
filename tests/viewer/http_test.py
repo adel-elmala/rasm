@@ -43,6 +43,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_map_image(self, kind, tile, count):
         if kind.isdigit() or (count > 1 and kind in ("busy-later", "gone-later")):
             return self.fail({"busy-later": 503, "gone-later": 404}.get(kind) or int(kind))
+        if kind == "circle-later" and count > 1:
+            self.send_response(302)
+            self.send_header("Location", self.path)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         if kind == "pause" and tile == "3/0/0":
             self.send_response(429)
             self.send_header("Retry-After", "40")

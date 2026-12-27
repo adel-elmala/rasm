@@ -21,12 +21,13 @@ namespace viewer
     {
     public:
         // system is the scan's, or the one the user chose for it: its viewCenter is on Earth in it. The scan is not kept.
-                                            MapView(rasm::Engine& engine, rasm::SceneHandle scene, const ScanFacts& scan, const CoordinateSystem& system, const std::string& address);
+                                            MapView(rasm::Engine& engine, rasm::SceneHandle scene, const ScanFacts& scan, const CoordinateSystem& system, const std::string& address, ServicePause& pause);
                                             MapView(const MapView&) = delete;
         MapView&                            operator=(const MapView&) = delete;
         // Once a frame, before Engine::render.
         void                                update(const rasm::View& view);
-        // Every image the last update asked for is drawn, or could not be loaded.
+        // Every image the last update asked for is drawn, or could not be loaded. One that is asked for again soon is waited
+        // for, unless nothing has come for half a minute.
         bool                                isComplete() const;
         // Why the last image did not load, a part of a sentence. Empty while the map is fine.
         const std::string&                  getProblem() const;
@@ -40,7 +41,7 @@ namespace viewer
             glm::dvec3                      east            = glm::dvec3(0.0);  // from the center to the middle of that side
             glm::dvec3                      south           = glm::dvec3(0.0);
             double                          radius          = 0.0;
-            double                          texel           = 0.0;          // the size of an image's pixel, in the file's units
+            double                          texel           = 0.0;          // the size of a pixel, in the file's units, in an image of MAP_TILE_PIXELS
             uint32_t                        lastVisit       = 0;
             std::chrono::steady_clock::time_point retryAt   = {};           // when it is asked for again, once it failed
             bool                            onEarth         = false;        // the scan's coordinate system reaches it
@@ -54,7 +55,7 @@ namespace viewer
         bool                                isVisible(const Node& node) const;
         double                              getTexelPixels(const Node& node) const;
         // False when the file is no image after all.
-        bool                                addContent(Node& node, const std::string& path);
+        bool                                addContent(Node& node, const MapImage& image);
         void                                forget(const MapTile& tile);
         void                                forgetOldNodes();
 
@@ -71,6 +72,9 @@ namespace viewer
         std::vector<MapImage>               ready;
         rasm::Transform                     eye             = {};           // the last update's
         std::chrono::steady_clock::time_point now           = {};           // the last update's
+        std::chrono::steady_clock::time_point lastImage     = {};
+        uint32_t                            imageSide       = MAP_TILE_PIXELS; // of the service's images: some draw them finer
+        bool                                retrying        = false;        // the last update left out a tile that is asked for again
         uint32_t                            updates         = 0;
         bool                                complete        = false;
         std::string                         problem;

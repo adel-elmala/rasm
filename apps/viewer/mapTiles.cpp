@@ -23,6 +23,7 @@ namespace viewer
         constexpr size_t END_BYTES = 64;
         constexpr int64_t FIRST_PAUSE = 15;
         constexpr int64_t LONGEST_PAUSE = 600;
+        constexpr uint32_t FAILURES_TO_PAUSE = 3;
         constexpr int64_t LONGEST_ASKED_PAUSE = 24ll * 3600;
     }
 
@@ -67,6 +68,11 @@ namespace viewer
             }
             return {0, 0};
         }
+    }
+
+    uint64_t getTileKey(const MapTile &tile)
+    {
+        return static_cast<uint64_t>(tile.level) << 58 | static_cast<uint64_t>(tile.x) << 29 | tile.y;
     }
 
     glm::dvec2 toMap(const glm::dvec2 &earth)
@@ -129,39 +135,60 @@ namespace viewer
         return std::clamp<int64_t>(whole - used, 0, LONGEST);
     }
 
-    std::string findImageFault(const char *bytes, size_t size)
+    std::string findImageFault(const char *bytes, size_t size, uint32_t &side)
     {
         const std::string_view file(bytes, size);
         const bool isPng = file.starts_with("\x89PNG\r\n\x1A\n");
         if (!isPng && !file.starts_with("\xFF\xD8\xFF"))
             return "the server's answer is not a PNG or JPEG image";
-        const glm::uvec2 side = isPng ? readPngSize(file) : readJpegSize(file);
+        const glm::uvec2 sides = isPng ? readPngSize(file) : readJpegSize(file);
         const std::string_view end = file.substr(size - std::min(size, END_BYTES));
-        if (side.x == 0 || side.y == 0 || end.find(isPng ? "IEND" : "\xFF\xD9") == std::string_view::npos)
+        if (sides.x == 0 || sides.y == 0 || end.find(isPng ? "IEND" : "\xFF\xD9") == std::string_view::npos)
             return "the server's image is damaged";
-        if (side.x > MAX_IMAGE_SIDE || side.y > MAX_IMAGE_SIDE)
-            return "the server's image is too large";
-        return "";
+        side = std::max(sides.x, sides.y);
+        return side > MAX_IMAGE_SIDE ? "the server's image is too large" : "";
     }
 
-    void ServicePause::fail(Time now, bool busy, int64_t retryAfter)
+    void ServicePause::extend(Wait &wait, Time now, int64_t atLeast)
     {
         // The requests that were on their way together fail together: once.
-        const bool isNew = now >= until;
-        failures += isNew ? 1 : 0;
-        asked = busy || (asked && !isNew);
-        const int64_t own = std::min(FIRST_PAUSE << std::min(failures - 1, 10u), LONGEST_PAUSE);
-        until = std::max(until, now + std::chrono::seconds(std::max(own, std::min(retryAfter, LONGEST_ASKED_PAUSE))));
+        wait.rounds += now >= wait.until ? 1 : 0;
+        const int64_t own = std::min(FIRST_PAUSE << std::min(wait.rounds - 1, 10u), LONGEST_PAUSE);
+        wait.until = std::max(wait.until, now + std::chrono::seconds(std::max(own, std::min(atLeast, LONGEST_ASKED_PAUSE))));
     }
 
-    void ServicePause::succeed(Time now)
+    void ServicePause::fail(Time now, const MapTile &tile, MapFailure failure, int64_t retryAfter, const std::string &newError)
     {
-        if (!asked || now >= until)
-            *this = {};
+        error = newError;
+        extend(tiles[getTileKey(tile)], now, 0);
+        if (failure == MapFailure::TILE_ONLY)
+            return;
+        ++failures;
+        const bool asks = failure == MapFailure::BUSY || retryAfter > 0;
+        if (!asks && failures < FAILURES_TO_PAUSE)
+            return;
+        asked = asks || (asked && now < service.until);
+        extend(service, now, retryAfter);
     }
 
-    double ServicePause::getSecondsLeft(Time now) const
+    void ServicePause::succeed(Time now, const MapTile &tile)
     {
+        tiles.erase(getTileKey(tile));
+        failures = 0;
+        service.rounds = 0;
+        if (!asked || now >= service.until)
+            service.until = {};
+    }
+
+    double ServicePause::getSecondsLeft(Time now, const MapTile &tile) const
+    {
+        const auto it = tiles.find(getTileKey(tile));
+        const Time until = it == tiles.end() ? service.until : std::max(service.until, it->second.until);
         return std::max(0.0, std::chrono::duration<double>(until - now).count());
+    }
+
+    const std::string &ServicePause::getError() const
+    {
+        return error;
     }
 }

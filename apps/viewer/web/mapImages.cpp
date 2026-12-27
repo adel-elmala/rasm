@@ -57,8 +57,8 @@ namespace viewer
         std::vector<MapTile> tiles; // by number
         std::vector<std::string> files;
         std::vector<MapImage> failed; // at once, while the service is left alone
-        ServicePause pause;
-        std::string failure; // that began the pause
+        ServicePause *pause = nullptr;
+        bool answered = false; // the service lets this page read its images
     };
 
     namespace
@@ -80,9 +80,10 @@ namespace viewer
         }
     }
 
-    MapImages::MapImages(const std::string &address) : impl(std::make_unique<Impl>())
+    MapImages::MapImages(const std::string &address, ServicePause &pause) : impl(std::make_unique<Impl>())
     {
         impl->address = address;
+        impl->pause = &pause;
         impl->id = openMapImages();
     }
 
@@ -95,10 +96,10 @@ namespace viewer
 
     void MapImages::request(const MapTile &tile)
     {
-        const double pauseLeft = impl->pause.getSecondsLeft(std::chrono::steady_clock::now());
+        const double pauseLeft = impl->pause->getSecondsLeft(std::chrono::steady_clock::now(), tile);
         if (pauseLeft > 0.0)
         {
-            impl->failed.push_back({.tile = tile, .error = impl->failure, .retryAfter = pauseLeft});
+            impl->failed.push_back({.tile = tile, .error = impl->pause->getError(), .retryAfter = pauseLeft});
             return;
         }
         fetchMapImage(impl->id, static_cast<int>(impl->tiles.size()), getTileAddress(impl->address, tile).c_str(), MAX_IMAGE_BYTES);
@@ -117,15 +118,20 @@ namespace viewer
             takeMapImage(impl->id, bytes.data());
             const MapTile tile = impl->tiles[static_cast<size_t>(found[0])];
             const int status = found[1];
-            const std::string fault = status == 200 ? findImageFault(bytes.data(), bytes.size()) : describeFailure(status);
+            uint32_t side = 0;
+            const std::string fault = status == 200 ? findImageFault(bytes.data(), bytes.size(), side) : describeFailure(status);
             if (status == 0 || status >= 500 || status == 408 || status == 429)
             {
-                impl->pause.fail(now, status == 429 || status == 503, found[3]);
-                impl->failure = fault;
-                images.push_back({.tile = tile, .error = fault, .retryAfter = impl->pause.getSecondsLeft(now)});
+                // Without an answer that the page may read: some services leave the CORS header out when they have no such
+                // image, below their finest level.
+                const MapFailure failure = status == 429 ? MapFailure::BUSY : status == 0 && impl->answered ? MapFailure::TILE_ONLY
+                                                                                                            : MapFailure::AWAY;
+                impl->pause->fail(now, tile, failure, found[3], fault);
+                images.push_back({.tile = tile, .error = fault, .retryAfter = impl->pause->getSecondsLeft(now, tile)});
                 continue;
             }
-            impl->pause.succeed(now);
+            impl->answered = true;
+            impl->pause->succeed(now, tile);
             if (!fault.empty())
             {
                 images.push_back({.tile = tile, .error = fault, .lasting = true});
@@ -139,7 +145,7 @@ namespace viewer
                 std::remove(impl->files.front().c_str());
                 impl->files.erase(impl->files.begin());
             }
-            images.push_back({.tile = tile, .path = path});
+            images.push_back({.tile = tile, .path = path, .side = side});
         }
     }
 }

@@ -57,6 +57,7 @@ namespace
         std::chrono::steady_clock::time_point mapFrom = {}; // no map before: the user may still be choosing a zone
         bool mapShown = true;
         std::string mapAddress = OSM_ADDRESS;
+        viewer::ServicePause mapPause; // of this address
         std::string error;
         viewer::CoordinateSystem system; // the scan's own, or the UTM zone the user chose
         int utmZone = 0;                 // 0 for none
@@ -117,7 +118,7 @@ namespace
         if (!viewer.mapShown || !isPlaced(viewer))
             viewer.map.reset();
         else if (!viewer.map && std::chrono::steady_clock::now() >= viewer.mapFrom)
-            viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapAddress);
+            viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapAddress, viewer.mapPause);
         if (viewer.map)
             viewer.map->update(view);
     }
@@ -238,6 +239,7 @@ namespace
             return;
         viewer.mapAddress = address;
         viewer.map.reset();
+        viewer.mapPause = {};
     }
 
     // Whose map it is, in the window's corner for as long as it is shown.

@@ -40,7 +40,8 @@ namespace
 
     viewer::MapImage get(const std::string &address, const viewer::MapTile &tile)
     {
-        viewer::MapImages images(address);
+        viewer::ServicePause pause;
+        viewer::MapImages images(address, pause);
         images.request(tile);
         return wait(images, 1)[0];
     }
@@ -58,7 +59,8 @@ namespace
 
 TEST_CASE("Every image that is asked for comes, more than are loaded at once")
 {
-    viewer::MapImages images(getAddress("many"));
+    viewer::ServicePause pause;
+    viewer::MapImages images(getAddress("many"), pause);
     for (uint32_t i = 0; i < 40; ++i)
         images.request({.level = 9, .x = i, .y = 2 * i});
     for (const viewer::MapImage &image : wait(images, 40))
@@ -123,28 +125,44 @@ TEST_CASE("A damaged image and one that is too large are not kept")
     }
 }
 
-TEST_CASE("A service that asks for a pause gets it")
+TEST_CASE("A service that asks for a pause gets it, also from the next map")
 {
-    // Only the first request fails: the second would get its image.
-    viewer::MapImages images(getAddress("pause"));
-    images.request({.level = 3});
-    const viewer::MapImage first = wait(images, 1)[0];
-    CHECK(first.error == "the server answered with error 429");
-    CHECK(first.retryAfter == doctest::Approx(40.0).epsilon(0.05));
-    images.request({.level = 3, .x = 1});
-    const viewer::MapImage second = wait(images, 1)[0];
-    CHECK(second.path.empty());
-    CHECK(second.error == first.error);
-    CHECK_FALSE(second.lasting);
-    CHECK(second.retryAfter > 30.0);
+    // Only the first request fails: the others would get their images.
+    viewer::ServicePause pause;
+    {
+        viewer::MapImages images(getAddress("pause"), pause);
+        images.request({.level = 3});
+        const viewer::MapImage first = wait(images, 1)[0];
+        CHECK(first.error == "the server answered with error 429");
+        CHECK(first.retryAfter == doctest::Approx(40.0).epsilon(0.05));
+    }
+    for (uint32_t x = 1; x < 3; ++x)
+    {
+        viewer::MapImages images(getAddress("pause"), pause);
+        images.request({.level = 3, .x = x});
+        const viewer::MapImage next = wait(images, 1)[0];
+        CHECK(next.path.empty());
+        CHECK(next.error == "the server answered with error 429");
+        CHECK_FALSE(next.lasting);
+        CHECK(next.retryAfter > 30.0);
+    }
     CHECK(readImage(get(getAddress("pause"), {.level = 3, .x = 1})) == "3/1/0 #1");
+}
+
+TEST_CASE("An old image stays while the server sends the viewer in circles")
+{
+    CHECK(readImage(get(getAddress("circle-later"), {.level = 4})) == "4/0/0 #1");
+    const viewer::MapImage kept = get(getAddress("circle-later"), {.level = 4});
+    CHECK(kept.side == 256);
+    CHECK(readImage(kept) == "4/0/0 #1");
 }
 
 TEST_CASE("A map that is closed does not wait for its images")
 {
     const auto start = std::chrono::steady_clock::now();
     {
-        viewer::MapImages images(getAddress("slow"));
+        viewer::ServicePause pause;
+        viewer::MapImages images(getAddress("slow"), pause);
         for (uint32_t i = 0; i < 10; ++i)
             images.request({.level = 5, .x = i});
         std::this_thread::sleep_for(std::chrono::milliseconds(200));

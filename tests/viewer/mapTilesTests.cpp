@@ -44,7 +44,8 @@ namespace
 
     std::string findFault(const std::string &file)
     {
-        return viewer::findImageFault(file.data(), file.size());
+        uint32_t side = 0;
+        return viewer::findImageFault(file.data(), file.size(), side);
     }
 }
 
@@ -124,36 +125,69 @@ TEST_CASE("Only a whole PNG or JPEG of a usual size is a map's image")
     CHECK(findFault("") == "the server's answer is not a PNG or JPEG image");
 }
 
-TEST_CASE("A service that fails is asked again later and later")
+TEST_CASE("An image's larger side is known")
+{
+    uint32_t side = 0;
+    CHECK(viewer::findImageFault(makePng(512, 256).data(), makePng(512, 256).size(), side).empty());
+    CHECK(side == 512);
+    CHECK(viewer::findImageFault(makeJpeg(256, 1024).data(), makeJpeg(256, 1024).size(), side).empty());
+    CHECK(side == 1024);
+}
+
+TEST_CASE("A service that is away is asked again later and later")
 {
     const viewer::ServicePause::Time start = std::chrono::steady_clock::now();
     const std::chrono::seconds second(1);
+    const viewer::MapTile other = {.level = 9};
     viewer::ServicePause pause;
-    CHECK(pause.getSecondsLeft(start) == 0.0);
-    pause.fail(start, false, 0);
-    pause.fail(start + 1 * second, false, 0); // on its way at the same time
-    CHECK(pause.getSecondsLeft(start + 1 * second) == doctest::Approx(15.0));
-    CHECK(pause.getSecondsLeft(start + 20 * second) == 0.0);
-    pause.fail(start + 20 * second, false, 0);
-    CHECK(pause.getSecondsLeft(start + 20 * second) == doctest::Approx(30.0));
+    CHECK(pause.getSecondsLeft(start, other) == 0.0);
+    for (uint32_t i = 0; i < 6; ++i) // on their way at the same time
+        pause.fail(start, {.level = 1, .x = i}, viewer::MapFailure::AWAY, 0, "away");
+    CHECK(pause.getError() == "away");
+    CHECK(pause.getSecondsLeft(start, other) == doctest::Approx(15.0));
+    CHECK(pause.getSecondsLeft(start + 15 * second, other) == 0.0);
+    pause.fail(start + 20 * second, {.level = 2}, viewer::MapFailure::AWAY, 0, "away");
+    CHECK(pause.getSecondsLeft(start + 20 * second, other) == doctest::Approx(30.0));
     for (int i = 1; i < 40; ++i)
-        pause.fail(start + i * 1000 * second, false, 0);
-    CHECK(pause.getSecondsLeft(start + 39000 * second) == doctest::Approx(600.0));
-    pause.succeed(start + 39001 * second);
-    CHECK(pause.getSecondsLeft(start + 39001 * second) == 0.0);
-    pause.fail(start + 39002 * second, false, 0);
-    CHECK(pause.getSecondsLeft(start + 39002 * second) == doctest::Approx(15.0));
+        pause.fail(start + i * 1000 * second, {.level = 2}, viewer::MapFailure::AWAY, 0, "away");
+    CHECK(pause.getSecondsLeft(start + 39000 * second, other) == doctest::Approx(600.0));
+    pause.succeed(start + 39001 * second, {.level = 1});
+    CHECK(pause.getSecondsLeft(start + 39001 * second, other) == 0.0);
+}
+
+TEST_CASE("One tile that always fails does not hold the others")
+{
+    const viewer::ServicePause::Time start = std::chrono::steady_clock::now();
+    const std::chrono::seconds second(1);
+    const viewer::MapTile bad = {.level = 7};
+    const viewer::MapTile good = {.level = 8};
+    viewer::ServicePause pause;
+    for (int i = 0; i < 4; ++i)
+    {
+        const viewer::ServicePause::Time now = start + i * 1000 * second;
+        pause.fail(now, bad, viewer::MapFailure::AWAY, 0, "error");
+        CHECK(pause.getSecondsLeft(now, bad) == doctest::Approx(15.0 * (1 << i)));
+        CHECK(pause.getSecondsLeft(now, good) == 0.0);
+        pause.succeed(now, good);
+    }
+    pause.succeed(start + 9000 * second, bad);
+    pause.fail(start + 9001 * second, bad, viewer::MapFailure::AWAY, 0, "error");
+    CHECK(pause.getSecondsLeft(start + 9001 * second, bad) == doctest::Approx(15.0));
+    for (uint32_t i = 0; i < 9; ++i)
+        pause.fail(start + 9002 * second, {.level = 9, .x = i}, viewer::MapFailure::TILE_ONLY, 0, "error");
+    CHECK(pause.getSecondsLeft(start + 9002 * second, good) == 0.0);
 }
 
 TEST_CASE("A pause that the server asked for lasts, whatever else arrives")
 {
     const viewer::ServicePause::Time start = std::chrono::steady_clock::now();
     const std::chrono::seconds second(1);
+    const viewer::MapTile other = {.level = 9};
     viewer::ServicePause pause;
-    pause.fail(start, true, 120);
-    pause.succeed(start + 1 * second);
-    CHECK(pause.getSecondsLeft(start) == doctest::Approx(120.0));
-    pause.succeed(start + 121 * second);
-    pause.fail(start + 122 * second, true, 0);
-    CHECK(pause.getSecondsLeft(start + 122 * second) == doctest::Approx(15.0));
+    pause.fail(start, {.level = 1}, viewer::MapFailure::AWAY, 120, "busy");
+    pause.succeed(start + 1 * second, other);
+    CHECK(pause.getSecondsLeft(start, other) == doctest::Approx(120.0));
+    pause.succeed(start + 121 * second, other);
+    pause.fail(start + 122 * second, {.level = 1}, viewer::MapFailure::BUSY, 0, "busy");
+    CHECK(pause.getSecondsLeft(start + 122 * second, other) == doctest::Approx(15.0));
 }

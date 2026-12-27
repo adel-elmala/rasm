@@ -745,15 +745,15 @@ return fromEarth(system, {earth, height});</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>The viewer</th></tr>
-  <tr><td>Service</td><td>OpenStreetMap, or an address of the user's with {z}, {x} and {y} in any order. Images are whole PNG or JPEG files of at most 1024 × 1024 pixels (<code>findImageFault</code>), and count as 256 pixels wide (<code>MAP_TILE_PIXELS</code>).</td></tr>
+  <tr><td>Service</td><td>OpenStreetMap, or an address of the user's with {z}, {x} and {y} in any order. Images are whole PNG or JPEG files of at most 1024 × 1024 pixels (<code>findImageFault</code>). The first image shows how fine the service draws (<code>imageSide</code>): with 512 pixels the view stops one level earlier.</td></tr>
   <tr><td>Reach</td><td>20 times the scan's radius (<code>SCAN_RADII</code>), at least 10 km and at most 200 km. Four root tiles around the scan cover it (<code>findRoots</code>), and x wraps at 180°.</td></tr>
   <tr><td>Level</td><td>Children come in over 1.5 pixels (<code>REFINE_PIXELS</code>) and go below 1.2 (<code>MERGE_PIXELS</code>, <a href="tile-streaming.html#hysteresis">hysteresis</a>). The finest is 19 (<code>MAX_MAP_LEVEL</code>).</td></tr>
   <tr><td>Distance</td><td>To the nearest point of the flat tile, times the root of the slope, which is at least 0.1 (<code>MIN_SLOPE</code>). <code>isVisible</code> tests 16 small spheres on the tile instead of the one around it.</td></tr>
-  <tr><td>Beside the view</td><td>A split tile needs all four children, also the ones outside the view. They are loaded while the tiles fit the budget (<code>MAX_WANTED</code>), so the map stays sharp as the camera turns. In a very large window they are left out.</td></tr>
+  <tr><td>Beside the view</td><td>A split tile needs all four children, also the ones outside the view. They are loaded while the tiles fit the budget (<code>MAX_WANTED_BYTES</code>), so the map stays sharp as the camera turns. In a very large window they are left out.</td></tr>
   <tr><td>Shape</td><td><code>CELLS</code> = 8 along each side, with offsets from the tile's middle, and the texture half a pixel in.</td></tr>
   <tr><td>Disk</td><td>For as long as <samp>max-age</samp> says, less the <samp>Age</samp> that the image already has, 30 days at most, a week without it, and not at all with <samp>no-cache</samp> or <samp>no-store</samp> (<code>getFreshSeconds</code>). The file's own time is the moment it stops being fresh. When the map starts, the oldest files over 512 MiB go.</td></tr>
   <tr><td>Asking</td><td>As <samp>RASM-Viewer</samp>, with 6 transfers at once (<code>MAX_TRANSFERS</code>). An old image is loaded again as a whole: the viewer does not ask "has it changed?".</td></tr>
-  <tr><td>Failures</td><td>401, 403, 404 and the other "no" answers are <code>lasting</code>: not asked again while this map is shown. After the others the whole service is left alone (<code>ServicePause</code>): 15 seconds, then twice as long each time, at most 10 minutes. If the server names a time itself (<samp>Retry-After</samp>), that one counts when it is longer, up to a day.</td></tr>
+  <tr><td>Failures</td><td>401, 403, 404 and the other "no" answers are <code>lasting</code>: not asked again while this map is shown. After the others the tile waits 15 seconds, then twice as long each time, at most 10 minutes (<code>ServicePause</code>). The whole service is left alone for as long after three failures in a row, after a 429, and when the server names a time itself (<samp>Retry-After</samp>, up to a day). One bad tile does not stop the others.</td></tr>
   <tr><td>In a web page</td><td>The browser loads and keeps the images. The service must allow other pages to read them (CORS).</td></tr>
 </table>
 </div>

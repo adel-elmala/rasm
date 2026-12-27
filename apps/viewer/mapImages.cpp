@@ -18,6 +18,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -64,9 +65,8 @@ namespace viewer
         fs::path folder;
         CURLM *transfers = nullptr;
         std::vector<std::unique_ptr<Transfer>> running;
-        ServicePause pause;
-        std::string failure; // that began the pause
-        std::mutex mutex;    // of the next three
+        ServicePause *pause = nullptr; // the thread's while it runs
+        std::mutex mutex;              // of the next three
         std::deque<MapTile> queue;
         std::vector<MapImage> done;
         bool stopping = false;
@@ -147,13 +147,24 @@ namespace viewer
         {
             if (code == CURLE_OK)
                 return status < 500 && status != 408 && status != 429;
-            return code == CURLE_WRITE_ERROR || code == CURLE_TOO_MANY_REDIRECTS || code == CURLE_UNSUPPORTED_PROTOCOL || code == CURLE_PEER_FAILED_VERIFICATION;
+            return code == CURLE_WRITE_ERROR || code == CURLE_TOO_MANY_REDIRECTS || code == CURLE_UNSUPPORTED_PROTOCOL;
         }
 
         std::string getHeader(CURL *handle, const char *name)
         {
             curl_header *header = nullptr;
             return curl_easy_header(handle, name, 0, CURLH_HEADER, -1, &header) == CURLHE_OK ? header->value : "";
+        }
+
+        // False when it is not there, or was damaged since.
+        bool readImage(const fs::path &path, MapImage &image)
+        {
+            std::ifstream file(path, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            if (!findImageFault(bytes.data(), bytes.size(), image.side).empty())
+                return false;
+            image.path = toUtf8(path);
+            return true;
         }
 
         std::string describeFailure(CURLcode code, long status)
@@ -189,20 +200,20 @@ namespace viewer
         const fs::path path = folder / (hashText(url) + ENDING);
         std::error_code error;
         const fs::file_time_type freshUntil = fs::last_write_time(path, error);
-        if (!error && freshUntil > fs::file_time_type::clock::now())
-        {
-            give({.tile = tile, .path = toUtf8(path)});
-            return;
-        }
-        const double pauseLeft = pause.getSecondsLeft(std::chrono::steady_clock::now());
-        if (pauseLeft > 0.0)
+        const bool isFresh = !error && freshUntil > fs::file_time_type::clock::now();
+        const double pauseLeft = pause->getSecondsLeft(std::chrono::steady_clock::now(), tile);
+        if (isFresh || pauseLeft > 0.0)
         {
             // An old image is better than none.
-            if (!error)
-                give({.tile = tile, .path = toUtf8(path)});
-            else
-                give({.tile = tile, .error = failure, .retryAfter = pauseLeft});
-            return;
+            MapImage image = {.tile = tile};
+            const bool isRead = !error && readImage(path, image);
+            if (!isRead && pauseLeft > 0.0)
+                image = {.tile = tile, .error = pause->getError(), .retryAfter = pauseLeft};
+            if (isRead || pauseLeft > 0.0)
+            {
+                give(std::move(image));
+                return;
+            }
         }
         auto transfer = std::make_unique<Transfer>(Transfer{.tile = tile, .handle = curl_easy_init(), .path = path});
         CURL *handle = transfer->handle;
@@ -242,27 +253,21 @@ namespace viewer
         const int64_t freshSeconds = getFreshSeconds(getHeader(handle, "Cache-Control"), getHeader(handle, "Age"));
 
         const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-        const bool answered = code == CURLE_OK && status == 200;
-        const std::string fault = answered ? findImageFault(transfer->bytes.data(), transfer->bytes.size()) : describeFailure(code, status);
         MapImage image = {.tile = transfer->tile, .path = toUtf8(transfer->path)};
-        std::error_code ignored;
-        if (isLasting(code, status))
-        {
-            if (code == CURLE_OK)
-                pause.succeed(now);
-            if (!fault.empty())
-                image = {.tile = transfer->tile, .error = fault, .lasting = true};
-            else if (!writeImage(transfer->path, transfer->bytes, freshSeconds))
-                image = {.tile = transfer->tile, .error = "the image could not be written to the disk", .lasting = true};
-        }
-        else
-        {
-            pause.fail(now, status == 429 || status == 503, retryAfter);
-            failure = fault;
-            // An old image is better than none while the server is away.
-            if (!fs::exists(transfer->path, ignored))
-                image = {.tile = transfer->tile, .error = fault, .retryAfter = pause.getSecondsLeft(now)};
-        }
+        std::string failure = describeFailure(code, status);
+        if (code == CURLE_OK && status == 200)
+            failure = findImageFault(transfer->bytes.data(), transfer->bytes.size(), image.side);
+        if (failure.empty() && !writeImage(transfer->path, transfer->bytes, freshSeconds))
+            failure = "the image could not be written to the disk";
+        const bool lasting = isLasting(code, status);
+        if (code == CURLE_OK && lasting)
+            pause->succeed(now, transfer->tile);
+        else if (!lasting)
+            pause->fail(now, transfer->tile, status == 429 ? MapFailure::BUSY : MapFailure::AWAY, retryAfter, failure);
+        // An old image is better than none, unless the server said that it has this one no more.
+        const bool keepsOld = code != CURLE_OK || !lasting;
+        if (!failure.empty() && !(keepsOld && readImage(transfer->path, image)))
+            image = {.tile = transfer->tile, .error = failure, .lasting = lasting, .retryAfter = pause->getSecondsLeft(now, transfer->tile)};
         curl_multi_remove_handle(transfers, handle);
         curl_easy_cleanup(handle);
         give(std::move(image));
@@ -306,10 +311,11 @@ namespace viewer
         }
     }
 
-    MapImages::MapImages(const std::string &address) : impl(std::make_unique<Impl>())
+    MapImages::MapImages(const std::string &address, ServicePause &pause) : impl(std::make_unique<Impl>())
     {
         curl_global_init(CURL_GLOBAL_DEFAULT);
         impl->address = address;
+        impl->pause = &pause;
         impl->folder = getCacheFolder(FOLDER);
         impl->transfers = curl_multi_init();
         impl->thread = std::thread(&Impl::run, impl.get());

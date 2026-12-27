@@ -13,9 +13,10 @@ namespace viewer
     {
         constexpr uint64_t MEMORY_BUDGET = 192ull << 20; // about 540 images
         constexpr uint32_t LOADS_IN_FLIGHT = 12;
-        constexpr uint64_t IMAGE_BYTES = MAP_TILE_PIXELS * MAP_TILE_PIXELS * 4 / 3 * 4;
         // The wanted tiles and all above them, a third more, with room for what an image takes besides its pixels.
-        constexpr size_t MAX_WANTED = MEMORY_BUDGET / IMAGE_BYTES * 2 / 3;
+        constexpr uint64_t MAX_WANTED_BYTES = MEMORY_BUDGET * 2 / 3;
+        // A run that waits for the map does not wait longer for a service that is away.
+        constexpr std::chrono::seconds LONGEST_WAIT(30);
         // A tile's children come in once a pixel of its image is larger than this on the screen, and go below the second
         // number: a map's names are drawn to be read at 1.
         constexpr double REFINE_PIXELS = 1.5;
@@ -31,11 +32,6 @@ namespace viewer
 
     namespace
     {
-        uint64_t getKey(const MapTile &tile)
-        {
-            return static_cast<uint64_t>(tile.level) << 58 | static_cast<uint64_t>(tile.x) << 29 | tile.y;
-        }
-
         bool isUnder(const MapTile &tile, const MapTile &top)
         {
             return tile.level >= top.level && tile.x >> (tile.level - top.level) == top.x && tile.y >> (tile.level - top.level) == top.y;
@@ -44,6 +40,12 @@ namespace viewer
         MapTile getChild(const MapTile &tile, uint32_t child)
         {
             return {.level = tile.level + 1, .x = 2 * tile.x + (child & 1), .y = 2 * tile.y + (child >> 1)};
+        }
+
+        // With its smaller copies.
+        uint64_t getImageBytes(uint32_t side)
+        {
+            return static_cast<uint64_t>(side) * side * 4 / 3 * 4;
         }
 
         // The four tiles around a place that reach at least this far from it.
@@ -75,10 +77,10 @@ namespace viewer
         }
     }
 
-    MapView::MapView(rasm::Engine &engine, rasm::SceneHandle scene, const ScanFacts &scan, const CoordinateSystem &newSystem, const std::string &address)
+    MapView::MapView(rasm::Engine &engine, rasm::SceneHandle scene, const ScanFacts &scan, const CoordinateSystem &newSystem, const std::string &address, ServicePause &pause)
         : engine(engine), system(newSystem), up(scan.up), height(getSheetHeight(scan, system)),
           streamer(engine, scene, {.memoryBudget = MEMORY_BUDGET, .maxLoadsInFlight = LOADS_IN_FLIGHT}),
-          images(address)
+          lastImage(std::chrono::steady_clock::now()), images(address, pause)
     {
         const glm::dvec3 earth = toEarth(system, scan.viewCenter);
         if (std::abs(earth.y) < MAX_MAP_LATITUDE)
@@ -95,11 +97,12 @@ namespace viewer
         eye = engine.getCameraTransform(view.camera);
         wanted.clear();
         unseen.clear();
+        retrying = false;
         for (const MapTile &root : roots)
             visit(root, {});
         // A parent is drawn in place of its four children until all of them are there. With the ones outside the view the
         // map stays sharp as the camera turns, but in a large window there is no room for them.
-        if (wanted.size() + unseen.size() <= MAX_WANTED)
+        if ((wanted.size() + unseen.size()) * getImageBytes(imageSide) <= MAX_WANTED_BYTES)
             wanted.insert(wanted.end(), unseen.begin(), unseen.end());
         streamer.update(wanted.data(), static_cast<uint32_t>(wanted.size()));
 
@@ -110,15 +113,17 @@ namespace viewer
         images.take(ready);
         for (MapImage &image : ready)
         {
-            const auto it = nodes.find(getKey(image.tile));
+            const auto it = nodes.find(getTileKey(image.tile));
             if (it == nodes.end() || streamer.getTileState(it->second.handle) != rasm::TileState::REQUESTED)
                 continue; // the view moved on
             Node &node = it->second;
             if (!image.path.empty())
             {
-                if (addContent(node, image.path))
+                if (addContent(node, image))
                 {
                     problem.clear();
+                    lastImage = now;
+                    imageSide = image.side;
                     continue;
                 }
                 std::error_code ignored;
@@ -135,7 +140,7 @@ namespace viewer
             node.retryAt = image.lasting ? std::chrono::steady_clock::time_point::max() : now + std::chrono::milliseconds(static_cast<int64_t>(1000.0 * image.retryAfter));
             streamer.setTileContent(node.handle, {});
         }
-        complete = loadCount == 0 && streamer.getStats().loading == 0;
+        complete = loadCount == 0 && streamer.getStats().loading == 0 && (!retrying || now - lastImage > LONGEST_WAIT);
         if (nodes.size() > MAX_NODES)
             forgetOldNodes();
     }
@@ -159,7 +164,7 @@ namespace viewer
 
     MapView::Node &MapView::findNode(const MapTile &tile, rasm::TileHandle parent)
     {
-        const auto [it, isNew] = nodes.try_emplace(getKey(tile));
+        const auto [it, isNew] = nodes.try_emplace(getTileKey(tile));
         Node &node = it->second;
         node.lastVisit = updates;
         if (!isNew)
@@ -179,7 +184,7 @@ namespace viewer
         node.east = 0.5 * (place(tile, 1.0, 0.5) - place(tile, 0.0, 0.5));
         node.south = 0.5 * (place(tile, 0.5, 1.0) - place(tile, 0.5, 0.0));
         node.texel = 2.0 * glm::length(node.east) / MAP_TILE_PIXELS;
-        node.handle = streamer.createTile({.parent = parent, .center = node.center, .radius = node.radius, .geometricError = node.texel, .refine = rasm::TileRefine::REPLACE, .estimatedBytes = IMAGE_BYTES});
+        node.handle = streamer.createTile({.parent = parent, .center = node.center, .radius = node.radius, .geometricError = node.texel, .refine = rasm::TileRefine::REPLACE, .estimatedBytes = getImageBytes(imageSide)});
         nodeOfTile[node.handle.index] = it->first;
         return node;
     }
@@ -187,9 +192,10 @@ namespace viewer
     // Adds the tiles that the view needs of this one: the tile, or its children's.
     void MapView::visit(const MapTile &tile, rasm::TileHandle parent)
     {
-        if (const auto it = nodes.find(getKey(tile)); it != nodes.end() && it->second.failed && now >= it->second.retryAt)
+        if (const auto it = nodes.find(getTileKey(tile)); it != nodes.end() && it->second.failed && now >= it->second.retryAt)
             forget(tile);
         Node &node = findNode(tile, parent);
+        retrying = retrying || (node.failed && node.retryAt != std::chrono::steady_clock::time_point::max());
         if (!node.onEarth || node.failed)
             return;
         const rasm::TileHandle handle = node.handle;
@@ -199,8 +205,9 @@ namespace viewer
         bool refined = node.refined;
         for (uint32_t c = 0; c < 4 && refined; ++c)
         {
-            const auto child = nodes.find(getKey(getChild(tile, c)));
+            const auto child = nodes.find(getTileKey(getChild(tile, c)));
             refined = child == nodes.end() || !child->second.failed || now >= child->second.retryAt;
+            retrying = retrying || (!refined && child->second.retryAt != std::chrono::steady_clock::time_point::max());
         }
         if (!refined)
         {
@@ -237,14 +244,15 @@ namespace viewer
         const glm::dvec3 nearest = offset - east * node.east - south * node.south; // from there to the eye
         const double distance = std::max(glm::length(nearest), node.texel);
         // The same distance straight ahead.
-        const double pixels = streamer.getScreenError(eye.position + distance * glm::dvec3(eye.rotation * glm::vec3(0.0f, 0.0f, -1.0f)), 0.0, node.texel);
+        const double texel = node.texel * MAP_TILE_PIXELS / imageSide;
+        const double pixels = streamer.getScreenError(eye.position + distance * glm::dvec3(eye.rotation * glm::vec3(0.0f, 0.0f, -1.0f)), 0.0, texel);
         // Towards the horizon they are flat: the side of a square that covers as much.
         return pixels * std::sqrt(std::clamp(std::abs(glm::dot(nearest, up)) / distance, MIN_SLOPE, 1.0));
     }
 
-    bool MapView::addContent(Node &node, const std::string &path)
+    bool MapView::addContent(Node &node, const MapImage &image)
     {
-        const rasm::TextureHandle textures[1] = {engine.loadTexture(path)};
+        const rasm::TextureHandle textures[1] = {engine.loadTexture(image.path)};
         if (!textures[0].isValid())
             return false;
         std::vector<rasm::Vertex> vertices;
@@ -259,7 +267,7 @@ namespace viewer
                 vertex.normal = glm::vec3(up);
                 // Half a pixel in from the image's edge, past which it repeats.
                 for (glm::vec2 &uv : vertex.uv)
-                    uv = glm::vec2((at * (MAP_TILE_PIXELS - 1.0) + 0.5) / static_cast<double>(MAP_TILE_PIXELS));
+                    uv = glm::vec2((at * (image.side - 1.0) + 0.5) / static_cast<double>(image.side));
                 vertices.push_back(vertex);
                 if (i == CELLS || j == CELLS)
                     continue;
