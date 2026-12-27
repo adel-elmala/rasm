@@ -34,7 +34,7 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Map tiles from the web</h1>
-<p class="lead">A web map is a pyramid of small square images. Each image has three numbers as its name. To draw such a map under a 3D scan, a program chooses the numbers, bends the squares into the scan's own coordinates, and behaves as a polite guest of the server. This page explains each step. The <a href="#in-rasm">last part</a> shows how RASM's viewer does it.</p>
+<p class="lead">A web map is a pyramid of small square images. Each image has three numbers as its name. To draw such a map under a 3D scan, a program chooses the numbers, bends the squares into the scan's own coordinates, lifts them onto the hills, and behaves as a polite guest of the server. This page explains each step. The <a href="#in-rasm">last part</a> shows how RASM's viewer does it.</p>
 
 <div class="before">
   <p><b>This page answers</b> Which images of a web map does a 3D view need, where do they go, and what may a program ask of the server?</p>
@@ -48,6 +48,7 @@
     <li>Longitude and latitude give a place on the map from 0 to 1. Times 2<sup>z</sup>, the whole part is the tile and the rest is the pixel.</li>
     <li>Choose the level where <b>a pixel of the image is about as large as a pixel of the screen</b>. Measure the distance to the flat tile, not to a sphere around it. Take less detail where the ground is seen at a slant.</li>
     <li>A tile is square in Web Mercator, but a little curved in the scan's projection. So draw it as a <b>grid of small cells</b>, and move each corner.</li>
+    <li>A second pyramid holds the <b>ground's heights</b> as colors. It counts from another zero than the scan, so move it until it lies just under the scan's lowest points.</li>
     <li>The server belongs to somebody. <b>Keep the images</b> for as long as it says, load only what is on the screen, say who you are, and show the credit.</li>
   </ul>
 </div>
@@ -285,7 +286,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
 
 <h3>Measure to the flat tile</h3>
 
-<p>A streamer of 3D tiles puts a sphere around each tile and measures to the sphere, because a building may stand anywhere in it. A map has no height. Look at what the sphere adds above it.</p>
+<p>A streamer of 3D tiles puts a sphere around each tile and measures to the sphere, because a building may stand anywhere in it. A flat map has no height, and a hilly one has little for its width. Look at what the sphere adds above it.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 266" role="img" aria-label="Two side views of a camera 449 metres over a flat tile that is 201 metres wide. Left: the distance to the sphere around the tile is 307 metres, so an image pixel seems 2.2 screen pixels large, and the tile is split. Right: the distance to the flat tile is 449 metres and the pixel is 1.5 screen pixels large: the tile is fine enough.">
@@ -461,7 +462,88 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
 
 <p>The image is now stretched by 256 / 255. So the map is wrong by up to half a pixel at the edges, which nobody sees. A sampler that <b>clamps</b> to the edge solves the same problem without the stretch. The inset helps where all textures share a sampler that repeats. It is made for the full image. The smaller copies of a texture (<a href="mipmaps-sampling.html">mip levels</a>) have larger pixels, so far away, at a slant, a faint line can come back.</p>
 
-<h2 id="guest"><span class="n">7</span>Be a good guest</h2>
+<h2 id="hills"><span class="n">7</span>Hills from a second pyramid</h2>
+
+<p>So far the map is flat. Other services have a pyramid with the same names, whose images are not pictures: <b>each pixel's color is the height of the ground</b> there. In the Terrarium format the three color channels are the digits of one number.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="A height tile of small squares. One pixel has red 128, green 35 and blue 102. 256 times 128 plus 35 plus 102 divided by 256 minus 32768 is 35.4 metres.">
+    <rect x="20" y="20" width="120" height="120" class="mem"/><path class="arrow mem thin" d="M50,20v120M80,20v120M110,20v120M20,50h120M20,80h120M20,110h120"/>
+    <rect x="80" y="50" width="30" height="30" class="hot"/>
+    <text x="80" y="158" class="mid small">256 × 256 heights</text>
+    <line x1="112" y1="65" x2="188" y2="65" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <rect x="192" y="40" width="80" height="50" class="bad"/><text x="232" y="62" class="mid small">red</text><text x="232" y="80" class="mid mono">128</text>
+    <rect x="272" y="40" width="80" height="50" class="ok"/><text x="312" y="62" class="mid small">green</text><text x="312" y="80" class="mid mono">35</text>
+    <rect x="352" y="40" width="80" height="50" class="cpu"/><text x="392" y="62" class="mid small">blue</text><text x="392" y="80" class="mid mono">102</text>
+    <text x="232" y="112" class="mid small">256 m a step</text><text x="312" y="112" class="mid small">1 m a step</text><text x="392" y="112" class="mid small">4 mm a step</text>
+    <line x1="438" y1="65" x2="496" y2="65" class="arrow" marker-end="url(#ah)"/>
+    <text x="506" y="58" class="mono small">256 · 128 + 35 + 102 / 256</text><text x="506" y="78" class="mono small">− 32768 = 35.4 m</text>
+  </svg>
+  <figcaption>The 32768 in the end puts the sea in the middle of the range, so the sea floor fits too. A program must read the exact bytes: a filtered or a compressed color is a wrong height.</figcaption>
+</figure>
+
+<p>Heights need less detail than pictures. A map tile takes them from the height tile <b>two levels above it</b>: that leaves it 64 × 64 heights, and 16 map tiles share one download. Then each corner of the small cells moves up to its height. Between tiles of different levels cracks open, and <a href="terrain.html#skirts">skirts</a> close them.</p>
+
+<h3>Two heights that do not agree</h3>
+
+<p>The scan and the service both say how high the ground is, but they count from different zeros. A GPS receiver counts from the ellipsoid, a smooth model of the Earth, and most maps count from the sea. In Los Angeles that is more than 30 m apart. Also, the service's ground is a few metres wrong here and there. So the program does not trust the number. It <b>moves the ground to the scan</b>.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="Two profiles of the same ground. On the left the service's line runs far above the scan. In each cell the scan's lowest point is marked, and the distances to the line are nearly equal. On the right the line was moved by the middle one of these distances and lies just under the scan.">
+    <text x="20" y="20" class="title">Before</text>
+    <path class="arrow gpu thick" d="M20,60C70,30 110,40 160,66S260,90 340,56"/>
+    <text x="344" y="48" class="end small t-gpu">the service's ground</text>
+    <path class="arrow cpu thick" d="M60,136l20,-8l4,-22h20l4,20l30,10l30,14l10,-2l6,-16h18l4,18l40,2l30,-6"/>
+    <path class="arrow hot thin dashed" d="M80,46v80M140,56v78M176,74v74M236,84v66"/>
+    <circle cx="80" cy="128" r="4" class="hot"/><circle cx="140" cy="137" r="4" class="hot"/><circle cx="176" cy="148" r="4" class="hot"/><circle cx="236" cy="151" r="4" class="hot"/>
+    <text x="150" y="180" class="mid small">the scan, with the lowest point of each cell</text>
+    <text x="400" y="20" class="title">After</text>
+    <path class="arrow cpu thick" d="M440,136l20,-8l4,-22h20l4,20l30,10l30,14l10,-2l6,-16h18l4,18l40,2l30,-6"/>
+    <path class="arrow gpu thick" d="M400,152C420,144 440,142 462,142S510,150 550,158S660,176 730,146"/>
+    <text x="570" y="194" class="mid small">the middle one of the distances moves the whole ground</text>
+  </svg>
+</figure>
+
+<div class="formula">
+  <p class="eq">shift = median(scan's lowest point − service's height) − gap</p>
+  <dl>
+    <dt>lowest point</dt><dd>one for each cell of a grid over the scan. Low points are on the ground, not on a roof or a tree</dd>
+    <dt>median</dt><dd>the middle value. Some cells hold only a roof, and an average would follow them</dd>
+    <dt>gap</dt><dd>a small distance that keeps the map under the scan: 0.3 to 3 m</dd>
+  </dl>
+</div>
+
+<p>Four distances of −38.1, −38.4, −37.9 and −21.0 m (a roof) have the average −33.9, which would lift the map over most of the scan. In order they are −38.4, −38.1, −37.9, −21.0: the middle is near −38. Over the scan one shift is still not enough, because of the service's own errors. There each cell takes the smallest distance of itself and its neighbours, so the ground stays under the points.</p>
+
+<h3>Make the hills visible</h3>
+
+<p>A map lifted by its heights still looks flat from above, because its colors do not change. Printed maps have an old trick: a light from the north-west, which darkens the slopes that turn away from it.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="Flat ground with the light at 45 degrees. The shade is 1.">
+      <path class="arrow thick" d="M30,84h180"/><line x1="70" y1="24" x2="116" y2="70" class="arrow hot" marker-end="url(#ah-hot)"/><line x1="120" y1="82" x2="120" y2="36" class="arrow" marker-end="url(#ah)"/>
+      <text x="120" y="104" class="mid small">flat: 1</text>
+    </svg>
+    <p>cos 45° / cos 45° = 1. The map keeps its colors.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="A slope of 20 degrees that falls away from the light. The shade is 0.6.">
+      <path class="arrow thick" d="M40,52l160,46"/><line x1="70" y1="10" x2="116" y2="56" class="arrow hot" marker-end="url(#ah-hot)"/><line x1="120" y1="74" x2="134" y2="30" class="arrow" marker-end="url(#ah)"/>
+      <text x="80" y="104" class="mid small">away from the light: 0.60</text>
+    </svg>
+    <p>20° away: cos 65° / cos 45° = 0.60. This slope is darker.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 110" role="img" aria-label="A slope of 20 degrees that faces the light. The shade would be 1.28 and stays 1.">
+      <path class="arrow thick" d="M40,92l160,-46"/><line x1="70" y1="16" x2="112" y2="58" class="arrow hot" marker-end="url(#ah-hot)"/><line x1="120" y1="68" x2="106" y2="24" class="arrow" marker-end="url(#ah)"/>
+      <text x="150" y="104" class="mid small">to the light: 1</text>
+    </svg>
+    <p>cos 25° / cos 45° = 1.28, cut off at 1: a color cannot be brighter than its image.</p>
+  </div>
+</div>
+
+<h2 id="guest"><span class="n">8</span>Be a good guest</h2>
 
 <p>OpenStreetMap's tiles are free, and volunteers and donations pay for the servers. The service has a <a href="https://operations.osmfoundation.org/policies/tiles/">usage policy</a>, and it blocks programs that ignore it. Other services have similar rules.</p>
 
@@ -566,7 +648,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
   <figcaption>Look at the map, wait some days, and look again. Click one image to look only at it, and click the server to break it.</figcaption>
 </figure>
 
-<h2 id="example"><span class="n">8</span>Worked example: one image under the Eiffel Tower</h2>
+<h2 id="example"><span class="n">9</span>Worked example: one image under the Eiffel Tower</h2>
 
 <p>A camera flies 600 m over the ground near the Eiffel Tower, at 2.2945° E, 48.8584° N. The window is 800 pixels high and the view 50°, so P = 858. Which image does the map need below the camera?</p>
 
@@ -594,7 +676,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
 
 <p><a href="#level">The second lab</a> starts with this camera, looking down at 35°. It counts 184 images with the spheres, 144 with the flat tile, and 80 with the slant too.</p>
 
-<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
 
 <div class="vgrid three">
   <div class="vcard bad">
@@ -667,7 +749,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
   </div>
 </div>
 
-<h2 id="check"><span class="n">10</span>Check yourself</h2>
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
 
 <p>Answer first, then open.</p>
 
@@ -686,9 +768,14 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
   <p>Monday: one request, and the image goes to the disk. Thursday: the image is too old, so there is a second request. It fails, and the old image is drawn, which is right in almost every street. Friday: it is still too old, so a third request brings a new one. Play it in <a href="#guest">the third lab</a>.</p>
 </details>
 
-<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<details class="quiz">
+  <summary>A pixel of a height tile is (127, 206, 0). What is there?</summary>
+  <p>256 · 127 + 206 − 32768 = −50 m: the floor of a shallow sea, or a dry place under the sea's level. Everything with a red of 127 or less is below zero.</p>
+</details>
 
-<p>RASM has no map and no web client. The scan viewer (<code>apps/viewer</code>) draws the map with the engine's public API: a <a href="tile-streaming.html#in-rasm"><code>TileStreamer</code></a>, textures and small meshes. <code>MapView</code> chooses the tiles, <code>MapImages</code> gets the images.</p>
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>RASM has no map and no web client. The scan viewer (<code>apps/viewer</code>) draws the map with the engine's public API: a <a href="tile-streaming.html#in-rasm"><code>TileStreamer</code></a>, textures and small meshes. <code>MapView</code> chooses the tiles, <code>MapImages</code> gets the images, and <code>MapGround</code> says how high the map lies.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the viewer, each frame</span>
@@ -697,7 +784,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 352" role="img" aria-label="Each frame MapView::update sets the view and calls visit from four root tiles. The tiles where it stops go to TileStreamer::update, which gives back the tiles to load within its budget. MapImages::request takes them to a thread. It looks in the cache folder; a fresh image comes from there, another one from the server with up to six transfers. take gives the files back. addContent loads the texture and makes the grid of eight by eight cells, and setTileContent gives both to the streamer, which draws them.">
+  <svg viewBox="0 0 760 352" role="img" aria-label="Each frame MapView::update sets the view and calls visit from four root tiles. The tiles where it stops go to TileStreamer::update, which gives back the tiles to load within its budget. MapImages::request takes them to a thread. It looks in the cache folder; a fresh image comes from there, another one from the server with up to six transfers. take gives the files back. addContent loads the texture and makes the grid of cells, and setTileContent gives both to the streamer, which draws them.">
     <text x="16" y="20" class="title t-cpu">MapView::update</text>
     <rect x="16" y="32" width="170" height="60" rx="8" class="cpu"/>
     <text x="101" y="54" class="mid mono">visit</text><text x="101" y="70" class="mid small">from 4 roots: the cut,</text><text x="101" y="84" class="mid small">with getTexelPixels</text>
@@ -723,7 +810,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
     <path class="arrow mem" d="M663,240V291H426" marker-end="url(#ah-mem)"/>
     <text x="544" y="283" class="mid small">take: a file, or an error</text>
     <rect x="234" y="258" width="190" height="66" rx="8" class="cpu"/>
-    <text x="329" y="280" class="mid mono">addContent</text><text x="329" y="297" class="mid small">loadTexture, 8 × 8 cells</text><text x="329" y="312" class="mid small">through place, UNLIT</text>
+    <text x="329" y="280" class="mid mono">addContent</text><text x="329" y="297" class="mid small">loadTexture, small cells</text><text x="329" y="312" class="mid small">through place, UNLIT</text>
     <line x1="329" y1="258" x2="329" y2="96" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <text x="320" y="180" class="end mono small">setTileContent</text>
     <text x="320" y="196" class="end small">empty for a failed one</text>
@@ -731,13 +818,14 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
     <text x="16" y="307" class="small">corner while there is a map.</text>
     <text x="16" y="342" class="small">With the Autzen scan in a new window: 140 images, levels 9 to 17.</text>
   </svg>
-  <figcaption>The map is a flat sheet a little below the scan. A tile whose image failed has no content, and <code>visit</code> then stops at its parent. So all four children go, until the failed one can be asked for again.</figcaption>
+  <figcaption><code>MapGround</code> has a <code>MapImages</code> of its own, for the heights. A tile waits for them with its image in hand. A tile whose image failed has no content, and <code>visit</code> then stops at its parent. So all four children go, until the failed one can be asked for again.</figcaption>
 </figure>
 
 <p>The corner of a cell on its way, from <code>MapView::place</code>:</p>
 
 <pre><code>const glm::dvec2 earth = fromMap(glm::dvec2(tile.x + u, tile.y + v) /
                                  static_cast&lt;double&gt;(1u &lt;&lt; tile.level));
+const double height = ground.getHeight(tile, u, v, fromEarth(system, {earth, 0.0}));
 return fromEarth(system, {earth, height});</code></pre>
 
 <h3>What the viewer chose</h3>
@@ -746,11 +834,14 @@ return fromEarth(system, {earth, height});</code></pre>
 <table>
   <tr><th>Part</th><th>The viewer</th></tr>
   <tr><td>Service</td><td>OpenStreetMap, or an address of the user's with {z}, {x} and {y} in any order. Images are whole PNG or JPEG files of at most 1024 × 1024 pixels (<code>findImageFault</code>). The first image shows how fine the service draws (<code>imageSide</code>): with 512 pixels the view stops one level earlier.</td></tr>
-  <tr><td>Reach</td><td>20 times the scan's radius (<code>SCAN_RADII</code>), at least 10 km and at most 200 km. Four root tiles around the scan cover it (<code>findRoots</code>), and x wraps at 180°.</td></tr>
+  <tr><td>Reach</td><td>20 times the scan's radius (<code>SCAN_RADII</code>), at least 10 km and at most 200 km. Four root tiles around the scan cover it (<code>findTilesAround</code>), and x wraps at 180°.</td></tr>
   <tr><td>Level</td><td>Children come in over 1.5 pixels (<code>REFINE_PIXELS</code>) and go below 1.2 (<code>MERGE_PIXELS</code>, <a href="tile-streaming.html#hysteresis">hysteresis</a>). The finest is 19 (<code>MAX_MAP_LEVEL</code>).</td></tr>
-  <tr><td>Distance</td><td>To the nearest point of the flat tile, times the root of the slope, which is at least 0.1 (<code>MIN_SLOPE</code>). <code>isVisible</code> tests 16 small spheres on the tile instead of the one around it.</td></tr>
+  <tr><td>Distance</td><td>To the nearest point of the plane through the tile's middle, times the root of the slope, which is at least 0.1 (<code>MIN_SLOPE</code>). <code>isVisible</code> tests 16 small spheres on the tile instead of the one around it.</td></tr>
   <tr><td>Beside the view</td><td>A split tile needs all four children, also the ones outside the view. They are loaded while the tiles fit the budget (<code>MAX_WANTED_BYTES</code>), so the map stays sharp as the camera turns. In a very large window they are left out.</td></tr>
-  <tr><td>Shape</td><td><code>CELLS</code> = 8 along each side, with offsets from the tile's middle, and the texture half a pixel in.</td></tr>
+  <tr><td>Shape</td><td>8 cells along each side on a flat map (<code>FLAT_CELLS</code>) and 32 with hills (<code>HILL_CELLS</code>), where a skirt of 1/16 of the tile hangs from each edge. Offsets count from the tile's middle, and the texture is half a pixel in.</td></tr>
+  <tr><td>Heights</td><td>Terrain Tiles on AWS, down to level 15, or another service of Terrarium images. An image with a height under −12 000 m or over 9500 m is refused: it is a picture. The heights around the scan come first, and the map waits up to 5 seconds for them. If they come later, or not at all, it is a flat sheet a little below the scan until then.</td></tr>
+  <tr><td>The fit</td><td>The scan's lowest points on a grid of 32 × 32 cells (<code>ScanFacts::ground</code>), in the unit that the file names for its heights (<code>heightUnit</code>).</td></tr>
+  <tr><td>Shade</td><td>In the colors of the vertices, at least 0.3 (<code>shadeHills</code>).</td></tr>
   <tr><td>Disk</td><td>For as long as <samp>max-age</samp> says, less the <samp>Age</samp> that the image already has, 30 days at most, a week without it, and not at all with <samp>no-cache</samp> or <samp>no-store</samp> (<code>getFreshSeconds</code>). The file's own time is the moment it stops being fresh. When the map starts, the oldest files over 512 MiB go.</td></tr>
   <tr><td>Asking</td><td>As <samp>RASM-Viewer</samp>, with 6 transfers at once (<code>MAX_TRANSFERS</code>). An old image is loaded again as a whole: the viewer does not ask "has it changed?".</td></tr>
   <tr><td>Failures</td><td>401, 403, 404 and the other "no" answers are <code>lasting</code>: not asked again while this map is shown. After the others the tile waits 15 seconds, then twice as long each time, at most 10 minutes (<code>ServicePause</code>). The whole service is left alone for as long after three failures in a row, after a 429, and when the server names a time itself (<samp>Retry-After</samp>, up to a day). One bad tile does not stop the others.</td></tr>
@@ -767,9 +858,10 @@ return fromEarth(system, {earth, height});</code></pre>
   <tr><td>Address, freshness, pause</td><td><code>getTileAddress</code>, <code>getFreshSeconds</code>, <code>findImageFault</code>, <code>ServicePause</code> in the same file</td></tr>
   <tr><td>Which tiles</td><td><code>visit</code>, <code>getTexelPixels</code>, <code>isVisible</code> in <code>apps/viewer/mapView.cpp</code></td></tr>
   <tr><td>Grid and texture</td><td><code>place</code>, <code>addContent</code> in the same file</td></tr>
+  <tr><td>Heights and the fit</td><td><code>decodeHeights</code>, <code>sampleHeight</code> in <code>apps/viewer/mapHeights.cpp</code>, <code>fit</code> and <code>getHeight</code> in <code>apps/viewer/mapGround.cpp</code></td></tr>
   <tr><td>Disk and server</td><td><code>apps/viewer/mapImages.cpp</code>, and <code>apps/viewer/web/mapImages.cpp</code> for a web page</td></tr>
   <tr><td>Switch, service, credit</td><td><code>drawMapChoice</code>, <code>drawCredit</code> in <code>apps/viewer/main.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/viewer/mapTilesTests.cpp</code>, <code>tests/viewer/mapImagesTests.cpp</code>, with a made-up service (<code>tools/map_server.py</code> has one to run by hand)</td></tr>
+  <tr><td>Tests</td><td><code>tests/viewer/mapTilesTests.cpp</code>, <code>tests/viewer/mapHeightsTests.cpp</code>, <code>tests/viewer/mapImagesTests.cpp</code>, with a made-up service (<code>tools/map_server.py</code> has one to run by hand)</td></tr>
 </table>
 </div>
 
@@ -778,7 +870,7 @@ return fromEarth(system, {earth, height});</code></pre>
   <ul>
     <li>Only tiles that the view needs are asked for, with the coarser ones above them and the other children of a split tile. Never load an area in advance.</li>
     <li>The credit is on the screen for as long as the map is.</li>
-    <li>Tests and headless runs never touch a real service: a headless run has no map without <samp>--map</samp>.</li>
+    <li>Tests and headless runs never touch a real service: a headless run has no map without <samp>--map</samp>, and no hills without <samp>--terrain</samp>.</li>
     <li>A longitude, a latitude and a place on the map are doubles. Only offsets from a tile's middle become floats.</li>
     <li>The map is for finding your way. Measure in the scan's own coordinates.</li>
   </ul>
@@ -788,6 +880,7 @@ return fromEarth(system, {earth, height});</code></pre>
 <ul>
   <li>OpenStreetMap Foundation, <a href="https://operations.osmfoundation.org/policies/tiles/">Tile Usage Policy</a>: what a program must and must not do. Read it before you use the tiles.</li>
   <li>OpenStreetMap Wiki, <a href="https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames">Slippy map tilenames</a>: the names, the formulas in many languages, and a table of metres per pixel.</li>
+  <li>Registry of Open Data on AWS, <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>, and their <a href="https://github.com/tilezen/joerd/blob/master/docs/formats.md">formats</a> and <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">sources</a>: who measured the ground where.</li>
   <li>IETF, <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111, HTTP Caching</a>: what <samp>max-age</samp> and the other words mean.</li>
   <li>OSGeo Wiki, <a href="https://wiki.osgeo.org/wiki/Tile_Map_Service_Specification">Tile Map Service Specification</a>: TMS, which counts y from the south.</li>
 </ul>

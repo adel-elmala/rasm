@@ -12,7 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer as a [web page](https://adel-elmala.github.io/rasm/live/rasm_viewer.html): open a LAS or LAZ file from your computer, which stays there, or a COPC file from a web address, also with a link (`?scan=`). Workers of the browser read and unpack the points.
 - The viewer says where a scan is on Earth, in longitude and latitude: from UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered coordinates. For a scan without a system you can choose its UTM zone.
 - The viewer draws a map under the scan: OpenStreetMap's, or that of another service whose tile address you give (`--map`), with its credit in the corner. A button turns it off. The desktop app keeps the images on the disk for as long as the service says.
-- A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, and how to be a good guest of the server.
+- The viewer's map follows the ground: hills from Terrain Tiles on AWS, or from another service of Terrarium images (`--terrain`), moved to fit the scan and shaded. A button makes the map flat.
+- A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, the ground's heights, and how to be a good guest of the server.
 - A guide on [map projections](docs/guides/map-projections.html): how the x and y of a scan become a place on Earth, with three labs.
 - `readPointCloudFile` (`rasm/assetLoader.h`): `loadPointCloud` for a program without a loader or a renderer.
 - `CopcFile::getNodeRange`: where a node's bytes are in the file, to fetch them before `readNode` asks for them.

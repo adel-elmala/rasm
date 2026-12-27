@@ -18,6 +18,8 @@ In the web page, drop a file on the picture, choose one, or paste an address. A 
 
 The map under the scan is OpenStreetMap's. *Map* in the panel turns it off, and *Map service* takes the address of another one, such as `https://.../{z}/{x}/{y}.png`, with the credit it asks for. `--map <address>` does the same from the command line. A service needs PNG or JPEG images of 256 pixels in the usual Web Mercator tiles.
 
+The map follows the hills. Their heights come from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/), which many agencies' [measurements](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) went into. *Terrain* in the panel makes the map flat, and *Terrain service* or `--terrain <address>` takes another service. It needs PNG images in the Terrarium format, where a color is a height.
+
 The desktop app's sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. The map's images are there too, 512 MB at most. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
@@ -35,7 +37,7 @@ Someone who was given a LAS or LAZ file and needs an answer from it today: an en
 3. **Measure.** Click points to get a distance, a height difference or an area. Select the points in a box and count them by class.
 4. **Send.** Save an image, or copy a link that opens the same view with the same cuts and measurements.
 
-The file stays on the user's computer. Nothing is uploaded and there is no account. The map's images come from a map service, which therefore learns the area you look at. Turn the map off if it must not.
+The file stays on the user's computer. Nothing is uploaded and there is no account. The map's images and the ground's heights come from two services on the web, which therefore learn the area you look at. Turn the map off if they must not, or *Terrain* alone.
 
 ## Two builds of one program
 
@@ -54,7 +56,8 @@ The viewer reads the coordinate system written in the file. It converts the comm
 
 - The map is for finding your way, not for surveying: it can be a few metres off, and more for a system on an old datum: the viewer says when it can be some hundred metres. Measurements use the file's own coordinates, never the map's.
 - Heights are shown as the file has them, in the file's unit.
-- The map is OpenStreetMap's, or that of another service whose address the user gives, with the credit always visible. It is a flat sheet just below the scan: it does not follow hills.
+- The map is OpenStreetMap's, or that of another service whose address the user gives, with the credit always visible.
+- The ground's heights are moved to fit the scan's lowest points, because the two often count from another zero. Under the scan the map is kept a little below the points. Far from the scan it can be some metres off. Without the heights the map is a flat sheet just below the scan.
 - Its images are kept for as long as the service says, a week if it does not, as [OpenStreetMap asks](https://operations.osmfoundation.org/policies/tiles/). Only the images in view and the ones right beside them are loaded, so there is no map for later use without a connection.
 
 ## What it leaves out

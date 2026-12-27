@@ -125,10 +125,10 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
     - [x] A COPC file, which is one already (`CopcFile`).
     - [x] Any other LAS or LAZ file, sorted once into a COPC file on disk (`writeCopcFile`, `D51`).
   - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only.
-- [ ] The map under the cloud:
+- [x] The map under the cloud:
   - [x] The file's coordinates to the map's: UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered, without a library (`apps/viewer/coordinateSystem.h`). Older files that name their system only by an EPSG code other than UTM's are `D94`.
   - [x] Map images: OpenStreetMap's by default, with a field for another service's tile address, a button that turns the map off, and the source's credit always visible (the owner's decision, 2026-12-27). A disk cache keeps them, as OpenStreetMap's tile policy asks. They are the viewer's (`apps/viewer/mapView.h`, `mapImages.h`): RASM has no HTTP client.
-  - [ ] Terrain tiles.
+  - [x] Terrain tiles: the map lies on the ground's heights, moved to fit the scan (`apps/viewer/mapGround.h`, done 2026-12-27). Terrain Tiles on AWS by default, with a field for another service, a button that turns them off, and the credit beside the map's (the owner's decision, 2026-12-27).
 - [ ] Color by height, class and intensity, with a legend.
 - [ ] Clip box and clip planes in the engine, for points and meshes. Phase 12 builds on them.
 - [ ] Measure distance, height and area from picked points. Select points in a box of any size (`D48`).
