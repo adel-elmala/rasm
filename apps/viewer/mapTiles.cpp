@@ -190,9 +190,8 @@ namespace viewer
     {
         tiles.erase(getTileKey(tile));
         failures = 0;
-        service.rounds = 0;
         if (!asked || now >= service.until)
-            service.until = {};
+            service = {};
     }
 
     double ServicePause::getSecondsLeft(Time now, const MapTile &tile) const

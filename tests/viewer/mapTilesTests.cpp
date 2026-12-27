@@ -213,3 +213,13 @@ TEST_CASE("A pause that the server asked for lasts, whatever else arrives")
     pause.fail(start + 122 * second, {.level = 1}, viewer::MapFailure::BUSY, 0, "busy");
     CHECK(pause.getSecondsLeft(start + 122 * second, other) == doctest::Approx(15.0));
 }
+
+TEST_CASE("An answer among a busy server's refusals does not make the pause longer")
+{
+    const viewer::ServicePause::Time now = std::chrono::steady_clock::now();
+    viewer::ServicePause pause;
+    pause.fail(now, {.level = 3, .x = 1}, viewer::MapFailure::BUSY, 0, "busy");
+    pause.succeed(now, {.level = 3, .x = 2});
+    pause.fail(now, {.level = 3, .x = 3}, viewer::MapFailure::BUSY, 0, "busy");
+    CHECK(pause.getSecondsLeft(now, {.level = 3, .x = 4}) == doctest::Approx(15.0));
+}
