@@ -13,6 +13,7 @@
 #include "renderer/weightedBlend.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace rasm
@@ -196,6 +197,7 @@ namespace rasm
         uint32_t                        height                                                              = 0;
         bool                            jitter                                                              = false;    // addTaaPass: the projection takes a sub-pixel offset per frame
         bool                            exported                                                            = false;    // an export's view: its pipelines are the RASM_EXPORT_VIEW variants
+        bool                            clipped                                                             = false;    // its camera has clip planes: rasm.slang's pipelines are the RASM_CLIP variants
         uint32_t                        jitterFrame                                                         = 0;        // counts the jittered frames, for getTaaJitter
         bool                            hasPrevious                                                         = false;
         LabelPlacement                  labels;                                                                     // a shaded view's labels over frames
@@ -266,6 +268,7 @@ namespace rasm
         GpuTable                        materials;
         BufferHandle                    sceneData[MAX_FRAMES_IN_FLIGHT]                                     = {};
         ShadedPipelines                 shaded[2 * SAMPLE_VARIANTS + 1]                                     = {};       // by log2 of the target's samples, then MOTION_VARIANT, then EXPORT_VARIANTS
+        ShadedPipelines                 clipShaded[2 * SAMPLE_VARIANTS + 1]                                 = {};       // the same for a view with clip planes: rasm.slang's are the RASM_CLIP variants
         PipelineHandle                  depthPipeline                                                       = {};
         PipelineHandle                  depthMaskPipeline                                                   = {};
         PipelineHandle                  depthMeshPipeline                                                   = {};
@@ -322,6 +325,7 @@ namespace rasm
 
     ShadedPipelines&                    getShadedPipelines(GpuScene& gpuScene, RenderContext& ctx, const SceneView& view);
     const char*                         getMotionDefine(RenderContext& ctx, const SceneView& view);
+    std::string                         getSurfaceDefines(RenderContext& ctx, const SceneView& view);
     // The device address of a view's SceneData in a frame slot's buffer; a pick's is at MAX_SCENE_VIEWS + its index.
     uint64_t                            getSceneDataAddress(RenderContext& ctx, const GpuScene& gpuScene, uint32_t frame, uint32_t view);
     // The six planes of a view-projection's frustum, normalized (an infinite far plane gives (0, 0, 0, nearZ)).

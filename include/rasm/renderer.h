@@ -275,6 +275,7 @@ namespace rasm
         float                       getCameraExposure(CameraHandle camera);
         float                       getCameraBloomStrength(CameraHandle camera);
         Grid                        getCameraGrid(CameraHandle camera);
+        ClipPlanes                  getCameraClipPlanes(CameraHandle camera);
         glm::mat4                   getProjectionMatrix(CameraHandle camera);
         // The camera's projection fitted to another aspect ratio. The camera itself does not change.
         glm::mat4                   getProjectionMatrix(CameraHandle camera, float aspect);
@@ -292,6 +293,9 @@ namespace rasm
         // A reference grid in every shaded view of the camera, over its opaque scene (rasm/grid.h); Grid{} turns it off.
         // Returns false, and keeps the grid it had, for an invalid camera or grid.
         bool                        setCameraGrid(CameraHandle camera, const Grid& grid);
+        // Cuts every shaded view of the camera, and its picks, by up to MAX_CLIP_PLANES planes (rasm/clipPlanes.h);
+        // ClipPlanes{} cuts nothing. Shadows stay whole. Returns false, and keeps the planes it had, for an invalid camera or plane.
+        bool                        setCameraClipPlanes(CameraHandle camera, const ClipPlanes& clip);
         // The camera's next frame starts TAA over, without the frames before: call it on a camera cut.
         void                        resetCameraHistory(CameraHandle camera);
         // Polls unless pollEvents ran, then moves the camera with its controller unless it is NONE or invalid. Returns
@@ -569,6 +573,8 @@ namespace rasm
         std::unique_ptr<Exports>                                    exports;
         uint32_t                                                    warmedSceneVariants                     = 0;
         uint32_t                                                    warmedDebugVariants                     = 0;
+        uint32_t                                                    warmedClipVariants                      = 0;
+        bool                                                        clipPlanesUsed                          = false;    // a camera has had clip planes
 
     private:
         static constexpr Format     DEPTH_FORMAT    = Format::D32_SFLOAT;
@@ -579,6 +585,7 @@ namespace rasm
         void                        warmPipelines();
         void                        warmScenePipelines(bool motion, bool multisampled, bool exported, bool first);
         void                        warmDebugPipelines(bool motion);
+        void                        warmClipPipelines();
         bool                        hasMeshShaderPipelines() const;
         EnvironmentHandle           createEnvironment(const std::string& name);
         bool                        setEnvironmentImage(EnvironmentHandle environment, const std::string& name, const EnvironmentRaw& raw);

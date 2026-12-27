@@ -1,6 +1,7 @@
 // clang-format off
 #include "core.slang"
 #include "points.slang"
+#include "clipPlanes.slang"
 #if defined(RASM_PICK)
 #include "pick.slang"
 #endif
@@ -86,8 +87,8 @@ PointVertex vertMain(uint vertexID : SV_VertexID)
         output.color *= getTexture(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0);
     if (colormapAt == POINT_OUT_OF_RANGE)
         output.color = float4(0.0);
-    // An out-of-range scalar without clamp draws nothing.
-    if (output.color.a <= 0.0)
+    // An out-of-range scalar without clamp draws nothing, nor does a point whose centre the camera's planes cut away.
+    if (output.color.a <= 0.0 || isSphereClipped(scene, instance, position, 0.0))
         output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
 #if defined(RASM_MOTION_VECTORS)
     output.currentClip      = removeJitter(scene, mul((*scene).projection, viewPosition));

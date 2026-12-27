@@ -3,6 +3,7 @@
 #define RASM_PIXEL_SCALE 1
 #include "core.slang"
 #include "points.slang"
+#include "clipPlanes.slang"
 
 // The compute path for small points (Schuetz, Kerbl and Wimmer 2021, "Rendering Point Clouds with Compute Shaders"). The
 // cull pass sends each chunk whose points are small enough (isRasterChunk: POINT_RASTER_MAX_SIZE at the chunk's centre
@@ -143,6 +144,8 @@ void rasterMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
             continue;
         float3 local        = chunk.boxMin + float3(packed.x & 0xFFFF, packed.x >> 16, packed.y & 0xFFFF) * chunk.boxStep;
         float3 position     = mul(world, float4(local, 1.0)).xyz;
+        if (isSphereClipped(scene, instance, position, 0.0))
+            continue;
         float4 viewPosition = mul((*scene).view, float4(position, 1.0));
         float w             = mul((*scene).projection, viewPosition).w;
         // The fixed size is its own call, which compiles to the size alone.

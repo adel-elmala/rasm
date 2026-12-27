@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipping Planes · RASM</title>
+<meta name="description" content="How clipping planes cut a scene open: the signed distance to a plane, several planes that keep one convex region, cutting per triangle or per pixel, points kept by their centre, culling what is all behind a plane, exact cuts far from the origin, and what an open cut shows. Then how RASM does it.">
+<meta name="rasm-sources" content="include/rasm/clipPlanes.h src/renderer/clipPlanes.cpp src/renderer/clipPlanes.h shaders/lib/clipPlanes.slang shaders/passes/rasm.slang shaders/passes/cull.slang shaders/passes/points.slang shaders/passes/pointRaster.slang src/scene/camera.cpp src/renderer/gpuScene.cpp src/renderer/pipelineWarmup.cpp include/rasm/material.h apps/viewer/cut.h apps/viewer/cut.cpp apps/viewer/cutControls.h apps/viewer/cutControls.cpp apps/viewer/scanView.cpp apps/viewer/mapView.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/clipping-planes.js"></script>
+</head>
+<body data-root="../" data-page="guides/clipping-planes.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Clipping planes</h1>
+<p class="lead">Often the thing you want to see is behind something else: a room behind a wall, a pipe inside a machine, the ground under trees. A clipping plane cuts the scene in two and draws only one half. The rule is one line of math. This page explains it, where on the GPU to run it, and what goes wrong. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a renderer cut a scene open with a plane or a box, and what does the cut cost?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (world and camera) and <a href="frustum-culling.html#plane">A plane, and the distance to it</a> (the same math, used for the edges of the view).</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A plane is <b>a point and a normal</b>. The <b>signed distance</b> <var>n</var> · (<var>p</var> − <var>P</var>) is positive on the side the normal points to. Keep that side.</li>
+    <li>With several planes, keep only what is on the kept side of <b>all</b> of them. The result has no dents: it is <b>convex</b>. A box is six planes.</li>
+    <li>A mesh is cut <b>by the hardware</b>, per triangle, or <b>in the pixel shader</b>, with <samp>discard</samp>. The second works everywhere, but the depth buffer hides less.</li>
+    <li>A point of a point cloud is kept or dropped <b>whole</b>, by its centre.</li>
+    <li>An object that is all behind one plane is <b>culled</b>: it costs no draw.</li>
+    <li>Measure the plane <b>from the camera</b>, in doubles. Then a cut is exact anywhere on Earth.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The problem: something is in the way</h2>
+
+<p>Look at the same house twice. You cannot move the camera into every room, and a see-through wall makes the picture hard to read. A cut takes away what is in front, and leaves the rest solid.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="The same house twice from the front. On the left it is whole: a wall, a door, a window and a roof. On the right a plane has cut the front wall away, and the rooms show: a table, a bed, stairs and a lamp.">
+    <text x="185" y="20" class="mid title">The whole house</text>
+    <polygon points="50,92 185,34 320,92" class="solid"/>
+    <rect x="70" y="92" width="230" height="118" class="box"/>
+    <rect x="164" y="146" width="42" height="64" class="solid"/>
+    <rect x="92" y="122" width="44" height="34" class="paper"/>
+    <rect x="234" y="122" width="44" height="34" class="paper"/>
+    <line x1="30" y1="210" x2="340" y2="210" class="surface"/>
+    <text x="185" y="230" class="mid small">only the outside shows</text>
+
+    <line x1="380" y1="10" x2="380" y2="230" class="dashed"/>
+
+    <text x="575" y="20" class="mid title">Cut by a plane in front of the rooms</text>
+    <rect x="460" y="92" width="230" height="118" class="paper"/>
+    <path d="M440,92L575,34L710,92H690V210M440,92H460V210M460,150H690M585,92V210" class="hot"/>
+    <rect x="478" y="182" width="60" height="5" class="solid"/><path d="M484,187V208M532,187V208" class="arrow"/>
+    <path d="M600,208V196H620V184H640V172H660V160H680" class="arrow thick"/>
+    <rect x="600" y="128" width="66" height="18" class="cpu"/><rect x="600" y="118" width="14" height="10" class="cpu"/>
+    <path d="M520,92V106" class="arrow"/><circle cx="520" cy="112" r="7" class="light"/>
+    <line x1="420" y1="210" x2="730" y2="210" class="surface"/>
+    <text x="575" y="230" class="mid small">orange: where the plane cuts walls, floors and roof</text>
+  </svg>
+  <figcaption>Architects call such a picture a section. Scans of buildings, machine parts, medical images and geological models are all read this way.</figcaption>
+</figure>
+
+<h2 id="plane"><span class="n">2</span>One plane: a point, a normal, a side</h2>
+
+<p>A plane is flat and has no end. Two things describe it: any point <var>P</var> on it, and its <b>normal</b> <var>n</var>, the direction straight away from it. The normal also says which side to keep. Look at Q, S and T, and at their numbers.</p>
+
+<div class="legend">
+  <span><i class="hot"></i>the plane, seen from the side</span>
+  <span><i class="ok"></i>kept</span>
+  <span><i class="bad"></i>cut away</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="A plane seen edge-on, rising to the right through the point P. Its normal n points down and to the right. Point Q on that side has distance plus 4.6, point S on the plane has distance 0, and point T on the other side has distance minus 3.4. The side of T is shaded.">
+    <polygon points="26,290 4,290 4,4 422,4" class="shade o-25"/>
+    <line x1="26" y1="290" x2="422" y2="4" class="hot"/>
+    <line x1="200" y1="170" x2="233" y2="214" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+    <text x="238" y="232" class="title t-ok">n</text>
+    <circle cx="200" cy="170" r="6" class="accent"/>
+    <text x="184" y="160" class="end title halo t-hot">P</text>
+
+    <line x1="289.6" y1="102.8" x2="396" y2="244.7" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <circle cx="400" cy="250" r="7" class="ok"/>
+    <text x="414" y="255" class="title t-ok">Q</text>
+    <text x="354" y="172" class="t-ok">+4.6</text>
+
+    <circle cx="360" cy="50" r="7" class="accent"/>
+    <text x="374" y="60" class="title t-hot">S</text>
+
+    <line x1="161.6" y1="198.8" x2="84" y2="95.4" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <circle cx="80" cy="90" r="7" class="bad"/>
+    <text x="62" y="84" class="end title t-bad">T</text>
+    <text x="136" y="140" class="t-bad">−3.4</text>
+
+    <rect x="490" y="44" width="250" height="52" rx="6" class="ok"/>
+    <text x="504" y="66" class="title">Q: +4.6</text>
+    <text x="504" y="84" class="small">on the side n points to → kept</text>
+    <rect x="490" y="108" width="250" height="52" rx="6" class="accent"/>
+    <text x="504" y="130" class="title">S: 0</text>
+    <text x="504" y="148" class="small">on the plane → kept</text>
+    <rect x="490" y="172" width="250" height="52" rx="6" class="bad"/>
+    <text x="504" y="194" class="title">T: −3.4</text>
+    <text x="504" y="212" class="small">behind the plane → cut away</text>
+    <text x="490" y="256" class="small">P = (5, 3), n = (0.6, −0.8), in metres</text>
+  </svg>
+  <figcaption>The size of the number is the distance to the plane, measured straight. Its sign is the side.</figcaption>
+</figure>
+
+<p>The arrow from <var>P</var> to the point <var>p</var> is <var>p</var> − <var>P</var>. The dot product with <var>n</var> tells how far that arrow goes along the normal:</p>
+
+<div class="formula">
+  <p class="eq">distance = n · (p − P)</p>
+  <p class="eq">distance = n · p + w, with w = −n · P</p>
+  <dl>
+    <dt>n</dt><dd>the normal, with a length of 1. Divide it by its length first, or the number is not a distance.</dd>
+    <dt>P</dt><dd>any point of the plane. All of them give the same result.</dd>
+    <dt>w</dt><dd>one number, the same for every point. So a plane on the GPU is four numbers: n and w.</dd>
+    <dt>keep</dt><dd>when distance ≥ 0</dd>
+  </dl>
+</div>
+
+<div class="callout">
+  <strong>To keep the other side, turn the normal around</strong>
+  <p>−<var>n</var> with the same <var>P</var> is the same plane with the kept side and the cut side swapped.</p>
+</div>
+
+<p>Now try it on a scan. Each dot is one measured point, and each one runs the test above.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>kept</span>
+  <span><i></i>cut away</span>
+  <span><i class="hot"></i>the plane</span>
+</div>
+
+<figure class="lab" data-lab="clip-plane" data-title="Cut a scanned house">
+  <figcaption>Drag P to move the plane. Drag the tip of the arrow to turn it. Drag Q to measure a distance.</figcaption>
+</figure>
+
+<h2 id="region"><span class="n">3</span>Several planes keep one region</h2>
+
+<p>One plane keeps a half of the world. For more planes there is one rule: <b>a point is kept when every plane keeps it</b>. Each plane can only take more away.</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One line across the card with an arrow to the right. All of the right side is kept.">
+      <polygon points="96,0 240,0 240,130 72,130" class="ok"/>
+      <line x1="96" y1="0" x2="72" y2="130" class="hot"/>
+      <line x1="84" y1="65" x2="120" y2="71" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="170" y="74" class="mid">kept</text>
+    </svg>
+    <h4>One plane</h4>
+    <p>Half of the world. For a section through a building.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two parallel lines with arrows towards each other. The strip between them is kept.">
+      <rect x="0" y="42" width="240" height="46" class="ok"/>
+      <path d="M0,42H240M0,88H240" class="hot"/>
+      <line x1="60" y1="42" x2="60" y2="62" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="60" y1="88" x2="60" y2="68" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="140" y="70" class="mid">kept</text>
+    </svg>
+    <h4>Two, face to face</h4>
+    <p>A slice. For one floor of a house, or a profile through a scan.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four lines around a turned rectangle, each with an arrow to the inside. Only the inside is kept.">
+      <path d="M20,43L240,2M22,122L240,81M57,0L82,130M158,0L183,130" class="dashed"/>
+      <polygon points="63.7,34.9 162.7,16.4 176.8,92.8 77.8,111.3" class="ok"/>
+      <polygon points="63.7,34.9 162.7,16.4 176.8,92.8 77.8,111.3" class="hot"/>
+      <line x1="113" y1="26" x2="117" y2="46" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="127" y1="102" x2="123" y2="82" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="71" y1="73" x2="91" y2="69" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <line x1="170" y1="55" x2="150" y2="59" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <text x="120" y="69" class="mid">kept</text>
+    </svg>
+    <h4>Six: a box</h4>
+    <p>One plane for each side, all normals to the inside. From above you see four of them. The box may be turned.</p>
+  </div>
+</div>
+
+<p>What is kept this way is always <b>convex</b>: take any two kept points, and the straight line between them is kept too. That is also the limit. These two regions break that rule, so no set of planes makes them:</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="An L-shaped region with a kept point in each arm. The straight line between them leaves the region at the inner corner.">
+      <path d="M50,14H120V80H270V128H50Z" class="ok"/>
+      <circle cx="104" cy="28" r="5" class="cpu"/><circle cx="252" cy="94" r="5" class="cpu"/>
+      <line x1="104" y1="28" x2="252" y2="94" class="arrow bad dashed"/>
+      <text x="196" y="52" class="small t-bad">this part is not kept</text>
+    </svg>
+    <h4>An L shape</h4>
+    <p>The inner corner is a dent. A plane along either side of it cuts off one arm.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Everything is kept except a box in the middle. The straight line between a kept point on the left and one on the right goes through the hole.">
+      <rect x="10" y="8" width="300" height="124" class="ok"/>
+      <rect x="110" y="40" width="100" height="60" class="paper"/>
+      <circle cx="56" cy="70" r="5" class="cpu"/><circle cx="264" cy="70" r="5" class="cpu"/>
+      <line x1="56" y1="70" x2="264" y2="70" class="arrow bad dashed"/>
+      <text x="160" y="60" class="mid small t-bad">not kept</text>
+    </svg>
+    <h4>Everything but a box</h4>
+    <p>Six planes with their normals to the outside keep nothing: no point is outside all six sides.</p>
+  </div>
+</div>
+
+<p>Some renderers offer a second rule for the hole: cut a point away only when <b>all</b> planes cut it. Then six planes remove a box. An L shape is two boxes, so it needs two groups of planes, or two pictures of the scene.</p>
+
+<h2 id="where"><span class="n">4</span>Where to cut a mesh: triangles or pixels</h2>
+
+<p>A big triangle can lie on both sides of a plane, so it is not enough to keep or drop whole triangles. There are two places to cut inside one.</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A triangle cut by a line. The hardware makes a new shape with two new corners exactly on the line.">
+      <polygon points="30,125 290,110 140,12" class="ghost"/>
+      <polygon points="30,125 181.8,116.2 200.3,51.4 140,12" class="gpu"/>
+      <line x1="215" y1="0" x2="175" y2="140" class="hot"/>
+      <circle cx="181.8" cy="116.2" r="5" class="accent"/><circle cx="200.3" cy="51.4" r="5" class="accent"/>
+      <text x="222" y="20" class="small t-hot">two new corners</text>
+    </svg>
+    <h4>The hardware cuts the triangle</h4>
+    <p>The vertex shader writes each corner's distance to the plane, a <b>clip distance</b>. The rasterizer blends the distances over the triangle and draws only where they are 0 or more.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same triangle as pixels. The pixels whose centres are behind the line are crossed out: the shader ran for them and threw them away. The edge is a staircase.">
+      <path d="M130,20h10v10h-10zM140,20h10v10h-10zM150,20h10v10h-10zM120,30h10v10h-10zM130,30h10v10h-10zM140,30h10v10h-10zM150,30h10v10h-10zM160,30h10v10h-10zM170,30h10v10h-10zM110,40h10v10h-10zM120,40h10v10h-10zM130,40h10v10h-10zM140,40h10v10h-10zM150,40h10v10h-10zM160,40h10v10h-10zM170,40h10v10h-10zM180,40h10v10h-10zM100,50h10v10h-10zM110,50h10v10h-10zM120,50h10v10h-10zM130,50h10v10h-10zM140,50h10v10h-10zM150,50h10v10h-10zM160,50h10v10h-10zM170,50h10v10h-10zM180,50h10v10h-10zM190,50h10v10h-10zM90,60h10v10h-10zM100,60h10v10h-10zM110,60h10v10h-10zM120,60h10v10h-10zM130,60h10v10h-10zM140,60h10v10h-10zM150,60h10v10h-10zM160,60h10v10h-10zM170,60h10v10h-10zM180,60h10v10h-10zM190,60h10v10h-10zM80,70h10v10h-10zM90,70h10v10h-10zM100,70h10v10h-10zM110,70h10v10h-10zM120,70h10v10h-10zM130,70h10v10h-10zM140,70h10v10h-10zM150,70h10v10h-10zM160,70h10v10h-10zM170,70h10v10h-10zM180,70h10v10h-10zM70,80h10v10h-10zM80,80h10v10h-10zM90,80h10v10h-10zM100,80h10v10h-10zM110,80h10v10h-10zM120,80h10v10h-10zM130,80h10v10h-10zM140,80h10v10h-10zM150,80h10v10h-10zM160,80h10v10h-10zM170,80h10v10h-10zM180,80h10v10h-10zM60,90h10v10h-10zM70,90h10v10h-10zM80,90h10v10h-10zM90,90h10v10h-10zM100,90h10v10h-10zM110,90h10v10h-10zM120,90h10v10h-10zM130,90h10v10h-10zM140,90h10v10h-10zM150,90h10v10h-10zM160,90h10v10h-10zM170,90h10v10h-10zM180,90h10v10h-10zM50,100h10v10h-10zM60,100h10v10h-10zM70,100h10v10h-10zM80,100h10v10h-10zM90,100h10v10h-10zM100,100h10v10h-10zM110,100h10v10h-10zM120,100h10v10h-10zM130,100h10v10h-10zM140,100h10v10h-10zM150,100h10v10h-10zM160,100h10v10h-10zM170,100h10v10h-10zM180,100h10v10h-10zM40,110h10v10h-10zM50,110h10v10h-10zM60,110h10v10h-10zM70,110h10v10h-10zM80,110h10v10h-10zM90,110h10v10h-10zM100,110h10v10h-10zM110,110h10v10h-10zM120,110h10v10h-10zM130,110h10v10h-10zM140,110h10v10h-10zM150,110h10v10h-10zM160,110h10v10h-10zM170,110h10v10h-10z" class="gpu"/>
+      <path d="M200,50h10v10h-10zM200,60h10v10h-10zM210,60h10v10h-10zM190,70h10v10h-10zM200,70h10v10h-10zM210,70h10v10h-10zM220,70h10v10h-10zM230,70h10v10h-10zM190,80h10v10h-10zM200,80h10v10h-10zM210,80h10v10h-10zM220,80h10v10h-10zM230,80h10v10h-10zM240,80h10v10h-10zM190,90h10v10h-10zM200,90h10v10h-10zM210,90h10v10h-10zM220,90h10v10h-10zM230,90h10v10h-10zM240,90h10v10h-10zM250,90h10v10h-10zM260,90h10v10h-10zM190,100h10v10h-10zM200,100h10v10h-10zM210,100h10v10h-10zM220,100h10v10h-10zM230,100h10v10h-10zM240,100h10v10h-10zM250,100h10v10h-10zM260,100h10v10h-10zM270,100h10v10h-10zM180,110h10v10h-10zM190,110h10v10h-10z" class="bad"/>
+      <line x1="215" y1="0" x2="175" y2="140" class="hot"/>
+      <text x="222" y="20" class="small t-bad">thrown away</text>
+    </svg>
+    <h4>The pixel shader drops the pixel</h4>
+    <p>The whole triangle is rasterized. The shader computes the distance at its own position, and calls <samp>discard</samp> when it is below 0. Nothing is written.</p>
+  </div>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Clip distance</th><th>Discard</th></tr>
+  <tr><td>Pixels behind the plane</td><td>never reach the shader</td><td>run the first lines of the shader</td></tr>
+  <tr><td>Early depth test</td><td>works as always</td><td>weaker (see below)</td></tr>
+  <tr><td>The new edge with <a href="msaa.html">MSAA</a></td><td>smooth, like any triangle's edge</td><td>steps: all samples of a pixel go or stay together</td></tr>
+  <tr><td>How many planes</td><td>a limit of the device, often 8</td><td>any number</td></tr>
+  <tr><td>Where it exists</td><td>Vulkan, D3D12 and Metal; in WebGPU it is an optional feature. The shader compiler must support it for each.</td><td>everywhere</td></tr>
+</table>
+</div>
+
+<h3>What a discard costs</h3>
+
+<p>The GPU normally tests a pixel's depth <b>before</b> its shader, so hidden pixels cost almost nothing. A shader with a <samp>discard</samp> changes that. Follow two walls, the near one drawn just before the far one.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Two timelines. Without discard, the near wall's depth is tested and written before its shader runs, so the far wall fails its test and is not shaded. With discard, the near wall's depth is written only after its shader, so the far wall passes the test in the meantime and is shaded for nothing.">
+    <text x="20" y="22" class="title t-ok">No discard in the shader</text>
+    <text x="20" y="56" class="small">near wall</text>
+    <rect x="100" y="38" width="130" height="28" rx="4" class="mem"/><text x="165" y="56" class="mid small">test, write depth</text>
+    <rect x="234" y="38" width="260" height="28" rx="4" class="shader"/><text x="364" y="56" class="mid small">shade</text>
+    <text x="20" y="96" class="small">far wall</text>
+    <rect x="260" y="78" width="110" height="28" rx="4" class="mem"/><text x="315" y="96" class="mid small">test: hidden</text>
+    <text x="382" y="96" class="small t-ok">stops here, no shading</text>
+
+    <line x1="20" y1="126" x2="740" y2="126" class="dashed"/>
+
+    <text x="20" y="152" class="title t-bad">With discard in the shader</text>
+    <text x="20" y="186" class="small">near wall</text>
+    <rect x="100" y="168" width="60" height="28" rx="4" class="mem"/><text x="130" y="186" class="mid small">test</text>
+    <rect x="164" y="168" width="260" height="28" rx="4" class="shader"/><text x="294" y="186" class="mid small">shade: discard or not?</text>
+    <rect x="428" y="168" width="100" height="28" rx="4" class="mem"/><text x="478" y="186" class="mid small">write depth</text>
+    <text x="20" y="226" class="small">far wall</text>
+    <rect x="260" y="208" width="110" height="28" rx="4" class="mem"/><text x="315" y="226" class="mid small">test: passes</text>
+    <rect x="374" y="208" width="260" height="28" rx="4" class="bad"/><text x="504" y="226" class="mid small">shade, for nothing</text>
+    <line x1="560" y1="256" x2="740" y2="256" class="arrow" marker-end="url(#ah)"/><text x="552" y="260" class="end small">time</text>
+  </svg>
+  <figcaption>The depth cannot be written early: the shader may still say "there is nothing here". The picture stays right, since the far wall loses at the end. Only work is wasted. How much depends on the GPU and on the order of the draws.</figcaption>
+</figure>
+
+<div class="callout warn">
+  <strong>An unused discard costs too</strong>
+  <p>The GPU decides from the shader's code, before it runs. An <samp>if</samp> around the <samp>discard</samp> does not help, even if it is never true. So compile two shaders, one with the cut and one without, and use the first only in a view that has planes (<a href="uber-shaders.html">shader variants</a>).</p>
+</div>
+
+<h2 id="points"><span class="n">5</span>Points are kept or dropped whole</h2>
+
+<p>A point of a <a href="point-clouds.html">point cloud</a> is one measured place, drawn as a small square or disc. The size of the disc says nothing about the real object. So test the place once, and let the whole disc follow.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Large discs along a plane, each one sliced where the plane crosses it.">
+      <path d="M150,20A22,22 0 0 0 150,60ZM150,80A22,22 0 0 0 150,120Z" class="gpu"/>
+      <circle cx="96" cy="70" r="22" class="gpu"/><circle cx="50" cy="38" r="22" class="gpu"/><circle cx="50" cy="104" r="22" class="gpu"/>
+      <line x1="150" y1="4" x2="150" y2="136" class="hot"/>
+      <text x="162" y="74" class="small t-bad">half discs along the cut</text>
+    </svg>
+    <h4>Cut per pixel</h4>
+    <p>It looks like sliced coins. And every pixel of the cloud runs the test.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same discs. The ones with their centre on the kept side are drawn whole, even over the plane. One with its centre behind the plane is not drawn.">
+      <line x1="150" y1="4" x2="150" y2="136" class="hot"/>
+      <circle cx="141" cy="40" r="22" class="gpu"/><circle cx="96" cy="70" r="22" class="gpu"/><circle cx="50" cy="38" r="22" class="gpu"/><circle cx="50" cy="104" r="22" class="gpu"/>
+      <circle cx="161" cy="100" r="22" class="ghost"/>
+      <circle cx="141" cy="40" r="3" class="cpu"/><circle cx="161" cy="100" r="3" class="cpu"/><circle cx="96" cy="70" r="3" class="cpu"/><circle cx="50" cy="38" r="3" class="cpu"/><circle cx="50" cy="104" r="3" class="cpu"/>
+      <text x="172" y="38" class="small t-ok">centre kept: whole</text>
+      <text x="192" y="104" class="small">centre cut: gone</text>
+    </svg>
+    <h4>Test the centre</h4>
+    <p>One test per point, in the vertex or compute shader. No <samp>discard</samp>, and every point keeps its shape.</p>
+  </div>
+</div>
+
+<h2 id="culling"><span class="n">6</span>Skip what is all behind a plane</h2>
+
+<p>The pixel test gives the right picture, but the GPU still transforms and rasterizes what it throws away. So first ask the same question for a whole object. Put a sphere around it, with centre <var>c</var> and radius <var>r</var>, and measure the distance of the centre.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="A vertical plane that keeps its right side. A sphere of radius 30 far to the right has distance 80 and is drawn whole. One that crosses the plane has distance minus 12 and is drawn and cut per pixel. One to the left has distance minus 60, below minus its radius, and is dropped before drawing.">
+    <rect x="0" y="0" width="380" height="160" class="shade o-25"/>
+    <line x1="380" y1="0" x2="380" y2="160" class="hot"/>
+    <line x1="380" y1="20" x2="424" y2="20" class="arrow ok thick" marker-end="url(#ah-ok)"/><text x="432" y="25" class="title t-ok">n</text>
+    <circle cx="540" cy="86" r="60" class="gpu"/><circle cx="540" cy="86" r="3" class="solid"/>
+    <text x="540" y="72" class="mid title">+160</text><text x="540" y="108" class="mid small">all kept</text>
+    <circle cx="356" cy="86" r="60" class="mem"/><circle cx="356" cy="86" r="3" class="solid"/>
+    <line x1="380" y1="26" x2="380" y2="146" class="hot"/>
+    <text x="350" y="72" class="mid title">−24</text><text x="346" y="108" class="mid small">crosses</text>
+    <circle cx="170" cy="86" r="60" class="ghost"/><circle cx="170" cy="86" r="3" class="solid"/>
+    <text x="170" y="72" class="mid title">−210</text><text x="170" y="108" class="mid small">all cut</text>
+    <text x="170" y="182" class="mid small">below −60: dropped, no draw</text>
+    <text x="366" y="182" class="mid small">drawn, cut per pixel</text>
+    <text x="560" y="182" class="mid small">drawn whole</text>
+  </svg>
+  <figcaption>All three spheres have a radius of 60. This is the test of <a href="frustum-culling.html#sphere-test">frustum culling</a>, with the cut's planes added to the view's.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">drop the object when n · c + w &lt; −r, for any one plane</p>
+  <dl>
+    <dt>any one</dt><dd>one plane that takes all of the sphere is enough: the others can only take more</dd>
+    <dt>−r</dt><dd>the centre may be behind the plane while a part of the sphere is still in front of it</dd>
+  </dl>
+</div>
+
+<p>The test is <b>conservative</b>: it never drops something that shows, but it can keep something that does not. That happens at a corner, where a sphere crosses two planes and is still outside the box. It costs a draw, and the pixel test then removes every pixel.</p>
+
+<div class="legend">
+  <span><i class="gpu"></i>drawn whole</span>
+  <span><i class="mem"></i>drawn, cut per pixel</span>
+  <span><i class="bad"></i>drawn for nothing</span>
+  <span><i></i>dropped before drawing</span>
+</div>
+
+<figure class="lab" data-lab="clip-cull" data-title="How many draws does a box save?">
+  <figcaption>You look at the box from above. Drag it, turn it and change its width. Find a red sphere and follow the dashed planes: is all of it behind one of them?</figcaption>
+</figure>
+
+<h2 id="precision"><span class="n">7</span>A cut far from the origin</h2>
+
+<p>Scans often use coordinates that count from the centre of the Earth, 6370 km away. A float has a step of <b>half a metre</b> there (<a href="large-world-precision.html#steps">Floats have steps</a>). The number <var>w</var> = −<var>n</var> · <var>P</var> is as large as the coordinates, so as a float it is wrong by up to 25 cm. The places on the wall are rounded too. Together the cut can be half a metre off.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="A line from the world's origin to a camera and a plane. The plane is 6 370 000.37 metres from the origin, which a float rounds to 6 370 000.5. The camera is 12.13 metres from the plane, which a float holds to a millionth of a metre.">
+    <line x1="60" y1="96" x2="730" y2="96" class="arrow"/>
+    <path d="M330,84L340,108M342,84L352,108" class="arrow thick"/>
+    <circle cx="60" cy="96" r="7" class="solid"/><text x="60" y="124" class="mid small">world's origin</text>
+    <line x1="480" y1="56" x2="480" y2="136" class="hot"/><text x="480" y="152" class="mid small t-hot">the plane</text>
+    <circle cx="680" cy="96" r="8" class="cpu"/><text x="680" y="124" class="mid small t-cpu">camera</text>
+    <line x1="64" y1="40" x2="476" y2="40" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+    <text x="270" y="30" class="mid t-bad">6 370 000.37 m → as a float 6 370 000.50 m</text>
+    <line x1="484" y1="40" x2="676" y2="40" class="arrow ok" marker-start="url(#ah-ok)" marker-end="url(#ah-ok)"/>
+    <text x="580" y="30" class="mid t-ok">12.13 m</text>
+    <text x="270" y="60" class="mid small">float step here: 0.5 m</text>
+    <text x="580" y="60" class="mid small">float step here: 0.000 001 m</text>
+    <text x="380" y="182" class="mid small">Subtract the two large numbers as doubles on the CPU. Only the small result becomes a float.</text>
+  </svg>
+  <figcaption>The GPU then works in a space with the camera at its origin. Both the plane and the pixels are small numbers in it.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">w = n · (camera − P), in doubles, then to a float</p>
+  <p class="eq">distance = n · q + w, on the GPU</p>
+  <dl>
+    <dt>camera</dt><dd>the camera's position in the world, a double</dd>
+    <dt>w</dt><dd>the camera's own signed distance to the plane. It is small when the plane is near the camera, which is where you can see an error.</dd>
+    <dt>q</dt><dd>p − camera: the pixel's position from the camera</dd>
+  </dl>
+</div>
+
+<div class="legend">
+  <span><i class="gpu"></i>kept</span>
+  <span><i class="bad"></i>kept, but behind the plane</span>
+  <span><i class="hot"></i>the plane</span>
+</div>
+
+<figure class="lab" data-lab="clip-precision" data-title="Two ways to cut a wall of 3 metres">
+  <figcaption>Slide the plane slowly at 6370 km. The lower cut follows it. The upper one stays, then jumps by half a metre.</figcaption>
+</figure>
+
+<h2 id="inside"><span class="n">8</span>What an open cut shows</h2>
+
+<p>A mesh is a thin skin around nothing. Cut it, and you look inside. What you see there depends on the material.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A box with its front corner cut off. Through the opening you see the background, because its inner sides are not drawn.">
+      <polygon points="50,46 118,46 118,112 50,112" class="solid"/>
+      <polygon points="50,46 80,20 148,20 118,46" class="box"/>
+      <path d="M118,46L148,20L190,20V88L160,112H118Z" class="ghost"/>
+      <path d="M118,112V46L148,20" class="hot"/>
+      <text x="156" y="70" class="mid small">nothing</text>
+    </svg>
+    <h4>Single-sided</h4>
+    <p>The inner sides are back faces, and <a href="face-culling.html">face culling</a> skips them. You look straight through.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same cut box. Its inner back wall and floor show through the opening.">
+      <polygon points="50,46 118,46 118,112 50,112" class="solid"/>
+      <polygon points="50,46 80,20 148,20 118,46" class="box"/>
+      <polygon points="118,46 148,20 190,20 190,88 148,88 118,112" class="accent"/>
+      <path d="M148,20V88H190" class="arrow"/>
+      <polygon points="118,112 148,88 190,88 160,112" class="mem"/>
+      <path d="M118,112V46L148,20" class="hot"/>
+      <text x="169" y="58" class="mid small">inside</text>
+    </svg>
+    <h4>Double-sided</h4>
+    <p>The inner sides are drawn too. The object looks hollow, like a cardboard box.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same cut box with a flat face over the opening, drawn with diagonal lines.">
+      <polygon points="50,46 118,46 118,112 50,112" class="solid"/>
+      <polygon points="50,46 80,20 148,20 118,46" class="box"/>
+      <polygon points="118,46 148,20 148,88 118,112" class="cpu"/>
+      <path d="M118,64L136,30M118,82L148,28M118,100L148,46M126,106L148,66" class="arrow cpu"/>
+      <polygon points="118,46 148,20 148,88 118,112" class="hot"/>
+      <text x="160" y="70" class="small">a new face</text>
+    </svg>
+    <h4>Filled (capped)</h4>
+    <p>A flat face closes the opening, so the object looks solid. It needs more work: the renderer must find where the plane is inside the object.</p>
+  </div>
+</div>
+
+<h3>Shadows: whole or cut?</h3>
+
+<p>A cut belongs to one camera, and a shadow belongs to the light. So there are two good answers. If shadows stay <b>whole</b>, the light in a room does not change when you open its wall. If they are <b>cut</b> too, the sun falls in through the opening, as in a real model with a side taken off.</p>
+
+<h2 id="example"><span class="n">9</span>Worked example: four spheres by hand</h2>
+
+<p>First one plane, with the start values of <a href="#plane">the first lab</a>: <var>P</var> = (5, 3) and <var>n</var> = (0.6, −0.8). Its length is √(0.36 + 0.64) = 1, so it is ready to use.</p>
+
+<pre><code class="lang-text">w = −(0.6 · 5 + (−0.8) · 3) = −(3.0 − 2.4) = −0.6
+
+Q = (10, 1):  0.6 · 10 − 0.8 · 1 − 0.6 =  6.0 − 0.8 − 0.6 = +4.6   kept
+S = ( 9, 6):  0.6 ·  9 − 0.8 · 6 − 0.6 =  5.4 − 4.8 − 0.6 =  0.0   kept, just
+T = ( 2, 5):  0.6 ·  2 − 0.8 · 5 − 0.6 =  1.2 − 4.0 − 0.6 = −3.4   cut away</code></pre>
+
+<p>Now a box, with the start values of <a href="#culling">the second lab</a>. Seen from above it is 14 m wide and 8 m deep around (19, 8), so it reaches from 12 to 26 and from 4 to 12. Four spheres have a radius of 1 m. Each one gets four distances, and the smallest decides:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Sphere, centre</th><th>Left<br>x − 12</th><th>Right<br>26 − x</th><th>Bottom<br>y − 4</th><th>Top<br>12 − y</th><th>Smallest</th><th>Result</th></tr>
+  <tr><td><b>A</b> (15, 9)</td><td>3</td><td>11</td><td>5</td><td>3</td><td>3</td><td><b class="c-gpu">whole</b>: 3 ≥ 1</td></tr>
+  <tr><td><b>B</b> (26.5, 8)</td><td>14.5</td><td>−0.5</td><td>4</td><td>4</td><td>−0.5</td><td><b class="c-mem">cut per pixel</b>: between −1 and 1</td></tr>
+  <tr><td><b>C</b> (29.5, 8)</td><td>17.5</td><td>−3.5</td><td>4</td><td>4</td><td>−3.5</td><td><b>dropped</b>: −3.5 &lt; −1</td></tr>
+  <tr><td><b>D</b> (26.8, 12.8)</td><td>14.8</td><td>−0.8</td><td>8.8</td><td>−0.8</td><td>−0.8</td><td><b class="c-bad">drawn for nothing</b></td></tr>
+</table>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 -24 760 274" role="img" aria-label="The box's upper right corner at 26, 12. Sphere D has its centre 0.8 beyond the right side and 0.8 above the top side. Each of these is less than its radius of 1. The straight distance to the corner is 1.13, more than the radius, so the sphere does not touch the box.">
+    <rect x="0" y="130" width="260" height="120" class="ok"/>
+    <path d="M260,250V-24M0,130H440" class="dashed"/>
+    <path d="M260,250V130H0" class="hot"/>
+    <text x="20" y="200" class="small">inside the box</text>
+    <text x="268" y="240" class="small t-hot">right side, x = 26</text>
+    <text x="8" y="122" class="small t-hot">top side, y = 12</text>
+    <circle cx="324" cy="66" r="80" class="bad"/>
+    <text x="336" y="56" class="title">D</text>
+    <line x1="260" y1="66" x2="320" y2="66" class="arrow" marker-end="url(#ah)"/><text x="290" y="58" class="mid small">0.8</text>
+    <line x1="324" y1="130" x2="324" y2="70" class="arrow" marker-end="url(#ah)"/><text x="332" y="106" class="small">0.8</text>
+    <line x1="260" y1="130" x2="321" y2="69" class="arrow bad thick"/>
+    <circle cx="324" cy="66" r="4" class="solid"/><circle cx="260" cy="130" r="4" class="solid"/>
+    <text x="470" y="58" class="title">Each plane alone:</text>
+    <text x="470" y="78" class="small">0.8 behind it, less than the radius 1 → keep</text>
+    <text x="470" y="118" class="title">The corner:</text>
+    <text x="470" y="138" class="small">√(0.8² + 0.8²) = 1.13, more than the radius</text>
+    <text x="470" y="154" class="small">→ the sphere does not touch the box</text>
+  </svg>
+  <figcaption>No plane has all of D behind it, so D is drawn. Then the pixel test removes every pixel of it.</figcaption>
+</figure>
+
+<p>In the lab the box leaves 21 of 72 spheres to draw, so culling saves 71 % of the draws. One of the 21 is D.</p>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An empty picture with a box outline. All arrows of its sides point to the outside.">
+      <rect x="70" y="35" width="100" height="60" class="ghost"/>
+      <line x1="120" y1="35" x2="120" y2="10" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="120" y1="95" x2="120" y2="120" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="70" y1="65" x2="36" y2="65" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="170" y1="65" x2="204" y2="65" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <text x="120" y="69" class="mid small">all gone</text>
+    </svg>
+    <h4>Nothing is drawn</h4>
+    <p>The box's normals point to the outside, or two planes face away from each other. No point is on the kept side of all.</p>
+    <p class="cost"><b>Fix:</b> turn the normals to the inside.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A plane, and a cut edge that is some distance beside it.">
+      <rect x="130" y="24" width="100" height="82" class="gpu"/>
+      <rect x="96" y="24" width="34" height="82" class="bad"/>
+      <line x1="130" y1="10" x2="130" y2="120" class="hot"/>
+      <text x="136" y="18" class="small t-hot">the plane</text>
+      <text x="88" y="70" class="end small t-bad">the cut</text>
+    </svg>
+    <h4>The cut is beside its plane, or jumps</h4>
+    <p>The plane's number <var>w</var> was made from large world coordinates as floats.</p>
+    <p class="cost"><b>Fix:</b> measure from the camera, in doubles (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An object near the plane is gone completely, although half of it is on the kept side.">
+      <line x1="110" y1="8" x2="110" y2="122" class="hot"/>
+      <line x1="110" y1="22" x2="140" y2="22" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <circle cx="104" cy="72" r="34" class="ghost"/>
+      <text x="150" y="76" class="small t-bad">missing half</text>
+    </svg>
+    <h4>Objects vanish at the plane</h4>
+    <p>Culling tests the centre only, or compares a radius with a number that is no distance, because <var>n</var> does not have the length 1.</p>
+    <p class="cost"><b>Fix:</b> normalize <var>n</var>, and drop below −<var>r</var>, not below 0.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A smooth outline of an object with a cut edge that looks like stairs.">
+      <path d="M40,116V30H130V44H122V58H114V72H106V86H98V100H90V116Z" class="gpu"/>
+      <path d="M130,30V44H122V58H114V72H106V86H98V100H90V116" class="arrow bad thick"/>
+      <text x="140" y="80" class="small t-bad">steps</text>
+    </svg>
+    <h4>The cut's edge has steps, in spite of MSAA</h4>
+    <p>A <samp>discard</samp> takes a pixel with all its samples.</p>
+    <p class="cost"><b>Fix:</b> <a href="taa.html">TAA</a>, which moves the pixels' centres a little each frame, or clip distances.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A mouse pointer over the opening of a cut wall. The answer is the wall that is no longer drawn, not the chair behind it.">
+      <path d="M20,20H90V110H20ZM170,20H226V110H170Z" class="solid"/>
+      <rect x="90" y="20" width="80" height="90" class="ghost"/>
+      <path d="M118,104V66M118,86H142V104" class="arrow cpu thick"/>
+      <polygon points="126,52 126,72 131,67 135,76 139,74 135,65 142,65" class="hot"/>
+      <text x="130" y="40" class="mid small t-bad">"wall"</text>
+    </svg>
+    <h4>A click hits something you cannot see</h4>
+    <p><a href="picking.html">Picking</a> or measuring does not know the cut.</p>
+    <p class="cost"><b>Fix:</b> run the same test there, with the same planes.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A tool has a box cut (six planes). A user adds one more plane, and hopes that it brings back a tower outside the box. Can it?</summary>
+  <p>No. A point must be on the kept side of every plane, so each new plane can only take more away. To show the tower too, the tool needs a larger box, or a second group of planes with the rule "kept by one group or the other".</p>
+</details>
+
+<details class="quiz">
+  <summary>One mesh is a whole city, 5 km wide. You cut out one house with a box. The picture is right, but the frame is as slow as before. Why?</summary>
+  <p>The city's bounding sphere crosses the box, so culling cannot drop it. The GPU transforms and rasterizes the whole city and throws nearly every pixel away. Split the mesh into parts, such as one per house, and most of them are dropped before drawing.</p>
+</details>
+
+<details class="quiz">
+  <summary>A normal of (0, 0, 10) is used without dividing it by its length. The cut in the picture is still in the right place. What does go wrong?</summary>
+  <p>The number is ten times the distance, and its sign is still right, so the pixel test works. Culling compares the number with the radius. An object of radius 5 whose centre is 1 m behind the plane gets −10, which is below −5, so it is dropped, although almost half of it should show.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>The planes belong to a camera. <code>Renderer::setCameraClipPlanes</code> takes a <code>ClipPlanes</code> with up to <code>MAX_CLIP_PLANES</code> (8) of them, and <code>makeClipBox</code> makes the six of a box, turned or not. Every shaded view of that camera is cut from the next frame on.</p>
+
+<pre><code>rasm::ClipPlanes clip = rasm::makeClipBox(center, glm::dvec3(10.0, 5.0, 10.0));
+clip.planes[clip.count++] = {.point = center, .normal = glm::vec3(1.0f, 0.0f, 0.0f)};
+engine.setCameraClipPlanes(camera, clip);</code></pre>
+
+<div class="legend">
+  <span><i class="cpu"></i>CPU</span>
+  <span><i class="mem"></i>buffer</span>
+  <span><i class="gpu"></i>GPU passes</span>
+  <span><i class="shader"></i>shader functions</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 372" role="img" aria-label="The application calls setCameraClipPlanes, which checks and keeps the planes. Each frame prepareSceneView calls writeClipPlanes, which subtracts in doubles and writes each plane as four floats into the view's SceneData. On the GPU the Cull pass drops whole draws with isSphereClipped, the points test their centre with the same function, the mesh shaders of a view with planes discard pixels with isClipped, and a pick runs the same test. A shadow map's view has a plane count of 0.">
+    <text x="20" y="22" class="title t-cpu">CPU</text>
+    <rect x="20" y="32" width="210" height="62" rx="6" class="cpu"/>
+    <text x="125" y="54" class="mid mono small">setCameraClipPlanes</text>
+    <text x="125" y="70" class="mid small">checks them, keeps them</text>
+    <text x="125" y="84" class="mid small">with the camera</text>
+    <line x1="230" y1="63" x2="268" y2="63" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="270" y="32" width="220" height="62" rx="6" class="cpu"/>
+    <text x="380" y="54" class="mid mono small">writeClipPlanes</text>
+    <text x="380" y="70" class="mid small">each frame and view, in doubles:</text>
+    <text x="380" y="84" class="mid small">w = n · (camera − point)</text>
+    <line x1="490" y1="63" x2="528" y2="63" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="530" y="32" width="210" height="62" rx="6" class="mem"/>
+    <text x="635" y="54" class="mid mono small">SceneData::clipPlanes</text>
+    <text x="635" y="70" class="mid small">(n, w) as four floats each,</text>
+    <text x="635" y="84" class="mid small">and clipPlaneCount</text>
+
+    <path d="M635,94V124H104V148" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M288,124V148" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M472,124V148" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <path d="M634,124H656V148" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="20" y="116" class="title t-gpu">GPU</text>
+
+    <rect x="20" y="150" width="168" height="54" rx="6" class="gpu"/>
+    <text x="104" y="172" class="mid title">Cull</text><text x="104" y="190" class="mid small">whole draws, all kinds</text>
+    <rect x="204" y="150" width="168" height="54" rx="6" class="gpu"/>
+    <text x="288" y="172" class="mid title">Points</text><text x="288" y="190" class="mid small">compute and triangles</text>
+    <rect x="388" y="150" width="168" height="54" rx="6" class="gpu"/>
+    <text x="472" y="172" class="mid title">Meshes</text><text x="472" y="190" class="mid small">the RASM_CLIP shaders</text>
+    <rect x="572" y="150" width="168" height="54" rx="6" class="gpu"/>
+    <text x="656" y="172" class="mid title">Pick</text><text x="656" y="190" class="mid small">what is under the mouse</text>
+
+    <path d="M104,204V228M288,204V228M472,204V228M656,204V228" class="arrow"/>
+    <rect x="20" y="230" width="168" height="62" rx="31" class="shader"/>
+    <text x="104" y="256" class="mid mono small">isSphereClipped</text><text x="104" y="274" class="mid small">sphere of the draw</text>
+    <rect x="204" y="230" width="168" height="62" rx="31" class="shader"/>
+    <text x="288" y="256" class="mid mono small">isSphereClipped</text><text x="288" y="274" class="mid small">centre, radius 0</text>
+    <rect x="388" y="230" width="168" height="62" rx="31" class="shader"/>
+    <text x="472" y="256" class="mid mono small">isClipped</text><text x="472" y="274" class="mid small">pixel → discard</text>
+    <rect x="572" y="230" width="168" height="62" rx="31" class="shader"/>
+    <text x="656" y="256" class="mid small">the same tests</text><text x="656" y="274" class="mid small">as in the picture</text>
+
+    <text x="20" y="324" class="small">Each test first looks at the material: with Material::clipped = false nothing of it is cut.</text>
+    <text x="20" y="344" class="small">A shadow map's view gets no planes, so its count is 0 and shadows stay whole.</text>
+    <text x="20" y="364" class="small">A view with no planes draws with the shaders without a discard. Its culling reads one more number per draw.</text>
+  </svg>
+  <figcaption>A mesh that <a href="meshlets.html">meshlets</a> draw is culled by the cut as a whole. Its single meshlets are tested against the view only.</figcaption>
+</figure>
+
+<h3>What RASM chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Rule</td><td>Kept by every plane, so one convex region. There is no second rule, and no groups of planes.</td></tr>
+  <tr><td>A plane</td><td><code>ClipPlane</code>: a point in doubles and a normal of any length above 0. A plane that is not finite, or has no direction, is refused: <code>setCameraClipPlanes</code> returns false and the camera keeps the planes it had.</td></tr>
+  <tr><td>Meshes</td><td>A <samp>discard</samp> in <code>fragMain</code>, before any texture is read. RASM's shaders are written in Slang. Its clip distances work on Vulkan, are refused for WebGPU, and come out unusable for Metal. One way that works on every backend is less code, and gives the same picture on all.</td></tr>
+  <tr><td>Its cost</td><td>Only a view with planes pays: <code>SceneView::clipped</code> picks other pipelines, which <code>getSurfaceDefines</code> compiles with <code>RASM_CLIP</code>. Their shaders go to the <a href="shader-warmup.html">shader workers</a> when a camera gets its first planes (<code>warmClipPipelines</code>), not at every start.</td></tr>
+  <tr><td>Points</td><td>By the centre, in the vertex shader (<code>points.slang</code>) and in the compute path (<code>pointRaster.slang</code>). Neither needs a second shader.</td></tr>
+  <tr><td>Map vectors</td><td>A line is cut by its centre line, a marker or a label is kept or dropped by its anchor, and a polygon is cut per pixel.</td></tr>
+  <tr><td>The inside</td><td>Open. Set <code>Material::doubleSided</code> to see the inner sides. Filled cuts do not exist yet.</td></tr>
+  <tr><td>Never cut</td><td>Shadows, the sky, the <a href="reference-grid.html">reference grid</a>, particles, and every material with <code>clipped</code> set to false.</td></tr>
+</table>
+</div>
+
+<h3>The scan viewer</h3>
+
+<p>The viewer (<code>apps/viewer</code>) offers a box and one plane, seven planes at most. The box stands upright and turns like a compass. Its sides have handles to drag. The map under the scan is made with <code>clipped</code> = false, so you still see where the cut piece lies. A streamed scan saves memory too: <code>ScanView</code> does not load a node of the <a href="point-octree.html">octree</a> that is all cut away. It asks <code>isCutAway</code>, the sphere test of section 6 on the CPU.</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The API</td><td><code>ClipPlane</code>, <code>ClipPlanes</code>, <code>makeClipBox</code> in <code>include/rasm/clipPlanes.h</code>; <code>setCameraClipPlanes</code> in <code>src/scene/camera.cpp</code></td></tr>
+  <tr><td>Checks, and the four floats</td><td><code>checkClipPlanes</code>, <code>writeClipPlanes</code> in <code>src/renderer/clipPlanes.cpp</code></td></tr>
+  <tr><td>The two tests</td><td><code>isClipped</code>, <code>isSphereClipped</code> in <code>shaders/lib/clipPlanes.slang</code></td></tr>
+  <tr><td>Who runs them</td><td><code>countMain</code> in <code>shaders/passes/cull.slang</code>; <code>fragMain</code> and <code>pickMain</code> in <code>shaders/passes/rasm.slang</code>; <code>shaders/passes/points.slang</code>, <code>shaders/passes/pointRaster.slang</code></td></tr>
+  <tr><td>The shader variants</td><td><code>getSurfaceDefines</code> in <code>src/renderer/gpuScene.cpp</code>, <code>listClipShaders</code> in <code>src/renderer/pipelineWarmup.cpp</code></td></tr>
+  <tr><td>The viewer's cut</td><td><code>apps/viewer/cut.cpp</code> (the math), <code>apps/viewer/cutControls.cpp</code> (the panel and the handles)</td></tr>
+  <tr><td>Tests</td><td><code>tests/clipPlaneTests.cpp</code>, <code>tests/viewer/cutTests.cpp</code>, and the <samp>clip</samp> images of <code>tests/image/imageTests.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Never make <var>w</var> from floats. <code>writeClipPlanes</code> subtracts the point from the camera's position in doubles first.</li>
+    <li>The normals in <code>SceneData</code> have the length 1. Culling compares their distances with a radius.</li>
+    <li>A new pass that draws surfaces, or answers a question about them, runs the same test and respects <code>MATERIAL_UNCLIPPED</code>.</li>
+    <li>The <samp>discard</samp> stays behind <code>RASM_CLIP</code>. A view without planes must not pay for it.</li>
+    <li>The shaders read the number of planes once, before the loop. Read in the loop's condition, it hung the GPU on Metal.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html">Fixed-function vertex post-processing</a>: how clip distances cut a primitive, and cull distances drop one.</li>
+  <li>Microsoft, <a href="https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics">HLSL semantics</a>: <samp>SV_ClipDistance</samp>.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/WGSL/">WebGPU Shading Language</a>: <samp>clip_distances</samp>, an optional feature with at most 8 values.</li>
+  <li>Matt Pettineo, <a href="https://therealmjp.github.io/posts/to-earlyz-or-not-to-earlyz/">To Early-Z, or Not To Early-Z</a>: what a <samp>discard</samp> does to the depth test, measured.</li>
+  <li>three.js, <a href="https://threejs.org/docs/pages/Material.html">Material</a>: <samp>clipIntersection</samp> is the second rule of section 3, and <samp>clipShadows</samp> the choice of section 8.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

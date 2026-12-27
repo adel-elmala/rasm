@@ -123,6 +123,28 @@ TEST_CASE("a shader pack gives back each shader with its layouts, and the same s
     CHECK(all[0].entryPoint == "main");
 }
 
+TEST_CASE("equal shaders are in the pack once, and each is found")
+{
+    PackFolder folder;
+    std::vector<rasm::PackedShader> one = {makeShader(3, "rasm.vert.slang", 1)};
+    one[0].shader.code.assign(10000, 9);
+    std::vector<rasm::PackedShader> two = {one[0], makeShader(5, "rasm.vert.slang", 2), makeShader(7, "rasm.vert.slang", 1)};
+    two[2].shader = one[0].shader;
+    REQUIRE(rasm::writeShaderPack(folder.root / "one.rpak", rasm::ShaderCompiler::Target::SPIRV, "slang 1", "RASM test", one));
+    REQUIRE(rasm::writeShaderPack(folder.root / "two.rpak", rasm::ShaderCompiler::Target::SPIRV, "slang 1", "RASM test", two));
+    CHECK(fs::file_size(folder.root / "two.rpak") < fs::file_size(folder.root / "one.rpak") + 1000);
+    rasm::ShaderPack pack;
+    std::string error;
+    REQUIRE(pack.open(folder.root / "two.rpak", error));
+    CHECK(pack.getCount() == 3);
+    rasm::CachedShader shader;
+    for (const rasm::PackedShader &packed : two)
+    {
+        REQUIRE(pack.find(packed.key, shader));
+        CHECK(shader.code == packed.shader.code);
+    }
+}
+
 TEST_CASE("a damaged shader pack is not used")
 {
     PackFolder folder;
@@ -212,7 +234,12 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(config, motion, shaderCaps, requests);
+            {
+                rasm::listDebugShaders(config, motion, false, shaderCaps, requests);
+                rasm::listDebugShaders(config, motion, true, shaderCaps, requests);
+            }
+            for (uint32_t kind = 0; kind < 8; ++kind)
+                rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
@@ -246,7 +273,12 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(config, motion, shaderCaps, requests);
+            {
+                rasm::listDebugShaders(config, motion, false, shaderCaps, requests);
+                rasm::listDebugShaders(config, motion, true, shaderCaps, requests);
+            }
+            for (uint32_t kind = 0; kind < 8; ++kind)
+                rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
                 CHECK(packed.count(request.outputPath + "|" + request.entryPoint + "|" + request.source) == 1);
         }
@@ -344,7 +376,8 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
         const rasm::ShaderCaps caps = {.meshShaders = true, .bufferInt64Atomics = true, .independentBlend = true, .sampleRateShading = true, .encodedSwapchain = true};
         std::vector<rasm::ShaderCompiler::Request> requests;
         rasm::listWarmupShaders(config, caps, requests);
-        rasm::listDebugShaders(config, true, caps, requests);
+        rasm::listDebugShaders(config, true, false, caps, requests);
+        rasm::listDebugShaders(config, true, true, caps, requests);
         for (const rasm::ShaderCompiler::Request &request : requests)
         {
             // Without the files a request's source is only its defines.

@@ -64,6 +64,7 @@ namespace
         material.material.alphaMode = AlphaMode::MASK;
         material.material.alphaCutoff = 0.33f;
         material.material.blendMethod = BlendMethod::WEIGHTED;
+        material.material.clipped = false;
         material.material.doubleSided = true;
         material.textures[0] = 0;
         material.textures[3] = 1;
@@ -114,6 +115,7 @@ namespace
         perspective.grid.enabled = true;
         perspective.grid.cellSize = 0.125;
         perspective.grid.subdivisions = 4;
+        perspective.clipPlanes = makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0));
         data.cameras.push_back(perspective);
         SceneFileCamera orthographic;
         orthographic.projection = {.type = CameraProjection::Type::ORTHOGRAPHIC, .orthographic = {.left = -2.0f, .right = 2.0f, .bottom = -1.0f, .top = 1.0f, .nearZ = 0.5f, .farZ = 50.0f}};
@@ -201,6 +203,9 @@ TEST_CASE("scene file: write, parse and write again gives the same bytes and the
     CHECK(parsed.textures[1].format == Format::R8G8B8A8_UNORM);
     CHECK(parsed.cameras[0].controller.trackBall.style == CameraController::OrbitStyle::ARCBALL);
     CHECK(parsed.cameras[0].grid.cellSize == 0.125);
+    CHECK(parsed.cameras[0].clipPlanes == makeClipBox(glm::dvec3(6370000.25, 0.1, -3.0), glm::dvec3(1.0, 2.0, 3.0)));
+    CHECK(parsed.cameras[1].clipPlanes.count == 0);
+    CHECK_FALSE(parsed.materials[0].material.clipped);
     CHECK(parsed.cameras[1].projection.type == CameraProjection::Type::ORTHOGRAPHIC);
     CHECK(parsed.cameras[1].controller.type == CameraController::Type::FREE_FLY);
     CHECK(parsed.lights[1].type == LightType::SPOT);
@@ -413,6 +418,8 @@ TEST_CASE("scene file: a malformed or hostile file fails with an error that says
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"bloomStrength": 2}]})", "bloomStrength"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"projection": {"type": "FISHEYE"}}]})", "cameras[0].projection.type"},
         {R"({"format": "rasm-scene", "version": 1, "cameras": [{"grid": {"subdivisions": -2}}]})", "cameras[0].grid.subdivisions"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{"normal": [0, 0, 0]}]}]})", "cameras[0].clipPlanes.normal"},
+        {R"({"format": "rasm-scene", "version": 1, "cameras": [{"clipPlanes": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}]})", "cameras[0].clipPlanes"},
         {R"({"format": "rasm-scene", "version": 1, "lights": [{"type": "AREA"}]})", "lights[0].type"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"intensity": -1}})", "environment.intensity"},
         {R"({"format": "rasm-scene", "version": 1, "environment": {"path": "../sky.hdr"}})", "environment.path"},

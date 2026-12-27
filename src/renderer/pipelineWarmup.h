@@ -13,6 +13,8 @@ namespace rasm
     constexpr const char*       EXPORT_VIEW_DEFINE      = "#define RASM_EXPORT_VIEW 1\n";
     // The opaque and MASK pipelines of a view whose scene has decals: only they pay for the decal loop.
     constexpr const char*       DECALS_DEFINE           = "#define RASM_DECALS 1\n";
+    // The rasm.slang pipelines of a view whose camera has clip planes: their discard costs the early depth test.
+    constexpr const char*       CLIP_DEFINE             = "#define RASM_CLIP 1\n";
     // Put before a mesh pipeline's source for its pixel shader: a wave of it may shade triangles of several meshlets, so
     // several draws and materials, and it reads the textures with non-uniform indices (gpuPtr.slang's getTexture).
     constexpr const char*       MESH_PIXELS_DEFINE      = "#define RASM_MESH_PIXELS 1\n";
@@ -32,7 +34,9 @@ namespace rasm
     void                        listWarmupShaders(const RendererConfig& config, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listSceneShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
                                                  std::vector<ShaderCompiler::Request>& requests);
-    void                        listDebugShaders(const RendererConfig& config, bool motion, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
+    void                        listClipShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
+                                                std::vector<ShaderCompiler::Request>& requests);
+    void                        listDebugShaders(const RendererConfig& config, bool motion, bool clipped, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listPackShaders(const std::string& shaderDir, ShaderCompiler::Target target, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on

@@ -321,6 +321,7 @@ namespace rasm
             putEnumKey(out, first, "alphaMode", ALPHA_MODES, std::size(ALPHA_MODES), static_cast<uint32_t>(material.alphaMode));
             putFloatKey(out, first, "alphaCutoff", material.alphaCutoff);
             putEnumKey(out, first, "blendMethod", BLEND_METHODS, std::size(BLEND_METHODS), static_cast<uint32_t>(material.blendMethod));
+            putBoolKey(out, first, "clipped", material.clipped);
             // A slot is written when it samples a texture or has a texture coordinate set or a transform of its own.
             putKey(out, first, "textures");
             out += '{';
@@ -645,6 +646,20 @@ namespace rasm
                 putVec4Key(out, firstField, "zAxisColor", grid.zAxisColor);
                 putFloatKey(out, firstField, "fadeDistance", grid.fadeDistance);
                 out += '}';
+            }
+            if (camera.clipPlanes.count > 0)
+            {
+                putKey(out, first, "clipPlanes");
+                out += '[';
+                for (uint32_t i = 0; i < camera.clipPlanes.count; ++i)
+                {
+                    firstField = true;
+                    out += i == 0 ? "{" : ", {";
+                    putDvec3Key(out, firstField, "point", camera.clipPlanes.planes[i].point);
+                    putVec3Key(out, firstField, "normal", camera.clipPlanes.planes[i].normal);
+                    out += '}';
+                }
+                out += ']';
             }
             out += '}';
         }
@@ -1106,7 +1121,7 @@ namespace rasm
                 !readOptional(object, reader, "emissiveStrength", params[static_cast<uint32_t>(PbrParam::EMISSIVE_STRENGTH)]) ||
                 !readOptional(object, reader, "doubleSided", material.doubleSided) || !readOptionalEnum(object, reader, "alphaMode", ALPHA_MODES, std::size(ALPHA_MODES), alphaMode) ||
                 !readOptional(object, reader, "alphaCutoff", material.alphaCutoff) ||
-                !readOptionalEnum(object, reader, "blendMethod", BLEND_METHODS, std::size(BLEND_METHODS), blendMethod))
+                !readOptionalEnum(object, reader, "blendMethod", BLEND_METHODS, std::size(BLEND_METHODS), blendMethod) || !readOptional(object, reader, "clipped", material.clipped))
                 return false;
             material.type = static_cast<MaterialType>(type);
             material.alphaMode = static_cast<AlphaMode>(alphaMode);
@@ -1382,6 +1397,29 @@ namespace rasm
             return true;
         }
 
+        bool readClipPlanes(const Json &object, Reader &reader, ClipPlanes &clip)
+        {
+            const Json *list = find(object, "clipPlanes");
+            if (list == nullptr)
+                return true;
+            if (!list->is_array() || list->size() > MAX_CLIP_PLANES)
+                return fail(reader, "clipPlanes", fmt::format("expected an array of at most {} planes", MAX_CLIP_PLANES));
+            reader.group = "clipPlanes";
+            for (const Json &plane : *list)
+            {
+                ClipPlane &out = clip.planes[clip.count];
+                if (!plane.is_object())
+                    return fail(reader, nullptr, "expected an object");
+                if (!readOptional(plane, reader, "point", out.point) || !readOptional(plane, reader, "normal", out.normal))
+                    return false;
+                if (out.normal == glm::vec3(0.0f))
+                    return fail(reader, "normal", "must not be 0");
+                ++clip.count;
+            }
+            reader.group = nullptr;
+            return true;
+        }
+
         bool readCamera(const Json &object, Reader &reader, SceneFileCamera &camera)
         {
             const Json *projection = nullptr;
@@ -1391,7 +1429,7 @@ namespace rasm
                 !readTransform(object, reader, camera.transform) || !readObject(object, reader, "controller", controller) ||
                 (controller != nullptr && !readController(*controller, reader, camera.controller)) || !readOptional(object, reader, "exposure", camera.exposure) ||
                 !readOptional(object, reader, "bloomStrength", camera.bloomStrength) || !readObject(object, reader, "grid", grid) ||
-                (grid != nullptr && !readGrid(*grid, reader, camera.grid)))
+                (grid != nullptr && !readGrid(*grid, reader, camera.grid)) || !readClipPlanes(object, reader, camera.clipPlanes))
                 return false;
             camera.hasController = controller != nullptr;
             if (!(camera.exposure > 0.0f))

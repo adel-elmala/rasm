@@ -537,6 +537,8 @@
   <p>Under a mirroring transform the "front-facing" flag reports the authored front as "back". A shader that also handles mirrors must combine the flag with the sign of the determinant.</p>
 </div>
 
+<p>A closed object needs this too when a <a href="clipping-planes.html#inside">clipping plane</a> cuts it open: through the opening you see its back faces, or nothing.</p>
+
 <h2 id="pipeline"><span class="n">7</span>Where culling sits in the pipeline</h2>
 
 <figure class="diagram">

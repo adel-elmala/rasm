@@ -375,7 +375,8 @@ namespace rasm
                                     .controller = camera.rig.controller,
                                     .exposure = camera.exposure,
                                     .bloomStrength = camera.bloomStrength,
-                                    .grid = camera.grid});
+                                    .grid = camera.grid,
+                                    .clipPlanes = camera.clipPlanes});
         }
 
         const std::vector<uint16_t> &lightScenes = renderer.gpuLights->lightScenes;
@@ -556,6 +557,7 @@ namespace rasm
             updated.alphaMode = values.alphaMode;
             updated.alphaCutoff = values.alphaCutoff;
             updated.blendMethod = values.blendMethod;
+            updated.clipped = values.clipped;
             renderer.updateMaterial(material, updated);
         }
 
@@ -664,6 +666,11 @@ namespace rasm
             if (saved.grid != Grid{} && !renderer.setCameraGrid(camera, saved.grid))
             {
                 error = fmt::format("camera {}'s grid is not valid", i);
+                return false;
+            }
+            if (saved.clipPlanes.count > 0 && !renderer.setCameraClipPlanes(camera, saved.clipPlanes))
+            {
+                error = fmt::format("camera {}'s clip planes are not valid", i);
                 return false;
             }
             renderer.addCameraToScene(loaded.scene, camera);

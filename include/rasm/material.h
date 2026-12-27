@@ -176,6 +176,7 @@ namespace rasm
         AlphaMode        alphaMode{};
         float            alphaCutoff  = 0.5f;
         BlendMethod      blendMethod  = BlendMethod::SORTED;  // BLEND only; a GLYPHS material is always WEIGHTED, a VECTOR one SORTED
+        bool             clipped      = true;       // cut by the camera's clip planes; false: always whole (a map under a cut scan)
         TerrainMaterial  terrain      = {};         // TERRAIN only; textures[ALBEDO] is the imagery, textureTransforms[ALBEDO] its part of the image
         VectorMaterial   vector       = {};         // VECTOR only; textures[ALBEDO] is a points' icon atlas
         PointMaterial    points       = {};         // POINTS only

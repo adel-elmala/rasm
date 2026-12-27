@@ -69,6 +69,7 @@ namespace rasm
         float                       exposure        = 1.0f;
         float                       bloomStrength   = 0.04f;
         Grid                        grid            = {};
+        ClipPlanes                  clipPlanes      = {};
     };
 
     // An emitter by its desc: its texture and parent by their index in the file, its MESH triangles in it. Its particles

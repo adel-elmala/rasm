@@ -42,8 +42,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "google-chrome-stable", "chromium",
           r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 
-# The top left of the viewer's picture, which is not compared: its panel has other words in a page. The scan stays below.
-PANEL = (330, 300)
+# The top left of the viewer's picture, which is not compared: its panel has other words, and one line more, in a page.
+PANEL = (330, 360)
 
 # Before the page's script: WebGPU's errors, and the console's text.
 HEAD = """<script>
@@ -256,6 +256,7 @@ def main():
     parser.add_argument("--scan", type=pathlib.Path, help="for rasm_viewer: a LAS or LAZ file; without --pick a COPC one")
     parser.add_argument("--pick", action="store_true", help="the page gets the scan as a file the user picked, not from an address")
     parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
+    parser.add_argument("--cut", choices=["box", "plane"], help="for rasm_viewer: cut the scan with this")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
@@ -276,8 +277,8 @@ def main():
     args.max_pixels = (1.5 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
     if viewer != (args.scan is not None):
         sys.exit("rasm_viewer needs --scan, and only it takes one.")
-    if args.color and not viewer:
-        sys.exit("Only rasm_viewer takes --color.")
+    if (args.color or args.cut) and not viewer:
+        sys.exit("Only rasm_viewer takes --color and --cut.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
@@ -290,6 +291,8 @@ def main():
             flags += [flag, f"http://localhost:{server.server_address[1]}/{kind}/{{z}}/{{x}}/{{y}}.png"]
         if args.color:
             flags += ["--color", args.color]
+        if args.cut:
+            flags += ["--cut", args.cut]
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:

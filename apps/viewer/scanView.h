@@ -52,6 +52,7 @@ namespace viewer
         std::vector<Node>                   nodes;                          // the octree's, by index
         std::vector<uint32_t>               nodeOfTile;                     // by TileHandle::index
         std::vector<rasm::TileHandle>       wanted;
+        rasm::ClipPlanes                    clip;                           // the last update's camera's: a node all cut away is not wanted
         std::vector<uint32_t>               wantedNodes;
         uint32_t                            updates         = 0;
         uint64_t                            drawnPoints     = 0;

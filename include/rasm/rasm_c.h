@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    36
+#define RASM_C_API_VERSION_MINOR    37
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -523,6 +523,8 @@ typedef struct rasm_material_desc
     rasm_blend_method               blend_method;                              /* 1.15: BLEND only; SORTED by default */
     uint32_t                        reserved;                                  /* not read: an older caller's size counts it as padding */
     uint32_t                        point_scalar;                              /* 1.36: POINTS colored by SCALAR: which of a point's scalars; 0 by default */
+    uint32_t                        reserved_2;                                /* not read, as reserved */
+    rasm_bool                       clipped;                                   /* 1.37: cut by a camera's clip planes; true by default */
 } rasm_material_desc;
 
 typedef struct rasm_texture_desc
@@ -2456,6 +2458,25 @@ RASM_C_API rasm_result      RASM_CALL rasm_set_receives_decals(rasm_renderer* re
 RASM_C_API rasm_result      RASM_CALL rasm_get_receives_decals(rasm_renderer* renderer, rasm_entity entity, rasm_bool* receives);
 /* The decals a scene file made, in the file's order. */
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_decals(const rasm_loaded_scene* loaded, rasm_decal* decals, uint32_t capacity);
+
+/* Added in 1.37: clip planes (both libraries). Every shaded view of a camera, and its picks, keep only what lies on the
+ * side each plane's normal points to, so the planes together keep one convex region. A mesh is cut at the pixel, a point
+ * or a label is kept or dropped whole, by its center or its anchor. Shadows, particles, the sky and the grid are not
+ * cut, and rasm_material_desc's clipped takes a material out of it. rasm_set_camera_clip_planes with count 0 cuts nothing (planes may then be NULL); a plane that is not finite or
+ * whose normal is 0 is RASM_ERROR_INVALID_ARGUMENT, and the camera keeps the planes it had. rasm_get_camera_clip_planes
+ * returns how many the camera has and writes at most capacity of them. rasm_make_clip_box writes the six planes that
+ * keep the inside of a box: half_size along its own X, Y and Z from center. */
+#define RASM_MAX_CLIP_PLANES            8
+
+typedef struct rasm_clip_plane
+{
+    rasm_dvec3                      point;                                     /* world: any point of the plane */
+    rasm_vec3                       normal;                                    /* toward the side that is kept; its length does not matter, but for 0 */
+} rasm_clip_plane;
+
+RASM_C_API rasm_result      RASM_CALL rasm_set_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, const rasm_clip_plane* planes, uint32_t count);
+RASM_C_API uint32_t         RASM_CALL rasm_get_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, rasm_clip_plane* planes, uint32_t capacity);
+RASM_C_API rasm_result      RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm_dvec3 half_size, rasm_quat orientation, rasm_clip_plane planes[6]);
 
 #ifdef __cplusplus
 }

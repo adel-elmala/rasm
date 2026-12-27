@@ -13,6 +13,7 @@
 #include <map>
 #include <numeric>
 #include <system_error>
+#include <utility>
 
 namespace rasm
 {
@@ -233,21 +234,28 @@ namespace rasm
         for (const auto &[name, layout] : layouts)
             encodeCachedShader(layout, index);
         index.putNumber(static_cast<uint32_t>(shaders.size()));
-        uint64_t offset = 0;
+        // Equal shaders are stored once: a define that only changes the pixel shader leaves its vertex shader the same.
+        std::map<uint64_t, std::pair<size_t, uint64_t>> stored; // by checksum: the first shader with it, and its offset
+        uint64_t end = 0;
         for (size_t i = 0; i < shaders.size(); ++i)
         {
             encodeCachedShader(shaders[i].shader, payloads[i]);
-            const std::vector<uint8_t> &bytes = payloads[i].bytes;
+            std::vector<uint8_t> &bytes = payloads[i].bytes;
+            const uint64_t sum = checksum(bytes.data(), bytes.size());
+            const auto [first, isNew] = stored.insert({sum, {i, end}});
+            const bool repeated = !isNew && payloads[first->second.first].bytes == bytes;
             index.putNumber64(shaders[i].key.high);
             index.putNumber64(shaders[i].key.low);
             index.putNumber64(shaders[i].variantKey.high);
             index.putNumber64(shaders[i].variantKey.low);
             index.putString(shaders[i].name);
             index.putString(shaders[i].entryPoint);
-            index.putNumber64(offset);
+            index.putNumber64(repeated ? first->second.second : end);
             index.putNumber64(bytes.size());
-            index.putNumber64(checksum(bytes.data(), bytes.size()));
-            offset += bytes.size();
+            index.putNumber64(sum);
+            if (repeated)
+                bytes.clear();
+            end += bytes.size();
         }
         ByteWriter header;
         header.putNumber(SHADER_PACK_MAGIC);

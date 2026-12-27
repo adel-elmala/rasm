@@ -207,6 +207,7 @@ namespace rasm::c
         static_assert(RASM_COLORMAP_SIZE == COLORMAP_SIZE);
         static_assert(RASM_MAX_POINT_CHUNK_POINTS == MAX_POINT_CHUNK_POINTS);
         static_assert(RASM_MAX_POINT_SCALARS == MAX_POINT_SCALARS);
+        static_assert(RASM_MAX_CLIP_PLANES == MAX_CLIP_PLANES);
         static_assert(RASM_VECTOR_UNIT_PIXELS == asNumber(VectorUnit::PIXELS));
         static_assert(RASM_VECTOR_UNIT_METRES == asNumber(VectorUnit::METRES));
         static_assert(RASM_VECTOR_FACING_SCREEN == asNumber(VectorFacing::SCREEN));
@@ -853,6 +854,7 @@ namespace rasm::c
         result.vector.colormap = toCpp(material.vector_colors.colormap);
         result.vector.range = toCpp(material.vector_colors.range);
         result.blendMethod = static_cast<BlendMethod>(material.blend_method);
+        result.clipped = material.clipped != 0;
         return result;
     }
 
@@ -879,6 +881,7 @@ namespace rasm::c
         result.vector_colors = {.color_mode = asNumber(material.vector.colorMode), .colormap = toC(material.vector.colormap), .range = toC(material.vector.range)};
         result.blend_method = asNumber(material.blendMethod);
         result.point_scalar = material.points.scalar;
+        result.clipped = material.clipped ? RASM_TRUE : RASM_FALSE;
         return result;
     }
 

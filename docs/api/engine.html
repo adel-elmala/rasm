@@ -122,6 +122,7 @@
   <tr><td><a href="camera.html#getCameraExposure"><code>getCameraExposure</code></a> / <a href="camera.html#setCameraExposure"><code>setCameraExposure</code></a></td><td>brightness before tone mapping</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#getCameraBloomStrength"><code>getCameraBloomStrength</code></a> / <a href="camera.html#setCameraBloomStrength"><code>setCameraBloomStrength</code></a></td><td>how much bright light glows</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#setCameraGrid"><code>getCameraGrid</code></a> / <a href="camera.html#setCameraGrid"><code>setCameraGrid</code></a></td><td>a reference grid in the camera's views</td><td>camera.html</td></tr>
+  <tr><td><a href="camera.html#setCameraClipPlanes"><code>getCameraClipPlanes</code></a> / <a href="camera.html#setCameraClipPlanes"><code>setCameraClipPlanes</code></a></td><td>planes that cut the camera's views open</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#resetCameraHistory"><code>resetCameraHistory</code></a></td><td>start TAA over on a camera cut</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#getCameraController"><code>getCameraController</code></a> / <a href="camera.html#setCameraController"><code>setCameraController</code></a></td><td>trackball or free-fly</td><td>camera.html</td></tr>
   <tr><td><a href="camera.html#getProjectionMatrix"><code>getProjectionMatrix</code></a>, <a href="camera.html#getProjectionMatrix-aspect"><code>getProjectionMatrix(camera, aspect)</code></a>, <a href="camera.html#getViewMatrix"><code>getViewMatrix</code></a></td><td>camera matrices</td><td>camera.html</td></tr>
@@ -1594,6 +1595,7 @@ engine.setMeshletPath(rasm::MeshletPath::MESH_SHADERS);</code></pre>
       <li>See-through (BLEND) draws are culled in the early pass too, and drawn in list order, not sorted.</li>
       <li>Shadow maps are not frozen: they follow the camera, with the frozen LOD camera.</li>
       <li>What the frozen visibility never saw stays hidden until you unfreeze: an entity added after the freeze, or a mesh that finished loading after it.</li>
+      <li>What clip planes cut away before the freeze also stays hidden, if you take the planes off while it is frozen.</li>
       <li>Freeze after a few frames of normal culling: a view's first frame has seen nothing yet.</li>
     </ul>
   </div>

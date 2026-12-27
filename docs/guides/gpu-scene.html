@@ -189,14 +189,14 @@
   <tr><td>Material</td><td><code>MaterialData</code>, 352 B</td><td>a material</td><td><code>maxMaterials</code> + 1: 4,097</td></tr>
   <tr><td>Instance</td><td><code>InstanceData</code>, 164 B</td><td>a sub-mesh of an entity</td><td><code>maxInstances</code>: 65,536</td></tr>
   <tr><td>Draw list</td><td><code>DrawInfo</code>, 20 B</td><td>a draw</td><td>grows ×2</td></tr>
-  <tr><td>Scene data</td><td><code>SceneData</code>, 2,520 B</td><td>a scene view, or a pick</td><td>32 views + 8 picks</td></tr>
+  <tr><td>Scene data</td><td><code>SceneData</code>, 2,648 B</td><td>a scene view, or a pick</td><td>32 views + 8 picks</td></tr>
   <tr><td>Visible draws</td><td><code>DrawInfo</code>, 20 B</td><td>a draw that culling kept</td><td>grows ×2</td></tr>
   <tr><td>Visibility</td><td><code>uint32_t</code>, 4 B</td><td>an instance: seen or not</td><td><code>maxInstances</code></td></tr>
   <tr><td>Hi-Z</td><td><code>float</code>, 4 B</td><td>a texel of the depth pyramid</td><td>grows with the target</td></tr>
 </table>
 </div>
 
-<p>The three named limits are fields of <code>EngineConfig</code>, with their defaults. A material's row is its handle's index. Scene data rows start every 2,560 bytes (<code>SCENE_DATA_STRIDE</code>), because D3D12 needs a multiple of 256. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws. It is made when a graph first adds its passes (<code>createSceneView</code>). Its buffers start small and grow under the same handles, so the handles its passes declared stay valid.</p>
+<p>The three named limits are fields of <code>EngineConfig</code>, with their defaults. A material's row is its handle's index. Scene data rows start every 2,816 bytes (<code>SCENE_DATA_STRIDE</code>), because D3D12 needs a multiple of 256. A scene view is one (scene, camera, target) that <code>addScenePasses</code> draws. It is made when a graph first adds its passes (<code>createSceneView</code>). Its buffers start small and grow under the same handles, so the handles its passes declared stay valid.</p>
 
 <h3>Other tables with the same rule</h3>
 

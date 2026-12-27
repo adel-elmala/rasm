@@ -1,5 +1,6 @@
 #include "rasm/camera.h"
 #include "rasm/renderer.h"
+#include "renderer/clipPlanes.h"
 #include "renderer/grid.h"
 #include "renderer/viewGraph.h"
 
@@ -257,6 +258,37 @@ namespace rasm
         }
 
         return registry.cameras[camera.index].grid;
+    }
+
+    ClipPlanes Renderer::getCameraClipPlanes(CameraHandle camera)
+    {
+        if (!isLive(camera))
+        {
+            spdlog::error("Invalid camera handle.");
+            return ClipPlanes{};
+        }
+
+        return registry.cameras[camera.index].clipPlanes;
+    }
+
+    bool Renderer::setCameraClipPlanes(CameraHandle camera, const ClipPlanes &clip)
+    {
+        if (!isLive(camera))
+        {
+            spdlog::error("Invalid camera handle.");
+            return false;
+        }
+        if (!checkClipPlanes(clip))
+            return false;
+
+        registry.cameras[camera.index].clipPlanes = clip;
+        // The clipped views' shaders go to the shader workers with the first planes, not at every startup.
+        if (clip.count > 0 && !clipPlanesUsed)
+        {
+            clipPlanesUsed = true;
+            warmClipPipelines();
+        }
+        return true;
     }
 
     bool Renderer::setCameraGrid(CameraHandle camera, const Grid &grid)

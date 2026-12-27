@@ -5,6 +5,7 @@
 #include "vector.slang"
 #include "points.slang"
 #include "glyphs.slang"
+#include "clipPlanes.slang"
 
 struct Sphere
 {

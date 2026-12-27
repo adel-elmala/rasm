@@ -176,6 +176,7 @@ rasm::MaterialHandle brick = engine.createMaterial(rasm::MaterialType::PBR, text
     TextureTransform textureTransforms[MAX_TEXTURE_SLOTS];
     float            params[MAX_PARAM_SLOTS];
     bool             doubleSided{};
+    bool             clipped      = true;
     AlphaMode        alphaMode{};
     float            alphaCutoff  = 0.5f;
     BlendMethod      blendMethod  = BlendMethod::SORTED;
@@ -194,6 +195,7 @@ rasm::MaterialHandle brick = engine.createMaterial(rasm::MaterialType::PBR, text
       <dt>textureTransforms</dt><dd>An offset, rotation and scale of each texture's UVs (<a href="#TextureTransform"><code>TextureTransform</code></a>). <code>METALLIC</code>'s is the metallic-roughness texture's; <code>ROUGHNESS</code>'s is not read.</dd>
       <dt>params</dt><dd>The numbers, indexed by <code>PbrParam</code> (diagram above). All are linear values.</dd>
       <dt>doubleSided</dt><dd>Draw back faces too.</dd>
+      <dt>clipped</dt><dd>Cut by a camera's clip planes (<a href="camera.html#setCameraClipPlanes"><code>setCameraClipPlanes</code></a>). Default <code>true</code>; <code>false</code> keeps it whole.</dd>
       <dt>alphaMode</dt><dd>Solid, cut-out or see-through (<a href="#AlphaMode"><code>AlphaMode</code></a>). Default <code>NONE</code>: solid.</dd>
       <dt>alphaCutoff</dt><dd>For <code>MASK</code>: no pixel where alpha is below it. Default 0.5.</dd>
       <dt>blendMethod</dt><dd>For <code>BLEND</code>: sorted, weighted or additive (<a href="#BlendMethod"><code>BlendMethod</code></a>). Default <code>SORTED</code>. A <code>GLYPHS</code> material is always weighted, a <code>VECTOR</code> one sorted.</dd>

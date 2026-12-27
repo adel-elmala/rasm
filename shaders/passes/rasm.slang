@@ -6,6 +6,7 @@
 #include "meshletTask.slang"
 #include "terrain.slang"
 #include "vector.slang"
+#include "clipPlanes.slang"
 #if defined(RASM_PICK)
 #include "pick.slang"
 #endif
@@ -51,6 +52,7 @@ struct VSOutput
     nointerpolation uint pickRow : PICK_ROW;       // the instance row
     nointerpolation uint pickFeature : PICK_FEATURE;   // a vector feature's id
     nointerpolation uint pickFlags : PICK_FLAGS;     // PICK_HIT_*
+    float3 clipPoint : CLIP_POINT;                   // what the clip planes test in fragMain, which a feature's worldPosition here is not
 #endif
 };
 
@@ -151,6 +153,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
         output.meshlet              = meshletKey;
 #endif
 #if defined(RASM_PICK)
+        output.clipPoint            = feature.anchor;
         // The feature's own point under the pixel, not its biased or overlay depth, and the ground's up.
         output.worldPosition        = feature.depthPoint;
         output.worldNormal          = feature.up;
@@ -205,6 +208,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     output.meshlet              = meshletKey;
 #endif
 #if defined(RASM_PICK)
+    output.clipPoint            = output.worldPosition;
     output.pickRow              = row;
     output.pickFeature          = 0;
     output.pickFlags            = (*model).materialId == MaterialId.TERRAIN ? PICK_HIT_TERRAIN : 0;
@@ -418,6 +422,10 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     // A pointer, so the unlit path loads only the fields it reads.
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     float coverage = 1.0;
+#if defined(RASM_CLIP)
+    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.worldPosition))
+        discard;
+#endif
 #if defined(RASM_ALPHA_MASK)
     float alpha = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a);
 #if defined(RASM_ALPHA_TO_COVERAGE)
@@ -519,6 +527,8 @@ PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     bool feature               = (input.pickFlags & PICK_HIT_FEATURE) != 0;
     bool backFace              = !feature && isBackFace(input.handedness, isFrontFace);
+    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.clipPoint))
+        discard;
 #if defined(RASM_ALPHA_MASK)
     if (getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < (*model).alphaCutoff)
         discard;

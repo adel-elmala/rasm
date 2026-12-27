@@ -671,7 +671,9 @@ namespace rasm
                                      {"slotRecordsPtr", offsetof(gfx::SceneData, slotRecordsPtr)},
                                      {"slotCountsPtr", offsetof(gfx::SceneData, slotCountsPtr)},
                                      {"slotCount", offsetof(gfx::SceneData, slotCount)},
-                                     {"slotPadding", offsetof(gfx::SceneData, slotPadding)}});
+                                     {"clipPlaneCount", offsetof(gfx::SceneData, clipPlaneCount)},
+                                     {"slotPadding", offsetof(gfx::SceneData, slotPadding)},
+                                     {"clipPlanes", offsetof(gfx::SceneData, clipPlanes)}});
 
             valid &= validateStruct(fieldStruct(layouts, scene, "decalsPtr"), "Decal", sizeof(gfx::Decal),
                                     {{"centerHigh", offsetof(gfx::Decal, centerHigh)},

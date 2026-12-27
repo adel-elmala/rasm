@@ -40,6 +40,7 @@ add_executable(rasm_tests
             "morphTargetsTests.cpp"
             "pathTests.cpp"
             "pickingTests.cpp"
+            "clipPlaneTests.cpp"
             "gridTests.cpp"
             "presentModeTests.cpp"
             "rangeAllocatorTests.cpp"
@@ -83,7 +84,7 @@ if (RASM_VULKAN)
     target_sources(rasm_tests PRIVATE "vulkanUtilsTests.cpp")
 endif()
 # The viewer's coordinate systems, map tiles and ground, without its web reader.
-target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "viewer/mapGroundTests.cpp" "viewer/mapHeightsTests.cpp" "viewer/mapTilesTests.cpp" "viewer/scanColorsTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp"
+target_sources(rasm_tests PRIVATE "viewer/coordinateSystemTests.cpp" "viewer/cutTests.cpp" "viewer/mapGroundTests.cpp" "viewer/mapHeightsTests.cpp" "viewer/mapTilesTests.cpp" "viewer/scanColorsTests.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/coordinateSystem.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/cut.cpp"
                                   "${PROJECT_SOURCE_DIR}/apps/viewer/mapGround.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/mapHeights.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/mapTiles.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/scanColors.cpp" "${PROJECT_SOURCE_DIR}/apps/viewer/webAddress.cpp")
 target_include_directories(rasm_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps")
 # The shader cache tests compile with Slang.
