@@ -150,7 +150,7 @@ namespace rasm
         float          density      = 2.0f;             // points drawn per point-size square of the chunk on screen; 0: all
         PointSizeMode  sizeMode     = PointSizeMode::FIXED;
         float          maxSize      = 8.0f;             // ADAPTIVE: the largest diameter, in pixels
-        uint32_t       scalar       = 0;                // SCALAR: which of a point's scalars (PointCloudChunkDesc::scalarCount); a chunk without it draws in color
+        uint32_t       scalar       = 0;                // SCALAR: which of a point's scalars (PointCloudChunkDesc::scalarCount); a chunk without it draws in the material's color alone
     };
 
     struct GlyphMaterial

@@ -38,7 +38,7 @@ namespace
     constexpr uint32_t WIDTH = 1280;
     constexpr uint32_t HEIGHT = 800;
     constexpr float FIELD_OF_VIEW = 50.0f;
-    // The scan's nodes in GPU memory: about 20 million points. The point pool is a quarter larger, for the ones the GPU
+    // The scan's nodes in GPU memory: 17 million points with colors, intensities and classes, 34 million with none of them. The point pool is a quarter larger, for the ones the GPU
     // still reads after they were dropped. A device with smaller buffers gets a smaller pool, and holds fewer nodes.
     constexpr uint64_t MEMORY_BUDGET = 256ull << 20;
     constexpr uint64_t POINT_UNIT = 8;

@@ -31,8 +31,8 @@ namespace viewer
     {
         uint64_t                            pointCount      = 0;
         bool                                hasColors       = false;
-        bool                                hasIntensities  = false;            // not all the same
-        bool                                hasClasses      = false;            // some points are classified
+        bool                                hasIntensities  = false;            // they differ, in the points measured when it opens
+        bool                                hasClasses      = false;            // some of those points are classified
         bool                                earthCentered   = false;
         glm::dvec3                          up              = glm::dvec3(0.0, 0.0, 1.0);
         glm::dvec3                          north           = glm::dvec3(0.0, 1.0, 0.0);

@@ -244,7 +244,7 @@ namespace rasm
             spdlog::error("getColormapColor: preset {} is not a ColormapPreset.", static_cast<uint32_t>(preset));
             return glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
         }
-        const auto entry = static_cast<uint32_t>(std::clamp(position, 0.0f, 1.0f) * static_cast<float>(COLORMAP_SIZE - 1) + 0.5f);
+        const auto entry = static_cast<uint32_t>((position > 0.0f ? std::min(position, 1.0f) : 0.0f) * static_cast<float>(COLORMAP_SIZE - 1) + 0.5f);
         if (preset == ColormapPreset::GRAY)
             return glm::vec4(glm::vec3(decodeSrgb(static_cast<uint8_t>(entry))), 1.0f);
         const uint8_t *rgb = PRESET_TABLES[static_cast<uint32_t>(preset)] + entry * 3;
