@@ -34,7 +34,8 @@
 //                          file could not be opened
 //   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
 //   --cut <what>           box or plane: starts with the scan cut by it, as the panel's switch does
-//   --count                counts the points that the cut keeps, by class, and prints them
+//   --count                counts the points that the cut keeps, by class, and prints them. It waits like --wait-for-loads,
+//                          and a headless run fails when a part of the scan could not be read
 //   --measure <points>     x,y,z/x,y,z in the file's coordinates measures their distance, and three or more an area. More than once for more
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 //   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
