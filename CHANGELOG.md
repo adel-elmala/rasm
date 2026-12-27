@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer draws a map under the scan: OpenStreetMap's, or that of another service whose tile address you give (`--map`), with its credit in the corner. A button turns it off. The desktop app keeps the images on the disk for as long as the service says.
 - The viewer's map follows the ground: hills from Terrain Tiles on AWS, or from another service of Terrarium images (`--terrain`), moved to fit the scan and shaded. A button makes the map flat.
 - The viewer colors a scan by height, intensity or class, with a legend that names the classes (`--color`).
+- The viewer cuts a scan with a box and a plane, moved with handles in the picture or sliders in the panel (`--cut box|plane`).
+- Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API 1.37: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
+- A guide on [clipping planes](docs/guides/clipping-planes.html), with three labs.
 - Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.
 - `getColormapColor` (`rasm/colormap.h`): a preset's color at a position, for a legend.
 - A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, the ground's heights, and how to be a good guest of the server.
@@ -42,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On WebGPU a shader only writes storage images: reading one through `getStorageImage` no longer compiles there, so RASM does not need the `texture-formats-tier2` feature, which Safari lacks (`D76`). Read the texture as a sampled one in a later pass.
 - On WebGPU the frame's reads of GPU results (stats, picks, readbacks) no longer wait for a mapping of their own: in Chrome on a Mac the CPU work of example 21 is 0.9 ms a frame in place of 1.3 (`P43`).
+- A shader pack holds equal shaders once. The pack of the web pages is 73 MB, not the 153 it would be with the shaders of clipped views.
 - `rasm-cook shaders --target wgsl|msl` writes a pack. The report it wrote before needs `--check`.
 - In Chrome on a Mac the scene's pixels take a tenth of the time (example 21: a frame 2 ms in place of 24), because a texture lookup's cases no longer return from inside a switch (`P55`).
 - WebGPU reads only the scene data a shader uses, not all of it for each field: on a Mac the first start of `02_gltf` with no cache takes 12 s in place of 61, and a frame 8 to 11 % less (`P54`).

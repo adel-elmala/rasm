@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cameras and Input · RASM</title>
 <meta name="description" content="Create and control cameras: projections, trackball and free-fly controllers, view and projection matrices, and the input that drives them.">
-<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/grid.h include/rasm/renderSpace.h src/renderer/renderSpace.cpp include/rasm/cameraController.h include/rasm/cameraInput.h include/rasm/input.h src/scene/cameraController.cpp src/platform/cameraInput.cpp include/rasm/renderer.h include/rasm/window.h include/rasm/scene.h src/scene/camera.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/taa.cpp src/scene/scene.cpp src/core/handle.cpp examples/01_render_graph/main.cpp examples/04_compute/main.cpp">
+<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/grid.h include/rasm/clipPlanes.h src/renderer/clipPlanes.cpp include/rasm/renderSpace.h src/renderer/renderSpace.cpp include/rasm/cameraController.h include/rasm/cameraInput.h include/rasm/input.h src/scene/cameraController.cpp src/platform/cameraInput.cpp include/rasm/renderer.h include/rasm/window.h include/rasm/scene.h src/scene/camera.cpp src/platform/sdlPlatform.cpp src/platform/platform.h src/renderer/renderer.cpp src/renderer/gpuScene.cpp src/renderer/toneMap.cpp src/renderer/bloom.cpp src/renderer/taa.cpp src/scene/scene.cpp src/core/handle.cpp examples/01_render_graph/main.cpp examples/04_compute/main.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -818,7 +818,61 @@ engine.setCameraGrid(frontCamera, wall);</code></pre>
   </div>
 </div>
 
-<h2><span class="n">8</span>The camera type and limits</h2>
+<h2 id="clip"><span class="n">8</span>Clip planes</h2>
+
+<p>Clip planes cut away part of what a camera sees: one plane opens a section through a building, six make a box around the part you want. Each plane removes the side its normal points away from. How it works is in the guide <a href="../guides/clipping-planes.html">Clipping planes</a>.</p>
+
+<div class="api" id="ClipPlanes">
+  <pre class="sig">constexpr uint32_t MAX_CLIP_PLANES = 8;
+
+struct ClipPlane
+{
+    glm::dvec3 point  = {0, 0, 0};
+    glm::vec3  normal = {0, 1, 0};
+};
+
+struct ClipPlanes
+{
+    uint32_t  count = 0;
+    ClipPlane planes[MAX_CLIP_PLANES];
+};</pre>
+  <div class="body">
+    <dl>
+      <dt>point</dt><dd>Any point of the plane, in the world.</dd>
+      <dt>normal</dt><dd>Points to the side that is <b>kept</b>. Any length above 0.</dd>
+      <dt>count</dt><dd>How many of <code>planes</code> cut. 0, the default: nothing is cut.</dd>
+    </dl>
+    <p>Only what is on the kept side of <b>every</b> plane is drawn, so the planes keep one convex region: the inside of a box, but not its outside. In <code>rasm/clipPlanes.h</code>.</p>
+  </div>
+</div>
+
+<div class="api" id="makeClipBox">
+  <pre class="sig">ClipPlanes makeClipBox(const glm::dvec3&amp; center, const glm::dvec3&amp; halfSize, const glm::quat&amp; orientation = {1, 0, 0, 0});</pre>
+  <div class="body">
+    <p>The six planes that keep the inside of a box. <code>halfSize</code> is the distance from the center to each side, along the box's own X, Y and Z axes. Two planes are left for cuts of your own.</p>
+  </div>
+</div>
+
+<div class="api" id="setCameraClipPlanes">
+  <pre class="sig">bool setCameraClipPlanes(CameraHandle camera, const ClipPlanes&amp; planes);
+ClipPlanes getCameraClipPlanes(CameraHandle camera);</pre>
+  <div class="body">
+    <p>Cuts every shaded view of the camera, and its picks, from the next frame; <code>ClipPlanes{}</code> turns it off. An invalid camera, more than 8 planes, a value that is not finite or a normal of 0 logs an error, keeps the old planes and returns <code>false</code>.</p>
+    <pre><code>// Keep a box of 20 x 6 x 20 m, and cut its top away with a tilted plane.
+rasm::ClipPlanes clip = rasm::makeClipBox(center, glm::dvec3(10.0, 3.0, 10.0));
+clip.planes[clip.count++] = {.point = center + glm::dvec3(0.0, 2.0, 0.0), .normal = glm::vec3(0.2f, -1.0f, 0.0f)};
+engine.setCameraClipPlanes(camera, clip);</code></pre>
+    <ul>
+      <li>A mesh is cut at the pixel. A point of a cloud and a label are kept or dropped whole. A line keeps its whole width.</li>
+      <li>Shadows, particles, the sky and the reference grid are not cut. <a href="materials.html#Material"><code>Material::clipped</code></a> = <code>false</code> keeps a material whole, such as the ground under a cut building.</li>
+      <li>A cut mesh is hollow. You see its inside only with a <code>doubleSided</code> material.</li>
+      <li>The first planes in a program compile shaders in the background, unless a <a href="engine.html#EngineConfig">shader pack</a> or the cache has them.</li>
+      <li>A view with planes costs more than one without, as its pixels are tested. A draw that is all cut away costs nothing.</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="n">9</span>The camera type and limits</h2>
 
 <div class="api" id="Camera">
   <pre class="sig">struct Camera
@@ -829,6 +883,7 @@ engine.setCameraGrid(frontCamera, wall);</code></pre>
     float            bloomStrength = 0.04f;
     uint32_t         historyResets = 0;
     Grid             grid          = {};
+    ClipPlanes       clipPlanes    = {};
 };</pre>
   <div class="body">
     <p>What the engine stores per camera. You never get a <code>Camera</code> directly; use the getters above.</p>
@@ -838,6 +893,7 @@ engine.setCameraGrid(frontCamera, wall);</code></pre>
       <dt>historyResets</dt><dd>How many times <a href="#resetCameraHistory"><code>resetCameraHistory</code></a> was called; a TAA pass that sees it change drops its history.</dd>
       <dt>bloomStrength</dt><dd>The bloom's share of the tone-mapped image, 0.04 by default (<a href="#setCameraBloomStrength"><code>setCameraBloomStrength</code></a>).</dd>
       <dt>grid</dt><dd>The reference grid its shaded views draw (<a href="#setCameraGrid"><code>setCameraGrid</code></a>).</dd>
+      <dt>clipPlanes</dt><dd>The planes that cut its views (<a href="#setCameraClipPlanes"><code>setCameraClipPlanes</code></a>).</dd>
     </dl>
   </div>
 </div>

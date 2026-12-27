@@ -4,7 +4,7 @@ Open a LiDAR scan, see where it is on the map, measure it, and send what you see
 
 **[Open it in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)**, or [with a scan of Autzen Stadium](https://adel-elmala.github.io/rasm/live/rasm_viewer.html?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz).
 
-*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. The rest of this page is what it will be.*
+*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend, and cut it with a box or a plane. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
@@ -23,6 +23,8 @@ The map follows the hills. Their heights come from [Terrain Tiles on AWS](https:
 The desktop app's sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. The map's images are there too, 512 MB at most. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
 The panel colors the scan by its own colors, by height, by intensity (how much of the laser's light came back) or by class (ground, building, water, ...), whichever the file has. The legend shows what the colors mean, with the class names of the LAS specification. `--color height|intensity|class` starts with one of them.
+
+*Cut* in the panel takes away what is in the way. *Keep only a box* shows what is inside a box, and *Cut with a plane* removes one side of a plane. Drag the dots in the picture to move their sides, or use the sliders, which also turn them. *Start over* puts them back. The map stays whole. `--cut box|plane` starts with one of them.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 

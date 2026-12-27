@@ -122,6 +122,7 @@ const SECTIONS = [
             { path: "guides/camera-controllers.html",    title: "Camera controllers and easing",       blurb: "Mouse and keys become a smooth camera." },
             { path: "guides/projection-depth.html",      title: "Projection and reversed-Z depth",     blurb: "The projection matrix and where depth precision goes." },
             { path: "guides/face-culling.html",          title: "Face culling and winding order",      blurb: "Skipping triangles that face away." },
+            { path: "guides/clipping-planes.html",       title: "Clipping planes",                     blurb: "Cut a scene open with a plane or a box: signed distances, one convex region, triangles or pixels, and cuts that stay exact far away.", bar: true },
             { path: "guides/keyframe-animation.html",    title: "Keyframe animation",                  blurb: "Keys, channels and the node tree: a model's parts move over time." },
             { path: "guides/animation-blending.html",    title: "Animation blending",                  blurb: "Tracks, cross-fades, layers with masks, additive clips, loop modes and clip events." },
             { path: "guides/attachments-root-motion.html", title: "Attachments and root motion",         blurb: "Objects on animated nodes, pose queries on the CPU, and clips that move the character.", bar: true },
