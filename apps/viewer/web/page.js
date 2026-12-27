@@ -156,6 +156,11 @@ Module.viewer = (() => {
             const text = [...event.key].length === 1 && (!shortcut || event.getModifierState("AltGraph"));
             // The keys of a text field, not the browser's: all but its shortcuts, of which a text field has one.
             if (viewer.typing && (!shortcut || text || event.code === "KeyA") && !/^F\d/.test(event.key)) event.preventDefault();
+            // RASM's window with the frame times, not the browser's help; a held key does not switch it on and off.
+            if (event.code === "F1") {
+                event.preventDefault();
+                if (event.repeat) return;
+            }
             // The browser's own, with the system's clipboard: the UI's copy of them has another.
             if (shortcut && /^[cvx]$/i.test(event.key)) return;
             addKey(event, true);
