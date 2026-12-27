@@ -6,6 +6,7 @@
 #include "meshletTask.slang"
 #include "terrain.slang"
 #include "vector.slang"
+#include "clipPlanes.slang"
 #if defined(RASM_PICK)
 #include "pick.slang"
 #endif
@@ -418,6 +419,10 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     // A pointer, so the unlit path loads only the fields it reads.
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     float coverage = 1.0;
+#if defined(RASM_CLIP)
+    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.worldPosition))
+        discard;
+#endif
 #if defined(RASM_ALPHA_MASK)
     float alpha = getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a);
 #if defined(RASM_ALPHA_TO_COVERAGE)
@@ -519,6 +524,8 @@ PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     bool feature               = (input.pickFlags & PICK_HIT_FEATURE) != 0;
     bool backFace              = !feature && isBackFace(input.handedness, isFrontFace);
+    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.worldPosition))
+        discard;
 #if defined(RASM_ALPHA_MASK)
     if (getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < (*model).alphaCutoff)
         discard;

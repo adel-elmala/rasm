@@ -55,6 +55,7 @@ TEST_CASE("core.slang's field offsets, which DXIL stores and atomics use, are th
         {"MATERIAL_TEXTURE_TRANSFORMS_OFFSET", offsetof(MaterialData, textureTransforms)},
         {"SCENE_SHADOW_MAPS_OFFSET", offsetof(SceneData, shadowMaps)},
         {"SCENE_FRUSTUM_PLANES_OFFSET", offsetof(SceneData, frustumPlanes)},
+        {"SCENE_CLIP_PLANES_OFFSET", offsetof(SceneData, clipPlanes)},
         {"SCENE_RUN_FIRST_OFFSET", offsetof(SceneData, runFirst)},
         {"SCENE_SHADOWED_LIGHTS_OFFSET", offsetof(SceneData, shadowedLights)},
         {"SCENE_RUN_CHUNK_FIRST_OFFSET", offsetof(SceneData, runChunkFirst)},

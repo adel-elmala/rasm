@@ -44,6 +44,57 @@ namespace rasm
             requests.push_back({.source = source, .outputPath = name + ".comp.slang", .entryPoint = entryPoint});
         }
 
+        // The defines of a scene target's kind, as getMotionDefine gives them.
+        std::string getTargetDefine(bool motion, bool exported)
+        {
+            return exported ? EXPORT_VIEW_DEFINE : (motion ? MOTION_DEFINE : "");
+        }
+
+        // Every shaded variant of rasm.slang for one kind of view, defines first.
+        void addSurfaceShaders(std::vector<ShaderCompiler::Request> &requests, const std::string &rasm, const std::string &defines, bool multisampled, const ShaderCaps &caps)
+        {
+            const std::string maskDefines = defines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
+            const std::string shaded = getShaderVariant(defines, rasm);
+            addGraphics(requests, "rasm", shaded, "vertMain", "fragMain");
+            if (caps.meshShaders)
+                addMesh(requests, "rasmMesh", shaded, "meshMain", "fragMain");
+            addGraphics(requests, "rasmMask", getShaderVariant(maskDefines, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "rasmBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
+            addGraphics(requests, "glyphs", getShaderVariant(defines + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
+            // Weighted and additive see-through materials (weightedBlend.cpp), where the device can blend their targets apart.
+            if (caps.independentBlend)
+            {
+                addGraphics(requests, "rasmWeighted", getShaderVariant(defines + WEIGHTED_DEFINES, rasm), "vertMain", "fragMain");
+                addGraphics(requests, "rasmWeightedGlyphs", getShaderVariant(defines + WEIGHTED_DEFINES + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
+                addGraphics(requests, "rasmAdditive", getShaderVariant(defines + WEIGHTED_ADDITIVE_DEFINES, rasm), "vertMain", "fragMain");
+            }
+            if (caps.meshShaders)
+                addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
+            // A scene with decals draws its opaque and MASK runs with these (decals.cpp).
+            const std::string decalDefines = defines + DECALS_DEFINE;
+            const std::string decalMaskDefines = decalDefines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
+            addGraphics(requests, "rasmDecals", getShaderVariant(decalDefines, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "rasmDecalsMask", getShaderVariant(decalMaskDefines, rasm), "vertMain", "fragMain");
+            if (caps.meshShaders)
+            {
+                addMesh(requests, "rasmDecalsMesh", getShaderVariant(decalDefines, rasm), "meshMain", "fragMain");
+                addMesh(requests, "rasmDecalsMeshMask", getShaderVariant(decalMaskDefines, rasm), "meshMain", "fragMain");
+            }
+        }
+
+        void addDebugShaders(std::vector<ShaderCompiler::Request> &requests, const std::string &rasm, const std::string &targetDefines, const ShaderCaps &caps)
+        {
+            const std::string defines = targetDefines + "#define RASM_DEBUG_VIEW 1\n";
+            addGraphics(requests, "rasmDebug", getShaderVariant(defines, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "rasmDebugMask", getShaderVariant(defines + MASK_DEFINE, rasm), "vertMain", "fragMain");
+            addGraphics(requests, "rasmDebugBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
+            if (caps.meshShaders)
+            {
+                addMesh(requests, "rasmDebugMesh", getShaderVariant(defines, rasm), "meshMain", "fragMain");
+                addMesh(requests, "rasmDebugMeshMask", getShaderVariant(defines + MASK_DEFINE, rasm), "meshMain", "fragMain");
+            }
+        }
+
         ShaderCaps getShaderCaps(RenderContext &ctx, bool meshShaderPipelines)
         {
             return {.meshShaders = meshShaderPipelines,
@@ -190,7 +241,10 @@ namespace rasm
                                      .drawSlots = wgsl || target == ShaderCompiler::Target::MSL};
             listWarmupShaders(config, caps, requests);
             for (uint32_t kind = 0; kind < 8; ++kind)
+            {
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
+                listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
+            }
             listDebugShaders(config, false, caps, requests);
             listDebugShaders(config, true, caps, requests);
         }
@@ -215,54 +269,36 @@ namespace rasm
     // an export's view (RASM_EXPORT_VIEW) or not.
     void listSceneShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
-        const std::string motionDefine = exported ? EXPORT_VIEW_DEFINE : (motion ? MOTION_DEFINE : "");
-        const std::string maskDefines = motionDefine + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
-        const std::string rasm = readShaderFile(config, "passes/rasm.slang");
-        const std::string shaded = getShaderVariant(motionDefine, rasm);
-        addGraphics(requests, "rasm", shaded, "vertMain", "fragMain");
-        if (caps.meshShaders)
-            addMesh(requests, "rasmMesh", shaded, "meshMain", "fragMain");
+        const std::string motionDefine = getTargetDefine(motion, exported);
+        addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), motionDefine, multisampled, caps);
         addGraphics(requests, "sky", getShaderVariant(motionDefine, readShaderFile(config, "passes/sky.slang")), "vertMain", "fragMain");
-        addGraphics(requests, "rasmMask", getShaderVariant(maskDefines, rasm), "vertMain", "fragMain");
-        addGraphics(requests, "rasmBlend", getShaderVariant(motionDefine + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
         addGraphics(requests, "grid", getShaderVariant(motionDefine, readShaderFile(config, "passes/grid.slang")), "vertMain", "fragMain");
         const std::string points = readShaderFile(config, "passes/points.slang");
         addGraphics(requests, "points", getShaderVariant(motionDefine + (multisampled ? "#define RASM_ALPHA_TO_COVERAGE 1\n" : ""), points), "vertMain", "fragMain");
         if (caps.bufferInt64Atomics)
             addGraphics(requests, "pointResolve", getShaderVariant(motionDefine, readShaderFile(config, "passes/pointRaster.slang")), "resolveVert", "resolveFrag");
-        addGraphics(requests, "glyphs", getShaderVariant(motionDefine + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
         const std::string particles = readShaderFile(config, "passes/particles.slang");
-        // Weighted and additive see-through materials (weightedBlend.cpp), where the device can blend their targets apart;
-        // the composite's variant follows the samples.
+        // The weighted composite's variant follows the samples.
         if (caps.independentBlend)
         {
-            addGraphics(requests, "rasmWeighted", getShaderVariant(motionDefine + WEIGHTED_DEFINES, rasm), "vertMain", "fragMain");
-            addGraphics(requests, "rasmWeightedGlyphs", getShaderVariant(motionDefine + WEIGHTED_DEFINES + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");
             addGraphics(requests, "weightedComposite",
                         getShaderVariant(motionDefine + getCompositeDefines(multisampled ? 2 : 1, caps.sampleRateShading), readShaderFile(config, "passes/weightedComposite.slang")), "vertMain",
                         "fragMain");
-            addGraphics(requests, "rasmAdditive", getShaderVariant(motionDefine + WEIGHTED_ADDITIVE_DEFINES, rasm), "vertMain", "fragMain");
             addGraphics(requests, "particlesAdditive", getShaderVariant(motionDefine + "#define RASM_PARTICLE_ADDITIVE 1\n", particles), "vertMain", "fragMain");
             addGraphics(requests, "particlesWeighted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_WEIGHTED 1\n", particles), "vertMain", "fragMain");
         }
         // Particles (particles.cpp): without independentBlend every emitter is drawn sorted.
         addGraphics(requests, "particlesSorted", getShaderVariant(motionDefine + "#define RASM_PARTICLE_SORTED 1\n", particles), "vertMain", "fragMain");
-        if (caps.meshShaders)
-            addMesh(requests, "rasmMeshMask", getShaderVariant(maskDefines, rasm), "meshMain", "fragMain");
-        // A scene with decals draws its opaque and MASK runs with these (decals.cpp).
-        const std::string decalDefines = motionDefine + DECALS_DEFINE;
-        const std::string decalMaskDefines = decalDefines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
-        addGraphics(requests, "rasmDecals", getShaderVariant(decalDefines, rasm), "vertMain", "fragMain");
-        addGraphics(requests, "rasmDecalsMask", getShaderVariant(decalMaskDefines, rasm), "vertMain", "fragMain");
-        if (caps.meshShaders)
-        {
-            addMesh(requests, "rasmDecalsMesh", getShaderVariant(decalDefines, rasm), "meshMain", "fragMain");
-            addMesh(requests, "rasmDecalsMeshMask", getShaderVariant(decalMaskDefines, rasm), "meshMain", "fragMain");
-        }
         if (motion)
             addCompute(requests, "taa", readShaderFile(config, "passes/taa.slang"), "taaMain");
         if (multisampled)
             addCompute(requests, "msaaResolve", readShaderFile(config, "passes/msaaResolve.slang"), "resolveMain");
+    }
+
+    // What a view with clip planes draws with in place of listSceneShaders' surfaces; its other passes are the same.
+    void listClipShaders(const RendererConfig &config, bool motion, bool multisampled, bool exported, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    {
+        addSurfaceShaders(requests, readShaderFile(config, "passes/rasm.slang"), getTargetDefine(motion, exported) + CLIP_DEFINE, multisampled, caps);
     }
 
     // Queued once per kind of scene target, at startup for the configured anti-aliasing and when a view of another kind is
@@ -279,25 +315,37 @@ namespace rasm
         std::vector<ShaderCompiler::Request> requests;
         listSceneShaders(config, motion, multisampled, exported, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), first);
+        if (clipPlanesUsed)
+            warmClipPipelines();
         if (debugView != DebugView::NONE)
             warmDebugPipelines(motion);
+    }
+
+    // The clipped views' shaders for each kind of target warmed so far, queued first with the first clip planes a camera
+    // gets (setCameraClipPlanes), and with a new kind after that.
+    void Renderer::warmClipPipelines()
+    {
+        ZoneScoped;
+
+        std::vector<ShaderCompiler::Request> requests;
+        for (uint32_t kind = 0; kind < 8; ++kind)
+        {
+            if ((warmedSceneVariants & ~warmedClipVariants & (1u << kind)) != 0)
+                listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        }
+        warmedClipVariants |= warmedSceneVariants;
+        if (!requests.empty())
+            shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 
     // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view).
     void listDebugShaders(const RendererConfig &config, bool motion, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
         const std::string motionDefine = motion ? MOTION_DEFINE : "";
-        const std::string defines = motionDefine + "#define RASM_DEBUG_VIEW 1\n";
         const std::string rasm = readShaderFile(config, "passes/rasm.slang");
-        addGraphics(requests, "rasmDebug", getShaderVariant(defines, rasm), "vertMain", "fragMain");
-        addGraphics(requests, "rasmDebugMask", getShaderVariant(defines + MASK_DEFINE, rasm), "vertMain", "fragMain");
-        addGraphics(requests, "rasmDebugBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
+        addDebugShaders(requests, rasm, motionDefine, caps);
+        addDebugShaders(requests, rasm, motionDefine + CLIP_DEFINE, caps);
         addGraphics(requests, "debugGhosts", getShaderVariant(motionDefine, readShaderFile(config, "passes/debugGhosts.slang")), "vertMain", "fragMain");
-        if (caps.meshShaders)
-        {
-            addMesh(requests, "rasmDebugMesh", getShaderVariant(defines, rasm), "meshMain", "fragMain");
-            addMesh(requests, "rasmDebugMeshMask", getShaderVariant(defines + MASK_DEFINE, rasm), "meshMain", "fragMain");
-        }
     }
 
     // Queued first when a debug view is chosen (setDebugView), for each kind of target warmed so far, and with a new kind

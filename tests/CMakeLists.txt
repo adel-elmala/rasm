@@ -40,6 +40,7 @@ add_executable(rasm_tests
             "morphTargetsTests.cpp"
             "pathTests.cpp"
             "pickingTests.cpp"
+            "clipPlaneTests.cpp"
             "gridTests.cpp"
             "presentModeTests.cpp"
             "rangeAllocatorTests.cpp"

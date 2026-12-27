@@ -30,6 +30,7 @@ static const uint   MATERIAL_TEXTURE_TRANSFORM      = 1 << 1;   // a texture has
 static const uint   MATERIAL_NORMAL_XY              = 1 << 2;   // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
 static const uint   MATERIAL_WEIGHTED               = 1 << 3;   // BLEND, drawn by weighted blended transparency (BlendMethod::WEIGHTED, every GLYPHS material)
 static const uint   MATERIAL_ADDITIVE               = 1 << 4;   // BLEND, its light added (BlendMethod::ADDITIVE)
+static const uint   MATERIAL_UNCLIPPED              = 1 << 5;   // the camera's clip planes do not cut it (Material::clipped)
 
 // SceneData::viewFlags. Must match rasm::gfx::VIEW_*.
 static const uint   VIEW_DEPTH_ONLY                 = 1 << 0;   // a shadow map's view: it draws no VECTOR material
@@ -42,6 +43,8 @@ static const uint   DECAL_NORMAL_XY                 = 1 << 0;   // the normal ma
 static const uint MAX_SHADOW_CASCADES = 4;
 // Must match rasm::MAX_VIEW_SHADOWS.
 static const uint MAX_VIEW_SHADOWS = 4;
+// Must match rasm::MAX_CLIP_PLANES.
+static const uint MAX_CLIP_PLANES = 8;
 // Must match rasm::gfx::MAX_SHADOW_MAPS: MAX_VIEW_SHADOWS lights of up to MAX_SHADOW_CASCADES maps.
 static const uint MAX_SHADOW_MAPS = 16;
 
@@ -469,7 +472,9 @@ struct SceneData
     GpuPtr<DrawInfo>           slotRecordsPtr;                    // tier B: the view's indirect records, each draw slot's from its first record
     GpuPtr<uint32_t>           slotCountsPtr;                     // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
     uint32_t                   slotCount;                         // tier B: draw slots at slotRangesPtr
-    uint32_t                   slotPadding[3];
+    uint32_t                   clipPlaneCount;                    // the camera's planes in clipPlanes; 0: nothing is cut
+    uint32_t                   slotPadding[2];
+    float4                     clipPlanes[MAX_CLIP_PLANES];       // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
 };
 
 // The byte offsets of SceneData's arrays that shaders index with a variable, for gpuPtr.slang's loadArrayField on DXIL
@@ -481,6 +486,7 @@ static const uint SCENE_SHADOWED_LIGHTS_OFFSET      = 1672;
 static const uint SCENE_RUN_CHUNK_FIRST_OFFSET     = 1928;
 static const uint SCENE_RUN_MESHLET_FIRST_OFFSET   = 1968;
 static const uint SCENE_RUN_MESHLET_BUDGET_OFFSET  = 2008;
+static const uint SCENE_CLIP_PLANES_OFFSET         = 2520;
 
 // Output pixels per pixel of a size given in pixels. Only an export's pipelines (RASM_EXPORT_VIEW) and the compute passes
 // every view shares (RASM_PIXEL_SCALE) read it; every other view's is 1, which the compiler folds away, so their shaders

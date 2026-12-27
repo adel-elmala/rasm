@@ -1,4 +1,5 @@
 #include "renderer/gpuScene.h"
+#include "renderer/clipPlanes.h"
 #include "renderer/grid.h"
 #include "renderer/taa.h"
 #include "rasm/scene.h"
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -474,7 +476,7 @@ namespace rasm
                                   .materialId = getGfxMaterialId(mat.type),
                                   .alphaMode = mat.alphaMode,
                                   .alphaCutoff = mat.alphaCutoff,
-                                  .flags = mat.doubleSided ? gfx::MATERIAL_DOUBLE_SIDED : 0u};
+                                  .flags = (mat.doubleSided ? gfx::MATERIAL_DOUBLE_SIDED : 0u) | (mat.clipped ? 0u : gfx::MATERIAL_UNCLIPPED)};
             const BlendMethod blendMethod = getBlendMethod(mat, engine.getRenderContext().hasIndependentBlend());
             if (blendMethod == BlendMethod::WEIGHTED)
                 row.flags |= gfx::MATERIAL_WEIGHTED;
@@ -567,10 +569,11 @@ namespace rasm
     ShadedPipelines &getShadedPipelines(GpuScene &gpuScene, RenderContext &ctx, const SceneView &view)
     {
         const RenderTarget &target = ctx.getRenderTarget(view.renderTarget);
+        ShadedPipelines *shaded = view.clipped ? gpuScene.clipShaded : gpuScene.shaded;
         if (target.colorCount == 2)
-            return gpuScene.shaded[MOTION_VARIANT];
+            return shaded[MOTION_VARIANT];
         const uint32_t samples = std::min(static_cast<uint32_t>(std::countr_zero(target.samples)), SAMPLE_VARIANTS - 1);
-        return gpuScene.shaded[view.exported ? EXPORT_VARIANTS + samples : samples];
+        return shaded[view.exported ? EXPORT_VARIANTS + samples : samples];
     }
 
     // The define that makes a shaded pipeline write motion too, for a target with a MOTION_FORMAT second color, or an
@@ -580,6 +583,12 @@ namespace rasm
         if (view.exported)
             return EXPORT_VIEW_DEFINE;
         return ctx.getRenderTarget(view.renderTarget).colorCount == 2 ? "#define RASM_MOTION_VECTORS 1\n" : "";
+    }
+
+    // The defines of every rasm.slang pipeline of the view: a view with clip planes cuts its surfaces per pixel.
+    std::string getSurfaceDefines(RenderContext &ctx, const SceneView &view)
+    {
+        return std::string(getMotionDefine(ctx, view)) + (view.clipped ? CLIP_DEFINE : "");
     }
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
@@ -1968,6 +1977,7 @@ namespace rasm
         // the export waits (src/renderer/export.cpp).
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
         view.exported = exportFrame != nullptr;
+        view.clipped = !view.depthOnly && registry.cameras[view.camera.index].clipPlanes.count > 0;
         if (exportFrame != nullptr && exportFrame->idle)
             return;
         if (drawList.draws.empty() || (drawList.staleSlots & (1u << frame)) != 0)
@@ -2020,7 +2030,7 @@ namespace rasm
         ShadedPipelines &shaded = getShadedPipelines(*gpuScene, ctx, view);
         if (!view.depthOnly && !shaded.pipeline.isValid())
         {
-            shaded.pipeline = createScenePipeline("rasm", "passes/rasm.slang", getMotionDefine(ctx, view), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
+            shaded.pipeline = createScenePipeline("rasm", "passes/rasm.slang", getSurfaceDefines(ctx, view), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
             if (!shaded.pipeline.isValid())
             {
                 spdlog::error("Failed to create the uber material pipeline for the scene.");
@@ -2047,14 +2057,14 @@ namespace rasm
         const bool multisampled = ctx.getRenderTarget(view.renderTarget).samples > 1;
         if (!view.depthOnly && hasMask && !shaded.maskPipeline.isValid())
         {
-            const std::string defines = getMotionDefine(ctx, view) + std::string(multisampled ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
+            const std::string defines = getSurfaceDefines(ctx, view) + std::string(multisampled ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
             shaded.maskPipeline = createScenePipeline("rasmMask", "passes/rasm.slang", defines, view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true, multisampled);
             if (!shaded.maskPipeline.isValid())
                 spdlog::error("Failed to create the MASK pipeline; the scene is drawn without its cut-out materials.");
         }
         if (!view.depthOnly && hasBlend && !shaded.blendPipeline.isValid())
         {
-            shaded.blendPipeline = createScenePipeline("rasmBlend", "passes/rasm.slang", getMotionDefine(ctx, view) + std::string("#define RASM_ALPHA_BLEND 1\n"), view.renderTarget, "vertMain", "fragMain", BlendMode::PREMULTIPLIED_ALPHA, false);
+            shaded.blendPipeline = createScenePipeline("rasmBlend", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string("#define RASM_ALPHA_BLEND 1\n"), view.renderTarget, "vertMain", "fragMain", BlendMode::PREMULTIPLIED_ALPHA, false);
             if (!shaded.blendPipeline.isValid())
                 spdlog::error("Failed to create the BLEND pipeline; the scene is drawn without its see-through materials.");
         }
@@ -2071,7 +2081,7 @@ namespace rasm
         view.decals = !view.depthOnly && hasSceneDecals(*gpuDecals, view.scene, frame);
         if (view.decals && (!shaded.decals.pipeline.isValid() || (hasMask && !shaded.decals.maskPipeline.isValid())))
         {
-            const std::string defines = getMotionDefine(ctx, view) + std::string(DECALS_DEFINE);
+            const std::string defines = getSurfaceDefines(ctx, view) + std::string(DECALS_DEFINE);
             if (!shaded.decals.pipeline.isValid())
                 shaded.decals.pipeline = createScenePipeline("rasmDecals", "passes/rasm.slang", defines, view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
             if (hasMask && !shaded.decals.maskPipeline.isValid())
@@ -2103,7 +2113,7 @@ namespace rasm
             const BlendMode blendMode = debugView == DebugView::OVERDRAW ? BlendMode::ADDITIVE : BlendMode::NONE;
             // Only made while a pipeline is missing: a string this long allocates, and this runs every frame (P27).
             const bool missing = !debug.pipeline.isValid() || (hasMask && !debug.maskPipeline.isValid()) || (hasBlend && !debug.blendPipeline.isValid());
-            const std::string defines = missing ? getMotionDefine(ctx, view) + std::string("#define RASM_DEBUG_VIEW 1\n") : std::string();
+            const std::string defines = missing ? getSurfaceDefines(ctx, view) + std::string("#define RASM_DEBUG_VIEW 1\n") : std::string();
             // A debug view's shaders are not warmed at startup: the first time it is chosen they compile on the shader
             // workers, and the view draws shaded until they are all ready, so no run of it is left out meanwhile.
             bool pending = false;
@@ -2545,7 +2555,10 @@ namespace rasm
         }
         const bool sky = writeSceneEnvironment(*environments, view.depthOnly ? SceneEnvironment{} : sceneRef.environment, sceneData) && !(exportFrame != nullptr && exportFrame->transparent);
         if (!view.depthOnly)
+        {
             sceneData.grid = makeGridData(cameraRef.grid, origin);
+            writeClipPlanes(cameraRef.clipPlanes, origin, sceneData);
+        }
 
         // LODs are chosen in the pixels sizes are given in: an export's pixelScale output pixels each.
         sceneData.lodPixelsPerUnit = std::abs(cameraProjection[1][1]) * 0.5f * static_cast<float>(cameraHeight) / sceneData.pixelScale;
@@ -3061,7 +3074,7 @@ namespace rasm
             // The same variants as the vertex pipelines of drawSceneView, so the image does not depend on the path.
             const bool multisampled = ctx.getRenderTarget(view.renderTarget).samples > 1;
             const BlendMode blendMode = view.debugView == DebugView::OVERDRAW ? BlendMode::ADDITIVE : BlendMode::NONE;
-            const std::string defines = getMotionDefine(ctx, view) + std::string(debugVariant ? "#define RASM_DEBUG_VIEW 1\n" : (view.decals ? DECALS_DEFINE : ""));
+            const std::string defines = getSurfaceDefines(ctx, view) + std::string(debugVariant ? "#define RASM_DEBUG_VIEW 1\n" : (view.decals ? DECALS_DEFINE : ""));
             const bool coverage = multisampled && !debugVariant;
             const std::string maskDefines = defines + (coverage ? "#define RASM_ALPHA_MASK 1\n#define RASM_ALPHA_TO_COVERAGE 1\n" : "#define RASM_ALPHA_MASK 1\n");
             // A debug view's are not warmed: until its shader workers have them, its meshlets take the other path.

@@ -165,7 +165,7 @@ namespace rasm
         const RenderTarget &sceneTarget = ctx.getRenderTarget(view.renderTarget);
         if (view.additiveRun < gfx::MAX_DRAW_RUNS && !shaded.additivePipeline.isValid())
         {
-            shaded.additivePipeline = createScenePipeline("rasmAdditive", "passes/rasm.slang", getMotionDefine(ctx, view) + std::string(WEIGHTED_ADDITIVE_DEFINES), view.renderTarget, "vertMain",
+            shaded.additivePipeline = createScenePipeline("rasmAdditive", "passes/rasm.slang", getSurfaceDefines(ctx, view) + WEIGHTED_ADDITIVE_DEFINES, view.renderTarget, "vertMain",
                                                           "fragMain", BlendMode::ADDITIVE_COLOR, false);
             if (!shaded.additivePipeline.isValid())
                 spdlog::error("Failed to create the additive pipeline; the scene is drawn without its additive materials.");
@@ -189,7 +189,7 @@ namespace rasm
         const BlendMode blendMode = motion ? BlendMode::WEIGHTED_MOTION : BlendMode::WEIGHTED;
         if (!shaded.weightedPipeline.isValid() || (weightedGlyphs && !shaded.weightedGlyphPipeline.isValid()) || !shaded.compositePipeline.isValid())
         {
-            const std::string defines = getMotionDefine(ctx, view) + std::string(WEIGHTED_DEFINES);
+            const std::string defines = getSurfaceDefines(ctx, view) + WEIGHTED_DEFINES;
             const std::string rasm = readShaderFile(config, "passes/rasm.slang");
             if (!shaded.weightedPipeline.isValid())
                 shaded.weightedPipeline = createGraphicsPipeline("rasmWeighted", getShaderVariant(defines, rasm), colorFormats, sceneTarget.depthFormat, "vertMain", "fragMain", blendMode, false,

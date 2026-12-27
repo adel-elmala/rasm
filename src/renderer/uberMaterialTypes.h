@@ -3,6 +3,7 @@
 
 #include "glm/glm.hpp"
 
+#include "rasm/clipPlanes.h"
 #include "rasm/light.h"
 #include "rasm/mesh.h"
 #include "rasm/particles.h"
@@ -26,6 +27,7 @@ namespace rasm::gfx
     constexpr uint32_t      MATERIAL_NORMAL_XY          = 1u << 2;  // the normal map has x and y only (BC5, EAC RG11): z is rebuilt
     constexpr uint32_t      MATERIAL_WEIGHTED           = 1u << 3;  // BLEND, drawn by weighted blended transparency (BlendMethod::WEIGHTED, every GLYPHS material)
     constexpr uint32_t      MATERIAL_ADDITIVE           = 1u << 4;  // BLEND, its light added (BlendMethod::ADDITIVE)
+    constexpr uint32_t      MATERIAL_UNCLIPPED          = 1u << 5;  // the camera's clip planes do not cut it (Material::clipped)
 
     // Selects how the uber shader's fragMain shades a model. Must match shaders/lib/core.slang.
     enum class MaterialId : uint32_t { PBR, UNLIT, TERRAIN, VECTOR, POINTS, GLYPHS };
@@ -852,7 +854,9 @@ namespace rasm::gfx
         uint64_t         slotRecordsPtr;            // tier B: the view's indirect records, each draw slot's from its first record
         uint64_t         slotCountsPtr;             // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
         uint32_t         slotCount;                 // tier B: draw slots at slotRangesPtr
-        uint32_t         slotPadding[3];
+        uint32_t         clipPlaneCount;            // the camera's planes in clipPlanes; 0: nothing is cut
+        uint32_t         slotPadding[2];
+        glm::vec4        clipPlanes[MAX_CLIP_PLANES]; // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
     };
 
     struct PushConstants
@@ -1077,7 +1081,9 @@ namespace rasm::gfx
     static_assert(offsetof(SceneData, decalCount) == 2464, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, drawSlotsPtr) == 2472, "SceneData must match the shader's scalar layout");
     static_assert(offsetof(SceneData, slotCount) == 2504, "SceneData must match the shader's scalar layout");
-    static_assert(sizeof(SceneData) == 2520, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, clipPlaneCount) == 2508, "SceneData must match the shader's scalar layout");
+    static_assert(offsetof(SceneData, clipPlanes) == 2520, "SceneData must match the shader's scalar layout");
+    static_assert(sizeof(SceneData) == 2648, "SceneData must match the shader's scalar layout");
     static_assert(sizeof(Decal) == 120, "Decal must match the shader's scalar layout");
     static_assert(offsetof(Decal, rows) == 32 && offsetof(Decal, tint) == 72 && offsetof(Decal, flags) == 116, "Decal must match the shader's scalar layout");
     static_assert(sizeof(GlyphChunkHeader) == sizeof(uint64_t) * GLYPH_CHUNK_HEADER_UNITS, "GlyphChunkHeader must match shaders/lib/glyphs.slang");

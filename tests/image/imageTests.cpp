@@ -128,7 +128,8 @@ namespace
         std::vector<TileBox> tileBoxes;
         std::vector<rasm::TileHandle> cut;
         std::vector<PickProbe> probes;
-        rasm::Grid grid; // the camera's, its origin moved with the content
+        rasm::Grid grid;       // the camera's, its origin moved with the content
+        rasm::ClipPlanes clip; // the camera's, moved with the content
         // What moveContent moves of a particles test: each emitter jumps with the content; then trail moves to trailEnd,
         // so its first step spawns along the way.
         std::vector<rasm::ParticleEmitterHandle> emitters;
@@ -1677,6 +1678,36 @@ namespace
         return material;
     }
 
+    // The camera's clip planes: a turned box around the point clouds' scene and one more plane, seven in all. They cut the
+    // points by their centres, a double-sided box, whose inside then shows, a see-through sphere and a tilted plane's
+    // worth of the rest, per pixel; the ground under them is not clipped. A pick through the cut-away corner of the box
+    // hits its inside, and one where the ball is cut away the ground behind it.
+    bool buildClip(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        if (!buildPoints(engine, assets, content))
+            return false;
+        content.probes.clear();
+        const auto noTurn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const rasm::MaterialHandle shell = createColorMaterial(engine, glm::vec3(0.75f, 0.3f, 0.2f), 0.6f);
+        rasm::Material values = engine.getMaterial(shell);
+        values.doubleSided = true;
+        engine.updateMaterial(shell, values);
+        const rasm::EntityHandle open = addEntity(engine, content, "open box", assets.cube, shell, rasm::Transform{glm::vec3(0.0f, 0.75f, 0.7f), noTurn, glm::vec3(1.0f)});
+        addEntity(engine, content, "glass", engine.createMesh(rasm::buildGlyphShape(rasm::GlyphShape::SPHERE)),
+                  createBlendMaterial(engine, rasm::MaterialType::PBR, glm::vec4(0.3f, 0.8f, 0.5f, 0.5f), rasm::BlendMethod::WEIGHTED), rasm::Transform{glm::vec3(-1.5f, 0.8f, 0.6f), noTurn, glm::vec3(0.9f)});
+        const rasm::MaterialHandle floor = createColorMaterial(engine, glm::vec3(0.45f, 0.45f, 0.5f), 0.9f);
+        values = engine.getMaterial(floor);
+        values.clipped = false;
+        engine.updateMaterial(floor, values);
+        const rasm::EntityHandle ground = addEntity(engine, content, "ground", assets.cube, floor, rasm::Transform{glm::vec3(0.0f, -0.55f, -1.5f), noTurn, glm::vec3(9.0f, 0.2f, 9.0f)});
+        content.clip = rasm::makeClipBox(glm::dvec3(0.0, 0.0, -1.5), glm::dvec3(2.2, 1.1, 2.45), glm::angleAxis(0.12f, glm::vec3(0.0f, 1.0f, 0.0f)));
+        content.clip.planes[content.clip.count++] = {.point = glm::dvec3(-1.6, 0.95, -1.0), .normal = glm::vec3(1.0f, -1.0f, 0.0f)};
+        const glm::dvec3 up(0.0, 1.0, 0.0);
+        content.probes.push_back({.name = "inside", .point = glm::dvec3(0.1, 0.25, 0.6), .entity = open, .plane = up});
+        content.probes.push_back({.name = "unclipped ground", .point = glm::dvec3(2.6, -0.45, 0.6), .entity = ground, .plane = up});
+        return true;
+    }
+
     // Weighted blended transparency: three nested see-through spheres around a solid cube, six see-through slices in one
     // mesh (alpha and color by vertex), see-through arrows (a glyph chunk with a BLEND material), all weighted; an
     // additive glow; a sorted pane in front of them all, drawn over the weighted ones. Picks through the spheres: the
@@ -2244,6 +2275,12 @@ namespace
         // No light and no environment: the light loops run for no light (B38).
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
         // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
+        {.name = "clip",          .build = buildClip,          .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "clip_msaa4",    .build = buildClip,          .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "clip_taa",      .build = buildClip,          .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "clip_triangles", .build = buildClip,         .computePoints = false, .sameAs = "clip", .picks = true},
+        {.name = "clip_meshlets", .build = buildClip,          .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "clip"},
+        {.name = "clip_normals",  .build = buildClip,          .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16, .metalFraction = 0.0037},
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},
@@ -2283,6 +2320,7 @@ namespace
         {.name = "far_labels",    .build = buildLabels,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "labels"},
         {.name = "far_picking",   .build = buildPicking,       .time = 0.5, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "picking", .picks = true},
         {.name = "far_grid",      .build = buildGrid,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "grid"},
+        {.name = "far_clip",      .build = buildClip,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "clip", .picks = true},
         {.name = "far_points",    .build = buildPoints,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "points", .picks = true},
         {.name = "far_glyphs",    .build = buildGlyphs,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "glyphs", .picks = true},
         // The see-through shells' hashed shadows are noise per shadow texel, so the texel grid's move shifts more of them.
@@ -2562,6 +2600,10 @@ namespace
                                                                       .orthographic{.left = -halfHeight * aspect, .right = halfHeight * aspect, .bottom = -halfHeight, .top = halfHeight, .nearZ = 0.1f, .farZ = 200.0f}});
         else
             engine.setCameraProjection(camera, rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE, .perspective{.fovY = content->fovY, .aspect = aspect, .nearZ = 0.1f}});
+        rasm::ClipPlanes clip = content->clip;
+        for (uint32_t plane = 0; plane < clip.count; ++plane)
+            clip.planes[plane].point += test.origin;
+        engine.setCameraClipPlanes(camera, clip);
         rasm::Grid grid = content->grid;
         grid.origin += content->origin;
         engine.setCameraGrid(camera, grid);

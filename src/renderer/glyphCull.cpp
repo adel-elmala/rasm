@@ -89,7 +89,7 @@ namespace rasm
         PipelineHandle &pipeline = getShadedPipelines(*gpuScene, ctx, view).glyphPipeline;
         if (!pipeline.isValid())
         {
-            pipeline = createScenePipeline("glyphs", "passes/rasm.slang", getMotionDefine(ctx, view) + std::string("#define RASM_GLYPHS 1\n"), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
+            pipeline = createScenePipeline("glyphs", "passes/rasm.slang", getSurfaceDefines(ctx, view) + "#define RASM_GLYPHS 1\n", view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
             if (!pipeline.isValid())
             {
                 spdlog::error("Failed to create the glyph pipeline; the scene is drawn without its glyphs.");
