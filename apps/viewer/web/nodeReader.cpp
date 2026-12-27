@@ -58,6 +58,7 @@ namespace viewer
                 NodePoints points;
                 unpackPoints(message.bytes, points);
                 node.read = buildChunks(points, node.chunks);
+                node.classes = points.classes;
             }
             retryWait = 0.0; // the server answers again, also when it refuses
             ready.push_back(std::move(node));

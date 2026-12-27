@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -30,6 +31,8 @@ namespace viewer
     {
         uint64_t                            pointCount      = 0;
         bool                                hasColors       = false;
+        bool                                hasIntensities  = false;            // not all the same
+        bool                                hasClasses      = false;            // some points are classified
         bool                                earthCentered   = false;
         glm::dvec3                          up              = glm::dvec3(0.0, 0.0, 1.0);
         glm::dvec3                          north           = glm::dvec3(0.0, 1.0, 0.0);
@@ -37,6 +40,7 @@ namespace viewer
         glm::dvec3                          viewCenter      = glm::dvec3(0.0);  // the middle of its points without the outermost ones (a bird, a stray return)
         double                              viewRadius      = 1.0;
         rasm::ScalarRange                   heights         = {};               // the same, of the heights
+        rasm::ScalarRange                   intensities     = {};               // the same, of the intensities
         double                              lowest          = 0.0;              // the height with a thousandth of the points under it: a hollow is over it, a stray return is not
         double                              groundReach     = 1.0;              // from viewCenter to the sides of ground's square, along north and across it
         std::array<glm::vec3, GROUND_CELLS * GROUND_CELLS> ground;              // each cell's lowest point, from viewCenter: near the ground in most cells. NaN without a point
@@ -60,12 +64,21 @@ namespace viewer
     // Along the scan's up, as ScanFacts::heights: from the view's middle for an Earth-centered scan, else z as the file has it.
     inline double                           getHeight(const ScanFacts& scan, const glm::dvec3& position) { return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z; }
 
-    // A node's points for the GPU: offsets from the node's centre, and heights in the file's unit.
+    // Which of a point's scalars is which (rasm::PointMaterial::scalar).
+    constexpr uint32_t                      HEIGHT_SCALAR       = 0;        // in the file's unit
+    constexpr uint32_t                      INTENSITY_SCALAR    = 1;
+    constexpr uint32_t                      CLASS_SCALAR        = 2;
+
+    using PointClasses                      = std::bitset<256>;             // the classes that some points have
+
+    // A node's points for the GPU: offsets from the node's centre.
     struct NodePoints
     {
         std::vector<glm::vec3>              positions;
         std::vector<uint32_t>               colors;                             // empty without
-        std::vector<float>                  heights;
+        std::vector<float>                  scalars;                            // scalarCount for each point
+        uint32_t                            scalarCount     = 1;                // 3 for a scan with intensities or classes
+        PointClasses                        classes;
         float                               spacing         = 0.0f;
     };
 

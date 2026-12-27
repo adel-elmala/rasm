@@ -74,6 +74,7 @@ namespace viewer
             {
                 NodePoints points;
                 job.read = readNodePoints(scan, job.node, points) && buildChunks(points, job.chunks);
+                job.classes = points.classes;
             }
             catch (const std::exception &) // no memory for it
             {

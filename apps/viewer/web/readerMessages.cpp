@@ -10,6 +10,7 @@ namespace viewer
     {
         static_assert(std::is_trivially_copyable_v<ScanFacts>);
         static_assert(std::is_trivially_copyable_v<rasm::PointCloudNode>);
+        static_assert(std::is_trivially_copyable_v<PointClasses>);
 
         void add(std::vector<char> &bytes, const void *data, size_t size)
         {
@@ -73,12 +74,14 @@ namespace viewer
         std::vector<char> bytes;
         const size_t count = points.positions.size();
         const size_t colorCount = points.colors.size();
-        bytes.reserve(sizeof(count) + sizeof(colorCount) + sizeof(points.spacing) + count * (sizeof(glm::vec3) + sizeof(float)) + colorCount * sizeof(uint32_t));
+        bytes.reserve(sizeof(count) + sizeof(colorCount) + sizeof(points.spacing) + sizeof(points.scalarCount) + sizeof(points.classes) + count * (sizeof(glm::vec3) + points.scalarCount * sizeof(float)) + colorCount * sizeof(uint32_t));
         add(bytes, &count, sizeof(count));
         add(bytes, &colorCount, sizeof(colorCount));
         add(bytes, &points.spacing, sizeof(points.spacing));
+        add(bytes, &points.scalarCount, sizeof(points.scalarCount));
+        add(bytes, &points.classes, sizeof(points.classes));
         add(bytes, points.positions.data(), count * sizeof(glm::vec3));
-        add(bytes, points.heights.data(), count * sizeof(float));
+        add(bytes, points.scalars.data(), points.scalars.size() * sizeof(float));
         add(bytes, points.colors.data(), colorCount * sizeof(uint32_t));
         return bytes;
     }
@@ -91,11 +94,13 @@ namespace viewer
         take(from, &count, sizeof(count));
         take(from, &colorCount, sizeof(colorCount));
         take(from, &points.spacing, sizeof(points.spacing));
+        take(from, &points.scalarCount, sizeof(points.scalarCount));
+        take(from, &points.classes, sizeof(points.classes));
         points.positions.resize(count);
-        points.heights.resize(count);
+        points.scalars.resize(count * points.scalarCount);
         points.colors.resize(colorCount);
         take(from, points.positions.data(), count * sizeof(glm::vec3));
-        take(from, points.heights.data(), count * sizeof(float));
+        take(from, points.scalars.data(), points.scalars.size() * sizeof(float));
         take(from, points.colors.data(), colorCount * sizeof(uint32_t));
     }
 }

@@ -19,6 +19,7 @@ namespace viewer
         // The points that the box and the range are measured from, and the nodes they are read from in a level of a COPC file.
         constexpr size_t MEASURED_POINTS = 100000;
         constexpr size_t MEASURED_NODES = 100;
+        constexpr rasm::PointCloudLoadOptions SCALARS = {.scalar = rasm::PointCloudScalar::INTENSITY, .moreScalars = {rasm::PointCloudScalar::CLASSIFICATION}};
         // The disk space that sorting a point takes, in the temporary file and the copy.
         constexpr uint64_t SORTING_BYTES = 70;
 #if defined(__EMSCRIPTEN__)
@@ -110,6 +111,18 @@ namespace viewer
             // Numbers that are no place on Earth in the system they name are on no map.
             if ((system.projection != Projection::GEOCENTRIC || scan.earthCentered) && isOnEarth(system, scan.viewCenter))
                 scan.system = system;
+            // Two scalars a point: its intensity and its class. Classes 0 and 1 are for points that nobody classified.
+            values.clear();
+            for (size_t i = 0; i < cloud.positions.size(); ++i)
+            {
+                values.push_back(cloud.scalars[2 * i]);
+                scan.hasClasses = scan.hasClasses || cloud.scalars[2 * i + 1] > 1.0f;
+            }
+            double darkest = 0.0;
+            double brightest = 0.0;
+            getInnerRange(values, darkest, brightest);
+            scan.hasIntensities = brightest > darkest;
+            scan.intensities = {.min = static_cast<float>(darkest), .max = static_cast<float>(brightest)};
             values.clear();
             for (const glm::dvec3 &position : cloud.positions)
                 values.push_back(getHeight(scan, position));
@@ -146,7 +159,7 @@ namespace viewer
                 for (size_t n = first; n < end; n += nodeStep)
                 {
                     rasm::PointCloudData node;
-                    if (!file.readNode(static_cast<uint32_t>(n), rasm::PointCloudScalar::NONE, node))
+                    if (!file.readNode(static_cast<uint32_t>(n), SCALARS, node))
                     {
                         if (web != nullptr && !web->getFailure().empty())
                             return;
@@ -155,6 +168,7 @@ namespace viewer
                     for (size_t i = 0; i < node.positions.size(); i += pointStep)
                     {
                         sample.positions.push_back(node.positions[i]);
+                        sample.scalars.insert(sample.scalars.end(), {node.scalars[2 * i], node.scalars[2 * i + 1]});
                         if (!node.colors.empty())
                             sample.colors.push_back(node.colors[i]);
                     }
@@ -285,16 +299,25 @@ namespace viewer
     bool readNodePoints(const Scan &scan, uint32_t node, NodePoints &points)
     {
         rasm::PointCloudData cloud;
-        if (!scan.file->readNode(node, rasm::PointCloudScalar::NONE, cloud))
+        const bool more = scan.hasIntensities || scan.hasClasses;
+        if (!scan.file->readNode(node, more ? SCALARS : rasm::PointCloudLoadOptions{.scalar = rasm::PointCloudScalar::NONE}, cloud))
             return false;
         const auto count = static_cast<uint32_t>(cloud.positions.size());
         const rasm::PointCloudNode &record = scan.nodes[node];
         points.positions.resize(count);
-        points.heights.resize(count);
+        points.scalarCount = more ? 3 : 1;
+        points.scalars.resize(static_cast<size_t>(count) * points.scalarCount);
+        points.classes.reset();
         for (uint32_t i = 0; i < count; ++i)
         {
             points.positions[i] = glm::vec3(cloud.positions[i] - record.center);
-            points.heights[i] = static_cast<float>(getHeight(scan, cloud.positions[i]));
+            float *scalars = &points.scalars[static_cast<size_t>(i) * points.scalarCount];
+            scalars[HEIGHT_SCALAR] = static_cast<float>(getHeight(scan, cloud.positions[i]));
+            if (!more)
+                continue;
+            scalars[INTENSITY_SCALAR] = cloud.scalars[2 * static_cast<size_t>(i)];
+            scalars[CLASS_SCALAR] = cloud.scalars[2 * static_cast<size_t>(i) + 1];
+            points.classes.set(static_cast<size_t>(scalars[CLASS_SCALAR]));
         }
         points.colors.clear();
         if (scan.hasColors)
@@ -314,9 +337,10 @@ namespace viewer
         {
             chunks.push_back(rasm::buildPointCloudChunk({.positions = points.positions.data() + first,
                                                          .colors = points.colors.empty() ? nullptr : points.colors.data() + first,
-                                                         .scalars = points.heights.data() + first,
+                                                         .scalars = points.scalars.data() + static_cast<size_t>(first) * points.scalarCount,
                                                          .count = std::min(count - first, rasm::MAX_POINT_CHUNK_POINTS),
-                                                         .spacing = points.spacing}));
+                                                         .spacing = points.spacing,
+                                                         .scalarCount = points.scalarCount}));
             if (!chunks.back().isValid()) // points too far away to be offsets from the node
             {
                 chunks.clear();

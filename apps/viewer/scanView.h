@@ -27,6 +27,7 @@ namespace viewer
         // Every node the last update asked for is drawn, or does not fit the budget.
         bool                                isComplete() const;
         uint64_t                            getDrawnPoints() const;         // of the nodes the last update drew
+        const PointClasses&                 getClasses() const;             // of the points read so far
         uint32_t                            getFailedNodes() const;         // that the file could not give
         bool                                isWaiting() const;              // NodeReader's
         const rasm::TileStreamerStats&      getStats() const;
@@ -55,6 +56,7 @@ namespace viewer
         uint32_t                            updates         = 0;
         uint64_t                            drawnPoints     = 0;
         uint32_t                            failedNodes     = 0;
+        PointClasses                        classes;
         bool                                complete        = false;
         std::vector<uint32_t>               toRead;
         std::vector<ReadNode>               ready;
