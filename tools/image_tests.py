@@ -94,6 +94,7 @@ PR_SUITE = [
     "mesh_helmet",                                              # mesh shaders
     "points",                                                   # compute points (64-bit atomics)
     "glyphs",                                                   # glyphs, indirect first instance
+    "clip",                                                     # clip planes: meshes, points, a see-through material
     "weighted_ortho",                                           # weighted blended transparency
     "particles", "particles_far",                               # particles, far from the origin
     "decals",
