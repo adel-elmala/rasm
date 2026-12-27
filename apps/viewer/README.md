@@ -4,7 +4,7 @@ Open a LiDAR scan, see where it is on the map, measure it, and send what you see
 
 **[Open it in your browser](https://adel-elmala.github.io/rasm/live/rasm_viewer.html)**, or [with a scan of Autzen Stadium](https://adel-elmala.github.io/rasm/live/rasm_viewer.html?scan=https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz).
 
-*Status: started. The web page and the desktop app open a LAS or LAZ file and show it by its own colors or by height. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. The rest of this page is what it will be.*
+*Status: started. The web page and the desktop app open a LAS or LAZ file and color it by height, intensity or class, with a legend. A COPC file streams as it is, from the disk or from a web address, and any other file is sorted into a COPC copy first. The scan lies on a map. The rest of this page is what it will be.*
 
 ```sh
 cmake --build --preset macOS-release --target rasm_viewer      # or x64-release, linux-release
@@ -21,6 +21,8 @@ The map under the scan is OpenStreetMap's. *Map* in the panel turns it off, and 
 The map follows the hills. Their heights come from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/), which many agencies' [measurements](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) went into. *Terrain* in the panel makes the map flat, and *Terrain service* or `--terrain <address>` takes another service. It needs PNG images in the Terrarium format, where a color is a height.
 
 The desktop app's sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. The map's images are there too, 512 MB at most. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
+
+The panel colors the scan by its own colors, by height, by intensity (how much of the laser's light came back) or by class (ground, building, water, ...), whichever the file has. The legend shows what the colors mean, with the class names of the LAS specification. `--color height|intensity|class` starts with one of them.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 

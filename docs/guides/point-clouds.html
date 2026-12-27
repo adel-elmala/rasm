@@ -40,6 +40,7 @@
     <li>A point is <b>one triangle</b> around its square; the pixel stage cuts it to its shape.</li>
     <li>Small points skip the triangle (up to 6 pixels in a perspective view, 4 in an orthographic one, 2 under MSAA): a <b>compute pass</b> writes each pixel with a 64-bit max of depth and point, two (6 pixels) to twelve (1 pixel) times faster per point, and a resolve puts them into the scene. Both paths take the same pixels, in every shape.</li>
     <li>The builder puts a chunk's points in an order where <b>every prefix is an even sample</b>. A chunk small on screen draws only its first points: level of detail with no extra data.</li>
+    <li>A point can keep up to <b>three values</b>, so a cloud changes from height to class with no new upload.</li>
     <li>A <b>colormap</b> turns a value into a color through a range (linear or logarithmic) and a 256-entry texture.</li>
   </ul>
 </div>
@@ -432,6 +433,27 @@
   </div>
 </div>
 
+<h3 id="values">Several values for a point</h3>
+
+<p>A scanned point has more than one value: its height, its <b>intensity</b> (how much of the laser's light came back) and its <b>class</b> (what it is: 2 is ground, 6 a building, 9 water). To change what the colors show without a new upload, the chunk keeps all three, and the material says which one to read. The second and third share one word after the colors, 16 bits each.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="A chunk's parts: header; x, y, z and the first value at 8 bytes a point; colors at 4 bytes a point; the second and third values at 4 bytes a point. The material's scalar, 0, 1 or 2, picks height, intensity or class, each with its own range and colormap.">
+    <rect x="20" y="30" width="90" height="46" class="mem"/><text x="65" y="58" class="mid small">header</text>
+    <rect x="116" y="30" width="230" height="46" class="mem"/><text x="231" y="50" class="mid small">x, y, z, height</text><text x="231" y="66" class="mid small">8 B a point</text>
+    <rect x="352" y="30" width="150" height="46" class="mem o-50"/><text x="427" y="50" class="mid small">color</text><text x="427" y="66" class="mid small">4 B a point</text>
+    <rect x="508" y="30" width="230" height="46" class="mem o-50"/><text x="623" y="50" class="mid small">intensity, class</text><text x="623" y="66" class="mid small">4 B a point</text>
+    <text x="20" y="116" class="small mono">scalar = 0</text><text x="120" y="116" class="small">height: 408.9 to 541.6 ft through turbo</text>
+    <text x="20" y="140" class="small mono">scalar = 1</text><text x="120" y="140" class="small">intensity: 0 to 56 576 through gray</text>
+    <text x="20" y="164" class="small mono">scalar = 2</text><text x="120" y="164" class="small">class: 0 to 255 through a colormap with one color for each class</text>
+    <text x="500" y="140" class="small t-faint">the ranges of a real scan (Autzen Stadium)</text>
+  </svg>
+</figure>
+
+<p><b>The cost.</b> A million points with a color and one value take 12 MB. With three values they take 16 MB. Sending the values again at each change would take no extra memory, but the whole scan would have to be read from the disk once more.</p>
+
+<p><b>Classes are names, not amounts.</b> Class 6 is not three times class 2, so an even colormap says nothing. Give a colormap 256 entries, one color for each class, and the range 0 to 255. Class 9 is then <var>t</var> = 9 / 255, read at (9 / 255 × 255 + 0.5) / 256 = 9.5 / 256: the centre of entry 9, so the linear filter mixes no neighbour into it.</p>
+
 <h2 id="aa"><span class="n">8</span>Anti-aliasing and motion</h2>
 
 <div class="split">
@@ -466,6 +488,7 @@
   <div><dt>Round points vanish at 1 or 2 pixels</dt><dd>A disc that small misses the pixel centres it covers. Draw points under 3 pixels square.</dd></div>
   <div><dt>Steps in the positions far from the origin</dt><dd>The points were floats in world space. Keep them as small offsets in their chunk, and the chunk's place in doubles.</dd></div>
   <div><dt>Colors look washed out or too dark</dt><dd>The colormap's entries are sRGB; store them in an sRGB texture so the read gives linear color.</dd></div>
+  <div><dt>The legend's colors differ from the points'</dt><dd>The scene goes through the tone map and the interface does not. Put the legend's colors through the same curve.</dd></div>
 </dl>
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
@@ -532,7 +555,8 @@
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>PointCloudChunkDesc</code>, <code>buildPointCloudChunk</code>, <code>MAX_POINT_CHUNK_POINTS</code> in <code>include/rasm/pointCloud.h</code>; <code>PointMaterial</code> in <code>include/rasm/material.h</code>; <code>ScalarRange</code>, <code>ColormapPreset</code> in <code>include/rasm/colormap.h</code>; <code>rasm_build_point_cloud_chunk</code>, <code>rasm_create_colormap</code> in C</td></tr>
   <tr><td>The builder</td><td><code>src/scene/pointCloud.cpp</code></td></tr>
-  <tr><td>Colormaps</td><td><code>src/scene/colormap.cpp</code>: the preset tables and <code>createColormap</code></td></tr>
+  <tr><td>Colormaps</td><td><code>src/scene/colormap.cpp</code>: the preset tables, <code>createColormap</code> and <code>getColormapColor</code></td></tr>
+  <tr><td>Several values</td><td><code>PointCloudChunkDesc::scalarCount</code>, <code>PointMaterial::scalar</code>; <code>loadPointScalar</code> in <code>shaders/lib/points.slang</code>. The viewer's modes and class names: <code>apps/viewer/scanColors.h</code></td></tr>
   <tr><td>Storage</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> for a chunk (<code>src/renderer/geometryPool.cpp</code>)</td></tr>
   <tr><td>The point run</td><td><code>DrawRun::points</code>, <code>ShadedPipelines::pointPipeline</code>, <code>rebuildDrawList</code>, <code>drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>The compute path</td><td><code>preparePointRaster</code>, <code>recordPointReset</code>, <code>recordPointRaster</code>, <code>drawPointResolve</code>, <code>getPointRasterLayout</code> in <code>src/renderer/pointRaster.cpp</code>; the buffers made in <code>createSceneView</code> where <code>RenderContext::hasBufferInt64Atomics</code></td></tr>
