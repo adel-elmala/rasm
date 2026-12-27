@@ -39,6 +39,7 @@ namespace rasm
     namespace
     {
         [[maybe_unused]] constexpr uint32_t MAX_SHADER_THREADS = 8;
+        constexpr uint64_t POINT_UNIT_BYTES = 8; // of RendererConfig::geometryPoolPoints
 
         ShaderCompiler::Target getShaderCompilerTarget(rasm::Backend backend)
         {
@@ -127,6 +128,14 @@ namespace rasm
         }
         // getConfig gives the slots the set has, lowered to the device's limit.
         this->config.maxBindlessTextures = ctx.getBindlessTextureCapacity();
+        // The point pool is one buffer: some devices (WebGPU's default is 128 MiB) allow less than a large scan asks for.
+        const uint64_t largestPointPool = ctx.getMaxStorageBufferSize() / POINT_UNIT_BYTES;
+        if (config.geometryPoolPoints > largestPointPool)
+        {
+            this->config.geometryPoolPoints = static_cast<uint32_t>(largestPointPool);
+            spdlog::info("The point pool is {} MiB, the largest buffer of this device, not the {} MiB of RendererConfig::geometryPoolPoints.", largestPointPool * POINT_UNIT_BYTES >> 20,
+                         config.geometryPoolPoints * POINT_UNIT_BYTES >> 20);
+        }
 
         // Each frame submit signals the next value; a slot is free again once its last value is reached.
         frameFence = ctx.createFence("Frame Fence");

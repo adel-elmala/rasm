@@ -1,5 +1,7 @@
 #include "scan.h"
+#include "scanReader.h"
 #include "scanView.h"
+#include "web/page.h"
 
 #include "rasm/rasm.h"
 
@@ -30,9 +32,9 @@ namespace
     constexpr uint32_t HEIGHT = 800;
     constexpr float FIELD_OF_VIEW = 50.0f;
     // The scan's nodes in GPU memory: about 20 million points. The point pool is a quarter larger, for the ones the GPU
-    // still reads after they were dropped.
+    // still reads after they were dropped. A device with smaller buffers gets a smaller pool, and holds fewer nodes.
     constexpr uint64_t MEMORY_BUDGET = 256ull << 20;
-    constexpr uint32_t POINT_UNIT = 8;
+    constexpr uint64_t POINT_UNIT = 8;
     // A run without a window ends when the scan's server is away for this long.
     constexpr double SERVER_SECONDS = 30.0;
 
@@ -77,7 +79,8 @@ namespace
         // The old scan's memory is free before the new one asks for its own.
         viewer.view.reset();
         viewer.byHeight = byHeight || !scan->hasColors;
-        viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), MEMORY_BUDGET);
+        const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
+        viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), std::min(MEMORY_BUDGET, poolBytes / 5 * 4));
         applyColors(viewer);
         showAll(viewer);
     }
@@ -126,6 +129,8 @@ namespace
         ImGui::Begin("##start", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextUnformatted("Drop a LAS or LAZ file here, or open a COPC file from the web:");
         drawAddress(viewer, reader);
+        if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
+            viewer::chooseFile();
         ImGui::End();
     }
 
@@ -143,7 +148,7 @@ namespace
         ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
         if (viewer.view->getFailedNodes() > 0)
             ImGui::Text("%u parts of this file could not be read.", viewer.view->getFailedNodes());
-        if (scan.web && scan.web->isWaiting())
+        if (viewer.view->isWaiting())
             ImGui::TextUnformatted("The connection was lost. Trying again...");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
@@ -161,6 +166,8 @@ namespace
         }
         if (ImGui::Button("Show all"))
             showAll(viewer);
+        if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
+            viewer::chooseFile();
         if (ImGui::CollapsingHeader("Open from the web"))
             drawAddress(viewer, reader);
         ImGui::End();
@@ -170,15 +177,17 @@ namespace
     {
         if (viewer.view)
             drawScanPanel(viewer, reader);
-        if (!reader.getPath().empty() && reader.getState().sorting)
+        float progress = 0.0f;
+        if (!reader.getPath().empty() && reader.isSorting(progress))
         {
-            const float progress = reader.getState().progress;
-            if (drawMessage("Sorting this scan. It is done once: the next time the scan opens at once.", "Cancel", &progress))
+            const char *text = viewer::IN_PAGE ? "Sorting this scan. The desktop viewer keeps the result, a web page sorts it each time."
+                                               : "Sorting this scan. It is done once: the next time the scan opens at once.";
+            if (drawMessage(text, "Cancel", &progress))
                 reader.cancel();
         }
         else if (!reader.getPath().empty())
         {
-            if (drawMessage("Opening the scan...", viewer::isWebAddress(reader.getPath()) ? "Cancel" : nullptr))
+            if (drawMessage("Opening the scan...", reader.isCancellable() ? "Cancel" : nullptr))
                 reader.cancel();
         }
         else if (!viewer.error.empty() && drawMessage(viewer.error.c_str(), "OK"))
@@ -191,10 +200,21 @@ namespace
 int main(int argc, char **argv)
 {
     ExampleArgs args = parseExampleArgs(argc, argv);
-    const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : "";
+    const std::string address = viewer::startPage();
+    const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
+    args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
     bool byHeight = false;
+    // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
+#if defined(__EMSCRIPTEN__)
+    bool triangles = true;
+#else
+    bool triangles = false;
+#endif
     for (int i = 1; i < argc; ++i)
+    {
         byHeight = byHeight || std::strcmp(argv[i], "--heights") == 0;
+        triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
+    }
 
     rasm::EngineConfig config = {.appName = "RASM Viewer",
                                  .windowWidth = WIDTH,
@@ -205,6 +225,7 @@ int main(int argc, char **argv)
                                  .shaderDir = RASM_EXAMPLE_SHADER_DIR,
                                  .ui = true};
     config.geometryPoolPoints = static_cast<uint32_t>((MEMORY_BUDGET + MEMORY_BUDGET / 4) / POINT_UNIT);
+    config.computePoints = !triangles;
     // A script's run checks the frame, in every build.
     config.enableValidation = config.enableValidation || args.headless;
     applyExampleArgs(args, config);
@@ -214,8 +235,9 @@ int main(int argc, char **argv)
 
     Viewer viewer = {.engine = engine, .scene = engine.createScene(), .material = engine.createMaterial(rasm::MaterialType::POINTS)};
     rasm::Material material = engine.getMaterial(viewer.material);
-    // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density).
-    material.points = {.size = 2.0f, .colormap = engine.createColormap(rasm::ColormapPreset::TURBO), .density = 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
+    // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density). As
+    // triangles that costs a browser too much, so there it is one, which grows a little more (P57).
+    material.points = {.size = 2.0f, .colormap = engine.createColormap(rasm::ColormapPreset::TURBO), .density = triangles ? 1.0f : 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
     engine.updateMaterial(viewer.material, material);
     viewer.camera = engine.createCamera({.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                          .perspective{.fovY = FIELD_OF_VIEW, .aspect = static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), .nearZ = 0.1f}},
@@ -234,13 +256,16 @@ int main(int argc, char **argv)
         double awaySeconds = 0.0;
         while (waiting ? engine.running() : exampleRunning(engine, args))
         {
+            viewer::addPageEvents(engine);
             engine.pollEvents();
             uint32_t eventCount = 0;
             const rasm::InputEvent *events = engine.getInputEvents(eventCount);
             for (uint32_t i = 0; i < eventCount; ++i)
             {
-                if (events[i].type == rasm::InputEventType::FILE_DROP)
-                    reader.open(events[i].path);
+                if (events[i].type != rasm::InputEventType::FILE_DROP)
+                    continue;
+                viewer.error.clear();
+                reader.open(events[i].path);
             }
             std::unique_ptr<viewer::Scan> scan;
             if (reader.update(scan, viewer.error))
@@ -254,8 +279,7 @@ int main(int argc, char **argv)
             if (viewer.view)
             {
                 viewer.view->update(view, engine.getDeltaTime());
-                const std::unique_ptr<viewer::HttpFile> &web = viewer.view->getScan().web;
-                awaySeconds = web && web->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
+                awaySeconds = viewer.view->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
                 if (args.headless && waiting && awaySeconds > SERVER_SECONDS)
                 {
                     failed = true;

@@ -9,6 +9,8 @@
 namespace viewer
 {
 
+    // webAddress.cpp has the two functions, httpFile.cpp the class (libcurl), and web/httpFile.cpp the class in a web page.
+
     // Whether it starts with http:// or https://.
     bool                                    isWebAddress(const std::string& text);
     // The last part of its path, without the query, which can hold a key.

@@ -120,11 +120,11 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] A one-page description first: who it is for, the one job it does, and what it leaves out. It is [apps/viewer/README.md](../apps/viewer/README.md), approved by the owner on 2026-12-26.
 - [ ] Opening a scan:
   - [x] Drop a LAS or LAZ file on the desktop app's window.
-  - [ ] The viewer as a web page: open a file from the page, and publish it with the live pages.
+  - [x] The viewer as a web page: open a file from the page, and publish it with the live pages. Browser workers read and unpack the points, so the picture stays smooth.
   - [x] Clouds larger than RAM, from an octree on disk that streams:
     - [x] A COPC file, which is one already (`CopcFile`).
     - [x] Any other LAS or LAZ file, sorted once into a COPC file on disk (`writeCopcFile`, `D51`).
-  - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only, on the desktop app.
+  - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only.
 - [ ] The map under the cloud:
   - [ ] The file's coordinates to the map's. RASM reads a file's coordinate system as text and does not convert it, so the viewer needs a library such as PROJ, or a short list of supported systems.
   - [ ] Map images from a tile URL the user gives, with a disk cache and the source's credit line. RASM has no HTTP client, so this is the viewer's.
