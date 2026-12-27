@@ -5,11 +5,13 @@
 #include "rasm/readback.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 // MapGround with a service made of functions: this file has its own MapImages in place of the viewer's.
@@ -94,6 +96,11 @@ namespace
             const uint32_t column = i % viewer::GROUND_CELLS;
             const uint32_t row = i / viewer::GROUND_CELLS;
             const double lowest = getLowest(column, row);
+            if (std::isnan(lowest)) // no points there
+            {
+                scan.ground[i] = glm::vec3(std::numeric_limits<float>::infinity());
+                continue;
+            }
             const double cell = 2.0 * RADIUS / viewer::GROUND_CELLS;
             scan.ground[i] = glm::vec3((column + 0.5) * cell - RADIUS, (row + 0.5) * cell - RADIUS, lowest);
             scan.lowest = std::min(scan.lowest, lowest);
@@ -184,12 +191,12 @@ TEST_CASE("A slope of the service is the sheet's")
 
 TEST_CASE("A service with only coarse heights still makes hills")
 {
-    for (const bool lasting : {true, false}) // a web page is not told that a missing tile stays missing
+    for (const bool lasting : {true, false}) // a web page is not told that a missing tile stays missing, only that it may
     {
         service = {.height = [](double)
                    { return 100.0; },
                    .answer = [lasting](const viewer::MapTile &tile)
-                   { return tile.level > 12 ? viewer::MapImage{.error = "none", .lasting = lasting, .retryAfter = 1000.0} : viewer::MapImage{}; }};
+                   { return tile.level > 12 ? viewer::MapImage{.error = "none", .lasting = lasting, .tileOnly = !lasting, .retryAfter = 1000.0} : viewer::MapImage{}; }};
         const Ground ground(makeScan([](uint32_t, uint32_t)
                                      { return 62.0; }));
         CHECK(ground.ground.hasHills());
@@ -219,6 +226,88 @@ TEST_CASE("Without heights the sheet is flat below the scan, and the user is tol
                                    { return 62.0; }));
     CHECK_FALSE(pictures.ground.hasHills());
     CHECK_FALSE(pictures.ground.getProblem().empty());
+}
+
+TEST_CASE("Holes in a roof are not the scan's border")
+{
+    service = {.height = [](double)
+               { return 100.0; },
+               .answer = giveHeights};
+    const Ground ground(makeScan([](uint32_t column, uint32_t row)
+                                 { 
+        const bool roof = column > 1 && column < 30 && row > 1 && row < 30;
+        return roof && column % 3 == 0 && row % 3 == 0 ? std::numeric_limits<double>::quiet_NaN() : roof ? 120.0 : 100.0; }));
+    CHECK(ground.getHeight(4000.0) == doctest::Approx(99.7).epsilon(0.0001));
+}
+
+TEST_CASE("A service that is busy for a moment still gives its finest heights to the fit")
+{
+    uint32_t left = 1; // answers before it is busy
+    uint32_t finest = 0;
+    service = {.height = [](double)
+               { return 100.0; },
+               .answer = [&](const viewer::MapTile &tile)
+               {
+                   if (left == 0)
+                       return viewer::MapImage{.error = "busy", .retryAfter = 0.05};
+                   --left;
+                   finest = std::max(finest, tile.level);
+                   return viewer::MapImage{}; }};
+    Ground ground(makeScan([](uint32_t, uint32_t)
+                           { return 62.0; }));
+    CHECK_FALSE(ground.ground.hasHills());
+    CHECK_FALSE(ground.ground.isComplete());
+    CHECK_FALSE(ground.ground.getProblem().empty());
+    left = 1000;
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    for (int i = 0; i < 200; ++i)
+        ground.ground.update();
+    CHECK(ground.ground.hasHills());
+    CHECK(finest == 15);
+    CHECK(ground.ground.getProblem().empty());
+}
+
+TEST_CASE("One tile of heights that never comes does not keep the map flat")
+{
+    uint32_t bad = 0;
+    service = {.height = [](double)
+               { return 100.0; },
+               .answer = [&bad](const viewer::MapTile &tile)
+               {
+                   bad = bad == 0 && tile.level == 15 ? tile.x : bad;
+                   return tile.level == 15 && tile.x == bad ? viewer::MapImage{.error = "broken"} : viewer::MapImage{}; }};
+    const Ground ground(makeScan([](uint32_t, uint32_t)
+                                 { return 62.0; }));
+    CHECK(bad != 0);
+    CHECK(ground.ground.hasHills());
+    CHECK(ground.ground.getProblem().empty());
+}
+
+TEST_CASE("A Web Mercator scan far from the equator is fitted on heights as fine as another's")
+{
+    uint32_t finest[2] = {};
+    for (const bool mercator : {false, true})
+    {
+        service = {.height = [](double)
+                   { return 100.0; },
+                   .answer = [&finest, mercator](const viewer::MapTile &tile)
+                   {
+                       finest[mercator ? 1 : 0] = std::max(finest[mercator ? 1 : 0], tile.level);
+                       return viewer::MapImage{}; }};
+        viewer::ScanFacts scan = makeScan([](uint32_t, uint32_t)
+                                          { return 62.0; });
+        const glm::dvec3 svalbard = {glm::radians(15.0), glm::radians(78.0), 0.0};
+        scan.system = mercator ? viewer::CoordinateSystem{.projection = viewer::Projection::WEB_MERCATOR} : viewer::makeUtmSystem(33, false);
+        const double stretch = 8.0 * (mercator ? 1.0 / std::cos(svalbard.y) : 1.0);
+        scan.viewCenter = viewer::fromEarth(scan.system, svalbard);
+        scan.groundReach *= stretch;
+        for (glm::vec3 &point : scan.ground)
+            point = glm::vec3(glm::dvec2(point) * stretch, point.z);
+        const Ground ground(scan);
+        CHECK(ground.ground.hasHills());
+    }
+    CHECK(finest[0] == finest[1]);
+    CHECK(finest[0] < 15);
 }
 
 TEST_CASE("Heights that failed for a moment are asked for again")

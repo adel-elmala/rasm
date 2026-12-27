@@ -50,6 +50,8 @@ namespace viewer
             MapHeights                      heights;                        // empty until they come, and when they failed
             bool                            pending         = true;
             bool                            lasting         = false;        // no use to ask again
+            bool                            missing         = false;        // the service seems to have no heights for this tile
+            uint32_t                        failures        = 0;
             std::chrono::steady_clock::time_point retryAt   = {};
             uint32_t                        lastUse         = 0;
         };

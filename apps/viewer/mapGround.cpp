@@ -16,6 +16,9 @@ namespace viewer
         constexpr size_t MIN_FITTED = 8; // low points
         // The fit's heights are finer than the coarsest that would do, or the ones that are drawn later lie elsewhere.
         constexpr uint32_t FIT_LEVELS = 2;
+        // A tile that failed so often while others came may never come: the fit takes a coarser one.
+        constexpr uint32_t MAX_FAILURES = 2;
+        constexpr uint32_t FRAMED_CELLS = GROUND_CELLS + 2; // the scan's cells with an empty row on each side
         // A slow service does not hold the map back for longer: it is flat until the heights come.
         constexpr std::chrono::seconds LONGEST_WAIT(5);
     }
@@ -35,6 +38,30 @@ namespace viewer
             const double count = static_cast<double>(1u << level);
             const glm::dvec2 place = glm::clamp(toMap(earth) * count, 0.0, count - 1e-3);
             return {.level = level, .x = static_cast<uint32_t>(place.x), .y = static_cast<uint32_t>(place.y)};
+        }
+
+        // The empty cells around the scan, without the holes in it: a wet or dark roof gives no points either.
+        std::vector<bool> findOutside(const std::vector<bool> &filled)
+        {
+            std::vector<bool> outside(filled.size());
+            std::vector<size_t> open = {0};
+            outside[0] = true;
+            while (!open.empty())
+            {
+                const size_t place = open.back();
+                open.pop_back();
+                const size_t x = place % FRAMED_CELLS;
+                const size_t y = place / FRAMED_CELLS;
+                const size_t next[4] = {x > 0 ? place - 1 : place, x + 1 < FRAMED_CELLS ? place + 1 : place, y > 0 ? place - FRAMED_CELLS : place, y + 1 < FRAMED_CELLS ? place + FRAMED_CELLS : place};
+                for (const size_t neighbour : next)
+                {
+                    if (filled[neighbour] || outside[neighbour])
+                        continue;
+                    outside[neighbour] = true;
+                    open.push_back(neighbour);
+                }
+            }
+            return outside;
         }
     }
 
@@ -61,7 +88,11 @@ namespace viewer
     {
         for (const MapTile &tile : around)
             first.push_back(getHeightTile(tile));
-        const uint32_t level = std::min(findTilesAround(toEarth(system, center), reach, MAX_HEIGHT_LEVEL)[0].level + FIT_LEVELS, MAX_HEIGHT_LEVEL);
+        const glm::dvec3 earth = toEarth(system, center);
+        // Web Mercator's metres are longer than the ground's away from the equator.
+        if (system.projection == Projection::WEB_MERCATOR)
+            reach *= std::cos(earth.y);
+        const uint32_t level = std::min(findTilesAround(earth, reach, MAX_HEIGHT_LEVEL)[0].level + FIT_LEVELS, MAX_HEIGHT_LEVEL);
         for (const glm::dvec3 &point : lowPoints)
             first.push_back(findTile(toEarth(system, point), level));
         std::sort(first.begin(), first.end(), [](const MapTile &a, const MapTile &b)
@@ -99,6 +130,8 @@ namespace viewer
             else if (!hasHills() || !image.lasting)
                 problem = image.error.empty() ? "the server's images are not heights in the Terrarium format" : image.error;
             entry.lasting = entry.lasting || (read && entry.heights.metres.empty());
+            entry.missing = entry.lasting || image.tileOnly;
+            entry.failures += entry.heights.metres.empty() ? 1 : 0;
         }
         forgetOldHeights();
         if (hasHills())
@@ -113,17 +146,22 @@ namespace viewer
             answered = requestHeights(tile) && answered;
             const Entry &entry = entries[getTileKey(tile)];
             complete = complete && !entry.heights.metres.empty();
-            // The service may have only coarser ones, and a web page is not always told so: there, any failure counts as
-            // that while the service gives others.
-            if (!entry.lasting && (entry.pending || !entry.heights.metres.empty() || !works))
+            // The service may have only coarser ones. One that is busy or away is asked again instead.
+            if (!entry.heights.metres.empty() || !(entry.missing || (works && entry.failures >= MAX_FAILURES)))
                 continue;
-            active = active && tile.level > 0;
-            answered = !active;
-            if (active)
+            if (tile.level > 0)
+            {
                 tile = {.level = tile.level - 1, .x = tile.x / 2, .y = tile.y / 2};
+                answered = false;
+            }
+            else if (entry.lasting)
+                active = false;
         }
         if (complete)
+        {
             fit();
+            problem.clear();
+        }
         const bool changed = complete && settled;
         settled = settled || complete || answered || !active || std::chrono::steady_clock::now() - start > LONGEST_WAIT;
         return changed;
@@ -211,19 +249,20 @@ namespace viewer
             differences.push_back(earth.z - ground / system.heightUnit);
         }
         // The map shows from the scan's border on. Inside it, most low points can lie on a roof or in a pit.
-        std::vector<bool> filled(static_cast<size_t>(GROUND_CELLS + 2) * (GROUND_CELLS + 2)); // with an empty row on each side
+        std::vector<bool> filled(static_cast<size_t>(FRAMED_CELLS) * FRAMED_CELLS);
         std::vector<size_t> places;
         for (const glm::dvec3 &point : lowPoints)
         {
             const glm::ivec2 cell = findCell(point);
-            places.push_back(static_cast<size_t>(cell.y + 1) * (GROUND_CELLS + 2) + static_cast<size_t>(cell.x + 1));
+            places.push_back(static_cast<size_t>(cell.y + 1) * FRAMED_CELLS + static_cast<size_t>(cell.x + 1));
             filled[places.back()] = true;
         }
+        const std::vector<bool> outside = findOutside(filled);
         std::vector<double> border;
         for (size_t i = 0; i < places.size(); ++i)
         {
             const size_t place = places[i];
-            if (!filled[place - 1] || !filled[place + 1] || !filled[place - GROUND_CELLS - 2] || !filled[place + GROUND_CELLS + 2])
+            if (outside[place - 1] || outside[place + 1] || outside[place - FRAMED_CELLS] || outside[place + FRAMED_CELLS])
                 border.push_back(differences[i]);
         }
         shift = getMedian(border) - gap;
