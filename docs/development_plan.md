@@ -26,9 +26,9 @@ The first plan built the engine. This one gets it used. Three goals, side by sid
 **Audiences.** Point clouds and maps come first, because few engines do them well in a browser and RASM has the hard parts already. Indie games and CAD follow, each with a phase of its own.
 
 ```
- 7 Release 0.2 ──► 8 In the browser ──► 9 The viewer ──► 10 Games ──► 11 CAD
-   (try it)          (a link)            (maps, points)   (images)     (sections, edges)
- ─────────────────────── G  Better guides, a part in every phase ───────────────────────►
+ 7 Release 0.2 ──► 8 In the browser ──► 9 The viewer ──► 10 Benchmarks ──► 11 Games ──► 12 CAD
+   (try it)          (a link)            (maps, points)   (other engines)   (images)     (sections, edges)
+ ──────────────────────────────── G  Better guides, a part in every phase ────────────────────────────────►
 ```
 
 Phases are numbered on from the first plan's, so "phase 6" in code comments still means the old one. An item is in one place only: in a phase, or in the open work after them.
@@ -130,7 +130,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
   - [ ] Map images from a tile URL the user gives, with a disk cache and the source's credit line. RASM has no HTTP client, so this is the viewer's.
   - [ ] Terrain tiles.
 - [ ] Color by height, class and intensity, with a legend.
-- [ ] Clip box and clip planes in the engine, for points and meshes. Phase 11 builds on them.
+- [ ] Clip box and clip planes in the engine, for points and meshes. Phase 12 builds on them.
 - [ ] Measure distance, height and area from picked points. Select points in a box of any size (`D48`).
 - [ ] Cameras: a perspective zoom toward the point under the pointer, and an orthographic zoom that uses the view's own shape (`D49`).
 - [ ] A set of drawn tiles per view, for a map and a detail view side by side (`D43`).
@@ -143,7 +143,46 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 
 **Done when:** the viewer is public, it opens a cloud larger than the Mac's memory, and five people from outside the project have opened a file of their own and said what was missing.
 
-## Phase 10: Better images, for games
+## Phase 10: Benchmarks against other engines
+
+**Goal:** know where RASM is fast and where it is slow, next to engines people already use, in the same scenes on the same machine. It comes before the games phase, so the weak spots are known before new effects add their cost. Approved by the owner on 2026-12-27.
+
+| Engine | Runs on | Why this one |
+|---|---|---|
+| Filament | Metal | The nearest to RASM: a renderer in C++ |
+| Godot | Metal | An engine many indie games use |
+| Bevy | Metal (wgpu) | GPU-driven, as RASM is |
+| three.js | WebGPU, in Chrome | The most used on the web |
+| Babylon.js | WebGPU, in Chrome | A whole engine for the web |
+| Potree | WebGL, in Chrome | The reference for point clouds; it opens COPC |
+
+| | Scene | Size | What it tests |
+|---|---|---|---|
+| 1 | FlightHelmet | small | Materials and light, and what a frame costs at least |
+| 2 | Sponza | medium | Textures and shadows |
+| 3 | Bistro, a whole street | large | A real scene: many materials, culling |
+| 4 | 1,000 to 100,000 objects | grows | GPU-driven drawing, and the CPU's work |
+| 5 | Sponza with 10 to 1,000 lights | grows | Many lights |
+| 6 | 100 to 1,000 animated characters | grows | Animation and skinning |
+| 7 | Autzen, 10.65 million points | large | Point clouds, against Potree |
+
+An engine takes only the scenes it is made for. A script fetches the scenes that are not in the repository and keeps their licenses: Bistro is CC BY 4.0 and comes as FBX, so it is converted to glTF once. The scenes that grow are made by code, the same for every engine.
+
+- [ ] A trial first: Sponza in RASM, Filament and three.js. It shows whether the GPU time can be read the same way in each, and whether two runs agree. If they do not, the method changes before more is built.
+- [ ] The rules of a fair run, written down:
+  - [ ] The same models, camera path, 1920 x 1080, no vsync, and the same features on. The pictures are compared too, so every engine does the same work.
+  - [ ] Each engine at a pinned version, set up as its own docs advise, in a release build.
+  - [ ] One engine at a time, in turns: three scan pages open at once made Chrome's frame 82 ms in place of 30 (the viewer's page, 2026-12-27).
+- [ ] One command that runs it all: GPU and CPU time per frame, memory, the time to the first frame, and the download on the web.
+- [ ] The scenes, one PR each, in RASM and the engines that take them.
+- [ ] Sponza and Bistro once more on Vulkan, in RASM and the engines that start with it here. In a table of its own: on a Mac Vulkan runs through a layer on Metal, not the same one for every engine, so the numbers measure the layer too.
+- [ ] The report: every result, the ones RASM loses too, with the code to repeat them. Each clear loss becomes a review entry with its cause.
+
+**Left out:** Unreal and Unity, until it is clear that their licenses let the numbers be published. The numbers hold for the owner's Mac: other GPUs and D3D12 wait for a tester **[hardware]**.
+
+**Done when:** one command repeats every number, the report is public, and each scene RASM loses has a known cause.
+
+## Phase 11: Better images, for games
 
 **Goal:** an indie game made with RASM looks finished without custom shaders.
 
@@ -164,7 +203,7 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 
 **Done when:** the game runs on all four backends, each new effect can be turned off and has its cost in the docs, and the Mac's frame times are in the PRs.
 
-## Phase 11: CAD
+## Phase 12: CAD
 
 **Goal:** an engineer can inspect an assembly: cut it, select a part, and read its edges.
 
@@ -206,10 +245,11 @@ A "G" item is taken after the items of the phase it names, and before the next p
   - [x] The foundations (18 pages, less those done in G2). Phase and PR history is removed from `graphics-apis-rhi`, `webgpu` and `d3d12`, and the long "In RASM" parts of the last two get shorter.
   - [x] GPU data (15 pages, less those done in G2). History is removed from `portable-gpu-references` and `mesh-simplification`.
 - [x] **G4, with phase 8.** Reading paths on the guide index: first renderer, maps, games, CAD. Each is an ordered list of about ten pages.
-- [ ] **G5, with phase 10** (moved from phase 8 by the owner, 2026-12-26). Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing: shadows, lighting, anti-aliasing. A real scene adds several MB to its page, so only those that need it.
+- [ ] **G5, with phase 11** (moved from phase 8 by the owner, 2026-12-26). Labs that run RASM itself, for a few guides where the real renderer shows more than a drawing: shadows, lighting, anti-aliasing. A real scene adds several MB to its page, so only those that need it.
 - [ ] **G6, with phase 9.** Maps and visualization: point clouds, octrees, tiles, vectors, text, large worlds, picking, cameras.
-- [ ] **G7, with phase 10.** Light, materials, shadows, post-processing and animation.
-- [ ] **G8, with phase 11.** All the rest: culling, the frame, and tools. History is removed from `image-tests`.
+- [ ] **G9, with phase 10.** A new guide: how to measure a renderer, and how to compare two fairly.
+- [ ] **G7, with phase 11.** Light, materials, shadows, post-processing and animation.
+- [ ] **G8, with phase 12.** All the rest: culling, the frame, and tools. History is removed from `image-tests`.
 
 **Done when:** every guide is marked as meeting the bar, those the phases add included, and three readers who are new to graphics have followed a path and reported where they got stuck.
 
