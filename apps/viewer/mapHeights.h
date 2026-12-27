@@ -22,7 +22,8 @@ namespace viewer
 
     // rgba: side x side pixels of 8 bits. Empty when the image is not square.
     MapHeights                              decodeHeights(const MapTile& tile, uint32_t width, uint32_t height, const uint8_t* rgba);
-    // The tile whose heights a tile of the map uses: itself, or the one above it on MAX_HEIGHT_LEVEL.
+    // The tile whose heights a tile of the map uses: two levels above it, which leaves it 64 x 64 samples, and 16 tiles share
+    // one image of heights.
     MapTile                                 getHeightTile(const MapTile& tile);
     // The height at a place of a tile, both from 0 to 1 from its north-west corner. The tile is that of the heights or any
     // under it. Between the samples it is a straight line, and flat in the last half pixel at an edge.

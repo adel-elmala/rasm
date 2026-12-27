@@ -282,8 +282,9 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     server.files = {file.name: file for file in args.page.glob(f"{args.example}.*")}
     server.files["shaders.wgsl.rpak"] = args.pack or examples / "cooked/shaders.wgsl.rpak"
-    if viewer:  # the scan lies on a map of map_server.py's
-        flags += ["--map", f"http://localhost:{server.server_address[1]}/tiles/{{z}}/{{x}}/{{y}}.png"]
+    if viewer:  # the scan lies on a map of map_server.py's, with its hills
+        for flag, kind in (("--map", "tiles"), ("--terrain", "heights")):
+            flags += [flag, f"http://localhost:{server.server_address[1]}/{kind}/{{z}}/{{x}}/{{y}}.png"]
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:

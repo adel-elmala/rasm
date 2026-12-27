@@ -32,18 +32,22 @@ TEST_CASE("A color is a height above or below the sea")
     CHECK(heights.metres[3] == 0.5f);
     CHECK(viewer::decodeHeights({}, 2, 1, rgba).metres.empty());
     CHECK(viewer::decodeHeights({}, 0, 0, rgba).metres.empty());
+    const uint8_t picture[4] = {230, 120, 90, 255};
+    CHECK(viewer::decodeHeights({}, 1, 1, picture).metres.empty());
 }
 
-TEST_CASE("The finest tiles of the map share the heights of the tile above them")
+TEST_CASE("Tiles of the map share the heights of a tile above them")
 {
     const viewer::MapTile above = viewer::getHeightTile({.level = 17, .x = 66371, .y = 45091});
     CHECK(above.level == 15);
     CHECK(above.x == 16592);
     CHECK(above.y == 11272);
-    const viewer::MapTile same = viewer::getHeightTile({.level = 9, .x = 80, .y = 181});
-    CHECK(same.level == 9);
-    CHECK(same.x == 80);
-    CHECK(same.y == 181);
+    CHECK(viewer::getHeightTile({.level = 19, .x = 265484, .y = 180364}).level == 15);
+    const viewer::MapTile coarse = viewer::getHeightTile({.level = 9, .x = 80, .y = 181});
+    CHECK(coarse.level == 7);
+    CHECK(coarse.x == 20);
+    CHECK(coarse.y == 45);
+    CHECK(viewer::getHeightTile({.level = 1, .x = 1, .y = 1}).level == 0);
 }
 
 TEST_CASE("A height between the samples is on the line between them")

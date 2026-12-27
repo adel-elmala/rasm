@@ -5,6 +5,14 @@
 
 namespace viewer
 {
+    namespace
+    {
+        constexpr uint32_t LEVELS_ABOVE = 2;
+        // Around the deepest sea and the highest mountain, in metres. A picture read as heights goes far past them.
+        constexpr float LOWEST = -12000.0f;
+        constexpr float HIGHEST = 9500.0f;
+    }
+
     MapHeights decodeHeights(const MapTile &tile, uint32_t width, uint32_t height, const uint8_t *rgba)
     {
         MapHeights heights = {.tile = tile};
@@ -17,12 +25,15 @@ namespace viewer
             const uint8_t *color = rgba + 4 * i;
             heights.metres[i] = static_cast<float>(256.0 * color[0] + color[1] + color[2] / 256.0 - 32768.0);
         }
+        const auto [lowest, highest] = std::minmax_element(heights.metres.begin(), heights.metres.end());
+        if (*lowest < LOWEST || *highest > HIGHEST)
+            heights.metres.clear();
         return heights;
     }
 
     MapTile getHeightTile(const MapTile &tile)
     {
-        const uint32_t up = tile.level - std::min(tile.level, MAX_HEIGHT_LEVEL);
+        const uint32_t up = std::max(std::min(tile.level, LEVELS_ABOVE), tile.level - std::min(tile.level, MAX_HEIGHT_LEVEL));
         return {.level = tile.level - up, .x = tile.x >> up, .y = tile.y >> up};
     }
 

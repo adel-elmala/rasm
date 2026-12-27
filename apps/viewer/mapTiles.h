@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace viewer
 {
@@ -32,6 +33,8 @@ namespace viewer
     glm::dvec2                              fromMap(const glm::dvec2& position);
     // How many metres on the ground a tile of this level is wide, at a latitude in radians.
     double                                  getMapTileSize(uint32_t level, double latitude);
+    // The four tiles around a place that reach at least this many metres from it, as fine as they can be up to a level.
+    std::vector<MapTile>                    findTilesAround(const glm::dvec2& earth, double reach, uint32_t maxLevel);
 
     // Whether the address is a web address with {z}, {x} and {y} in it, and names a server.
     bool                                    isMapAddress(const std::string& address);

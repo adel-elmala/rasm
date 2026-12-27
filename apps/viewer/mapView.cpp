@@ -22,7 +22,14 @@ namespace viewer
         constexpr double REFINE_PIXELS = 1.5;
         constexpr double MERGE_PIXELS = 1.2;
         constexpr double MIN_SLOPE = 0.1;
-        constexpr uint32_t CELLS = 8; // along a tile's side: straight lines in the map's projection bend a little in the scan's
+        // Along a tile's side: straight lines in the map's projection bend a little in the scan's, and hills more.
+        constexpr uint32_t FLAT_CELLS = 8;
+        constexpr uint32_t HILL_CELLS = 32;
+        // Between two tiles of different levels the ground has gaps, which a tile's own edge closes: it hangs down by this
+        // part of the tile's side.
+        constexpr double SKIRT = 1.0 / 16.0;
+        constexpr float DARKEST = 0.3f;         // of a slope that turns away from the light
+        constexpr uint32_t TILES_PER_FRAME = 3; // with hills: about a millisecond each
         // How far the map reaches from the scan, in metres.
         constexpr double SCAN_RADII = 20.0;
         constexpr double MIN_REACH = 10000.0;
@@ -42,50 +49,47 @@ namespace viewer
             return {.level = tile.level + 1, .x = 2 * tile.x + (child & 1), .y = 2 * tile.y + (child >> 1)};
         }
 
+        // The hills of a grid of vertices as a map draws them, with the light in the north-west: 1 on flat ground, so the map
+        // keeps its colors there.
+        std::vector<uint32_t> shadeHills(const std::vector<rasm::Vertex> &vertices, uint32_t cells, const glm::vec3 &up, const glm::vec3 &light)
+        {
+            std::vector<uint32_t> colors;
+            const uint32_t side = cells + 1;
+            for (uint32_t i = 0; i < side * side; ++i)
+            {
+                const uint32_t x = i % side;
+                const uint32_t y = i / side;
+                const glm::vec3 east = vertices[y * side + std::min(x + 1, cells)].pos - vertices[y * side + std::max(x, 1u) - 1].pos;
+                const glm::vec3 south = vertices[std::min(y + 1, cells) * side + x].pos - vertices[(std::max(y, 1u) - 1) * side + x].pos;
+                const float shade = glm::dot(glm::normalize(glm::cross(south, east)), light) / glm::dot(up, light);
+                colors.push_back(rasm::packVertexColor(glm::vec4(glm::vec3(std::clamp(shade, DARKEST, 1.0f)), 1.0f)));
+            }
+            return colors;
+        }
+
         // With its smaller copies.
         uint64_t getImageBytes(uint32_t side)
         {
             return static_cast<uint64_t>(side) * side * 4 / 3 * 4;
         }
 
-        // The four tiles around a place that reach at least this far from it.
-        std::vector<MapTile> findRoots(const glm::dvec2 &earth, double reach)
+        // None near the poles.
+        std::vector<MapTile> findRoots(const ScanFacts &scan, const CoordinateSystem &system)
         {
-            uint32_t level = 1;
-            while (level < MAX_MAP_LEVEL && getMapTileSize(level + 1, earth.y) >= 2.0 * reach)
-                ++level;
-            const uint32_t count = 1u << level;
-            const glm::dvec2 position = toMap(earth) * static_cast<double>(count) - 0.5;
-            const auto x = static_cast<int64_t>(std::floor(position.x));
-            const auto y = std::clamp<int64_t>(static_cast<int64_t>(std::floor(position.y)), 0, count - 2);
-            std::vector<MapTile> roots;
-            for (int64_t i = 0; i < 4; ++i)
-                roots.push_back({.level = level, .x = static_cast<uint32_t>(x + (i & 1) + count) % count, .y = static_cast<uint32_t>(y + (i >> 1))});
-            return roots;
-        }
-
-        double getReach(const ScanFacts &scan, const CoordinateSystem &system)
-        {
-            return std::clamp(SCAN_RADII * scan.viewRadius * system.unit, MIN_REACH, MAX_REACH);
-        }
-
-        // Just below the scan.
-        double getSheetHeight(const ScanFacts &scan, const CoordinateSystem &system)
-        {
-            const double below = 0.01 * (static_cast<double>(scan.heights.max) - scan.heights.min);
-            return toEarth(system, scan.viewCenter + (scan.lowest - below - getHeight(scan, scan.viewCenter)) * scan.up).z;
+            const glm::dvec3 earth = toEarth(system, scan.viewCenter);
+            if (!(std::abs(earth.y) < MAX_MAP_LATITUDE))
+                return {};
+            return findTilesAround(earth, std::clamp(SCAN_RADII * scan.viewRadius * system.unit, MIN_REACH, MAX_REACH), MAX_MAP_LEVEL);
         }
     }
 
-    MapView::MapView(rasm::Engine &engine, rasm::SceneHandle scene, const ScanFacts &scan, const CoordinateSystem &newSystem, const std::string &address, ServicePause &pause)
-        : engine(engine), system(newSystem), up(scan.up), height(getSheetHeight(scan, system)),
+    MapView::MapView(rasm::Engine &engine, rasm::SceneHandle scene, const ScanFacts &scan, const CoordinateSystem &newSystem, const std::string &address, ServicePause &pause,
+                     const std::string &groundAddress, ServicePause &groundPause)
+        : engine(engine), system(newSystem), up(scan.up), roots(findRoots(scan, system)),
           streamer(engine, scene, {.memoryBudget = MEMORY_BUDGET, .maxLoadsInFlight = LOADS_IN_FLIGHT}),
-          lastImage(std::chrono::steady_clock::now()), images(address, pause)
+          lastImage(std::chrono::steady_clock::now()), images(address, pause), ground(scan, system, roots, groundAddress, groundPause)
     {
-        const glm::dvec3 earth = toEarth(system, scan.viewCenter);
-        if (std::abs(earth.y) < MAX_MAP_LATITUDE)
-            roots = findRoots(earth, getReach(scan, system));
-        else
+        if (roots.empty())
             problem = "maps of this kind end before the poles";
     }
 
@@ -98,8 +102,16 @@ namespace viewer
         wanted.clear();
         unseen.clear();
         retrying = false;
+        if (ground.update())
+        {
+            for (const MapTile &root : roots)
+                forget(root);
+        }
         for (const MapTile &root : roots)
-            visit(root, {});
+        {
+            if (ground.isSettled())
+                visit(root, {});
+        }
         // A parent is drawn in place of its four children until all of them are there. With the ones outside the view the
         // map stays sharp as the camera turns, but in a large window there is no room for them.
         if ((wanted.size() + unseen.size()) * getImageBytes(imageSide) <= MAX_WANTED_BYTES)
@@ -109,8 +121,16 @@ namespace viewer
         uint32_t loadCount = 0;
         const rasm::TileHandle *toLoad = streamer.getTilesToLoad(loadCount);
         for (uint32_t i = 0; i < loadCount; ++i)
-            images.request(nodes.at(nodeOfTile.at(toLoad[i].index)).tile);
+        {
+            const MapTile tile = nodes.at(nodeOfTile.at(toLoad[i].index)).tile;
+            images.request(tile);
+            ground.request(tile);
+        }
         images.take(ready);
+        arrived.insert(arrived.end(), std::make_move_iterator(ready.begin()), std::make_move_iterator(ready.end()));
+        ready.swap(arrived);
+        arrived.clear();
+        uint32_t built = 0;
         for (MapImage &image : ready)
         {
             const auto it = nodes.find(getTileKey(image.tile));
@@ -119,6 +139,12 @@ namespace viewer
             Node &node = it->second;
             if (!image.path.empty())
             {
+                built += ground.hasHills() ? 1 : 0;
+                if (built > TILES_PER_FRAME || !ground.request(node.tile))
+                {
+                    arrived.push_back(std::move(image));
+                    continue;
+                }
                 if (addContent(node, image))
                 {
                     problem.clear();
@@ -140,7 +166,7 @@ namespace viewer
             node.retryAt = image.lasting ? std::chrono::steady_clock::time_point::max() : now + std::chrono::milliseconds(static_cast<int64_t>(1000.0 * image.retryAfter));
             streamer.setTileContent(node.handle, {});
         }
-        complete = loadCount == 0 && streamer.getStats().loading == 0 && (!retrying || now - lastImage > LONGEST_WAIT);
+        complete = loadCount == 0 && streamer.getStats().loading == 0 && ((!retrying && ground.isComplete()) || now - lastImage > LONGEST_WAIT);
         if (nodes.size() > MAX_NODES)
             forgetOldNodes();
     }
@@ -155,11 +181,48 @@ namespace viewer
         return problem;
     }
 
-    // A place on a tile, both from 0 to 1 from its north-west corner, in the scan's coordinates.
+    const std::string &MapView::getGroundProblem() const
+    {
+        return ground.getProblem();
+    }
+
+    // A place on a tile, both from 0 to 1 from its north-west corner, on the ground, in the scan's coordinates.
     glm::dvec3 MapView::place(const MapTile &tile, double u, double v) const
     {
         const glm::dvec2 earth = fromMap(glm::dvec2(tile.x + u, tile.y + v) / static_cast<double>(1u << tile.level));
+        const double height = ground.getHeight(tile, u, v, fromEarth(system, {earth, 0.0}));
         return fromEarth(system, {earth, height});
+    }
+
+    // Where the tile is and how large, with the finest heights that are there.
+    void MapView::measure(Node &node) const
+    {
+        const MapTile &tile = node.tile;
+        node.spacing = ground.getSpacing(tile);
+        node.center = place(tile, 0.5, 0.5);
+        node.onEarth = isOnEarth(system, node.center);
+        // Just inside the tile's edges: 180 degrees east is also 180 degrees west, the other end of a Web Mercator scan's map.
+        glm::dvec3 places[25];
+        for (uint32_t i = 0; i < 25 && node.onEarth; ++i)
+        {
+            places[i] = place(tile, 0.001 + 0.2495 * (i % 5), 0.001 + 0.2495 * static_cast<double>(i / 5));
+            node.onEarth = isOnEarth(system, places[i]);
+        }
+        if (!node.onEarth)
+            return;
+        node.east = 0.5 * (place(tile, 1.0, 0.5) - place(tile, 0.0, 0.5));
+        node.south = 0.5 * (place(tile, 0.5, 1.0) - place(tile, 0.5, 0.0));
+        node.texel = 2.0 * glm::length(node.east) / MAP_TILE_PIXELS;
+        // Between two heights the ground can rise by about half their distance.
+        const glm::dvec3 normal = glm::normalize(glm::cross(node.south, node.east));
+        const double hidden = 0.5 * node.spacing / system.unit;
+        node.relief = 0.0;
+        node.radius = 0.0;
+        for (const glm::dvec3 &position : places)
+        {
+            node.relief = std::max(node.relief, std::abs(glm::dot(position - node.center, normal)) + hidden);
+            node.radius = std::max(node.radius, glm::length(position - node.center) + hidden);
+        }
     }
 
     MapView::Node &MapView::findNode(const MapTile &tile, rasm::TileHandle parent)
@@ -168,22 +231,15 @@ namespace viewer
         Node &node = it->second;
         node.lastVisit = updates;
         if (!isNew)
-            return node;
-        node.tile = tile;
-        node.center = place(tile, 0.5, 0.5);
-        node.onEarth = isOnEarth(system, node.center);
-        // Just inside the tile's edges: 180 degrees east is also 180 degrees west, the other end of a Web Mercator scan's map.
-        for (uint32_t i = 0; i < 9 && node.onEarth; ++i)
         {
-            const glm::dvec3 position = place(tile, 0.001 + 0.499 * (i % 3), 0.001 + 0.499 * static_cast<double>(i / 3));
-            node.onEarth = isOnEarth(system, position);
-            node.radius = std::max(node.radius, glm::length(position - node.center));
+            if (node.onEarth && ground.getSpacing(tile) < node.spacing)
+                measure(node);
+            return node;
         }
+        node.tile = tile;
+        measure(node);
         if (!node.onEarth)
             return node;
-        node.east = 0.5 * (place(tile, 1.0, 0.5) - place(tile, 0.0, 0.5));
-        node.south = 0.5 * (place(tile, 0.5, 1.0) - place(tile, 0.5, 0.0));
-        node.texel = 2.0 * glm::length(node.east) / MAP_TILE_PIXELS;
         node.handle = streamer.createTile({.parent = parent, .center = node.center, .radius = node.radius, .geometricError = node.texel, .refine = rasm::TileRefine::REPLACE, .estimatedBytes = getImageBytes(imageSide)});
         nodeOfTile[node.handle.index] = it->first;
         return node;
@@ -226,7 +282,7 @@ namespace viewer
         for (int i = 0; i < 16; ++i)
         {
             const glm::dvec3 center = node.center + (0.5 * (i % 4) - 0.75) * node.east + (0.5 * static_cast<double>(i / 4) - 0.75) * node.south;
-            if (streamer.getScreenError(center, 0.27 * node.radius, node.texel) > 0.0)
+            if (streamer.getScreenError(center, 0.27 * node.radius + node.relief, node.texel) > 0.0)
                 return true;
         }
         return false;
@@ -247,7 +303,8 @@ namespace viewer
         const double texel = node.texel * MAP_TILE_PIXELS / imageSide;
         const double pixels = streamer.getScreenError(eye.position + distance * glm::dvec3(eye.rotation * glm::vec3(0.0f, 0.0f, -1.0f)), 0.0, texel);
         // Towards the horizon they are flat: the side of a square that covers as much.
-        return pixels * std::sqrt(std::clamp(std::abs(glm::dot(nearest, up)) / distance, MIN_SLOPE, 1.0));
+        const glm::dvec3 normal = glm::normalize(glm::cross(node.south, node.east));
+        return pixels * std::sqrt(std::clamp(std::abs(glm::dot(nearest, normal)) / distance, MIN_SLOPE, 1.0));
     }
 
     bool MapView::addContent(Node &node, const MapImage &image)
@@ -257,11 +314,12 @@ namespace viewer
             return false;
         std::vector<rasm::Vertex> vertices;
         std::vector<uint32_t> indices;
-        for (uint32_t j = 0; j <= CELLS; ++j)
+        const uint32_t cells = ground.hasHills() ? HILL_CELLS : FLAT_CELLS;
+        for (uint32_t j = 0; j <= cells; ++j)
         {
-            for (uint32_t i = 0; i <= CELLS; ++i)
+            for (uint32_t i = 0; i <= cells; ++i)
             {
-                const glm::dvec2 at = glm::dvec2(i, j) / static_cast<double>(CELLS);
+                const glm::dvec2 at = glm::dvec2(i, j) / static_cast<double>(cells);
                 rasm::Vertex vertex = {};
                 vertex.pos = glm::vec3(place(node.tile, at.x, at.y) - node.center);
                 vertex.normal = glm::vec3(up);
@@ -269,14 +327,34 @@ namespace viewer
                 for (glm::vec2 &uv : vertex.uv)
                     uv = glm::vec2((at * (image.side - 1.0) + 0.5) / static_cast<double>(image.side));
                 vertices.push_back(vertex);
-                if (i == CELLS || j == CELLS)
+                if (i == cells || j == cells)
                     continue;
-                const uint32_t first = j * (CELLS + 1) + i;
-                const uint32_t below = first + CELLS + 1;
+                const uint32_t first = j * (cells + 1) + i;
+                const uint32_t below = first + cells + 1;
                 indices.insert(indices.end(), {first, below, first + 1, first + 1, below, below + 1});
             }
         }
-        const rasm::MeshHandle meshes[1] = {engine.createMesh(rasm::buildMesh(std::move(vertices), std::move(indices), {}, {.lods = false, .meshlets = false}))};
+        std::vector<uint32_t> colors;
+        if (ground.hasHills())
+            colors = shadeHills(vertices, cells, up, glm::vec3(glm::normalize(-glm::normalize(node.east) - glm::normalize(node.south) + std::sqrt(2.0) * up)));
+        // The edge that hangs down, once around the tile: west side to the south, then east, north and back.
+        const glm::vec3 down = glm::vec3(-SKIRT * 2.0 * glm::length(node.east) * up);
+        for (uint32_t i = 0; i < 4 * cells && ground.hasHills(); ++i)
+        {
+            const uint32_t step = i % cells;
+            const uint32_t corners[4] = {step * (cells + 1), cells * (cells + 1) + step, (cells - step) * (cells + 1) + cells, cells - step};
+            rasm::Vertex vertex = vertices[corners[i / cells]];
+            vertex.pos += down;
+            vertices.push_back(vertex);
+            const uint32_t color = colors[corners[i / cells]];
+            colors.push_back(color);
+            const uint32_t next = (i + 1) % (4 * cells);
+            const uint32_t nextStep = next % cells;
+            const uint32_t nextCorners[4] = {nextStep * (cells + 1), cells * (cells + 1) + nextStep, (cells - nextStep) * (cells + 1) + cells, cells - nextStep};
+            const uint32_t hanging = (cells + 1) * (cells + 1);
+            indices.insert(indices.end(), {corners[i / cells], hanging + i, nextCorners[next / cells], nextCorners[next / cells], hanging + i, hanging + next});
+        }
+        const rasm::MeshHandle meshes[1] = {engine.createMesh(rasm::buildMesh(std::move(vertices), std::move(indices), std::move(colors), {.lods = false, .meshlets = false}))};
         const rasm::MaterialHandle materials[1] = {engine.createMaterial(rasm::MaterialType::UNLIT, {textures[0]})};
         const rasm::EntityHandle entities[1] = {engine.createEntity("map tile", meshes[0], materials[0], rasm::Transform{node.center})};
         streamer.setTileContent(node.handle, {.entities = entities, .entityCount = 1, .meshes = meshes, .meshCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 1});

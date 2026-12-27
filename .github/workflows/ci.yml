@@ -487,7 +487,7 @@ jobs:
           python3 tools/map_server.py 8130 &
           curl -s -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused http://localhost:8130/
           XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
-            --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/rasm_viewer.png"
+            --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --terrain "http://localhost:8130/heights/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/rasm_viewer.png"
           kill $!
           cp build/viewer-cache/rasm-viewer/sorted/*.laz build/web-inputs/scan.copc.laz
 

@@ -49,6 +49,28 @@ namespace
     }
 }
 
+TEST_CASE("Four tiles around a place reach as far as was asked, also over 180 degrees")
+{
+    const glm::dvec2 paris = glm::radians(glm::dvec2(2.29, 48.86));
+    const std::vector<viewer::MapTile> tiles = viewer::findTilesAround(paris, 1000.0, 19);
+    REQUIRE(tiles.size() == 4);
+    const double size = viewer::getMapTileSize(tiles[0].level, paris.y);
+    CHECK(size >= 2000.0);
+    CHECK(size < 4000.0);
+    const glm::dvec2 inside = viewer::toMap(paris) * static_cast<double>(1u << tiles[0].level) - glm::dvec2(tiles[0].x, tiles[0].y);
+    CHECK(inside.x >= 0.5);
+    CHECK(inside.x <= 1.5);
+    CHECK(inside.y >= 0.5);
+    CHECK(inside.y <= 1.5);
+    CHECK(tiles[3].x == tiles[0].x + 1);
+    CHECK(tiles[3].y == tiles[0].y + 1);
+    CHECK(viewer::findTilesAround(paris, 1.0, 12)[0].level == 12);
+
+    const std::vector<viewer::MapTile> wrapped = viewer::findTilesAround(glm::radians(glm::dvec2(179.9999, -17.0)), 1000.0, 19);
+    CHECK(wrapped[0].x == (1u << wrapped[0].level) - 1);
+    CHECK(wrapped[1].x == 0);
+}
+
 TEST_CASE("A longitude and latitude are where Web Mercator has them")
 {
     checkPosition(2.2945, 48.8584, 0.5063736111111111, 0.34402080352148523);
