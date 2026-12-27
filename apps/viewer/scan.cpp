@@ -214,11 +214,6 @@ namespace viewer
         }
     }
 
-    double getHeight(const ScanFacts &scan, const glm::dvec3 &position)
-    {
-        return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
-    }
-
     bool openWebScan(const std::string &url, Scan &scan, const std::atomic<bool> &cancel, std::string &reason)
     {
         scan.web = std::make_unique<HttpFile>();

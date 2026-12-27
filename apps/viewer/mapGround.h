@@ -32,8 +32,10 @@ namespace viewer
         bool                                isComplete() const;
         // Not the flat sheet.
         bool                                hasHills() const;
-        // Asks for the heights of a tile of the map. True once they are there, or will not come.
+        // Asks for the heights of a tile of the map, again when they failed. True once they are there, or failed.
         bool                                request(const MapTile& tile);
+        // Whether getHeight reads the best heights that the service has for the tile: no finer ones may still come.
+        bool                                isFinest(const MapTile& tile) const;
         // The height at a place of the tile (sampleHeight), as toEarth's: from the finest heights that are there. position
         // is that place in the scan's coordinates, at any height.
         double                              getHeight(const MapTile& tile, double u, double v, const glm::dvec3& position) const;
@@ -55,6 +57,8 @@ namespace viewer
         bool                                requestHeights(const MapTile& tile);
         const MapHeights*                   findHeights(const MapTile& tile) const;
         glm::dvec2                          toCells(const glm::dvec3& position) const;
+        glm::ivec2                          findCell(const glm::dvec3& position) const;
+        void                                chooseFirst(const std::vector<MapTile>& around, double reach);
         void                                fit();
         void                                forgetOldHeights();
 
@@ -66,7 +70,7 @@ namespace viewer
         std::vector<glm::dvec3>             lowPoints;                      // of the scan, in its coordinates
         double                              flatHeight      = 0.0;
         double                              gap             = 0.0;          // left between the scan and the sheet
-        std::vector<MapTile>                first;                          // the tiles of heights that the fit needs, and that all others stand in on
+        std::vector<MapTile>                first;                          // the tiles of heights that the fit needs, and coarse ones that stand in everywhere
         std::unordered_map<uint64_t, Entry> entries;                        // by getTileKey
         std::vector<double>                 shifts;                         // what the service's heights are moved by, in cells over the scan. Empty without hills
         double                              shift           = 0.0;          // everywhere else

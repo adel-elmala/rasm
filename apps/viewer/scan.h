@@ -58,7 +58,7 @@ namespace viewer
     };
 
     // Along the scan's up, as ScanFacts::heights: from the view's middle for an Earth-centered scan, else z as the file has it.
-    double                                  getHeight(const ScanFacts& scan, const glm::dvec3& position);
+    inline double                           getHeight(const ScanFacts& scan, const glm::dvec3& position) { return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z; }
 
     // A node's points for the GPU: offsets from the node's centre, and heights in the file's unit.
     struct NodePoints

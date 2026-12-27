@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer's map follows the ground: hills from Terrain Tiles on AWS, or from another service of Terrarium images (`--terrain`), moved to fit the scan and shaded. A button makes the map flat.
 - A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, the ground's heights, and how to be a good guest of the server.
 - A guide on [map projections](docs/guides/map-projections.html): how the x and y of a scan become a place on Earth, with three labs.
+- `PointCloudData::coordinateSystem` of a LAS file before 1.4 also says in which unit the heights are, when its GeoTIFF keys do.
 - `readPointCloudFile` (`rasm/assetLoader.h`): `loadPointCloud` for a program without a loader or a renderer.
 - `CopcFile::getNodeRange`: where a node's bytes are in the file, to fetch them before `readNode` asks for them.
 - `CopcFile` (`rasm/copcFile.h`): opens a COPC scan, a LAZ file sorted into an octree, without reading its points, and reads one node at a time on any thread. A scan larger than memory opens as fast as a small one. The viewer streams COPC files with it.

@@ -49,8 +49,11 @@ namespace viewer
             double                          relief          = 0.0;          // how far the ground may be from the plane of east and south
             double                          spacing         = 0.0;          // of the heights it was measured with (MapGround::getSpacing)
             double                          texel           = 0.0;          // the size of a pixel, in the file's units, in an image of MAP_TILE_PIXELS
+            double                          builtSpacing    = 0.0;          // of the heights its mesh was made with
             uint32_t                        lastVisit       = 0;
             std::chrono::steady_clock::time_point retryAt   = {};           // when it is asked for again, once it failed
+            std::chrono::steady_clock::time_point imageAt   = {};           // when its image came and its heights had not
+            bool                            built           = false;        // it has its image and mesh
             bool                            onEarth         = false;        // the scan's coordinate system reaches it
             bool                            failed          = false;
             bool                            refined         = false;
@@ -82,7 +85,7 @@ namespace viewer
         std::chrono::steady_clock::time_point now           = {};           // the last update's
         std::chrono::steady_clock::time_point lastImage     = {};
         uint32_t                            imageSide       = MAP_TILE_PIXELS; // of the service's images: some draw them finer
-        bool                                retrying        = false;        // the last update left out a tile that is asked for again
+        bool                                retrying        = false;        // the last update left out a tile that is asked for again, or drew one on coarser heights
         uint32_t                            updates         = 0;
         bool                                complete        = false;
         std::string                         problem;

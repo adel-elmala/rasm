@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <map>
 
@@ -37,6 +38,8 @@ namespace rasm
         constexpr uint32_t FALSE_ORIGIN_NORTHING = 3087;
         constexpr uint32_t CENTER_LONGITUDE = 3088;
         constexpr uint32_t ORIGIN_SCALE = 3092;
+        constexpr uint32_t HEIGHT_SYSTEM = 4096;
+        constexpr uint32_t HEIGHT_UNIT = 4099;
 
         constexpr double MODEL_PROJECTED = 1.0;
         constexpr double MODEL_GEOGRAPHIC = 2.0;
@@ -235,17 +238,31 @@ namespace rasm
             return makeProjected(std::string(datum.name) + " / UTM zone " + std::to_string(zone) + (south ? "S" : "N"), datum, projection, unit, unit == 1.0 ? code : 0);
         }
 
-        // Metres in the keys' unit of length, 0 for one not known.
-        double getUnit(const GeoKeys &keys)
+        // Metres in a unit of length by its EPSG code, 0 for one not known.
+        double getMetres(double code)
         {
-            const double code = getKey(keys, LENGTH_UNIT, 9001.0);
             if (code == 9001.0)
                 return 1.0;
             if (code == 9002.0)
                 return 0.3048;
-            if (code == 9003.0)
-                return 1200.0 / 3937.0;
-            return getKey(keys, LENGTH_UNIT_SIZE, 0.0);
+            return code == 9003.0 ? 1200.0 / 3937.0 : 0.0;
+        }
+
+        // Metres in the keys' unit of length, 0 for one not known.
+        double getUnit(const GeoKeys &keys)
+        {
+            const double metres = getMetres(getKey(keys, LENGTH_UNIT, 9001.0));
+            return metres > 0.0 ? metres : getKey(keys, LENGTH_UNIT_SIZE, 0.0);
+        }
+
+        // Metres in the unit of the heights, 0 when the keys do not say. NAVD88's codes stand for a unit each.
+        double getHeightUnit(const GeoKeys &keys)
+        {
+            const double metres = getMetres(getKey(keys, HEIGHT_UNIT, 0.0));
+            const uint32_t system = getCode(keys, HEIGHT_SYSTEM);
+            if (metres > 0.0 || (system != 5703 && system != 6360 && system != 8228))
+                return metres;
+            return getMetres(system == 5703 ? 9001.0 : (system == 6360 ? 9003.0 : 9002.0));
         }
 
         std::string makeFromParameters(const GeoKeys &keys, const Datum &datum)
@@ -273,6 +290,36 @@ namespace rasm
                 return {};
             return makeProjected(std::string(datum.name) + " / unnamed", datum, projection, unit, 0);
         }
+
+        // The system of x and y, or of all three for an Earth-centered one.
+        std::string makeSystem(const GeoKeys &keys)
+        {
+            const double model = getKey(keys, MODEL_TYPE, 0.0);
+            const Datum *datum = findDatum(getKey(keys, GEOGRAPHIC_SYSTEM, 0.0), getKey(keys, DATUM, 0.0));
+            if (model == MODEL_GEOGRAPHIC && datum != nullptr)
+                return makeGeographic(*datum);
+            if (model == MODEL_GEOCENTRIC && datum != nullptr)
+                return "GEOCCS[" + makeDatum(*datum) + ",UNIT[\"metre\",1],AXIS[\"Geocentric X\",OTHER],AXIS[\"Geocentric Y\",OTHER],AXIS[\"Geocentric Z\",NORTH]]";
+            if (model != MODEL_PROJECTED)
+                return {};
+
+            const uint32_t code = getCode(keys, PROJECTED_SYSTEM);
+            for (const UtmCodes &codes : UTM_CODES)
+            {
+                if (code >= codes.first && code <= codes.last)
+                    return makeUtm(*findDatum(codes.system, 0.0), codes.zone + code - codes.first, codes.south, getUnit(keys), code);
+            }
+            if (code == 3857)
+                return makeProjected("WGS 84 / Pseudo-Mercator", DATUMS[0], {.method = "Mercator_Auxiliary_Sphere"}, 1.0, code);
+            if (datum == nullptr)
+                return {};
+            // UTM without a system's code of its own: 16001 to 16060 in the north, 16101 to 16160 in the south.
+            const uint32_t projection = getCode(keys, PROJECTION);
+            const uint32_t zone = projection % 100;
+            if ((projection / 100 == 160 || projection / 100 == 161) && zone >= 1 && zone <= 60)
+                return makeUtm(*datum, zone, projection / 100 == 161, getUnit(keys), 0);
+            return makeFromParameters(keys, *datum);
+        }
     }
 
     std::string makeGeoKeyWkt(const std::vector<uint8_t> &records)
@@ -282,30 +329,12 @@ namespace rasm
                                         { return std::isfinite(key.second); });
         if (!finite)
             return {};
-        const double model = getKey(keys, MODEL_TYPE, 0.0);
-        const Datum *datum = findDatum(getKey(keys, GEOGRAPHIC_SYSTEM, 0.0), getKey(keys, DATUM, 0.0));
-        if (model == MODEL_GEOGRAPHIC && datum != nullptr)
-            return makeGeographic(*datum);
-        if (model == MODEL_GEOCENTRIC && datum != nullptr)
-            return "GEOCCS[" + makeDatum(*datum) + ",UNIT[\"metre\",1],AXIS[\"Geocentric X\",OTHER],AXIS[\"Geocentric Y\",OTHER],AXIS[\"Geocentric Z\",NORTH]]";
-        if (model != MODEL_PROJECTED)
-            return {};
-
-        const uint32_t code = getCode(keys, PROJECTED_SYSTEM);
-        for (const UtmCodes &codes : UTM_CODES)
-        {
-            if (code >= codes.first && code <= codes.last)
-                return makeUtm(*findDatum(codes.system, 0.0), codes.zone + code - codes.first, codes.south, getUnit(keys), code);
-        }
-        if (code == 3857)
-            return makeProjected("WGS 84 / Pseudo-Mercator", DATUMS[0], {.method = "Mercator_Auxiliary_Sphere"}, 1.0, code);
-        if (datum == nullptr)
-            return {};
-        // UTM without a system's code of its own: 16001 to 16060 in the north, 16101 to 16160 in the south.
-        const uint32_t projection = getCode(keys, PROJECTION);
-        const uint32_t zone = projection % 100;
-        if ((projection / 100 == 160 || projection / 100 == 161) && zone >= 1 && zone <= 60)
-            return makeUtm(*datum, zone, projection / 100 == 161, getUnit(keys), 0);
-        return makeFromParameters(keys, *datum);
+        const std::string system = makeSystem(keys);
+        const double heightUnit = getHeightUnit(keys);
+        if (system.rfind("PROJCS[\"", 0) != 0 || heightUnit == 0.0)
+            return system;
+        const size_t nameStart = std::strlen("PROJCS[\"");
+        const std::string name = system.substr(nameStart, system.find('"', nameStart) - nameStart);
+        return "COMPD_CS[\"" + name + " + height\"," + system + ",VERT_CS[\"height\",VERT_DATUM[\"unnamed\",2005]," + makeUnit(heightUnit) + ",AXIS[\"Up\",UP]]]";
     }
 }

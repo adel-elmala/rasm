@@ -30,6 +30,8 @@ namespace viewer
         constexpr double SKIRT = 1.0 / 16.0;
         constexpr float DARKEST = 0.3f;         // of a slope that turns away from the light
         constexpr uint32_t TILES_PER_FRAME = 3; // with hills: about a millisecond each
+        // An image waits so long for its ground. Then it lies on coarser heights until the finer ones come.
+        constexpr std::chrono::seconds GROUND_WAIT(3);
         // How far the map reaches from the scan, in metres.
         constexpr double SCAN_RADII = 20.0;
         constexpr double MIN_REACH = 10000.0;
@@ -139,8 +141,9 @@ namespace viewer
             Node &node = it->second;
             if (!image.path.empty())
             {
-                built += ground.hasHills() ? 1 : 0;
-                if (built > TILES_PER_FRAME || !ground.request(node.tile))
+                if (node.imageAt == std::chrono::steady_clock::time_point())
+                    node.imageAt = now;
+                if ((ground.hasHills() && built == TILES_PER_FRAME) || (!ground.request(node.tile) && now - node.imageAt < GROUND_WAIT))
                 {
                     arrived.push_back(std::move(image));
                     continue;
@@ -150,6 +153,7 @@ namespace viewer
                     problem.clear();
                     lastImage = now;
                     imageSide = image.side;
+                    ++built;
                     continue;
                 }
                 std::error_code ignored;
@@ -267,6 +271,15 @@ namespace viewer
         }
         if (!refined)
         {
+            ground.request(tile);
+            const bool finest = ground.isFinest(tile);
+            retrying = retrying || (node.built && !finest);
+            if (node.built && finest && ground.getSpacing(tile) < node.builtSpacing)
+            {
+                forget(tile);
+                visit(tile, parent);
+                return;
+            }
             (pixels > 0.0 ? wanted : unseen).push_back(handle);
             return;
         }
@@ -336,7 +349,12 @@ namespace viewer
         }
         std::vector<uint32_t> colors;
         if (ground.hasHills())
-            colors = shadeHills(vertices, cells, up, glm::vec3(glm::normalize(-glm::normalize(node.east) - glm::normalize(node.south) + std::sqrt(2.0) * up)));
+        {
+            // Level, or each tile would have a light of its own.
+            const glm::dvec3 south = glm::normalize(glm::cross(node.east, up));
+            const glm::dvec3 east = glm::cross(up, south);
+            colors = shadeHills(vertices, cells, up, glm::vec3(glm::normalize(std::sqrt(2.0) * up - east - south)));
+        }
         // The edge that hangs down, once around the tile: west side to the south, then east, north and back.
         const glm::vec3 down = glm::vec3(-SKIRT * 2.0 * glm::length(node.east) * up);
         for (uint32_t i = 0; i < 4 * cells && ground.hasHills(); ++i)

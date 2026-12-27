@@ -230,8 +230,8 @@ namespace
             ImGui::TextUnformatted("An old system: this can be some hundred metres off.");
     }
 
-    // Whose the images are. True when the user chose another service.
-    bool drawService(Service &service)
+    // Whose the images are. True when the user chose another service, whose address is then in chosen.
+    bool drawService(Service &service, std::string &chosen)
     {
         std::string address = service.address;
         ImGui::PushID(&service);
@@ -255,9 +255,16 @@ namespace
         ImGui::PopID();
         if (address == service.address)
             return false;
+        chosen = address;
+        return true;
+    }
+
+    // The map goes first: its threads still use the pause.
+    void changeService(Viewer &viewer, Service &service, const std::string &address)
+    {
+        viewer.map.reset();
         service.address = address;
         service.pause = {};
-        return true;
     }
 
     // Whether there is a map, with hills or flat, and whose. The servers learn which part of the Earth is looked at, so the
@@ -267,21 +274,22 @@ namespace
         ImGui::Checkbox("Map", &viewer.mapService.shown);
         ImGui::SameLine();
         ImGui::BeginDisabled(!viewer.mapService.shown);
-        bool changed = ImGui::Checkbox("Terrain", &viewer.terrainService.shown);
+        if (ImGui::Checkbox("Terrain", &viewer.terrainService.shown))
+            viewer.map.reset();
         ImGui::EndDisabled();
         if (viewer.map && !viewer.map->getProblem().empty())
             ImGui::TextWrapped("The map could not be loaded: %s.", viewer.map->getProblem().c_str());
         if (viewer.map && !viewer.map->getGroundProblem().empty())
             ImGui::TextWrapped("The ground's heights could not be loaded: %s.", viewer.map->getGroundProblem().c_str());
-        if (ImGui::CollapsingHeader("Map service"))
-            changed = drawService(viewer.mapService) || changed;
+        std::string address;
+        if (ImGui::CollapsingHeader("Map service") && drawService(viewer.mapService, address))
+            changeService(viewer, viewer.mapService, address);
         if (ImGui::CollapsingHeader("Terrain service"))
         {
             ImGui::TextWrapped("Its images hold the ground's heights in the Terrarium format.");
-            changed = drawService(viewer.terrainService) || changed;
+            if (drawService(viewer.terrainService, address))
+                changeService(viewer, viewer.terrainService, address);
         }
-        if (changed)
-            viewer.map.reset();
     }
 
     void drawCreditLine(const Service &service, const char *kind)
@@ -481,7 +489,14 @@ int main(int argc, char **argv)
                 }
             }
             updateMap(viewer, view);
+            const bool wasWaiting = waiting;
             waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete() && (!viewer.map || viewer.map->isComplete()));
+            // A script's picture with a part of the map missing is no picture to compare.
+            if (args.headless && wasWaiting && !waiting && viewer.map && !(viewer.map->getProblem() + viewer.map->getGroundProblem()).empty())
+            {
+                failed = true;
+                std::fprintf(stderr, "error: the map is not whole: %s%s\n", viewer.map->getProblem().c_str(), viewer.map->getGroundProblem().c_str());
+            }
             engine.render(&view, 1);
         }
         engine.setUiCallback({});

@@ -507,7 +507,7 @@ one image  https://tile.openstreetmap.org/2/2/1.png</code></pre>
 <div class="formula">
   <p class="eq">shift = median(scan's lowest point − service's height) − gap</p>
   <dl>
-    <dt>lowest point</dt><dd>one for each cell of a grid over the scan. Low points are on the ground, not on a roof or a tree</dd>
+    <dt>lowest point</dt><dd>one for each cell of a grid over the scan, only along the scan's border: there the map comes out from under it. Low points are mostly on the ground, not on a roof or a tree</dd>
     <dt>median</dt><dd>the middle value. Some cells hold only a roof, and an average would follow them</dd>
     <dt>gap</dt><dd>a small distance that keeps the map under the scan: 0.3 to 3 m</dd>
   </dl>
@@ -840,7 +840,7 @@ return fromEarth(system, {earth, height});</code></pre>
   <tr><td>Beside the view</td><td>A split tile needs all four children, also the ones outside the view. They are loaded while the tiles fit the budget (<code>MAX_WANTED_BYTES</code>), so the map stays sharp as the camera turns. In a very large window they are left out.</td></tr>
   <tr><td>Shape</td><td>8 cells along each side on a flat map (<code>FLAT_CELLS</code>) and 32 with hills (<code>HILL_CELLS</code>), where a skirt of 1/16 of the tile hangs from each edge. Offsets count from the tile's middle, and the texture is half a pixel in.</td></tr>
   <tr><td>Heights</td><td>Terrain Tiles on AWS, down to level 15, or another service of Terrarium images. An image with a height under −12 000 m or over 9500 m is refused: it is a picture. The heights around the scan come first, and the map waits up to 5 seconds for them. If they come later, or not at all, it is a flat sheet a little below the scan until then.</td></tr>
-  <tr><td>The fit</td><td>The scan's lowest points on a grid of 32 × 32 cells (<code>ScanFacts::ground</code>), in the unit that the file names for its heights (<code>heightUnit</code>).</td></tr>
+  <tr><td>The fit</td><td>The scan's lowest points on a grid of 32 × 32 cells (<code>ScanFacts::ground</code>), in the unit that the file names for its heights (<code>heightUnit</code>). The service's heights are two levels finer there than four tiles over the scan would be (<code>FIT_LEVELS</code>), or the ground drawn later would lie elsewhere.</td></tr>
   <tr><td>Shade</td><td>In the colors of the vertices, at least 0.3 (<code>shadeHills</code>).</td></tr>
   <tr><td>Disk</td><td>For as long as <samp>max-age</samp> says, less the <samp>Age</samp> that the image already has, 30 days at most, a week without it, and not at all with <samp>no-cache</samp> or <samp>no-store</samp> (<code>getFreshSeconds</code>). The file's own time is the moment it stops being fresh. When the map starts, the oldest files over 512 MiB go.</td></tr>
   <tr><td>Asking</td><td>As <samp>RASM-Viewer</samp>, with 6 transfers at once (<code>MAX_TRANSFERS</code>). An old image is loaded again as a whole: the viewer does not ask "has it changed?".</td></tr>
@@ -861,7 +861,7 @@ return fromEarth(system, {earth, height});</code></pre>
   <tr><td>Heights and the fit</td><td><code>decodeHeights</code>, <code>sampleHeight</code> in <code>apps/viewer/mapHeights.cpp</code>, <code>fit</code> and <code>getHeight</code> in <code>apps/viewer/mapGround.cpp</code></td></tr>
   <tr><td>Disk and server</td><td><code>apps/viewer/mapImages.cpp</code>, and <code>apps/viewer/web/mapImages.cpp</code> for a web page</td></tr>
   <tr><td>Switch, service, credit</td><td><code>drawMapChoice</code>, <code>drawCredit</code> in <code>apps/viewer/main.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/viewer/mapTilesTests.cpp</code>, <code>tests/viewer/mapHeightsTests.cpp</code>, <code>tests/viewer/mapImagesTests.cpp</code>, with a made-up service (<code>tools/map_server.py</code> has one to run by hand)</td></tr>
+  <tr><td>Tests</td><td><code>tests/viewer/mapTilesTests.cpp</code>, <code>tests/viewer/mapHeightsTests.cpp</code>, <code>tests/viewer/mapGroundTests.cpp</code>, <code>tests/viewer/mapImagesTests.cpp</code>, with a made-up service (<code>tools/map_server.py</code> has one to run by hand)</td></tr>
 </table>
 </div>
 

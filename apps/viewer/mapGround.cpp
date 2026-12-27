@@ -14,18 +14,27 @@ namespace viewer
         constexpr double MIN_GAP = 0.3;                 // in metres
         constexpr double MAX_GAP = 3.0;
         constexpr size_t MIN_FITTED = 8; // low points
+        // The fit's heights are finer than the coarsest that would do, or the ones that are drawn later lie elsewhere.
+        constexpr uint32_t FIT_LEVELS = 2;
         // A slow service does not hold the map back for longer: it is flat until the heights come.
         constexpr std::chrono::seconds LONGEST_WAIT(5);
     }
 
     namespace
     {
-        // The low points' height with half of them under it.
+        // The value that half of them lie under.
         double getMedian(std::vector<double> values)
         {
             const auto middle = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
             std::nth_element(values.begin(), middle, values.end());
             return *middle;
+        }
+
+        MapTile findTile(const glm::dvec2 &earth, uint32_t level)
+        {
+            const double count = static_cast<double>(1u << level);
+            const glm::dvec2 place = glm::clamp(toMap(earth) * count, 0.0, count - 1e-3);
+            return {.level = level, .x = static_cast<uint32_t>(place.x), .y = static_cast<uint32_t>(place.y)};
         }
     }
 
@@ -45,9 +54,21 @@ namespace viewer
         if (!active)
             return;
         images = std::make_unique<MapImages>(address, pause);
-        first = findTilesAround(toEarth(system, scan.viewCenter), scan.groundReach * system.unit, MAX_HEIGHT_LEVEL);
+        chooseFirst(around, scan.groundReach * system.unit);
+    }
+
+    void MapGround::chooseFirst(const std::vector<MapTile> &around, double reach)
+    {
         for (const MapTile &tile : around)
             first.push_back(getHeightTile(tile));
+        const uint32_t level = std::min(findTilesAround(toEarth(system, center), reach, MAX_HEIGHT_LEVEL)[0].level + FIT_LEVELS, MAX_HEIGHT_LEVEL);
+        for (const glm::dvec3 &point : lowPoints)
+            first.push_back(findTile(toEarth(system, point), level));
+        std::sort(first.begin(), first.end(), [](const MapTile &a, const MapTile &b)
+                  { return getTileKey(a) < getTileKey(b); });
+        first.erase(std::unique(first.begin(), first.end(), [](const MapTile &a, const MapTile &b)
+                                { return getTileKey(a) == getTileKey(b); }),
+                    first.end());
     }
 
     bool MapGround::update()
@@ -85,14 +106,17 @@ namespace viewer
 
         bool answered = true;
         bool complete = true;
+        const bool works = std::any_of(entries.begin(), entries.end(), [](const auto &entry)
+                                       { return !entry.second.heights.metres.empty(); });
         for (MapTile &tile : first)
         {
             answered = requestHeights(tile) && answered;
             const Entry &entry = entries[getTileKey(tile)];
             complete = complete && !entry.heights.metres.empty();
-            if (!entry.lasting)
+            // The service may have only coarser ones, and a web page is not always told so: there, any failure counts as
+            // that while the service gives others.
+            if (!entry.lasting && (entry.pending || !entry.heights.metres.empty() || !works))
                 continue;
-            // The service may have only coarser ones.
             active = active && tile.level > 0;
             answered = !active;
             if (active)
@@ -123,6 +147,14 @@ namespace viewer
     bool MapGround::request(const MapTile &tile)
     {
         return !hasHills() || requestHeights(getHeightTile(tile));
+    }
+
+    bool MapGround::isFinest(const MapTile &tile) const
+    {
+        if (!hasHills())
+            return true;
+        const auto it = entries.find(getTileKey(getHeightTile(tile)));
+        return it != entries.end() && (it->second.lasting || !it->second.heights.metres.empty());
     }
 
     bool MapGround::requestHeights(const MapTile &tile)
@@ -159,8 +191,13 @@ namespace viewer
         return glm::dvec2(glm::dot(offset, east), glm::dot(offset, north)) / cellSize + 0.5 * GROUND_CELLS - 0.5;
     }
 
+    glm::ivec2 MapGround::findCell(const glm::dvec3 &position) const
+    {
+        return glm::clamp(glm::ivec2(glm::round(toCells(position))), 0, static_cast<int>(GROUND_CELLS) - 1);
+    }
+
     // Moves the service's heights onto the scan's low points: by one shift around the scan, and over it by the smallest one of
-    // each cell and its neighbours, so the sheet stays under the scan.
+    // each cell and its neighbours, which keeps the sheet under the scan.
     void MapGround::fit()
     {
         std::vector<double> differences;
@@ -168,16 +205,32 @@ namespace viewer
         {
             const glm::dvec3 earth = toEarth(system, point);
             const glm::dvec2 place = toMap(earth) * static_cast<double>(1u << MAX_MAP_LEVEL);
-            const MapTile tile = {.level = MAX_MAP_LEVEL, .x = static_cast<uint32_t>(place.x), .y = static_cast<uint32_t>(place.y)};
+            const MapTile tile = findTile(earth, MAX_MAP_LEVEL);
             const MapHeights *heights = findHeights(tile);
             const double ground = heights != nullptr ? sampleHeight(*heights, tile, place.x - tile.x, place.y - tile.y) : 0.0;
             differences.push_back(earth.z - ground / system.heightUnit);
         }
-        shift = getMedian(differences) - gap;
+        // The map shows from the scan's border on. Inside it, most low points can lie on a roof or in a pit.
+        std::vector<bool> filled(static_cast<size_t>(GROUND_CELLS + 2) * (GROUND_CELLS + 2)); // with an empty row on each side
+        std::vector<size_t> places;
+        for (const glm::dvec3 &point : lowPoints)
+        {
+            const glm::ivec2 cell = findCell(point);
+            places.push_back(static_cast<size_t>(cell.y + 1) * (GROUND_CELLS + 2) + static_cast<size_t>(cell.x + 1));
+            filled[places.back()] = true;
+        }
+        std::vector<double> border;
+        for (size_t i = 0; i < places.size(); ++i)
+        {
+            const size_t place = places[i];
+            if (!filled[place - 1] || !filled[place + 1] || !filled[place - GROUND_CELLS - 2] || !filled[place + GROUND_CELLS + 2])
+                border.push_back(differences[i]);
+        }
+        shift = getMedian(border) - gap;
         shifts.assign(static_cast<size_t>(GROUND_CELLS) * GROUND_CELLS, shift);
         for (size_t i = 0; i < lowPoints.size(); ++i)
         {
-            const glm::ivec2 cell = glm::ivec2(glm::round(toCells(lowPoints[i])));
+            const glm::ivec2 cell = findCell(lowPoints[i]);
             for (int y = std::max(cell.y - 1, 0); y <= std::min(cell.y + 1, static_cast<int>(GROUND_CELLS) - 1); ++y)
             {
                 for (int x = std::max(cell.x - 1, 0); x <= std::min(cell.x + 1, static_cast<int>(GROUND_CELLS) - 1); ++x)
