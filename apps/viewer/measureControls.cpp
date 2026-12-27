@@ -114,7 +114,10 @@ namespace viewer
     bool MeasureTool::isClosing(const Picture &picture, const ImVec2 &at) const
     {
         const std::vector<Corner> &corners = current.corners;
-        return current.area && corners.size() > 1 && (isNear(picture, corners.front().position, at) || isNear(picture, corners.back().position, at));
+        // The clicks that wait for their answers are corners too.
+        const auto waiting = static_cast<size_t>(std::count_if(picks.begin(), picks.end(), [](const Pick &pick)
+                                                               { return pick.click && !pick.closing; }));
+        return current.area && !corners.empty() && corners.size() + waiting + clicks.size() > 2 && (isNear(picture, corners.front().position, at) || isNear(picture, corners.back().position, at));
     }
 
     void MeasureTool::drawPanel(const CoordinateSystem &system)
@@ -140,7 +143,7 @@ namespace viewer
                 hint = current.corners.empty() ? "Click a point of the scan." : "Click the other point.";
             ImGui::TextWrapped("%s", hint);
             if (hoverFound)
-                ImGui::TextDisabled("%.2f, %.2f, %.2f", hoverPosition.x, hoverPosition.y, hoverPosition.z);
+                ImGui::TextDisabled("%.1f, %.1f, %.1f", hoverPosition.x, hoverPosition.y, hoverPosition.z);
             else
                 ImGui::TextDisabled("No point under the pointer");
             ImGui::BeginDisabled(current.corners.empty());

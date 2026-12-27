@@ -766,7 +766,7 @@
     </svg>
     <h4>Lengths are 1.4 times too long</h4>
     <p>They were measured on Web Mercator. At 44° north 100 m measure 139, and an area is almost twice too large.</p>
-    <p class="cost"><b>Fix:</b> measure in the scan's own system, and use Web Mercator only to show it.</p>
+    <p class="cost"><b>Fix:</b> measure in the scan's own system, and use Web Mercator only to show it. Or multiply by cos φ (<a href="measuring.html#ground">Measuring in a scan</a>).</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two scans of the same ground meet at a line. The right one is lower than the left one.">
@@ -873,7 +873,7 @@
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Points are drawn and measured in the file's own coordinates. A conversion only says where they are.</li>
+    <li>Points are drawn and measured in the file's own coordinates. A conversion only says where they are. The one exception is a length in Web Mercator, which is brought to the ground (<a href="measuring.html#ground">Measuring in a scan</a>).</li>
     <li>The place on the map can be a few metres off: most of today's datums are treated as one, and an old datum gets one set of numbers for a whole country. Do not use it for surveying.</li>
     <li>A system is used only when <code>isOnEarth</code> is true for the scan. Numbers that are no place on Earth in the system they name get no place at all.</li>
     <li>Longitudes, latitudes and positions are doubles, and angles are radians inside the code. Degrees are only for the panel.</li>
