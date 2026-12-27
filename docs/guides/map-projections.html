@@ -1,0 +1,901 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map Projections · RASM</title>
+<meta name="description" content="How two numbers in a scan become a place on Earth: the ellipsoid, why every flat map stretches, Mercator, UTM, Lambert Conformal Conic and Earth-centered coordinates, false eastings, feet, datums, and how a file names its system. Then how RASM's viewer does it.">
+<meta name="rasm-sources" content="apps/viewer/coordinateSystem.h apps/viewer/coordinateSystem.cpp apps/viewer/scan.h apps/viewer/scan.cpp apps/viewer/main.cpp src/assets/geoKeys.h src/assets/geoKeys.cpp src/assets/lasFormat.cpp include/rasm/copcFile.h include/rasm/assetLoader.h">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/map-projections.js"></script>
+</head>
+<body data-root="../" data-page="guides/map-projections.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Map projections</h1>
+<p class="lead">A scan says that a tree stands at x = 637000, y = 851000. Where on Earth is that? The two numbers alone do not say. They belong to a flat map, and somebody chose how the round Earth became flat. This page explains the common choices, and the way from the numbers to a longitude and a latitude. The <a href="#in-rasm">last part</a> shows how RASM's scan viewer does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How do x and y in a file become a place on Earth, and what goes wrong on the way?</p>
+  <p><b>Read first</b> <a href="point-clouds.html">Point clouds</a> (what a scan is). <a href="large-world-precision.html">Large worlds</a> explains the other problem of such big numbers: how to draw them without shaking.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li><b>Longitude</b> and <b>latitude</b> are two angles on an <b>ellipsoid</b>, a ball that is a little flat at the poles.</li>
+    <li>A <b>projection</b> is a formula that takes these angles to x and y on a plane. No flat map keeps everything. The projections of scans keep <b>shapes</b>, and pay with a <b>scale</b> that changes from place to place.</li>
+    <li>Three are common: <b>Mercator</b> (web maps), <b>Transverse Mercator</b> (UTM) and <b>Lambert Conformal Conic</b> (many countries and US states).</li>
+    <li>The numbers also depend on a <b>false easting and northing</b>, a <b>unit</b> (metre or foot) and a <b>datum</b> (which ellipsoid, and where its center is).</li>
+    <li>All these choices together are a <b>coordinate reference system</b>. A good file names its system. Without it, x and y fit many places.</li>
+  </ul>
+</div>
+
+<h2 id="question"><span class="n">1</span>The question: which place is this?</h2>
+
+<p>Here are the same two numbers, read in four ways. Each way is a real system or an easy mistake.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 306" role="img" aria-label="A map of the world with four marks for x = 637000, y = 851000. A, in feet in the Oregon Lambert system: Oregon, USA. B, the same system read in metres: Canada, 738 kilometres away. C, UTM zone 10 north: the Pacific Ocean, 4031 kilometres away. D, Web Mercator: Nigeria, 12326 kilometres away.">
+    <rect x="20" y="14" width="720" height="280" class="zone"/>
+    <path class="box" d="M262,294L248,294L258,294L226,294L232,294L224,294L264,294L322,294L310,294L366,294L458,294L490,294L518,294L516,294L520,294L556,294L614,294L650,294L722,294L708,294L714,294L700,294L740,294L740,294L20,294L22,294L94,294L72,294L74,294L66,294L88,294L64,294L152,294L178,294L172,294L230,294L246,294L244,294ZM480,202L474,224L468,224L466,216L468,206L478,198ZM668,202L686,226L678,250L662,250L654,244L656,240L652,244L642,236L614,244L610,232L608,218L622,214L632,202L652,198L652,204L660,210L664,196ZM648,176L650,180L656,178L670,182L682,194L670,190L656,190L656,184L642,176ZM592,186L570,164L574,164L588,174ZM616,170L610,182L600,180L600,170L614,160L618,164ZM662,100L652,108L642,106L642,112L638,108L658,98L660,92ZM374,56L382,72L368,74L374,66L368,60ZM198,36L206,40L214,34L218,38L194,50L190,56L196,60L216,64L220,72L220,64L226,60L224,50L232,50L244,58L250,54L268,70L248,74L238,80L250,76L252,82L260,82L250,86L252,84L246,84L228,100L228,96L228,102L218,112L220,124L212,114L186,118L188,136L206,130L202,142L214,144L218,156L226,156L236,150L236,156L240,150L256,152L278,166L280,174L300,180L310,188L298,218L284,224L272,242L264,242L266,248L250,256L254,260L246,266L248,268L244,278L238,282L230,278L240,214L218,186L218,176L226,166L224,158L218,160L206,148L172,138L152,110L162,128L156,124L132,94L130,78L134,80L134,76L112,58L86,52L76,56L78,52L50,66L66,56L48,50L58,44L44,42L56,42L46,38L66,32L162,40L188,40L190,30ZM152,28L170,28L178,34L166,36L148,36L156,34L142,30ZM206,28L236,30L256,40L252,44L244,42L250,48L242,46L248,50L222,44L234,38L202,34L200,30ZM496,32L482,30L502,22L518,20L496,26L490,30ZM594,20L608,22L598,26L634,26L642,32L660,28L738,36L740,44L734,44L738,48L708,54L704,64L694,72L692,60L708,48L690,56L664,56L650,64L662,70L656,82L636,94L638,104L632,106L630,94L622,96L624,92L616,96L624,100L618,104L624,118L612,128L592,134L598,148L590,156L580,148L578,156L588,172L576,158L574,140L568,142L562,128L540,142L536,158L526,132L512,124L494,122L476,114L484,126L492,122L500,130L490,140L466,148L450,114L448,118L444,114L466,150L482,150L482,156L460,180L458,186L462,204L450,214L450,222L436,240L416,242L408,218L404,208L408,196L398,176L398,166L388,162L362,164L346,150L346,130L368,102L400,100L400,106L418,114L424,108L448,112L452,100L436,100L432,96L464,90L454,84L458,80L448,86L442,80L438,92L426,94L424,102L420,90L406,82L416,94L412,98L398,86L386,88L376,100L362,100L362,88L378,86L370,76L396,66L398,60L402,58L402,66L420,66L424,60L428,60L426,56L438,54L422,52L430,44L424,42L416,48L418,54L412,62L406,64L400,56L392,56L390,50L430,32L460,38L446,40L454,46L468,42L466,36L472,40L502,34L518,38L514,32L526,28L524,42L530,38L526,32L530,28L544,30L542,26L554,24ZM244,14L256,14L226,16L220,20L224,20L204,18L210,18L204,18L210,16L206,14L216,14L196,14ZM326,14L338,14L318,14L356,14L340,14L344,14L340,16L344,20L336,20L342,26L330,30L336,32L328,34L336,34L300,44L294,54L288,52L272,42L278,34L270,34L278,32L268,30L266,24L234,18L260,14Z"/>
+    <path class="grid" d="M20,234H740M20,174H740M20,114H740M20,54H740M140,14V294M260,14V294M380,14V294M500,14V294M620,14V294"/>
+    <circle cx="136.5" cy="158.6" r="6" class="bad"/><text x="148" y="156" class="halo">C: UTM zone 10 N</text><text x="148" y="171" class="small halo">Pacific Ocean, 4031 km away</text>
+    <circle cx="391.4" cy="158.8" r="6" class="bad"/><text x="404" y="156" class="halo">D: Web Mercator</text><text x="404" y="171" class="small halo">Nigeria, 12 326 km away</text>
+    <circle cx="145.5" cy="75.3" r="6" class="bad"/><text x="158" y="68" class="halo">B: Oregon Lambert, read as metres</text><text x="158" y="83" class="small halo">Canada, 738 km away</text>
+    <circle cx="133.9" cy="85.9" r="7" class="ok"/><text x="158" y="106" class="halo">A: Oregon Lambert, in feet: the right one</text><text x="158" y="121" class="small halo">Oregon, USA</text>
+  </svg>
+  <figcaption>x = 637000, y = 851000, four times. Every one of these places is possible, so no program can find the mistake from the numbers alone.</figcaption>
+</figure>
+
+<p>So a position in a file is three things: the numbers, the system, and the unit. The rest of this page is about the system.</p>
+
+<h2 id="ellipsoid"><span class="n">2</span>Longitude, latitude and the ellipsoid</h2>
+
+<p>On the left are the two angles that name a place. On the right is the Earth cut through the poles. It is drawn much flatter than it is.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>longitude</span>
+  <span><i class="hot"></i>latitude</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Left: a globe with the equator and the meridian of Greenwich. A place in Oregon: its longitude is the angle along the equator from Greenwich to the west, 123.07 degrees, and its latitude the angle from the equator to the north, 44.06 degrees. Right: the Earth cut through the poles, an ellipse inside a dashed circle. The radius at the equator is 6378.137 kilometres and at the pole 6356.752. The latitude is the angle between the equator's plane and the line straight up at the place, and that line does not pass through the center.">
+    <text x="20" y="20" class="title">Two angles name a place</text>
+    <circle cx="150" cy="140" r="105" class="paper"/>
+    <path class="grid" d="M67.9,74.5L74.6,67.3L82.1,60.8L90.4,55.3L99.3,50.6L108.7,46.9L118.7,44.3L128.9,42.7L139.4,42.1L150,42.6M62.2,197.5L57.3,188.9L53.5,179.8L50.8,170.2L49.1,160.3L48.6,150.2L49.1,139.9L50.8,129.7L53.5,119.6L57.3,109.7L62.2,100.1L67.9,91L74.6,82.4L82.1,74.5L90.4,67.2L99.3,60.8L108.7,55.2L118.7,50.6L128.9,46.9L139.4,44.2L150,42.6M112.9,238.2L106.4,235.1L100.3,231L94.8,225.8L89.9,219.7L85.7,212.8L82.2,205L79.4,196.5L77.4,187.4L76.2,177.8L75.8,167.8L76.2,157.5L77.4,147L79.4,136.4L82.2,125.8L85.7,115.4L89.9,105.3L94.8,95.5L100.3,86.3L106.4,77.6L112.9,69.6L119.8,62.4L127.1,56L134.6,50.6L142.2,46.1L150,42.6M138.9,244.4L136.4,243.3L134,241.1L131.8,237.8L129.8,233.4L128,228L126.5,221.6L125.2,214.3L124.2,206.2L123.4,197.4L123,188L122.8,178L123,167.6L123.4,156.9L124.2,146L125.2,135.1L126.5,124.2L128,113.5L129.8,103.1L131.8,93.1L134,83.6L136.4,74.7L138.9,66.5L141.6,59.2L144.3,52.7L147.2,47.2L150,42.6M161.1,244.4L163.6,243.3L166,241.1L168.2,237.8L170.2,233.4L172,228L173.5,221.6L174.8,214.3L175.8,206.2L176.6,197.4L177,188L177.2,178L177,167.6L176.6,156.9L175.8,146L174.8,135.1L173.5,124.2L172,113.5L170.2,103.1L168.2,93.1L166,83.6L163.6,74.7L161.1,66.5L158.4,59.2L155.7,52.7L152.8,47.2L150,42.6M187.1,238.2L193.6,235.1L199.7,231L205.2,225.8L210.1,219.7L214.3,212.8L217.8,205L220.6,196.5L222.6,187.4L223.8,177.8L224.2,167.8L223.8,157.5L222.6,147L220.6,136.4L217.8,125.8L214.3,115.4L210.1,105.3L205.2,95.5L199.7,86.3L193.6,77.6L187.1,69.6L180.2,62.4L172.9,56L165.4,50.6L157.8,46.1L150,42.6M237.8,197.5L242.7,188.9L246.5,179.8L249.2,170.2L250.9,160.3L251.4,150.2L250.9,139.9L249.2,129.7L246.5,119.6L242.7,109.7L237.8,100.1L232.1,91L225.4,82.4L217.9,74.5L209.6,67.2L200.7,60.8L191.3,55.2L181.3,50.6L171.1,46.9L160.6,44.2L150,42.6M232.1,74.5L225.4,67.3L217.9,60.8L209.6,55.3L200.7,50.6L191.3,46.9L181.3,44.3L171.1,42.7L160.6,42.1L150,42.6M180.2,39.7L172.9,38.8L165.4,39L157.8,40.3L150,42.6M158.4,35.7L155.7,36.9L152.8,39.2L150,42.6M141.6,35.7L144.3,36.9L147.2,39.2L150,42.6M119.8,39.7L127.1,38.8L134.6,39L142.2,40.3L150,42.6M112.9,238.2L117,239.6L121.4,240.8L126.2,241.8L131.2,242.7L136.4,243.3L141.8,243.7L147.3,244L152.7,244L158.2,243.7L163.6,243.3L168.8,242.7L173.8,241.8L178.6,240.8L183,239.6L187.1,238.2M62.2,197.5L65.1,200.9L69,204.1L73.7,207.2L79.3,210.1L85.7,212.8L92.8,215.1L100.5,217.2L108.7,219L117.4,220.5L126.5,221.6L135.8,222.3L145.2,222.7L154.8,222.7L164.2,222.3L173.5,221.6L182.6,220.5L191.3,219L199.5,217.2L207.2,215.1L214.3,212.8L220.7,210.1L226.3,207.2L231,204.1L234.9,200.9L237.8,197.5M45.1,142.1L46.3,146.2L48.6,150.2L52,154.1L56.4,157.9L61.9,161.4L68.4,164.8L75.8,167.8L83.9,170.6L92.8,173L102.3,175L112.4,176.7L122.8,178L133.6,178.8L144.5,179.3L155.5,179.3L166.4,178.8L177.2,178L187.6,176.7L197.7,175L207.2,173L216.1,170.6L224.2,167.8L231.6,164.8L238.1,161.4L243.6,157.9L248,154.1L251.4,150.2L253.7,146.2L254.9,142.1M60.2,86L59.2,89.5L59.2,93.1L60.2,96.7L62.2,100.1L65.1,103.5L69,106.8L73.7,109.9L79.3,112.8L85.7,115.4L92.8,117.8L100.5,119.9L108.7,121.7L117.4,123.1L126.5,124.2L135.8,125L145.2,125.3L154.8,125.3L164.2,125L173.5,124.2L182.6,123.1L191.3,121.7L199.5,119.9L207.2,117.8L214.3,115.4L220.7,112.8L226.3,109.9L231,106.8L234.9,103.5L237.8,100.1L239.8,96.7L240.8,93.1L240.8,89.5L239.8,86M99.3,50.6L98.1,52.6L97.6,54.7L97.6,56.7L98.1,58.8L99.3,60.8L101,62.7L103.2,64.6L106,66.4L109.2,68.1L112.9,69.6L117,71L121.4,72.2L126.2,73.2L131.2,74L136.4,74.7L141.8,75.1L147.3,75.3L152.7,75.3L158.2,75.1L163.6,74.7L168.8,74L173.8,73.2L178.6,72.2L183,71L187.1,69.6L190.8,68.1L194,66.4L196.8,64.6L199,62.7L200.7,60.8L201.9,58.8L202.4,56.7L202.4,54.7L201.9,52.6L200.7,50.6L199,48.6L196.8,46.8L194,45L190.8,43.3M109.2,43.3L106,45L103.2,46.8L101,48.6L99.3,50.6"/>
+    <path class="arrow thin" d="M45,140L45.4,143.4L46.6,146.8L48.6,150.2L51.3,153.5L54.8,156.6L59.1,159.7L64,162.6L69.6,165.3L75.8,167.8L82.5,170.1L89.8,172.2L97.5,174.1L105.6,175.6L114.1,177L122.8,178L131.8,178.7L140.8,179.2L150,179.3L159.2,179.2L168.2,178.7L177.2,178L185.9,177L194.4,175.6L202.5,174.1L210.2,172.2L217.5,170.1L224.2,167.8L230.4,165.3L236,162.6L240.9,159.7L245.2,156.6L248.7,153.5L251.4,150.2L253.4,146.8L254.6,143.4L255,140"/>
+    <path class="arrow thin" d="M237.8,197.5L241.9,190.4L245.3,182.9L248,175L249.9,166.9L251,158.6L251.4,150.2L251,141.7L249.9,133.1L248,124.6L245.3,116.3L241.9,108.1L237.8,100.1L233.1,92.5L227.7,85.2L221.7,78.4L215.2,72L208.2,66.1L200.7,60.8L192.9,56.1L184.7,52L176.2,48.6L167.6,45.9L158.8,43.9L150,42.6"/>
+    <path class="arrow cpu thick" d="M251.4,150.2L245.2,156.6L236,162.6L224.2,167.8L210.2,172.2L194.4,175.6L177.2,178L159.2,179.2L140.8,179.2L122.8,178L105.6,175.6L89.8,172.2L75.8,167.8L71.9,166.3" marker-end="url(#ah-cpu)"/>
+    <path class="arrow hot thick" d="M71.9,166.3L73.1,149L76.6,131.4L82.3,114.1L90.2,97.6L93.9,91.2" marker-end="url(#ah-hot)"/>
+    <circle cx="93.9" cy="91.2" r="5" class="ok"/>
+    <text x="103" y="86" class="halo">the place</text>
+    <text x="264" y="154" class="small">Greenwich, 0°</text>
+    <text x="150" y="196" class="mid t-cpu halo">123.07° W</text>
+    <text x="88" y="134" class="t-hot halo">44.06° N</text>
+    <text x="150" y="272" class="mid small">the thin line around the middle is the equator</text>
+
+    <text x="390" y="20" class="title">The Earth is a little flat</text>
+    <circle cx="530" cy="150" r="118" class="ghost"/>
+    <ellipse cx="530" cy="150" rx="118" ry="88" class="box"/>
+    <line x1="530" y1="150" x2="648" y2="150" class="arrow"/>
+    <line x1="530" y1="150" x2="530" y2="62" class="arrow"/>
+    <text x="536" y="166" class="small">6378.137 km</text>
+    <text x="524" y="112" class="end small">6356.752 km</text>
+    <text x="530" y="54" class="mid small t-bad">21 km lower</text>
+    <line x1="572.5" y1="150" x2="625.7" y2="98.5" class="arrow hot"/>
+    <line x1="625.7" y1="98.5" x2="660.2" y2="65.1" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <path class="arrow hot" d="M602.5,150.0A30,30 0 0 0 594.0,129.1"/>
+    <circle cx="625.7" cy="98.5" r="5" class="ok"/>
+    <text x="652.2" y="61.1" class="t-hot">straight up</text>
+    <text x="606.5" y="140" class="t-hot">φ</text>
+    <text x="390" y="290" class="small">Latitude is the angle of "straight up", not of a line to the center.</text>
+  </svg>
+  <figcaption>The radius at the poles is 21.4 km smaller than at the equator, 1 part in 298. That is small to see and large to measure: a formula for a plain ball puts a place up to about 21 km wrong.</figcaption>
+</figure>
+
+<p>This flat ball is the <b>ellipsoid</b>. Two numbers fix it: the radius at the equator, and the <b>flattening</b>, 1/298.257 for the ellipsoid that GPS uses (WGS 84).</p>
+
+<h3>A height needs a start too</h3>
+
+<p>"400 m high" above what? There are two answers, and a scan can use either.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 190" role="img" aria-label="A hill from the side. Below it are two lines: the smooth ellipsoid, and the geoid, which is the mean level of the sea continued under the land. The height above the sea is measured from the geoid, the ellipsoid height from the ellipsoid. In Oregon the geoid lies 22 metres below the ellipsoid.">
+    <path class="surface" d="M20,96C110,88 170,44 260,34C350,28 420,74 500,82C580,88 660,70 740,74"/>
+    <text x="640" y="62" class="mid">the ground</text>
+    <path class="arrow cpu" d="M20,128Q380,116 740,128"/>
+    <text x="740" y="118" class="end t-cpu halo">the ellipsoid: a smooth formula</text>
+    <path class="arrow mem" d="M20,160C140,150 220,166 340,160C460,152 600,166 740,158"/>
+    <text x="740" y="180" class="end t-mem halo">the geoid: the level of the sea, continued under the land</text>
+    <line x1="250" y1="121" x2="250" y2="40" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <text x="242" y="110" class="end small t-cpu">height over the ellipsoid (GPS)</text>
+    <line x1="290" y1="161" x2="290" y2="38" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="298" y="110" class="small t-mem">height over the sea (maps)</text>
+  </svg>
+  <figcaption>The two differ by a slow wave of up to about 100 m over the Earth. At this page's place in Oregon the geoid lies 22 m <i>below</i> the ellipsoid (model EGM96). x and y do not change with this choice, so it is easy to miss.</figcaption>
+</figure>
+
+<h2 id="stretch"><span class="n">3</span>Every flat map stretches something</h2>
+
+<p>Press an orange peel flat, and it tears. A map does not tear, so it must stretch. Each map below shows the same discs, all of one size on the globe.</p>
+
+<div class="vgrid">
+  <div class="vcard pick">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Mercator's map of the world. The discs stay round everywhere, and get larger toward the poles.">
+      <rect x="12" y="5.3" width="216" height="119.3" class="paper"/>
+      <path class="box o-50" d="M84.6,115.4L80.4,121.3L83.4,124.7L73.8,124.7L75.6,124.7L73.2,124.7L85.2,124.7L102.6,124.7L99,124.7L115.8,124.7L143.4,124.7L153,118.2L161.4,121.3L160.8,124.7L162,124.7L172.8,118.2L190.2,119.7L201,116.8L222.6,124.7L218.4,124.7L220.2,124.7L216,124.7L228,124.7L228,124.7L12,124.7L12.6,124.7L34.2,124.7L27.6,124.7L28.2,124.7L25.8,124.7L32.4,124.7L25.2,124.7L51.6,124.7L59.4,124.7L57.6,124.7L75,124.7L79.8,124.7L79.2,119.7ZM150,73.5L148.2,80.5L146.4,80.5L145.8,77.9L146.4,74.7L149.4,72.3ZM206.4,73.5L211.8,81.2L209.4,89.7L204.6,89.7L202.2,87.4L202.8,86L201.6,87.4L198.6,84.6L190.2,87.4L189,83.2L188.4,78.5L192.6,77.3L195.6,73.5L201.6,72.3L201.6,74.1L204,76L205.2,71.6ZM200.4,65.6L201,66.8L202.8,66.2L207,67.4L210.6,71L207,69.8L202.8,69.8L202.8,68L198.6,65.6ZM183.6,68.6L177,62L178.2,62L182.4,65ZM190.8,63.8L189,67.4L186,66.8L186,63.8L190.2,60.8L191.4,62ZM204.6,41.1L201.6,44L198.6,43.3L198.6,45.4L197.4,44L203.4,40.3L204,38ZM118.2,20.9L120.6,29.3L116.4,30.3L118.2,26.4L116.4,23.2ZM65.4,7.1L67.8,10.3L70.2,5.3L71.4,8.7L64.2,17.3L63,20.9L64.8,23.2L70.8,25.3L72,29.3L72,25.3L73.8,23.2L73.2,17.3L75.6,17.3L79.2,22.1L81,19.7L86.4,28.3L80.4,30.3L77.4,33L81,31.2L81.6,33.8L84,33.8L81,35.5L81.6,34.7L79.8,34.7L74.4,41.1L74.4,39.6L74.4,41.8L71.4,45.4L72,49.5L69.6,46.1L61.8,47.5L62.4,53.4L67.8,51.5L66.6,55.3L70.2,55.9L71.4,59.6L73.8,59.6L76.8,57.7L76.8,59.6L78,57.7L82.8,58.4L89.4,62.6L90,65L96,66.8L99,69.2L95.4,78.5L91.2,80.5L87.6,86.7L85.2,86.7L85.8,88.9L81,92L82.2,93.6L79.8,96.2L80.4,97L79.2,101.7L77.4,103.6L75,101.7L78,77.3L71.4,68.6L71.4,65.6L73.8,62.6L73.2,60.2L71.4,60.8L67.8,57.1L57.6,54L51.6,44.7L54.6,50.8L52.8,49.5L45.6,38.8L45,32.1L46.2,33L46.2,31.2L39.6,22.1L31.8,18.5L28.8,20.9L29.4,18.5L21,26.4L25.8,20.9L20.4,17.3L23.4,13.2L19.2,11.8L22.8,11.8L19.8,8.7L25.8,5.3L54.6,10.3L62.4,10.3L63,5.3ZM51.6,5.3L57,5.3L59.4,5.3L55.8,7.1L50.4,7.1L52.8,5.3L48.6,5.3ZM67.8,5.3L76.8,5.3L82.8,10.3L81.6,13.2L79.2,11.8L81,16L78.6,14.6L80.4,17.3L72.6,13.2L76.2,8.7L66.6,5.3L66,5.3ZM154.8,5.3L150.6,5.3L156.6,5.3L161.4,5.3L154.8,5.3L153,5.3ZM184.2,5.3L188.4,5.3L185.4,5.3L196.2,5.3L198.6,5.3L204,5.3L227.4,7.1L228,13.2L226.2,13.2L227.4,16L218.4,19.7L217.2,25.3L214.2,29.3L213.6,23.2L218.4,16L213,20.9L205.2,20.9L201,25.3L204.6,28.3L202.8,33.8L196.8,38.8L197.4,42.6L195.6,43.3L195,38.8L192.6,39.6L193.2,38L190.8,39.6L193.2,41.1L191.4,42.6L193.2,47.5L189.6,50.8L183.6,52.7L185.4,57.1L183,59.6L180,57.1L179.4,59.6L182.4,64.4L178.8,60.2L178.2,54.6L176.4,55.3L174.6,50.8L168,55.3L166.8,60.2L163.8,52.1L159.6,49.5L154.2,48.8L148.8,46.1L151.2,50.2L153.6,48.8L156,51.5L153,54.6L145.8,57.1L141,46.1L140.4,47.5L139.2,46.1L145.8,57.7L150.6,57.7L150.6,59.6L144,66.8L143.4,68.6L144.6,74.1L141,77.3L141,79.8L136.8,86L130.8,86.7L128.4,78.5L127.2,75.4L128.4,71.6L125.4,65.6L125.4,62.6L122.4,61.4L114.6,62L109.8,57.7L109.8,51.5L116.4,41.8L126,41.1L126,43.3L131.4,46.1L133.2,44L140.4,45.4L141.6,41.1L136.8,41.1L135.6,39.6L145.2,37.2L142.2,34.7L143.4,33L140.4,35.5L138.6,33L137.4,38L133.8,38.8L133.2,41.8L132,37.2L127.8,33.8L130.8,38.8L129.6,40.3L125.4,35.5L121.8,36.4L118.8,41.1L114.6,41.1L114.6,36.4L119.4,35.5L117,31.2L124.8,26.4L125.4,23.2L126.6,22.1L126.6,26.4L132,26.4L133.2,23.2L134.4,23.2L133.8,20.9L137.4,19.7L132.6,18.5L135,13.2L133.2,11.8L130.8,16L131.4,19.7L129.6,24.3L127.8,25.3L126,20.9L123.6,20.9L123,17.3L135,5.3L144,8.7L139.8,10.3L142.2,14.6L146.4,11.8L145.8,7.1L147.6,10.3L156.6,5.3L161.4,8.7L160.2,5.3L163.8,5.3L163.2,11.8L165,8.7L163.8,5.3L165,5.3L169.2,5.3L168.6,5.3L172.2,5.3ZM79.2,5.3L82.8,5.3L73.8,5.3L72,5.3L73.2,5.3L67.2,5.3L69,5.3L67.2,5.3L69,5.3L67.8,5.3L70.8,5.3L64.8,5.3ZM103.8,5.3L107.4,5.3L101.4,5.3L112.8,5.3L108,5.3L109.2,5.3L108,5.3L109.2,5.3L106.8,5.3L108.6,5.3L105,5.3L106.8,5.3L104.4,5.3L106.8,5.3L96,13.2L94.2,19.7L92.4,18.5L87.6,11.8L89.4,5.3L87,5.3L89.4,5.3L86.4,5.3L85.8,5.3L76.2,5.3L84,5.3Z"/>
+      <ellipse cx="48" cy="110.3" rx="10" ry="10" class="accent"/>
+      <ellipse cx="96" cy="110.3" rx="10" ry="10" class="accent"/>
+      <ellipse cx="144" cy="110.3" rx="10" ry="10" class="accent"/>
+      <ellipse cx="192" cy="110.3" rx="10" ry="10" class="accent"/>
+      <ellipse cx="48" cy="83.9" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="96" cy="83.9" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="144" cy="83.9" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="192" cy="83.9" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="48" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="96" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="144" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="192" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="48" cy="46.1" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="96" cy="46.1" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="144" cy="46.1" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="192" cy="46.1" rx="5.8" ry="5.8" class="accent"/>
+      <ellipse cx="48" cy="19.7" rx="10" ry="10" class="accent"/>
+      <ellipse cx="96" cy="19.7" rx="10" ry="10" class="accent"/>
+      <ellipse cx="144" cy="19.7" rx="10" ry="10" class="accent"/>
+      <ellipse cx="192" cy="19.7" rx="10" ry="10" class="accent"/>
+    </svg>
+    <h4>Keep shapes</h4>
+    <p>Every disc stays round. But it grows, here to twice its width at 60°. The word is <b>conformal</b>.</p>
+    <p class="cost">scans, city maps, web maps</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An equal-area map of the world. The discs all have the same area, and become flat ellipses toward the poles.">
+      <rect x="12" y="30.8" width="216" height="68.5" class="paper"/>
+      <path class="box o-50" d="M84.6,95.9L80.4,96.9L83.4,98L73.8,98.5L75.6,98.6L73.2,98.7L85.2,99.1L102.6,98.9L99,98.6L115.8,97.5L143.4,97.3L153,96.4L161.4,96.9L160.8,97.7L162,97.7L172.8,96.4L190.2,96.6L201,96.2L222.6,97.5L218.4,98.4L220.2,98.7L216,99L228,99.2L228,99.2L12,99.2L12.6,99.2L34.2,99.2L27.6,99.2L28.2,99L25.8,99L32.4,98.9L25.2,98.5L51.6,98L59.4,98.2L57.6,97.9L75,98L79.8,97.7L79.2,96.6ZM150,73.3L148.2,79.5L146.4,79.5L145.8,77.3L146.4,74.5L149.4,72.1ZM206.4,73.3L211.8,80.1L209.4,86.2L204.6,86.2L202.2,84.7L202.8,83.7L201.6,84.7L198.6,82.7L190.2,84.7L189,81.7L188.4,77.9L192.6,76.8L195.6,73.3L201.6,72.1L201.6,73.9L204,75.6L205.2,71.6ZM200.4,65.6L201,66.8L202.8,66.2L207,67.4L210.6,71L207,69.8L202.8,69.8L202.8,68L198.6,65.6ZM183.6,68.6L177,62L178.2,62L182.4,65ZM190.8,63.8L189,67.4L186,66.8L186,63.8L190.2,60.8L191.4,62ZM204.6,44.3L201.6,46.3L198.6,45.8L198.6,47.3L197.4,46.3L203.4,43.8L204,42.4ZM118.2,35.5L120.6,38.3L116.4,38.7L118.2,37.2L116.4,36.2ZM65.4,32.9L67.8,33.4L70.2,32.7L71.4,33.1L64.2,34.6L63,35.5L64.8,36.2L70.8,36.8L72,38.3L72,36.8L73.8,36.2L73.2,34.6L75.6,34.6L79.2,35.8L81,35.2L86.4,37.9L80.4,38.7L77.4,39.9L81,39.1L81.6,40.3L84,40.3L81,41.1L81.6,40.7L79.8,40.7L74.4,44.3L74.4,43.4L74.4,44.8L71.4,47.3L72,50.5L69.6,47.8L61.8,48.9L62.4,53.8L67.8,52.1L66.6,55.5L70.2,56.1L71.4,59.6L73.8,59.6L76.8,57.9L76.8,59.6L78,57.9L82.8,58.4L89.4,62.6L90,65L96,66.8L99,69.2L95.4,77.9L91.2,79.5L87.6,84.2L85.2,84.2L85.8,85.7L81,87.6L82.2,88.4L79.8,89.7L80.4,90.1L79.2,92.1L77.4,92.8L75,92.1L78,76.8L71.4,68.6L71.4,65.6L73.8,62.6L73.2,60.2L71.4,60.8L67.8,57.3L57.6,54.4L51.6,46.8L54.6,51.6L52.8,50.5L45.6,42.9L45,39.5L46.2,39.9L46.2,39.1L39.6,35.8L31.8,34.9L28.8,35.5L29.4,34.9L21,37.2L25.8,35.5L20.4,34.6L23.4,33.8L19.2,33.6L22.8,33.6L19.8,33.1L25.8,32.5L54.6,33.4L62.4,33.4L63,32.3ZM51.6,32.1L57,32.1L59.4,32.7L55.8,32.9L50.4,32.9L52.8,32.7L48.6,32.3ZM67.8,32.1L76.8,32.3L82.8,33.4L81.6,33.8L79.2,33.6L81,34.4L78.6,34.1L80.4,34.6L72.6,33.8L76.2,33.1L66.6,32.7L66,32.3ZM154.8,32.5L150.6,32.3L156.6,31.6L161.4,31.5L154.8,32L153,32.3ZM184.2,31.5L188.4,31.6L185.4,32L196.2,32L198.6,32.5L204,32.1L227.4,32.9L228,33.8L226.2,33.8L227.4,34.4L218.4,35.2L217.2,36.8L214.2,38.3L213.6,36.2L218.4,34.4L213,35.5L205.2,35.5L201,36.8L204.6,37.9L202.8,40.3L196.8,42.9L197.4,45.3L195.6,45.8L195,42.9L192.6,43.4L193.2,42.4L190.8,43.4L193.2,44.3L191.4,45.3L193.2,48.9L189.6,51.6L183.6,53.2L185.4,57.3L183,59.6L180,57.3L179.4,59.6L182.4,64.4L178.8,60.2L178.2,54.9L176.4,55.5L174.6,51.6L168,55.5L166.8,60.2L163.8,52.7L159.6,50.5L154.2,49.9L148.8,47.8L151.2,51L153.6,49.9L156,52.1L153,54.9L145.8,57.3L141,47.8L140.4,48.9L139.2,47.8L145.8,57.9L150.6,57.9L150.6,59.6L144,66.8L143.4,68.6L144.6,73.9L141,76.8L141,79L136.8,83.7L130.8,84.2L128.4,77.9L127.2,75.1L128.4,71.6L125.4,65.6L125.4,62.6L122.4,61.4L114.6,62L109.8,57.9L109.8,52.1L116.4,44.8L126,44.3L126,45.8L131.4,47.8L133.2,46.3L140.4,47.3L141.6,44.3L136.8,44.3L135.6,43.4L145.2,42L142.2,40.7L143.4,39.9L140.4,41.1L138.6,39.9L137.4,42.4L133.8,42.9L133.2,44.8L132,42L127.8,40.3L130.8,42.9L129.6,43.8L125.4,41.1L121.8,41.6L118.8,44.3L114.6,44.3L114.6,41.6L119.4,41.1L117,39.1L124.8,37.2L125.4,36.2L126.6,35.8L126.6,37.2L132,37.2L133.2,36.2L134.4,36.2L133.8,35.5L137.4,35.2L132.6,34.9L135,33.8L133.2,33.6L130.8,34.4L131.4,35.2L129.6,36.5L127.8,36.8L126,35.5L123.6,35.5L123,34.6L135,32.5L144,33.1L139.8,33.4L142.2,34.1L146.4,33.6L145.8,32.9L147.6,33.4L156.6,32.7L161.4,33.1L160.2,32.5L163.8,32.1L163.2,33.6L165,33.1L163.8,32.5L165,32.1L169.2,32.3L168.6,32L172.2,31.8ZM79.2,30.9L82.8,31L73.8,31.3L72,31.5L73.2,31.5L67.2,31.4L69,31.4L67.2,31.4L69,31.3L67.8,31.1L70.8,31.1L64.8,31ZM103.8,30.8L107.4,30.9L101.4,31L112.8,31L108,31.1L109.2,31.1L108,31.3L109.2,31.5L106.8,31.5L108.6,32L105,32.3L106.8,32.5L104.4,32.7L106.8,32.7L96,33.8L94.2,35.2L92.4,34.9L87.6,33.6L89.4,32.7L87,32.7L89.4,32.5L86.4,32.3L85.8,31.8L76.2,31.4L84,31Z"/>
+      <ellipse cx="48" cy="94.8" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="96" cy="94.8" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="144" cy="94.8" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="192" cy="94.8" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="48" cy="82.2" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="96" cy="82.2" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="144" cy="82.2" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="192" cy="82.2" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="48" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="96" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="144" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="192" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="48" cy="47.8" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="96" cy="47.8" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="144" cy="47.8" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="192" cy="47.8" rx="5.8" ry="4.3" class="accent"/>
+      <ellipse cx="48" cy="35.2" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="96" cy="35.2" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="144" cy="35.2" rx="10" ry="2.5" class="accent"/>
+      <ellipse cx="192" cy="35.2" rx="10" ry="2.5" class="accent"/>
+    </svg>
+    <h4>Keep areas</h4>
+    <p>Every disc keeps its area. But it becomes a flat ellipse away from the equator.</p>
+    <p class="cost">maps of forests, of population</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A map where longitude and latitude are used as x and y. The discs keep their height and become wider toward the poles.">
+      <rect x="12" y="14" width="216" height="102" class="paper"/>
+      <path class="box o-50" d="M84.6,103.4L80.4,105.8L83.4,109.4L73.8,111.2L75.6,111.8L73.2,112.4L85.2,114.8L102.6,113L99,111.8L115.8,107.6L143.4,107L153,104.6L161.4,105.8L160.8,108.2L162,108.2L172.8,104.6L190.2,105.2L201,104L222.6,107.6L218.4,110.6L220.2,112.4L216,113.6L228,116L228,116L12,116L12.6,115.4L34.2,116L27.6,115.4L28.2,114.2L25.8,113.6L32.4,113L25.2,111.2L51.6,109.4L59.4,110L57.6,108.8L75,109.4L79.8,108.2L79.2,105.2ZM150,73.4L148.2,80L146.4,80L145.8,77.6L146.4,74.6L149.4,72.2ZM206.4,73.4L211.8,80.6L209.4,87.8L204.6,87.8L202.2,86L202.8,84.8L201.6,86L198.6,83.6L190.2,86L189,82.4L188.4,78.2L192.6,77L195.6,73.4L201.6,72.2L201.6,74L204,75.8L205.2,71.6ZM200.4,65.6L201,66.8L202.8,66.2L207,67.4L210.6,71L207,69.8L202.8,69.8L202.8,68L198.6,65.6ZM183.6,68.6L177,62L178.2,62L182.4,65ZM190.8,63.8L189,67.4L186,66.8L186,63.8L190.2,60.8L191.4,62ZM204.6,42.8L201.6,45.2L198.6,44.6L198.6,46.4L197.4,45.2L203.4,42.2L204,40.4ZM118.2,29.6L120.6,34.4L116.4,35L118.2,32.6L116.4,30.8ZM65.4,23.6L67.8,24.8L70.2,23L71.4,24.2L64.2,27.8L63,29.6L64.8,30.8L70.8,32L72,34.4L72,32L73.8,30.8L73.2,27.8L75.6,27.8L79.2,30.2L81,29L86.4,33.8L80.4,35L77.4,36.8L81,35.6L81.6,37.4L84,37.4L81,38.6L81.6,38L79.8,38L74.4,42.8L74.4,41.6L74.4,43.4L71.4,46.4L72,50L69.6,47L61.8,48.2L62.4,53.6L67.8,51.8L66.6,55.4L70.2,56L71.4,59.6L73.8,59.6L76.8,57.8L76.8,59.6L78,57.8L82.8,58.4L89.4,62.6L90,65L96,66.8L99,69.2L95.4,78.2L91.2,80L87.6,85.4L85.2,85.4L85.8,87.2L81,89.6L82.2,90.8L79.8,92.6L80.4,93.2L79.2,96.2L77.4,97.4L75,96.2L78,77L71.4,68.6L71.4,65.6L73.8,62.6L73.2,60.2L71.4,60.8L67.8,57.2L57.6,54.2L51.6,45.8L54.6,51.2L52.8,50L45.6,41L45,36.2L46.2,36.8L46.2,35.6L39.6,30.2L31.8,28.4L28.8,29.6L29.4,28.4L21,32.6L25.8,29.6L20.4,27.8L23.4,26L19.2,25.4L22.8,25.4L19.8,24.2L25.8,22.4L54.6,24.8L62.4,24.8L63,21.8ZM51.6,21.2L57,21.2L59.4,23L55.8,23.6L50.4,23.6L52.8,23L48.6,21.8ZM67.8,21.2L76.8,21.8L82.8,24.8L81.6,26L79.2,25.4L81,27.2L78.6,26.6L80.4,27.8L72.6,26L76.2,24.2L66.6,23L66,21.8ZM154.8,22.4L150.6,21.8L156.6,19.4L161.4,18.8L154.8,20.6L153,21.8ZM184.2,18.8L188.4,19.4L185.4,20.6L196.2,20.6L198.6,22.4L204,21.2L227.4,23.6L228,26L226.2,26L227.4,27.2L218.4,29L217.2,32L214.2,34.4L213.6,30.8L218.4,27.2L213,29.6L205.2,29.6L201,32L204.6,33.8L202.8,37.4L196.8,41L197.4,44L195.6,44.6L195,41L192.6,41.6L193.2,40.4L190.8,41.6L193.2,42.8L191.4,44L193.2,48.2L189.6,51.2L183.6,53L185.4,57.2L183,59.6L180,57.2L179.4,59.6L182.4,64.4L178.8,60.2L178.2,54.8L176.4,55.4L174.6,51.2L168,55.4L166.8,60.2L163.8,52.4L159.6,50L154.2,49.4L148.8,47L151.2,50.6L153.6,49.4L156,51.8L153,54.8L145.8,57.2L141,47L140.4,48.2L139.2,47L145.8,57.8L150.6,57.8L150.6,59.6L144,66.8L143.4,68.6L144.6,74L141,77L141,79.4L136.8,84.8L130.8,85.4L128.4,78.2L127.2,75.2L128.4,71.6L125.4,65.6L125.4,62.6L122.4,61.4L114.6,62L109.8,57.8L109.8,51.8L116.4,43.4L126,42.8L126,44.6L131.4,47L133.2,45.2L140.4,46.4L141.6,42.8L136.8,42.8L135.6,41.6L145.2,39.8L142.2,38L143.4,36.8L140.4,38.6L138.6,36.8L137.4,40.4L133.8,41L133.2,43.4L132,39.8L127.8,37.4L130.8,41L129.6,42.2L125.4,38.6L121.8,39.2L118.8,42.8L114.6,42.8L114.6,39.2L119.4,38.6L117,35.6L124.8,32.6L125.4,30.8L126.6,30.2L126.6,32.6L132,32.6L133.2,30.8L134.4,30.8L133.8,29.6L137.4,29L132.6,28.4L135,26L133.2,25.4L130.8,27.2L131.4,29L129.6,31.4L127.8,32L126,29.6L123.6,29.6L123,27.8L135,22.4L144,24.2L139.8,24.8L142.2,26.6L146.4,25.4L145.8,23.6L147.6,24.8L156.6,23L161.4,24.2L160.2,22.4L163.8,21.2L163.2,25.4L165,24.2L163.8,22.4L165,21.2L169.2,21.8L168.6,20.6L172.2,20ZM79.2,15.2L82.8,15.8L73.8,17.6L72,18.8L73.2,18.8L67.2,18.2L69,18.2L67.2,18.2L69,17.6L67.8,17L70.8,17L64.8,15.8ZM103.8,14.6L107.4,15.2L101.4,15.8L112.8,16.4L108,17L109.2,17L108,17.6L109.2,18.8L106.8,18.8L108.6,20.6L105,21.8L106.8,22.4L104.4,23L106.8,23L96,26L94.2,29L92.4,28.4L87.6,25.4L89.4,23L87,23L89.4,22.4L86.4,21.8L85.8,20L76.2,18.2L84,15.8Z"/>
+      <ellipse cx="48" cy="101" rx="10" ry="5" class="accent"/>
+      <ellipse cx="96" cy="101" rx="10" ry="5" class="accent"/>
+      <ellipse cx="144" cy="101" rx="10" ry="5" class="accent"/>
+      <ellipse cx="192" cy="101" rx="10" ry="5" class="accent"/>
+      <ellipse cx="48" cy="83" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="96" cy="83" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="144" cy="83" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="192" cy="83" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="48" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="96" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="144" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="192" cy="65" rx="5" ry="5" class="accent"/>
+      <ellipse cx="48" cy="47" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="96" cy="47" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="144" cy="47" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="192" cy="47" rx="5.8" ry="5" class="accent"/>
+      <ellipse cx="48" cy="29" rx="10" ry="5" class="accent"/>
+      <ellipse cx="96" cy="29" rx="10" ry="5" class="accent"/>
+      <ellipse cx="144" cy="29" rx="10" ry="5" class="accent"/>
+      <ellipse cx="192" cy="29" rx="10" ry="5" class="accent"/>
+    </svg>
+    <h4>Keep one direction</h4>
+    <p>Longitude and latitude used as x and y. North to south is right, east to west is not.</p>
+    <p class="cost">a quick picture of data</p>
+  </div>
+</div>
+
+<p>A scan is measured: angles between walls, the shape of a roof. So its systems keep shapes. Then the stretch at a place is the same in every direction, and one number describes it, the <b>scale factor</b>:</p>
+
+<div class="formula">
+  <p class="eq">k = length on the map / length on the ellipsoid</p>
+  <dl>
+    <dt>k = 1</dt><dd>exactly right here</dd>
+    <dt>k = 0.9996</dt><dd>1 km on the ground is 999.6 m on the map: 40 cm too short</dd>
+    <dt>k = 2</dt><dd>every length is twice too long, and every area four times too large</dd>
+  </dl>
+</div>
+
+<div class="callout">
+  <strong>The trick: stay near a line where k = 1</strong>
+  <p>k changes slowly. So a system for measuring covers only a small part of the Earth, and puts its lines of k = 1 there. That is why there are thousands of systems, not one.</p>
+</div>
+
+<h2 id="kinds"><span class="n">4</span>The kinds that scans use</h2>
+
+<p>Think of paper rolled around the globe. The place on the globe moves to the paper, and the paper is opened flat. The real formulas are not light rays, but the pictures show where the map is good: where the paper touches or cuts the globe.</p>
+
+<div class="vgrid two">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A globe inside a standing cylinder that touches it along the equator.">
+      <circle cx="120" cy="65" r="42" class="paper"/>
+      <path class="grid" d="M120,107L115.6,106.8L111.3,106.1L107,104.9L102.9,103.4L99,101.4L95.3,99L91.9,96.2L88.8,93.1L86,89.7L83.6,86L81.6,82.1L80.1,78L78.9,73.7L78.2,69.4L78,65L78.2,60.6L78.9,56.3L80.1,52L81.6,47.9L83.6,44L86,40.3L88.8,36.9L91.9,33.8L95.3,31L99,28.6L102.9,26.6L107,25.1L111.3,23.9L115.6,23.2L120,23M120,107L116.2,106.8L112.4,106.1L108.8,104.9L105.2,103.4L101.8,101.4L98.6,99L95.7,96.2L93,93.1L90.6,89.7L88.5,86L86.8,82.1L85.4,78L84.4,73.7L83.8,69.4L83.6,65L83.8,60.6L84.4,56.3L85.4,52L86.8,47.9L88.5,44L90.6,40.3L93,36.9L95.7,33.8L98.6,31L101.8,28.6L105.2,26.6L108.8,25.1L112.4,23.9L116.2,23.2L120,23M120,107L117.8,106.8L115.6,106.1L113.5,104.9L111.5,103.4L109.5,101.4L107.7,99L105.9,96.2L104.4,93.1L103,89.7L101.8,86L100.8,82.1L100,78L99.5,73.7L99.1,69.4L99,65L99.1,60.6L99.5,56.3L100,52L100.8,47.9L101.8,44L103,40.3L104.4,36.9L105.9,33.8L107.7,31L109.5,28.6L111.5,26.6L113.5,25.1L115.6,23.9L117.8,23.2L120,23M120,107L120,106.8L120,106.1L120,104.9L120,103.4L120,101.4L120,99L120,96.2L120,93.1L120,89.7L120,86L120,82.1L120,78L120,73.7L120,69.4L120,65L120,60.6L120,56.3L120,52L120,47.9L120,44L120,40.3L120,36.9L120,33.8L120,31L120,28.6L120,26.6L120,25.1L120,23.9L120,23.2L120,23M120,107L122.2,106.8L124.4,106.1L126.5,104.9L128.5,103.4L130.5,101.4L132.3,99L134.1,96.2L135.6,93.1L137,89.7L138.2,86L139.2,82.1L140,78L140.5,73.7L140.9,69.4L141,65L140.9,60.6L140.5,56.3L140,52L139.2,47.9L138.2,44L137,40.3L135.6,36.9L134.1,33.8L132.3,31L130.5,28.6L128.5,26.6L126.5,25.1L124.4,23.9L122.2,23.2L120,23M120,107L123.8,106.8L127.6,106.1L131.2,104.9L134.8,103.4L138.2,101.4L141.4,99L144.3,96.2L147,93.1L149.4,89.7L151.5,86L153.2,82.1L154.6,78L155.6,73.7L156.2,69.4L156.4,65L156.2,60.6L155.6,56.3L154.6,52L153.2,47.9L151.5,44L149.4,40.3L147,36.9L144.3,33.8L141.4,31L138.2,28.6L134.8,26.6L131.2,25.1L127.6,23.9L123.8,23.2L120,23M120,107L124.4,106.8L128.7,106.1L133,104.9L137.1,103.4L141,101.4L144.7,99L148.1,96.2L151.2,93.1L154,89.7L156.4,86L158.4,82.1L159.9,78L161.1,73.7L161.8,69.4L162,65L161.8,60.6L161.1,56.3L159.9,52L158.4,47.9L156.4,44L154,40.3L151.2,36.9L148.1,33.8L144.7,31L141,28.6L137.1,26.6L133,25.1L128.7,23.9L124.4,23.2L120,23M99,101.4L99.1,101.4L99.5,101.4L100,101.4L100.8,101.4L101.8,101.4L103,101.4L104.4,101.4L105.9,101.4L107.7,101.4L109.5,101.4L111.5,101.4L113.5,101.4L115.6,101.4L117.8,101.4L120,101.4L122.2,101.4L124.4,101.4L126.5,101.4L128.5,101.4L130.5,101.4L132.3,101.4L134.1,101.4L135.6,101.4L137,101.4L138.2,101.4L139.2,101.4L140,101.4L140.5,101.4L140.9,101.4L141,101.4M83.6,86L83.8,86L84.4,86L85.4,86L86.8,86L88.5,86L90.6,86L93,86L95.7,86L98.6,86L101.8,86L105.2,86L108.8,86L112.4,86L116.2,86L120,86L123.8,86L127.6,86L131.2,86L134.8,86L138.2,86L141.4,86L144.3,86L147,86L149.4,86L151.5,86L153.2,86L154.6,86L155.6,86L156.2,86L156.4,86M78,65L78.2,65L78.9,65L80.1,65L81.6,65L83.6,65L86,65L88.8,65L91.9,65L95.3,65L99,65L102.9,65L107,65L111.3,65L115.6,65L120,65L124.4,65L128.7,65L133,65L137.1,65L141,65L144.7,65L148.1,65L151.2,65L154,65L156.4,65L158.4,65L159.9,65L161.1,65L161.8,65L162,65M83.6,44L83.8,44L84.4,44L85.4,44L86.8,44L88.5,44L90.6,44L93,44L95.7,44L98.6,44L101.8,44L105.2,44L108.8,44L112.4,44L116.2,44L120,44L123.8,44L127.6,44L131.2,44L134.8,44L138.2,44L141.4,44L144.3,44L147,44L149.4,44L151.5,44L153.2,44L154.6,44L155.6,44L156.2,44L156.4,44M99,28.6L99.1,28.6L99.5,28.6L100,28.6L100.8,28.6L101.8,28.6L103,28.6L104.4,28.6L105.9,28.6L107.7,28.6L109.5,28.6L111.5,28.6L113.5,28.6L115.6,28.6L117.8,28.6L120,28.6L122.2,28.6L124.4,28.6L126.5,28.6L128.5,28.6L130.5,28.6L132.3,28.6L134.1,28.6L135.6,28.6L137,28.6L138.2,28.6L139.2,28.6L140,28.6L140.5,28.6L140.9,28.6L141,28.6"/>
+      <path class="arrow" d="M78,16V114M162,16V114"/>
+      <ellipse cx="120" cy="16" rx="42" ry="8" class="arrow"/>
+      <path class="arrow" d="M78,114A42,8 0 0 0 162,114"/>
+      <line x1="78" y1="65" x2="162" y2="65" class="hot"/>
+      <text x="170" y="69" class="small t-hot">k = 1</text>
+    </svg>
+    <h4>Mercator: a standing cylinder</h4>
+    <p>Good along the equator. One map for the whole world, without the poles.</p>
+    <p class="cost">Web Mercator (EPSG:3857)</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A globe inside a cylinder that lies on its side. It cuts the globe a little, along two lines near a meridian.">
+      <circle cx="120" cy="65" r="42" class="paper"/>
+      <path class="grid" d="M120,107L115.6,106.8L111.3,106.1L107,104.9L102.9,103.4L99,101.4L95.3,99L91.9,96.2L88.8,93.1L86,89.7L83.6,86L81.6,82.1L80.1,78L78.9,73.7L78.2,69.4L78,65L78.2,60.6L78.9,56.3L80.1,52L81.6,47.9L83.6,44L86,40.3L88.8,36.9L91.9,33.8L95.3,31L99,28.6L102.9,26.6L107,25.1L111.3,23.9L115.6,23.2L120,23M120,107L116.2,106.8L112.4,106.1L108.8,104.9L105.2,103.4L101.8,101.4L98.6,99L95.7,96.2L93,93.1L90.6,89.7L88.5,86L86.8,82.1L85.4,78L84.4,73.7L83.8,69.4L83.6,65L83.8,60.6L84.4,56.3L85.4,52L86.8,47.9L88.5,44L90.6,40.3L93,36.9L95.7,33.8L98.6,31L101.8,28.6L105.2,26.6L108.8,25.1L112.4,23.9L116.2,23.2L120,23M120,107L117.8,106.8L115.6,106.1L113.5,104.9L111.5,103.4L109.5,101.4L107.7,99L105.9,96.2L104.4,93.1L103,89.7L101.8,86L100.8,82.1L100,78L99.5,73.7L99.1,69.4L99,65L99.1,60.6L99.5,56.3L100,52L100.8,47.9L101.8,44L103,40.3L104.4,36.9L105.9,33.8L107.7,31L109.5,28.6L111.5,26.6L113.5,25.1L115.6,23.9L117.8,23.2L120,23M120,107L120,106.8L120,106.1L120,104.9L120,103.4L120,101.4L120,99L120,96.2L120,93.1L120,89.7L120,86L120,82.1L120,78L120,73.7L120,69.4L120,65L120,60.6L120,56.3L120,52L120,47.9L120,44L120,40.3L120,36.9L120,33.8L120,31L120,28.6L120,26.6L120,25.1L120,23.9L120,23.2L120,23M120,107L122.2,106.8L124.4,106.1L126.5,104.9L128.5,103.4L130.5,101.4L132.3,99L134.1,96.2L135.6,93.1L137,89.7L138.2,86L139.2,82.1L140,78L140.5,73.7L140.9,69.4L141,65L140.9,60.6L140.5,56.3L140,52L139.2,47.9L138.2,44L137,40.3L135.6,36.9L134.1,33.8L132.3,31L130.5,28.6L128.5,26.6L126.5,25.1L124.4,23.9L122.2,23.2L120,23M120,107L123.8,106.8L127.6,106.1L131.2,104.9L134.8,103.4L138.2,101.4L141.4,99L144.3,96.2L147,93.1L149.4,89.7L151.5,86L153.2,82.1L154.6,78L155.6,73.7L156.2,69.4L156.4,65L156.2,60.6L155.6,56.3L154.6,52L153.2,47.9L151.5,44L149.4,40.3L147,36.9L144.3,33.8L141.4,31L138.2,28.6L134.8,26.6L131.2,25.1L127.6,23.9L123.8,23.2L120,23M120,107L124.4,106.8L128.7,106.1L133,104.9L137.1,103.4L141,101.4L144.7,99L148.1,96.2L151.2,93.1L154,89.7L156.4,86L158.4,82.1L159.9,78L161.1,73.7L161.8,69.4L162,65L161.8,60.6L161.1,56.3L159.9,52L158.4,47.9L156.4,44L154,40.3L151.2,36.9L148.1,33.8L144.7,31L141,28.6L137.1,26.6L133,25.1L128.7,23.9L124.4,23.2L120,23M99,101.4L99.1,101.4L99.5,101.4L100,101.4L100.8,101.4L101.8,101.4L103,101.4L104.4,101.4L105.9,101.4L107.7,101.4L109.5,101.4L111.5,101.4L113.5,101.4L115.6,101.4L117.8,101.4L120,101.4L122.2,101.4L124.4,101.4L126.5,101.4L128.5,101.4L130.5,101.4L132.3,101.4L134.1,101.4L135.6,101.4L137,101.4L138.2,101.4L139.2,101.4L140,101.4L140.5,101.4L140.9,101.4L141,101.4M83.6,86L83.8,86L84.4,86L85.4,86L86.8,86L88.5,86L90.6,86L93,86L95.7,86L98.6,86L101.8,86L105.2,86L108.8,86L112.4,86L116.2,86L120,86L123.8,86L127.6,86L131.2,86L134.8,86L138.2,86L141.4,86L144.3,86L147,86L149.4,86L151.5,86L153.2,86L154.6,86L155.6,86L156.2,86L156.4,86M78,65L78.2,65L78.9,65L80.1,65L81.6,65L83.6,65L86,65L88.8,65L91.9,65L95.3,65L99,65L102.9,65L107,65L111.3,65L115.6,65L120,65L124.4,65L128.7,65L133,65L137.1,65L141,65L144.7,65L148.1,65L151.2,65L154,65L156.4,65L158.4,65L159.9,65L161.1,65L161.8,65L162,65M83.6,44L83.8,44L84.4,44L85.4,44L86.8,44L88.5,44L90.6,44L93,44L95.7,44L98.6,44L101.8,44L105.2,44L108.8,44L112.4,44L116.2,44L120,44L123.8,44L127.6,44L131.2,44L134.8,44L138.2,44L141.4,44L144.3,44L147,44L149.4,44L151.5,44L153.2,44L154.6,44L155.6,44L156.2,44L156.4,44M99,28.6L99.1,28.6L99.5,28.6L100,28.6L100.8,28.6L101.8,28.6L103,28.6L104.4,28.6L105.9,28.6L107.7,28.6L109.5,28.6L111.5,28.6L113.5,28.6L115.6,28.6L117.8,28.6L120,28.6L122.2,28.6L124.4,28.6L126.5,28.6L128.5,28.6L130.5,28.6L132.3,28.6L134.1,28.6L135.6,28.6L137,28.6L138.2,28.6L139.2,28.6L140,28.6L140.5,28.6L140.9,28.6L141,28.6"/>
+      <path class="arrow" d="M56,25H184M56,105H184"/>
+      <ellipse cx="56" cy="65" rx="8" ry="40" class="arrow"/>
+      <path class="arrow" d="M184,25A8,40 0 0 1 184,105"/>
+      <path class="hot" d="M110,25V105M130,25V105"/>
+      <text x="198" y="69" class="small t-hot">k = 1</text>
+    </svg>
+    <h4>Transverse Mercator: a lying cylinder</h4>
+    <p>Good along one meridian, from the south to the north. Turn the cylinder, and another strip is good.</p>
+    <p class="cost">UTM, Great Britain, many countries</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A cone sits on a globe like a hat and cuts it along two parallels.">
+      <circle cx="120" cy="78" r="42" class="paper"/>
+      <path class="grid" transform="translate(0,13)" d="M120,107L115.6,106.8L111.3,106.1L107,104.9L102.9,103.4L99,101.4L95.3,99L91.9,96.2L88.8,93.1L86,89.7L83.6,86L81.6,82.1L80.1,78L78.9,73.7L78.2,69.4L78,65L78.2,60.6L78.9,56.3L80.1,52L81.6,47.9L83.6,44L86,40.3L88.8,36.9L91.9,33.8L95.3,31L99,28.6L102.9,26.6L107,25.1L111.3,23.9L115.6,23.2L120,23M120,107L116.2,106.8L112.4,106.1L108.8,104.9L105.2,103.4L101.8,101.4L98.6,99L95.7,96.2L93,93.1L90.6,89.7L88.5,86L86.8,82.1L85.4,78L84.4,73.7L83.8,69.4L83.6,65L83.8,60.6L84.4,56.3L85.4,52L86.8,47.9L88.5,44L90.6,40.3L93,36.9L95.7,33.8L98.6,31L101.8,28.6L105.2,26.6L108.8,25.1L112.4,23.9L116.2,23.2L120,23M120,107L117.8,106.8L115.6,106.1L113.5,104.9L111.5,103.4L109.5,101.4L107.7,99L105.9,96.2L104.4,93.1L103,89.7L101.8,86L100.8,82.1L100,78L99.5,73.7L99.1,69.4L99,65L99.1,60.6L99.5,56.3L100,52L100.8,47.9L101.8,44L103,40.3L104.4,36.9L105.9,33.8L107.7,31L109.5,28.6L111.5,26.6L113.5,25.1L115.6,23.9L117.8,23.2L120,23M120,107L120,106.8L120,106.1L120,104.9L120,103.4L120,101.4L120,99L120,96.2L120,93.1L120,89.7L120,86L120,82.1L120,78L120,73.7L120,69.4L120,65L120,60.6L120,56.3L120,52L120,47.9L120,44L120,40.3L120,36.9L120,33.8L120,31L120,28.6L120,26.6L120,25.1L120,23.9L120,23.2L120,23M120,107L122.2,106.8L124.4,106.1L126.5,104.9L128.5,103.4L130.5,101.4L132.3,99L134.1,96.2L135.6,93.1L137,89.7L138.2,86L139.2,82.1L140,78L140.5,73.7L140.9,69.4L141,65L140.9,60.6L140.5,56.3L140,52L139.2,47.9L138.2,44L137,40.3L135.6,36.9L134.1,33.8L132.3,31L130.5,28.6L128.5,26.6L126.5,25.1L124.4,23.9L122.2,23.2L120,23M120,107L123.8,106.8L127.6,106.1L131.2,104.9L134.8,103.4L138.2,101.4L141.4,99L144.3,96.2L147,93.1L149.4,89.7L151.5,86L153.2,82.1L154.6,78L155.6,73.7L156.2,69.4L156.4,65L156.2,60.6L155.6,56.3L154.6,52L153.2,47.9L151.5,44L149.4,40.3L147,36.9L144.3,33.8L141.4,31L138.2,28.6L134.8,26.6L131.2,25.1L127.6,23.9L123.8,23.2L120,23M120,107L124.4,106.8L128.7,106.1L133,104.9L137.1,103.4L141,101.4L144.7,99L148.1,96.2L151.2,93.1L154,89.7L156.4,86L158.4,82.1L159.9,78L161.1,73.7L161.8,69.4L162,65L161.8,60.6L161.1,56.3L159.9,52L158.4,47.9L156.4,44L154,40.3L151.2,36.9L148.1,33.8L144.7,31L141,28.6L137.1,26.6L133,25.1L128.7,23.9L124.4,23.2L120,23M99,101.4L99.1,101.4L99.5,101.4L100,101.4L100.8,101.4L101.8,101.4L103,101.4L104.4,101.4L105.9,101.4L107.7,101.4L109.5,101.4L111.5,101.4L113.5,101.4L115.6,101.4L117.8,101.4L120,101.4L122.2,101.4L124.4,101.4L126.5,101.4L128.5,101.4L130.5,101.4L132.3,101.4L134.1,101.4L135.6,101.4L137,101.4L138.2,101.4L139.2,101.4L140,101.4L140.5,101.4L140.9,101.4L141,101.4M83.6,86L83.8,86L84.4,86L85.4,86L86.8,86L88.5,86L90.6,86L93,86L95.7,86L98.6,86L101.8,86L105.2,86L108.8,86L112.4,86L116.2,86L120,86L123.8,86L127.6,86L131.2,86L134.8,86L138.2,86L141.4,86L144.3,86L147,86L149.4,86L151.5,86L153.2,86L154.6,86L155.6,86L156.2,86L156.4,86M78,65L78.2,65L78.9,65L80.1,65L81.6,65L83.6,65L86,65L88.8,65L91.9,65L95.3,65L99,65L102.9,65L107,65L111.3,65L115.6,65L120,65L124.4,65L128.7,65L133,65L137.1,65L141,65L144.7,65L148.1,65L151.2,65L154,65L156.4,65L158.4,65L159.9,65L161.1,65L161.8,65L162,65M83.6,44L83.8,44L84.4,44L85.4,44L86.8,44L88.5,44L90.6,44L93,44L95.7,44L98.6,44L101.8,44L105.2,44L108.8,44L112.4,44L116.2,44L120,44L123.8,44L127.6,44L131.2,44L134.8,44L138.2,44L141.4,44L144.3,44L147,44L149.4,44L151.5,44L153.2,44L154.6,44L155.6,44L156.2,44L156.4,44M99,28.6L99.1,28.6L99.5,28.6L100,28.6L100.8,28.6L101.8,28.6L103,28.6L104.4,28.6L105.9,28.6L107.7,28.6L109.5,28.6L111.5,28.6L113.5,28.6L115.6,28.6L117.8,28.6L120,28.6L122.2,28.6L124.4,28.6L126.5,28.6L128.5,28.6L130.5,28.6L132.3,28.6L134.1,28.6L135.6,28.6L137,28.6L138.2,28.6L139.2,28.6L140,28.6L140.5,28.6L140.9,28.6L141,28.6"/>
+      <path class="arrow" d="M120,8L58,92M120,8L182,92"/>
+      <path class="arrow" d="M58,92A62,9 0 0 0 182,92"/>
+      <path class="hot" d="M95,44H145M80,64H160"/>
+      <text x="172" y="58" class="small t-hot">k = 1</text>
+    </svg>
+    <h4>Lambert Conformal Conic: a cone</h4>
+    <p>Good along two parallels, from the west to the east.</p>
+    <p class="cost">France, Oregon, wide US states</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A globe with three axes from its center: z to the north pole, x and y in the plane of the equator.">
+      <circle cx="120" cy="70" r="42" class="paper"/>
+      <path class="grid" transform="translate(0,5)" d="M120,107L115.6,106.8L111.3,106.1L107,104.9L102.9,103.4L99,101.4L95.3,99L91.9,96.2L88.8,93.1L86,89.7L83.6,86L81.6,82.1L80.1,78L78.9,73.7L78.2,69.4L78,65L78.2,60.6L78.9,56.3L80.1,52L81.6,47.9L83.6,44L86,40.3L88.8,36.9L91.9,33.8L95.3,31L99,28.6L102.9,26.6L107,25.1L111.3,23.9L115.6,23.2L120,23M120,107L116.2,106.8L112.4,106.1L108.8,104.9L105.2,103.4L101.8,101.4L98.6,99L95.7,96.2L93,93.1L90.6,89.7L88.5,86L86.8,82.1L85.4,78L84.4,73.7L83.8,69.4L83.6,65L83.8,60.6L84.4,56.3L85.4,52L86.8,47.9L88.5,44L90.6,40.3L93,36.9L95.7,33.8L98.6,31L101.8,28.6L105.2,26.6L108.8,25.1L112.4,23.9L116.2,23.2L120,23M120,107L117.8,106.8L115.6,106.1L113.5,104.9L111.5,103.4L109.5,101.4L107.7,99L105.9,96.2L104.4,93.1L103,89.7L101.8,86L100.8,82.1L100,78L99.5,73.7L99.1,69.4L99,65L99.1,60.6L99.5,56.3L100,52L100.8,47.9L101.8,44L103,40.3L104.4,36.9L105.9,33.8L107.7,31L109.5,28.6L111.5,26.6L113.5,25.1L115.6,23.9L117.8,23.2L120,23M120,107L120,106.8L120,106.1L120,104.9L120,103.4L120,101.4L120,99L120,96.2L120,93.1L120,89.7L120,86L120,82.1L120,78L120,73.7L120,69.4L120,65L120,60.6L120,56.3L120,52L120,47.9L120,44L120,40.3L120,36.9L120,33.8L120,31L120,28.6L120,26.6L120,25.1L120,23.9L120,23.2L120,23M120,107L122.2,106.8L124.4,106.1L126.5,104.9L128.5,103.4L130.5,101.4L132.3,99L134.1,96.2L135.6,93.1L137,89.7L138.2,86L139.2,82.1L140,78L140.5,73.7L140.9,69.4L141,65L140.9,60.6L140.5,56.3L140,52L139.2,47.9L138.2,44L137,40.3L135.6,36.9L134.1,33.8L132.3,31L130.5,28.6L128.5,26.6L126.5,25.1L124.4,23.9L122.2,23.2L120,23M120,107L123.8,106.8L127.6,106.1L131.2,104.9L134.8,103.4L138.2,101.4L141.4,99L144.3,96.2L147,93.1L149.4,89.7L151.5,86L153.2,82.1L154.6,78L155.6,73.7L156.2,69.4L156.4,65L156.2,60.6L155.6,56.3L154.6,52L153.2,47.9L151.5,44L149.4,40.3L147,36.9L144.3,33.8L141.4,31L138.2,28.6L134.8,26.6L131.2,25.1L127.6,23.9L123.8,23.2L120,23M120,107L124.4,106.8L128.7,106.1L133,104.9L137.1,103.4L141,101.4L144.7,99L148.1,96.2L151.2,93.1L154,89.7L156.4,86L158.4,82.1L159.9,78L161.1,73.7L161.8,69.4L162,65L161.8,60.6L161.1,56.3L159.9,52L158.4,47.9L156.4,44L154,40.3L151.2,36.9L148.1,33.8L144.7,31L141,28.6L137.1,26.6L133,25.1L128.7,23.9L124.4,23.2L120,23M99,101.4L99.1,101.4L99.5,101.4L100,101.4L100.8,101.4L101.8,101.4L103,101.4L104.4,101.4L105.9,101.4L107.7,101.4L109.5,101.4L111.5,101.4L113.5,101.4L115.6,101.4L117.8,101.4L120,101.4L122.2,101.4L124.4,101.4L126.5,101.4L128.5,101.4L130.5,101.4L132.3,101.4L134.1,101.4L135.6,101.4L137,101.4L138.2,101.4L139.2,101.4L140,101.4L140.5,101.4L140.9,101.4L141,101.4M83.6,86L83.8,86L84.4,86L85.4,86L86.8,86L88.5,86L90.6,86L93,86L95.7,86L98.6,86L101.8,86L105.2,86L108.8,86L112.4,86L116.2,86L120,86L123.8,86L127.6,86L131.2,86L134.8,86L138.2,86L141.4,86L144.3,86L147,86L149.4,86L151.5,86L153.2,86L154.6,86L155.6,86L156.2,86L156.4,86M78,65L78.2,65L78.9,65L80.1,65L81.6,65L83.6,65L86,65L88.8,65L91.9,65L95.3,65L99,65L102.9,65L107,65L111.3,65L115.6,65L120,65L124.4,65L128.7,65L133,65L137.1,65L141,65L144.7,65L148.1,65L151.2,65L154,65L156.4,65L158.4,65L159.9,65L161.1,65L161.8,65L162,65M83.6,44L83.8,44L84.4,44L85.4,44L86.8,44L88.5,44L90.6,44L93,44L95.7,44L98.6,44L101.8,44L105.2,44L108.8,44L112.4,44L116.2,44L120,44L123.8,44L127.6,44L131.2,44L134.8,44L138.2,44L141.4,44L144.3,44L147,44L149.4,44L151.5,44L153.2,44L154.6,44L155.6,44L156.2,44L156.4,44M99,28.6L99.1,28.6L99.5,28.6L100,28.6L100.8,28.6L101.8,28.6L103,28.6L104.4,28.6L105.9,28.6L107.7,28.6L109.5,28.6L111.5,28.6L113.5,28.6L115.6,28.6L117.8,28.6L120,28.6L122.2,28.6L124.4,28.6L126.5,28.6L128.5,28.6L130.5,28.6L132.3,28.6L134.1,28.6L135.6,28.6L137,28.6L138.2,28.6L139.2,28.6L140,28.6L140.5,28.6L140.9,28.6L141,28.6"/>
+      <line x1="120" y1="70" x2="120" y2="12" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="120" y1="70" x2="82" y2="112" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <line x1="120" y1="70" x2="190" y2="70" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <text x="128" y="20" class="small t-hot">z</text>
+      <text x="68" y="118" class="small t-hot">x</text>
+      <text x="196" y="74" class="small t-hot">y</text>
+    </svg>
+    <h4>Earth-centered: no map at all</h4>
+    <p>x, y and z in metres from the center of the Earth. Nothing is stretched, but "up" is another direction at every place.</p>
+    <p class="cost">GPS, 3D globes, some scans</p>
+  </div>
+</div>
+
+<p>All three maps start from the same formula, Mercator's. So the next section is the base of the two after it.</p>
+
+<h2 id="mercator"><span class="n">5</span>Mercator and Web Mercator</h2>
+
+<p>On the globe, the parallels get shorter toward the pole: at latitude φ, by cos φ. The map draws them all with one length. To keep shapes, it must stretch the other direction by the same amount.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="Left: a quarter of the globe with the parallels 0, 20, 40, 60 and 75 degrees, which get shorter toward the pole. Right: the same parallels on Mercator's map. All have the same length, and the gaps between them grow. A bar for the same length on the ground grows with the latitude: 1.00, 1.06, 1.31, 2.00 and 3.86.">
+    <text x="150" y="24" class="title">On the globe</text>
+    <text x="430" y="24" class="title">On the map</text>
+    <text x="612" y="24" class="small">1 / cos φ</text>
+    <path class="surface" d="M340,262L339.7,252.1L339,242.1L337.7,232.3L335.8,222.5L333.5,212.8L330.7,203.3L327.4,193.9L323.6,184.7L319.3,175.7L314.5,167L309.3,158.5L303.7,150.3L297.7,142.4L291.2,134.9L284.4,127.6L277.1,120.8L269.6,114.3L261.7,108.3L253.5,102.7L245,97.5L236.3,92.7L227.3,88.4L218.1,84.6L208.7,81.3L199.2,78.5L189.5,76.2L179.7,74.3L169.9,73L159.9,72.3L150,72"/>
+    <line x1="150" y1="262" x2="150" y2="72" class="arrow thin dashed"/>
+    <line x1="150" y1="262" x2="340" y2="262" class="arrow thin"/>
+    <text x="142" y="266" class="end small">0°</text>
+    <line x1="430" y1="262" x2="600" y2="262" class="arrow thin"/>
+    <text x="422" y="266" class="end small">0°</text>
+    <rect x="440" y="257" width="40" height="10" class="accent"/>
+    <text x="612" y="266" class="small">1.00</text>
+    <line x1="150" y1="197" x2="328.5" y2="197" class="arrow thin"/>
+    <text x="142" y="201" class="end small">20°</text>
+    <line x1="430" y1="222.8" x2="600" y2="222.8" class="arrow thin"/>
+    <text x="422" y="226.8" class="end small">20°</text>
+    <rect x="440" y="217.8" width="42.6" height="10" class="accent"/>
+    <text x="612" y="226.8" class="small">1.06</text>
+    <line x1="150" y1="139.9" x2="295.5" y2="139.9" class="arrow thin"/>
+    <text x="142" y="143.9" class="end small">40°</text>
+    <line x1="430" y1="178.1" x2="600" y2="178.1" class="arrow thin"/>
+    <text x="422" y="182.1" class="end small">40°</text>
+    <rect x="440" y="173.1" width="52.2" height="10" class="accent"/>
+    <text x="612" y="182.1" class="small">1.31</text>
+    <line x1="150" y1="97.5" x2="245" y2="97.5" class="arrow thin"/>
+    <text x="142" y="101.5" class="end small">60°</text>
+    <line x1="430" y1="117.1" x2="600" y2="117.1" class="arrow thin"/>
+    <text x="422" y="121.1" class="end small">60°</text>
+    <rect x="440" y="112.1" width="80" height="10" class="accent"/>
+    <text x="612" y="121.1" class="small">2.00</text>
+    <line x1="150" y1="78.5" x2="199.2" y2="78.5" class="arrow thin"/>
+    <text x="142" y="82.5" class="end small">75°</text>
+    <line x1="430" y1="39" x2="600" y2="39" class="arrow thin"/>
+    <text x="422" y="43" class="end small">75°</text>
+    <rect x="440" y="34" width="154.5" height="10" class="accent"/>
+    <text x="612" y="43" class="small">3.86</text>
+  </svg>
+  <figcaption>The orange bar is one and the same length on the ground. On the map it grows with 1 / cos φ, and the gaps between the parallels grow with it.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">x = R · λ</p>
+  <p class="eq">y = R · asinh(tan φ)</p>
+  <p class="eq">k = 1 / cos φ</p>
+  <dl>
+    <dt>λ, φ</dt><dd>longitude and latitude, in radians</dd>
+    <dt>R</dt><dd>the radius at the equator, 6 378 137 m</dd>
+  </dl>
+</div>
+
+<p><b>Web Mercator</b> is this formula for a ball, used with the longitudes and latitudes of the ellipsoid. Web maps chose it because it is simple and one map holds almost the whole world. It is a good system for <i>showing</i> a place, and a bad one for measuring.</p>
+
+<figure class="lab" data-lab="mercator-disc" data-title="One disc, everywhere on the map">
+  <figcaption>The start is this page's place in Oregon, where k = 1.39. Drag the disc to Greenland, to the equator, and to Australia.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>The small print of Web Mercator</strong>
+  <p>Because it mixes a ball's formula with the ellipsoid's angles, it keeps shapes only almost. At latitude 44° a length is stretched by 1.389 from west to east and by 1.394 from south to north. The difference is never more than 0.7 %.</p>
+</div>
+
+<h2 id="utm"><span class="n">6</span>Transverse Mercator and UTM</h2>
+
+<p>Lay the cylinder down, and the good line is a meridian. <b>UTM</b> (Universal Transverse Mercator) does that 60 times, once for each strip of 6° of longitude.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 310" role="img" aria-label="Left: the world cut into 60 strips of 6 degrees of longitude, with zone 10 marked in the west of North America. Right: one zone, drawn wider than it is. Its middle line has easting 500 000 and scale 0.9996. Dashed lines 180 km from it have scale 1. At the equator its borders have eastings 166 021 and 833 979 and scale 1.00098. The zone gets narrower to the north.">
+    <text x="20" y="24" class="title">60 zones around the Earth</text>
+    <rect x="20" y="60" width="360" height="164" class="zone"/>
+    <path class="box o-75" d="M141,208L134,212L139,218L123,221L126,222L122,223L142,224L171,224L165,222L193,215L239,214L255,210L269,212L268,216L270,216L288,210L317,211L335,209L371,215L364,220L367,223L360,224L380,224L380,224L20,224L21,224L57,224L46,224L47,224L43,224L54,224L42,221L86,218L99,219L96,217L125,218L133,216L132,211ZM250,158L247,169L244,169L243,165L244,160L249,156ZM344,158L353,170L349,182L341,182L337,179L338,177L336,179L331,175L317,179L315,173L314,166L321,164L326,158L336,156L336,159L340,162L342,155ZM334,145L335,147L338,146L345,148L351,154L345,152L338,152L338,149L331,145ZM306,150L295,139L297,139L304,144ZM318,142L315,148L310,147L310,142L317,137L319,139ZM341,107L336,111L331,110L331,113L329,111L339,106L340,103ZM197,85L201,93L194,94L197,90L194,87ZM109,75L113,77L117,74L119,76L107,82L105,85L108,87L118,89L120,93L120,89L123,87L122,82L126,82L132,86L135,84L144,92L134,94L129,97L135,95L136,98L140,98L135,100L136,99L133,99L124,107L124,105L124,108L119,113L120,119L116,114L103,116L104,125L113,122L111,128L117,129L119,135L123,135L128,132L128,135L130,132L138,133L149,140L150,144L160,147L165,151L159,166L152,169L146,178L142,178L143,181L135,185L137,187L133,190L134,191L132,196L129,198L125,196L130,164L119,150L119,145L123,140L122,136L119,137L113,131L96,126L86,112L91,121L88,119L76,104L75,96L77,97L77,95L66,86L53,83L48,85L49,83L35,90L43,85L34,82L39,79L32,78L38,78L33,76L43,73L91,77L104,77L105,72ZM86,71L95,71L99,74L93,75L84,75L88,74L81,72ZM113,71L128,72L138,77L136,79L132,78L135,81L131,80L134,82L121,79L127,76L111,74L110,72ZM258,73L251,72L261,68L269,67L258,70L255,72ZM307,67L314,68L309,70L327,70L331,73L340,71L379,75L380,79L377,79L379,81L364,84L362,89L357,93L356,87L364,81L355,85L342,85L335,89L341,92L338,98L328,104L329,109L326,110L325,104L321,105L322,103L318,105L322,107L319,109L322,116L316,121L306,124L309,131L305,135L300,131L299,135L304,143L298,136L297,127L294,128L291,121L280,128L278,136L273,123L266,119L257,118L248,114L252,120L256,118L260,122L255,127L243,131L235,114L234,116L232,114L243,132L251,132L251,135L240,147L239,150L241,159L235,164L235,168L228,177L218,178L214,166L212,161L214,155L209,145L209,140L204,138L191,139L183,132L183,122L194,108L210,107L210,110L219,114L222,111L234,113L236,107L228,107L226,105L242,102L237,99L239,97L234,100L231,97L229,103L223,104L222,108L220,102L213,98L218,104L216,106L209,100L203,101L198,107L191,107L191,101L199,100L195,95L208,90L209,87L211,86L211,90L220,90L222,87L224,87L223,85L229,84L221,83L225,79L222,78L218,81L219,84L216,88L213,89L210,85L206,85L205,82L225,73L240,76L233,77L237,80L244,78L243,75L246,77L261,74L269,76L267,73L273,71L272,78L275,76L273,73L275,71L282,72L281,70L287,69ZM132,61L138,62L123,65L120,67L122,67L112,66L115,66L112,66L115,65L113,64L118,64L108,62ZM173,60L179,61L169,62L188,63L180,64L182,64L180,65L182,67L178,67L181,70L175,72L178,73L174,74L178,74L160,79L157,84L154,83L146,78L149,74L145,74L149,73L144,72L143,69L127,66L140,62Z"/>
+    <path class="grid" d="M20,60V224M26,60V224M32,60V224M38,60V224M44,60V224M50,60V224M56,60V224M62,60V224M68,60V224M74,60V224M80,60V224M86,60V224M92,60V224M98,60V224M104,60V224M110,60V224M116,60V224M122,60V224M128,60V224M134,60V224M140,60V224M146,60V224M152,60V224M158,60V224M164,60V224M170,60V224M176,60V224M182,60V224M188,60V224M194,60V224M200,60V224M206,60V224M212,60V224M218,60V224M224,60V224M230,60V224M236,60V224M242,60V224M248,60V224M254,60V224M260,60V224M266,60V224M272,60V224M278,60V224M284,60V224M290,60V224M296,60V224M302,60V224M308,60V224M314,60V224M320,60V224M326,60V224M332,60V224M338,60V224M344,60V224M350,60V224M356,60V224M362,60V224M368,60V224M374,60V224M380,60V224"/>
+    <rect x="74" y="60" width="6" height="164" class="accent"/>
+    <text x="77" y="52" class="mid small t-hot">zone 10</text>
+    <text x="20" y="242" class="small">1</text><text x="380" y="242" class="end small">60</text>
+    <text x="200" y="242" class="mid small">counted from 180° to the east</text>
+    <text x="200" y="272" class="mid small">zone = (longitude + 180) / 6, rounded down, + 1</text>
+    <text x="200" y="290" class="mid small">middle line = 6 · zone − 183</text>
+
+    <text x="460" y="24" class="title">One zone, wider than it is</text>
+    <path class="zone" d="M480,262L480.3,252L481.1,242.1L482.4,232.1L484.2,222.1L486.6,212.2L489.5,202.2L492.8,192.2L496.7,182.2L500.9,172.2L505.7,162.2L510.8,152.2L516.3,142.2L522.2,132.2L528.4,122.2L534.9,112.2L541.7,102.2L548.7,92.1L555.9,82.1L563.3,72.1L570.9,62L578.5,52L601.5,52L609.1,62L616.7,72.1L624.1,82.1L631.3,92.1L638.3,102.2L645.1,112.2L651.6,122.2L657.8,132.2L663.7,142.2L669.2,152.2L674.3,162.2L679.1,172.2L683.3,182.2L687.2,192.2L690.5,202.2L693.4,212.2L695.8,222.1L697.6,232.1L698.9,242.1L699.7,252L700,262Z"/>
+    <path class="grid" d="M486.6,212.2L503.8,212.2L521.1,212.2L538.3,212.2L555.5,212.2L572.8,212.2L590,212.2L607.2,212.2L624.5,212.2L641.7,212.2L658.9,212.2L676.2,212.2L693.4,212.2M505.7,162.2L519.7,162.3L533.8,162.3L547.8,162.3L561.9,162.3L575.9,162.3L590,162.3L604.1,162.3L618.1,162.3L632.2,162.3L646.2,162.3L660.3,162.3L674.3,162.2M534.9,112.2L544.1,112.2L553.3,112.2L562.4,112.3L571.6,112.3L580.8,112.3L590,112.3L599.2,112.3L608.4,112.3L617.6,112.3L626.7,112.2L635.9,112.2L645.1,112.2"/>
+    <line x1="590" y1="52" x2="590" y2="262" class="arrow hot"/>
+    <path class="arrow ok dashed" d="M530.7,262V103M649.3,262V103"/>
+    <line x1="470" y1="262" x2="710" y2="262" class="arrow"/>
+    <text x="590" y="44" class="mid small">84° N</text>
+    <text x="718" y="266" class="small">equator</text>
+    <text x="480" y="280" class="mid small">166 021 m</text>
+    <text x="590" y="280" class="mid small">500 000 m</text>
+    <text x="700" y="280" class="mid small">833 979 m</text>
+    <text x="480" y="298" class="mid small">k = 1.00098</text>
+    <text x="590" y="298" class="mid small t-hot">k = 0.9996</text>
+    <text x="664" y="116" class="small t-ok">k = 1, 180 km</text>
+    <text x="664" y="130" class="small t-ok">from the middle</text>
+    <circle cx="588.2" cy="152.2" r="5" class="ok"/>
+    <text x="597" y="156" class="small">the scan</text>
+  </svg>
+  <figcaption>The cylinder is a little too small and cuts the globe: k is 0.9996 on the middle line, and 1 about 180 km to each side. So lengths are a little too short in the middle and a little too long at the edges, and the error stays under 1 part in 1000.</figcaption>
+</figure>
+
+<p>Two more numbers complete UTM. Every zone's middle line gets the easting 500 000 m, and in the south the equator gets the northing 10 000 000 m. So x and y are never negative (<a href="#numbers">section 9</a>).</p>
+
+<p>The exact formula has no short form. Programs first go to a ball that keeps shapes, turn it by 90° and use Mercator there, and then add a few small sine waves for the flattening. With four waves (Krüger's series) the result is right to much less than a millimetre in a zone.</p>
+
+<figure class="lab" data-lab="utm-zone" data-title="Walk across a UTM zone">
+  <figcaption>The start is the place in Oregon: x = 494 407 m, y = 4 878 056 m, almost on the middle line of zone 10. Drag it to the east and watch the scale. Then go near the equator, where a zone is widest.</figcaption>
+</figure>
+
+<h2 id="lambert"><span class="n">7</span>Lambert Conformal Conic</h2>
+
+<p>A country that is wide from west to east does not fit a strip. A cone does. Cut it open along one side, and it becomes a fan.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 290" role="img" aria-label="Left: a cone cuts the globe along two parallels, 43 and 45.5 degrees. Right: the cone opened flat is a fan. Parallels are arcs around the tip, and meridians are straight lines from it. A place is found by its distance r from the tip and the angle theta from the middle meridian.">
+    <text x="20" y="20" class="title">On the globe</text>
+    <circle cx="150" cy="170" r="85" class="paper"/>
+    <path class="grid" d="M150,255L141.1,254.5L132.3,253.1L123.7,250.8L115.4,247.7L107.5,243.6L100,238.8L93.1,233.2L86.8,226.9L81.2,220L76.4,212.5L72.3,204.6L69.2,196.3L66.9,187.7L65.5,178.9L65,170L65.5,161.1L66.9,152.3L69.2,143.7L72.3,135.4L76.4,127.5L81.2,120L86.8,113.1L93.1,106.8L100,101.2L107.5,96.4L115.4,92.3L123.7,89.2L132.3,86.9L141.1,85.5L150,85M150,255L142.3,254.5L134.7,253.1L127.3,250.8L120.1,247.7L113.2,243.6L106.7,238.8L100.7,233.2L95.3,226.9L90.4,220L86.2,212.5L82.8,204.6L80,196.3L78,187.7L76.8,178.9L76.4,170L76.8,161.1L78,152.3L80,143.7L82.8,135.4L86.2,127.5L90.4,120L95.3,113.1L100.7,106.8L106.7,101.2L113.2,96.4L120.1,92.3L127.3,89.2L134.7,86.9L142.3,85.5L150,85M150,255L145.6,254.5L141.2,253.1L136.9,250.8L132.7,247.7L128.8,243.6L125,238.8L121.6,233.2L118.4,226.9L115.6,220L113.2,212.5L111.2,204.6L109.6,196.3L108.4,187.7L107.7,178.9L107.5,170L107.7,161.1L108.4,152.3L109.6,143.7L111.2,135.4L113.2,127.5L115.6,120L118.4,113.1L121.6,106.8L125,101.2L128.8,96.4L132.7,92.3L136.9,89.2L141.2,86.9L145.6,85.5L150,85M150,255L150,254.5L150,253.1L150,250.8L150,247.7L150,243.6L150,238.8L150,233.2L150,226.9L150,220L150,212.5L150,204.6L150,196.3L150,187.7L150,178.9L150,170L150,161.1L150,152.3L150,143.7L150,135.4L150,127.5L150,120L150,113.1L150,106.8L150,101.2L150,96.4L150,92.3L150,89.2L150,86.9L150,85.5L150,85M150,255L154.4,254.5L158.8,253.1L163.1,250.8L167.3,247.7L171.2,243.6L175,238.8L178.4,233.2L181.6,226.9L184.4,220L186.8,212.5L188.8,204.6L190.4,196.3L191.6,187.7L192.3,178.9L192.5,170L192.3,161.1L191.6,152.3L190.4,143.7L188.8,135.4L186.8,127.5L184.4,120L181.6,113.1L178.4,106.8L175,101.2L171.2,96.4L167.3,92.3L163.1,89.2L158.8,86.9L154.4,85.5L150,85M150,255L157.7,254.5L165.3,253.1L172.7,250.8L179.9,247.7L186.8,243.6L193.3,238.8L199.3,233.2L204.7,226.9L209.6,220L213.8,212.5L217.2,204.6L220,196.3L222,187.7L223.2,178.9L223.6,170L223.2,161.1L222,152.3L220,143.7L217.2,135.4L213.8,127.5L209.6,120L204.7,113.1L199.3,106.8L193.3,101.2L186.8,96.4L179.9,92.3L172.7,89.2L165.3,86.9L157.7,85.5L150,85M150,255L158.9,254.5L167.7,253.1L176.3,250.8L184.6,247.7L192.5,243.6L200,238.8L206.9,233.2L213.2,226.9L218.8,220L223.6,212.5L227.7,204.6L230.8,196.3L233.1,187.7L234.5,178.9L235,170L234.5,161.1L233.1,152.3L230.8,143.7L227.7,135.4L223.6,127.5L218.8,120L213.2,113.1L206.9,106.8L200,101.2L192.5,96.4L184.6,92.3L176.3,89.2L167.7,86.9L158.9,85.5L150,85M107.5,243.6L107.7,243.6L108.4,243.6L109.6,243.6L111.2,243.6L113.2,243.6L115.6,243.6L118.4,243.6L121.6,243.6L125,243.6L128.8,243.6L132.7,243.6L136.9,243.6L141.2,243.6L145.6,243.6L150,243.6L154.4,243.6L158.8,243.6L163.1,243.6L167.3,243.6L171.2,243.6L175,243.6L178.4,243.6L181.6,243.6L184.4,243.6L186.8,243.6L188.8,243.6L190.4,243.6L191.6,243.6L192.3,243.6L192.5,243.6M76.4,212.5L76.8,212.5L78,212.5L80,212.5L82.8,212.5L86.2,212.5L90.4,212.5L95.3,212.5L100.7,212.5L106.7,212.5L113.2,212.5L120.1,212.5L127.3,212.5L134.7,212.5L142.3,212.5L150,212.5L157.7,212.5L165.3,212.5L172.7,212.5L179.9,212.5L186.8,212.5L193.3,212.5L199.3,212.5L204.7,212.5L209.6,212.5L213.8,212.5L217.2,212.5L220,212.5L222,212.5L223.2,212.5L223.6,212.5M65,170L65.5,170L66.9,170L69.2,170L72.3,170L76.4,170L81.2,170L86.8,170L93.1,170L100,170L107.5,170L115.4,170L123.7,170L132.3,170L141.1,170L150,170L158.9,170L167.7,170L176.3,170L184.6,170L192.5,170L200,170L206.9,170L213.2,170L218.8,170L223.6,170L227.7,170L230.8,170L233.1,170L234.5,170L235,170M76.4,127.5L76.8,127.5L78,127.5L80,127.5L82.8,127.5L86.2,127.5L90.4,127.5L95.3,127.5L100.7,127.5L106.7,127.5L113.2,127.5L120.1,127.5L127.3,127.5L134.7,127.5L142.3,127.5L150,127.5L157.7,127.5L165.3,127.5L172.7,127.5L179.9,127.5L186.8,127.5L193.3,127.5L199.3,127.5L204.7,127.5L209.6,127.5L213.8,127.5L217.2,127.5L220,127.5L222,127.5L223.2,127.5L223.6,127.5M107.5,96.4L107.7,96.4L108.4,96.4L109.6,96.4L111.2,96.4L113.2,96.4L115.6,96.4L118.4,96.4L121.6,96.4L125,96.4L128.8,96.4L132.7,96.4L136.9,96.4L141.2,96.4L145.6,96.4L150,96.4L154.4,96.4L158.8,96.4L163.1,96.4L167.3,96.4L171.2,96.4L175,96.4L178.4,96.4L181.6,96.4L184.4,96.4L186.8,96.4L188.8,96.4L190.4,96.4L191.6,96.4L192.3,96.4L192.5,96.4"/>
+    <path class="arrow" d="M150,21.6L40.2,133M150,21.6L259.8,133"/>
+    <path class="arrow" d="M40.2,133A109.8,14 0 0 0 259.8,133"/>
+    <path class="hot" d="M87.8,112H212.2M90.4,109.4H209.6"/>
+    <text x="270" y="98" class="small t-hot">two standard</text>
+    <text x="270" y="112" class="small t-hot">parallels, k = 1</text>
+    <text x="158" y="22" class="small">tip</text>
+    <text x="150" y="276" class="mid small">the cut is shallow: k is 0.9998 between the lines</text>
+
+    <text x="390" y="20" class="title">The cone, opened</text>
+    <path class="grid" d="M416.5,184.1L426.5,192.5L437,200.3L448,207.5L459.3,214L471.1,219.8L483.2,224.8L495.5,229.1L508.1,232.7L520.9,235.4L533.9,237.4L546.9,238.6L560,239L573.1,238.6L586.1,237.4L599.1,235.4L611.9,232.7L624.5,229.1L636.8,224.8L648.9,219.8L660.7,214L672,207.5L683,200.3L693.5,192.5L703.5,184.1M434.5,164L443.2,171.4L452.4,178.2L462,184.5L472,190.2L482.2,195.2L492.8,199.6L503.6,203.4L514.6,206.5L525.8,208.9L537.2,210.7L548.6,211.7L560,212.1L571.4,211.7L582.8,210.7L594.2,208.9L605.4,206.5L616.4,203.4L627.2,199.6L637.8,195.2L648,190.2L658,184.5L667.6,178.2L676.8,171.4L685.5,164M486.4,106.1L491.5,110.4L496.9,114.4L502.6,118.1L508.4,121.4L514.4,124.4L520.6,127L526.9,129.2L533.4,131L540,132.4L546.6,133.4L553.3,134L560,134.3L566.7,134L573.4,133.4L580,132.4L586.6,131L593.1,129.2L599.4,127L605.6,124.4L611.6,121.4L617.4,118.1L623.1,114.4L628.5,110.4L633.6,106.1M515.2,74L518.3,76.7L521.6,79.1L525,81.3L528.6,83.4L532.2,85.2L536,86.7L539.9,88.1L543.8,89.2L547.8,90.1L551.8,90.7L555.9,91.1L560,91.2L564.1,91.1L568.2,90.7L572.2,90.1L576.2,89.2L580.1,88.1L584,86.7L587.8,85.2L591.4,83.4L595,81.3L598.4,79.1L601.7,76.7L604.8,74"/>
+    <path class="grid" d="M539.2,47.2L416.5,184.1M545.4,51.5L459.3,214M552.5,54.2L508.1,232.7M567.5,54.2L611.9,232.7M574.6,51.5L660.7,214M580.8,47.2L703.5,184.1"/>
+    <path class="hot" d="M456.9,139L464.1,145.1L471.7,150.7L479.5,155.8L487.7,160.5L496.1,164.6L504.8,168.2L513.7,171.3L522.8,173.9L531.9,175.9L541.2,177.3L550.6,178.1L560,178.4L569.4,178.1L578.8,177.3L588.1,175.9L597.2,173.9L606.3,171.3L615.2,168.2L623.9,164.6L632.3,160.5L640.5,155.8L648.3,150.7L655.9,145.1L663.1,139M461.2,134.2L468.1,140L475.3,145.4L482.9,150.3L490.7,154.8L498.8,158.8L507.1,162.2L515.6,165.2L524.3,167.7L533.1,169.6L542,170.9L551,171.7L560,172L569,171.7L578,170.9L586.9,169.6L595.7,167.7L604.4,165.2L612.9,162.2L621.2,158.8L629.3,154.8L637.1,150.3L644.7,145.4L651.9,140L658.8,134.2"/>
+    <path class="arrow dashed" d="M560,24L560,239"/>
+    <path class="arrow cpu thick" d="M560,24L648,190.2"/>
+    <path class="arrow cpu" d="M560,76L562.5,75.9L565.1,75.8L567.6,75.4L570.1,75L572.5,74.5L575,73.8L577.4,73L579.8,72.1L582.1,71.1L584.3,69.9"/>
+    <circle cx="648" cy="190.2" r="5" class="ok"/>
+    <text x="568" y="20" class="small">tip</text>
+    <text x="568" y="98" class="t-cpu halo">θ</text>
+    <text x="618" y="116" class="t-cpu halo">r</text>
+    <text x="660" y="206" class="halo">the place</text>
+    <text x="560" y="254" class="mid small">the middle meridian λ₀</text>
+    <text x="560" y="276" class="mid small">120° of longitude become a fan of 84°</text>
+  </svg>
+  <figcaption>For the standard parallels 43° and 45.5°, a full turn of 360° opens to 251°: the cone's constant is <var>n</var> = 0.698. A northern cone has its tip in the north, so r gets smaller to the north.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">θ = n · (λ − λ₀)</p>
+  <p class="eq">r = F · exp(−n · M(φ))</p>
+  <p class="eq">x = r · sin θ</p>
+  <p class="eq">y = r₀ − r · cos θ</p>
+  <dl>
+    <dt>λ₀</dt><dd>the middle meridian of the system</dd>
+    <dt>M(φ)</dt><dd>Mercator's y for a globe of radius 1, on the ellipsoid</dd>
+    <dt>n, F</dt><dd>made once from the two standard parallels, so that k = 1 on both</dd>
+    <dt>r₀</dt><dd>the distance from the tip to the latitude where y starts</dd>
+  </dl>
+</div>
+
+<p>The way back is short: r and θ come from x and y, then θ gives the longitude and r gives the latitude. The <a href="#example">worked example</a> does it with numbers.</p>
+
+<h2 id="centered"><span class="n">8</span>Earth-centered x, y, z</h2>
+
+<p>Some scans and all satellites use no map. They measure from the center of the Earth.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A globe with axes from its center: x to longitude 0 on the equator, y to longitude 90 degrees east, z to the north pole. The place in Oregon has x = -2 505 226, y = -3 847 436 and z = 4 412 537 metres. Its up direction points away from the globe and not along z.">
+    <circle cx="200" cy="120" r="95" class="paper"/>
+    <path class="grid" d="M151.6,38.2L158.9,34.6L166.5,31.8L174.6,30.1L182.9,29.3L191.4,29.5L200,30.7M105,120L105.5,110.7L107.1,101.4L109.6,92.4L113.2,83.7L117.7,75.4L123.1,67.5L129.4,60.3L136.4,53.7L144.2,47.8L152.5,42.7L161.4,38.4L170.6,35.1L180.2,32.7L190.1,31.2L200,30.7M144.9,197.2L138.9,191.8L133.4,185.6L128.8,178.7L124.8,171.2L121.8,163L119.5,154.5L118.2,145.5L117.7,136.2L118.2,126.8L119.5,117.3L121.8,107.9L124.8,98.5L128.8,89.4L133.4,80.7L138.9,72.3L144.9,64.5L151.6,57.3L158.9,50.8L166.5,45.1L174.6,40.1L182.9,36.1L191.4,32.9L200,30.7M180.7,213L176.2,211.4L172.1,208.8L168.2,205.2L164.7,200.6L161.6,195.2L158.9,189L156.6,182L154.8,174.3L153.5,166.1L152.8,157.3L152.5,148.1L152.8,138.7L153.5,129L154.8,119.2L156.6,109.4L158.9,99.7L161.6,90.3L164.7,81.2L168.2,72.5L172.1,64.3L176.2,56.8L180.7,49.9L185.3,43.8L190.1,38.5L195,34.2L200,30.7M200,214.8L200,213.6L200,211.3L200,208.1L200,203.9L200,198.8L200,192.8L200,186L200,178.5L200,170.3L200,161.6L200,152.5L200,143L200,133.2L200,123.3L200,113.4L200,103.5L200,93.8L200,84.4L200,75.4L200,66.9L200,58.9L200,51.7L200,45.1L200,39.4L200,34.6L200,30.7M219.3,213L223.8,211.4L227.9,208.8L231.8,205.2L235.3,200.6L238.4,195.2L241.1,189L243.4,182L245.2,174.3L246.5,166.1L247.2,157.3L247.5,148.1L247.2,138.7L246.5,129L245.2,119.2L243.4,109.4L241.1,99.7L238.4,90.3L235.3,81.2L231.8,72.5L227.9,64.3L223.8,56.8L219.3,49.9L214.7,43.8L209.9,38.5L205,34.2L200,30.7M255.1,197.2L261.1,191.8L266.6,185.6L271.2,178.7L275.2,171.2L278.2,163L280.5,154.5L281.8,145.5L282.3,136.2L281.8,126.8L280.5,117.3L278.2,107.9L275.2,98.5L271.2,89.4L266.6,80.7L261.1,72.3L255.1,64.5L248.4,57.3L241.1,50.8L233.5,45.1L225.4,40.1L217.1,36.1L208.6,32.9L200,30.7M295,120L294.5,110.7L292.9,101.4L290.4,92.4L286.8,83.7L282.3,75.4L276.9,67.5L270.6,60.3L263.6,53.7L255.8,47.8L247.5,42.7L238.6,38.4L229.4,35.1L219.8,32.7L209.9,31.2L200,30.7M248.4,38.2L241.1,34.6L233.5,31.8L225.4,30.1L217.1,29.3L208.6,29.5L200,30.7M214.7,26.4L209.9,26.8L205,28.3L200,30.7M200,25.1L200,25.9L200,27.8L200,30.7M185.3,26.4L190.1,26.8L195,28.3L200,30.7M164.7,208.2L168.2,209.4L172.1,210.5L176.2,211.4L180.7,212.2L185.3,212.8L190.1,213.2L195,213.5L200,213.6L205,213.5L209.9,213.2L214.7,212.8L219.3,212.2L223.8,211.4L227.9,210.5L231.8,209.4L235.3,208.2M121.8,173.3L124.8,176.1L128.8,178.7L133.4,181.2L138.9,183.5L144.9,185.5L151.6,187.4L158.9,189L166.5,190.3L174.6,191.4L182.9,192.2L191.4,192.6L200,192.8L208.6,192.6L217.1,192.2L225.4,191.4L233.5,190.3L241.1,189L248.4,187.4L255.1,185.5L261.1,183.5L266.6,181.2L271.2,178.7L275.2,176.1L278.2,173.3M105,120L105.5,123.4L107.1,126.8L109.6,130L113.2,133.2L117.7,136.2L123.1,139.1L129.4,141.7L136.4,144.1L144.2,146.3L152.5,148.1L161.4,149.7L170.6,150.9L180.2,151.8L190.1,152.3L200,152.5L209.9,152.3L219.8,151.8L229.4,150.9L238.6,149.7L247.5,148.1L255.8,146.3L263.6,144.1L270.6,141.7L276.9,139.1L282.3,136.2L286.8,133.2L290.4,130L292.9,126.8L294.5,123.4L295,120M119.5,69.5L118.2,72.4L117.7,75.4L118.2,78.3L119.5,81.2L121.8,84.1L124.8,86.8L128.8,89.4L133.4,91.9L138.9,94.2L144.9,96.3L151.6,98.1L158.9,99.7L166.5,101.1L174.6,102.1L182.9,102.9L191.4,103.3L200,103.5L208.6,103.3L217.1,102.9L225.4,102.1L233.5,101.1L241.1,99.7L248.4,98.1L255.1,96.3L261.1,94.2L266.6,91.9L271.2,89.4L275.2,86.8L278.2,84.1L280.5,81.2L281.8,78.3L282.3,75.4L281.8,72.4L280.5,69.5M158.9,34.6L156.6,36.1L154.8,37.7L153.5,39.3L152.8,41L152.5,42.7L152.8,44.4L153.5,46.1L154.8,47.7L156.6,49.3L158.9,50.8L161.6,52.2L164.7,53.6L168.2,54.8L172.1,55.8L176.2,56.8L180.7,57.5L185.3,58.1L190.1,58.6L195,58.8L200,58.9L205,58.8L209.9,58.6L214.7,58.1L219.3,57.5L223.8,56.8L227.9,55.8L231.8,54.8L235.3,53.6L238.4,52.2L241.1,50.8L243.4,49.3L245.2,47.7L246.5,46.1L247.2,44.4L247.5,42.7L247.2,41L246.5,39.3L245.2,37.7L243.4,36.1L241.1,34.6L238.4,33.1M161.6,33.1L158.9,34.6"/>
+    <line x1="200" y1="120" x2="308" y2="141" class="arrow" marker-end="url(#ah)"/>
+    <line x1="200" y1="120" x2="262" y2="83" class="arrow dashed" marker-end="url(#ah)"/>
+    <line x1="200" y1="120" x2="200" y2="8" class="arrow" marker-end="url(#ah)"/>
+    <text x="314" y="146" class="small">x: Greenwich on the equator</text>
+    <text x="268" y="84" class="small halo">y: 90° E</text>
+    <text x="208" y="16" class="small">z: the north pole</text>
+    <line x1="200" y1="120" x2="139" y2="68.5" class="arrow thin dashed"/>
+    <line x1="139" y1="68.5" x2="106" y2="41" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <circle cx="139" cy="68.5" r="5" class="ok"/>
+    <text x="98" y="38" class="end t-hot">up, here</text>
+    <text x="470" y="60" class="title">The place in Oregon</text>
+    <text x="470" y="86" class="mono">x = −2 505 226 m</text>
+    <text x="470" y="106" class="mono">y = −3 847 436 m</text>
+    <text x="470" y="126" class="mono">z =  4 412 537 m</text>
+    <text x="470" y="156" class="small">√(x² + y² + z²) is about 6368 km:</text>
+    <text x="470" y="172" class="small">the Earth's radius. That is how to know</text>
+    <text x="470" y="188" class="small">such a file.</text>
+  </svg>
+  <figcaption>Lengths are exact everywhere, and k is not needed. But z is not the height: a program that takes z as up shows such a scan lying on its side.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">N = a / √(1 − e² · sin² φ)</p>
+  <p class="eq">x = (N + h) · cos φ · cos λ</p>
+  <p class="eq">y = (N + h) · cos φ · sin λ</p>
+  <p class="eq">z = (N · (1 − e²) + h) · sin φ</p>
+  <dl>
+    <dt>a, e²</dt><dd>the ellipsoid: the radius at the equator, and f · (2 − f) for the flattening f</dd>
+    <dt>h</dt><dd>the height over the ellipsoid</dd>
+  </dl>
+</div>
+
+<h2 id="numbers"><span class="n">9</span>False eastings, and feet</h2>
+
+<p>A projection's own zero is on its middle line. Half of all places would then have a negative x, and people lose minus signs. So a system adds a fixed number, the <b>false easting</b>, and often a <b>false northing</b>.</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A zone with x measured from its middle line: places to the west have a negative x, minus 5593 metres for the place in Oregon.">
+      <rect x="40" y="20" width="240" height="70" class="zone"/>
+      <line x1="160" y1="20" x2="160" y2="104" class="arrow hot"/>
+      <circle cx="118" cy="55" r="5" class="ok"/>
+      <text x="110" y="59" class="end small">the place</text>
+      <text x="160" y="120" class="mid mono">0</text>
+      <text x="100" y="120" class="mid mono t-bad">−5593</text>
+      <text x="240" y="120" class="mid mono">+</text>
+      <line x1="40" y1="104" x2="280" y2="104" class="arrow"/>
+    </svg>
+    <h4>From the middle line</h4>
+    <p>West is negative, east is positive.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same zone with 500 000 added: the middle line is 500 000 and the place in Oregon 494 407.">
+      <rect x="40" y="20" width="240" height="70" class="zone"/>
+      <line x1="160" y1="20" x2="160" y2="104" class="arrow hot"/>
+      <circle cx="118" cy="55" r="5" class="ok"/>
+      <text x="110" y="59" class="end small">the place</text>
+      <text x="172" y="120" class="mono">500 000</text>
+      <text x="100" y="120" class="mid mono t-ok">494 407</text>
+      <line x1="40" y1="104" x2="280" y2="104" class="arrow"/>
+    </svg>
+    <h4>With a false easting of 500 000 m</h4>
+    <p>All numbers are positive. The way back subtracts it first.</p>
+  </div>
+</div>
+
+<p>The unit is part of the system too. Many systems in the USA use feet, and there are two of them:</p>
+
+<div class="stats">
+  <div><b>0.3048 m</b><span>the international foot</span><small>exact</small></div>
+  <div><b>0.3048006 m</b><span>the US survey foot, out of official use since 2023</span><small>1200 / 3937</small></div>
+  <div><b>2 ppm</b><span>the difference: 2 parts in a million</span><small>0.0000006 / 0.3048</small></div>
+  <div><b>1.2 m</b><span>what that makes 600 km from the zero</span><small>600 000 · 0.000002</small></div>
+</div>
+
+<p>On a table nobody sees 2 parts in a million. But x and y are counted from a zero far away, so the small error grows to more than a metre.</p>
+
+<h2 id="datum"><span class="n">10</span>Datums: the same numbers, another place</h2>
+
+<p>Before satellites, each country measured its own ellipsoid, one that fits the ground there. Its center is not the Earth's center. An ellipsoid with a fixed position is a <b>datum</b>.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Two ellipses of a little different size, with their centers apart. The same longitude and latitude on each give two points on the ground, about 100 metres apart in reality. The distance is drawn much too large.">
+    <ellipse cx="200" cy="140" rx="130" ry="112" class="arrow cpu"/>
+    <ellipse cx="226" cy="122" rx="122" ry="103" class="arrow mem dashed"/>
+    <circle cx="200" cy="140" r="4" class="cpu"/><circle cx="226" cy="122" r="4" class="mem"/>
+    <line x1="200" y1="140" x2="112.1" y2="56.4" class="arrow cpu thin"/>
+    <line x1="226" y1="122" x2="143.4" y2="45.2" class="arrow mem thin"/>
+    <circle cx="112.1" cy="56.4" r="6" class="cpu"/><circle cx="143.4" cy="45.2" r="6" class="mem"/>
+    <text x="104" y="44" class="end small t-cpu">on today's</text>
+    <text x="150" y="24" class="end small t-mem">on the old datum</text>
+    <text x="200" y="166" class="mid small t-cpu">center</text>
+    <text x="238" y="120" class="small t-mem">center</text>
+
+    <text x="420" y="40" class="title">The same longitude and latitude,</text>
+    <text x="420" y="58" class="title">read on today's datum by mistake</text>
+    <text x="420" y="92">Oregon, on NAD27</text><text x="700" y="92" class="end t-bad">96 m off</text>
+    <text x="420" y="118">Paris, on ED50</text><text x="700" y="118" class="end t-bad">139 m off</text>
+    <text x="420" y="144">London, on OSGB36</text><text x="700" y="144" class="end t-bad">125 m off</text>
+    <path class="grid" d="M420,100H700M420,126H700"/>
+    <text x="420" y="184" class="small">Most datums of today share one center, and almost one</text>
+    <text x="420" y="200" class="small">ellipsoid. They still differ by some metres at most,</text>
+    <text x="420" y="216" class="small">partly because the continents move.</text>
+  </svg>
+  <figcaption>The ellipses are drawn much too far apart. The real distance of the centers is about 240 m for NAD27 and 180 m for ED50.</figcaption>
+</figure>
+
+<p>To repair it, take the place to Earth-centered x, y, z, where two datums are only a small move apart:</p>
+
+<ol class="flow">
+  <li><b>λ, φ</b><span>on the old ellipsoid</span></li>
+  <li class="mem"><b>x, y, z</b><span>from the old center (section 8)</span></li>
+  <li class="mem"><b>move, turn, scale</b><span>3 lengths, 3 angles, 1 size</span></li>
+  <li class="mem"><b>x, y, z</b><span>from today's center</span></li>
+  <li><b>λ, φ</b><span>on today's ellipsoid</span></li>
+</ol>
+
+<p>These seven numbers are the <b>Helmert transformation</b>. For NAD27 only the move is common: −8, 160 and 176 m. One set for a whole country is right to some metres, because the old networks were bent. In Oregon it is 5 m from the official grid of corrections.</p>
+
+<p>The ellipsoid alone does not tell you the datum. Greece's GGRS87 uses the same modern ellipsoid as NAD83, but its center is elsewhere: in Athens the difference is 325 m.</p>
+
+<h2 id="names"><span class="n">11</span>How a file names its system</h2>
+
+<p>All the choices of this page must be in the file. There are two usual ways.</p>
+
+<h3>As text: WKT</h3>
+
+<p><b>Well-known text</b> writes out every number. This is the system of our scan, a little shortened. The words on the right are not in the file:</p>
+
+<pre><code class="lang-text">PROJCS["NAD83 / Oregon GIC Lambert (ft)",
+  GEOGCS["NAD83",
+    DATUM["North_American_Datum_1983",              the datum
+      SPHEROID["GRS 1980",6378137,298.257222101]],  the ellipsoid
+    PRIMEM["Greenwich",0],                          where longitude 0 is
+    UNIT["degree",0.0174532925199433]],
+  PROJECTION["Lambert_Conformal_Conic_2SP"],        the kind: a cone
+  PARAMETER["latitude_of_origin",41.75],
+  PARAMETER["central_meridian",-120.5],
+  PARAMETER["standard_parallel_1",43],              k = 1 here
+  PARAMETER["standard_parallel_2",45.5],            and here
+  PARAMETER["false_easting",1312335.958],           in feet
+  PARAMETER["false_northing",0],
+  UNIT["foot",0.3048],                              the unit of x and y
+  AUTHORITY["EPSG","2992"]]</code></pre>
+
+<p>This is WKT 1. The newer WKT 2 says the same with other words, such as <samp>PROJCRS</samp> and <samp>LENGTHUNIT</samp>.</p>
+
+<h3>As a number: an EPSG code</h3>
+
+<p>The EPSG registry gives every known system a number. Older scans use the <b>GeoTIFF keys</b>, a small table of numbers, and one key can hold such a code:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Key</th><th>Example</th><th>Meaning</th></tr>
+  <tr><td>1024, the kind of system</td><td>1</td><td>projected (2: longitude and latitude, 3: Earth-centered)</td></tr>
+  <tr><td>3072, the projected system</td><td>26910</td><td>NAD83 / UTM zone 10N</td></tr>
+  <tr><td>3076, the unit of x and y</td><td>9001</td><td>metre (9002: foot, 9003: US survey foot)</td></tr>
+</table>
+</div>
+
+<div class="callout warn">
+  <strong>A code is only a name</strong>
+  <p>WKT holds the numbers of the projection. A code does not: a program without the registry's table cannot use 2992. Four codes are worth knowing: 4326 (longitude and latitude on WGS 84), 3857 (Web Mercator), 4978 (Earth-centered), and 32601 to 32660 (UTM zones 1 to 60 in the north).</p>
+</div>
+
+<h2 id="example"><span class="n">12</span>Worked example: from the numbers to Oregon</h2>
+
+<p>The scan has x = 637000, y = 851000, and the WKT of <a href="#names">section 11</a>. From it, a program first makes the numbers that are the same for every point: n = 0.697847, F = 11 933 372 m and r₀ = 6 833 708 m.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="A triangle, not to scale. The tip of the cone is at the top. The middle meridian goes down from it. The place lies 6 574 324 metres down and 205 842 metres to the west, so its distance from the tip is 6 577 545 metres and its angle minus 1.793 degrees. The latitude where y starts is 6 833 708 metres below the tip, and the place is 259 385 metres above that line.">
+    <line x1="430" y1="26" x2="430" y2="262" class="arrow dashed"/>
+    <line x1="430" y1="26" x2="250" y2="190" class="arrow cpu thick"/>
+    <line x1="430" y1="190" x2="258" y2="190" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <line x1="250" y1="262" x2="250" y2="198" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <line x1="150" y1="262" x2="640" y2="262" class="surface"/>
+    <path class="arrow cpu" d="M430,76Q408,76 393,60"/>
+    <circle cx="430" cy="26" r="4" class="box"/>
+    <circle cx="250" cy="190" r="6" class="ok"/>
+    <text x="440" y="26" class="small">the cone's tip</text>
+    <text x="440" y="84" class="t-cpu">θ = −1.7933°</text>
+    <text x="318" y="98" class="end t-cpu">r = 6 577 545 m</text>
+    <text x="340" y="182" class="mid t-hot">−205 842 m</text>
+    <text x="440" y="150">r₀ − north = 6 574 324 m</text>
+    <text x="242" y="234" class="end t-gpu">north = 259 385 m</text>
+    <text x="238" y="180" class="end">the scan</text>
+    <text x="440" y="222">r₀ = 6 833 708 m from the tip to the line</text>
+    <text x="640" y="282" class="end small">latitude 41.75°, where y = 0</text>
+    <text x="430" y="282" class="mid small">120.5° W</text>
+  </svg>
+  <figcaption>The way back is one triangle on the opened cone. It is not to scale: the real angle is less than 2°.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Numbers</th></tr>
+  <tr><td>1. Feet to metres</td><td>637000 · 0.3048 = 194 157.6 m<br>851000 · 0.3048 = 259 384.8 m</td></tr>
+  <tr><td>2. Take the false easting away</td><td>1312335.958 ft = 400 000.0 m<br>194 157.6 − 400 000.0 = −205 842.4 m: west of the middle meridian</td></tr>
+  <tr><td>3. Measure from the tip</td><td>down: 6 833 708.4 − 259 384.8 = 6 574 323.6 m<br>r = √(205 842.4² + 6 574 323.6²) = 6 577 545.2 m<br>θ = atan(−205 842.4 / 6 574 323.6) = −1.79335°</td></tr>
+  <tr><td>4. Longitude: λ₀ + θ / n</td><td>−120.5 − 1.79335 / 0.697847 = <b>−123.06983°</b></td></tr>
+  <tr><td>5. Mercator's y: −ln(r / F) / n</td><td>−ln(6 577 545.2 / 11 933 372.4) / 0.697847 = 0.853593</td></tr>
+  <tr><td>6. Latitude, as on a ball</td><td>atan(sinh 0.853593) = 43.86346°: still 21 km too far south</td></tr>
+  <tr><td>7. Correct it for the ellipsoid, a few times</td><td>44.05498°, then 44.05565°, then <b>44.05565°</b></td></tr>
+</table>
+</div>
+
+<p>The scan is at 44.05565° N, 123.06983° W, in Oregon. The same place has other numbers in every other system:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>System</th><th>x</th><th>y</th><th>k there</th></tr>
+  <tr><td>Oregon Lambert, feet (EPSG:2992)</td><td>637 000</td><td>851 000</td><td>0.99977</td></tr>
+  <tr><td>UTM zone 10 N, metres (EPSG:32610)</td><td>494 407</td><td>4 878 056</td><td>0.99960</td></tr>
+  <tr><td>Web Mercator, metres (EPSG:3857)</td><td>−13 700 071</td><td>5 474 058</td><td>1.39</td></tr>
+</table>
+</div>
+
+<p>Now read the two numbers in the wrong way. The lab starts with this example.</p>
+
+<figure class="lab" data-lab="same-numbers" data-title="The same numbers, another system">
+  <figcaption>The numbers stay x = 637000, y = 851000. Change only what they mean, and see where the scan goes.</figcaption>
+</figure>
+
+<h2 id="pitfalls"><span class="n">13</span>What goes wrong</h2>
+
+<p>The size of the error usually tells you the cause.</p>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two zones side by side. The scan belongs in the left one, but it appears at the same spot of the right one.">
+      <rect x="30" y="14" width="90" height="88" class="zone"/><rect x="120" y="14" width="90" height="88" class="zone"/>
+      <text x="75" y="118" class="mid small">zone 10</text><text x="165" y="118" class="mid small">zone 11</text>
+      <circle cx="72" cy="58" r="6" class="ok"/><circle cx="162" cy="58" r="6" class="bad"/>
+      <line x1="80" y1="58" x2="153" y2="58" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>Exactly 6° too far east or west</h4>
+    <p>The wrong UTM zone. All 60 zones use the same numbers. In Oregon the scan is 481 km off.</p>
+    <p class="cost"><b>Fix:</b> take the zone from the longitude: (λ + 180) / 6, rounded down, + 1.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A small house of the right size next to the same house more than three times larger.">
+      <line x1="16" y1="112" x2="224" y2="112" class="surface"/>
+      <path class="ok" d="M36,112V94H60V112Z M32,94L48,82L64,94Z"/>
+      <path class="bad" d="M112,112V54H190V112Z M100,54L151,16L202,54Z"/>
+      <text x="48" y="74" class="mid small t-ok">3 m</text>
+      <text x="151" y="88" class="mid small t-bad">9.8 "m"</text>
+    </svg>
+    <h4>Everything is 3.28 times too large</h4>
+    <p>Feet read as metres. The place is wrong too, here by 738 km.</p>
+    <p class="cost"><b>Fix:</b> multiply by the unit in the file. Check a door: it is about 2 m high. Heights can have a unit of their own.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A map with a diagonal line. Paris, at longitude 2 and latitude 49, moves to the mirrored point, longitude 49 and latitude 2, in the Indian Ocean.">
+      <rect x="50" y="8" width="150" height="104" class="paper"/>
+      <line x1="50" y1="112" x2="154" y2="8" class="arrow thin dashed"/>
+      <circle cx="54" cy="30" r="6" class="ok"/><circle cx="132" cy="108" r="6" class="bad"/>
+      <line x1="60" y1="36" x2="124" y2="100" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <text x="64" y="26" class="small t-ok">Paris</text>
+      <text x="196" y="92" class="end small t-bad">the ocean</text>
+      <text x="125" y="126" class="mid small">longitude</text>
+      <text x="44" y="66" class="end small">lat.</text>
+    </svg>
+    <h4>A town lies in the sea</h4>
+    <p>Latitude and longitude are swapped. EPSG:4326 puts latitude first, but many files put longitude first. Paris moves 6786 km.</p>
+    <p class="cost"><b>Fix:</b> give the two numbers names in the code. A "latitude" over 90 is a sure sign.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Streets on a map, and the outline of the same streets moved a little to the side.">
+      <path class="solid" d="M30,50H200V60H30ZM90,16H100V114H90ZM160,16H170V114H160Z"/>
+      <path class="arrow bad" d="M44,62H214V72H44ZM104,28H114V122H104ZM174,28H184V122H174Z"/>
+      <text x="30" y="106" class="small t-bad">100 m</text>
+    </svg>
+    <h4>All is moved by about 100 m</h4>
+    <p>An old datum was ignored. The shape is right, and every point is off by the same step.</p>
+    <p class="cost"><b>Fix:</b> move, turn and scale to today's datum (section 10).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A football pitch 100 metres long. A ruler on Web Mercator says 139.">
+      <rect x="50" y="24" width="140" height="66" class="ok"/>
+      <line x1="120" y1="24" x2="120" y2="90" class="arrow ok"/>
+      <circle cx="120" cy="57" r="12" class="arrow ok"/>
+      <line x1="52" y1="104" x2="188" y2="104" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+      <text x="120" y="122" class="mid small t-bad">139 "m"</text>
+      <text x="120" y="16" class="mid small t-ok">100 m long</text>
+    </svg>
+    <h4>Lengths are 1.4 times too long</h4>
+    <p>They were measured on Web Mercator. At 44° north 100 m measure 139, and an area is almost twice too large.</p>
+    <p class="cost"><b>Fix:</b> measure in the scan's own system, and use Web Mercator only to show it.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two scans of the same ground meet at a line. The right one is lower than the left one.">
+      <path class="surface" d="M14,56C40,48 80,60 118,52"/>
+      <path class="arrow bad thick" d="M122,86C160,78 190,92 226,84"/>
+      <line x1="120" y1="56" x2="120" y2="82" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="112" y="74" class="end small t-bad">22 m</text>
+      <text x="60" y="38" class="mid small">over the sea</text>
+      <text x="176" y="112" class="mid small">over the ellipsoid</text>
+    </svg>
+    <h4>Two scans meet with a step</h4>
+    <p>One has heights over the sea, the other over the ellipsoid. In x and y they fit.</p>
+    <p class="cost"><b>Fix:</b> bring both to one height system, with a geoid model.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">14</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A scan has x = 500000 and y = 4649776 in UTM zone 33 north. A program uses zone 34. Where does the scan go, and is a wall in it still 10 m long?</summary>
+  <p>x = 500 000 is the middle line of a zone: 15° E for zone 33, and 21° E for zone 34. The latitude, 42°, stays the same. So the scan moves exactly 6° to the east, which is 497 km there. The wall is still 10 m long, and nothing inside the scan looks wrong. Only a comparison with a map shows the mistake.</p>
+</details>
+
+<details class="quiz">
+  <summary>In UTM, k is 1 about 180 km from the middle line. Where in a zone at 60° north is that?</summary>
+  <p>Nowhere. The meridians come closer together to the north, so at 60° the edge of the zone is only 167 km from the middle. k there is 0.99994, and all lengths in the zone are a little too short. Move the place in <a href="#utm">the lab</a> to 60° and look at the curve.</p>
+</details>
+
+<details class="quiz">
+  <summary>A file without any system has points near x = 4201000, y = 168000, z = 4780000. What is it probably, and how can you test it?</summary>
+  <p>z is far too large for a height, so x and y are no map. √(x² + y² + z²) is 6366 km, the Earth's radius: these are Earth-centered coordinates. Their longitude is atan(y / x) = 2.29° E, and the latitude is 48.86° N: Paris. In such a scan "up" points away from the center, and not along z.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">15</span>In RASM</h2>
+
+<p>RASM itself converts nothing. It gives an application the file's system as WKT, next to positions in the file's own numbers. The scan viewer (<code>apps/viewer</code>) does the conversion, with the formulas of this page and no library, to say where a scan is.</p>
+
+<div class="legend">
+  <span><i class="mem"></i>data in the file</span>
+  <span><i class="cpu"></i>RASM</span>
+  <span><i class="hot"></i>the viewer</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A scan file holds its system as WKT or as GeoTIFF keys. RASM takes the WKT as it is, and makeGeoKeyWkt turns the keys into WKT. Both arrive in coordinateSystem. In the viewer parseCoordinateSystem makes a CoordinateSystem from it, isOnEarth tests it with the middle of the scan, and toEarth gives the longitude and latitude that the panel shows.">
+    <rect x="16" y="30" width="150" height="54" rx="8" class="mem"/>
+    <text x="91" y="53" class="mid title">WKT</text><text x="91" y="71" class="mid small">LAS 1.4, COPC</text>
+    <rect x="16" y="130" width="150" height="54" rx="8" class="mem"/>
+    <text x="91" y="153" class="mid title">GeoTIFF keys</text><text x="91" y="171" class="mid small">older LAS files</text>
+
+    <rect x="216" y="130" width="160" height="54" rx="8" class="cpu"/>
+    <text x="296" y="153" class="mid mono">makeGeoKeyWkt</text><text x="296" y="171" class="mid small">keys to WKT</text>
+    <rect x="216" y="30" width="160" height="54" rx="8" class="cpu"/>
+    <text x="296" y="53" class="mid mono">coordinateSystem</text><text x="296" y="71" class="mid small">a text for the application</text>
+    <line x1="166" y1="57" x2="214" y2="57" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="166" y1="157" x2="214" y2="157" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <line x1="296" y1="130" x2="296" y2="86" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+
+    <rect x="426" y="12" width="320" height="222" rx="8" class="hot"/>
+    <text x="586" y="226" class="mid small t-hot">the viewer</text>
+    <line x1="376" y1="57" x2="438" y2="57" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="440" y="34" width="292" height="46" rx="6" class="box"/>
+    <text x="586" y="53" class="mid mono">parseCoordinateSystem</text><text x="586" y="70" class="mid small">WKT 1 or 2 to the numbers of a formula</text>
+    <rect x="440" y="98" width="292" height="46" rx="6" class="box"/>
+    <text x="586" y="117" class="mid mono">isOnEarth</text><text x="586" y="134" class="mid small">there and back: is it the same position?</text>
+    <rect x="440" y="162" width="292" height="46" rx="6" class="box"/>
+    <text x="586" y="181" class="mid mono">toEarth</text><text x="586" y="198" class="mid small">the scan's middle to longitude and latitude</text>
+    <line x1="586" y1="80" x2="586" y2="96" class="arrow" marker-end="url(#ah)"/>
+    <line x1="586" y1="144" x2="586" y2="160" class="arrow" marker-end="url(#ah)"/>
+  </svg>
+  <figcaption>The panel shows the system's name and the place with five digits, about one metre. For a file without a system the user can choose a UTM zone.</figcaption>
+</figure>
+
+<h3>What the viewer chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>The viewer</th></tr>
+  <tr><td>Kinds it converts</td><td>Transverse Mercator with UTM, Lambert Conformal Conic with one or two standard parallels, Web Mercator, and Earth-centered (<code>Projection</code>). Not the Mercator on the ellipsoid, and no oblique or equal-area maps.</td></tr>
+  <tr><td>Longitudes and latitudes in degrees</td><td>Known, but not opened: the points themselves would have to be projected first.</td></tr>
+  <tr><td>Transverse Mercator</td><td>Krüger's series with four waves. It is right to about a micrometre in a UTM zone.</td></tr>
+  <tr><td>Datum</td><td>The seven numbers in the file (<samp>TOWGS84</samp>). Without them, one set for a whole country, for nine datums far from WGS 84, such as NAD27, ED50 and OSGB36. The others with a modern ellipsoid count as WGS 84: they lie within about six metres.</td></tr>
+  <tr><td>Another datum on an old ellipsoid</td><td><code>rough</code> is set, and the panel says that the place can be some hundred metres off.</td></tr>
+  <tr><td>Height</td><td>z stays as it is, and is not moved between ellipsoid and sea. Only Earth-centered positions get a height, over the ellipsoid.</td></tr>
+</table>
+</div>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The file's system</td><td><code>CopcInfo::coordinateSystem</code> in <code>include/rasm/copcFile.h</code>, <code>PointCloudData::coordinateSystem</code> in <code>include/rasm/assetLoader.h</code></td></tr>
+  <tr><td>GeoTIFF keys to WKT</td><td><code>makeGeoKeyWkt</code> in <code>src/assets/geoKeys.cpp</code></td></tr>
+  <tr><td>The formulas</td><td><code>toEarth</code>, <code>fromEarth</code>, <code>getMercator</code>, <code>projectTransverse</code>, <code>leaveDatum</code> in <code>apps/viewer/coordinateSystem.cpp</code></td></tr>
+  <tr><td>Reading WKT</td><td><code>parseCoordinateSystem</code> in the same file</td></tr>
+  <tr><td>Its use</td><td><code>measureScan</code> in <code>apps/viewer/scan.cpp</code> (the place, and "up" of an Earth-centered scan), <code>drawPlace</code> in <code>apps/viewer/main.cpp</code></td></tr>
+  <tr><td>Tests against PROJ</td><td><code>tests/viewer/coordinateSystemTests.cpp</code></td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Points are drawn and measured in the file's own coordinates. A conversion only says where they are.</li>
+    <li>The place on the map can be a few metres off: most of today's datums are treated as one, and an old datum gets one set of numbers for a whole country. Do not use it for surveying.</li>
+    <li>A system is used only when <code>isOnEarth</code> is true for the scan. Numbers that are no place on Earth in the system they name get no place at all.</li>
+    <li>Longitudes, latitudes and positions are doubles, and angles are radians inside the code. Degrees are only for the panel.</li>
+  </ul>
+</div>
+
+<div class="callout">
+  <strong>Not known yet (<code>D94</code>)</strong>
+  <p>GeoTIFF keys that hold only a code work for UTM zones and Web Mercator. Any other code, such as that of a US state plane, needs the registry's table, which RASM does not have. Then <code>coordinateSystem</code> is empty, and the viewer says that it found no system.</p>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>John P. Snyder, <a href="https://pubs.usgs.gov/publication/pp1395">Map Projections: A Working Manual</a>, USGS Professional Paper 1395 (1987): every projection of this page with its history, formulas and tables.</li>
+  <li>IOGP, <a href="https://epsg.org/guidance-notes.html">EPSG Guidance Note 7-2</a>, Coordinate Conversions and Transformations including Formulas: the formulas that programs follow, with worked numbers.</li>
+  <li>Charles Karney, <a href="https://arxiv.org/abs/1002.1417">Transverse Mercator with an accuracy of a few nanometers</a>, Journal of Geodesy (2011): Krüger's series, and how exact it is.</li>
+  <li>OGC, <a href="https://docs.ogc.org/is/18-010r7/18-010r7.html">Well-known text representation of coordinate reference systems</a> (WKT 2) and <a href="https://docs.ogc.org/is/19-008r4/19-008r4.html">GeoTIFF 1.1</a> (the keys).</li>
+  <li>PROJ, <a href="https://proj.org/en/stable/operations/projections/tmerc.html">Transverse Mercator</a>, <a href="https://proj.org/en/stable/operations/projections/lcc.html">Lambert Conformal Conic</a>, <a href="https://proj.org/en/stable/operations/projections/webmerc.html">Web Mercator</a> and <a href="https://proj.org/en/stable/operations/transformations/helmert.html">Helmert transform</a>: the library that most programs use. The numbers of this page were checked with it.</li>
+  <li>NIST, <a href="https://www.nist.gov/pml/us-surveyfoot">U.S. Survey Foot</a>: the two feet, and the end of one of them.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>
