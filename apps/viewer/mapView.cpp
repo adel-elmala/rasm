@@ -374,6 +374,10 @@ namespace viewer
         }
         const rasm::MeshHandle meshes[1] = {engine.createMesh(rasm::buildMesh(std::move(vertices), std::move(indices), std::move(colors), {.lods = false, .meshlets = false}))};
         const rasm::MaterialHandle materials[1] = {engine.createMaterial(rasm::MaterialType::UNLIT, {textures[0]})};
+        // The ground stays when the scan on it is cut.
+        rasm::Material material = engine.getMaterial(materials[0]);
+        material.clipped = false;
+        engine.updateMaterial(materials[0], material);
         const rasm::EntityHandle entities[1] = {engine.createEntity("map tile", meshes[0], materials[0], rasm::Transform{node.center})};
         streamer.setTileContent(node.handle, {.entities = entities, .entityCount = 1, .meshes = meshes, .meshCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 1});
         node.built = true;

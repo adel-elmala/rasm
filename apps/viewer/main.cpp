@@ -1,3 +1,5 @@
+#include "cut.h"
+#include "cutControls.h"
 #include "mapView.h"
 #include "scan.h"
 #include "scanColors.h"
@@ -29,6 +31,7 @@
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
 //   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
+//   --cut <what>           box or plane: starts with the scan cut by it, as the panel's switch does
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 //   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
 //                          flat without it
@@ -91,6 +94,7 @@ namespace
         int utmZone = 0;                 // 0 for none
         bool utmSouth = false;
         char address[2048] = {}; // the text field's
+        viewer::Cut cut;         // of this scan
         viewer::ColorMode colorMode = viewer::ColorMode::OWN;
         rasm::TextureHandle colormaps[static_cast<uint32_t>(viewer::ColorMode::COUNT)] = {}; // by mode, none for OWN
     };
@@ -125,7 +129,7 @@ namespace
         viewer.engine.updateMaterial(viewer.material, material);
     }
 
-    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, viewer::ColorMode colorMode)
+    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, viewer::ColorMode colorMode, const std::string &cutWith)
     {
         // The old scan's memory is free before the new one asks for its own.
         viewer.map.reset();
@@ -133,6 +137,9 @@ namespace
         viewer.colorMode = viewer::hasColorMode(*scan, colorMode) ? colorMode : viewer::getFirstColorMode(*scan);
         viewer.system = scan->system;
         viewer.utmZone = 0;
+        viewer.cut = viewer::makeCut(*scan);
+        viewer.cut.box = cutWith == "box";
+        viewer.cut.plane = cutWith == "plane";
         const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
         viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), std::min(MEMORY_BUDGET, poolBytes / 5 * 4));
         applyColors(viewer);
@@ -426,6 +433,8 @@ namespace
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         drawColorChoice(viewer);
+        if (ImGui::CollapsingHeader("Cut"))
+            viewer::drawCutPanel(viewer.cut, scan);
         if (ImGui::Button("Show all"))
             showAll(viewer);
         if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
@@ -440,7 +449,10 @@ namespace
         if (viewer.map)
             drawCredit(viewer);
         if (viewer.view)
+        {
+            viewer::drawCutHandles(viewer.cut, viewer.view->getScan(), viewer.engine, viewer.camera);
             drawScanPanel(viewer, reader);
+        }
         if (viewer.view && viewer.colorMode != viewer::ColorMode::OWN)
             drawLegend(viewer);
         float progress = 0.0f;
@@ -470,6 +482,7 @@ int main(int argc, char **argv)
     const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
     args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
     viewer::ColorMode colorMode = viewer::ColorMode::OWN;
+    std::string cutWith;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
@@ -485,6 +498,15 @@ int main(int argc, char **argv)
             map = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
             terrain = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--cut") == 0)
+        {
+            cutWith = argv[++i];
+            if (cutWith != "box" && cutWith != "plane")
+            {
+                std::fprintf(stderr, "--cut %s: box or plane.\n", cutWith.c_str());
+                return 1;
+            }
+        }
         else if (i + 1 < argc && std::strcmp(argv[i], "--color") == 0)
         {
             const std::string how = argv[++i];
@@ -574,12 +596,13 @@ int main(int argc, char **argv)
             {
                 failed = scan == nullptr;
                 if (scan)
-                    showScan(viewer, std::move(scan), colorMode);
+                    showScan(viewer, std::move(scan), colorMode, cutWith);
                 else
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }
             if (viewer.view)
             {
+                engine.setCameraClipPlanes(viewer.camera, viewer::getClipPlanes(viewer.cut, viewer.view->getScan()));
                 viewer.view->update(view, engine.getDeltaTime());
                 awaySeconds = viewer.view->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;
                 if (args.headless && waiting && awaySeconds > SERVER_SECONDS)

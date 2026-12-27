@@ -1,5 +1,7 @@
 #include "scanView.h"
 
+#include "cut.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -40,6 +42,7 @@ namespace viewer
     {
         ++updates;
         streamer.setViews(&view, 1);
+        clip = engine.getCameraClipPlanes(view.camera);
         wanted.clear();
         wantedNodes.clear();
         want(0);
@@ -159,7 +162,7 @@ namespace viewer
         const bool refine = record.geometricError > 0.0f && (empty || streamer.getScreenError(record.boundsCenter, record.boundsRadius, record.geometricError) > MAX_SPACING);
         for (const uint32_t child : record.children)
         {
-            if (child == rasm::POINT_NODE_NONE)
+            if (child == rasm::POINT_NODE_NONE || isCutAway(clip, scan->nodes[child].boundsCenter, static_cast<double>(scan->nodes[child].boundsRadius)))
                 continue;
             nodes[child].shown = refine;
             if (refine || (nodes[child].lastWanted + 1 == updates && nodes[child].fade > 0.0f))
