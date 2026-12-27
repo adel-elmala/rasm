@@ -8,6 +8,7 @@
 // clang-format off
 EM_JS(void, listenToPage, (), { Module.viewer.listen(); });
 EM_JS(void, choosePageFile, (), { Module.viewer.choose(); });
+EM_JS(void, openPageLink, (const char* url), { window.open(UTF8ToString(url), "_blank", "noopener"); });
 EM_JS(void, setPageTyping, (int typing), { Module.viewer.typing = typing !== 0; });
 EM_JS(int, getScanAddress, (char* text, int size), { return stringToUTF8(new URLSearchParams(location.search).get("scan") ?? "", text, size); });
 // The next event: its text is a key's name or a file's, out has down, KEY_MOD_* and the character. 0 without one, else 1 for
@@ -91,5 +92,10 @@ namespace viewer
     void chooseFile()
     {
         choosePageFile();
+    }
+
+    void openLink(const char *url)
+    {
+        openPageLink(url);
     }
 }

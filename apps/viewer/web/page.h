@@ -3,6 +3,8 @@
 
 #include "rasm/rasm.h"
 
+#include "imgui.h"
+
 #include <string>
 
 namespace viewer
@@ -17,11 +19,14 @@ namespace viewer
     void                                    addPageEvents(rasm::Engine& engine);
     // The browser's file dialog: its file comes as a FILE_DROP event. Only soon after a click.
     void                                    chooseFile();
+    // In a new tab. Only soon after a click.
+    void                                    openLink(const char* url);
     constexpr bool                          IN_PAGE         = true;
 #else
     inline std::string                      startPage() { return {}; }
     inline void                             addPageEvents(rasm::Engine&) {}
     inline void                             chooseFile() {}
+    inline void                             openLink(const char* url) { ImGui::GetPlatformIO().Platform_OpenInShellFn(ImGui::GetCurrentContext(), url); }
     constexpr bool                          IN_PAGE         = false;
 #endif
 

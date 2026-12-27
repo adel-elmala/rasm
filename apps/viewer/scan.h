@@ -34,6 +34,7 @@ namespace viewer
         glm::dvec3                          viewCenter      = glm::dvec3(0.0);  // the middle of its points without the outermost ones (a bird, a stray return)
         double                              viewRadius      = 1.0;
         rasm::ScalarRange                   heights         = {};               // the same, of the heights
+        double                              lowest          = 0.0;              // the height with a thousandth of the points under it: a hollow is over it, a stray return is not
         CoordinateSystem                    system          = {};               // NONE when its place on Earth is not known
     };
 
@@ -50,6 +51,9 @@ namespace viewer
         std::unique_ptr<rasm::CopcFile>     file;                               // the scan, or its sorted copy. In a web page only the workers have it
         std::shared_ptr<PageWorkers>        workers;                            // a web page's, which read its nodes
     };
+
+    // Along the scan's up, as ScanFacts::heights: from the view's middle for an Earth-centered scan, else z as the file has it.
+    double                                  getHeight(const ScanFacts& scan, const glm::dvec3& position);
 
     // A node's points for the GPU: offsets from the node's centre, and heights in the file's unit.
     struct NodePoints

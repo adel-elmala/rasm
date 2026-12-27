@@ -53,12 +53,6 @@ namespace viewer
             high = *highest;
         }
 
-        // Along the scan's up: above the middle of an Earth-centered scan, else z as the file has it.
-        double getHeight(const Scan &scan, const glm::dvec3 &position)
-        {
-            return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
-        }
-
         // What the view needs to know, measured from an even part of the points.
         void measureScan(const rasm::PointCloudData &cloud, const CoordinateSystem &system, Scan &scan)
         {
@@ -99,6 +93,9 @@ namespace viewer
             double lowest = 0.0;
             double highest = 0.0;
             getInnerRange(values, lowest, highest);
+            const auto base = values.begin() + static_cast<ptrdiff_t>(values.size() / 1000);
+            std::nth_element(values.begin(), base, values.end());
+            scan.lowest = *base;
             scan.heights = {.min = static_cast<float>(lowest), .max = static_cast<float>(std::max(highest, lowest + 0.01))};
         }
 
@@ -191,6 +188,11 @@ namespace viewer
             scan.web->setPatient(scan.closing);
             return true;
         }
+    }
+
+    double getHeight(const ScanFacts &scan, const glm::dvec3 &position)
+    {
+        return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
     }
 
     bool openWebScan(const std::string &url, Scan &scan, const std::atomic<bool> &cancel, std::string &reason)

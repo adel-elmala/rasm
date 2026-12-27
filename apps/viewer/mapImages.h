@@ -1,0 +1,42 @@
+// clang-format off
+#pragma once
+
+#include "mapTiles.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace viewer
+{
+
+    // What became of a tile's image: a PNG or JPEG file on the disk, or why there is none.
+    struct MapImage
+    {
+        MapTile                             tile;
+        std::string                         path;                           // empty when it failed
+        std::string                         error;                          // a part of a sentence, "the server was not found"
+        bool                                lasting         = false;        // the server has no such image, or does not give it: asking again is no use
+    };
+
+    // Gets a map's images from its service. mapImages.cpp keeps them in the user's cache folder for as long as the service
+    // says; web/mapImages.cpp leaves that to the browser.
+    class MapImages
+    {
+    public:
+        explicit                            MapImages(const std::string& address);  // isMapAddress
+                                            ~MapImages();                   // stops what still loads
+                                            MapImages(const MapImages&) = delete;
+        MapImages&                          operator=(const MapImages&) = delete;
+        void                                request(const MapTile& tile);
+        // The images that came since the last call.
+        void                                take(std::vector<MapImage>& images);
+
+        struct Impl;
+
+    private:
+        std::unique_ptr<Impl>               impl;
+    };
+
+}
+// clang-format on

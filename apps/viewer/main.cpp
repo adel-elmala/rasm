@@ -1,3 +1,4 @@
+#include "mapView.h"
 #include "scan.h"
 #include "scanReader.h"
 #include "scanView.h"
@@ -25,6 +26,7 @@
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
 //   --heights              color by height, also a file with colors
+//   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 
 namespace
 {
@@ -37,6 +39,9 @@ namespace
     constexpr uint64_t POINT_UNIT = 8;
     // A run without a window ends when the scan's server is away for this long.
     constexpr double SERVER_SECONDS = 30.0;
+    const char *const OSM_ADDRESS = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+    const char *const OSM_CREDIT = "\u00A9 OpenStreetMap contributors";
+    const char *const OSM_CREDIT_PAGE = "https://www.openstreetmap.org/copyright";
 
     struct Viewer
     {
@@ -45,11 +50,17 @@ namespace
         rasm::CameraHandle camera;
         rasm::MaterialHandle material;
         std::unique_ptr<viewer::ScanView> view;
+        std::unique_ptr<viewer::MapView> map; // while it is shown
+        bool mapShown = true;
+        std::string mapAddress = OSM_ADDRESS;
         std::string error;
         viewer::CoordinateSystem system; // the scan's own, or the UTM zone the user chose
         int utmZone = 0;                 // 0 for none
         bool utmSouth = false;
-        char address[2048] = {}; // the text field's
+        char address[2048] = {}; // the text fields'
+        char otherMap[2048] = {};
+        char otherCredit[256] = {}; // what the other service wants to be named
+        bool otherMapWrong = false;
         bool byHeight = false;
     };
 }
@@ -80,6 +91,7 @@ namespace
     void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, bool byHeight)
     {
         // The old scan's memory is free before the new one asks for its own.
+        viewer.map.reset();
         viewer.view.reset();
         viewer.byHeight = byHeight || !scan->hasColors;
         viewer.system = scan->system;
@@ -90,6 +102,30 @@ namespace
         showAll(viewer);
     }
 
+    bool isPlaced(const Viewer &viewer)
+    {
+        return viewer.view && viewer::isOnEarth(viewer.system, viewer.view->getScan().viewCenter);
+    }
+
+    // Once a frame: the map comes and goes with the scan's place and the user's choice.
+    void updateMap(Viewer &viewer, const rasm::View &view)
+    {
+        if (!viewer.mapShown || !isPlaced(viewer))
+            viewer.map.reset();
+        else if (!viewer.map)
+            viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapAddress);
+        if (viewer.map)
+            viewer.map->update(view);
+    }
+
+    std::string trimSpaces(const char *text)
+    {
+        std::string trimmed = text;
+        trimmed.erase(0, trimmed.find_first_not_of(" \t\r\n"));
+        trimmed.erase(trimmed.find_last_not_of(" \t\r\n") + 1);
+        return trimmed;
+    }
+
     // The field for a web address and its button.
     void drawAddress(Viewer &viewer, viewer::ScanReader &reader)
     {
@@ -97,9 +133,7 @@ namespace
         bool open = ImGui::InputTextWithHint("##address", "https://... of a COPC file", viewer.address, sizeof(viewer.address), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
         open = ImGui::Button("Open") || open;
-        std::string address = viewer.address;
-        address.erase(0, address.find_first_not_of(" \t\r\n"));
-        address.erase(address.find_last_not_of(" \t\r\n") + 1);
+        const std::string address = trimSpaces(viewer.address);
         if (!open || address.empty())
             return;
         viewer.error.clear();
@@ -155,17 +189,64 @@ namespace
             if (chosen)
             {
                 viewer.utmZone = std::clamp(viewer.utmZone, 0, 60);
+                viewer.map.reset();
                 viewer.system = viewer.utmZone > 0 ? viewer::makeUtmSystem(static_cast<uint32_t>(viewer.utmZone), viewer.utmSouth) : viewer::CoordinateSystem();
             }
             if (viewer.utmZone > 0 && !viewer::isOnEarth(viewer.system, scan.viewCenter))
                 ImGui::TextUnformatted("Its positions are not in a UTM zone.");
         }
-        if (!viewer::isOnEarth(viewer.system, scan.viewCenter))
+        if (!isPlaced(viewer))
             return;
         const glm::dvec3 earth = glm::degrees(viewer::toEarth(viewer.system, scan.viewCenter));
         ImGui::Text("%.5f %s, %.5f %s", std::abs(earth.y), earth.y < 0.0 ? "S" : "N", std::abs(earth.x), earth.x < 0.0 ? "W" : "E");
         if (viewer.system.rough)
             ImGui::TextUnformatted("An old system: this can be some hundred metres off.");
+    }
+
+    // Whether there is a map, and whose. Its server learns which part of the Earth is looked at, so the user can turn it off.
+    void drawMapChoice(Viewer &viewer)
+    {
+        ImGui::Checkbox("Map", &viewer.mapShown);
+        if (viewer.map && !viewer.map->getProblem().empty())
+            ImGui::TextWrapped("The map could not be loaded: %s.", viewer.map->getProblem().c_str());
+        if (!ImGui::CollapsingHeader("Map service"))
+            return;
+        std::string address = viewer.mapAddress;
+        if (ImGui::RadioButton("OpenStreetMap", viewer.mapAddress == OSM_ADDRESS))
+            address = OSM_ADDRESS;
+        const float width = 300.0f * ImGui::GetStyle().FontScaleDpi;
+        ImGui::TextUnformatted("Another service:");
+        ImGui::SetNextItemWidth(width);
+        bool use = ImGui::InputTextWithHint("##map", "https://.../{z}/{x}/{y}.png", viewer.otherMap, sizeof(viewer.otherMap), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextWithHint("##credit", "The credit it asks for", viewer.otherCredit, sizeof(viewer.otherCredit));
+        use = ImGui::Button("Use") || use;
+        if (use)
+        {
+            const std::string other = trimSpaces(viewer.otherMap);
+            viewer.otherMapWrong = !viewer::isMapAddress(other);
+            address = viewer.otherMapWrong ? address : other;
+        }
+        if (viewer.otherMapWrong)
+            ImGui::TextWrapped("The address starts with https:// or http://, and has {z}, {x} and {y} where a tile's numbers go.");
+        if (address == viewer.mapAddress)
+            return;
+        viewer.mapAddress = address;
+        viewer.map.reset();
+    }
+
+    // Whose map it is, in the window's corner for as long as it is shown.
+    void drawCredit(const Viewer &viewer)
+    {
+        const ImGuiViewport *window = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.6f);
+        ImGui::Begin("##credit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+        if (viewer.mapAddress != OSM_ADDRESS)
+            ImGui::TextUnformatted(viewer.otherCredit[0] != '\0' ? viewer.otherCredit : ("Map: " + viewer::getServerName(viewer.mapAddress)).c_str());
+        else if (ImGui::TextLink(OSM_CREDIT))
+            viewer::openLink(OSM_CREDIT_PAGE);
+        ImGui::End();
     }
 
     void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
@@ -180,6 +261,8 @@ namespace
         ImGui::Text("%.2f million points", static_cast<double>(scan.pointCount) / 1e6);
         ImGui::Text("%.1f x %.1f x %.1f", scan.size.x, scan.size.y, scan.size.z);
         drawPlace(viewer);
+        if (isPlaced(viewer))
+            drawMapChoice(viewer);
         if (viewer.view->getFailedNodes() > 0)
             ImGui::Text("%u parts of this file could not be read.", viewer.view->getFailedNodes());
         if (viewer.view->isWaiting())
@@ -209,6 +292,8 @@ namespace
 
     void drawUi(Viewer &viewer, viewer::ScanReader &reader)
     {
+        if (viewer.map)
+            drawCredit(viewer);
         if (viewer.view)
             drawScanPanel(viewer, reader);
         float progress = 0.0f;
@@ -238,6 +323,7 @@ int main(int argc, char **argv)
     const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
     args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
     bool byHeight = false;
+    std::string map = args.headless ? "" : OSM_ADDRESS;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
 #if defined(__EMSCRIPTEN__)
     bool triangles = true;
@@ -248,6 +334,13 @@ int main(int argc, char **argv)
     {
         byHeight = byHeight || std::strcmp(argv[i], "--heights") == 0;
         triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
+        if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
+            map = argv[++i];
+    }
+    if (!map.empty() && !viewer::isMapAddress(map))
+    {
+        std::fprintf(stderr, "--map %s: the address needs https:// or http://, and {z}, {x} and {y} where a tile's numbers go.\n", map.c_str());
+        return 1;
     }
 
     rasm::EngineConfig config = {.appName = "RASM Viewer",
@@ -267,7 +360,8 @@ int main(int argc, char **argv)
     if (!engine.running())
         return 1;
 
-    Viewer viewer = {.engine = engine, .scene = engine.createScene(), .material = engine.createMaterial(rasm::MaterialType::POINTS)};
+    Viewer viewer = {.engine = engine, .scene = engine.createScene(), .material = engine.createMaterial(rasm::MaterialType::POINTS), .mapShown = !map.empty()};
+    viewer.mapAddress = map.empty() ? OSM_ADDRESS : map;
     rasm::Material material = engine.getMaterial(viewer.material);
     // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density). As
     // triangles that costs a browser too much, so there it is one, which grows a little more (P57).
@@ -320,11 +414,13 @@ int main(int argc, char **argv)
                     std::fprintf(stderr, "error: the scan's server does not answer\n");
                 }
             }
-            waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete());
+            updateMap(viewer, view);
+            waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete() && (!viewer.map || viewer.map->isComplete()));
             engine.render(&view, 1);
         }
         engine.setUiCallback({});
     }
+    viewer.map.reset();
     viewer.view.reset();
     return failed && args.headless ? 1 : exampleExit(args);
 }
