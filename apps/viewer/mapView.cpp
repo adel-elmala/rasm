@@ -376,6 +376,8 @@ namespace viewer
         const rasm::MaterialHandle materials[1] = {engine.createMaterial(rasm::MaterialType::UNLIT, {textures[0]})};
         const rasm::EntityHandle entities[1] = {engine.createEntity("map tile", meshes[0], materials[0], rasm::Transform{node.center})};
         streamer.setTileContent(node.handle, {.entities = entities, .entityCount = 1, .meshes = meshes, .meshCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 1});
+        node.built = true;
+        node.builtSpacing = ground.getSpacing(node.tile);
         return true;
     }
 
