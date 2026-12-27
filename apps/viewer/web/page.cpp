@@ -25,7 +25,7 @@ namespace viewer
 {
     namespace
     {
-        // The keys of a text field, by KeyboardEvent.code; the letters are "KeyA" to "KeyZ".
+        // F1, which shows RASM's own window, and the keys of a text field, by KeyboardEvent.code; the letters are "KeyA" to "KeyZ".
         struct NamedKey
         {
             const char *name;
@@ -44,6 +44,7 @@ namespace viewer
             {"ArrowRight", rasm::Key::RIGHT},
             {"ArrowUp", rasm::Key::UP},
             {"ArrowDown", rasm::Key::DOWN},
+            {"F1", rasm::Key::F1},
         };
     }
 

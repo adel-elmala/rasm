@@ -18,7 +18,7 @@ In the web page, drop a file on the picture, choose one, or paste an address. A 
 
 The desktop app's sorted copies are in the user's cache folder (`~/Library/Caches/RASM Viewer` on a Mac, `%LOCALAPPDATA%\RASM Viewer` on Windows, `~/.cache/rasm-viewer` on Linux). The viewer keeps 20 GiB of them and deletes the ones used longest ago. You can delete the folder at any time. While it sorts, it needs free disk space of 40 to 50 bytes a point for an aerial scan, and the copy itself.
 
-Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back.
+Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 
 ## Who it is for
 
