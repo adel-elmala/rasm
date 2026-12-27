@@ -405,6 +405,15 @@ namespace viewer
         }
         else
             system.projection = Projection::DEGREES;
+        // A file without a height system has its heights in the unit of its x and y, as a rule.
+        const WktNode *vertical = find(text, {"VERT_CS", "VERTCS", "VERTCRS", "VERTICALCRS"});
+        const WktNode *upAxis = vertical != nullptr ? findChild(*vertical, {"AXIS"}) : nullptr;
+        if (vertical != nullptr)
+            system.heightUnit = getUnit(*vertical, upAxis != nullptr ? getUnit(*upAxis, 1.0) : 1.0);
+        else if (system.projection != Projection::GEOCENTRIC)
+            system.heightUnit = system.unit;
+        if (system.projection == Projection::GEOCENTRIC || !(system.heightUnit > 0.01 && system.heightUnit < 100.0))
+            system.heightUnit = 1.0;
         const double all = system.unit + system.radius + system.flattening + system.meridian + system.falseEasting + system.falseNorthing + system.scale + system.cone +
                            glm::dot(system.datumOffset + system.datumRotation, glm::dvec3(1.0)) + system.datumScale;
         const bool possible = std::isfinite(all) && system.unit > 0.0 && system.radius > 0.0 && system.flattening >= 0.0 && system.flattening < 0.1 && system.scale != 0.0;

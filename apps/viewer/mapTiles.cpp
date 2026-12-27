@@ -91,6 +91,21 @@ namespace viewer
         return EQUATOR_METRES * std::cos(latitude) / static_cast<double>(1u << level);
     }
 
+    std::vector<MapTile> findTilesAround(const glm::dvec2 &earth, double reach, uint32_t maxLevel)
+    {
+        uint32_t level = 1;
+        while (level < maxLevel && getMapTileSize(level + 1, earth.y) >= 2.0 * reach)
+            ++level;
+        const uint32_t count = 1u << level;
+        const glm::dvec2 position = toMap(earth) * static_cast<double>(count) - 0.5;
+        const auto x = static_cast<int64_t>(std::floor(position.x));
+        const auto y = std::clamp<int64_t>(static_cast<int64_t>(std::floor(position.y)), 0, count - 2);
+        std::vector<MapTile> tiles;
+        for (int64_t i = 0; i < 4; ++i)
+            tiles.push_back({.level = level, .x = static_cast<uint32_t>(x + (i & 1) + count) % count, .y = static_cast<uint32_t>(y + (i >> 1))});
+        return tiles;
+    }
+
     bool isMapAddress(const std::string &address)
     {
         return isWebAddress(address) && !getServerName(address).empty() && address.find("{z}") != std::string::npos && address.find("{x}") != std::string::npos &&
@@ -175,9 +190,8 @@ namespace viewer
     {
         tiles.erase(getTileKey(tile));
         failures = 0;
-        service.rounds = 0;
         if (!asked || now >= service.until)
-            service.until = {};
+            service = {};
     }
 
     double ServicePause::getSecondsLeft(Time now, const MapTile &tile) const

@@ -37,6 +37,18 @@ namespace
     }
 }
 
+TEST_CASE("The heights have the unit of the height system, else the one of the map")
+{
+    const auto getHeightUnit = [](const std::string &text)
+    { return viewer::parseCoordinateSystem(text).heightUnit; };
+    const std::string datum = R"(VERT_DATUM["NAVD88",2005])";
+    CHECK(getHeightUnit(OREGON) == doctest::Approx(0.3048));
+    CHECK(getHeightUnit(R"(COMPD_CS["both",)" + OREGON + R"(,VERT_CS["metres",)" + datum + R"(,UNIT["metre",1]]])") == 1.0);
+    CHECK(getHeightUnit(R"(COMPD_CS["both",)" + OREGON + R"(,VERT_CS["feet",)" + datum + R"(,UNIT["US survey foot",0.304800609601219],AXIS["Up",UP]]])") == doctest::Approx(0.304800609601219));
+    CHECK(getHeightUnit(R"(COMPD_CS["both",)" + OREGON + R"(,VERT_CS["none",)" + datum + R"(]])") == 1.0);
+    CHECK(viewer::makeUtmSystem(31, false).heightUnit == 1.0);
+}
+
 TEST_CASE("A coordinate system in WKT 1 takes positions to longitude and latitude and back")
 {
     checkPlace(OREGON, {637000.0, 851000.0, 400.0}, -123.0698310726, 44.0556491241);

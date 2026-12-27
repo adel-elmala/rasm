@@ -96,6 +96,17 @@ TEST_CASE("makeGeoKeyWkt writes a projection whose numbers the keys hold")
     CHECK(contains(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 3857}})), R"(PROJECTION["Mercator_Auxiliary_Sphere"])"));
 }
 
+TEST_CASE("makeGeoKeyWkt says in which unit the heights are")
+{
+    const std::string feet = rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 26910}, {3076, 9001}, {4096, 5703}, {4099, 9003}}));
+    CHECK(feet.rfind(R"(COMPD_CS["NAD83 / UTM zone 10N + height",PROJCS["NAD83 / UTM zone 10N",)", 0) == 0);
+    CHECK(contains(feet, R"(AUTHORITY["EPSG","26910"]],VERT_CS["height",VERT_DATUM["unnamed",2005],UNIT["US survey foot",0.304800609601219],AXIS["Up",UP]]])"));
+    // By the height system's own code.
+    CHECK(contains(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 26910}, {4096, 8228}})), R"(UNIT["foot",0.3048],AXIS["Up",UP]]])"));
+    // Neither says a unit.
+    CHECK_FALSE(contains(rasm::makeGeoKeyWkt(makeRecords({{1024, 1}, {3072, 26910}, {4096, 5103}})), "VERT_CS"));
+}
+
 TEST_CASE("makeGeoKeyWkt tells degrees and Earth-centered coordinates apart")
 {
     CHECK(rasm::makeGeoKeyWkt(makeRecords({{1024, 2}, {2048, 4326}})).rfind("GEOGCS[\"WGS 84\"", 0) == 0);

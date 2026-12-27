@@ -26,6 +26,7 @@ namespace viewer
         Projection                          projection      = Projection::NONE;
         bool                                rough           = false;        // a datum whose offset from WGS 84 is not known: up to some hundred metres off
         double                              unit            = 1.0;          // metres in one of the file's x and y
+        double                              heightUnit      = 1.0;          // metres in one of the heights that toEarth gives
         double                              radius          = 6378137.0;    // the ellipsoid's, at the equator
         double                              flattening      = 1.0 / 298.257223563;
         double                              meridian        = 0.0;          // the central one, in radians from Greenwich
@@ -44,7 +45,7 @@ namespace viewer
     CoordinateSystem                        makeUtmSystem(uint32_t zone, bool south);
 
     bool                                    isConverted(const CoordinateSystem& system);
-    // Longitude and latitude in radians, and the height: over the ellipsoid in metres for GEOCENTRIC, else z as it is.
+    // Longitude and latitude in radians, and the height: over the ellipsoid in metres for GEOCENTRIC, else z as it is, in heightUnit.
     glm::dvec3                              toEarth(const CoordinateSystem& system, const glm::dvec3& position);
     glm::dvec3                              fromEarth(const CoordinateSystem& system, const glm::dvec3& earth);
     // There and back it is the same position: it lies where the projection is good.

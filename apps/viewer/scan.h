@@ -9,6 +9,7 @@
 
 #include "glm/glm.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,8 @@
 
 namespace viewer
 {
+
+    constexpr uint32_t                      GROUND_CELLS    = 32;           // per side of ScanFacts::ground
 
     class PageWorkers; // web/pageWorkers.h
 
@@ -35,6 +38,8 @@ namespace viewer
         double                              viewRadius      = 1.0;
         rasm::ScalarRange                   heights         = {};               // the same, of the heights
         double                              lowest          = 0.0;              // the height with a thousandth of the points under it: a hollow is over it, a stray return is not
+        double                              groundReach     = 1.0;              // from viewCenter to the sides of ground's square, along north and across it
+        std::array<glm::vec3, GROUND_CELLS * GROUND_CELLS> ground;              // each cell's lowest point, from viewCenter: near the ground in most cells. NaN without a point
         CoordinateSystem                    system          = {};               // NONE when its place on Earth is not known
     };
 
@@ -53,7 +58,7 @@ namespace viewer
     };
 
     // Along the scan's up, as ScanFacts::heights: from the view's middle for an Earth-centered scan, else z as the file has it.
-    double                                  getHeight(const ScanFacts& scan, const glm::dvec3& position);
+    inline double                           getHeight(const ScanFacts& scan, const glm::dvec3& position) { return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z; }
 
     // A node's points for the GPU: offsets from the node's centre, and heights in the file's unit.
     struct NodePoints

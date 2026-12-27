@@ -127,7 +127,7 @@ namespace viewer
                 const MapFailure failure = status == 429 ? MapFailure::BUSY : status == 0 && impl->answered ? MapFailure::TILE_ONLY
                                                                                                             : MapFailure::AWAY;
                 impl->pause->fail(now, tile, failure, found[3], fault);
-                images.push_back({.tile = tile, .error = fault, .retryAfter = impl->pause->getSecondsLeft(now, tile)});
+                images.push_back({.tile = tile, .error = fault, .tileOnly = status == 0, .retryAfter = impl->pause->getSecondsLeft(now, tile)});
                 continue;
             }
             impl->answered = true;

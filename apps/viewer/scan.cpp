@@ -53,6 +53,29 @@ namespace viewer
             high = *highest;
         }
 
+        // The lowest point of each cell of a square around the scan, without the stray returns under scan.lowest.
+        void findGround(const rasm::PointCloudData &cloud, Scan &scan)
+        {
+            // A little larger than the scan: the cells at the edge have no points.
+            scan.groundReach = 1.2 * scan.viewRadius;
+            scan.ground.fill(glm::vec3(std::numeric_limits<float>::quiet_NaN()));
+            std::vector<double> lowest(scan.ground.size(), std::numeric_limits<double>::max());
+            const glm::dvec3 east = glm::cross(scan.north, scan.up);
+            for (const glm::dvec3 &position : cloud.positions)
+            {
+                const glm::dvec3 offset = position - scan.viewCenter;
+                const glm::dvec2 cell = (glm::dvec2(glm::dot(offset, east), glm::dot(offset, scan.north)) / scan.groundReach + 1.0) * (0.5 * GROUND_CELLS);
+                const double height = getHeight(scan, position);
+                if (!(cell.x >= 0.0 && cell.y >= 0.0 && cell.x < GROUND_CELLS && cell.y < GROUND_CELLS) || height < scan.lowest)
+                    continue;
+                const size_t index = static_cast<size_t>(cell.y) * GROUND_CELLS + static_cast<size_t>(cell.x);
+                if (height >= lowest[index])
+                    continue;
+                lowest[index] = height;
+                scan.ground[index] = glm::vec3(offset);
+            }
+        }
+
         // What the view needs to know, measured from an even part of the points.
         void measureScan(const rasm::PointCloudData &cloud, const CoordinateSystem &system, Scan &scan)
         {
@@ -96,6 +119,7 @@ namespace viewer
             const auto base = values.begin() + static_cast<ptrdiff_t>(values.size() / 1000);
             std::nth_element(values.begin(), base, values.end());
             scan.lowest = *base;
+            findGround(cloud, scan);
             scan.heights = {.min = static_cast<float>(lowest), .max = static_cast<float>(std::max(highest, lowest + 0.01))};
         }
 
@@ -188,11 +212,6 @@ namespace viewer
             scan.web->setPatient(scan.closing);
             return true;
         }
-    }
-
-    double getHeight(const ScanFacts &scan, const glm::dvec3 &position)
-    {
-        return scan.earthCentered ? glm::dot(position - scan.viewCenter, scan.up) : position.z;
     }
 
     bool openWebScan(const std::string &url, Scan &scan, const std::atomic<bool> &cancel, std::string &reason)

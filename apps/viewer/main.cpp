@@ -28,6 +28,8 @@
 //                          file could not be opened
 //   --heights              color by height, also a file with colors
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
+//   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
+//                          flat without it
 
 namespace
 {
@@ -42,9 +44,31 @@ namespace
     constexpr double SERVER_SECONDS = 30.0;
     // A zone that is only passed on the way to another asks the map's server for nothing.
     constexpr std::chrono::milliseconds ZONE_CHOICE(700);
-    const char *const OSM_ADDRESS = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-    const char *const OSM_CREDIT = "\u00A9 OpenStreetMap contributors";
-    const char *const OSM_CREDIT_PAGE = "https://www.openstreetmap.org/copyright";
+
+    // A service that comes with the viewer.
+    struct KnownService
+    {
+        const char *name;
+        const char *address;
+        const char *credit;
+        const char *creditPage;
+    };
+
+    constexpr KnownService OPEN_STREET_MAP = {"OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "\u00A9 OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"};
+    constexpr KnownService TERRAIN_TILES = {"Terrain Tiles on AWS", "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", "Ground: Terrain Tiles, its sources",
+                                            "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"};
+
+    // The service of the map or of the ground's heights: the known one, or the user's.
+    struct Service
+    {
+        const KnownService &known;
+        bool shown = true;
+        std::string address = known.address;
+        viewer::ServicePause pause = {}; // of this address
+        char other[2048] = {};           // the text fields'
+        char otherCredit[256] = {};      // what the other service wants to be named
+        bool otherWrong = false;
+    };
 
     struct Viewer
     {
@@ -55,17 +79,13 @@ namespace
         std::unique_ptr<viewer::ScanView> view;
         std::unique_ptr<viewer::MapView> map;               // while it is shown
         std::chrono::steady_clock::time_point mapFrom = {}; // no map before: the user may still be choosing a zone
-        bool mapShown = true;
-        std::string mapAddress = OSM_ADDRESS;
-        viewer::ServicePause mapPause; // of this address
+        Service mapService = {.known = OPEN_STREET_MAP};
+        Service terrainService = {.known = TERRAIN_TILES};
         std::string error;
         viewer::CoordinateSystem system; // the scan's own, or the UTM zone the user chose
         int utmZone = 0;                 // 0 for none
         bool utmSouth = false;
-        char address[2048] = {}; // the text fields'
-        char otherMap[2048] = {};
-        char otherCredit[256] = {}; // what the other service wants to be named
-        bool otherMapWrong = false;
+        char address[2048] = {}; // the text field's
         bool byHeight = false;
     };
 }
@@ -115,10 +135,11 @@ namespace
     // Once a frame: the map comes and goes with the scan's place and the user's choice.
     void updateMap(Viewer &viewer, const rasm::View &view)
     {
-        if (!viewer.mapShown || !isPlaced(viewer))
+        if (!viewer.mapService.shown || !isPlaced(viewer))
             viewer.map.reset();
         else if (!viewer.map && std::chrono::steady_clock::now() >= viewer.mapFrom)
-            viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapAddress, viewer.mapPause);
+            viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapService.address, viewer.mapService.pause,
+                                                           viewer.terrainService.shown ? viewer.terrainService.address : "", viewer.terrainService.pause);
         if (viewer.map)
             viewer.map->update(view);
     }
@@ -209,37 +230,74 @@ namespace
             ImGui::TextUnformatted("An old system: this can be some hundred metres off.");
     }
 
-    // Whether there is a map, and whose. Its server learns which part of the Earth is looked at, so the user can turn it off.
-    void drawMapChoice(Viewer &viewer)
+    // Whose the images are. True when the user chose another service, whose address is then in chosen.
+    bool drawService(Service &service, std::string &chosen)
     {
-        ImGui::Checkbox("Map", &viewer.mapShown);
-        if (viewer.map && !viewer.map->getProblem().empty())
-            ImGui::TextWrapped("The map could not be loaded: %s.", viewer.map->getProblem().c_str());
-        if (!ImGui::CollapsingHeader("Map service"))
-            return;
-        std::string address = viewer.mapAddress;
-        if (ImGui::RadioButton("OpenStreetMap", viewer.mapAddress == OSM_ADDRESS))
-            address = OSM_ADDRESS;
+        std::string address = service.address;
+        ImGui::PushID(&service);
+        if (ImGui::RadioButton(service.known.name, address == service.known.address))
+            address = service.known.address;
         const float width = 300.0f * ImGui::GetStyle().FontScaleDpi;
         ImGui::TextUnformatted("Another service:");
         ImGui::SetNextItemWidth(width);
-        bool use = ImGui::InputTextWithHint("##map", "https://.../{z}/{x}/{y}.png", viewer.otherMap, sizeof(viewer.otherMap), ImGuiInputTextFlags_EnterReturnsTrue);
+        bool use = ImGui::InputTextWithHint("##address", "https://.../{z}/{x}/{y}.png", service.other, sizeof(service.other), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SetNextItemWidth(width);
-        ImGui::InputTextWithHint("##credit", "The credit it asks for", viewer.otherCredit, sizeof(viewer.otherCredit));
+        ImGui::InputTextWithHint("##credit", "The credit it asks for", service.otherCredit, sizeof(service.otherCredit));
         use = ImGui::Button("Use") || use;
         if (use)
         {
-            const std::string other = trimSpaces(viewer.otherMap);
-            viewer.otherMapWrong = !viewer::isMapAddress(other);
-            address = viewer.otherMapWrong ? address : other;
+            const std::string other = trimSpaces(service.other);
+            service.otherWrong = !viewer::isMapAddress(other);
+            address = service.otherWrong ? address : other;
         }
-        if (viewer.otherMapWrong)
+        if (service.otherWrong)
             ImGui::TextWrapped("The address starts with https:// or http://, and has {z}, {x} and {y} where a tile's numbers go.");
-        if (address == viewer.mapAddress)
-            return;
-        viewer.mapAddress = address;
+        ImGui::PopID();
+        if (address == service.address)
+            return false;
+        chosen = address;
+        return true;
+    }
+
+    // The map goes first: its threads still use the pause.
+    void changeService(Viewer &viewer, Service &service, const std::string &address)
+    {
         viewer.map.reset();
-        viewer.mapPause = {};
+        service.address = address;
+        service.pause = {};
+    }
+
+    // Whether there is a map, with hills or flat, and whose. The servers learn which part of the Earth is looked at, so the
+    // user can turn each off.
+    void drawMapChoice(Viewer &viewer)
+    {
+        ImGui::Checkbox("Map", &viewer.mapService.shown);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!viewer.mapService.shown);
+        if (ImGui::Checkbox("Terrain", &viewer.terrainService.shown))
+            viewer.map.reset();
+        ImGui::EndDisabled();
+        if (viewer.map && !viewer.map->getProblem().empty())
+            ImGui::TextWrapped("The map could not be loaded: %s.", viewer.map->getProblem().c_str());
+        if (viewer.map && !viewer.map->getGroundProblem().empty())
+            ImGui::TextWrapped("The ground's heights could not be loaded: %s.", viewer.map->getGroundProblem().c_str());
+        std::string address;
+        if (ImGui::CollapsingHeader("Map service") && drawService(viewer.mapService, address))
+            changeService(viewer, viewer.mapService, address);
+        if (ImGui::CollapsingHeader("Terrain service"))
+        {
+            ImGui::TextWrapped("Its images hold the ground's heights in the Terrarium format.");
+            if (drawService(viewer.terrainService, address))
+                changeService(viewer, viewer.terrainService, address);
+        }
+    }
+
+    void drawCreditLine(const Service &service, const char *kind)
+    {
+        if (service.address != service.known.address)
+            ImGui::TextUnformatted(service.otherCredit[0] != '\0' ? service.otherCredit : (kind + viewer::getServerName(service.address)).c_str());
+        else if (ImGui::TextLink(service.known.credit))
+            viewer::openLink(service.known.creditPage);
     }
 
     // Whose map it is, in the window's corner for as long as it is shown.
@@ -249,10 +307,9 @@ namespace
         ImGui::SetNextWindowPos(ImVec2(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.6f);
         ImGui::Begin("##credit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        if (viewer.mapAddress != OSM_ADDRESS)
-            ImGui::TextUnformatted(viewer.otherCredit[0] != '\0' ? viewer.otherCredit : ("Map: " + viewer::getServerName(viewer.mapAddress)).c_str());
-        else if (ImGui::TextLink(OSM_CREDIT))
-            viewer::openLink(OSM_CREDIT_PAGE);
+        drawCreditLine(viewer.mapService, "Map: ");
+        if (viewer.terrainService.shown)
+            drawCreditLine(viewer.terrainService, "Ground: ");
         ImGui::End();
     }
 
@@ -330,7 +387,8 @@ int main(int argc, char **argv)
     const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
     args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
     bool byHeight = false;
-    std::string map = args.headless ? "" : OSM_ADDRESS;
+    std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
+    std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
 #if defined(__EMSCRIPTEN__)
     bool triangles = true;
@@ -343,10 +401,14 @@ int main(int argc, char **argv)
         triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
             map = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
+            terrain = argv[++i];
     }
-    if (!map.empty() && !viewer::isMapAddress(map))
+    for (const std::string &service : {map, terrain})
     {
-        std::fprintf(stderr, "--map %s: the address needs https:// or http://, and {z}, {x} and {y} where a tile's numbers go.\n", map.c_str());
+        if (service.empty() || viewer::isMapAddress(service))
+            continue;
+        std::fprintf(stderr, "%s: the address needs https:// or http://, and {z}, {x} and {y} where a tile's numbers go.\n", service.c_str());
         return 1;
     }
 
@@ -367,8 +429,13 @@ int main(int argc, char **argv)
     if (!engine.running())
         return 1;
 
-    Viewer viewer = {.engine = engine, .scene = engine.createScene(), .material = engine.createMaterial(rasm::MaterialType::POINTS), .mapShown = !map.empty()};
-    viewer.mapAddress = map.empty() ? OSM_ADDRESS : map;
+    Viewer viewer = {.engine = engine, .scene = engine.createScene(), .material = engine.createMaterial(rasm::MaterialType::POINTS)};
+    viewer.mapService.shown = !map.empty();
+    viewer.terrainService.shown = !terrain.empty();
+    if (!map.empty())
+        viewer.mapService.address = map;
+    if (!terrain.empty())
+        viewer.terrainService.address = terrain;
     rasm::Material material = engine.getMaterial(viewer.material);
     // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density). As
     // triangles that costs a browser too much, so there it is one, which grows a little more (P57).
@@ -422,7 +489,14 @@ int main(int argc, char **argv)
                 }
             }
             updateMap(viewer, view);
+            const bool wasWaiting = waiting;
             waiting = waiting && !failed && !(viewer.view && viewer.view->isComplete() && (!viewer.map || viewer.map->isComplete()));
+            // A script's picture with a part of the map missing is no picture to compare.
+            if (args.headless && wasWaiting && !waiting && viewer.map && !(viewer.map->getProblem() + viewer.map->getGroundProblem()).empty())
+            {
+                failed = true;
+                std::fprintf(stderr, "error: the map is not whole: %s%s\n", viewer.map->getProblem().c_str(), viewer.map->getGroundProblem().c_str());
+            }
             engine.render(&view, 1);
         }
         engine.setUiCallback({});

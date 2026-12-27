@@ -62,7 +62,7 @@ namespace viewer
         if (error || folder.empty())
             return {};
         // The number is for what a sort writes: a new one leaves the older copies to trimSortedFiles.
-        const std::string key = "2|" + toUtf8(path) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+        const std::string key = "3|" + toUtf8(path) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
         return toUtf8(folder / (hashText(key) + ENDING));
     }
 
