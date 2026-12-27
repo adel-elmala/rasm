@@ -1,5 +1,6 @@
 #include "mapView.h"
 #include "scan.h"
+#include "scanColors.h"
 #include "scanReader.h"
 #include "scanView.h"
 #include "web/page.h"
@@ -20,13 +21,14 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The RASM viewer (apps/viewer/README.md): open a LAS or LAZ file by dropping it on the window, or by naming it on the
 // command line, and look around in it. A COPC file also opens from a web address.
 //   rasm_viewer [file]     the file, or the web address of a COPC file, first, then the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
-//   --heights              color by height, also a file with colors
+//   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
 //   --map <address>        the map's service: https://.../{z}/{x}/{y}.png. A headless run has no map without it
 //   --terrain <address>    the service of the ground's heights under the map, as Terrarium images. A headless run's map is
 //                          flat without it
@@ -36,7 +38,7 @@ namespace
     constexpr uint32_t WIDTH = 1280;
     constexpr uint32_t HEIGHT = 800;
     constexpr float FIELD_OF_VIEW = 50.0f;
-    // The scan's nodes in GPU memory: about 20 million points. The point pool is a quarter larger, for the ones the GPU
+    // The scan's nodes in GPU memory: 17 million points with colors, intensities and classes, 34 million with none of them. The point pool is a quarter larger, for the ones the GPU
     // still reads after they were dropped. A device with smaller buffers gets a smaller pool, and holds fewer nodes.
     constexpr uint64_t MEMORY_BUDGET = 256ull << 20;
     constexpr uint64_t POINT_UNIT = 8;
@@ -44,6 +46,9 @@ namespace
     constexpr double SERVER_SECONDS = 30.0;
     // A zone that is only passed on the way to another asks the map's server for nothing.
     constexpr std::chrono::milliseconds ZONE_CHOICE(700);
+
+    constexpr rasm::ColormapPreset HEIGHT_COLORS = rasm::ColormapPreset::TURBO;
+    constexpr rasm::ColormapPreset INTENSITY_COLORS = rasm::ColormapPreset::GRAY;
 
     // A service that comes with the viewer.
     struct KnownService
@@ -86,7 +91,8 @@ namespace
         int utmZone = 0;                 // 0 for none
         bool utmSouth = false;
         char address[2048] = {}; // the text field's
-        bool byHeight = false;
+        viewer::ColorMode colorMode = viewer::ColorMode::OWN;
+        rasm::TextureHandle colormaps[static_cast<uint32_t>(viewer::ColorMode::COUNT)] = {}; // by mode, none for OWN
     };
 }
 
@@ -108,17 +114,23 @@ namespace
     void applyColors(const Viewer &viewer)
     {
         rasm::Material material = viewer.engine.getMaterial(viewer.material);
-        material.points.colorMode = viewer.byHeight ? rasm::PointColorMode::SCALAR : rasm::PointColorMode::COLOR;
-        material.points.range = viewer.view->getScan().heights;
+        const viewer::Scan &scan = viewer.view->getScan();
+        const rasm::ScalarRange ranges[] = {{}, scan.heights, scan.intensities, {.min = 0.0f, .max = 255.0f}};
+        constexpr uint32_t SCALARS[] = {0, viewer::HEIGHT_SCALAR, viewer::INTENSITY_SCALAR, viewer::CLASS_SCALAR};
+        const auto mode = static_cast<uint32_t>(viewer.colorMode);
+        material.points.colorMode = viewer.colorMode == viewer::ColorMode::OWN ? rasm::PointColorMode::COLOR : rasm::PointColorMode::SCALAR;
+        material.points.colormap = viewer.colormaps[mode];
+        material.points.range = ranges[mode];
+        material.points.scalar = SCALARS[mode];
         viewer.engine.updateMaterial(viewer.material, material);
     }
 
-    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, bool byHeight)
+    void showScan(Viewer &viewer, std::unique_ptr<viewer::Scan> scan, viewer::ColorMode colorMode)
     {
         // The old scan's memory is free before the new one asks for its own.
         viewer.map.reset();
         viewer.view.reset();
-        viewer.byHeight = byHeight || !scan->hasColors;
+        viewer.colorMode = viewer::hasColorMode(*scan, colorMode) ? colorMode : viewer::getFirstColorMode(*scan);
         viewer.system = scan->system;
         viewer.utmZone = 0;
         const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
@@ -313,6 +325,86 @@ namespace
         ImGui::End();
     }
 
+    // The ways to color the scan, when there is more than one.
+    void drawColorChoice(Viewer &viewer)
+    {
+        const viewer::Scan &scan = viewer.view->getScan();
+        std::vector<viewer::ColorMode> modes;
+        for (const viewer::ColorMode mode : {viewer::ColorMode::OWN, viewer::ColorMode::HEIGHT, viewer::ColorMode::INTENSITY, viewer::ColorMode::CLASS})
+        {
+            if (viewer::hasColorMode(scan, mode))
+                modes.push_back(mode);
+        }
+        for (size_t i = 0; i < modes.size() && modes.size() > 1; ++i)
+        {
+            if (i % 2 != 0)
+                ImGui::SameLine(140.0f * ImGui::GetStyle().FontScaleDpi);
+            if (!ImGui::RadioButton(viewer::getColorModeName(modes[i]), viewer.colorMode == modes[i]) || viewer.colorMode == modes[i])
+                continue;
+            viewer.colorMode = modes[i];
+            applyColors(viewer);
+        }
+    }
+
+    // A range's colors from its low end to its high end, with three of its values below.
+    void drawColorBar(rasm::ColormapPreset colors, const rasm::ScalarRange &range, const char *format)
+    {
+        constexpr int STEPS = 64;
+        constexpr float WIDTH_UNITS = 240.0f;
+        const float scale = ImGui::GetStyle().FontScaleDpi;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 size = ImVec2(WIDTH_UNITS * scale, 14.0f * scale);
+        for (int i = 0; i < STEPS; ++i)
+        {
+            const float left = at.x + size.x * static_cast<float>(i) / STEPS;
+            const float right = at.x + size.x * static_cast<float>(i + 1) / STEPS;
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(left, at.y), ImVec2(right, at.y + size.y), rasm::packVertexColor(viewer::getShownColor(rasm::getColormapColor(colors, (static_cast<float>(i) + 0.5f) / STEPS))));
+        }
+        ImGui::Dummy(size);
+        const float start = ImGui::GetCursorPosX();
+        for (int i = 0; i < 3; ++i)
+        {
+            char text[32];
+            std::snprintf(text, sizeof(text), format, static_cast<double>(range.min + 0.5f * static_cast<float>(i) * (range.max - range.min)));
+            if (i > 0)
+                ImGui::SameLine();
+            ImGui::SetCursorPosX(start + 0.5f * static_cast<float>(i) * (size.x - ImGui::CalcTextSize(text).x));
+            ImGui::TextUnformatted(text);
+        }
+    }
+
+    // What the colors mean, in the window's other lower corner.
+    void drawLegend(const Viewer &viewer)
+    {
+        const viewer::Scan &scan = viewer.view->getScan();
+        const ImGuiViewport *window = ImGui::GetMainViewport();
+        const float scale = ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetNextWindowPos(ImVec2(window->Pos.x + 12.0f * scale, window->Pos.y + window->Size.y - 12.0f * scale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.8f);
+        ImGui::Begin("##legend", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+        const std::string unit = viewer::getHeightUnitName(scan);
+        std::string title = viewer::getColorModeName(viewer.colorMode);
+        if (viewer.colorMode == viewer::ColorMode::HEIGHT)
+            title += (scan.earthCentered ? " over the scan's middle" : "") + (unit.empty() ? "" : " (" + unit + ")");
+        ImGui::TextUnformatted(title.c_str());
+        if (viewer.colorMode == viewer::ColorMode::HEIGHT)
+            drawColorBar(HEIGHT_COLORS, scan.heights, "%.1f");
+        else if (viewer.colorMode == viewer::ColorMode::INTENSITY)
+            drawColorBar(INTENSITY_COLORS, scan.intensities, "%.0f");
+        for (uint32_t c = 0; c < viewer.view->getClasses().size() && viewer.colorMode == viewer::ColorMode::CLASS; ++c)
+        {
+            if (!viewer.view->getClasses().test(c))
+                continue;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float side = ImGui::GetTextLineHeight();
+            ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + side, at.y + side), rasm::packVertexColor(viewer::getShownColor(viewer::getClassColor(c))));
+            ImGui::Dummy(ImVec2(side, side));
+            ImGui::SameLine();
+            ImGui::TextUnformatted(viewer::getClassName(c).c_str());
+        }
+        ImGui::End();
+    }
+
     void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
     {
         const viewer::Scan &scan = viewer.view->getScan();
@@ -333,18 +425,7 @@ namespace
             ImGui::TextUnformatted("The connection was lost. Trying again...");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
-        if (scan.hasColors)
-        {
-            int mode = viewer.byHeight ? 1 : 0;
-            ImGui::RadioButton("Its colors", &mode, 0);
-            ImGui::SameLine();
-            ImGui::RadioButton("Height", &mode, 1);
-            if ((mode == 1) != viewer.byHeight)
-            {
-                viewer.byHeight = mode == 1;
-                applyColors(viewer);
-            }
-        }
+        drawColorChoice(viewer);
         if (ImGui::Button("Show all"))
             showAll(viewer);
         if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
@@ -360,6 +441,8 @@ namespace
             drawCredit(viewer);
         if (viewer.view)
             drawScanPanel(viewer, reader);
+        if (viewer.view && viewer.colorMode != viewer::ColorMode::OWN)
+            drawLegend(viewer);
         float progress = 0.0f;
         if (!reader.getPath().empty() && reader.isSorting(progress))
         {
@@ -386,7 +469,7 @@ int main(int argc, char **argv)
     const std::string address = viewer::startPage();
     const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
     args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
-    bool byHeight = false;
+    viewer::ColorMode colorMode = viewer::ColorMode::OWN;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
@@ -397,12 +480,23 @@ int main(int argc, char **argv)
 #endif
     for (int i = 1; i < argc; ++i)
     {
-        byHeight = byHeight || std::strcmp(argv[i], "--heights") == 0;
         triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
             map = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
             terrain = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--color") == 0)
+        {
+            const std::string how = argv[++i];
+            colorMode = how == "height" ? viewer::ColorMode::HEIGHT : how == "intensity" ? viewer::ColorMode::INTENSITY
+                                                                  : how == "class"       ? viewer::ColorMode::CLASS
+                                                                                         : viewer::ColorMode::COUNT;
+            if (colorMode == viewer::ColorMode::COUNT)
+            {
+                std::fprintf(stderr, "--color %s: height, intensity or class.\n", how.c_str());
+                return 1;
+            }
+        }
     }
     for (const std::string &service : {map, terrain})
     {
@@ -439,8 +533,14 @@ int main(int argc, char **argv)
     rasm::Material material = engine.getMaterial(viewer.material);
     // Three points where one would do: a surface seen from above keeps no gaps (29_point_streaming's --density). As
     // triangles that costs a browser too much, so there it is one, which grows a little more (P57).
-    material.points = {.size = 2.0f, .colormap = engine.createColormap(rasm::ColormapPreset::TURBO), .density = triangles ? 1.0f : 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
+    material.points = {.size = 2.0f, .density = triangles ? 1.0f : 3.0f, .sizeMode = rasm::PointSizeMode::ADAPTIVE, .maxSize = 32.0f};
     engine.updateMaterial(viewer.material, material);
+    viewer.colormaps[static_cast<uint32_t>(viewer::ColorMode::HEIGHT)] = engine.createColormap(HEIGHT_COLORS);
+    viewer.colormaps[static_cast<uint32_t>(viewer::ColorMode::INTENSITY)] = engine.createColormap(INTENSITY_COLORS);
+    glm::vec4 classColors[rasm::COLORMAP_SIZE];
+    for (uint32_t c = 0; c < rasm::COLORMAP_SIZE; ++c)
+        classColors[c] = viewer::getClassColor(c);
+    viewer.colormaps[static_cast<uint32_t>(viewer::ColorMode::CLASS)] = engine.createColormap(classColors, rasm::COLORMAP_SIZE);
     viewer.camera = engine.createCamera({.type = rasm::CameraProjection::Type::PERSPECTIVE,
                                          .perspective{.fovY = FIELD_OF_VIEW, .aspect = static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), .nearZ = 0.1f}},
                                         {});
@@ -474,7 +574,7 @@ int main(int argc, char **argv)
             {
                 failed = scan == nullptr;
                 if (scan)
-                    showScan(viewer, std::move(scan), byHeight);
+                    showScan(viewer, std::move(scan), colorMode);
                 else
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }

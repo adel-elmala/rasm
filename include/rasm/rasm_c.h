@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    35
+#define RASM_C_API_VERSION_MINOR    36
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -340,7 +340,7 @@ typedef struct rasm_renderer_config
     rasm_bool                       ui;
     rasm_anti_aliasing              anti_aliasing;
     uint32_t                        max_bindless_textures;                     /* 1.3: sampled textures at once, 16384 by default, lowered to the device's limit */
-    uint32_t                        geometry_pool_points;                      /* 1.10: point cloud chunks, 8 B units: a point takes 1 (1.5 with colors); lowered to the device's largest buffer */
+    uint32_t                        geometry_pool_points;                      /* 1.10: point cloud chunks, 8 B units: a point takes 1, 0.5 more for its color and for its second scalar; lowered to the device's largest buffer */
     rasm_bool                       compute_points;                            /* 1.11: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics (RASM_TRUE by default) */
     uint32_t                        shader_threads;                            /* 1.13: threads that compile shaders in the background; 0 (the default): half the hardware threads, at most 8. A cold shader cache costs about 100 MB a thread for about 1 s */
     const char*                     shader_pack;                               /* 1.21: rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder; "{target}" in it is the backend's code: spirv, dxil, wgsl or msl. NULL or "": none */
@@ -436,6 +436,7 @@ typedef struct rasm_vector_material
 /* 1.10: colormaps and a POINTS material's style (PointMaterial in C++). */
 #define RASM_COLORMAP_SIZE          256u        /* 1.10: entries of a colormap's texture */
 #define RASM_MAX_POINT_CHUNK_POINTS 65536u      /* 1.10 */
+#define RASM_MAX_POINT_SCALARS      3u          /* 1.36: scalars of a point */
 
 typedef uint32_t                    rasm_colormap_preset;
 enum
@@ -520,6 +521,8 @@ typedef struct rasm_material_desc
     rasm_scalar_colors              glyphs;                                    /* 1.14: GLYPHS only */
     rasm_scalar_colors              vector_colors;                             /* 1.14: VECTOR only: lines with values (rasm_vector_add_data_lines) */
     rasm_blend_method               blend_method;                              /* 1.15: BLEND only; SORTED by default */
+    uint32_t                        reserved;                                  /* not read: an older caller's size counts it as padding */
+    uint32_t                        point_scalar;                              /* 1.36: POINTS colored by SCALAR: which of a point's scalars; 0 by default */
 } rasm_material_desc;
 
 typedef struct rasm_texture_desc
@@ -1338,6 +1341,7 @@ typedef struct rasm_point_cloud_chunk_desc
     const float*                    scalars;
     uint32_t                        count;
     float                           spacing;                                   /* 1.12: between neighbouring points, for an ADAPTIVE size; 0: measured */
+    uint32_t                        scalar_count;                              /* 1.36: scalars for each point, one point after another, 1 to RASM_MAX_POINT_SCALARS; 1 by default */
 } rasm_point_cloud_chunk_desc;
 
 /* 1.12: a chunk entity's share of its points drawn (a fade), and over each octant of its entity's space (x >= 0: 1,
@@ -1974,7 +1978,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_camera_grid(rasm_renderer* render
 /* Added in 1.10: colormaps and point clouds. rasm_create_colormap makes a 256 x 1 colormap from 1 to RASM_COLORMAP_SIZE
  * linear colors, evenly spread, or from a preset; destroy it with rasm_destroy_texture. rasm_build_point_cloud_chunk
  * checks and builds a chunk's data on any thread (16-bit positions in the chunk's box, then a 16-bit scalar, then the
- * colors: 8 B a point, 12 B with colors) in an order whose every prefix is an even sample, so a view draws only the first
+ * colors, then more scalars: 8 B a point, 4 B more with each of the two) in an order whose every prefix is an even sample, so a view draws only the first
  * points of a chunk small on screen; rasm_create_mesh_from_build uploads it. Draw it with a RASM_MATERIAL_TYPE_POINTS
  * material; a pick's feature is the point's index in desc's arrays. */
 RASM_C_API rasm_texture     RASM_CALL rasm_create_colormap(rasm_renderer* renderer, const rasm_vec4* colors, uint32_t count);

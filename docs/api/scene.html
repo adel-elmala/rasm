@@ -936,6 +936,7 @@ constexpr float             MAX_LABEL_REACH         = 12.0f;</pre>
 
 <div class="api" id="PointCloudChunkDesc">
   <pre class="sig">constexpr uint32_t MAX_POINT_CHUNK_POINTS = 1u &lt;&lt; 16;
+constexpr uint32_t MAX_POINT_SCALARS      = 3;
 
 struct PointCloudChunkDesc
 {
@@ -944,6 +945,7 @@ struct PointCloudChunkDesc
     const float*        scalars     = nullptr;
     uint32_t            count       = 0;
     float               spacing     = 0.0f;
+    uint32_t            scalarCount = 1;
 };</pre>
   <div class="body">
     <dl>
@@ -952,6 +954,7 @@ struct PointCloudChunkDesc
       <dt>scalars</dt><dd>A value per point (height, intensity, ...), for a colormap (<code>PointColorMode::SCALAR</code>); null: none. Stored as 16-bit steps of the chunk's range.</dd>
       <dt>count</dt><dd>1 to <code>MAX_POINT_CHUNK_POINTS</code>.</dd>
       <dt>spacing</dt><dd>The distance between neighbouring points, in the chunk's units, which an <code>ADAPTIVE</code> size grows to. 0: measured from the points, as the cell size at which they take half as many cells as there are points (1.2 times the mean spacing of a random sample, 1.4 times a grid's step).</dd>
+      <dt>scalarCount</dt><dd>1 to <code>MAX_POINT_SCALARS</code>: how many scalars each point has. <code>scalars</code> holds them one point after another (height, intensity, class, height, ...), and <a href="materials.html#PointMaterial"><code>PointMaterial::scalar</code></a> picks the one to draw. More than one costs 4 bytes more a point.</dd>
     </dl>
   </div>
 </div>
@@ -959,7 +962,7 @@ struct PointCloudChunkDesc
 <div class="api" id="buildPointCloudChunk">
   <pre class="sig">MeshBuild           buildPointCloudChunk(const PointCloudChunkDesc&amp; desc);</pre>
   <div class="body">
-    <p>Checks the points (a count in range, positions and scalars finite; an error and an invalid build otherwise) and builds the chunk, on any thread: the points in an order whose every prefix is an even sample (a Morton order read in bit-reversed steps), 8 B a point with no colors, 12 B with them. <a href="#createMesh"><code>createMesh</code></a> uploads it into the point pool (<code>RendererConfig::geometryPoolPoints</code>, made with the first chunk). A pick's <code>PickHit::feature</code> is the point's index in <code>desc</code>'s arrays (<code>PICK_HIT_POINT</code>), mapped through the mesh the entity drew; a mesh destroyed before the pick's answer leaves no feature (<code>PICK_HIT_FEATURE</code> cleared). An entity that draws a chunk without a <code>POINTS</code> material draws nothing, with a warning.</p>
+    <p>Checks the points (a count in range, positions and scalars finite; an error and an invalid build otherwise) and builds the chunk, on any thread: the points in an order whose every prefix is an even sample (a Morton order read in bit-reversed steps), 8 B a point, 4 B more with colors and 4 B more with a second scalar. <a href="#createMesh"><code>createMesh</code></a> uploads it into the point pool (<code>RendererConfig::geometryPoolPoints</code>, made with the first chunk). A pick's <code>PickHit::feature</code> is the point's index in <code>desc</code>'s arrays (<code>PICK_HIT_POINT</code>), mapped through the mesh the entity drew; a mesh destroyed before the pick's answer leaves no feature (<code>PICK_HIT_FEATURE</code> cleared). An entity that draws a chunk without a <code>POINTS</code> material draws nothing, with a warning.</p>
     <pre><code>// On a worker thread:
 rasm::MeshBuild build = rasm::buildPointCloudChunk({.positions = points.data(), .scalars = heights.data(), .count = count});
 // Later, on the renderer's thread:
@@ -1146,6 +1149,11 @@ MeshBuild           buildGlyphShape(GlyphShape shape, uint32_t segments = 16);</
   <pre class="sig">TextureHandle               createColormap(const glm::vec4* colors, uint32_t count);
 TextureHandle               createColormap(ColormapPreset preset);</pre>
   <div class="body"><p>Makes a texture of <code>COLORMAP_SIZE</code> entries in its own bindless slot with linear filtering: from 1 to <code>COLORMAP_SIZE</code> linear colors (with alpha), spread evenly from the first entry to the last and interpolated between them, or from a preset. Invalid for no colors or more than <code>COLORMAP_SIZE</code>. Destroy it with <a href="engine.html#destroyTexture"><code>destroyTexture</code></a>; a material that names it loses it.</p></div>
+</div>
+
+<div class="api" id="getColormapColor">
+  <pre class="sig">glm::vec4                   getColormapColor(ColormapPreset preset, float position);</pre>
+  <div class="body"><p>The preset's color at a position from 0 (the range's <code>min</code>) to 1 (its <code>max</code>), linear with alpha 1, to draw a legend. The scene's colors go through the tone map after the colormap, so a legend drawn beside the scene is a little more saturated than it, unless it takes the same curve.</p></div>
 </div>
 
 <div class="api" id="ColormapPreset">

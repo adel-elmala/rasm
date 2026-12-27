@@ -42,13 +42,14 @@ namespace rasm
         PointCloudScalar            scalar          = PointCloudScalar::INTENSITY;
         bool                        zUpToYUp        = false;            // (x, y, z) to (x, z, -y): a projected file's east, north and up to RASM's east, up and south
         bool                        headerOnly      = false;            // no points: only what the file says about itself, which is there at once
+        PointCloudScalar            moreScalars[2]  = {};               // a point's second and third scalar, after scalar; NONE: none
     };
 
     struct PointCloudData
     {
         std::vector<glm::dvec3>     positions;                          // the file's coordinates scaled and offset, as stored: ECEF, or a projection's metres
         std::vector<uint32_t>       colors;                             // RGBA8 sRGB, alpha 255 (packVertexColor); empty for a point format without color
-        std::vector<float>          scalars;                            // PointCloudLoadOptions::scalar; empty for NONE
+        std::vector<float>          scalars;                            // PointCloudLoadOptions::scalar, then its moreScalars that are not NONE, one point after another; empty for NONE
         glm::dvec3                  boundsMin       = glm::dvec3(0.0);
         glm::dvec3                  boundsMax       = glm::dvec3(0.0);
         std::string                 coordinateSystem;                   // OGC WKT: the file's own, or made from its GeoTIFF keys (UTM, or a projection whose numbers they hold), empty without

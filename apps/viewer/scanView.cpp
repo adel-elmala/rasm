@@ -19,7 +19,7 @@ namespace viewer
           reader(*scan)
     {
         const std::vector<rasm::PointCloudNode> &records = scan->nodes;
-        const uint64_t pointBytes = scan->hasColors ? 12 : 8;
+        const uint64_t pointBytes = 8 + (scan->hasColors ? 4 : 0) + (scan->hasIntensities || scan->hasClasses ? 4 : 0);
         nodes.resize(records.size());
         for (uint32_t n = 0; n < records.size(); ++n)
         {
@@ -55,6 +55,7 @@ namespace viewer
         for (ReadNode &job : ready)
         {
             Node &node = nodes[job.node];
+            classes |= job.classes;
             if (job.read == node.failed)
             {
                 node.failed = !job.read;
@@ -120,6 +121,11 @@ namespace viewer
     uint64_t ScanView::getDrawnPoints() const
     {
         return drawnPoints;
+    }
+
+    const PointClasses &ScanView::getClasses() const
+    {
+        return classes;
     }
 
     uint32_t ScanView::getFailedNodes() const

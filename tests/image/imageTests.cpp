@@ -1374,7 +1374,8 @@ namespace
 
     // The point cloud tests' scene: a wavy sheet of 64 K points colored by height through viridis (LOD by prefix keeps
     // part of it), a ball of RGB squares, nine spheres a few pixels wide in metres around a box, which they cut into, and
-    // a pick probe on a sphere and on the sheet's nearest corner point.
+    // a pick probe on a sphere and on the sheet's nearest corner point. The height is the third scalar of a sheet that has
+    // colors too, and in buildPointsLarge the second of one without.
     bool buildPoints(rasm::Engine &engine, const Assets &assets, Content &content)
     {
         std::vector<glm::vec3> sheet;
@@ -1386,13 +1387,14 @@ namespace
                 const float px = static_cast<float>(x) / 255.0f * 6.0f - 3.0f;
                 const float pz = static_cast<float>(z) / 255.0f * 6.0f - 3.0f;
                 sheet.emplace_back(px, 0.25f * std::sin(2.0f * px) * std::cos(1.5f * pz), pz);
-                heights.push_back(sheet.back().y);
+                heights.insert(heights.end(), {px, pz, sheet.back().y});
             }
         }
+        const std::vector<uint32_t> unused(sheet.size(), rasm::packVertexColor(glm::vec4(1.0f)));
         const rasm::TextureHandle viridis = engine.createColormap(rasm::ColormapPreset::VIRIDIS);
-        const rasm::MaterialHandle byHeight = createPointMaterial(engine, {.size = 2.0f, .colorMode = rasm::PointColorMode::SCALAR, .colormap = viridis, .range = {.min = -0.25f, .max = 0.25f}});
+        const rasm::MaterialHandle byHeight = createPointMaterial(engine, {.size = 2.0f, .colorMode = rasm::PointColorMode::SCALAR, .colormap = viridis, .range = {.min = -0.25f, .max = 0.25f}, .scalar = 2});
         const rasm::EntityHandle sheetEntity = addEntity(engine, content, "sheet",
-                                                         engine.createMesh(rasm::buildPointCloudChunk({.positions = sheet.data(), .scalars = heights.data(), .count = static_cast<uint32_t>(sheet.size())})),
+                                                         engine.createMesh(rasm::buildPointCloudChunk({.positions = sheet.data(), .colors = unused.data(), .scalars = heights.data(), .count = static_cast<uint32_t>(sheet.size()), .scalarCount = 3})),
                                                          byHeight, rasm::Transform{glm::vec3(0.0f, 0.0f, -2.0f)});
 
         std::vector<glm::vec3> ball;
@@ -1495,12 +1497,12 @@ namespace
                 const float px = static_cast<float>(x) / 127.0f * 6.0f - 3.0f;
                 const float pz = static_cast<float>(z) / 127.0f * 6.0f - 3.0f;
                 sheet.emplace_back(px, 0.25f * std::sin(2.0f * px) * std::cos(1.5f * pz), pz);
-                heights.push_back(sheet.back().y);
+                heights.insert(heights.end(), {px, sheet.back().y});
             }
         }
         const rasm::TextureHandle viridis = engine.createColormap(rasm::ColormapPreset::VIRIDIS);
-        addEntity(engine, content, "sheet", engine.createMesh(rasm::buildPointCloudChunk({.positions = sheet.data(), .scalars = heights.data(), .count = static_cast<uint32_t>(sheet.size())})),
-                  createPointMaterial(engine, {.size = 5.0f, .colorMode = rasm::PointColorMode::SCALAR, .colormap = viridis, .range = {.min = -0.25f, .max = 0.25f}}),
+        addEntity(engine, content, "sheet", engine.createMesh(rasm::buildPointCloudChunk({.positions = sheet.data(), .scalars = heights.data(), .count = static_cast<uint32_t>(sheet.size()), .scalarCount = 2})),
+                  createPointMaterial(engine, {.size = 5.0f, .colorMode = rasm::PointColorMode::SCALAR, .colormap = viridis, .range = {.min = -0.25f, .max = 0.25f}, .scalar = 1}),
                   rasm::Transform{glm::vec3(0.0f, 0.0f, -2.0f)});
 
         std::vector<glm::vec3> ball;

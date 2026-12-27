@@ -129,29 +129,40 @@ namespace rasm
             spdlog::error("buildPointCloudChunk: a chunk holds 1 to {} points; this one has {}{}.", MAX_POINT_CHUNK_POINTS, desc.count, desc.positions == nullptr ? " and no positions" : "");
             return {};
         }
+        const uint32_t scalarCount = desc.scalars != nullptr ? desc.scalarCount : 0;
+        if (scalarCount > MAX_POINT_SCALARS || (desc.scalars != nullptr && scalarCount == 0))
+        {
+            spdlog::error("buildPointCloudChunk: a point has 1 to {} scalars; these have {}.", MAX_POINT_SCALARS, desc.scalarCount);
+            return {};
+        }
         const uint32_t count = desc.count;
         glm::vec3 boxMin = desc.positions[0];
         glm::vec3 boxMax = desc.positions[0];
-        float scalarMin = 0.0f;
-        float scalarMax = 0.0f;
+        float scalarMin[MAX_POINT_SCALARS] = {};
+        float scalarMax[MAX_POINT_SCALARS] = {};
         for (uint32_t i = 0; i < count; ++i)
         {
             const glm::vec3 &p = desc.positions[i];
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || (desc.scalars != nullptr && !std::isfinite(desc.scalars[i])))
+            bool finite = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+            for (uint32_t s = 0; s < scalarCount; ++s)
+            {
+                const float value = desc.scalars[i * scalarCount + s];
+                finite = finite && std::isfinite(value);
+                scalarMin[s] = i == 0 ? value : std::min(scalarMin[s], value);
+                scalarMax[s] = i == 0 ? value : std::max(scalarMax[s], value);
+            }
+            if (!finite)
             {
                 spdlog::error("buildPointCloudChunk: point {} is not finite.", i);
                 return {};
             }
             boxMin = glm::min(boxMin, p);
             boxMax = glm::max(boxMax, p);
-            if (desc.scalars != nullptr)
-            {
-                scalarMin = i == 0 ? desc.scalars[i] : std::min(scalarMin, desc.scalars[i]);
-                scalarMax = i == 0 ? desc.scalars[i] : std::max(scalarMax, desc.scalars[i]);
-            }
         }
         const glm::vec3 boxStep = (boxMax - boxMin) / QUANTIZATION_STEPS;
-        const float scalarStep = (scalarMax - scalarMin) / QUANTIZATION_STEPS;
+        float scalarStep[MAX_POINT_SCALARS] = {};
+        for (uint32_t s = 0; s < scalarCount; ++s)
+            scalarStep[s] = (scalarMax[s] - scalarMin[s]) / QUANTIZATION_STEPS;
 
         std::vector<uint16_t> quantized(static_cast<size_t>(count) * 3);
         std::vector<uint64_t> codes(count);
@@ -179,28 +190,38 @@ namespace rasm
         }
 
         const bool colors = desc.colors != nullptr;
-        const bool scalars = desc.scalars != nullptr;
         const uint32_t positionWords = gfx::POINT_CHUNK_HEADER_WORDS + 2 * count;
-        const uint32_t words = positionWords + (colors ? (count + 1) / 2 * 2 : 0);
+        const uint32_t evenCount = (count + 1) / 2 * 2;
+        const uint32_t moreWords = positionWords + (colors ? evenCount : 0); // the second and third scalars
+        const uint32_t words = moreWords + (scalarCount > 1 ? 4 + evenCount : 0);
         const gfx::PointChunkHeader header{.boxMin = boxMin,
                                            .pointCount = count,
                                            .boxStep = boxStep,
-                                           .flags = (colors ? gfx::POINT_CHUNK_COLORS : 0u) | (scalars ? gfx::POINT_CHUNK_SCALARS : 0u),
-                                           .scalarMin = scalarMin,
-                                           .scalarStep = scalarStep,
+                                           .flags = (colors ? gfx::POINT_CHUNK_COLORS : 0u) | ((1u << scalarCount) - 1) * gfx::POINT_CHUNK_SCALARS,
+                                           .scalarMin = scalarMin[0],
+                                           .scalarStep = scalarStep[0],
                                            .colorOffset = colors ? positionWords : 0u,
                                            .spacing = desc.spacing > 0.0f && std::isfinite(desc.spacing) ? desc.spacing : measurePointSpacing(desc.positions, count)};
         std::vector<uint32_t> &data = build.data->raw.points;
         data.assign(words, 0u);
         std::memcpy(data.data(), &header, sizeof(header));
+        if (scalarCount > 1)
+        {
+            const float scaling[4] = {scalarMin[1], scalarStep[1], scalarMin[2], scalarStep[2]};
+            std::memcpy(&data[moreWords], scaling, sizeof(scaling));
+        }
         for (uint32_t k = 0; k < count; ++k)
         {
             const uint32_t i = order[k];
-            const uint32_t scalar = scalars ? quantize(desc.scalars[i], scalarMin, scalarStep) : 0u;
+            uint32_t steps[MAX_POINT_SCALARS] = {};
+            for (uint32_t s = 0; s < scalarCount; ++s)
+                steps[s] = quantize(desc.scalars[i * scalarCount + s], scalarMin[s], scalarStep[s]);
             data[gfx::POINT_CHUNK_HEADER_WORDS + 2 * k] = quantized[i * 3] | static_cast<uint32_t>(quantized[i * 3 + 1]) << 16;
-            data[gfx::POINT_CHUNK_HEADER_WORDS + 2 * k + 1] = quantized[i * 3 + 2] | scalar << 16;
+            data[gfx::POINT_CHUNK_HEADER_WORDS + 2 * k + 1] = quantized[i * 3 + 2] | steps[0] << 16;
             if (colors)
                 data[positionWords + k] = desc.colors[i];
+            if (scalarCount > 1)
+                data[moreWords + 4 + k] = steps[1] | steps[2] << 16;
         }
         build.data->raw.pointCount = count;
         return build;

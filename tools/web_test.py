@@ -255,6 +255,7 @@ def main():
     parser.add_argument("--example", default="21_renderer", choices=["21_renderer", "24_map_tiles", "28_point_cloud", "40_web_model", "rasm_viewer"])
     parser.add_argument("--scan", type=pathlib.Path, help="for rasm_viewer: a LAS or LAZ file; without --pick a COPC one")
     parser.add_argument("--pick", action="store_true", help="the page gets the scan as a file the user picked, not from an address")
+    parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
@@ -275,6 +276,8 @@ def main():
     args.max_pixels = (1.5 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
     if viewer != (args.scan is not None):
         sys.exit("rasm_viewer needs --scan, and only it takes one.")
+    if args.color and not viewer:
+        sys.exit("Only rasm_viewer takes --color.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
@@ -285,6 +288,8 @@ def main():
     if viewer:  # the scan lies on a map of map_server.py's, with its hills
         for flag, kind in (("--map", "tiles"), ("--terrain", "heights")):
             flags += [flag, f"http://localhost:{server.server_address[1]}/{kind}/{{z}}/{{x}}/{{y}}.png"]
+        if args.color:
+            flags += ["--color", args.color]
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:

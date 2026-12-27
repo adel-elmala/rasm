@@ -486,8 +486,12 @@ jobs:
           cp build/linux-release/examples/29_point_streaming_scan.las build/web-inputs/scan.las
           python3 tools/map_server.py 8130 &
           curl -s -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused http://localhost:8130/
-          XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
-            --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --terrain "http://localhost:8130/heights/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/rasm_viewer.png"
+          view() {
+            XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
+              --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --terrain "http://localhost:8130/heights/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/$1" "${@:2}"
+          }
+          view rasm_viewer.png
+          view rasm_viewer_intensity.png --color intensity
           kill $!
           cp build/viewer-cache/rasm-viewer/sorted/*.laz build/web-inputs/scan.copc.laz
 
@@ -622,9 +626,9 @@ jobs:
       - name: Open a scan in the viewer's page, from an address and as a file
         if: ${{ !cancelled() }}
         run: |
-          view() { python3 tools/web_test.py --example rasm_viewer --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/rasm_viewer.png "$@"; }
-          view --scan build/web-inputs/scan.copc.laz --out build/web-test/viewer
-          view --scan build/web-inputs/scan.las --pick --out build/web-test/viewer-pick
+          view() { python3 tools/web_test.py --example rasm_viewer --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$1 --out build/web-test/$2 "${@:3}"; }
+          view rasm_viewer.png viewer --scan build/web-inputs/scan.copc.laz
+          view rasm_viewer_intensity.png viewer-pick --scan build/web-inputs/scan.las --pick --color intensity
 
       - name: Draw the page in Chrome with Asyncify
         if: ${{ !cancelled() }}

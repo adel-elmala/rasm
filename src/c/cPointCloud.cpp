@@ -53,7 +53,7 @@ RASM_C_CATCH({})
 rasm_result RASM_CALL rasm_point_cloud_chunk_desc_init(rasm_point_cloud_chunk_desc *desc, uint32_t size)
 try
 {
-    const rasm_point_cloud_chunk_desc defaults = {.size = sizeof(rasm_point_cloud_chunk_desc)};
+    const rasm_point_cloud_chunk_desc defaults = {.size = sizeof(rasm_point_cloud_chunk_desc), .scalar_count = 1};
     return c::initSized(desc, size, c::POINT_CLOUD_CHUNK_DESC_SIZE_1_10, &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
@@ -64,11 +64,11 @@ try
     if (!c::checkPointer(build, __func__, "build"))
         return RASM_ERROR_INVALID_ARGUMENT;
     *build = nullptr;
-    rasm_point_cloud_chunk_desc values = {};
+    rasm_point_cloud_chunk_desc values = {.scalar_count = 1}; // a caller from before 1.36 does not set it
     if (!c::readSized(desc, c::POINT_CLOUD_CHUNK_DESC_SIZE_1_10, &values, sizeof(values), __func__, "desc") || !c::checkPointer(values.positions, __func__, "desc->positions"))
         return RASM_ERROR_INVALID_ARGUMENT;
     MeshBuild made = buildPointCloudChunk(
-        {.positions = reinterpret_cast<const glm::vec3 *>(values.positions), .colors = values.colors, .scalars = values.scalars, .count = values.count, .spacing = values.spacing});
+        {.positions = reinterpret_cast<const glm::vec3 *>(values.positions), .colors = values.colors, .scalars = values.scalars, .count = values.count, .spacing = values.spacing, .scalarCount = values.scalar_count});
     if (!made.isValid())
         return RASM_ERROR_INVALID_ARGUMENT;
     *build = new rasm_mesh_build{std::move(made)};
@@ -203,7 +203,8 @@ try
                                                 .colors = chunk.colors,
                                                 .scalars = chunk.scalars,
                                                 .count = chunk.count,
-                                                .spacing = chunk.spacing};
+                                                .spacing = chunk.spacing,
+                                                .scalar_count = chunk.scalarCount};
     return c::writeSized(desc, c::POINT_CLOUD_CHUNK_DESC_SIZE_1_10, &values, sizeof(values), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT

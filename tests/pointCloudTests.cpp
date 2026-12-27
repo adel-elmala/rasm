@@ -108,6 +108,43 @@ TEST_CASE("a point cloud chunk keeps every point, in 16-bit steps of its box, wi
     }
 }
 
+TEST_CASE("a point keeps up to three scalars, behind its color")
+{
+    std::vector<glm::vec3> positions;
+    std::vector<uint32_t> colors;
+    std::vector<float> three;
+    for (uint32_t i = 0; i < 101; ++i)
+    {
+        const float t = static_cast<float>(i);
+        positions.emplace_back(t, 0.0f, 0.0f);
+        colors.push_back(i);
+        three.insert(three.end(), {t * 0.5f, 3000.0f - t, static_cast<float>(i % 7)});
+    }
+    for (const bool colored : {false, true})
+    {
+        const rasm::MeshBuild build = rasm::buildPointCloudChunk({.positions = positions.data(), .colors = colored ? colors.data() : nullptr, .scalars = three.data(), .count = 101, .scalarCount = 3});
+        REQUIRE(build.isValid());
+        CHECK(getHeader(build).flags == ((colored ? rasm::gfx::POINT_CHUNK_COLORS : 0u) | 7 * rasm::gfx::POINT_CHUNK_SCALARS));
+        const std::vector<uint32_t> &words = build.data->raw.points;
+        const size_t more = rasm::gfx::POINT_CHUNK_HEADER_WORDS + 202 + (colored ? 102 : 0);
+        REQUIRE(words.size() == more + 4 + 102);
+        float scaling[4] = {};
+        std::memcpy(scaling, &words[more], sizeof(scaling));
+        for (uint32_t k = 0; k < 101; ++k)
+        {
+            const uint32_t i = build.data->pointOrder[k];
+            const uint32_t packed = words[more + 4 + k];
+            CHECK(std::abs(decode(build, k).scalar - three[i * 3]) <= 0.001f);
+            CHECK(std::abs(scaling[0] + static_cast<float>(packed & 0xFFFF) * scaling[1] - three[i * 3 + 1]) <= 0.001f);
+            CHECK(std::abs(scaling[2] + static_cast<float>(packed >> 16) * scaling[3] - three[i * 3 + 2]) <= 0.001f);
+        }
+    }
+    const rasm::MeshBuild two = rasm::buildPointCloudChunk({.positions = positions.data(), .scalars = three.data(), .count = 100, .scalarCount = 2});
+    CHECK(getHeader(two).flags == 3 * rasm::gfx::POINT_CHUNK_SCALARS);
+    CHECK_FALSE(rasm::buildPointCloudChunk({.positions = positions.data(), .scalars = three.data(), .count = 10, .scalarCount = 4}).isValid());
+    CHECK_FALSE(rasm::buildPointCloudChunk({.positions = positions.data(), .scalars = three.data(), .count = 10, .scalarCount = 0}).isValid());
+}
+
 TEST_CASE("every prefix of a point cloud chunk's order is an even sample of it")
 {
     const std::vector<glm::vec3> grid = makeGrid();

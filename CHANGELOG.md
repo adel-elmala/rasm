@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer says where a scan is on Earth, in longitude and latitude: from UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered coordinates. For a scan without a system you can choose its UTM zone.
 - The viewer draws a map under the scan: OpenStreetMap's, or that of another service whose tile address you give (`--map`), with its credit in the corner. A button turns it off. The desktop app keeps the images on the disk for as long as the service says.
 - The viewer's map follows the ground: hills from Terrain Tiles on AWS, or from another service of Terrarium images (`--terrain`), moved to fit the scan and shaded. A button makes the map flat.
+- The viewer colors a scan by height, intensity or class, with a legend that names the classes (`--color`).
+- Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.
+- `getColormapColor` (`rasm/colormap.h`): a preset's color at a position, for a legend.
 - A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, the ground's heights, and how to be a good guest of the server.
 - A guide on [map projections](docs/guides/map-projections.html): how the x and y of a scan become a place on Earth, with three labs.
 - `PointCloudData::coordinateSystem` of a LAS file before 1.4 also says in which unit the heights are, when its GeoTIFF keys do.

@@ -983,6 +983,7 @@ if (!engine.loadPointCloud("scans/tile.laz", cloud, {.scalar = rasm::PointCloudS
 struct PointCloudLoadOptions
 {
     PointCloudScalar            scalar          = PointCloudScalar::INTENSITY;
+    PointCloudScalar            moreScalars[2]  = {};
     bool                        zUpToYUp        = false;
     bool                        headerOnly      = false;
 };
@@ -1004,6 +1005,7 @@ struct PointCloudData
   <div class="body">
     <dl>
       <dt>scalar</dt><dd>The value <code>scalars</code> holds for each point, for a colormap: <code>ELEVATION</code> is its height (<var>z</var>, or <var>y</var> with <code>zUpToYUp</code>); <code>NONE</code> leaves <code>scalars</code> empty.</dd>
+      <dt>moreScalars</dt><dd>A point's second and third scalar; <code>NONE</code> (the default) leaves them out. <code>scalars</code> then holds them one point after another, as <a href="scene.html#PointCloudChunkDesc"><code>PointCloudChunkDesc</code></a> takes them: with <code>INTENSITY</code> and <code>{CLASSIFICATION}</code>, point <var>i</var>'s class is <code>scalars[2 * i + 1]</code>.</dd>
       <dt>zUpToYUp</dt><dd>(<var>x</var>, <var>y</var>, <var>z</var>) to (<var>x</var>, <var>z</var>, −<var>y</var>): a projected file's east, north and up to RASM's east, up and south. Leave it off for ECEF.</dd>
       <dt>headerOnly</dt><dd>Reads no points: only what the file says about itself, such as its coordinate system and its number of points. It takes no time, however large the file is.</dd>
       <dt>colors</dt><dd>Empty for a format without color.</dd>
@@ -1028,6 +1030,7 @@ public:
     const std::vector&lt;PointCloudNode&gt;&amp;  getNodes() const;
     CopcRange                           getNodeRange(uint32_t node) const;
     bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData&amp; cloud) const;
+    bool                                readNode(uint32_t node, const PointCloudLoadOptions&amp; options, PointCloudData&amp; cloud) const;
 };
 
 struct CopcInfo
@@ -1059,7 +1062,7 @@ struct CopcSource
       <dt>open, from a source</dt><dd>For a file that is not on the disk, such as one <a href="../guides/point-octree.html#web">on a web server</a>. RASM has no HTTP client: give a <code>CopcSource</code> with the file's <code>size</code>, a <code>name</code> for the log, and <code>read</code>, which fills <code>bytes</code> with <code>size</code> bytes from <code>offset</code>, always inside the file. Return false with a reason in <code>error</code> when it cannot: <code>open</code> and <code>readNode</code> pass the reason on. One read that fails makes <code>open</code> fail, so try again inside <code>read</code> when a connection can come back. <code>size</code> is only what the server claims, so no page of the tree or node of more than 256 MB is read. <code>open</code> asks for the header, the records, the tree (pages that lie close together in one read) and a few nodes, one after another. <code>readNode</code> asks once, for the node's bytes, from the thread that called it, so <b><code>read</code> must be safe on several threads at once</b>. <code>apps/viewer/httpFile.cpp</code> is one, on libcurl.</dd>
       <dt>getNodes</dt><dd><a href="scene.html#PointCloudNode"><code>PointCloudNode</code></a>s, the root first and each node before its children. <code>spacing</code> is the file's own for the node's level, half its parent's. <code>firstPoint</code> is 0, a node can have no points (its children still do), and it can have more than <code>MAX_POINT_CHUNK_POINTS</code>: split those into several chunks.</dd>
       <dt>getNodeRange</dt><dd>Where the node's compressed points are in the file: the bytes <code>readNode</code> asks its source for. A program that cannot wait inside <code>read</code> fetches them first. The size is 0 for a node with no points of its own.</dd>
-      <dt>readNode</dt><dd>The node's points in the file's coordinates, their colors, and the scalar asked for, as <a href="#PointCloudData"><code>PointCloudData</code></a>. Its bounds are those of these points, and its <code>coordinateSystem</code> is empty (<code>CopcInfo</code> has it). Any thread, several at once: about 4 M points a second on each in Release. False, with an error in the log and in <code>cloud.error</code>, for a node found damaged; the others still read. The check covers what LASzip would overrun by much, not every damaged byte (<samp>B61</samp> in the review).</dd>
+      <dt>readNode</dt><dd>The node's points in the file's coordinates, their colors, and the scalar asked for, or up to three with <code>options</code> (<code>headerOnly</code> is not used), as <a href="#PointCloudData"><code>PointCloudData</code></a>. Its bounds are those of these points, and its <code>coordinateSystem</code> is empty (<code>CopcInfo</code> has it). Any thread, several at once: about 4 M points a second on each in Release. False, with an error in the log and in <code>cloud.error</code>, for a node found damaged; the others still read. The check covers what LASzip would overrun by much, not every damaged byte (<samp>B61</samp> in the review).</dd>
       <dt>hasColors</dt><dd>The point format has colors. Many programs write such a format and leave them black.</dd>
     </dl>
     <pre><code>rasm::CopcFile file;

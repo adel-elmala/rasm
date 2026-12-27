@@ -46,7 +46,7 @@
 
 <h2 id="problem"><span class="n">1</span>A cloud bigger than memory</h2>
 
-<p>A point of a scan takes 8 to 12 bytes on the GPU (<a href="point-clouds.html#storage">Storage</a>). A billion points take 10 GB: more than most GPUs have, and the frame could not draw them anyway. The view needs much less. Look at the camera's own picture: a screen of 2 million pixels needs about 2 million points to be closed, wherever they come from.</p>
+<p>A point of a scan takes 8 to 16 bytes on the GPU (<a href="point-clouds.html#storage">Storage</a>). A billion points take 10 GB: more than most GPUs have, and the frame could not draw them anyway. The view needs much less. Look at the camera's own picture: a screen of 2 million pixels needs about 2 million points to be closed, wherever they come from.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="A bar for the whole cloud, much longer than the bar of GPU memory, and a short bar for what one view needs: every point near the camera and few far away.">

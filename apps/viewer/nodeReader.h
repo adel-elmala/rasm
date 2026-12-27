@@ -19,6 +19,7 @@ namespace viewer
     {
         uint32_t                            node            = 0;
         std::vector<rasm::MeshBuild>        chunks;                         // none for a node without points
+        PointClasses                        classes;
         bool                                read            = false;        // false: the file could not give it
     };
 

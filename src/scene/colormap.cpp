@@ -237,6 +237,20 @@ namespace rasm
         }
     }
 
+    glm::vec4 getColormapColor(ColormapPreset preset, float position)
+    {
+        if (preset >= ColormapPreset::COUNT)
+        {
+            spdlog::error("getColormapColor: preset {} is not a ColormapPreset.", static_cast<uint32_t>(preset));
+            return glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+        const auto entry = static_cast<uint32_t>((position > 0.0f ? std::min(position, 1.0f) : 0.0f) * static_cast<float>(COLORMAP_SIZE - 1) + 0.5f);
+        if (preset == ColormapPreset::GRAY)
+            return glm::vec4(glm::vec3(decodeSrgb(static_cast<uint8_t>(entry))), 1.0f);
+        const uint8_t *rgb = PRESET_TABLES[static_cast<uint32_t>(preset)] + entry * 3;
+        return {decodeSrgb(rgb[0]), decodeSrgb(rgb[1]), decodeSrgb(rgb[2]), 1.0f};
+    }
+
     // A 256 x 1 sRGB texture in a bindless slot with linear filtering: a shader reads value t at (t * 255 + 0.5) / 256,
     // so 0 and 1 are the first and last entries' centres.
     TextureHandle Renderer::createColormap(const glm::vec4 *colors, uint32_t count)
@@ -273,18 +287,8 @@ namespace rasm
             return {};
         }
         glm::vec4 colors[COLORMAP_SIZE];
-        const auto table = static_cast<uint32_t>(preset);
         for (uint32_t i = 0; i < COLORMAP_SIZE; ++i)
-        {
-            if (preset == ColormapPreset::GRAY)
-            {
-                const float gray = decodeSrgb(static_cast<uint8_t>(i));
-                colors[i] = glm::vec4(gray, gray, gray, 1.0f);
-                continue;
-            }
-            const uint8_t *rgb = PRESET_TABLES[table] + i * 3;
-            colors[i] = glm::vec4(decodeSrgb(rgb[0]), decodeSrgb(rgb[1]), decodeSrgb(rgb[2]), 1.0f);
-        }
+            colors[i] = getColormapColor(preset, static_cast<float>(i) / static_cast<float>(COLORMAP_SIZE - 1));
         return createColormap(colors, COLORMAP_SIZE);
     }
 }

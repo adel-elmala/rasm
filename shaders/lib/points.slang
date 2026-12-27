@@ -5,7 +5,7 @@
 
 // Point cloud chunks (passes/points.slang, rasm/pointCloud.h). A chunk lives in the point pool (SceneData::pointsPtr,
 // 8 B units) at its GeometryData::vertexOffset: a header of POINT_CHUNK_HEADER_UNITS, a uint2 per point, then the
-// colors, a word each. Its draw's indices are the shared 0, 1, 2, ...: point p is the triangle 3p, 3p + 1, 3p + 2
+// colors, a word each, then the second and third scalars (loadPointScalar). Its draw's indices are the shared 0, 1, 2, ...: point p is the triangle 3p, 3p + 1, 3p + 2
 // (POINT_INDICES), so drawing the first k points draws a prefix of the chunk's order. A triangle a point, not a quad of
 // two: 12-16% faster on an RTX 3060, as the cost is per point (vertices and setup), not per pixel.
 
@@ -17,11 +17,12 @@ static const uint   POINT_SCALAR            = 1 << 3;
 static const uint   POINT_LOG               = 1 << 4;
 static const uint   POINT_CLAMP             = 1 << 5;
 static const uint   POINT_ADAPTIVE          = 1 << 6;
+static const uint   POINT_SCALAR_INDEX_SHIFT = 7;       // two bits: which of the point's scalars
 static const uint   POINT_MAX_SIZE_SHIFT    = 16;       // flags' high 16 bits: an adaptive point's largest diameter, in 1/16 pixels
 static const float  POINT_ADAPTIVE_COVER    = 4.0;      // times an adaptive point's chunk covers its ground (getPointDiameter)
 // PointChunkHeader::flags, and the header's size. Must match rasm::gfx::POINT_CHUNK_*.
 static const uint   POINT_CHUNK_COLORS      = 1 << 0;
-static const uint   POINT_CHUNK_SCALARS     = 1 << 1;
+static const uint   POINT_CHUNK_SCALARS     = 1 << 1;   // and the next two bits for the second and the third
 static const uint   POINT_CHUNK_HEADER_UNITS = 6;
 static const uint   POINT_INDICES           = 3;        // a triangle a point
 static const float  POINT_STEP_SCALE        = 1.0 / 65535.0;
@@ -173,11 +174,27 @@ float getColormapPosition(PointData style, float value)
     return saturate(t);
 }
 
-float getPointColormapPosition(PointData style, PointChunk chunk, uint scalarStep)
+// A point's second (index 1) or third scalar: at the chunk's end, their minimum and step, then a word a point.
+float loadPointScalar(GpuPtr<SceneData> scene, PointChunk chunk, uint base, uint point, uint index)
 {
-    if ((style.flags & POINT_SCALAR) == 0 || (chunk.flags & POINT_CHUNK_SCALARS) == 0 || style.colormap == INVALID_TEXTURE_INDEX)
+    uint colors     = (chunk.flags & POINT_CHUNK_COLORS) != 0 ? (chunk.pointCount + 1) / 2 : 0;
+    uint at         = base + POINT_CHUNK_HEADER_UNITS + chunk.pointCount + colors;
+    float2 scaling  = asfloat((*scene).pointsPtr[at + index - 1]);
+    uint2 pair      = (*scene).pointsPtr[at + 2 + point / 2];
+    uint packed     = (point & 1) != 0 ? pair.y : pair.x;
+    return scaling.x + float(index == 1 ? packed & 0xFFFF : packed >> 16) * scaling.y;
+}
+
+// scalarStep: the first scalar's, from the point's own words.
+float getPointColormapPosition(GpuPtr<SceneData> scene, PointData style, PointChunk chunk, uint base, uint point, uint scalarStep)
+{
+    uint index      = (style.flags >> POINT_SCALAR_INDEX_SHIFT) & 3;
+    if ((style.flags & POINT_SCALAR) == 0 || (chunk.flags & (POINT_CHUNK_SCALARS << index)) == 0 || style.colormap == INVALID_TEXTURE_INDEX)
         return POINT_NO_COLORMAP;
-    return getColormapPosition(style, chunk.scalarMin + float(scalarStep) * chunk.scalarStep);
+    float value     = chunk.scalarMin + float(scalarStep) * chunk.scalarStep;
+    if (index != 0)
+        value       = loadPointScalar(scene, chunk, base, point, index);
+    return getColormapPosition(style, value);
 }
 
 // The colormap texel of position t (getPointColormapPosition): its 256 entries' centres.

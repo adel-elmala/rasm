@@ -206,6 +206,7 @@ namespace rasm::c
         static_assert(RASM_COLORMAP_GRAY + 1 == asNumber(ColormapPreset::COUNT));
         static_assert(RASM_COLORMAP_SIZE == COLORMAP_SIZE);
         static_assert(RASM_MAX_POINT_CHUNK_POINTS == MAX_POINT_CHUNK_POINTS);
+        static_assert(RASM_MAX_POINT_SCALARS == MAX_POINT_SCALARS);
         static_assert(RASM_VECTOR_UNIT_PIXELS == asNumber(VectorUnit::PIXELS));
         static_assert(RASM_VECTOR_UNIT_METRES == asNumber(VectorUnit::METRES));
         static_assert(RASM_VECTOR_FACING_SCREEN == asNumber(VectorFacing::SCREEN));
@@ -846,6 +847,7 @@ namespace rasm::c
         result.vector = toCpp(material.vector);
         result.vector.font = toCpp(material.font);
         result.points = toCpp(material.points);
+        result.points.scalar = material.point_scalar;
         result.glyphs = {.colorMode = static_cast<PointColorMode>(material.glyphs.color_mode), .colormap = toCpp(material.glyphs.colormap), .range = toCpp(material.glyphs.range)};
         result.vector.colorMode = static_cast<PointColorMode>(material.vector_colors.color_mode);
         result.vector.colormap = toCpp(material.vector_colors.colormap);
@@ -876,6 +878,7 @@ namespace rasm::c
         result.glyphs = {.color_mode = asNumber(material.glyphs.colorMode), .colormap = toC(material.glyphs.colormap), .range = toC(material.glyphs.range)};
         result.vector_colors = {.color_mode = asNumber(material.vector.colorMode), .colormap = toC(material.vector.colormap), .range = toC(material.vector.range)};
         result.blend_method = asNumber(material.blendMethod);
+        result.point_scalar = material.points.scalar;
         return result;
     }
 

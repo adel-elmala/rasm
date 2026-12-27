@@ -548,7 +548,7 @@ namespace rasm
                 row.points = {.color = points.color,
                               .size = points.size,
                               .flags = (points.sizeUnit == VectorUnit::METRES ? gfx::POINT_METRES : 0u) | shapes[std::min(static_cast<uint32_t>(points.shape), 2u)] |
-                                       (points.colorMode == PointColorMode::SCALAR ? gfx::POINT_SCALAR : 0u) | (points.sizeMode == PointSizeMode::ADAPTIVE ? gfx::POINT_ADAPTIVE : 0u) | getPointMaxSizeBits(points.maxSize),
+                                       (points.colorMode == PointColorMode::SCALAR ? gfx::POINT_SCALAR : 0u) | (points.sizeMode == PointSizeMode::ADAPTIVE ? gfx::POINT_ADAPTIVE : 0u) | std::min(points.scalar, MAX_POINT_SCALARS) << gfx::POINT_SCALAR_INDEX_SHIFT | getPointMaxSizeBits(points.maxSize),
                               .colormap = engine.getBindlessTextureIndex(points.colormap),
                               .density = std::max(points.density, 0.0f)};
                 writeScalarRange(points.range, row.points);
