@@ -46,6 +46,9 @@ namespace
         rasm::MaterialHandle material;
         std::unique_ptr<viewer::ScanView> view;
         std::string error;
+        viewer::CoordinateSystem system; // the scan's own, or the UTM zone the user chose
+        int utmZone = 0;                 // 0 for none
+        bool utmSouth = false;
         char address[2048] = {}; // the text field's
         bool byHeight = false;
     };
@@ -79,6 +82,8 @@ namespace
         // The old scan's memory is free before the new one asks for its own.
         viewer.view.reset();
         viewer.byHeight = byHeight || !scan->hasColors;
+        viewer.system = scan->system;
+        viewer.utmZone = 0;
         const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
         viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), std::min(MEMORY_BUDGET, poolBytes / 5 * 4));
         applyColors(viewer);
@@ -134,6 +139,35 @@ namespace
         ImGui::End();
     }
 
+    // Where the scan is on Earth. Without a system the viewer knows, the user can say which UTM zone it is in.
+    void drawPlace(Viewer &viewer)
+    {
+        const viewer::Scan &scan = viewer.view->getScan();
+        ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
+        if (!viewer::isConverted(scan.system))
+        {
+            if (!scan.coordinateSystem.empty())
+                ImGui::TextUnformatted("The viewer cannot place it on a map.");
+            ImGui::SetNextItemWidth(90.0f * ImGui::GetStyle().FontScaleDpi);
+            bool chosen = ImGui::InputInt("UTM zone", &viewer.utmZone);
+            ImGui::SameLine();
+            chosen = ImGui::Checkbox("South", &viewer.utmSouth) || chosen;
+            if (chosen)
+            {
+                viewer.utmZone = std::clamp(viewer.utmZone, 0, 60);
+                viewer.system = viewer.utmZone > 0 ? viewer::makeUtmSystem(static_cast<uint32_t>(viewer.utmZone), viewer.utmSouth) : viewer::CoordinateSystem();
+            }
+            if (viewer.utmZone > 0 && !viewer::isOnEarth(viewer.system, scan.viewCenter))
+                ImGui::TextUnformatted("Its positions are not in a UTM zone.");
+        }
+        if (!viewer::isOnEarth(viewer.system, scan.viewCenter))
+            return;
+        const glm::dvec3 earth = glm::degrees(viewer::toEarth(viewer.system, scan.viewCenter));
+        ImGui::Text("%.5f %s, %.5f %s", std::abs(earth.y), earth.y < 0.0 ? "S" : "N", std::abs(earth.x), earth.x < 0.0 ? "W" : "E");
+        if (viewer.system.rough)
+            ImGui::TextUnformatted("An old system: this can be some hundred metres off.");
+    }
+
     void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
     {
         const viewer::Scan &scan = viewer.view->getScan();
@@ -145,7 +179,7 @@ namespace
         ImGui::TextDisabled("%s", scan.format.c_str());
         ImGui::Text("%.2f million points", static_cast<double>(scan.pointCount) / 1e6);
         ImGui::Text("%.1f x %.1f x %.1f", scan.size.x, scan.size.y, scan.size.z);
-        ImGui::TextUnformatted(scan.coordinateSystem.empty() ? "No coordinate system found" : scan.coordinateSystem.c_str());
+        drawPlace(viewer);
         if (viewer.view->getFailedNodes() > 0)
             ImGui::Text("%u parts of this file could not be read.", viewer.view->getFailedNodes());
         if (viewer.view->isWaiting())

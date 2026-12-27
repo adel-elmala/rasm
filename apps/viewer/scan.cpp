@@ -4,7 +4,6 @@
 #include "rasm/copcWriter.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -13,7 +12,6 @@ namespace viewer
 {
     namespace
     {
-        constexpr double EQUATOR_RADIUS = 6378137.0;
         constexpr double POLAR_RADIUS = 6356752.314245;
         // The part of the points left out at each end of the view's box and of the height range.
         constexpr double OUTLIERS = 0.01;
@@ -30,13 +28,6 @@ namespace viewer
         constexpr uint64_t SORTING_MEMORY = 1ull << 30;
         constexpr uint64_t MAX_SORTED_POINTS = UINT64_MAX;
 #endif
-
-        enum class SystemKind
-        {
-            PROJECTED, // or unknown: x and y on a plane, z up
-            GEOCENTRIC,
-            DEGREES,
-        };
     }
 
     namespace
@@ -47,28 +38,6 @@ namespace viewer
             const size_t begin = wkt.find('"');
             const size_t end = begin != std::string::npos ? wkt.find('"', begin + 1) : std::string::npos;
             return end != std::string::npos ? wkt.substr(begin + 1, end - begin - 1) : std::string();
-        }
-
-        bool contains(const std::string &text, const char *part)
-        {
-            return text.find(part) != std::string::npos;
-        }
-
-        // From the keywords of WKT 1 or 2, also of a system inside a compound or a bound one.
-        SystemKind getSystemKind(const std::string &wkt)
-        {
-            std::string text;
-            for (const char c : wkt)
-            {
-                if (std::isspace(static_cast<unsigned char>(c)) == 0)
-                    text.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-            }
-            if (contains(text, "PROJCS[") || contains(text, "PROJCRS[") || contains(text, "PROJECTEDCRS["))
-                return SystemKind::PROJECTED;
-            if (contains(text, "GEOCCS[") || ((contains(text, "GEODCRS[") || contains(text, "GEODETICCRS[")) && contains(text, "CS[CARTESIAN")))
-                return SystemKind::GEOCENTRIC;
-            const bool degrees = contains(text, "GEOGCS[") || contains(text, "GEOGCRS[") || contains(text, "GEOGRAPHICCRS[") || contains(text, "CS[ELLIPSOIDAL");
-            return degrees ? SystemKind::DEGREES : SystemKind::PROJECTED;
         }
 
         // The values without OUTLIERS of them at each end. Reorders them.
@@ -90,7 +59,7 @@ namespace viewer
         }
 
         // What the view needs to know, measured from an even part of the points.
-        void measureScan(const rasm::PointCloudData &cloud, bool geocentric, Scan &scan)
+        void measureScan(const rasm::PointCloudData &cloud, const CoordinateSystem &system, Scan &scan)
         {
             // Many programs write a format with colors and leave them black.
             scan.hasColors = std::any_of(cloud.colors.begin(), cloud.colors.end(), [](uint32_t color)
@@ -111,15 +80,17 @@ namespace viewer
             scan.viewRadius = std::max(0.5 * glm::length(high - low), 0.5);
 
             // Earth-centered coordinates: up is the ellipsoid's normal at the scan, and a height is measured along it.
-            scan.earthCentered = geocentric && glm::length(scan.viewCenter) > 0.5 * POLAR_RADIUS;
+            scan.earthCentered = system.projection == Projection::GEOCENTRIC && system.unit * glm::length(scan.viewCenter) > 0.5 * POLAR_RADIUS;
             if (scan.earthCentered)
             {
-                const glm::dvec3 center = scan.viewCenter;
-                const double equator = EQUATOR_RADIUS * EQUATOR_RADIUS;
-                scan.up = glm::normalize(glm::dvec3(center.x / equator, center.y / equator, center.z / (POLAR_RADIUS * POLAR_RADIUS)));
+                const glm::dvec3 earth = toEarth(system, scan.viewCenter);
+                scan.up = glm::dvec3(std::cos(earth.y) * std::cos(earth.x), std::cos(earth.y) * std::sin(earth.x), std::sin(earth.y));
                 const glm::dvec3 east = glm::cross(glm::dvec3(0.0, 0.0, 1.0), scan.up);
                 scan.north = glm::length(east) > 1e-6 ? glm::cross(scan.up, glm::normalize(east)) : glm::dvec3(1.0, 0.0, 0.0);
             }
+            // Numbers that cannot be a place in the system they name, such as a scanner's own, are on no map.
+            if ((system.projection != Projection::GEOCENTRIC || scan.earthCentered) && isOnEarth(system, scan.viewCenter))
+                scan.system = system;
             values.clear();
             for (const glm::dvec3 &position : cloud.positions)
                 values.push_back(getHeight(scan, position));
@@ -129,12 +100,11 @@ namespace viewer
             scan.heights = {.min = static_cast<float>(lowest), .max = static_cast<float>(std::max(highest, lowest + 0.01))};
         }
 
-        bool isReadable(const std::string &coordinateSystem, SystemKind &kind, std::string &error)
+        bool isReadable(const CoordinateSystem &system, std::string &error)
         {
-            kind = getSystemKind(coordinateSystem);
-            if (kind == SystemKind::DEGREES)
+            if (system.projection == Projection::DEGREES)
                 error = "This file's positions are longitudes and latitudes in degrees, which the viewer does not convert yet.";
-            return kind != SystemKind::DEGREES;
+            return system.projection != Projection::DEGREES;
         }
 
         // Whole levels of the file's tree until there are enough points: a level covers all of the scan, a part of one does not.
@@ -174,8 +144,8 @@ namespace viewer
         bool readCopc(std::unique_ptr<rasm::CopcFile> file, Scan &scan, std::string &error)
         {
             const rasm::CopcInfo &info = file->getInfo();
-            SystemKind kind = SystemKind::PROJECTED;
-            if (!isReadable(info.coordinateSystem, kind, error))
+            const CoordinateSystem system = parseCoordinateSystem(info.coordinateSystem);
+            if (!isReadable(system, error))
                 return false;
             rasm::PointCloudData sample;
             readSample(*file, scan.web.get(), sample);
@@ -195,7 +165,7 @@ namespace viewer
             scan.coordinateSystem = getSystemName(info.coordinateSystem);
             scan.pointCount = info.pointCount;
             scan.nodes = file->getNodes();
-            measureScan(sample, kind == SystemKind::GEOCENTRIC, scan);
+            measureScan(sample, system, scan);
             scan.file = std::move(file);
             return true;
         }
@@ -251,13 +221,12 @@ namespace viewer
 
         // What can be refused is refused before the long work.
         rasm::PointCloudData about;
-        SystemKind kind = SystemKind::PROJECTED;
         if (!rasm::readPointCloudFile(source, about, {.headerOnly = true}))
         {
             error = "This file could not be opened: " + about.error + ".";
             return false;
         }
-        if (!isReadable(about.coordinateSystem, kind, error))
+        if (!isReadable(parseCoordinateSystem(about.coordinateSystem), error))
             return false;
         if (about.pointCount > MAX_SORTED_POINTS)
         {

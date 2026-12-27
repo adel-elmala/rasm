@@ -1,4 +1,5 @@
 #include "assets/lasFormat.h"
+#include "assets/geoKeys.h"
 #include "platform/paths.h"
 
 #include "laszip/laszip_api.h"
@@ -267,6 +268,8 @@ namespace rasm
             }
             evlr += EVLR_HEADER + length;
         }
+        if (records.coordinateSystem.empty())
+            records.coordinateSystem = makeGeoKeyWkt(records.geoKeys);
     }
 
     bool openLasFile(const std::string &path, std::ifstream &file, LasHeader &header, LasRecords &records, std::string &error)

@@ -1,6 +1,7 @@
 // clang-format off
 #pragma once
 
+#include "coordinateSystem.h"
 #include "httpFile.h"
 
 #include "rasm/copcFile.h"
@@ -33,6 +34,7 @@ namespace viewer
         glm::dvec3                          viewCenter      = glm::dvec3(0.0);  // the middle of its points without the outermost ones (a bird, a stray return)
         double                              viewRadius      = 1.0;
         rasm::ScalarRange                   heights         = {};               // the same, of the heights
+        CoordinateSystem                    system          = {};               // NONE when its place on Earth is not known
     };
 
     // A scan as an octree in a file, whose nodes are read when they are needed: a COPC file is one already, on the disk or

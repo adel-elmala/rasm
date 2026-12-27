@@ -232,6 +232,7 @@ target_sources(rasm PRIVATE
     "assets/assetLoader.cpp"
     "assets/fontLoad.cpp"
     "assets/lasFormat.cpp"
+    "assets/geoKeys.cpp"
     "assets/pointCloudLoad.cpp"
     "assets/copcFile.cpp"
     "assets/copcWriter.cpp"

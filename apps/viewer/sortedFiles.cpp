@@ -112,7 +112,8 @@ namespace viewer
         fs::create_directories(folder, error);
         if (error)
             return {};
-        const std::string key = toUtf8(path) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+        // The number is for what a sort writes: a new one leaves the older copies to trimSortedFiles.
+        const std::string key = "2|" + toUtf8(path) + "|" + std::to_string(size) + "|" + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
         char name[17] = {};
         std::snprintf(name, sizeof(name), "%016llx", static_cast<unsigned long long>(hashText(key)));
         return toUtf8(folder / (std::string(name) + ENDING));

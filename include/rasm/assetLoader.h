@@ -51,7 +51,7 @@ namespace rasm
         std::vector<float>          scalars;                            // PointCloudLoadOptions::scalar; empty for NONE
         glm::dvec3                  boundsMin       = glm::dvec3(0.0);
         glm::dvec3                  boundsMax       = glm::dvec3(0.0);
-        std::string                 coordinateSystem;                   // the OGC WKT of its variable length records, empty without
+        std::string                 coordinateSystem;                   // OGC WKT: the file's own, or made from its GeoTIFF keys (UTM, or a projection whose numbers they hold), empty without
         uint64_t                    pointCount      = 0;                // as the file says, also with headerOnly
         uint32_t                    pointFormat     = 0;                // 0 to 10
         uint32_t                    versionMinor    = 0;                // LAS 1.x

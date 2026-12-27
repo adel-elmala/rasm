@@ -126,8 +126,8 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
     - [x] Any other LAS or LAZ file, sorted once into a COPC file on disk (`writeCopcFile`, `D51`).
   - [x] From a URL, a range of bytes at a time (`CopcSource`): a COPC file only.
 - [ ] The map under the cloud:
-  - [ ] The file's coordinates to the map's. RASM reads a file's coordinate system as text and does not convert it, so the viewer needs a library such as PROJ, or a short list of supported systems.
-  - [ ] Map images from a tile URL the user gives, with a disk cache and the source's credit line. RASM has no HTTP client, so this is the viewer's.
+  - [x] The file's coordinates to the map's: UTM and other Transverse Mercator systems, Lambert Conformal Conic, Web Mercator and Earth-centered, without a library (`apps/viewer/coordinateSystem.h`). Older files that name their system only by an EPSG code other than UTM's are `D94`.
+  - [ ] Map images: OpenStreetMap's when the user turns nothing else on, with a field for another service's tile address, a button that turns the map off, and the source's credit always visible (the owner's decision, 2026-12-27). A disk cache keeps them, as OpenStreetMap's tile policy asks. RASM has no HTTP client, so this is the viewer's.
   - [ ] Terrain tiles.
 - [ ] Color by height, class and intensity, with a legend.
 - [ ] Clip box and clip planes in the engine, for points and meshes. Phase 11 builds on them.

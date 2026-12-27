@@ -6,7 +6,7 @@ include(RasmRuntimeDlls)
 # needs WGSL shaders beside it, as the examples' pages do (tools/web_site.py).
 if (EMSCRIPTEN)
     set(memory -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB)
-    add_executable(rasm_viewer main.cpp scan.cpp scanView.cpp webAddress.cpp web/httpFile.cpp web/nodeReader.cpp web/page.cpp
+    add_executable(rasm_viewer main.cpp coordinateSystem.cpp scan.cpp scanView.cpp webAddress.cpp web/httpFile.cpp web/nodeReader.cpp web/page.cpp
                                web/pageWorkers.cpp web/readerMessages.cpp web/scanReader.cpp)
     target_include_directories(rasm_viewer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/examples")
     target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="" RASM_EXAMPLE_BACKEND=3)
@@ -14,7 +14,7 @@ if (EMSCRIPTEN)
     target_link_options(rasm_viewer PRIVATE ${rasm_page_options} --pre-js "${CMAKE_CURRENT_SOURCE_DIR}/web/page.js")
 
     # It blocks, so it needs neither JSPI nor Asyncify.
-    add_executable(rasm_viewer_reader web/reader.cpp scan.cpp webAddress.cpp web/httpFile.cpp web/readerMessages.cpp)
+    add_executable(rasm_viewer_reader web/reader.cpp coordinateSystem.cpp scan.cpp webAddress.cpp web/httpFile.cpp web/readerMessages.cpp)
     target_include_directories(rasm_viewer_reader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     set_target_properties(rasm_viewer_reader PROPERTIES LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/reader.js")
     target_link_options(rasm_viewer_reader PRIVATE ${memory} --no-entry -sENVIRONMENT=worker -lworkerfs.js --pre-js "${CMAKE_CURRENT_SOURCE_DIR}/web/reader.js"
@@ -30,7 +30,7 @@ endif()
 # HTTP, for a scan at a web address: the system's on macOS and Linux (libcurl4-openssl-dev), vcpkg's on Windows.
 find_package(CURL 7.87 REQUIRED)
 
-add_executable(rasm_viewer main.cpp scan.cpp scanReader.cpp scanView.cpp nodeReader.cpp sortedFiles.cpp webAddress.cpp httpFile.cpp)
+add_executable(rasm_viewer main.cpp coordinateSystem.cpp scan.cpp scanReader.cpp scanView.cpp nodeReader.cpp sortedFiles.cpp webAddress.cpp httpFile.cpp)
 target_link_libraries(rasm_viewer PRIVATE rasm::rasm CURL::libcurl)
 target_include_directories(rasm_viewer PRIVATE "${PROJECT_SOURCE_DIR}/examples")
 target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
