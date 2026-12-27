@@ -62,7 +62,7 @@ namespace viewer
         const std::atomic<bool> *cancel = nullptr;
         bool patient = false;
         mutable std::atomic<uint32_t> waiting = 0;
-        mutable std::mutex mutex; // idle and failure
+        mutable std::mutex mutex;         // idle and failure
         mutable std::vector<CURL *> idle; // each keeps its connection
 
         mutable std::string failure;

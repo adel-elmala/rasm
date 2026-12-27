@@ -460,7 +460,9 @@ namespace rasm::rhi
         WGPUDawnCacheDeviceDescriptor cacheDesc = {.chain = {.sType = WGPUSType_DawnCacheDeviceDescriptor}, .loadDataFunction = loadBlob, .storeDataFunction = storeBlob, .functionUserdata = &blobFolder};
         if (!cacheDir.empty())
         {
-            blobFolder = pathFromUtf8(cacheDir) / fmt::format("webgpu-{}-{:04x}-{:04x}", backendType == WGPUBackendType_D3D12 ? "d3d12" : backendType == WGPUBackendType_Metal ? "metal" : "vulkan", vendorID, deviceID);
+            blobFolder = pathFromUtf8(cacheDir) / fmt::format("webgpu-{}-{:04x}-{:04x}", backendType == WGPUBackendType_D3D12 ? "d3d12" : backendType == WGPUBackendType_Metal ? "metal"
+                                                                                                                                                                               : "vulkan",
+                                                              vendorID, deviceID);
             std::error_code error;
             std::filesystem::create_directories(blobFolder, error);
             if (error)

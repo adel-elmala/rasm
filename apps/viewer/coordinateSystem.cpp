@@ -34,7 +34,7 @@ namespace viewer
         // ten metres.
         struct OldDatum
         {
-            const char *name; // a part of it
+            const char *name;     // a part of it
             double parameters[7]; // metres, arc seconds, parts in a million, as TOWGS84 has them
         };
 

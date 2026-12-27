@@ -181,7 +181,8 @@ TEST_CASE("a node with one point left keeps a spacing, so the nodes under it sti
     for (const rasm::PointCloudNode &node : octree.nodes)
     {
         CHECK(node.spacing > 0.0f);
-        const bool leaf = std::all_of(node.children, node.children + 8, [](uint32_t child) { return child == rasm::POINT_NODE_NONE; });
+        const bool leaf = std::all_of(node.children, node.children + 8, [](uint32_t child)
+                                      { return child == rasm::POINT_NODE_NONE; });
         CHECK((node.geometricError > 0.0f) == !leaf);
     }
 }

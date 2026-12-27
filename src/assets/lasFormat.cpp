@@ -441,7 +441,7 @@ namespace rasm
     }
 
     void addLasPoint(PointCloudData &cloud, std::vector<uint16_t> &rgb16, const PointCloudLoadOptions &options, const glm::dvec3 &stored, uint16_t intensity, uint32_t classification,
-                  double gpsTime, uint32_t returnNumber, const uint16_t *rgb)
+                     double gpsTime, uint32_t returnNumber, const uint16_t *rgb)
     {
         const glm::dvec3 position = options.zUpToYUp ? glm::dvec3(stored.x, stored.z, -stored.y) : stored;
         cloud.positions.push_back(position);

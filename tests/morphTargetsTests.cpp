@@ -42,8 +42,7 @@ namespace
                                                       {"bufferView":6,"componentType":5126,"count":12,"type":"SCALAR"},
                                                       {"bufferView":7,"componentType":5126,"count":3,"type":"VEC3"}],
             "meshes":[{"primitives":[{"attributes":{"POSITION":0)" +
-                                             std::string(withNormals ? R"(,"NORMAL":6)" : "") + R"(},"targets":[{"POSITION":1,"NORMAL":2},{"POSITION":3}]}],"weights":[0.25,0.75])" +
-                                             meshExtras + R"(}],
+                                             std::string(withNormals ? R"(,"NORMAL":6)" : "") + R"(},"targets":[{"POSITION":1,"NORMAL":2},{"POSITION":3}]}],"weights":[0.25,0.75])" + meshExtras + R"(}],
             "nodes":[{"mesh":0,"translation":[1,2,3])" +
                                              nodeWeights + R"(}],
             "scenes":[{"nodes":[0]}])" + std::string(withClip ? R"(,
