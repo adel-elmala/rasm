@@ -3,6 +3,7 @@
 
 #include "glm/glm.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -34,10 +35,31 @@ namespace viewer
     std::string                             getTileAddress(const std::string& address, const MapTile& tile);
     // The server's name, without a key that the rest of the address can hold.
     std::string                             getServerName(const std::string& address);
-    // How many seconds an answer with this Cache-Control header may be used for: a week when it does not say.
-    int64_t                                 getFreshSeconds(const std::string& cacheControl);
-    // PNG or JPEG, the ones the viewer reads.
-    bool                                    isMapImage(const char* bytes, size_t size);
+    // How many seconds an answer with these Cache-Control and Age headers may still be used for: a week when they do not say.
+    int64_t                                 getFreshSeconds(const std::string& cacheControl, const std::string& age);
+    // Why a server's answer is no image that the viewer can use, a part of a sentence. Empty when it is one: a whole PNG or
+    // JPEG of at most 1024 x 1024 pixels, so a small file cannot fill the memory.
+    std::string                             findImageFault(const char* bytes, size_t size);
+
+    // When a service that failed may be asked again: after 15 seconds, then twice as long each time, at most 10 minutes, or
+    // as long as it said.
+    class ServicePause
+    {
+    public:
+        using Time = std::chrono::steady_clock::time_point;
+
+        // busy: the server itself asked for fewer requests. retryAfter: the seconds it named, 0 for none.
+        void                                fail(Time now, bool busy, int64_t retryAfter);
+        // An answer that was still on its way ends the pause, unless the server asked for it.
+        void                                succeed(Time now);
+        // How many seconds nothing may be asked for, 0 when it may.
+        double                              getSecondsLeft(Time now) const;
+
+    private:
+        Time                                until           = {};
+        uint32_t                            failures        = 0;            // in a row
+        bool                                asked           = false;        // for by the server
+    };
 
 }
 // clang-format on

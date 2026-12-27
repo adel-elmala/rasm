@@ -1,5 +1,6 @@
 #include "mapImages.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <emscripten/em_js.h>
@@ -18,17 +19,23 @@ EM_JS(void, closeMapImages, (int id), {
     Module.mapImages[id].stop.abort();
     Module.mapImages[id] = null;
 });
-EM_JS(void, fetchMapImage, (int id, int number, const char* url), {
+EM_JS(void, fetchMapImage, (int id, int number, const char* url, int maxBytes), {
     const {stop, done} = Module.mapImages[id];
     fetch(UTF8ToString(url), {signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)])}).then(async (answer) => {
-        done.push({number, status: answer.status, bytes: new Uint8Array(await answer.arrayBuffer())});
-    }).catch(() => done.push({number, status: 0, bytes: new Uint8Array(0)}));
+        const retryAfter = parseInt(answer.headers.get("Retry-After")) || 0;
+        const tooLarge = Number(answer.headers.get("Content-Length")) > maxBytes;
+        if (tooLarge) answer.body.cancel();
+        const bytes = new Uint8Array(tooLarge ? 0 : await answer.arrayBuffer());
+        const kept = bytes.length <= maxBytes;
+        done.push({number, status: tooLarge || !kept ? -1 : answer.status, retryAfter, bytes: kept ? bytes : new Uint8Array(0)});
+    }).catch(() => done.push({number, status: 0, retryAfter: 0, bytes: new Uint8Array(0)}));
 });
-// The next image that came: its number, the answer's status, 0 without one, and its size. 0 when there is none.
+// The next image that came: its number, the answer's status, 0 without one and -1 when it is too large, its size, and the
+// seconds after which the server wants to be asked again. 0 when there is none.
 EM_JS(int, findMapImage, (int id, int* out), {
     const image = Module.mapImages[id].done[0];
     if (!image) return 0;
-    HEAP32.set([image.number, image.status, image.bytes.length], out >> 2);
+    HEAP32.set([image.number, image.status, image.bytes.length, image.retryAfter], out >> 2);
     return 1;
 });
 EM_JS(void, takeMapImage, (int id, char* bytes), { HEAPU8.set(Module.mapImages[id].done.shift().bytes, bytes); });
@@ -40,6 +47,7 @@ namespace viewer
     {
         // The page's memory holds an image as a file until loadTexture has read it: far fewer than this are asked for at once.
         constexpr uint32_t KEPT_FILES = 64;
+        constexpr int MAX_IMAGE_BYTES = 8 << 20;
     }
 
     struct MapImages::Impl
@@ -48,6 +56,9 @@ namespace viewer
         int id = 0;
         std::vector<MapTile> tiles; // by number
         std::vector<std::string> files;
+        std::vector<MapImage> failed; // at once, while the service is left alone
+        ServicePause pause;
+        std::string failure; // that began the pause
     };
 
     namespace
@@ -55,16 +66,16 @@ namespace viewer
         // Every map's files have names of their own: a texture that is loaded is found again by its path.
         uint32_t fileCount = 0;
 
-        std::string describeFailure(int status, bool isImage)
+        std::string describeFailure(int status)
         {
+            if (status < 0)
+                return "the server's image is too large";
             if (status == 0)
                 return "the connection failed, or the server does not let web pages read its images (CORS)";
             if (status == 404 || status == 410 || status == 204)
                 return "the server has no such image";
             if (status == 401 || status == 403)
                 return "the server does not give its images to this page (error " + std::to_string(status) + ")";
-            if (status == 200 && !isImage)
-                return "the server's answer is not a PNG or JPEG image";
             return "the server answered with error " + std::to_string(status);
         }
     }
@@ -84,24 +95,40 @@ namespace viewer
 
     void MapImages::request(const MapTile &tile)
     {
-        fetchMapImage(impl->id, static_cast<int>(impl->tiles.size()), getTileAddress(impl->address, tile).c_str());
+        const double pauseLeft = impl->pause.getSecondsLeft(std::chrono::steady_clock::now());
+        if (pauseLeft > 0.0)
+        {
+            impl->failed.push_back({.tile = tile, .error = impl->failure, .retryAfter = pauseLeft});
+            return;
+        }
+        fetchMapImage(impl->id, static_cast<int>(impl->tiles.size()), getTileAddress(impl->address, tile).c_str(), MAX_IMAGE_BYTES);
         impl->tiles.push_back(tile);
     }
 
     void MapImages::take(std::vector<MapImage> &images)
     {
         images.clear();
-        int found[3] = {};
+        images.swap(impl->failed);
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        int found[4] = {};
         while (findMapImage(impl->id, found) != 0)
         {
             std::vector<char> bytes(static_cast<size_t>(found[2]));
             takeMapImage(impl->id, bytes.data());
             const MapTile tile = impl->tiles[static_cast<size_t>(found[0])];
             const int status = found[1];
-            const bool isImage = isMapImage(bytes.data(), bytes.size());
-            if (status != 200 || !isImage)
+            const std::string fault = status == 200 ? findImageFault(bytes.data(), bytes.size()) : describeFailure(status);
+            if (status == 0 || status >= 500 || status == 408 || status == 429)
             {
-                images.push_back({.tile = tile, .error = describeFailure(status, isImage), .lasting = status != 0 && status < 500 && status != 408 && status != 429});
+                impl->pause.fail(now, status == 429 || status == 503, found[3]);
+                impl->failure = fault;
+                images.push_back({.tile = tile, .error = fault, .retryAfter = impl->pause.getSecondsLeft(now)});
+                continue;
+            }
+            impl->pause.succeed(now);
+            if (!fault.empty())
+            {
+                images.push_back({.tile = tile, .error = fault, .lasting = true});
                 continue;
             }
             const std::string path = "/map" + std::to_string(fileCount++) + ".png"; // whatever it is: loadTexture looks at its bytes

@@ -13,6 +13,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -39,6 +40,8 @@ namespace
     constexpr uint64_t POINT_UNIT = 8;
     // A run without a window ends when the scan's server is away for this long.
     constexpr double SERVER_SECONDS = 30.0;
+    // A zone that is only passed on the way to another asks the map's server for nothing.
+    constexpr std::chrono::milliseconds ZONE_CHOICE(700);
     const char *const OSM_ADDRESS = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
     const char *const OSM_CREDIT = "\u00A9 OpenStreetMap contributors";
     const char *const OSM_CREDIT_PAGE = "https://www.openstreetmap.org/copyright";
@@ -50,7 +53,8 @@ namespace
         rasm::CameraHandle camera;
         rasm::MaterialHandle material;
         std::unique_ptr<viewer::ScanView> view;
-        std::unique_ptr<viewer::MapView> map; // while it is shown
+        std::unique_ptr<viewer::MapView> map;               // while it is shown
+        std::chrono::steady_clock::time_point mapFrom = {}; // no map before: the user may still be choosing a zone
         bool mapShown = true;
         std::string mapAddress = OSM_ADDRESS;
         std::string error;
@@ -112,7 +116,7 @@ namespace
     {
         if (!viewer.mapShown || !isPlaced(viewer))
             viewer.map.reset();
-        else if (!viewer.map)
+        else if (!viewer.map && std::chrono::steady_clock::now() >= viewer.mapFrom)
             viewer.map = std::make_unique<viewer::MapView>(viewer.engine, viewer.scene, viewer.view->getScan(), viewer.system, viewer.mapAddress);
         if (viewer.map)
             viewer.map->update(view);
@@ -190,6 +194,7 @@ namespace
             {
                 viewer.utmZone = std::clamp(viewer.utmZone, 0, 60);
                 viewer.map.reset();
+                viewer.mapFrom = std::chrono::steady_clock::now() + ZONE_CHOICE;
                 viewer.system = viewer.utmZone > 0 ? viewer::makeUtmSystem(static_cast<uint32_t>(viewer.utmZone), viewer.utmSouth) : viewer::CoordinateSystem();
             }
             if (viewer.utmZone > 0 && !viewer::isOnEarth(viewer.system, scan.viewCenter))

@@ -221,7 +221,7 @@ RASM draws triangles and does not read STEP or other CAD formats: the applicatio
 
 ## Track G: Better guides
 
-**Goal:** a reader who knows C++ but no graphics can learn one idea per page, test it by hand, and trust every number. There are 93 guides, and each has at least one lab. What is missing: about 37 seem to have no worked example in the concept part, none lets readers check themselves, and almost none says what to read first (a text search, 2026-12-24).
+**Goal:** a reader who knows C++ but no graphics can learn one idea per page, test it by hand, and trust every number. There are 94 guides, and each has at least one lab. What is missing: about 37 seem to have no worked example in the concept part, none lets readers check themselves, and almost none says what to read first (a text search, 2026-12-24).
 
 **The bar.** A guide is done when it has all of these:
 

@@ -2,7 +2,9 @@
 
 #include "doctest/doctest.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 namespace
@@ -17,6 +19,32 @@ namespace
         const glm::dvec2 earth = glm::degrees(viewer::fromMap(position));
         CHECK(std::abs(earth.x - longitude) < 1e-10);
         CHECK(std::abs(earth.y - latitude) < 1e-10);
+    }
+
+    std::string toBigEndian(uint32_t value, int count)
+    {
+        std::string bytes;
+        for (int i = count - 1; i >= 0; --i)
+            bytes += static_cast<char>(value >> (8 * i) & 255);
+        return bytes;
+    }
+
+    // Their first and last parts, with nothing in between.
+    std::string makePng(uint32_t width, uint32_t height)
+    {
+        return "\x89PNG\r\n\x1A\n" + toBigEndian(13, 4) + "IHDR" + toBigEndian(width, 4) + toBigEndian(height, 4) + std::string("\x08\x02\0\0\0crc_", 9) + toBigEndian(0, 4) + "IEND\xAE\x42\x60\x82";
+    }
+
+    std::string makeJpeg(uint32_t width, uint32_t height)
+    {
+        const std::string comment = "\xFF\xFE" + toBigEndian(6, 2) + "text";
+        const std::string frame = "\xFF\xC2" + toBigEndian(11, 2) + "\x08" + toBigEndian(height, 2) + toBigEndian(width, 2) + std::string("\x01\x01\x11\0", 4);
+        return "\xFF\xD8" + comment + frame + "\xFF\xD9";
+    }
+
+    std::string findFault(const std::string &file)
+    {
+        return viewer::findImageFault(file.data(), file.size());
     }
 }
 
@@ -59,26 +87,73 @@ TEST_CASE("The server's name is shown without what the address can hold in secre
 TEST_CASE("An image is used for as long as its server says, a week when it does not")
 {
     constexpr int64_t DAY = 24 * 3600;
-    CHECK(viewer::getFreshSeconds("") == 7 * DAY);
-    CHECK(viewer::getFreshSeconds("public") == 7 * DAY);
-    CHECK(viewer::getFreshSeconds("max-age=100, stale-while-revalidate=604800") == 100);
-    CHECK(viewer::getFreshSeconds("Public, Max-Age=200") == 200);
-    CHECK(viewer::getFreshSeconds("s-maxage=5,max-age=300") == 300);
-    CHECK(viewer::getFreshSeconds("s-maxage=5") == 7 * DAY);
-    CHECK(viewer::getFreshSeconds("no-cache, max-age=300") == 0);
-    CHECK(viewer::getFreshSeconds("no-store") == 0);
-    CHECK(viewer::getFreshSeconds("max-age=-1") == 0);
-    CHECK(viewer::getFreshSeconds("max-age=99999999999999999999") == 30 * DAY);
+    CHECK(viewer::getFreshSeconds("", "") == 7 * DAY);
+    CHECK(viewer::getFreshSeconds("public", "") == 7 * DAY);
+    CHECK(viewer::getFreshSeconds("max-age=100, stale-while-revalidate=604800", "") == 100);
+    CHECK(viewer::getFreshSeconds("Public, Max-Age=200", "") == 200);
+    CHECK(viewer::getFreshSeconds("s-maxage=5,max-age=300", "") == 300);
+    CHECK(viewer::getFreshSeconds("s-maxage=5", "") == 7 * DAY);
+    CHECK(viewer::getFreshSeconds("no-cache, max-age=300", "") == 0);
+    CHECK(viewer::getFreshSeconds("no-store", "") == 0);
+    CHECK(viewer::getFreshSeconds("max-age=-1", "") == 0);
+    CHECK(viewer::getFreshSeconds("max-age=99999999999999999999", "") == 30 * DAY);
 }
 
-TEST_CASE("Only a PNG or a JPEG is a map's image")
+TEST_CASE("The time that a server between kept an image counts")
 {
-    const std::string png = "\x89PNG\r\n\x1A\n....";
-    const std::string jpeg = "\xFF\xD8\xFF\xE0........";
-    const std::string page = "<!DOCTYPE html>";
-    CHECK(viewer::isMapImage(png.data(), png.size()));
-    CHECK(viewer::isMapImage(jpeg.data(), jpeg.size()));
-    CHECK_FALSE(viewer::isMapImage(page.data(), page.size()));
-    CHECK_FALSE(viewer::isMapImage(png.data(), 4));
-    CHECK_FALSE(viewer::isMapImage(nullptr, 0));
+    CHECK(viewer::getFreshSeconds("max-age=300", "100") == 200);
+    CHECK(viewer::getFreshSeconds("max-age=300", "400") == 0);
+    CHECK(viewer::getFreshSeconds("max-age=300", "-5") == 300);
+}
+
+TEST_CASE("Only a whole PNG or JPEG of a usual size is a map's image")
+{
+    CHECK(findFault(makePng(256, 256)).empty());
+    CHECK(findFault(makePng(1024, 1024)).empty());
+    CHECK(findFault(makeJpeg(512, 256)).empty());
+    CHECK(findFault(makePng(8192, 16)) == "the server's image is too large");
+    CHECK(findFault(makePng(16, 0x01000010)) == "the server's image is too large");
+    CHECK(findFault(makeJpeg(16, 1025)) == "the server's image is too large");
+    CHECK(findFault(makePng(0, 256)) == "the server's image is damaged");
+    for (const std::string &whole : {makePng(256, 256), makeJpeg(256, 256)})
+    {
+        for (size_t size = 8; size + 6 < whole.size(); ++size)
+            CHECK(findFault(whole.substr(0, size)) == "the server's image is damaged");
+    }
+    CHECK(findFault("<!DOCTYPE html>") == "the server's answer is not a PNG or JPEG image");
+    CHECK(findFault("") == "the server's answer is not a PNG or JPEG image");
+}
+
+TEST_CASE("A service that fails is asked again later and later")
+{
+    const viewer::ServicePause::Time start = std::chrono::steady_clock::now();
+    const std::chrono::seconds second(1);
+    viewer::ServicePause pause;
+    CHECK(pause.getSecondsLeft(start) == 0.0);
+    pause.fail(start, false, 0);
+    pause.fail(start + 1 * second, false, 0); // on its way at the same time
+    CHECK(pause.getSecondsLeft(start + 1 * second) == doctest::Approx(15.0));
+    CHECK(pause.getSecondsLeft(start + 20 * second) == 0.0);
+    pause.fail(start + 20 * second, false, 0);
+    CHECK(pause.getSecondsLeft(start + 20 * second) == doctest::Approx(30.0));
+    for (int i = 1; i < 40; ++i)
+        pause.fail(start + i * 1000 * second, false, 0);
+    CHECK(pause.getSecondsLeft(start + 39000 * second) == doctest::Approx(600.0));
+    pause.succeed(start + 39001 * second);
+    CHECK(pause.getSecondsLeft(start + 39001 * second) == 0.0);
+    pause.fail(start + 39002 * second, false, 0);
+    CHECK(pause.getSecondsLeft(start + 39002 * second) == doctest::Approx(15.0));
+}
+
+TEST_CASE("A pause that the server asked for lasts, whatever else arrives")
+{
+    const viewer::ServicePause::Time start = std::chrono::steady_clock::now();
+    const std::chrono::seconds second(1);
+    viewer::ServicePause pause;
+    pause.fail(start, true, 120);
+    pause.succeed(start + 1 * second);
+    CHECK(pause.getSecondsLeft(start) == doctest::Approx(120.0));
+    pause.succeed(start + 121 * second);
+    pause.fail(start + 122 * second, true, 0);
+    CHECK(pause.getSecondsLeft(start + 122 * second) == doctest::Approx(15.0));
 }

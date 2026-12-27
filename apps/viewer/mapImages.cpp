@@ -64,7 +64,9 @@ namespace viewer
         fs::path folder;
         CURLM *transfers = nullptr;
         std::vector<std::unique_ptr<Transfer>> running;
-        std::mutex mutex; // of the next three
+        ServicePause pause;
+        std::string failure; // that began the pause
+        std::mutex mutex;    // of the next three
         std::deque<MapTile> queue;
         std::vector<MapImage> done;
         bool stopping = false;
@@ -140,8 +142,24 @@ namespace viewer
             return fs::exists(path, error);
         }
 
-        std::string describeFailure(CURLcode code, long status, bool isImage)
+        // The same answer would fail in the same way.
+        bool isLasting(CURLcode code, long status)
         {
+            if (code == CURLE_OK)
+                return status < 500 && status != 408 && status != 429;
+            return code == CURLE_WRITE_ERROR || code == CURLE_TOO_MANY_REDIRECTS || code == CURLE_UNSUPPORTED_PROTOCOL || code == CURLE_PEER_FAILED_VERIFICATION;
+        }
+
+        std::string getHeader(CURL *handle, const char *name)
+        {
+            curl_header *header = nullptr;
+            return curl_easy_header(handle, name, 0, CURLH_HEADER, -1, &header) == CURLHE_OK ? header->value : "";
+        }
+
+        std::string describeFailure(CURLcode code, long status)
+        {
+            if (code == CURLE_WRITE_ERROR) // receive's
+                return "the server's image is too large";
             if (code == CURLE_COULDNT_RESOLVE_HOST)
                 return "the server was not found";
             if (code != CURLE_OK)
@@ -150,8 +168,6 @@ namespace viewer
                 return "the server has no such image";
             if (status == 401 || status == 403)
                 return "the server does not give its images to this program (error " + std::to_string(status) + ")";
-            if (status == 200 && !isImage)
-                return "the server's answer is not a PNG or JPEG image";
             return "the server answered with error " + std::to_string(status);
         }
     }
@@ -164,6 +180,11 @@ namespace viewer
 
     void MapImages::Impl::start(const MapTile &tile)
     {
+        if (folder.empty())
+        {
+            give({.tile = tile, .error = "there is no folder on this computer for its images", .lasting = true});
+            return;
+        }
         const std::string url = getTileAddress(address, tile);
         const fs::path path = folder / (hashText(url) + ENDING);
         std::error_code error;
@@ -173,11 +194,21 @@ namespace viewer
             give({.tile = tile, .path = toUtf8(path)});
             return;
         }
+        const double pauseLeft = pause.getSecondsLeft(std::chrono::steady_clock::now());
+        if (pauseLeft > 0.0)
+        {
+            // An old image is better than none.
+            if (!error)
+                give({.tile = tile, .path = toUtf8(path)});
+            else
+                give({.tile = tile, .error = failure, .retryAfter = pauseLeft});
+            return;
+        }
         auto transfer = std::make_unique<Transfer>(Transfer{.tile = tile, .handle = curl_easy_init(), .path = path});
         CURL *handle = transfer->handle;
         if (handle == nullptr)
         {
-            give({.tile = tile, .error = "there is no memory for a connection"});
+            give({.tile = tile, .error = "there is no memory for a connection", .lasting = true});
             return;
         }
         curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
@@ -206,24 +237,31 @@ namespace viewer
         running.erase(it);
         long status = 0;
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
-        curl_header *cacheControl = nullptr;
-        const bool named = curl_easy_header(handle, "Cache-Control", 0, CURLH_HEADER, -1, &cacheControl) == CURLHE_OK;
-        const int64_t freshSeconds = getFreshSeconds(named ? cacheControl->value : "");
+        curl_off_t retryAfter = 0;
+        curl_easy_getinfo(handle, CURLINFO_RETRY_AFTER, &retryAfter);
+        const int64_t freshSeconds = getFreshSeconds(getHeader(handle, "Cache-Control"), getHeader(handle, "Age"));
 
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        const bool answered = code == CURLE_OK && status == 200;
+        const std::string fault = answered ? findImageFault(transfer->bytes.data(), transfer->bytes.size()) : describeFailure(code, status);
         MapImage image = {.tile = transfer->tile, .path = toUtf8(transfer->path)};
-        const bool isImage = isMapImage(transfer->bytes.data(), transfer->bytes.size());
         std::error_code ignored;
-        if (code == CURLE_OK && status == 200 && isImage)
+        if (isLasting(code, status))
         {
-            if (!writeImage(transfer->path, transfer->bytes, freshSeconds))
-                image = {.tile = transfer->tile, .error = "the image could not be written to the disk"};
+            if (code == CURLE_OK)
+                pause.succeed(now);
+            if (!fault.empty())
+                image = {.tile = transfer->tile, .error = fault, .lasting = true};
+            else if (!writeImage(transfer->path, transfer->bytes, freshSeconds))
+                image = {.tile = transfer->tile, .error = "the image could not be written to the disk", .lasting = true};
         }
         else
         {
-            const bool refused = code == CURLE_OK && status < 500 && status != 408 && status != 429;
+            pause.fail(now, status == 429 || status == 503, retryAfter);
+            failure = fault;
             // An old image is better than none while the server is away.
-            if (refused || !fs::exists(transfer->path, ignored))
-                image = {.tile = transfer->tile, .error = describeFailure(code, status, isImage), .lasting = refused};
+            if (!fs::exists(transfer->path, ignored))
+                image = {.tile = transfer->tile, .error = fault, .retryAfter = pause.getSecondsLeft(now)};
         }
         curl_multi_remove_handle(transfers, handle);
         curl_easy_cleanup(handle);

@@ -485,7 +485,7 @@ jobs:
           build/linux-release/examples/29_point_streaming --points 1000000 --headless --frames 1
           cp build/linux-release/examples/29_point_streaming_scan.las build/web-inputs/scan.las
           python3 tools/map_server.py 8130 &
-          until curl -s -o /dev/null http://localhost:8130/; do sleep 0.1; done
+          curl -s -o /dev/null --retry 50 --retry-delay 1 --retry-connrefused http://localhost:8130/
           XDG_CACHE_HOME="$PWD/build/viewer-cache" build/linux-release/apps/viewer/rasm_viewer "$PWD/build/web-inputs/scan.las" \
             --map "http://localhost:8130/tiles/{z}/{x}/{y}.png" --backend vulkan --triangles --headless --wait-for-loads --no-lods --frames 30 --out "$PWD/build/web-inputs/rasm_viewer.png"
           kill $!

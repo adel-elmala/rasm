@@ -45,12 +45,14 @@ namespace
         return wait(images, 1)[0];
     }
 
-    // The file's text after the PNG's first bytes: "z/x/y #1".
+    constexpr size_t PNG_BYTES = 45; // of the server's empty image
+
+    // The file's text after the PNG's end: "z/x/y #1".
     std::string readImage(const viewer::MapImage &image)
     {
         std::ifstream file(image.path, std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        return bytes.size() > 8 ? bytes.substr(8) : bytes;
+        return bytes.size() > PNG_BYTES ? bytes.substr(PNG_BYTES) : bytes;
     }
 }
 
@@ -104,6 +106,38 @@ TEST_CASE("An image that does not come says why, and whether asking again is of 
     const viewer::MapImage away = get("http://127.0.0.1:9/{z}/{x}/{y}.png", {});
     CHECK(away.error.rfind("the connection failed", 0) == 0);
     CHECK_FALSE(away.lasting);
+}
+
+TEST_CASE("A damaged image and one that is too large are not kept")
+{
+    for (const char *kind : {"cut", "wide", "heavy"})
+    {
+        CAPTURE(kind);
+        for (int i = 0; i < 2; ++i)
+        {
+            const viewer::MapImage image = get(getAddress(kind), {});
+            CHECK(image.path.empty());
+            CHECK(image.lasting);
+            CHECK(image.error == (std::string(kind) == "cut" ? "the server's image is damaged" : "the server's image is too large"));
+        }
+    }
+}
+
+TEST_CASE("A service that asks for a pause gets it")
+{
+    // Only the first request fails: the second would get its image.
+    viewer::MapImages images(getAddress("pause"));
+    images.request({.level = 3});
+    const viewer::MapImage first = wait(images, 1)[0];
+    CHECK(first.error == "the server answered with error 429");
+    CHECK(first.retryAfter == doctest::Approx(40.0).epsilon(0.05));
+    images.request({.level = 3, .x = 1});
+    const viewer::MapImage second = wait(images, 1)[0];
+    CHECK(second.path.empty());
+    CHECK(second.error == first.error);
+    CHECK_FALSE(second.lasting);
+    CHECK(second.retryAfter > 30.0);
+    CHECK(readImage(get(getAddress("pause"), {.level = 3, .x = 1})) == "3/1/0 #1");
 }
 
 TEST_CASE("A map that is closed does not wait for its images")

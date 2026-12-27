@@ -55,7 +55,7 @@ The viewer reads the coordinate system written in the file. It converts the comm
 - The map is for finding your way, not for surveying: it can be a few metres off, and more for a system on an old datum: the viewer says when it can be some hundred metres. Measurements use the file's own coordinates, never the map's.
 - Heights are shown as the file has them, in the file's unit.
 - The map is OpenStreetMap's, or that of another service whose address the user gives, with the credit always visible. It is a flat sheet just below the scan: it does not follow hills.
-- Its images are kept for as long as the service says, a week if it does not, as [OpenStreetMap asks](https://operations.osmfoundation.org/policies/tiles/). Only the images in view are loaded, so there is no map for later use without a connection.
+- Its images are kept for as long as the service says, a week if it does not, as [OpenStreetMap asks](https://operations.osmfoundation.org/policies/tiles/). Only the images in view and the ones right beside them are loaded, so there is no map for later use without a connection.
 
 ## What it leaves out
 

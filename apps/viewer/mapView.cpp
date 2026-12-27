@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iterator>
+#include <string>
+#include <system_error>
 
 namespace viewer
 {
     namespace
     {
-        constexpr uint64_t MEMORY_BUDGET = 128ull << 20; // about 360 images
+        constexpr uint64_t MEMORY_BUDGET = 192ull << 20; // about 540 images
         constexpr uint32_t LOADS_IN_FLIGHT = 12;
         constexpr uint64_t IMAGE_BYTES = MAP_TILE_PIXELS * MAP_TILE_PIXELS * 4 / 3 * 4;
+        // The wanted tiles and all above them, a third more, with room for what an image takes besides its pixels.
+        constexpr size_t MAX_WANTED = MEMORY_BUDGET / IMAGE_BYTES * 2 / 3;
         // A tile's children come in once a pixel of its image is larger than this on the screen, and go below the second
         // number: a map's names are drawn to be read at 1.
         constexpr double REFINE_PIXELS = 1.5;
@@ -21,7 +26,6 @@ namespace viewer
         constexpr double SCAN_RADII = 20.0;
         constexpr double MIN_REACH = 10000.0;
         constexpr double MAX_REACH = 200000.0;
-        constexpr uint32_t RETRY_UPDATES = 600;
         constexpr size_t MAX_NODES = 8192;
     }
 
@@ -73,7 +77,7 @@ namespace viewer
 
     MapView::MapView(rasm::Engine &engine, rasm::SceneHandle scene, const ScanFacts &scan, const CoordinateSystem &newSystem, const std::string &address)
         : engine(engine), system(newSystem), up(scan.up), height(getSheetHeight(scan, system)),
-          streamer(engine, scene, {.memoryBudget = MEMORY_BUDGET, .maxLoadsInFlight = LOADS_IN_FLIGHT, .retryFailedAfter = RETRY_UPDATES}),
+          streamer(engine, scene, {.memoryBudget = MEMORY_BUDGET, .maxLoadsInFlight = LOADS_IN_FLIGHT}),
           images(address)
     {
         const glm::dvec3 earth = toEarth(system, scan.viewCenter);
@@ -86,11 +90,17 @@ namespace viewer
     void MapView::update(const rasm::View &view)
     {
         ++updates;
+        now = std::chrono::steady_clock::now();
         streamer.setViews(&view, 1);
         eye = engine.getCameraTransform(view.camera);
         wanted.clear();
+        unseen.clear();
         for (const MapTile &root : roots)
             visit(root, {});
+        // A parent is drawn in place of its four children until all of them are there. With the ones outside the view the
+        // map stays sharp as the camera turns, but in a large window there is no room for them.
+        if (wanted.size() + unseen.size() <= MAX_WANTED)
+            wanted.insert(wanted.end(), unseen.begin(), unseen.end());
         streamer.update(wanted.data(), static_cast<uint32_t>(wanted.size()));
 
         uint32_t loadCount = 0;
@@ -98,7 +108,7 @@ namespace viewer
         for (uint32_t i = 0; i < loadCount; ++i)
             images.request(nodes.at(nodeOfTile.at(toLoad[i].index)).tile);
         images.take(ready);
-        for (const MapImage &image : ready)
+        for (MapImage &image : ready)
         {
             const auto it = nodes.find(getKey(image.tile));
             if (it == nodes.end() || streamer.getTileState(it->second.handle) != rasm::TileState::REQUESTED)
@@ -106,9 +116,15 @@ namespace viewer
             Node &node = it->second;
             if (!image.path.empty())
             {
-                problem.clear();
-                addContent(node, image.path);
-                continue;
+                if (addContent(node, image.path))
+                {
+                    problem.clear();
+                    continue;
+                }
+                std::error_code ignored;
+                std::filesystem::remove(std::u8string(image.path.begin(), image.path.end()), ignored);
+                image.error = "the server's image is damaged";
+                image.lasting = true;
             }
             // A service has no images below its finest level, which is no problem to tell the user of.
             const bool isRoot = image.tile.level == roots[0].level;
@@ -116,7 +132,7 @@ namespace viewer
                 problem = image.error;
             // Without content its parent is drawn in its place (visit).
             node.failed = true;
-            node.retryAt = image.lasting ? UINT32_MAX : updates + RETRY_UPDATES;
+            node.retryAt = image.lasting ? std::chrono::steady_clock::time_point::max() : now + std::chrono::milliseconds(static_cast<int64_t>(1000.0 * image.retryAfter));
             streamer.setTileContent(node.handle, {});
         }
         complete = loadCount == 0 && streamer.getStats().loading == 0;
@@ -151,9 +167,10 @@ namespace viewer
         node.tile = tile;
         node.center = place(tile, 0.5, 0.5);
         node.onEarth = isOnEarth(system, node.center);
+        // Just inside the tile's edges: 180 degrees east is also 180 degrees west, the other end of a Web Mercator scan's map.
         for (uint32_t i = 0; i < 9 && node.onEarth; ++i)
         {
-            const glm::dvec3 position = place(tile, 0.5 * (i % 3), 0.5 * static_cast<double>(i / 3));
+            const glm::dvec3 position = place(tile, 0.001 + 0.499 * (i % 3), 0.001 + 0.499 * static_cast<double>(i / 3));
             node.onEarth = isOnEarth(system, position);
             node.radius = std::max(node.radius, glm::length(position - node.center));
         }
@@ -170,7 +187,7 @@ namespace viewer
     // Adds the tiles that the view needs of this one: the tile, or its children's.
     void MapView::visit(const MapTile &tile, rasm::TileHandle parent)
     {
-        if (const auto it = nodes.find(getKey(tile)); it != nodes.end() && it->second.failed && updates >= it->second.retryAt)
+        if (const auto it = nodes.find(getKey(tile)); it != nodes.end() && it->second.failed && now >= it->second.retryAt)
             forget(tile);
         Node &node = findNode(tile, parent);
         if (!node.onEarth || node.failed)
@@ -183,11 +200,11 @@ namespace viewer
         for (uint32_t c = 0; c < 4 && refined; ++c)
         {
             const auto child = nodes.find(getKey(getChild(tile, c)));
-            refined = child == nodes.end() || !child->second.failed || updates >= child->second.retryAt;
+            refined = child == nodes.end() || !child->second.failed || now >= child->second.retryAt;
         }
         if (!refined)
         {
-            wanted.push_back(handle);
+            (pixels > 0.0 ? wanted : unseen).push_back(handle);
             return;
         }
         for (uint32_t c = 0; c < 4; ++c)
@@ -225,8 +242,11 @@ namespace viewer
         return pixels * std::sqrt(std::clamp(std::abs(glm::dot(nearest, up)) / distance, MIN_SLOPE, 1.0));
     }
 
-    void MapView::addContent(Node &node, const std::string &path)
+    bool MapView::addContent(Node &node, const std::string &path)
     {
+        const rasm::TextureHandle textures[1] = {engine.loadTexture(path)};
+        if (!textures[0].isValid())
+            return false;
         std::vector<rasm::Vertex> vertices;
         std::vector<uint32_t> indices;
         for (uint32_t j = 0; j <= CELLS; ++j)
@@ -248,11 +268,11 @@ namespace viewer
                 indices.insert(indices.end(), {first, below, first + 1, first + 1, below, below + 1});
             }
         }
-        const rasm::TextureHandle textures[1] = {engine.loadTexture(path)};
         const rasm::MeshHandle meshes[1] = {engine.createMesh(rasm::buildMesh(std::move(vertices), std::move(indices), {}, {.lods = false, .meshlets = false}))};
         const rasm::MaterialHandle materials[1] = {engine.createMaterial(rasm::MaterialType::UNLIT, {textures[0]})};
         const rasm::EntityHandle entities[1] = {engine.createEntity("map tile", meshes[0], materials[0], rasm::Transform{node.center})};
         streamer.setTileContent(node.handle, {.entities = entities, .entityCount = 1, .meshes = meshes, .meshCount = 1, .materials = materials, .materialCount = 1, .textures = textures, .textureCount = 1});
+        return true;
     }
 
     // The tile and all under it, as if they were never visited.

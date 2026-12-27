@@ -6,6 +6,7 @@
 
 #include "rasm/rasm.h"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -41,7 +42,7 @@ namespace viewer
             double                          radius          = 0.0;
             double                          texel           = 0.0;          // the size of an image's pixel, in the file's units
             uint32_t                        lastVisit       = 0;
-            uint32_t                        retryAt         = 0;            // the update that asks again, once it failed
+            std::chrono::steady_clock::time_point retryAt   = {};           // when it is asked for again, once it failed
             bool                            onEarth         = false;        // the scan's coordinate system reaches it
             bool                            failed          = false;
             bool                            refined         = false;
@@ -52,7 +53,8 @@ namespace viewer
         void                                visit(const MapTile& tile, rasm::TileHandle parent);
         bool                                isVisible(const Node& node) const;
         double                              getTexelPixels(const Node& node) const;
-        void                                addContent(Node& node, const std::string& path);
+        // False when the file is no image after all.
+        bool                                addContent(Node& node, const std::string& path);
         void                                forget(const MapTile& tile);
         void                                forgetOldNodes();
 
@@ -65,8 +67,10 @@ namespace viewer
         std::unordered_map<uint64_t, Node>  nodes;
         std::unordered_map<uint64_t, uint64_t> nodeOfTile;                  // by TileHandle::index
         std::vector<rasm::TileHandle>       wanted;
+        std::vector<rasm::TileHandle>       unseen;                         // beside the wanted ones, outside the view
         std::vector<MapImage>               ready;
         rasm::Transform                     eye             = {};           // the last update's
+        std::chrono::steady_clock::time_point now           = {};           // the last update's
         uint32_t                            updates         = 0;
         bool                                complete        = false;
         std::string                         problem;
