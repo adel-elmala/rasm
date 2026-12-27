@@ -36,7 +36,7 @@ namespace rasm
                                                  std::vector<ShaderCompiler::Request>& requests);
     void                        listClipShaders(const RendererConfig& config, bool motion, bool multisampled, bool exported, const ShaderCaps& caps,
                                                 std::vector<ShaderCompiler::Request>& requests);
-    void                        listDebugShaders(const RendererConfig& config, bool motion, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
+    void                        listDebugShaders(const RendererConfig& config, bool motion, bool clipped, const ShaderCaps& caps, std::vector<ShaderCompiler::Request>& requests);
     void                        listPackShaders(const std::string& shaderDir, ShaderCompiler::Target target, std::vector<ShaderCompiler::Request>& requests);
 }
 // clang-format on

@@ -234,7 +234,10 @@ TEST_CASE("the pack lists every shader the warm-up queues, for each anti-aliasin
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(config, motion, shaderCaps, requests);
+            {
+                rasm::listDebugShaders(config, motion, false, shaderCaps, requests);
+                rasm::listDebugShaders(config, motion, true, shaderCaps, requests);
+            }
             for (uint32_t kind = 0; kind < 8; ++kind)
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
@@ -270,7 +273,10 @@ TEST_CASE("WebGPU's and Metal's packs list every shader their warm-up queues, an
             std::vector<rasm::ShaderCompiler::Request> requests;
             rasm::listWarmupShaders(config, shaderCaps, requests);
             for (bool motion : {false, true})
-                rasm::listDebugShaders(config, motion, shaderCaps, requests);
+            {
+                rasm::listDebugShaders(config, motion, false, shaderCaps, requests);
+                rasm::listDebugShaders(config, motion, true, shaderCaps, requests);
+            }
             for (uint32_t kind = 0; kind < 8; ++kind)
                 rasm::listClipShaders(config, (kind & 1u) != 0, (kind & 2u) != 0, (kind & 4u) != 0, shaderCaps, requests);
             for (const rasm::ShaderCompiler::Request &request : requests)
@@ -370,7 +376,8 @@ TEST_CASE("a pack-only renderer asks for the shaders the pack holds: the lists g
         const rasm::ShaderCaps caps = {.meshShaders = true, .bufferInt64Atomics = true, .independentBlend = true, .sampleRateShading = true, .encodedSwapchain = true};
         std::vector<rasm::ShaderCompiler::Request> requests;
         rasm::listWarmupShaders(config, caps, requests);
-        rasm::listDebugShaders(config, true, caps, requests);
+        rasm::listDebugShaders(config, true, false, caps, requests);
+        rasm::listDebugShaders(config, true, true, caps, requests);
         for (const rasm::ShaderCompiler::Request &request : requests)
         {
             // Without the files a request's source is only its defines.

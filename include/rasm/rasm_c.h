@@ -523,6 +523,7 @@ typedef struct rasm_material_desc
     rasm_blend_method               blend_method;                              /* 1.15: BLEND only; SORTED by default */
     uint32_t                        reserved;                                  /* not read: an older caller's size counts it as padding */
     uint32_t                        point_scalar;                              /* 1.36: POINTS colored by SCALAR: which of a point's scalars; 0 by default */
+    uint32_t                        reserved_2;                                /* not read, as reserved */
     rasm_bool                       clipped;                                   /* 1.37: cut by a camera's clip planes; true by default */
 } rasm_material_desc;
 
@@ -2470,7 +2471,7 @@ RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_decals(const rasm_lo
 typedef struct rasm_clip_plane
 {
     rasm_dvec3                      point;                                     /* world: any point of the plane */
-    rasm_vec3                       normal;                                    /* toward the side that is kept, of any length above 0 */
+    rasm_vec3                       normal;                                    /* toward the side that is kept; its length does not matter, but for 0 */
 } rasm_clip_plane;
 
 RASM_C_API rasm_result      RASM_CALL rasm_set_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, const rasm_clip_plane* planes, uint32_t count);

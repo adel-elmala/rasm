@@ -245,8 +245,11 @@ namespace rasm
                 listSceneShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
                 listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, caps, requests);
             }
-            listDebugShaders(config, false, caps, requests);
-            listDebugShaders(config, true, caps, requests);
+            for (const bool motion : {false, true})
+            {
+                listDebugShaders(config, motion, false, caps, requests);
+                listDebugShaders(config, motion, true, caps, requests);
+            }
         }
     }
 
@@ -334,18 +337,24 @@ namespace rasm
                 listClipShaders(config, (kind & 2u) != 0, (kind & 1u) != 0, (kind & 4u) != 0, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
         }
         warmedClipVariants |= warmedSceneVariants;
+        for (const bool motion : {false, true})
+        {
+            if ((warmedDebugVariants & (motion ? 2u : 1u)) != 0)
+                listDebugShaders(config, motion, true, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        }
         if (!requests.empty())
             shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 
-    // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view).
-    void listDebugShaders(const RendererConfig &config, bool motion, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
+    // A debug view's shaders, for scene targets with a motion target or without (an export's view draws no debug view), or
+    // what a view with clip planes draws with in place of its surfaces.
+    void listDebugShaders(const RendererConfig &config, bool motion, bool clipped, const ShaderCaps &caps, std::vector<ShaderCompiler::Request> &requests)
     {
         const std::string motionDefine = motion ? MOTION_DEFINE : "";
         const std::string rasm = readShaderFile(config, "passes/rasm.slang");
-        addDebugShaders(requests, rasm, motionDefine, caps);
-        addDebugShaders(requests, rasm, motionDefine + CLIP_DEFINE, caps);
-        addGraphics(requests, "debugGhosts", getShaderVariant(motionDefine, readShaderFile(config, "passes/debugGhosts.slang")), "vertMain", "fragMain");
+        addDebugShaders(requests, rasm, clipped ? motionDefine + CLIP_DEFINE : motionDefine, caps);
+        if (!clipped)
+            addGraphics(requests, "debugGhosts", getShaderVariant(motionDefine, readShaderFile(config, "passes/debugGhosts.slang")), "vertMain", "fragMain");
     }
 
     // Queued first when a debug view is chosen (setDebugView), for each kind of target warmed so far, and with a new kind
@@ -361,7 +370,10 @@ namespace rasm
         warmedDebugVariants |= variant;
 
         std::vector<ShaderCompiler::Request> requests;
-        listDebugShaders(config, motion, getShaderCaps(ctx, hasMeshShaderPipelines()), requests);
+        const ShaderCaps caps = getShaderCaps(ctx, hasMeshShaderPipelines());
+        listDebugShaders(config, motion, false, caps, requests);
+        if (clipPlanesUsed)
+            listDebugShaders(config, motion, true, caps, requests);
         shaderCompiler->prefetch(requests.data(), static_cast<uint32_t>(requests.size()), true);
     }
 }

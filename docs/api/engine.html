@@ -1595,6 +1595,7 @@ engine.setMeshletPath(rasm::MeshletPath::MESH_SHADERS);</code></pre>
       <li>See-through (BLEND) draws are culled in the early pass too, and drawn in list order, not sorted.</li>
       <li>Shadow maps are not frozen: they follow the camera, with the frozen LOD camera.</li>
       <li>What the frozen visibility never saw stays hidden until you unfreeze: an entity added after the freeze, or a mesh that finished loading after it.</li>
+      <li>What clip planes cut away before the freeze also stays hidden, if you take the planes off while it is frozen.</li>
       <li>Freeze after a few frames of normal culling: a view's first frame has seen nothing yet.</li>
     </ul>
   </div>

@@ -1127,7 +1127,9 @@ TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's c
 TEST_CASE("the 1.37 clip planes: a box is six planes toward its inside, and the material field is at the end")
 {
     CHECK(RASM_C_API_VERSION_MINOR >= 37);
-    CHECK(offsetof(rasm_material_desc, clipped) == offsetof(rasm_material_desc, point_scalar) + sizeof(uint32_t));
+    // Past what a 1.36 caller's size covers, padding included.
+    CHECK(offsetof(rasm_material_desc, clipped) == offsetof(rasm_material_desc, point_scalar) + 2 * sizeof(uint32_t));
+    CHECK(offsetof(rasm_material_desc, clipped) % alignof(rasm_material_desc) == 0);
     rasm_clip_plane planes[6];
     REQUIRE(rasm_make_clip_box({1.0, 2.0, 3.0}, {0.5, 1.0, 2.0}, {0.0f, 0.0f, 0.0f, 1.0f}, planes) == RASM_OK);
     // The +X side, kept toward -X, then the -X side.

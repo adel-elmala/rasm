@@ -2,12 +2,14 @@
 // The culling view's ghosts (DebugView::CULLING): after the view's last pass, a box around the bounding sphere of every
 // draw of the scene's list, one instance per draw, without a depth test and added onto the target, so a culled draw
 // shows where it is through what is in front of it. The box is the sphere culling tested, not the mesh: every draw's
-// LOD 0 would cost as much as the scene's whole triangle count. The vertex shader drops the draws the frame drew. A
+// LOD 0 would cost as much as the scene's whole triangle count. The vertex shader drops the draws the frame drew, and
+// those the camera's clip planes cut away. A
 // draw in the frustum that was not drawn was occluded (red); the others were outside the frustum (blue). With
 // occlusion culling, the drawn ones are those the visibility buffer saw; with frustum culling only, those cull.slang
 // gave a slot. While culling is frozen, the frustum and the visibility are the frozen ones.
 
 #include "core.slang"
+#include "clipPlanes.slang"
 #include "frustumCulling.slang"
 
 static const uint   CULLED          = 0xFFFFFFFF;   // Must match CULLED in cull.slang.
@@ -35,7 +37,7 @@ VSOutput vertMain(uint vertexID : SV_VertexID, uint drawIndex : SV_InstanceID)
     VSOutput output         = {};
     // Behind the near plane (z < 0), so the drawn draws' triangles are clipped away.
     output.clipPosition     = float4(0.0, 0.0, -1.0, 1.0);
-    if (drawn)
+    if (drawn || isSphereClipped(scene, (*scene).instancesPtr + draw.firstInstance, sphere.center, sphere.radius))
         return output;
     uint corner             = BOX_CORNERS[vertexID];
     float3 side             = float3(float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1)) * 2.0 - 1.0;

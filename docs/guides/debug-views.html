@@ -240,7 +240,7 @@
 
 <h2 id="culling"><span class="n">6</span>Show what culling did</h2>
 
-<p><a href="occlusion-culling.html">Two-pass occlusion culling</a> draws in two passes. The <b>early</b> pass draws what was visible last frame. A Hi-Z is built from that depth, and the <b>late</b> pass draws what the early one missed and is visible now. The culling view colors each drawn object by its pass, and draws every culled object as a see-through <b>ghost</b>: a box around the bounding sphere that culling tested.</p>
+<p><a href="occlusion-culling.html">Two-pass occlusion culling</a> draws in two passes. The <b>early</b> pass draws what was visible last frame. A Hi-Z is built from that depth, and the <b>late</b> pass draws what the early one missed and is visible now. The culling view colors each drawn object by its pass, and draws every culled object as a see-through <b>ghost</b>: a box around the bounding sphere that culling tested. What a camera's <a href="clipping-planes.html">clip planes</a> cut away has no ghost.</p>
 
 <div class="legend">
   <span><i class="ok"></i>drawn early: seen last frame</span>

@@ -87,12 +87,14 @@ namespace viewer
             ImGui::PopStyleVar(2);
             ImGui::InvisibleButton("##drag", size);
             const bool held = ImGui::IsItemActive();
+            // The frame of the press also has the pointer's way to the handle: all of it at once on a touch screen.
+            const bool pressed = ImGui::IsItemActivated();
             const float radius = (held || ImGui::IsItemHovered() ? 8.0f : 6.0f) * scale;
             ImGui::GetWindowDrawList()->AddCircleFilled(at, radius + 1.5f * scale, HANDLE_EDGE_COLOR);
             ImGui::GetWindowDrawList()->AddCircleFilled(at, radius, color);
             ImGui::End();
             const ImVec2 moved = ImGui::GetIO().MouseDelta;
-            return held ? glm::dvec2(static_cast<double>(moved.x), static_cast<double>(moved.y)) : glm::dvec2(0.0);
+            return held && !pressed ? glm::dvec2(static_cast<double>(moved.x), static_cast<double>(moved.y)) : glm::dvec2(0.0);
         }
 
         // Which way a step along an axis goes in the window, in pixels per unit.

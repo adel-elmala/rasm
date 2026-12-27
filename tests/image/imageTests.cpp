@@ -2282,13 +2282,14 @@ namespace
         {.name = "weighted_ortho", .build = buildWeightedOrtho, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0281},
         // No light and no environment: the light loops run for no light (B38).
         {.name = "no_light",      .build = buildNoLight, .d3d12Threshold = 16, .d3d12Fraction = 0.0026},
-        // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
+        // A camera's clip planes, with MSAA, TAA, points by triangles, mesh shaders and a debug view.
         {.name = "clip",          .build = buildClip,          .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_msaa4",    .build = buildClip,          .samples = 4, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_taa",      .build = buildClip,          .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "clip_triangles", .build = buildClip,         .computePoints = false, .sameAs = "clip", .picks = true},
         {.name = "clip_meshlets", .build = buildClip,          .meshlets = rasm::MeshletPath::MESH_SHADERS, .threshold = 3, .fraction = 0.0001, .sameAs = "clip"},
         {.name = "clip_normals",  .build = buildClip,          .view = rasm::DebugView::NORMALS, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        // Adaptive points grown to close a sparse sheet, and an octree's parent and children (PointChunkLod).
         {.name = "points_adaptive", .build = buildPointsAdaptive, .d3d12Threshold = 16, .d3d12Fraction = 0.0037, .metalThreshold = 16, .metalFraction = 0.0037},
         // Points of 3 to 5 pixels in each shape, by the compute path and by triangles only: the same pixels.
         {.name = "points_large",  .build = buildPointsLarge, .d3d12Threshold = 16, .d3d12Fraction = 0.0048},

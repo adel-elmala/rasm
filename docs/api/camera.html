@@ -839,7 +839,7 @@ struct ClipPlanes
   <div class="body">
     <dl>
       <dt>point</dt><dd>Any point of the plane, in the world.</dd>
-      <dt>normal</dt><dd>Points to the side that is <b>kept</b>. Any length above 0.</dd>
+      <dt>normal</dt><dd>Points to the side that is <b>kept</b>. Its length does not matter, but for 0.</dd>
       <dt>count</dt><dd>How many of <code>planes</code> cut. 0, the default: nothing is cut.</dd>
     </dl>
     <p>Only what is on the kept side of <b>every</b> plane is drawn, so the planes keep one convex region: the inside of a box, but not its outside. In <code>rasm/clipPlanes.h</code>.</p>
@@ -866,7 +866,7 @@ engine.setCameraClipPlanes(camera, clip);</code></pre>
       <li>A mesh is cut at the pixel. A point of a cloud and a label are kept or dropped whole. A line keeps its whole width.</li>
       <li>Shadows, particles, the sky and the reference grid are not cut. <a href="materials.html#Material"><code>Material::clipped</code></a> = <code>false</code> keeps a material whole, such as the ground under a cut building.</li>
       <li>A cut mesh is hollow. You see its inside only with a <code>doubleSided</code> material.</li>
-      <li>The first planes in a program compile shaders in the background, unless a <a href="engine.html#EngineConfig">shader pack</a> or the cache has them.</li>
+      <li>The first frame with planes waits for the shaders of clipped views, unless a <a href="engine.html#EngineConfig">shader pack</a> or the shader cache has them. Set planes while your program loads to avoid that.</li>
       <li>A view with planes costs more than one without, as its pixels are tested. A draw that is all cut away costs nothing.</li>
     </ul>
   </div>

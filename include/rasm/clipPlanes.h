@@ -15,7 +15,7 @@ namespace rasm
     struct ClipPlane
     {
         glm::dvec3  point       = glm::dvec3(0.0);                  // world space: any point of the plane
-        glm::vec3   normal      = glm::vec3(0.0f, 1.0f, 0.0f);      // toward the side that is kept, of any length above 0
+        glm::vec3   normal      = glm::vec3(0.0f, 1.0f, 0.0f);      // toward the side that is kept; its length does not matter, but for 0
 
         bool        operator==(const ClipPlane&) const = default;
     };
