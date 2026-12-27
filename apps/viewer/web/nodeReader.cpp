@@ -29,13 +29,21 @@ namespace viewer
     void NodeReader::read(const std::vector<uint32_t> &nodes)
     {
         for (const uint32_t node : nodes)
-            scan.workers->read(node);
+            scan.workers->read(node, 0, false);
     }
 
-    void NodeReader::readPoints(uint32_t request, uint32_t node, bool)
+    void NodeReader::readPoints(uint32_t request, uint32_t node, bool first)
     {
-        askedPoints.push_back({.request = request, .node = node});
-        scan.workers->read(node);
+        scan.workers->read(node, request, first);
+    }
+
+    void NodeReader::dropPoints()
+    {
+        std::erase_if(retries, [](const Retry &retry)
+                      { return retry.request != 0 && !retry.first; });
+        scan.workers->dropLater();
+        if (retries.empty())
+            retryWait = 0.0; // nothing is left that waits for the server
     }
 
     void NodeReader::takePoints(std::vector<ReadPoints> &ready)
@@ -50,7 +58,7 @@ namespace viewer
         const double start = emscripten_get_now();
         while (!retries.empty() && retries.front().time <= start)
         {
-            scan.workers->read(retries.front().node);
+            scan.workers->read(retries.front().node, retries.front().request, retries.front().first);
             retries.erase(retries.begin());
         }
         PageWorkers::Message message;
@@ -61,17 +69,13 @@ namespace viewer
                 // Nodes that fail together wait together.
                 if (retries.empty())
                     retryWait = std::clamp(2.0 * retryWait, FIRST_WAIT, LONGEST_WAIT);
-                retries.push_back({.node = message.node, .time = retries.empty() ? start + retryWait : retries.back().time});
+                retries.push_back({.node = message.node, .request = message.request, .first = message.first, .time = retries.empty() ? start + retryWait : retries.back().time});
                 continue;
             }
             retryWait = 0.0; // the server answers again, also when it refuses
-            // A node's messages are alike, so the first one answers whoever asked for its points.
-            const auto asked = std::find_if(askedPoints.begin(), askedPoints.end(), [&message](const PointsRequest &asked)
-                                            { return asked.node == message.node; });
-            if (asked != askedPoints.end())
+            if (message.request != 0)
             {
-                donePoints.push_back({.request = asked->request, .node = message.node});
-                askedPoints.erase(asked);
+                donePoints.push_back({.request = message.request, .node = message.node});
                 if (message.kind == PageWorkers::Kind::NODE)
                     unpackPoints(message.bytes, donePoints.back().points);
                 continue;

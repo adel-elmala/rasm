@@ -451,7 +451,9 @@ namespace
         ImGui::Text("%s points", viewer::formatNumber(static_cast<double>(counts.total), 0).c_str());
         if (counts.missingNodes > 0)
             ImGui::TextWrapped("And more: %u parts could not be read.", counts.missingNodes);
-        for (uint32_t c = 0; c < counts.classes.size() && viewer.view->getScan().hasClasses; ++c)
+        // The scan's facts come from some of its points: the count may find a class that they missed.
+        const bool classified = viewer.view->getScan().hasClasses || counts.classes[0] + counts.classes[1] < counts.total;
+        for (uint32_t c = 0; c < counts.classes.size() && classified; ++c)
         {
             if (counts.classes[c] == 0)
                 continue;
@@ -648,7 +650,7 @@ int main(int argc, char **argv)
             reader.open(file);
         engine.setUiCallback([&viewer, &reader]()
                              { drawUi(viewer, reader); });
-        bool waiting = args.waitForLoads && !file.empty();
+        bool waiting = (args.waitForLoads || count) && !file.empty();
         bool printCount = false;
         double awaySeconds = 0.0;
         while (waiting ? engine.running() : exampleRunning(engine, args))
@@ -700,6 +702,11 @@ int main(int argc, char **argv)
                     {
                         if (counts.classes[c] > 0)
                             std::printf("class %u: %llu\n", c, static_cast<unsigned long long>(counts.classes[c]));
+                    }
+                    if (counts.missingNodes > 0)
+                    {
+                        failed = true;
+                        std::fprintf(stderr, "error: there are more points: %u parts of the scan could not be read\n", counts.missingNodes);
                     }
                 }
                 awaySeconds = viewer.view->isWaiting() ? awaySeconds + engine.getDeltaTime() : 0.0;

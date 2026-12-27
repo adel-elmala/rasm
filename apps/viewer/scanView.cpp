@@ -147,13 +147,14 @@ namespace viewer
 
     void ScanView::countPoints(const rasm::ClipPlanes &planes)
     {
+        stopCounting();
         counter.start(scan->nodes, planes);
-        countRequest = ++lastRequest;
     }
 
     void ScanView::stopCounting()
     {
         counter.stop();
+        reader.dropPoints();
         countRequest = ++lastRequest;
     }
 

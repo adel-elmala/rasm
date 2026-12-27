@@ -17,7 +17,7 @@ namespace viewer
     struct PointCounts
     {
         uint64_t                            total           = 0;
-        std::array<uint64_t, 256>           classes         = {};           // by class, all 0 for a scan without
+        std::array<uint64_t, 256>           classes         = {};           // by class, as far as the scan has them
         uint32_t                            missingNodes    = 0;            // that the file could not give: there are more points
     };
 

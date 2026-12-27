@@ -25,7 +25,7 @@ namespace viewer
 
     struct ReadPoints
     {
-        uint32_t                            request         = 0;            // NodeReader::readPoints'
+        uint32_t                            request         = 0;            // NodeReader::readPoints', not 0
         uint32_t                            node            = 0;
         NodePoints                          points;                         // none when the file could not give them
     };
@@ -42,9 +42,10 @@ namespace viewer
         void                                read(const std::vector<uint32_t>& nodes);
         // Once a frame: the nodes that are ready. In a page only as many as fit in a few milliseconds.
         void                                take(std::vector<ReadNode>& ready);
-        // The same for a node's points as the file has them. Two requests for a node are two reads. first: before the nodes
-        // that wait, where the reader has threads.
+        // The same for a node's points as the file has them. first: before all that waits, else after it and after
+        // what read asks for later.
         void                                readPoints(uint32_t request, uint32_t node, bool first);
+        void                                dropPoints();                   // the ones that wait and are not first
         void                                takePoints(std::vector<ReadPoints>& ready);
         // The connection to the scan's server was lost, and is tried again.
         bool                                isWaiting() const;
@@ -55,32 +56,27 @@ namespace viewer
         struct Retry
         {
             uint32_t                        node            = 0;
+            uint32_t                        request         = 0;            // 0 for a node to draw
+            bool                            first           = false;
             double                          time            = 0.0;          // when, in the page's milliseconds
         };
 
         std::vector<Retry>                  retries;
-        struct PointsRequest
-        {
-            uint32_t                        request         = 0;
-            uint32_t                        node            = 0;
-        };
-
-        std::vector<PointsRequest>          askedPoints;                    // whose nodes' next messages are for takePoints
         std::vector<ReadPoints>             donePoints;
         double                              retryWait       = 0.0;          // the last one, 0 while the server answers
 #else
         struct Job
         {
             uint32_t                        node            = 0;
-            bool                            points          = false;        // for takePoints
-            uint32_t                        request         = 0;
+            uint32_t                        request         = 0;            // 0 for a node to draw
         };
 
         void                                work();                         // a thread's loop
 
-        std::mutex                          mutex;                          // queued, done, donePoints and stop
+        std::mutex                          mutex;                          // queued, later, done, donePoints and stop
         std::condition_variable             wake;
         std::deque<Job>                     queued;
+        std::deque<Job>                     later;                          // once queued is empty
         std::vector<ReadNode>               done;
         std::vector<ReadPoints>             donePoints;
         bool                                stop            = false;
