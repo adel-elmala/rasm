@@ -1705,6 +1705,14 @@ namespace
         const glm::dvec3 up(0.0, 1.0, 0.0);
         content.probes.push_back({.name = "inside", .point = glm::dvec3(0.1, 0.25, 0.6), .entity = open, .plane = up});
         content.probes.push_back({.name = "unclipped ground", .point = glm::dvec3(2.6, -0.45, 0.6), .entity = ground, .plane = up});
+        // A road whose middle is kept is whole across its width, in the image and for a pick past the plane.
+        const uint32_t two = 2;
+        const uint32_t roadId = 51;
+        const glm::dvec3 roadPoints[2] = {{0.9, -0.45, 0.65}, {1.8, -0.45, 0.55}};
+        rasm::VectorGeometry road;
+        rasm::addVectorLines(road, glm::dvec3(0.0), roadPoints, &two, 1, {}, {}, &roadId);
+        addVectorEntity(engine, content, std::move(road), createVectorMaterial(engine, {.color = glm::vec4(0.95f, 0.75f, 0.15f, 1.0f), .width = 0.7f, .widthUnit = rasm::VectorUnit::METRES}));
+        content.probes.push_back({.name = "road past the plane", .point = glm::dvec3(1.38, -0.45, 0.9), .entity = content.entities.back(), .feature = roadId, .flags = rasm::PICK_HIT_FEATURE, .pixels = 40.0});
         return true;
     }
 

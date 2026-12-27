@@ -21,8 +21,9 @@ namespace rasm
     };
 
     // The planes a camera's view is cut by (Renderer::setCameraClipPlanes): only what lies on the kept side of every one of
-    // them is drawn, so together they keep one convex region. A mesh is cut at the pixel, a point is kept or dropped whole,
-    // by its centre. Material::clipped takes a material out of it.
+    // them is drawn, so together they keep one convex region. A mesh is cut at the pixel, a point or a label is kept or
+    // dropped whole, by its centre or its anchor. Shadows, particles, the sky and the grid are not cut, and
+    // Material::clipped takes a material out of it.
     struct ClipPlanes
     {
         uint32_t    count       = 0;                                // 0: nothing is cut

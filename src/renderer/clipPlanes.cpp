@@ -44,6 +44,16 @@ namespace rasm
         return true;
     }
 
+    bool isCutAway(const ClipPlanes &clip, const glm::dvec3 &position)
+    {
+        for (uint32_t i = 0; i < clip.count; ++i)
+        {
+            if (glm::dot(glm::dvec3(clip.planes[i].normal), position - clip.planes[i].point) < 0.0)
+                return true;
+        }
+        return false;
+    }
+
     // The distance is taken in doubles, so a plane far from the world's origin cuts as exactly as one near it.
     void writeClipPlanes(const ClipPlanes &clip, const glm::dvec3 &origin, gfx::SceneData &sceneData)
     {

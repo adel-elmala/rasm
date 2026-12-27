@@ -52,8 +52,10 @@ TEST_CASE("a clip box keeps its inside, turned and far from the world's origin")
             glm::dvec3 local(0.0);
             local[axis] = side * (halfSize[axis] - 0.001);
             CHECK(isKept(clip, center + axes * local, origin));
+            CHECK_FALSE(rasm::isCutAway(clip, center + axes * local));
             local[axis] = side * (halfSize[axis] + 0.001);
             CHECK_FALSE(isKept(clip, center + axes * local, origin));
+            CHECK(rasm::isCutAway(clip, center + axes * local));
         }
     }
 }

@@ -52,6 +52,7 @@ struct VSOutput
     nointerpolation uint pickRow : PICK_ROW;       // the instance row
     nointerpolation uint pickFeature : PICK_FEATURE;   // a vector feature's id
     nointerpolation uint pickFlags : PICK_FLAGS;     // PICK_HIT_*
+    float3 clipPoint : CLIP_POINT;                   // what the clip planes test in fragMain, which a feature's worldPosition here is not
 #endif
 };
 
@@ -152,6 +153,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
         output.meshlet              = meshletKey;
 #endif
 #if defined(RASM_PICK)
+        output.clipPoint            = feature.anchor;
         // The feature's own point under the pixel, not its biased or overlay depth, and the ground's up.
         output.worldPosition        = feature.depthPoint;
         output.worldNormal          = feature.up;
@@ -206,6 +208,7 @@ VSOutput getVertexOutput(GpuPtr<InstanceData> instance, uint row, int vertexOffs
     output.meshlet              = meshletKey;
 #endif
 #if defined(RASM_PICK)
+    output.clipPoint            = output.worldPosition;
     output.pickRow              = row;
     output.pickFeature          = 0;
     output.pickFlags            = (*model).materialId == MaterialId.TERRAIN ? PICK_HIT_TERRAIN : 0;
@@ -524,7 +527,7 @@ PickOutput pickMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + input.materialIndex;
     bool feature               = (input.pickFlags & PICK_HIT_FEATURE) != 0;
     bool backFace              = !feature && isBackFace(input.handedness, isFrontFace);
-    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.worldPosition))
+    if (((*model).flags & MATERIAL_UNCLIPPED) == 0 && isClipped(pc.scene, input.clipPoint))
         discard;
 #if defined(RASM_ALPHA_MASK)
     if (getBaseAlpha(model, input.uv0, input.uv1, input.uv2, input.color.a) < (*model).alphaCutoff)

@@ -2654,6 +2654,7 @@ namespace rasm
         // probes test each anchor in the tile that keeps it.
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
         const double sizeScale = exportFrame != nullptr ? exportFrame->pixelScale : 1.0;
+        const ClipPlanes &clipPlanes = registry.cameras[view.camera.index].clipPlanes;
         std::vector<LabelCandidate> &candidates = view.labelCandidates;
         candidates.clear();
         uint32_t lowSlot = UINT32_MAX;
@@ -2677,11 +2678,13 @@ namespace rasm
             for (uint32_t l = 0; l < state.labelCount && l < mesh.labels.size(); ++l)
             {
                 const MeshLabel &label = mesh.labels[l];
-                const glm::dvec4 viewPosition = worldView * (model * glm::dvec4(glm::dvec3(label.anchor), 1.0));
+                const glm::dvec4 anchor = model * glm::dvec4(glm::dvec3(label.anchor), 1.0);
+                const glm::dvec4 viewPosition = worldView * anchor;
                 const glm::dvec4 clip = glm::dmat4(projection) * viewPosition;
                 const auto slot = static_cast<uint32_t>(state.firstLabel) + l;
                 LabelCandidate candidate{.slot = slot, .priority = label.priority};
-                if (clip.w > 0.0)
+                // A label that is cut away takes no room.
+                if (clip.w > 0.0 && !(material.clipped && isCutAway(clipPlanes, glm::dvec3(anchor))))
                 {
                     const glm::dvec2 ndc = glm::dvec2(clip) / clip.w;
                     // The text's size in pixels: the style's, or its metres at the anchor's depth.

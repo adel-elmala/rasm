@@ -2460,8 +2460,8 @@ RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_decals(const rasm_lo
 
 /* Added in 1.37: clip planes (both libraries). Every shaded view of a camera, and its picks, keep only what lies on the
  * side each plane's normal points to, so the planes together keep one convex region. A mesh is cut at the pixel, a point
- * is kept or dropped whole, by its center, and shadows stay whole. rasm_material_desc's clipped takes a material out of
- * it. rasm_set_camera_clip_planes with count 0 cuts nothing (planes may then be NULL); a plane that is not finite or
+ * or a label is kept or dropped whole, by its center or its anchor. Shadows, particles, the sky and the grid are not
+ * cut, and rasm_material_desc's clipped takes a material out of it. rasm_set_camera_clip_planes with count 0 cuts nothing (planes may then be NULL); a plane that is not finite or
  * whose normal is 0 is RASM_ERROR_INVALID_ARGUMENT, and the camera keeps the planes it had. rasm_get_camera_clip_planes
  * returns how many the camera has and writes at most capacity of them. rasm_make_clip_box writes the six planes that
  * keep the inside of a box: half_size along its own X, Y and Z from center. */
