@@ -131,7 +131,9 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
   - [x] Terrain tiles: the map lies on the ground's heights, moved to fit the scan (`apps/viewer/mapGround.h`, done 2026-12-27). Terrain Tiles on AWS by default, with a field for another service, a button that turns them off, and the credit beside the map's (the owner's decision, 2026-12-27).
 - [x] Color by height, class and intensity, with a legend (`apps/viewer/scanColors.h`, done 2026-12-27). A point keeps up to three scalars, so a switch reads nothing again.
 - [x] Clip box and clip planes in the engine, for points and meshes (`rasm/clipPlanes.h`, done 2026-12-27), and in the viewer with handles to drag (`apps/viewer/cut.h`). Phase 12 builds on them. Shadows and particles are not cut: `D102`.
-- [ ] Measure distance, height and area from picked points. Select points in a box of any size (`D48`).
+- [ ] Measure:
+  - [x] Distance, height and area from points the user clicks (`apps/viewer/measure.h`, done 2026-12-28), in the file's units and with the file's own positions, not the GPU's rounded ones.
+  - [ ] Select points in a box of any size (`D48`), and count them by class.
 - [ ] Cameras: a perspective zoom toward the point under the pointer, and an orthographic zoom that uses the view's own shape (`D49`).
 - [ ] A set of drawn tiles per view, for a map and a detail view side by side (`D43`).
 - [ ] A smooth start: measure a cloud's first frames on the Mac. The long frame of `P35` was measured on Windows **[hardware]**.

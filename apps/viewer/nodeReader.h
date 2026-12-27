@@ -41,7 +41,7 @@ namespace viewer
         void                                read(const std::vector<uint32_t>& nodes);
         // Once a frame: the nodes that are ready. In a page only as many as fit in a few milliseconds.
         void                                take(std::vector<ReadNode>& ready);
-        // The same for a node's points as the file has them, before the nodes above.
+        // The same for a node's points as the file has them.
         void                                readPoints(uint32_t node);
         void                                takePoints(std::vector<ReadPoints>& ready);
         // The connection to the scan's server was lost, and is tried again.

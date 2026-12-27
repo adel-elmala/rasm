@@ -61,6 +61,10 @@ TEST_CASE("An outline that crosses itself is noticed, on the ground and on a wal
 {
     CHECK(viewer::measureArea({}, {{0.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {4.0, 0.0, 0.0}, {0.0, 4.0, 0.0}}).crossed);
     CHECK(viewer::measureArea({}, {{0.0, 0.0, 0.0}, {4.0, 0.0, 4.0}, {4.0, 0.0, 0.0}, {0.0, 0.0, 5.0}}).crossed);
+    // Corners on the ground, on trees and on roofs: one outline is simple on the map, the other crosses itself there.
+    const std::vector<glm::dvec3> simple = {{24.3, 1.7, 23.1}, {17.4, 23.8, 19.1}, {-12.5, 23.0, 0.0}, {-17.3, 16.5, 16.5}, {-25.9, -13.2, 0.8}, {-7.8, -22.6, 1.1}, {7.3, -22.8, 1.2}, {31.9, -6.8, 1.8}};
+    CHECK_FALSE(viewer::measureArea({}, simple).crossed);
+    CHECK(viewer::measureArea({}, {{3.0, 12.0, 0.0}, {3.0, 1.0, 0.0}, {16.0, 34.0, 0.0}, {23.0, 23.0, 12.0}, {8.0, 38.0, 12.0}}).crossed);
     // Corners in a line have no area, and nothing to cross.
     CHECK_FALSE(viewer::measureArea({}, {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {8.0, 0.0, 0.0}}).crossed);
 }
@@ -124,6 +128,7 @@ TEST_CASE("Values are written with their unit, when the file names it")
     CHECK(viewer::formatLength(12.345, "m") == "12.35 m");
     CHECK(viewer::formatLength(-1.2345, "ft") == "-1.234 ft");
     CHECK(viewer::formatLength(12.0, "") == "12.00");
+    CHECK(viewer::formatLength(-0.0001, "m") == "0.000 m");
     CHECK(viewer::formatArea(1234.56, "m") == "1,234.6 m\u00B2");
     CHECK(viewer::formatArea(1234567.0, "ft") == "1,234,567.0 ft\u00B2");
     CHECK(viewer::formatLength(-123456.0, "") == "-123,456.00");

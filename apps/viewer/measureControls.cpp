@@ -84,6 +84,7 @@ namespace viewer
         tool = chosen;
         current = {.area = chosen == Tool::AREA};
         clicks.clear();
+        finishAsked = false;
         pressed = false;
         hovering = false;
         hoverFound = false;
@@ -92,19 +93,16 @@ namespace viewer
 
     void MeasureTool::finish()
     {
+        if (!current.area || current.corners.size() < 3)
+            return;
         shapes.push_back(std::move(current));
         choose(tool);
     }
 
     void MeasureTool::addCorner(const Corner &corner)
     {
-        // The same point again ends an area too: a double click's second click comes before the first one's answer.
         if (!current.corners.empty() && current.corners.back().drawn == corner.drawn)
-        {
-            if (current.corners.size() > 2)
-                finish();
             return;
-        }
         current.corners.push_back(corner);
         if (current.area || current.corners.size() < 2)
             return;
@@ -113,13 +111,10 @@ namespace viewer
         current = {};
     }
 
-    void MeasureTool::click(const Picture &picture, const ImVec2 &at)
+    bool MeasureTool::isClosing(const Picture &picture, const ImVec2 &at) const
     {
         const std::vector<Corner> &corners = current.corners;
-        if (current.area && corners.size() > 2 && (isNear(picture, corners.front().position, at) || isNear(picture, corners.back().position, at)))
-            finish();
-        else
-            clicks.push_back(at);
+        return current.area && corners.size() > 1 && (isNear(picture, corners.front().position, at) || isNear(picture, corners.back().position, at));
     }
 
     void MeasureTool::drawPanel(const CoordinateSystem &system)
@@ -157,7 +152,7 @@ namespace viewer
                 ImGui::SameLine();
                 ImGui::BeginDisabled(current.corners.size() < 3);
                 if (ImGui::Button("Finish"))
-                    finish();
+                    finishAsked = true;
                 ImGui::EndDisabled();
             }
         }
@@ -261,11 +256,13 @@ namespace viewer
             return;
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             pressed = !io.WantCaptureMouse;
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-            pressed = false; // it turns the camera
+        // A drag turns the camera. The last part of a fast one comes with the release.
+        const ImVec2 at = io.MouseClickedPos[ImGuiMouseButton_Left];
+        if (ImGui::IsMousePosValid(&io.MousePos) && std::hypot(io.MousePos.x - at.x, io.MousePos.y - at.y) >= io.MouseDragThreshold)
+            pressed = false;
         // Where it went down: a finger that is gone has no place.
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && std::exchange(pressed, false))
-            click(picture, io.MouseClickedPos[ImGuiMouseButton_Left]);
+            clicks.push_back({.at = at, .closing = io.MouseClickedLastCount[ImGuiMouseButton_Left] > 1 || isClosing(picture, at)});
     }
 
     void MeasureTool::update(rasm::Engine &engine, const rasm::View &view, ScanView &scan)
@@ -295,28 +292,41 @@ namespace viewer
                 hoverFound = found;
                 hoverPosition = hit.position;
             }
-            else if (found && scan.findPoint(++lastId, hit.entity, hit.position))
+            else if (pick.closing)
+                finish();
+            else if (found)
+            {
+                // Without its node, which may have gone since, the corner stays where the GPU has it.
+                scan.findPoint(++lastId, hit.entity, hit.position);
                 addCorner({.id = lastId, .position = hit.position, .drawn = hit.position});
+            }
         }
+        const bool clicked = std::any_of(picks.begin(), picks.end(), [](const Pick &pick)
+                                         { return pick.click; });
+        if (!clicked && clicks.empty() && std::exchange(finishAsked, false))
+            finish();
 
         const rasm::Window &window = engine.getMainWindow();
         const float scale = window.width > 0 ? static_cast<float>(window.pixelWidth) / static_cast<float>(window.width) : 1.0f;
-        const auto side = std::min(2 * static_cast<uint32_t>(std::lround(REACH * scale)) + 1, rasm::MAX_PICK_SIZE);
-        const auto ask = [&](const ImVec2 &at, bool isClick)
+        const auto reach = std::min(static_cast<uint32_t>(std::lround(REACH * scale)), (rasm::MAX_PICK_SIZE - 1) / 2);
+        const auto ask = [&](const ImVec2 &at, bool isClick, bool closing)
         {
             uint32_t x = 0;
             uint32_t y = 0;
             if (!rasm::getViewPixel(window, view.output.rect, at.x, at.y, x, y))
                 return;
-            const rasm::PickHandle handle = engine.pick(view, {.rect = {.x = x - std::min(x, side / 2), .y = y - std::min(y, side / 2), .width = side, .height = side}, .skip = rasm::PICK_SKIP_ALL & ~rasm::PICK_SKIP_POINTS});
+            // The pointer stays in the middle at the window's edges too: the nearest hit counts from there.
+            const uint32_t left = std::min(x, reach);
+            const uint32_t up = std::min(y, reach);
+            const rasm::PickHandle handle = engine.pick(view, {.rect = {.x = x - left, .y = y - up, .width = 2 * left + 1, .height = 2 * up + 1}, .skip = rasm::PICK_SKIP_ALL & ~rasm::PICK_SKIP_POINTS});
             if (handle.isValid())
-                picks.push_back({.handle = handle, .click = isClick, .drawing = drawing});
+                picks.push_back({.handle = handle, .click = isClick, .closing = closing, .drawing = drawing});
         };
-        for (const ImVec2 &at : clicks)
-            ask(at, true);
+        for (const Click &click : clicks)
+            ask(click.at, true, click.closing);
         clicks.clear();
         if (hovering && picks.size() < MAX_HOVER_PICKS)
-            ask(pointer, false);
+            ask(pointer, false, false);
         if (!hovering)
             hoverFound = false;
     }

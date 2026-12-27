@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer's map follows the ground: hills from Terrain Tiles on AWS, or from another service of Terrarium images (`--terrain`), moved to fit the scan and shaded. A button makes the map flat.
 - The viewer colors a scan by height, intensity or class, with a legend that names the classes (`--color`).
 - The viewer cuts a scan with a box and a plane, moved with handles in the picture or sliders in the panel (`--cut box|plane`).
+- The viewer measures between points you click: distances, height differences and areas, from above and along the slope, in the file's units (`--measure`).
+- A guide on [measuring in a scan](docs/guides/measuring.html), with labs.
 - Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API 1.37: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
 - A guide on [clipping planes](docs/guides/clipping-planes.html), with three labs.
 - Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.

@@ -618,7 +618,10 @@ int main(int argc, char **argv)
             {
                 failed = scan == nullptr;
                 if (scan)
+                {
                     showScan(viewer, std::move(scan), colorMode, cutWith, measurements);
+                    measurements.clear(); // their points are this scan's
+                }
                 else
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }

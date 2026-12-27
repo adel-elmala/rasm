@@ -54,6 +54,9 @@ namespace viewer
             if (!(glm::length(facing) > 0.0))
                 return false;
             facing = glm::normalize(facing);
+            // Corners on trees and roofs tilt it. What lies more than it stands is seen from above, as on a map.
+            if (std::abs(facing.z) > 0.5)
+                facing = glm::dvec3(0.0, 0.0, 1.0);
             const glm::dvec3 right = glm::normalize(glm::cross(std::abs(facing.z) < 0.9 ? glm::dvec3(0.0, 0.0, 1.0) : glm::dvec3(1.0, 0.0, 0.0), facing));
             const glm::dvec3 up = glm::cross(facing, right);
             std::vector<glm::dvec2> flat;
@@ -76,6 +79,8 @@ namespace viewer
             char digits[352]; // the largest double has 309 digits
             std::snprintf(digits, sizeof(digits), "%.*f", decimals, value);
             std::string text = digits;
+            if (text.find_first_of("123456789") == std::string::npos && text[0] == '-')
+                text.erase(0, 1);
             const size_t first = text[0] == '-' ? 1 : 0;
             for (size_t at = std::min(text.find('.'), text.size()); at > first + 3; at -= 3)
                 text.insert(at - 3, ",");

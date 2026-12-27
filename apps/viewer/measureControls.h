@@ -53,17 +53,24 @@ namespace viewer
             bool                            area            = false;
         };
 
+        struct Click
+        {
+            ImVec2                          at;
+            bool                            closing         = false;        // ends an area: on its first or last corner, or a double click's second
+        };
+
         // A question to the GPU.
         struct Pick
         {
             rasm::PickHandle                handle;
             bool                            click           = false;        // else what is under the pointer
+            bool                            closing         = false;        // Click's
             uint32_t                        drawing         = 0;            // of that time
         };
 
         void                                choose(Tool chosen);
-        void                                finish();                       // the area under way
-        void                                click(const Picture& picture, const ImVec2& at);
+        void                                finish();                       // the area under way, when it has its corners
+        bool                                isClosing(const Picture& picture, const ImVec2& at) const;
         void                                addCorner(const Corner& corner);
 
         Tool                                tool            = Tool::NONE;
@@ -73,7 +80,8 @@ namespace viewer
         uint32_t                            lastId          = 0;
         std::vector<Pick>                   picks;
         bool                                pressed         = false;        // on the picture, and not dragged since
-        std::vector<ImVec2>                 clicks;                         // since the last update
+        std::vector<Click>                  clicks;                         // since the last update
+        bool                                finishAsked     = false;        // once the clicks before it have their answers
         bool                                hovering        = false;        // the pointer is on the picture, with a tool
         ImVec2                              pointer;
         bool                                hoverFound      = false;
