@@ -445,8 +445,11 @@ namespace rasm
     {
         const glm::dvec3 position = options.zUpToYUp ? glm::dvec3(stored.x, stored.z, -stored.y) : stored;
         cloud.positions.push_back(position);
-        if (options.scalar != PointCloudScalar::NONE)
-            cloud.scalars.push_back(getScalar(options.scalar, intensity, classification, options.zUpToYUp ? position.y : position.z, gpsTime, returnNumber));
+        for (const PointCloudScalar scalar : {options.scalar, options.moreScalars[0], options.moreScalars[1]})
+        {
+            if (scalar != PointCloudScalar::NONE)
+                cloud.scalars.push_back(getScalar(scalar, intensity, classification, options.zUpToYUp ? position.y : position.z, gpsTime, returnNumber));
+        }
         if (rgb != nullptr)
             rgb16.insert(rgb16.end(), rgb, rgb + 3);
     }

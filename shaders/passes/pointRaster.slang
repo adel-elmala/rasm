@@ -137,7 +137,7 @@ void rasterMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID)
         uint2 packed        = (*scene).pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
         // A point the triangles would collapse (a clear color, a scalar out of the range, a clear colormap entry)
         // writes nothing, so the point behind it wins, as by triangles. The batch's style is the group's own.
-        float colormapAt    = getPointColormapPosition(style, chunk, packed.y >> 16);
+        float colormapAt    = getPointColormapPosition(scene, style, chunk, base, point, packed.y >> 16);
         if (style.color.a <= 0.0 || colormapAt == POINT_OUT_OF_RANGE ||
             (colormapAt >= 0.0 && getTexture(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0).a <= 0.0))
             continue;
@@ -253,7 +253,7 @@ ResolveOutput resolveFrag(ResolveVertex input)
     PointData style         = (*((*scene).materialsPtr + (*instance).materialIndex)).points;
     PointChunk chunk        = loadPointChunk(scene, base);
     uint2 packed            = (*scene).pointsPtr[base + POINT_CHUNK_HEADER_UNITS + point];
-    float colormapAt        = getPointColormapPosition(style, chunk, packed.y >> 16);
+    float colormapAt        = getPointColormapPosition(scene, style, chunk, base, point, packed.y >> 16);
     float4 color            = getPointBaseColor(scene, style, chunk, base, point);
     if (colormapAt >= 0.0)
         color *= getTextureNonUniform(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0);

@@ -63,6 +63,8 @@ namespace rasm
         // One node's points, in the file's coordinates, with their colors and one scalar. Safe on any thread, several at
         // once. False with an error in the log and in cloud.error when the node cannot be read.
         bool                                readNode(uint32_t node, PointCloudScalar scalar, PointCloudData& cloud) const;
+        // The same with up to three scalars: options as for a whole file, without headerOnly.
+        bool                                readNode(uint32_t node, const PointCloudLoadOptions& options, PointCloudData& cloud) const;
         // The one range readNode reads from the file, for a program that fetches it first. Size 0 for a node without points.
         CopcRange                           getNodeRange(uint32_t node) const;
 

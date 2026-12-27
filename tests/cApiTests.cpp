@@ -1099,6 +1099,31 @@ TEST_CASE("the 1.15 material blend method is the C++ one, at the end of the mate
     CHECK(offsetof(rasm_material_desc, blend_method) == offsetof(rasm_material_desc, vector_colors) + sizeof(rasm_scalar_colors));
 }
 
+TEST_CASE("the 1.36 scalars of a point: a chunk with three, and the material's choice past an older caller's struct")
+{
+    CHECK(RASM_C_API_VERSION_MINOR >= 36);
+    // An older caller's rasm_material_desc ended in padding, which it does not set.
+    CHECK(offsetof(rasm_material_desc, point_scalar) == offsetof(rasm_material_desc, blend_method) + 2 * sizeof(uint32_t));
+    rasm_point_cloud_chunk_desc chunk;
+    REQUIRE(rasm_point_cloud_chunk_desc_init(&chunk, sizeof(chunk)) == RASM_OK);
+    CHECK(chunk.scalar_count == 1);
+    const rasm_vec3 positions[2] = {{0.0f, 0.0f, 0.0f}, {1.0f, 2.0f, 3.0f}};
+    const float scalars[6] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+    chunk.positions = positions;
+    chunk.scalars = scalars;
+    chunk.count = 2;
+    rasm_mesh_build *build = nullptr;
+    chunk.scalar_count = 3;
+    CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_OK);
+    rasm_mesh_build_destroy(build);
+    chunk.scalar_count = 4;
+    CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_ERROR_INVALID_ARGUMENT);
+    // From before 1.36: one scalar, whatever lies behind the struct.
+    chunk.size = offsetof(rasm_point_cloud_chunk_desc, scalar_count);
+    CHECK(rasm_build_point_cloud_chunk(&chunk, &build) == RASM_OK);
+    rasm_mesh_build_destroy(build);
+}
+
 TEST_CASE("the 1.16 export structs start from the C++ defaults, and an export call with a bad argument gives a last error")
 {
     CHECK(RASM_C_API_VERSION_MINOR >= 16);

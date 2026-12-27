@@ -67,7 +67,7 @@ namespace rasm
         bool readPage(const uint8_t *bytes, uint64_t size, std::unordered_set<uint64_t> &keys, std::vector<CopcPage> &nextPages, uint64_t &pointTotal, uint64_t &named, std::string &error);
         bool readHierarchy(uint64_t offset, uint64_t size, std::string &error);
         void makeNodes(const glm::dvec3 &center, double halfSize, double spacing);
-        bool decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const;
+        bool decode(uint32_t node, const PointCloudLoadOptions &options, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const;
         bool open(CopcSource newSource, std::string &error);
     };
 
@@ -264,7 +264,7 @@ namespace rasm
         }
     }
 
-    bool CopcFile::Impl::decode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const
+    bool CopcFile::Impl::decode(uint32_t node, const PointCloudLoadOptions &options, PointCloudData &cloud, std::vector<uint16_t> &rgb16, bool &damaged, std::string &error) const
     {
         damaged = false; // else its bytes did not come
         const CopcEntry &entry = entries[node];
@@ -281,7 +281,7 @@ namespace rasm
             return false;
         }
         std::istringstream stream(std::move(bytes), std::ios::binary);
-        return readLazPoints(stream, header, layout, {.scalar = scalar}, entry.points, cloud, rgb16, error);
+        return readLazPoints(stream, header, layout, options, entry.points, cloud, rgb16, error);
     }
 
     bool CopcFile::Impl::open(CopcSource newSource, std::string &error)
@@ -338,7 +338,7 @@ namespace rasm
         {
             bool damaged = false; // one node: the rest of the file still opens
             std::string reason;
-            if (!decode(n, PointCloudScalar::NONE, cloud, rgb16, damaged, reason) && !damaged)
+            if (!decode(n, {.scalar = PointCloudScalar::NONE}, cloud, rgb16, damaged, reason) && !damaged)
             {
                 error = reason;
                 return false;
@@ -395,12 +395,17 @@ namespace rasm
 
     bool CopcFile::readNode(uint32_t node, PointCloudScalar scalar, PointCloudData &cloud) const
     {
+        return readNode(node, PointCloudLoadOptions{.scalar = scalar}, cloud);
+    }
+
+    bool CopcFile::readNode(uint32_t node, const PointCloudLoadOptions &options, PointCloudData &cloud) const
+    {
         ZoneScoped;
         cloud = {};
         std::vector<uint16_t> rgb16;
         bool damaged = false;
         std::string error = node < impl->nodes.size() ? "" : "the file has no such node";
-        if (!error.empty() || !impl->decode(node, scalar, cloud, rgb16, damaged, error))
+        if (!error.empty() || !impl->decode(node, options, cloud, rgb16, damaged, error))
         {
             spdlog::error("CopcFile::readNode: node {} of '{}' was not read: {}.", node, impl->source.name, error);
             cloud = {};

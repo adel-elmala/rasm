@@ -80,7 +80,7 @@ PointVertex vertMain(uint vertexID : SV_VertexID)
     clip.xy                += corner * diameter / float2((*scene).viewportWidth, (*scene).viewportHeight) * clip.w;
     output.clipPosition     = clip;
     output.corner           = corner;
-    float colormapAt        = getPointColormapPosition(style, chunk, packed.y >> 16);
+    float colormapAt        = getPointColormapPosition(scene, style, chunk, base, point, packed.y >> 16);
     output.color            = getPointBaseColor(scene, style, chunk, base, point);
     if (colormapAt >= 0.0)
         output.color *= getTexture(style.colormap).SampleLevel(getColormapCoordinate(colormapAt), 0.0);

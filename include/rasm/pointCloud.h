@@ -11,14 +11,16 @@ namespace rasm
 {
 
     constexpr uint32_t MAX_POINT_CHUNK_POINTS = 1u << 16;
+    constexpr uint32_t MAX_POINT_SCALARS      = 3;
 
     struct PointCloudChunkDesc
     {
         const glm::vec3*    positions   = nullptr;      // offsets from the entity's origin
         const uint32_t*     colors      = nullptr;      // RGB8 in RGBA8, sRGB-encoded (packVertexColor), alpha ignored; null: none
-        const float*        scalars     = nullptr;      // null: none
+        const float*        scalars     = nullptr;      // scalarCount for each point, one point after another; null: none
         uint32_t            count       = 0;
         float               spacing     = 0.0f;         // between neighbouring points, for PointSizeMode::ADAPTIVE; 0: measured
+        uint32_t            scalarCount = 1;            // up to MAX_POINT_SCALARS, of which PointMaterial::scalar picks one. More than 1: 4 B more a point
     };
 
     struct PointChunkLod

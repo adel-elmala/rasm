@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    35
+#define RASM_C_API_VERSION_MINOR    36
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -436,6 +436,7 @@ typedef struct rasm_vector_material
 /* 1.10: colormaps and a POINTS material's style (PointMaterial in C++). */
 #define RASM_COLORMAP_SIZE          256u        /* 1.10: entries of a colormap's texture */
 #define RASM_MAX_POINT_CHUNK_POINTS 65536u      /* 1.10 */
+#define RASM_MAX_POINT_SCALARS      3u          /* 1.36: scalars of a point */
 
 typedef uint32_t                    rasm_colormap_preset;
 enum
@@ -520,6 +521,8 @@ typedef struct rasm_material_desc
     rasm_scalar_colors              glyphs;                                    /* 1.14: GLYPHS only */
     rasm_scalar_colors              vector_colors;                             /* 1.14: VECTOR only: lines with values (rasm_vector_add_data_lines) */
     rasm_blend_method               blend_method;                              /* 1.15: BLEND only; SORTED by default */
+    uint32_t                        reserved;                                  /* not read: an older caller's size counts it as padding */
+    uint32_t                        point_scalar;                              /* 1.36: POINTS colored by SCALAR: which of a point's scalars; 0 by default */
 } rasm_material_desc;
 
 typedef struct rasm_texture_desc
@@ -1338,6 +1341,7 @@ typedef struct rasm_point_cloud_chunk_desc
     const float*                    scalars;
     uint32_t                        count;
     float                           spacing;                                   /* 1.12: between neighbouring points, for an ADAPTIVE size; 0: measured */
+    uint32_t                        scalar_count;                              /* 1.36: scalars for each point, one point after another, 1 to RASM_MAX_POINT_SCALARS; 1 by default */
 } rasm_point_cloud_chunk_desc;
 
 /* 1.12: a chunk entity's share of its points drawn (a fade), and over each octant of its entity's space (x >= 0: 1,

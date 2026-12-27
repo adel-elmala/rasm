@@ -38,13 +38,16 @@ namespace rasm::gfx
     constexpr uint32_t      POINT_LOG                   = 1u << 4;  // rangeMin and rangeMax are logarithms
     constexpr uint32_t      POINT_CLAMP                 = 1u << 5;  // a scalar outside the range takes its end, else it is not drawn
     constexpr uint32_t      POINT_ADAPTIVE              = 1u << 6;  // the size grows with the chunk's spacing on screen, up to its largest
+    constexpr uint32_t      POINT_SCALAR_INDEX_SHIFT    = 7;        // two bits: which of the point's scalars
     constexpr uint32_t      POINT_MAX_SIZE_SHIFT        = 16;       // flags' high 16 bits: POINT_ADAPTIVE's largest diameter, in 1/16 pixels
 
     // A point cloud chunk in the point pool, in 32-bit words: this header, then two words per point (x | y << 16,
-    // z | scalar << 16, each a 16-bit step of the box), then a word per point of RGBA8 colors at colorOffset. The
-    // pool is read in 8 B units, so a chunk starts at an even word. Must match shaders/lib/points.slang.
+    // z | scalar << 16, each a 16-bit step of the box), then a word per point of RGBA8 colors at colorOffset. A chunk with
+    // more scalars ends with their minimum and step, two floats for the second and two for the third, and a word per point
+    // (second | third << 16). The pool is read in 8 B units, so each part starts at an even word. Must match
+    // shaders/lib/points.slang.
     constexpr uint32_t      POINT_CHUNK_COLORS          = 1u << 0;
-    constexpr uint32_t      POINT_CHUNK_SCALARS         = 1u << 1;
+    constexpr uint32_t      POINT_CHUNK_SCALARS         = 1u << 1;  // and the next two bits for the second and the third
     constexpr uint32_t      POINT_CHUNK_HEADER_WORDS    = 12;
     constexpr uint32_t      POINT_INDICES               = 3;        // a triangle a point, around its square
 
