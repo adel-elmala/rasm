@@ -104,6 +104,10 @@ class DVec3(Structure):
     _fields_ = [("x", c_double), ("y", c_double), ("z", c_double)]
 
 
+class ClipPlane(Structure):
+    _fields_ = [("point", DVec3), ("normal", Vec3)]
+
+
 class TransformD(Structure):
     _fields_ = [("position", DVec3), ("rotation", Vec4), ("scale", Vec3)]
 
@@ -401,6 +405,9 @@ def declare(lib):
         "rasm_scene_load": (c_int32, [c_void_p, c_void_p, c_char_p, POINTER(c_void_p)]),
         "rasm_loaded_scene_get_scene": (Handle, [c_void_p]),
         "rasm_loaded_scene_get_entities": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
+        "rasm_set_camera_clip_planes": (c_int32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
+        "rasm_get_camera_clip_planes": (c_uint32, [c_void_p, Handle, POINTER(ClipPlane), c_uint32]),
+        "rasm_make_clip_box": (c_int32, [DVec3, DVec3, Vec4, POINTER(ClipPlane)]),
         "rasm_loaded_scene_get_cameras": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
         "rasm_loaded_scene_get_lights": (c_uint32, [c_void_p, POINTER(Handle), c_uint32]),
         "rasm_loaded_scene_find_entity": (Handle, [c_void_p, c_char_p]),
@@ -774,6 +781,24 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
         check(lib.rasm_scene_save(renderer, loader, loaded_scene, b"again.rscene", byref(options)) == OK, "rasm_scene_save of the loaded scene", lib)
         with open(os.path.join(root, "level.rscene"), "rb") as first, open(os.path.join(root, "again.rscene"), "rb") as second:
             check(first.read() == second.read(), "save, load and save again give the same bytes", lib)
+
+        # 1.37: a camera's clip planes, through the camera and through a scene file.
+        box = (ClipPlane * 9)()
+        check(lib.rasm_make_clip_box(original.position, DVec3(1.0, 2.0, 3.0), Vec4(0.0, 0.0, 0.0, 1.0), box) == OK, "rasm_make_clip_box", lib)
+        check(lib.rasm_set_camera_clip_planes(renderer, cameras[0], box, 6) == OK, "rasm_set_camera_clip_planes", lib)
+        before = len(errors)
+        check(lib.rasm_set_camera_clip_planes(renderer, cameras[0], box, 9) == ERROR_INVALID_ARGUMENT, "9 clip planes are refused", lib)
+        del errors[before:]
+        check(lib.rasm_scene_save(renderer, loader, loaded_scene, b"clipped.rscene", byref(options)) == OK, "rasm_scene_save with clip planes", lib)
+        clipped = c_void_p()
+        check(lib.rasm_scene_load(renderer, loader, b"clipped.rscene", byref(clipped)) == OK, "rasm_scene_load with clip planes", lib)
+        clipped_camera = Handle()
+        planes = (ClipPlane * 2)()
+        lib.rasm_loaded_scene_get_cameras(clipped, byref(clipped_camera), 1)
+        check(lib.rasm_get_camera_clip_planes(renderer, clipped_camera, planes, 2) == 6 and planes[1].point.x == box[1].point.x and planes[1].normal.x == 1.0,
+              "the loaded camera has the saved clip planes", lib)
+        check(lib.rasm_destroy_loaded_scene(renderer, clipped) == OK, "rasm_destroy_loaded_scene of the clipped scene", lib)
+        lib.rasm_loaded_scene_destroy(clipped)
 
         # A file from a user may name a path outside the asset root: the load refuses it and makes nothing.
         with open(os.path.join(root, "hostile.rscene"), "w", encoding="utf-8") as hostile:

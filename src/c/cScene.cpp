@@ -100,6 +100,45 @@ try
 }
 RASM_C_CATCH_RESULT
 
+rasm_result RASM_CALL rasm_set_camera_clip_planes(rasm_renderer *renderer, rasm_camera camera, const rasm_clip_plane *planes, uint32_t count)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || (count > 0 && !c::checkPointer(planes, __func__, "planes")))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    ClipPlanes clip;
+    clip.count = count; // more than MAX_CLIP_PLANES: setCameraClipPlanes says so
+    for (uint32_t i = 0; i < count && i < MAX_CLIP_PLANES; ++i)
+        clip.planes[i] = {.point = c::toCpp(planes[i].point), .normal = c::toCpp(planes[i].normal)};
+    return r->setCameraClipPlanes(c::toCpp(camera), clip) ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+}
+RASM_C_CATCH_RESULT
+
+uint32_t RASM_CALL rasm_get_camera_clip_planes(rasm_renderer *renderer, rasm_camera camera, rasm_clip_plane *planes, uint32_t capacity)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || (capacity > 0 && !c::checkPointer(planes, __func__, "planes")))
+        return 0;
+    const ClipPlanes clip = r->getCameraClipPlanes(c::toCpp(camera));
+    for (uint32_t i = 0; i < clip.count && i < capacity; ++i)
+        planes[i] = {.point = c::toC(clip.planes[i].point), .normal = c::toC(clip.planes[i].normal)};
+    return clip.count;
+}
+RASM_C_CATCH(0)
+
+rasm_result RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm_dvec3 half_size, rasm_quat orientation, rasm_clip_plane planes[6])
+try
+{
+    if (!c::checkPointer(planes, __func__, "planes"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const ClipPlanes clip = makeClipBox(c::toCpp(center), c::toCpp(half_size), glm::quat(orientation.w, orientation.x, orientation.y, orientation.z));
+    for (uint32_t i = 0; i < clip.count; ++i)
+        planes[i] = {.point = c::toC(clip.planes[i].point), .normal = c::toC(clip.planes[i].normal)};
+    return RASM_OK;
+}
+RASM_C_CATCH_RESULT
+
 rasm_result RASM_CALL rasm_texture_desc_init(rasm_texture_desc *desc, uint32_t size)
 try
 {
