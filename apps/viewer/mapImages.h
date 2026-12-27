@@ -18,7 +18,7 @@ namespace viewer
         uint32_t                            side            = 0;            // of the image, in pixels
         std::string                         error;                          // a part of a sentence, "the server was not found"
         bool                                lasting         = false;        // the server has no such image, or does not give it: asking again is no use
-        bool                                tileOnly        = false;        // a failure that may only mean that there is no such image (MapFailure::TILE_ONLY)
+        bool                                tileOnly        = false;        // no answer that a web page may read: when others come, there may be no such image
         double                              retryAfter      = 0.0;          // in how many seconds to ask again, when it is not lasting
     };
 

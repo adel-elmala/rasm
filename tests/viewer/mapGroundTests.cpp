@@ -197,10 +197,14 @@ TEST_CASE("A service with only coarse heights still makes hills")
                    { return 100.0; },
                    .answer = [lasting](const viewer::MapTile &tile)
                    { return tile.level > 12 ? viewer::MapImage{.error = "none", .lasting = lasting, .tileOnly = !lasting, .retryAfter = 1000.0} : viewer::MapImage{}; }};
-        const Ground ground(makeScan([](uint32_t, uint32_t)
-                                     { return 62.0; }));
+        Ground ground(makeScan([](uint32_t, uint32_t)
+                               { return 62.0; }));
         CHECK(ground.ground.hasHills());
         CHECK(ground.getHeight(0.0) == doctest::Approx(61.7).epsilon(0.0001));
+        // The same later, for a tile that is drawn: nothing to tell the user of.
+        ground.ground.request({.level = 17, .x = 1000, .y = 2000});
+        ground.ground.update();
+        CHECK(ground.ground.getProblem().empty());
     }
 }
 

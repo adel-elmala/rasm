@@ -127,10 +127,10 @@ namespace viewer
             // A service has no finer heights somewhere, which is no problem to tell the user of.
             if (!entry.heights.metres.empty())
                 problem.clear();
-            else if (!hasHills() || !image.lasting)
+            else if (!hasHills() || !(image.lasting || image.tileOnly))
                 problem = image.error.empty() ? "the server's images are not heights in the Terrarium format" : image.error;
             entry.lasting = entry.lasting || (read && entry.heights.metres.empty());
-            entry.missing = entry.lasting || image.tileOnly;
+            entry.tileOnly = image.tileOnly;
             entry.failures += entry.heights.metres.empty() ? 1 : 0;
         }
         forgetOldHeights();
@@ -147,7 +147,7 @@ namespace viewer
             const Entry &entry = entries[getTileKey(tile)];
             complete = complete && !entry.heights.metres.empty();
             // The service may have only coarser ones. One that is busy or away is asked again instead.
-            if (!entry.heights.metres.empty() || !(entry.missing || (works && entry.failures >= MAX_FAILURES)))
+            if (!entry.heights.metres.empty() || !(entry.lasting || (works && (entry.tileOnly || entry.failures >= MAX_FAILURES))))
                 continue;
             if (tile.level > 0)
             {
@@ -205,6 +205,7 @@ namespace viewer
         {
             entry.heights.tile = tile;
             entry.pending = true;
+            entry.tileOnly = false;
             images->request(tile);
         }
         return !entry.pending;
