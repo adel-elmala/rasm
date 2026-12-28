@@ -1161,7 +1161,7 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
 <div class="api" id="hasBufferInt64Atomics">
   <pre class="sig">bool hasBufferInt64Atomics() const;</pre>
   <div class="body">
-    <p><code>true</code> when the device has 64-bit atomics on buffers (Vulkan: <code>shaderBufferInt64Atomics</code>, Vulkan 1.2, which the engine turns on whenever the GPU has it; D3D12: <code>AtomicInt64OnDescriptorHeapResourceSupported</code>, as the shaders take every buffer from the descriptor heap; Metal: the Apple9 GPU family, the M3 and later). The compute path of small points needs it (<a href="engine.html#setComputePoints"><code>Renderer::setComputePoints</code></a>); without it every point is drawn by triangles. Desktop GPUs and lavapipe have it; MoltenVK and some mobile GPUs may not.</p>
+    <p><code>true</code> when the device has 64-bit atomics on buffers (Vulkan: <code>shaderBufferInt64Atomics</code>, Vulkan 1.2, which the engine turns on whenever the GPU has it; D3D12: <code>AtomicInt64OnDescriptorHeapResourceSupported</code>, as the shaders take every buffer from the descriptor heap; Metal: the Apple9 GPU family, the M3 and later). With it the compute path of small points (<a href="engine.html#setComputePoints"><code>Renderer::setComputePoints</code></a>) takes one raster pass; without it, two with 32-bit atomics, slower but with the same picture. WebGPU never has it. Desktop GPUs and lavapipe have it; MoltenVK and some mobile GPUs may not.</p>
   </div>
 </div>
 

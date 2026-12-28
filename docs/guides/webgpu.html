@@ -583,7 +583,7 @@
 <table>
   <tr><th>Missing</th><th>RASM's way</th></tr>
   <tr><td>Pointers in shaders</td><td><b>Storage pools.</b> Every buffer that a shader reads is a range of one of up to 6 large buffers. A reference is (pool, offset).</td></tr>
-  <tr><td>Atomics on plain words</td><td><b>The atomic pool.</b> A buffer with <code>BufferDesc::gpuAtomics</code> lives in a pool of 16 MiB that is bound only as atomics. A shader reads it with <code>atomicLoad</code>.</td></tr>
+  <tr><td>Atomics on plain words</td><td><b>The atomic pool.</b> A buffer with <code>BufferDesc::gpuAtomics</code> lives in a pool that is bound only as atomics. It starts at 16 MiB and grows when a buffer needs more. A shader reads it with <code>atomicLoad</code>.</td></tr>
   <tr><td>Bindless textures</td><td><b>Slots.</b> A pass binds the textures that it names, and a draw the textures of its material. The shader finds the slot that holds the index it asks for.</td></tr>
   <tr><td>Push constants</td><td>16 bytes in a slot of a uniform buffer, as in <a href="#example">the example</a>. RASM does not use immediate data yet.</td></tr>
   <tr><td>Fast reads of one struct by all threads</td><td>The view's <code>SceneData</code> is also copied into a uniform buffer, <code>gSceneData</code>. The shader's <code>pc.scene</code> reads that copy.</td></tr>
@@ -758,7 +758,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Feature</th><th>On WebGPU</th></tr>
-  <tr><td>Points</td><td>Drawn as triangles, because core WGSL has no 64-bit atomics for the compute path.</td></tr>
+  <tr><td>Points</td><td>Core WGSL has no 64-bit atomics, so the compute path runs its raster pass twice, with 32-bit ones (<a href="point-clouds.html#words">point clouds</a>).</td></tr>
   <tr><td>Meshlets</td><td>Never culled one by one: each visible mesh draws whole (<code>D80</code>).</td></tr>
   <tr><td>GPU timers</td><td>A timer inside a render pass reads 0 in core WebGPU. There are no GPU timers in a page or on a Mac (<code>D82</code>).</td></tr>
   <tr><td>UI on Dawn's Vulkan backend</td><td>See-through parts blend in linear light and look lighter: that surface has no view format for the plain colors (<code>D73</code>).</td></tr>

@@ -323,7 +323,7 @@ def main():
     reference = args.reference
     if reference is None:
         reference = args.out / "native.png"
-        program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve()), "--triangles"] if viewer else [str(examples / args.example)]
+        program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve())] if viewer else [str(examples / args.example)]
         program += ["--link", f"https://localhost/rasm_viewer.html{link}"] if link else []
         output = subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
         reference.with_suffix(".txt").write_text(output, encoding="utf-8")
