@@ -509,13 +509,6 @@ namespace rasm
         uint64_t     peakDecodedBytes        = 0;        // since the engine started
     };
 
-    struct FrameResources
-    {
-        CommandBufferHandle commandBuffer;
-        uint64_t            fenceValue          = 0; // frameFence value the slot's last graphics submit signals
-        uint64_t            computeFenceValue   = 0;
-    };
-
     struct Swapchain
     {
         std::vector<TextureHandle>      imageHandles;

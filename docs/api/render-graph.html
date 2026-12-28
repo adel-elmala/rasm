@@ -109,7 +109,7 @@
     <li>Any other target from <code>createRenderTarget</code> on the graph or the builder is <b>transient</b>: targets that are never used at the same time share memory. Set <code>swapchainScale = 1.0f</code> to make a target follow the window size.</li>
     <li>The graph records the barriers and layout changes from what the passes declare. <b>Declare every buffer and texture a pass uses</b>: an undeclared one gets no barrier.</li>
     <li>A compute pass runs outside any render pass, so it can <code>dispatch</code>. One added with <code>addAsyncComputePass</code> runs on the compute queue when <code>EngineConfig::asyncCompute</code> is on; the graph adds the waits between the queues.</li>
-    <li>Inside a callback, record with the <a href="low-level.html">RenderContext</a> and the command buffer being recorded: <code>engine.getCurrentFrameResources().commandBuffer</code>. Fetch it inside the callback, since it changes when the pass runs on the other queue.</li>
+    <li>Inside a callback, record with the <a href="low-level.html">RenderContext</a> and the command buffer being recorded: <code>ctx.getCommandBuffer()</code>. Fetch it inside the callback, since it changes when the pass runs on the other queue.</li>
     <li>Pipelines for your own shaders come from <code>createPipeline</code> and <code>createComputePipeline</code>, compiled from Slang source at run time.</li>
   </ul>
 </div>
@@ -180,7 +180,7 @@ public:
   <div class="body">
     <p>Adds a compute pass that may run on the compute queue, next to the graphics work. With <code>EngineConfig::asyncCompute</code> and a compute queue (<a href="low-level.html#hasAsyncCompute"><code>hasAsyncCompute</code></a>), it records into the compute queue's command buffer. Without one, it is the same as <code>addComputePass</code>. The pass sorts the same way either way, and the rules of <a href="#addComputePass"><code>addComputePass</code></a> apply.</p>
     <ul>
-      <li>Fetch <code>engine.getCurrentFrameResources().commandBuffer</code> inside <code>execute</code>: during this pass it is the compute queue's command buffer.</li>
+      <li>Fetch <code>ctx.getCommandBuffer()</code> inside <code>execute</code>: during this pass it is the compute queue's command buffer.</li>
       <li>When this pass and a pass on the graphics queue use the same declared resource, the graph makes one queue wait for the other instead of recording a barrier (see <a href="#queues">Across queues</a>).</li>
       <li>The compute queue has no graphics stages: a <code>memoryBarrier</code> with <code>GRAPHICS</code> is fitted to it (see <a href="low-level.html#memoryBarrier">memoryBarrier</a>).</li>
     </ul>
@@ -275,7 +275,7 @@ void read(RenderTargetHandle handle);</pre>
 <div class="api" id="readDepth">
   <pre class="sig">void readDepth(RenderTargetHandle handle);</pre>
   <div class="body">
-    <p>This pass samples the depth of <code>handle</code>. The swapchain has no depth to read. Fetch the texture with <a href="#getRenderTargetDepthTexture">getRenderTargetDepthTexture</a> and its index with <a href="materials.html#getBindlessTextureIndex">getBindlessTextureIndex</a>. It orders like <code>read(handle)</code>: after the last pass added before it that draws the target.</p>
+    <p>This pass samples the depth of <code>handle</code>. The swapchain has no depth to read. Fetch the texture with <a href="#getRenderTargetDepthTexture">getRenderTargetDepthTexture</a> and its index with <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a>. It orders like <code>read(handle)</code>: after the last pass added before it that draws the target.</p>
     <ul>
       <li>The last pass before it that drew the target stores its depth.</li>
       <li>The graph moves the depth to <code>SAMPLED</code> before this pass.</li>
@@ -701,21 +701,21 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
 <div class="api" id="getRenderTargetTexture">
   <pre class="sig">TextureHandle getRenderTargetTexture(const RenderTargetHandle&amp; renderTarget, uint32_t attachment = 0);</pre>
   <div class="body">
-    <p>The color texture this frame draws, of color attachment <code>attachment</code> (invalid past the target's last one). For a history target it changes every frame, so fetch it every frame, inside the pass that reads it. Pass it to <a href="materials.html#getBindlessTextureIndex">getBindlessTextureIndex</a> to get the index a shader samples with. <code>endPass</code> leaves it in the sampled layout. In a graph, declare <code>read(rt)</code> so the pass sorts after the one that draws it. An unknown handle logs <code>Render target handle not found.</code> and returns an invalid handle.</p>
+    <p>A function of <a href="low-level.html"><code>RenderContext</code></a>, as the three below. The color texture this frame draws, of color attachment <code>attachment</code> (invalid past the target's last one). For a history target it changes every frame, so fetch it every frame, inside the pass that reads it. Pass it to <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a> to get the index a shader samples with. <code>endPass</code> leaves it in the sampled layout. In a graph, declare <code>read(rt)</code> so the pass sorts after the one that draws it. An unknown handle logs <code>Render target handle not found.</code> and returns an invalid handle.</p>
   </div>
 </div>
 
 <div class="api" id="getPreviousRenderTargetTexture">
   <pre class="sig">TextureHandle getPreviousRenderTargetTexture(const RenderTargetHandle&amp; renderTarget, uint32_t attachment = 0);</pre>
   <div class="body">
-    <p>The color texture of attachment <code>attachment</code> that the <b>previous frame</b> drew, for a pass that declared <code>readPrevious(renderTarget)</code>. Fetch it every frame and pass it to <a href="materials.html#getBindlessTextureIndex">getBindlessTextureIndex</a>. Returns an invalid handle for a target created without <code>history</code>. A copy that no frame drew yet holds <code>clearColor</code>, also outside a graph.</p>
+    <p>The color texture of attachment <code>attachment</code> that the <b>previous frame</b> drew, for a pass that declared <code>readPrevious(renderTarget)</code>. Fetch it every frame and pass it to <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a>. Returns an invalid handle for a target created without <code>history</code>. A copy that no frame drew yet holds <code>clearColor</code>, also outside a graph.</p>
   </div>
 </div>
 
 <div class="api" id="getRenderTargetDepthTexture">
   <pre class="sig">TextureHandle getRenderTargetDepthTexture(const RenderTargetHandle&amp; renderTarget);</pre>
   <div class="body">
-    <p>The depth texture this frame draws. For a history target it changes every frame, so fetch it every frame, inside the pass that reads it. Sample it only in a pass that declared <a href="#readDepth">readDepth(renderTarget)</a>, which moves it to the sampled layout; pass it to <a href="materials.html#getBindlessTextureIndex">getBindlessTextureIndex</a> for its index. It is in the bindless set only with <code>D32_SFLOAT</code> depth and <code>EngineConfig::occlusionCulling</code>, a depth-only target or a <code>MOTION_FORMAT</code> color. An unknown handle logs <code>Render target handle not found.</code> and returns an invalid handle.</p>
+    <p>The depth texture this frame draws. For a history target it changes every frame, so fetch it every frame, inside the pass that reads it. Sample it only in a pass that declared <a href="#readDepth">readDepth(renderTarget)</a>, which moves it to the sampled layout; pass it to <a href="low-level.html#getBindlessTextureIndex">getBindlessTextureIndex</a> for its index. It is in the bindless set only with <code>D32_SFLOAT</code> depth and <code>EngineConfig::occlusionCulling</code>, a depth-only target or a <code>MOTION_FORMAT</code> color. An unknown handle logs <code>Render target handle not found.</code> and returns an invalid handle.</p>
   </div>
 </div>
 
@@ -724,8 +724,8 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
   <div class="body">
     <p>The storage slot (binding 1 of the bindless set) of a storage target's color <code>attachment</code>: the index a compute shader writes it with. The slot stays the same for the target's life, across resizes and new placements, and serves both frame slots, since a storage target has one copy. Returns <code>UINT32_MAX</code> for a target that is not <code>storage</code> or an attachment past its last color.</p>
     <pre><code>// From src/renderer/bloom.cpp: a compute pass writes one storage target and reads another
-const gfx::BloomPushConstants pushConstants{.source = getBindlessTextureIndex(getRenderTargetTexture(input)),
-                                            .target = getRenderTargetStorageIndex(output),
+const gfx::BloomPushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(input)),
+                                            .target = ctx.getRenderTargetStorageIndex(output),
                                             .base = INVALID_TEXTURE_INDEX};</code></pre>
   </div>
 </div>
@@ -930,7 +930,7 @@ rasm::PipelineHandle overlay = ctx.createPipeline(desc);</code></pre>
   <pre class="sig">uint32_t beginGpuTimer(const CommandBufferHandle&amp; commandBuffer,
                        const std::string&amp; name);</pre>
   <div class="body">
-    <p>Writes a start timestamp into the frame's command buffer and returns a timer id. Call it between <code>beginFrame</code> and <code>endFrame</code>, with <code>getCurrentFrameResources().commandBuffer</code>. The graph already times every pass by its name, so use this for a part of a pass.</p>
+    <p>Writes a start timestamp into the frame's command buffer and returns a timer id. Call it between <code>beginFrame</code> and <code>endFrame</code>, with <a href="low-level.html#getCommandBuffer"><code>RenderContext::getCommandBuffer</code></a>. The graph already times every pass by its name, so use this for a part of a pass.</p>
     <p>Returns <code>UINT32_MAX</code> (which <code>endGpuTimer</code> ignores) when nothing is measured: the stats overlay is off and <code>getFrameStats</code> was never called, the GPU has no timestamps, or the frame already used all timers. A frame has <code>MAX_GPU_TIMERS</code> (256) timers: one for the whole frame, and 255 for the passes and your timers together. The first time they run out, a warning is logged.</p>
   </div>
 </div>
@@ -969,12 +969,12 @@ if (!engine.addScenePasses(graph, scene, camera, rtHandle))
 // array, and push constants with two texture indices. Each pipeline adds its fragMain.
 auto presentPipeline = engine.createPipeline("present", fullScreenTriangle + presentFragment);
 
-auto drawFullScreen = [&amp;engine](rasm::RenderContext &amp;ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
+auto drawFullScreen = [](rasm::RenderContext &amp;ctx, rasm::PipelineHandle pipeline, uint32_t first, uint32_t second)
 {
-    auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+    auto commandBuffer = ctx.getCommandBuffer();
     const uint32_t indices[2] = {first, second};
     ctx.bindPipeline(commandBuffer, pipeline);
-    ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0);
+    ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
     ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
     ctx.draw(commandBuffer, 3);
 };
@@ -1001,8 +1001,8 @@ graph.addPass(
 
     [&amp;](rasm::RenderContext &amp;ctx)
     {
-        drawFullScreen(ctx, trailPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(rtHandle)),
-                       engine.getBindlessTextureIndex(engine.getPreviousRenderTargetTexture(trailHandle)));
+        drawFullScreen(ctx, trailPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(rtHandle)),
+                       ctx.getBindlessTextureIndex(ctx.getPreviousRenderTargetTexture(trailHandle)));
     });
 
 // The pipeline takes its formats, depth included, from the target it draws into.
@@ -1028,7 +1028,7 @@ graph.addPass(
 
     [&amp;](rasm::RenderContext &amp;ctx)
     {
-        drawFullScreen(ctx, backgroundPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(trailHandle)), 0);
+        drawFullScreen(ctx, backgroundPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(trailHandle)), 0);
     });
 
 // The pipeline takes both formats from the target. Its fragMain writes SV_TARGET0 and SV_TARGET1.
@@ -1045,8 +1045,8 @@ graph.addPass(
     [&amp;](rasm::RenderContext &amp;ctx)
     {
         // Green where the mask is 0
-        drawFullScreen(ctx, presentPipeline, engine.getBindlessTextureIndex(engine.getRenderTargetTexture(compositeHandle, 0)),
-                       engine.getBindlessTextureIndex(engine.getRenderTargetTexture(compositeHandle, 1)));
+        drawFullScreen(ctx, presentPipeline, ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(compositeHandle, 0)),
+                       ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(compositeHandle, 1)));
     });
 
 graph.compile();
@@ -1070,7 +1070,7 @@ graph.addComputePass(
 
     [&amp;](rasm::RenderContext &amp;ctx)
     {
-        auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+        auto commandBuffer = ctx.getCommandBuffer();
         const AnimatePushConstants pushConstants = {
             .positions = particlesAddress, // 8 bytes
             .count = PARTICLE_COUNT,       // 4 bytes
@@ -1091,7 +1091,7 @@ graph.addPass(
 
     [&amp;](rasm::RenderContext &amp;ctx)
     {
-        auto commandBuffer = engine.getCurrentFrameResources().commandBuffer;
+        auto commandBuffer = ctx.getCommandBuffer();
         // ... push the address, then three vertices per particle
         ctx.bindPipeline(commandBuffer, drawPipeline);
         ctx.pushConstants(commandBuffer, drawPipeline, &amp;pushConstants, sizeof(pushConstants));

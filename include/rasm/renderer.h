@@ -483,6 +483,13 @@ namespace rasm
         void                                                        closeBatch(QueueType queue);
         bool                                                        submitBatches();
 
+        struct FrameResources
+        {
+            CommandBufferHandle                                     commandBuffer;
+            uint64_t                                                fenceValue                              = 0; // frameFence value the slot's last graphics submit signals
+            uint64_t                                                computeFenceValue                       = 0;
+        };
+
         RendererConfig                                              config                                  = {};
         FrameResources                                              frameResources[MAX_FRAMES_IN_FLIGHT]    = {}; // Double buffering
         FenceHandle                                                 frameFence                              = {};

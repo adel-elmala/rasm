@@ -301,7 +301,7 @@ while (engine.running())
         continue; // skipped: record nothing, no endFrame
     engine.beginPass("Main");
     // engine.getRenderContext() records draws into
-    // engine.getCurrentFrameResources().commandBuffer here
+    // ctx.getCommandBuffer() here
     engine.endPass();
     engine.endFrame();
 }</code></pre>

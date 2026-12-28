@@ -844,7 +844,7 @@ slots needed = textures alive + textures freed in the last F frames
 <p>A renderer has one bindless set, bound once per pass. It has <code>RendererConfig::maxBindlessTextures</code> slots, 16384 by default. A texture gets its slot when a material or a pass first needs it, and keeps it until it is destroyed. The rows of the material table hold the numbers.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="A TextureHandle goes to addBindlessTexture, which calls updateBindlessDescriptorSet. That takes a freed slot, or else nextBindlessTextureIndex, writes the descriptor there and returns the slot, which RenderContext stores with the texture. Later writeMaterialRow calls convertToGfxMaterial, which asks getBindlessTextureIndex for each texture and writes the slot numbers into the MaterialData row. fragMain reads the row and samples getTexture of that slot, which is gTextures at that slot on Vulkan.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="A TextureHandle goes to addBindlessTexture, which takes a freed slot, or else nextBindlessTextureIndex, writes the descriptor there and returns the slot, which RenderContext stores with the texture. Later writeMaterialRow calls convertToGfxMaterial, which asks getBindlessTextureIndex for each texture and writes the slot numbers into the MaterialData row. fragMain reads the row and samples getTexture of that slot, which is gTextures at that slot on Vulkan.">
     <text x="20" y="22" class="title t-cpu">CPU · when a material or pass first needs the texture</text>
     <rect x="20" y="34" width="150" height="56" rx="6" class="cpu"/>
     <text x="95" y="58" class="mid mono">TextureHandle</text>
@@ -852,7 +852,7 @@ slots needed = textures alive + textures freed in the last F frames
     <line x1="170" y1="62" x2="198" y2="62" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <rect x="200" y="34" width="250" height="56" rx="6" class="cpu"/>
     <text x="325" y="58" class="mid mono">addBindlessTexture</text>
-    <text x="325" y="76" class="mid mono small">→ updateBindlessDescriptorSet</text>
+    <text x="325" y="76" class="mid small">of RenderContext</text>
     <line x1="450" y1="62" x2="478" y2="62" class="arrow mem" marker-end="url(#ah-mem)"/>
     <rect x="480" y="34" width="260" height="56" rx="6" class="mem"/>
     <text x="610" y="56" class="mid">descriptor at a freed slot,</text>
@@ -913,14 +913,14 @@ slots needed = textures alive + textures freed in the last F frames
 </table>
 </div>
 
-<p>Who takes a slot, and with which sampler, is listed in <a href="../api/materials.html#bindless">the API reference</a>. When no slot is left, <code>updateBindlessDescriptorSet</code> logs how many wait for the GPU and returns <code>UINT32_MAX</code>.</p>
+<p>Who takes a slot, and with which sampler, is listed in <a href="../api/materials.html#bindless">the API reference</a>. When no slot is left, <code>addBindlessTexture</code> logs how many wait for the GPU and returns <code>UINT32_MAX</code>.</p>
 
 <h3>Where it lives in code</h3>
 
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The set, the samplers, the slots</td><td><code>RenderContext::initialize</code>, <code>RenderContext::updateBindlessDescriptorSet</code>, <code>RenderContext::getBindlessTextureIndex</code>, <code>RenderContext::destroyTexture</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>The set, the samplers, the slots</td><td><code>RenderContext::initialize</code>, <code>RenderContext::addBindlessTexture</code>, <code>RenderContext::getBindlessTextureIndex</code>, <code>RenderContext::destroyTexture</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Vulkan's features, layout and write</td><td><code>VulkanDevice::createBindlessDescriptorSetLayout</code>, <code>VulkanDevice::updateBindlessTexture</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>Slot numbers into a material's row</td><td><code>convertToGfxMaterial</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Materials that take slots</td><td><code>Renderer::createMaterial</code>, <code>Renderer::updateMaterial</code> in <code>src/assets/material.cpp</code>; <code>createImportTexture</code> in <code>src/assets/materialImport.cpp</code></td></tr>

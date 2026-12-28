@@ -686,7 +686,7 @@
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The frame, steps 1 to 8</td><td><code>Renderer::pollEvents</code>, <code>Renderer::updateSwapchain</code>, <code>Renderer::beginFrame</code>, <code>Renderer::endFrame</code>, <code>Renderer::beginPass</code>, <code>Renderer::endPass</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>The graph behind <code>render</code></td><td><code>ViewGraph::render</code> in <code>src/renderer/viewGraph.cpp</code>; <code>RenderGraph::execute</code> in <code>src/renderer/renderGraph.cpp</code></td></tr>
-  <tr><td>Slots and fences</td><td><code>FrameResources</code> in <code>include/rasm/types.h</code>; <code>frameFence</code>, <code>frameFenceValue</code>, <code>computeFence</code>, <code>frameCount</code> in <code>include/rasm/renderer.h</code></td></tr>
+  <tr><td>Slots and fences</td><td><code>Renderer::FrameResources</code>, <code>frameFence</code>, <code>frameFenceValue</code>, <code>computeFence</code>, <code>frameCount</code> in <code>include/rasm/renderer.h</code></td></tr>
   <tr><td>Batches</td><td><code>Renderer::useQueue</code>, <code>Renderer::waitForQueue</code>, <code>Renderer::closeBatch</code>, <code>Renderer::submitBatches</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>Loads and their 4 ms</td><td><code>AssetLoader::Impl::finishLoads</code>, <code>LOAD_BUDGET</code> in <code>src/assets/assetLoader.cpp</code></td></tr>
   <tr><td>Stats, UI, scene sync</td><td><code>Renderer::updateFrameStats</code> in <code>src/renderer/frameStats.cpp</code>, <code>Renderer::buildUi</code> in <code>src/renderer/ui.cpp</code>, <code>Renderer::syncGpuScene</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
@@ -703,7 +703,7 @@
     <li>A slot's buffers are written only after that slot's fence wait, and the scene tables only in <code>syncGpuScene</code>.</li>
     <li>A slot takes a new fence value only when a submit that signals it succeeded. A wait for a value that nothing signals never ends.</li>
     <li>GPU work is a graph pass that declares every buffer and target it uses. The graph makes barriers and queue waits only for what is declared.</li>
-    <li>Read <code>FrameResources::commandBuffer</code> inside the pass. It names the batch being recorded, which changes between queues.</li>
+    <li>Ask <code>RenderContext::getCommandBuffer</code> inside the pass. It names the batch being recorded, which changes between queues.</li>
     <li>Every swapchain call handles <code>SUBOPTIMAL</code> and <code>OUT_OF_DATE</code>.</li>
     <li>After a change here, run the examples with <code>enableValidation</code> on. A change that adds messages is not done.</li>
   </ul>
