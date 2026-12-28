@@ -97,6 +97,7 @@ namespace rasm
                 return;
             }
             view.pointRasterBytes[frame] = layout.size;
+            view.pointRasterStarted[frame] = false;
         }
         view.pointBatchCapacity[frame] = capacity;
         const uint64_t address = ctx.getGpuReference(view.pointRaster[frame]);
@@ -107,13 +108,18 @@ namespace rasm
         view.rasterPoints = true;
     }
 
-    // Before the view's first cull: no batches, the clear and the resolve off. The culls turn them on.
+    // Before the view's first cull: no batches, the clear and the resolve off. The culls turn them on. The reset first
+    // reads the chunks of small points that the slot's last frame counted, if it had any (argument).
     void Renderer::recordPointReset(uint32_t viewIndex)
     {
-        if (!gpuScene->views[viewIndex].rasterPoints)
+        SceneView &view = gpuScene->views[viewIndex];
+        if (!view.rasterPoints)
             return;
-        const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
+        const auto frame = static_cast<uint32_t>(frameCount);
+        const auto commandBuffer = frameResources[frame].commandBuffer;
+        const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), .argument = view.pointRasterStarted[frame] ? 1u : 0u};
+        view.pointRasterStarted[frame] = true;
+        ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         ctx.bindPipeline(commandBuffer, gpuScene->pointResetPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->pointResetPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, 1);

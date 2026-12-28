@@ -146,6 +146,7 @@ namespace rasm
         BufferHandle                    pointRaster[MAX_FRAMES_IN_FLIGHT]                                   = {};   // a shaded view's compute path for small points (getPointRasterLayout), grown under the same handle
         uint64_t                        pointRasterBytes[MAX_FRAMES_IN_FLIGHT]                              = {};
         uint32_t                        pointBatchCapacity[MAX_FRAMES_IN_FLIGHT]                            = {};
+        bool                            pointRasterStarted[MAX_FRAMES_IN_FLIGHT]                            = {};   // the slot's header holds a frame's chunks of small points, for recordPointReset
         bool                            rasterPoints                                                        = false;    // this frame's culls send small points to the compute path
         BufferHandle                    glyphCull[MAX_FRAMES_IN_FLIGHT]                                     = {};
         uint64_t                        glyphCullBytes[MAX_FRAMES_IN_FLIGHT]                                = {};

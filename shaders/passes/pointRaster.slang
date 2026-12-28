@@ -26,6 +26,11 @@ static const uint   POINT_RASTER_GROUP_SIZE = 256;
 void resetMain()
 {
     GpuPtr<PointRasterHeader> header       = (*pc.scene).pointRasterPtr;
+    // The slot's last frame, when there was one (pc.argument): whether its chunks of small points were dense together.
+    uint2 low           = uint2((*header).smallMinX, (*header).smallMinY);
+    uint2 high          = uint2((*header).smallMaxX, (*header).smallMaxY);
+    bool dense          = pc.argument != 0 && all(low <= high) &&
+                          float((*header).smallPoints) >= POINT_RASTER_MIN_DENSITY * float(high.x - low.x + 1) * float(high.y - low.y + 1);
     storeField(header, rasterGroups, POINT_RASTER_GROUPS_OFFSET, 0);
     storeField(header, rasterY, POINT_RASTER_Y_OFFSET, 1);
     storeField(header, rasterZ, POINT_RASTER_Z_OFFSET, 1);
@@ -36,6 +41,12 @@ void resetMain()
     storeField(header, rectMinY, POINT_RASTER_RECT_MIN_Y_OFFSET, 0xFFFFFFFF);
     storeField(header, rectMaxX, POINT_RASTER_RECT_MAX_X_OFFSET, 0);
     storeField(header, rectMaxY, POINT_RASTER_RECT_MAX_Y_OFFSET, 0);
+    storeField(header, smallPoints, POINT_RASTER_SMALL_POINTS_OFFSET, 0);
+    storeField(header, smallMinX, POINT_RASTER_SMALL_MIN_X_OFFSET, 0xFFFFFFFF);
+    storeField(header, smallMinY, POINT_RASTER_SMALL_MIN_Y_OFFSET, 0xFFFFFFFF);
+    storeField(header, smallMaxX, POINT_RASTER_SMALL_MAX_X_OFFSET, 0);
+    storeField(header, smallMaxY, POINT_RASTER_SMALL_MAX_Y_OFFSET, 0);
+    storeField(header, dense, POINT_RASTER_DENSE_OFFSET, dense ? 1 : 0);
 }
 
 // The rect's words to 0: no point, as depth 0 is the far plane at infinity. Each thread a pixel of the rect or more;

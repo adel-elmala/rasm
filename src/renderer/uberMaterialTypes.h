@@ -302,7 +302,12 @@ namespace rasm::gfx
         uint32_t            rectMinY;
         uint32_t            rectMaxX;
         uint32_t            rectMaxY;
-        uint32_t            padding[2];
+        uint32_t            smallPoints;                            // every chunk of small points, on either path: the points of 2 pixels they make up
+        uint32_t            smallMinX;                              // and the pixels they reach
+        uint32_t            smallMinY;
+        uint32_t            smallMaxX;
+        uint32_t            smallMaxY;
+        uint32_t            dense;                                  // 1: the slot's last frame had enough of them for all to take the compute path
     };
 
     struct MaterialData
@@ -1090,7 +1095,7 @@ namespace rasm::gfx
     static_assert(offsetof(GlyphCullHeader, commandCount) == 16, "GlyphCullHeader must match shaders/lib/core.slang");
     static_assert(sizeof(GlyphChunkSlot) == 48, "GlyphChunkSlot must match shaders/lib/core.slang");
     static_assert(GLYPH_BATCHES_PER_CHUNK * GLYPH_BATCH_GLYPHS == 65536, "a glyph chunk's glyphs (MAX_GLYPH_CHUNK_GLYPHS) must fill its batches");
-    static_assert(sizeof(PointRasterHeader) == 48, "PointRasterHeader must match shaders/lib/core.slang");
+    static_assert(sizeof(PointRasterHeader) == 64, "PointRasterHeader must match shaders/lib/core.slang");
     static_assert(offsetof(PointRasterHeader, clearGroups) == 12, "PointRasterHeader must match shaders/lib/core.slang");
     static_assert(POINT_BATCHES_PER_CHUNK * POINT_BATCH_POINTS == 65536, "a chunk's points must fill its batches");
     static_assert(offsetof(SceneData, meshletDataPtr) == 2064, "SceneData must match the shader's scalar layout");
