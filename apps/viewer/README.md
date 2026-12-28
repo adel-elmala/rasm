@@ -26,6 +26,8 @@ The panel colors the scan by its own colors, by height, by intensity (how much o
 
 *Cut* in the panel takes away what is in the way. *Keep only a box* shows what is inside a box, and *Cut with a plane* removes one side of a plane. Drag the dots in the picture to move their sides, or use the sliders, which also turn them. *Start over* puts them back. The map stays whole. `--cut box|plane` starts with one of them.
 
+*Count the points* under *Cut* gives the number of points the cut keeps, or of the whole scan without a cut, and how many of them are of each class. It reads every one of these points from the file, not only those in the picture, so it can take a while for a large scan, and from a web address it downloads them. Another cut needs another count. `--count` counts at the start and prints the numbers.
+
 *Measure* in the panel has two tools. *Distance* takes two clicks on the scan, and gives the straight distance, the horizontal one and the difference in height. *Area* takes three clicks or more around an area. Click the last corner again to finish. It gives the area as on a map, the area along its slope (what a roof or a wall has) and the length of the outline. Only points of the scan can be clicked, not the map, and not what is cut away. The results are in the file's units, and stay in the picture until you remove them. `--measure x,y,z/x,y,z` starts with one between these points, in the file's coordinates.
 
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).

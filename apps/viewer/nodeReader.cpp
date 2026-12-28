@@ -50,13 +50,22 @@ namespace viewer
         ready.swap(done);
     }
 
-    void NodeReader::readPoints(uint32_t node)
+    void NodeReader::readPoints(uint32_t request, uint32_t node, bool first)
     {
         {
             const std::lock_guard<std::mutex> lock(mutex);
-            queued.push_front({.node = node, .points = true});
+            if (first)
+                queued.push_front({.node = node, .request = request});
+            else
+                later.push_back({.node = node, .request = request});
         }
         wake.notify_one();
+    }
+
+    void NodeReader::dropPoints()
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        later.clear();
     }
 
     void NodeReader::takePoints(std::vector<ReadPoints> &ready)
@@ -81,19 +90,20 @@ namespace viewer
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait(lock, [this]()
-                          { return stop || !queued.empty(); });
+                          { return stop || !queued.empty() || !later.empty(); });
                 if (stop)
                     return;
-                job = queued.front();
-                queued.pop_front();
+                std::deque<Job> &jobs = queued.empty() ? later : queued;
+                job = jobs.front();
+                jobs.pop_front();
             }
             ReadNode node = {.node = job.node};
-            ReadPoints read = {.node = job.node};
+            ReadPoints read = {.request = job.request, .node = job.node};
             try
             {
                 if (!readNodePoints(scan, job.node, read.points))
                     read.points = {};
-                else if (!job.points)
+                else if (job.request == 0)
                     node.read = buildChunks(read.points, node.chunks);
                 node.classes = read.points.classes;
             }
@@ -103,7 +113,7 @@ namespace viewer
                 read.points = {};
             }
             const std::lock_guard<std::mutex> lock(mutex);
-            if (job.points)
+            if (job.request != 0)
                 donePoints.push_back(std::move(read));
             else
                 done.push_back(std::move(node));

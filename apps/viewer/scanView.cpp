@@ -56,6 +56,7 @@ namespace viewer
             toRead.push_back(nodeOfTile[toLoad[i].index]);
         reader.read(toRead);
         reader.take(ready);
+        takePoints();
         for (ReadNode &job : ready)
         {
             Node &node = nodes[job.node];
@@ -127,27 +128,55 @@ namespace viewer
         return drawnPoints;
     }
 
-    bool ScanView::findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3 &about)
+    void ScanView::findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3 &about)
     {
         for (const uint32_t n : wantedNodes)
         {
             if (std::find(nodes[n].entities.begin(), nodes[n].entities.end(), entity) == nodes[n].entities.end())
                 continue;
-            searches.push_back({.node = n, .point = {.id = id, .position = about}});
-            reader.readPoints(n);
-            return true;
+            searches.push_back({.request = ++lastRequest, .node = n, .point = {.id = id, .position = about}});
+            reader.readPoints(lastRequest, n, true);
+            return;
         }
-        return false;
     }
 
-    const std::vector<FoundPoint> &ScanView::takeFoundPoints()
+    const std::vector<FoundPoint> &ScanView::getFoundPoints() const
+    {
+        return foundPoints;
+    }
+
+    void ScanView::countPoints(const rasm::ClipPlanes &planes)
+    {
+        stopCounting();
+        counter.start(scan->nodes, planes);
+    }
+
+    void ScanView::stopCounting()
+    {
+        counter.stop();
+        reader.dropPoints();
+        countRequest = ++lastRequest;
+    }
+
+    const PointCounter &ScanView::getCounter() const
+    {
+        return counter;
+    }
+
+    // The points that were read for a search or for the count.
+    void ScanView::takePoints()
     {
         foundPoints.clear();
         reader.takePoints(readyPoints);
         for (const ReadPoints &read : readyPoints)
         {
+            if (read.request == countRequest)
+            {
+                counter.add(scan->nodes[read.node], read.points);
+                continue;
+            }
             const auto search = std::find_if(searches.begin(), searches.end(), [&read](const Search &s)
-                                             { return s.node == read.node; });
+                                             { return s.request == read.request; });
             if (search == searches.end())
                 continue;
             const glm::dvec3 center = scan->nodes[read.node].center;
@@ -164,7 +193,9 @@ namespace viewer
             foundPoints.push_back(search->point);
             searches.erase(search);
         }
-        return foundPoints;
+        readyPoints.clear();
+        for (uint32_t node = counter.next(); node != rasm::POINT_NODE_NONE; node = counter.next())
+            reader.readPoints(countRequest, node, false);
     }
 
     const PointClasses &ScanView::getClasses() const

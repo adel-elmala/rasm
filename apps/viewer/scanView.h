@@ -2,6 +2,7 @@
 #pragma once
 
 #include "nodeReader.h"
+#include "pointCounter.h"
 #include "scan.h"
 
 #include "rasm/rasm.h"
@@ -34,10 +35,14 @@ namespace viewer
         bool                                isComplete() const;
         uint64_t                            getDrawnPoints() const;         // of the nodes the last update drew
         // Asks for the file's own position of a drawn point: the GPU's is rounded to a step of its node's size. about is the
-        // GPU's. False when the entity is not drawn any more.
-        bool                                findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3& about);
-        // Once a frame: the positions found since. A point whose node could not be read again keeps about.
-        const std::vector<FoundPoint>&      takeFoundPoints();
+        // GPU's. Nothing is found when the entity is not drawn any more.
+        void                                findPoint(uint32_t id, rasm::EntityHandle entity, const glm::dvec3& about);
+        // By the last update. A point whose node could not be read again keeps about.
+        const std::vector<FoundPoint>&      getFoundPoints() const;
+        // Reads every point of the nodes that this cut keeps something of, and counts those it keeps. It takes some frames.
+        void                                countPoints(const rasm::ClipPlanes& planes);
+        void                                stopCounting();
+        const PointCounter&                 getCounter() const;
         const PointClasses&                 getClasses() const;             // of the points read so far
         uint32_t                            getFailedNodes() const;         // that the file could not give
         bool                                isWaiting() const;              // NodeReader's
@@ -56,11 +61,13 @@ namespace viewer
 
         struct Search
         {
+            uint32_t                        request         = 0;            // NodeReader::readPoints'
             uint32_t                        node            = 0;
             FoundPoint                      point;                          // about, until it is found
         };
 
         void                                want(uint32_t node);
+        void                                takePoints();
 
         rasm::Engine&                       engine;
         rasm::MaterialHandle                material;
@@ -78,7 +85,10 @@ namespace viewer
         bool                                complete        = false;
         std::vector<uint32_t>               toRead;
         std::vector<ReadNode>               ready;
+        uint32_t                            lastRequest     = 0;
         std::vector<Search>                 searches;
+        PointCounter                        counter;
+        uint32_t                            countRequest    = 0;            // of all its nodes: an older count's come to nothing
         std::vector<ReadPoints>             readyPoints;
         std::vector<FoundPoint>             foundPoints;
         NodeReader                          reader;                         // the last: it stops before the scan goes

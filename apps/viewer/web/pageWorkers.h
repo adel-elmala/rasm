@@ -28,6 +28,8 @@ namespace viewer
         {
             Kind                            kind            = Kind::NONE;
             uint32_t                        node            = 0;
+            uint32_t                        request         = 0;            // read's, with a node
+            bool                            first           = false;        // read's
             float                           progress        = 0.0f;
             std::vector<char>               bytes;
         };
@@ -37,7 +39,10 @@ namespace viewer
                                             ~PageWorkers();                 // ends them, in the middle of their work
                                             PageWorkers(const PageWorkers&) = delete;
         PageWorkers&                        operator=(const PageWorkers&) = delete;
-        void                                read(uint32_t node);
+        // request comes back with the node's message. One that is not 0 is before all that waits (first), or after it and
+        // after the nodes of request 0 that come later.
+        void                                read(uint32_t node, uint32_t request, bool first);
+        void                                dropLater();                    // forgets those that wait after the others
         // The next message, false when there is none.
         bool                                take(Message& message);
 

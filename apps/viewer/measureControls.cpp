@@ -270,7 +270,7 @@ namespace viewer
 
     void MeasureTool::update(rasm::Engine &engine, const rasm::View &view, ScanView &scan)
     {
-        for (const FoundPoint &point : scan.takeFoundPoints())
+        for (const FoundPoint &point : scan.getFoundPoints())
         {
             for (Corner &corner : current.corners)
                 corner.position = corner.id == point.id ? point.position : corner.position;

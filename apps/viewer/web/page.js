@@ -49,17 +49,18 @@ Module.viewer = (() => {
     // Gives the waiting nodes to the workers that have none.
     function dispatch(group) {
         for (const slot of group.slots) {
-            if (!slot.ready || slot.node >= 0 || group.queue.length === 0) continue;
-            slot.node = group.queue.shift();
-            slot.worker.postMessage({node: slot.node});
+            const next = group.queue.length > 0 ? group.queue : group.later;
+            if (!slot.ready || slot.job || next.length === 0) continue;
+            slot.job = next.shift();
+            slot.worker.postMessage({node: slot.job.node});
         }
         if (group.slots.length === 0) {
-            for (const node of group.queue.splice(0)) group.messages.push({kind: NODE_FAILED, node});
+            for (const job of [...group.queue.splice(0), ...group.later.splice(0)]) group.messages.push({kind: NODE_FAILED, ...job});
         }
     }
 
     function addWorker(group, scan) {
-        const slot = {worker: new Worker("rasm_viewer_reader.js"), ready: false, node: -1};
+        const slot = {worker: new Worker("rasm_viewer_reader.js"), ready: false, job: null};
         group.slots.push(slot);
         const drop = () => {
             slot.worker.terminate();
@@ -73,8 +74,8 @@ Module.viewer = (() => {
         // Its program ended: it had no memory, or the file is damaged in a way that LASzip does not survive.
         const end = (reason) => {
             console.warn("rasm_viewer_reader: " + reason);
-            const {node, ready} = slot;
-            if (node >= 0) group.messages.push({kind: NODE_FAILED, node});
+            const {job, ready} = slot;
+            if (job) group.messages.push({kind: NODE_FAILED, ...job});
             if (!ready) return fail("This scan could not be opened: it is damaged, or this page has too little memory for it. The desktop app may open it.");
             drop();
             addWorker(group, group.scan);
@@ -97,8 +98,8 @@ Module.viewer = (() => {
                 }
                 dispatch(group);
             } else {
-                group.messages.push({kind: data.kind, node: slot.node, bytes: data.bytes && new Uint8Array(data.bytes)});
-                slot.node = -1;
+                group.messages.push({kind: data.kind, ...slot.job, bytes: data.bytes && new Uint8Array(data.bytes)});
+                slot.job = null;
                 dispatch(group);
             }
         };
@@ -112,7 +113,7 @@ Module.viewer = (() => {
 
     // Starts to open a file the user gave, by its name, or an address. Returns the group's number.
     viewer.open = (path) => {
-        const group = {slots: [], queue: [], messages: [], source: null, scan: null, stop: new AbortController()};
+        const group = {slots: [], queue: [], later: [], messages: [], source: null, scan: null, stop: new AbortController()};
         groups.push(group);
         if (files[path]) {
             group.source = {name: path, file: files[path]};
@@ -131,10 +132,15 @@ Module.viewer = (() => {
         for (const slot of groups[id].slots) slot.worker.terminate();
         groups[id] = null;
     };
-    viewer.read = (id, node) => {
-        groups[id].queue.push(node);
+    // job: a node, the program's number for the request (0 for a node to draw) and whether it goes before the others. The
+    // rest wait in later, until no other node does.
+    viewer.read = (id, job) => {
+        const {queue, later} = groups[id];
+        if (job.first) queue.unshift(job);
+        else (job.request === 0 ? queue : later).push(job);
         dispatch(groups[id]);
     };
+    viewer.dropLater = (id) => { groups[id].later.length = 0; };
     viewer.messages = (id) => groups[id].messages;
 
     // The user's files and keys, for page.h's PageEvent.

@@ -43,6 +43,8 @@ namespace viewer
     // Of three corners or more, in their order around it.
     AreaValues                              measureArea(const CoordinateSystem& system, const std::vector<glm::dvec3>& corners);
 
+    // "1,234,567.8"
+    std::string                             formatNumber(double value, int decimals);
     // "1,234.56 m", or without a unit when the file does not name it.
     std::string                             formatLength(double length, const char* unit);
     std::string                             formatArea(double area, const char* unit);
