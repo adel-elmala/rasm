@@ -411,7 +411,7 @@ From release 0.2.0 on, a project that takes its dependencies from vcpkg can take
 ```
 
 - The first baseline is the vcpkg commit RASM's CI builds with (`VCPKG_COMMIT`). Another one gives other versions of the dependencies, which nobody has tested with RASM.
-- `packages` also lists four ports that RASM changes, or that vcpkg does not have. vcpkg's own `imgui`, for example, has another layout (see [Continuous integration](#continuous-integration)).
+- `packages` also lists four ports that RASM changes, or that vcpkg does not have. vcpkg's own `imgui`, for example, has another layout (see [Continuous integration](#continuous-integration)). RASM's fifth port, `ktx`, needs no entry: it differs from vcpkg's only for web pages, which the `rasm` port does not build.
 - `triplets/` is a copy of RASM's `cmake/triplets/`, which leaves out libktx's ETC decoder and its license. On Ubuntu 26.04 it is needed: libktx does not build with vcpkg's own `x64-linux`. Elsewhere you can leave the line out.
 
 Then add `rasm` to the dependencies in `vcpkg.json`, and use `find_package(rasm CONFIG REQUIRED)` and copy the shaders as above:
