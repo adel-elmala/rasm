@@ -500,7 +500,7 @@ namespace rasm::rhi
         D3D12TextureState copyState;
         D3D12TextureState sampled;
         getTextureState(TextureUsage::UNKNOWN, discarded);
-        getTextureState(TextureUsage::TRANSFER_DST, copyState);
+        getTextureState(TextureUsage::COPY_DESTINATION, copyState);
         getTextureState(TextureUsage::SAMPLED, sampled);
         const bool copyList = type == D3D12_COMMAND_LIST_TYPE_COPY;
         if (copyList)
@@ -565,7 +565,7 @@ namespace rasm::rhi
         }
         D3D12TextureState before;
         D3D12TextureState copy;
-        if (state == TextureUsage::UNKNOWN || !getTextureState(state, before) || !getTextureState(TextureUsage::TRANSFER_SRC, copy))
+        if (state == TextureUsage::UNKNOWN || !getTextureState(state, before) || !getTextureState(TextureUsage::COPY_SOURCE, copy))
             return;
 
         // Without unrestricted copy pitches a texture's rows go to a buffer 256 bytes apart, from a 512-byte aligned

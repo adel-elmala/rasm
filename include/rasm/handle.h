@@ -49,9 +49,6 @@ namespace rasm
     struct ResourceTag;
     struct RenderTargetTag;
     struct LightTag;
-    struct DescriptorSetLayoutTag;
-    struct DescriptorPoolTag;
-    struct DescriptorSetTag;
     struct QueryPoolTag;
     struct EnvironmentTag;
     struct ReadbackTag;
@@ -78,9 +75,6 @@ namespace rasm
     using WindowHandle              = Handle<WindowTag>;
     using ResourceHandle            = Handle<ResourceTag>;
     using RenderTargetHandle        = Handle<RenderTargetTag>;
-    using DescriptorSetLayoutHandle = Handle<DescriptorSetLayoutTag>;
-    using DescriptorPoolHandle      = Handle<DescriptorPoolTag>;
-    using DescriptorSetHandle       = Handle<DescriptorSetTag>;
     using QueryPoolHandle           = Handle<QueryPoolTag>;
     using EnvironmentHandle         = Handle<EnvironmentTag>;
     using ReadbackHandle            = Handle<ReadbackTag>;

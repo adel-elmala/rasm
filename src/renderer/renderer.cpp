@@ -215,17 +215,12 @@ namespace rasm
         // Queued before the first pipelines below are made, so the shader workers start on them during startup.
         warmPipelines();
 
-        // The render context made the set; the pipelines and passes name it often.
-        bindlessDescriptorSetLayout = ctx.getBindlessDescriptorSetLayout();
-        bindlessDescriptorSet = ctx.getBindlessDescriptorSet();
-
         if (!createSwapchainResources(WindowHandle{}) || !createEnvironments())
             return;
 
-        // Its pipeline is built with the bindless layout, so it comes after it.
         if (!createStatsOverlay())
             return;
-        // So is the UI's. A UI that fails to start stays off, and the stats overlay takes its place.
+        // A UI that fails to start stays off, and the stats overlay takes its place.
 #if defined(RASM_IMGUI)
         if (this->config.ui)
             createUi();
@@ -691,7 +686,6 @@ namespace rasm
         PipelineDesc desc = {.name = "Pipeline for " + name,
                              .vertexShader = ctx.createShader({.name = name + ".vert", .type = ShaderType::VERTEX, .entryPoint = vertEntryPoint, .code = std::move(vertShader.code)}),
                              .fragmentShader = ctx.createShader({.name = name + ".frag", .type = ShaderType::FRAGMENT, .entryPoint = fragEntryPoint, .code = std::move(fragShader.code)}),
-                             .descriptorSetLayout = bindlessDescriptorSetLayout,
                              .topology = PrimitiveTopology::TRIANGLE_LIST,
                              .depthStencilAttachmentFormat = depthFormat,
                              .blendMode = blendMode,
@@ -735,7 +729,6 @@ namespace rasm
                              .fragmentShader = ctx.createShader({.name = name + ".frag", .type = ShaderType::FRAGMENT, .entryPoint = fragmentEntryPoint, .code = std::move(fragShader.code)}),
                              .taskShader = ctx.createShader({.name = name + ".task", .type = ShaderType::TASK, .entryPoint = "taskMain", .code = std::move(taskShader.code)}),
                              .meshShader = ctx.createShader({.name = name + ".mesh", .type = ShaderType::MESH, .entryPoint = meshEntryPoint, .code = std::move(meshShader.code)}),
-                             .descriptorSetLayout = bindlessDescriptorSetLayout,
                              .depthStencilAttachmentFormat = rt.depthFormat,
                              .blendMode = blendMode,
                              .depthWrite = depthWrite,
@@ -760,7 +753,7 @@ namespace rasm
             return {};
         }
 
-        return ctx.createPipeline({.name = "Compute Pipeline for " + name, .computeShader = shader, .descriptorSetLayout = bindlessDescriptorSetLayout});
+        return ctx.createPipeline({.name = "Compute Pipeline for " + name, .computeShader = shader});
     }
 
     ShaderHandle Renderer::createShader(const std::string &name, const std::string &shaderSource, ShaderType type, const std::string &entryPoint)
@@ -959,7 +952,7 @@ namespace rasm
             for (uint32_t i = 0; i < MAX_WINDOWS && platform->type() != PlatformType::HEADLESS; ++i)
             {
                 if (windowFrames[i].acquired)
-                    ctx.transitionImageLayout(currentFrame.commandBuffer, windowFrames[i].swapchain.imageHandles[windowFrames[i].imageIdx], TextureUsage::PRESENT_SRC);
+                    ctx.transitionTexture(currentFrame.commandBuffer, windowFrames[i].swapchain.imageHandles[windowFrames[i].imageIdx], TextureUsage::PRESENT);
             }
             endGpuTimer(currentFrame.commandBuffer, frameStats->frameTimer);
 
@@ -1181,9 +1174,9 @@ namespace rasm
         // What the pass clears is dropped. The barrier covers all of a cube's faces, so it drops a cube only in the frame's
         // first pass on it: a pass that clears one face keeps the others.
         for (uint32_t i = 0; i < colorCount; ++i)
-            ctx.transitionImageLayout(currentFrame.commandBuffer, colors[i], TextureUsage::COLOR_ATTACHMENT, !ops.loadColor);
+            ctx.transitionTexture(currentFrame.commandBuffer, colors[i], TextureUsage::COLOR_ATTACHMENT, !ops.loadColor);
         if (depth.isValid())
-            ctx.transitionImageLayout(currentFrame.commandBuffer, depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, !ops.loadDepth && (ops.firstWrite || !ctx.getTextureDesc(depth).cube));
+            ctx.transitionTexture(currentFrame.commandBuffer, depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, !ops.loadDepth && (ops.firstWrite || !ctx.getTextureDesc(depth).cube));
         ctx.beginRendering(currentFrame.commandBuffer, colors, colorCount, depth, clearColor, ops, currentRenderTarget.isValid() ? currentFace : 0);
 
         // begin dynamic rendering
@@ -1204,7 +1197,7 @@ namespace rasm
             // this layout (B10). Depth stays an attachment; a graph pass that reads it moves it (PassBuilder::readDepth).
             const auto &renderTargetData = ctx.getRenderTarget(currentRenderTarget);
             for (uint32_t i = 0; i < renderTargetData.colorCount; ++i)
-                ctx.transitionImageLayout(currentFrame.commandBuffer, renderTargetData.attachments[frameCount].color[i], TextureUsage::SAMPLED);
+                ctx.transitionTexture(currentFrame.commandBuffer, renderTargetData.attachments[frameCount].color[i], TextureUsage::SAMPLED);
         }
         else if (frameOf(currentWindow).acquired)
         {

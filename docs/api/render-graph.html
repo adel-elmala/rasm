@@ -522,17 +522,17 @@ Lifetimes (W write, R read, P read of the frame before, - alive between uses, . 
 <div class="table-wrap">
 <table>
   <tr><th>The pass declares</th><th>Recorded before it</th><th>When</th></tr>
-  <tr><td><code>read(texture)</code></td><td><code>transitionImageLayout(texture, SAMPLED)</code></td><td>unless it is <code>SAMPLED</code> already</td></tr>
-  <tr><td><code>read(renderTarget)</code></td><td><code>transitionImageLayout(color, SAMPLED)</code> for each color of this slot</td><td>after a compute write; after a draw <code>endPass</code> left it sampled, and it records nothing</td></tr>
-  <tr><td><code>readPrevious(renderTarget)</code></td><td><code>transitionImageLayout(previous copy, SAMPLED)</code> for each color, after a clear if no frame drew it yet</td><td>the clear only once per copy, and never for a storage target (its writer starts over, as <code>TAA</code> does)</td></tr>
-  <tr><td><code>readDepth(renderTarget)</code></td><td><code>transitionImageLayout(depth, SAMPLED)</code></td><td>the pass before that drew the target stores its depth</td></tr>
+  <tr><td><code>read(texture)</code></td><td><code>transitionTexture(texture, SAMPLED)</code></td><td>unless it is <code>SAMPLED</code> already</td></tr>
+  <tr><td><code>read(renderTarget)</code></td><td><code>transitionTexture(color, SAMPLED)</code> for each color of this slot</td><td>after a compute write; after a draw <code>endPass</code> left it sampled, and it records nothing</td></tr>
+  <tr><td><code>readPrevious(renderTarget)</code></td><td><code>transitionTexture(previous copy, SAMPLED)</code> for each color, after a clear if no frame drew it yet</td><td>the clear only once per copy, and never for a storage target (its writer starts over, as <code>TAA</code> does)</td></tr>
+  <tr><td><code>readDepth(renderTarget)</code></td><td><code>transitionTexture(depth, SAMPLED)</code></td><td>the pass before that drew the target stores its depth</td></tr>
   <tr><td><code>write(renderTarget)</code> or <code>writeSwapchain()</code></td><td><code>beginPass</code> moves color and depth (the swapchain has only color) to attachments, dropping their contents</td><td>the first pass on the target, which clears it</td></tr>
   <tr><td>the same, after an earlier pass on the target</td><td><code>beginPass</code> moves them to attachments and keeps the contents</td><td>later passes, which load, also after a depth read</td></tr>
   <tr><td><code>read(buffer)</code></td><td><code>memoryBarrier</code>: last write's stage → this pass's stage</td><td>once per stage after each write</td></tr>
   <tr><td><code>readPrevious(buffer)</code></td><td><code>memoryBarrier</code>: last write's stage → this pass's stage</td><td>the last write is the previous frame's</td></tr>
   <tr><td><code>write(buffer)</code></td><td><code>memoryBarrier</code>: last write and the reads since → this pass's stage</td><td>if any pass used the buffer before, also in the previous frame</td></tr>
-  <tr><td><code>write(storage target)</code>, compute</td><td><code>transitionImageLayout(color, STORAGE)</code> for each color of this slot</td><td>every frame, keeping the contents (from <code>STORAGE</code> it is a write-after-write barrier), except in a transient target's first pass, which drops them</td></tr>
-  <tr><td><code>write(texture)</code>, compute</td><td><code>transitionImageLayout(texture, STORAGE)</code></td><td>the texture is <code>SAMPLED_STORAGE</code></td></tr>
+  <tr><td><code>write(storage target)</code>, compute</td><td><code>transitionTexture(color, STORAGE)</code> for each color of this slot</td><td>every frame, keeping the contents (from <code>STORAGE</code> it is a write-after-write barrier), except in a transient target's first pass, which drops them</td></tr>
+  <tr><td><code>write(texture)</code>, compute</td><td><code>transitionTexture(texture, STORAGE)</code></td><td>the texture is <code>SAMPLED_STORAGE</code></td></tr>
   <tr><td><code>write(texture)</code>, graphics</td><td>nothing</td><td>it only orders passes</td></tr>
 </table>
 </div>
@@ -853,7 +853,7 @@ if (engine.beginFrame(camera))
   <tr><td>Entry points in the source</td><td><code>vertMain</code> and <code>fragMain</code></td><td><code>compMain</code>, or the name you pass</td></tr>
   <tr><td>Inputs</td><td>No vertex buffers: use <code>SV_VertexID</code> and read data through pointers</td><td><code>SV_DispatchThreadID</code>; data through pointers</td></tr>
   <tr><td>Push constants</td><td colspan="2"><code>PUSH_CONSTANTS_SIZE</code> = 16 bytes, <code>[[vk::push_constant]]</code>, e.g. one 8-byte buffer address + two 4-byte values</td></tr>
-  <tr><td>Textures</td><td>The bindless array: <code>#include "gpuPtr.slang"</code> and <code>getTexture(index)</code></td><td>The same bindless array: bind it with <code>bindDescriptorSet</code>. Storage images are binding 1: a storage target's slot from <a href="#getRenderTargetStorageIndex"><code>getRenderTargetStorageIndex</code></a>, or your own texture's from <a href="low-level.html#updateBindlessStorageImage"><code>updateBindlessStorageImage</code></a>.</td></tr>
+  <tr><td>Textures</td><td>The bindless array: <code>#include "gpuPtr.slang"</code> and <code>getTexture(index)</code></td><td>The same bindless array: bind it with <a href="low-level.html#bindTextures"><code>bindTextures</code></a>. Storage images are binding 1: a storage target's slot from <a href="#getRenderTargetStorageIndex"><code>getRenderTargetStorageIndex</code></a>, or your own texture's from <a href="low-level.html#updateBindlessStorageImage"><code>updateBindlessStorageImage</code></a>.</td></tr>
   <tr><td>Fixed state</td><td>Triangle list, no blending, depth test and write on (<code>GREATER_OR_EQUAL</code>) when the pipeline has a depth, front face counter-clockwise, cull mode from the pass</td><td>–</td></tr>
   <tr><td>Attachments</td><td>Swapchain color format with no depth, or the formats of a render target you pass</td><td>–</td></tr>
   <tr><td>Imports</td><td colspan="2">The search path is <code>&lt;shaderDir&gt;/lib</code>, so <code>import core;</code> works. Scalar layout, column-major matrices.</td></tr>
@@ -910,12 +910,11 @@ if (engine.beginFrame(camera))
     ShaderType type,
     const std::string&amp; entryPoint);</pre>
   <div class="body">
-    <p>Compiles one entry point of Slang <code>shaderSource</code> into a shader of one stage (<code>VERTEX</code>, <code>FRAGMENT</code>, <code>COMPUTE</code>, <code>TASK</code> or <code>MESH</code>), for a <code>PipelineDesc</code> of your own: give its <code>descriptorSetLayout</code> <code>getRenderContext().getBindlessDescriptorSetLayout()</code> and make it with <code>RenderContext::createPipeline</code>. Unlike <code>createPipeline</code>, the pipeline then sets its own blend mode, depth test and write, and topology. The C API's <a href="c-api.html#rasm_create_pipeline"><code>rasm_create_pipeline</code></a> works this way.</p>
+    <p>Compiles one entry point of Slang <code>shaderSource</code> into a shader of one stage (<code>VERTEX</code>, <code>FRAGMENT</code>, <code>COMPUTE</code>, <code>TASK</code> or <code>MESH</code>), for a <code>PipelineDesc</code> of your own, which you make a pipeline from with <code>RenderContext::createPipeline</code>. Unlike <code>createPipeline</code>, the pipeline then sets its own blend mode, depth test and write, and topology. The C API's <a href="c-api.html#rasm_create_pipeline"><code>rasm_create_pipeline</code></a> works this way.</p>
 <pre><code>auto &amp;ctx = engine.getRenderContext();
 rasm::PipelineDesc desc = {.name = "overlay",
                            .vertexShader = engine.createShader("overlay", source, rasm::ShaderType::VERTEX, "vertMain"),
                            .fragmentShader = engine.createShader("overlay", source, rasm::ShaderType::FRAGMENT, "fragMain"),
-                           .descriptorSetLayout = ctx.getBindlessDescriptorSetLayout(),
                            .colorAttachmentFormats = {ctx.getSwapchainImageFormat()},
                            .blendMode = rasm::BlendMode::PREMULTIPLIED_ALPHA,
                            .depthTest = false};
@@ -974,7 +973,7 @@ auto drawFullScreen = [](rasm::RenderContext &amp;ctx, rasm::PipelineHandle pipe
     auto commandBuffer = ctx.getCommandBuffer();
     const uint32_t indices[2] = {first, second};
     ctx.bindPipeline(commandBuffer, pipeline);
-    ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
+    ctx.bindTextures(commandBuffer, pipeline);
     ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
     ctx.draw(commandBuffer, 3);
 };
@@ -1059,7 +1058,7 @@ while (engine.running())
 rasm::BufferHandle particles = engine.createBuffer({.name = "Particle Positions",
                                                     .usage = rasm::BufferUsage::STORAGE,
                                                     .size = PARTICLE_COUNT * 2 * sizeof(float)});
-const uint64_t particlesAddress = engine.getRenderContext().getBufferDeviceAddress(particles);
+const uint64_t particlesAddress = engine.getRenderContext().getGpuReference(particles);
 
 graph.addComputePass(
     "Animate",
@@ -1098,7 +1097,7 @@ graph.addPass(
         ctx.draw(commandBuffer, PARTICLE_COUNT * 3);
     });</code></pre>
 
-<p>In the shader the address arrives as a reference: <code>GpuPtr&lt;float2&gt; positions;</code> in the push constant struct, with <code>#include "gpuPtr.slang"</code>. See <a href="low-level.html#getBufferDeviceAddress">getBufferDeviceAddress</a>.</p>
+<p>In the shader the address arrives as a reference: <code>GpuPtr&lt;float2&gt; positions;</code> in the push constant struct, with <code>#include "gpuPtr.slang"</code>. See <a href="low-level.html#getGpuReference">getGpuReference</a>.</p>
 
 <h2><span class="n">8</span>What the graph does not do</h2>
 

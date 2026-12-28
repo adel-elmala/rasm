@@ -593,7 +593,7 @@ namespace rasm
 
     uint64_t getSceneDataAddress(RenderContext &ctx, const GpuScene &gpuScene, uint32_t frame, uint32_t view)
     {
-        return ctx.getBufferDeviceAddress(gpuScene.sceneData[frame]) + view * SCENE_DATA_STRIDE;
+        return ctx.getGpuReference(gpuScene.sceneData[frame]) + view * SCENE_DATA_STRIDE;
     }
 
     // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
@@ -2443,12 +2443,12 @@ namespace rasm
         getFrustumPlanes(sceneData.projection * sceneData.view, sceneData.frustumPlanes);
         sceneData.cullViewPoint = getCullViewPoint(sceneData.projection, sceneData.view);
         sceneData.nearZ = getNearZ(cameraRef);
-        sceneData.vertsPtr = ctx.getBufferDeviceAddress(geometryPool->vertexBuffer());
-        sceneData.drawInfoPtr = ctx.getBufferDeviceAddress(culled ? view.visibleDraws[frame] : drawList.buffers[frame]);
-        sceneData.instancesPtr = ctx.getBufferDeviceAddress(gpuScene->instances.buffer(frame));
-        sceneData.materialsPtr = ctx.getBufferDeviceAddress(gpuScene->materials.buffer(frame));
-        sceneData.geometryPtr = ctx.getBufferDeviceAddress(geometryPool->tableBuffer());
-        sceneData.allDrawsPtr = ctx.getBufferDeviceAddress(drawList.buffers[frame]);
+        sceneData.vertsPtr = ctx.getGpuReference(geometryPool->vertexBuffer());
+        sceneData.drawInfoPtr = ctx.getGpuReference(culled ? view.visibleDraws[frame] : drawList.buffers[frame]);
+        sceneData.instancesPtr = ctx.getGpuReference(gpuScene->instances.buffer(frame));
+        sceneData.materialsPtr = ctx.getGpuReference(gpuScene->materials.buffer(frame));
+        sceneData.geometryPtr = ctx.getGpuReference(geometryPool->tableBuffer());
+        sceneData.allDrawsPtr = ctx.getGpuReference(drawList.buffers[frame]);
         if (culled)
         {
             sceneData.cullSlotsPtr = sceneData.drawInfoPtr + layout.cullSlots;
@@ -2461,12 +2461,12 @@ namespace rasm
             sceneData.drawSlotsPtr = sceneData.allDrawsPtr + offsets.drawSlots;
             sceneData.slotRangesPtr = sceneData.allDrawsPtr + offsets.slotRanges;
             sceneData.slotRecordsPtr = sceneData.drawInfoPtr + layout.slotRecords;
-            sceneData.slotCountsPtr = ctx.getBufferDeviceAddress(view.slotCounts[frame]);
+            sceneData.slotCountsPtr = ctx.getGpuReference(view.slotCounts[frame]);
             sceneData.slotCount = slotCount;
         }
-        sceneData.meshletsPtr = ctx.getBufferDeviceAddress(geometryPool->meshletBuffer());
+        sceneData.meshletsPtr = ctx.getGpuReference(geometryPool->meshletBuffer());
         if (view.meshShaders)
-            sceneData.meshletDataPtr = ctx.getBufferDeviceAddress(geometryPool->meshletDataBuffer());
+            sceneData.meshletDataPtr = ctx.getGpuReference(geometryPool->meshletDataBuffer());
         if (view.meshletRuns != 0)
         {
             sceneData.meshletDrawsPtr = sceneData.drawInfoPtr + layout.meshletDraws;
@@ -2489,23 +2489,23 @@ namespace rasm
         }
         sceneData.viewFlags = view.depthOnly ? gfx::VIEW_DEPTH_ONLY : 0u;
         // Culling and the light clusters count into it.
-        sceneData.cullStatsPtr = ctx.getBufferDeviceAddress(gpuScene->cullStats[frame]);
+        sceneData.cullStatsPtr = ctx.getGpuReference(gpuScene->cullStats[frame]);
         if (view.hizLevelCount > 0)
         {
-            sceneData.visibilityPtr = ctx.getBufferDeviceAddress(view.visibility);
-            sceneData.hizPtr = ctx.getBufferDeviceAddress(view.hiz[frame]);
+            sceneData.visibilityPtr = ctx.getGpuReference(view.visibility);
+            sceneData.hizPtr = ctx.getGpuReference(view.hiz[frame]);
             if (view.meshletVisibility.isValid())
-                sceneData.meshletVisibilityPtr = ctx.getBufferDeviceAddress(view.meshletVisibility);
+                sceneData.meshletVisibilityPtr = ctx.getGpuReference(view.meshletVisibility);
         }
-        sceneData.colorsPtr = ctx.getBufferDeviceAddress(geometryPool->colorBuffer());
-        sceneData.pointsPtr = geometryPool->pointBuffer().isValid() ? ctx.getBufferDeviceAddress(geometryPool->pointBuffer()) : 0;
-        sceneData.animatedTransformsPtr = ctx.getBufferDeviceAddress(gpuAnimation->transforms[frame]);
-        sceneData.skinnedVertsPtr = ctx.getBufferDeviceAddress(gpuAnimation->skinnedVertices[frame]);
-        sceneData.previousSkinnedVertsPtr = ctx.getBufferDeviceAddress(gpuAnimation->skinnedVertices[(frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT]);
+        sceneData.colorsPtr = ctx.getGpuReference(geometryPool->colorBuffer());
+        sceneData.pointsPtr = geometryPool->pointBuffer().isValid() ? ctx.getGpuReference(geometryPool->pointBuffer()) : 0;
+        sceneData.animatedTransformsPtr = ctx.getGpuReference(gpuAnimation->transforms[frame]);
+        sceneData.skinnedVertsPtr = ctx.getGpuReference(gpuAnimation->skinnedVertices[frame]);
+        sceneData.previousSkinnedVertsPtr = ctx.getGpuReference(gpuAnimation->skinnedVertices[(frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT]);
         if (view.sortBlend)
         {
             const uint32_t sortCapacity = getBlendSortCapacity(drawList.runs[view.blendRun].count);
-            sceneData.sortKeysPtr = ctx.getBufferDeviceAddress(view.sortBuffers[frame]);
+            sceneData.sortKeysPtr = ctx.getGpuReference(view.sortBuffers[frame]);
             sceneData.sortDrawsPtr = sceneData.sortKeysPtr + static_cast<uint64_t>(sortCapacity) * 2 * sizeof(uint32_t);
             sceneData.sortCapacity = sortCapacity;
         }
@@ -2740,7 +2740,7 @@ namespace rasm
         if (view.labelCapacity[frame] < needed ||
             !ctx.fillBuffer(view.labelBuffers[frame], view.labels.alpha.data() + lowSlot, static_cast<size_t>(needed - lowSlot) * sizeof(float), static_cast<size_t>(lowSlot) * sizeof(float)))
             return;
-        sceneData.labelsPtr = ctx.getBufferDeviceAddress(view.labelBuffers[frame]);
+        sceneData.labelsPtr = ctx.getGpuReference(view.labelBuffers[frame]);
 
         // The slots between the view's labels belong to other scenes: the pass leaves them.
         std::vector<glm::vec4> &probes = view.labelProbeData;
@@ -2756,8 +2756,8 @@ namespace rasm
         if (!tested || !gpuScene->labelDepthPipeline.isValid() || view.labelFadeCapacity < needed || sceneData.depthTexture == UINT32_MAX || ctx.getRenderTargetDesc(view.renderTarget).cube ||
             !ctx.fillBuffer(view.labelProbes[frame], probes.data(), probes.size() * sizeof(glm::vec4), static_cast<size_t>(lowSlot) * sizeof(glm::vec4)))
             return;
-        sceneData.labelProbesPtr = ctx.getBufferDeviceAddress(view.labelProbes[frame]);
-        sceneData.labelFadesPtr = ctx.getBufferDeviceAddress(view.labelFades);
+        sceneData.labelProbesPtr = ctx.getGpuReference(view.labelProbes[frame]);
+        sceneData.labelFadesPtr = ctx.getGpuReference(view.labelFades);
         sceneData.labelFadeStep = exportFrame != nullptr ? 0.0f : deltaTime / LABEL_FADE_SECONDS;
         sceneData.labelSlotCount = needed;
         view.labelDepthFirst = lowSlot;
@@ -2894,7 +2894,7 @@ namespace rasm
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
         ctx.bindPipeline(commandBuffer, gpuScene->hizPipeline);
-        ctx.bindDescriptorSet(commandBuffer, gpuScene->hizPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, gpuScene->hizPipeline);
         uint32_t levelWidth = view.width;
         uint32_t levelHeight = view.height;
         for (uint32_t level = 0; level < view.hizLevelCount; ++level)
@@ -2920,7 +2920,7 @@ namespace rasm
         // The slots from the view's first to its last, the ones placeViewLabels wrote a probe for.
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex), .argument = view.labelDepthFirst};
         ctx.bindPipeline(commandBuffer, gpuScene->labelDepthPipeline);
-        ctx.bindDescriptorSet(commandBuffer, gpuScene->labelDepthPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, gpuScene->labelDepthPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->labelDepthPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, (view.labelDepthSlots - view.labelDepthFirst + LABEL_DEPTH_GROUP_SIZE - 1) / LABEL_DEPTH_GROUP_SIZE);
     }
@@ -2999,7 +2999,7 @@ namespace rasm
             if (pipeline != bound)
             {
                 ctx.bindPipeline(commandBuffer, pipeline);
-                ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+                ctx.bindTextures(commandBuffer, pipeline);
                 bound = pipeline;
             }
             pushConstants.firstDraw = run.first;
@@ -3028,7 +3028,7 @@ namespace rasm
                 else if (view.debugView != DebugView::NONE)
                     meshPipeline = mask ? debug.meshMaskPipeline : debug.meshPipeline;
                 ctx.bindPipeline(commandBuffer, meshPipeline);
-                ctx.bindDescriptorSet(commandBuffer, meshPipeline, bindlessDescriptorSet, 0);
+                ctx.bindTextures(commandBuffer, meshPipeline);
                 bound = meshPipeline;
                 gfx::PushConstants taskConstants = pushConstants;
                 taskConstants.firstDraw = 0;
@@ -3126,7 +3126,7 @@ namespace rasm
         const uint32_t drawStride = ctx.getIndirectDrawStride();
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex), .firstDraw = run.first, .argument = view.late ? CULL_LATE : CULL_EARLY};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
@@ -3272,7 +3272,7 @@ namespace rasm
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
         ctx.bindPipeline(commandBuffer, skyPipeline);
-        ctx.bindDescriptorSet(commandBuffer, skyPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, skyPipeline);
         ctx.pushConstants(commandBuffer, skyPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.draw(commandBuffer, 3);
@@ -3298,7 +3298,7 @@ namespace rasm
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, static_cast<uint32_t>(frameCount), viewIndex)};
         ctx.bindPipeline(commandBuffer, gridPipeline);
-        ctx.bindDescriptorSet(commandBuffer, gridPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, gridPipeline);
         ctx.pushConstants(commandBuffer, gridPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.draw(commandBuffer, 3);
@@ -3317,7 +3317,7 @@ namespace rasm
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex)};
         ctx.bindPipeline(commandBuffer, ghostPipeline);
-        ctx.bindDescriptorSet(commandBuffer, ghostPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, ghostPipeline);
         ctx.setCullMode(commandBuffer, CullMode::BACK);
         ctx.pushConstants(commandBuffer, ghostPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.draw(commandBuffer, GHOST_BOX_VERTICES, static_cast<uint32_t>(gpuScene->drawLists[view.scene.index].draws.size()));

@@ -31,8 +31,8 @@ namespace rasm
 
     enum class TextureUsage
     {
-        TRANSFER_SRC,
-        TRANSFER_DST,
+        COPY_SOURCE,
+        COPY_DESTINATION,
         SAMPLED,
         STORAGE,
         COLOR_ATTACHMENT,
@@ -40,9 +40,7 @@ namespace rasm
         SAMPLED_COLOR_ATTACHMENT,
         SAMPLED_DEPTH_ATTACHMENT,
         SAMPLED_STORAGE,            // created for both: compute writes it as STORAGE, then shaders sample it
-        TRANSIENT_ATTACHMENT,
-        INPUT_ATTACHMENT,
-        PRESENT_SRC,
+        PRESENT,
         UNKNOWN,
     };
 
@@ -52,8 +50,8 @@ namespace rasm
         INDIRECT,
         UNIFORM,
         STORAGE,
-        DEVICE_ADDRESS,
-        TRANSFER,                   // only a copy source or destination, never read through its device address: a staging buffer
+        GPU_REFERENCE,              // shaders read and write it through its GPU reference only (RenderContext::getGpuReference)
+        TRANSFER,                   // only a copy source or destination, never read by a shader: a staging buffer
     };
 
     // Flags: a barrier can wait for, or be waited on by, several stages at once.
@@ -75,14 +73,6 @@ namespace rasm
     };
 
     constexpr uint32_t              QUEUE_COUNT                 = 2;        // the queues a frame records on: GRAPHICS and COMPUTE
-
-    enum class DescriptorType
-    {
-        UNIFORM_BUFFER,
-        SAMPLER,
-        COMBINED_IMAGE_SAMPLER,
-        STORAGE_IMAGE,
-    };
 
     // How a texture is filtered, and what it shows outside 0..1: one mode for u and v, or u's mode and then v's.
     enum class SamplerType
@@ -108,7 +98,7 @@ namespace rasm
         COUNT,
     };
 
-    // The faces of a cube texture in Vulkan's order: +X, -X, +Y, -Y, +Z, -Z.
+    // The faces of a cube texture, in this order: +X, -X, +Y, -Y, +Z, -Z.
     constexpr uint32_t              CUBE_FACES                      = 6;
 
     struct BufferDesc
@@ -172,7 +162,6 @@ namespace rasm
         ShaderHandle                computeShader;
         ShaderHandle                taskShader;
         ShaderHandle                meshShader;                                   // with taskShader in place of vertexShader: a mesh pipeline
-        DescriptorSetLayoutHandle   descriptorSetLayout;
         PrimitiveTopology           topology                                      = PrimitiveTopology::TRIANGLE_LIST;
         Format                      colorAttachmentFormats[MAX_COLOR_ATTACHMENTS] = {};
         Format                      depthStencilAttachmentFormat                  = Format::UNKNOWN;
@@ -214,34 +203,6 @@ namespace rasm
         bool                        encodedColor                    = false;    // color 0 through its UNORM view (RenderContext::getSwapchainEncodedFormat, TextureDesc::encodedView), if it has one
     };
 
-    struct BindlessDescriptorSetLayoutDesc
-    {
-        std::string                 name;
-        ShaderType                  stage                           = ShaderType::FRAGMENT;
-        uint32_t                    count                           = 0;
-        DescriptorType              type                            = DescriptorType::COMBINED_IMAGE_SAMPLER;
-        uint32_t                    storageImageCount               = 0;        // binding 1, of STORAGE_IMAGE, when above 0
-
-        bool                        operator==(const BindlessDescriptorSetLayoutDesc&) const = default;
-    };
-
-    struct DescriptorPoolSize
-    {
-        DescriptorType              type                            = DescriptorType::COMBINED_IMAGE_SAMPLER;
-        uint32_t                    count                           = 0;
-
-        bool                        operator==(const DescriptorPoolSize&) const = default;
-    };
-
-    struct DescriptorPoolDesc
-    {
-        std::string                 name;
-        DescriptorPoolSize          sizes[MAX_DESCRIPTOR_TYPES]     = {};
-        uint32_t                    maxSets                         = 0;
-
-        bool                        operator==(const DescriptorPoolDesc&) const = default;
-    };
-
     struct ShaderDescHash
     {
         std::size_t                 operator()(const ShaderDesc& desc) const;
@@ -250,11 +211,6 @@ namespace rasm
     struct PipelineDescHash
     {
         std::size_t                 operator()(const PipelineDesc& desc) const;
-    };
-
-    struct BindlessDescriptorSetLayoutDescHash
-    {
-        std::size_t                 operator()(const BindlessDescriptorSetLayoutDesc& desc) const;
     };
 }
 // clang-format on

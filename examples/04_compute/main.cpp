@@ -55,7 +55,7 @@ int main(int argc, char **argv)
                                                         .size = static_cast<uint64_t>(PARTICLE_COUNT) * 2 * sizeof(float)});
     if (!particles.isValid())
         return 1;
-    const uint64_t particlesAddress = engine.getRenderContext().getBufferDeviceAddress(particles);
+    const uint64_t particlesAddress = engine.getRenderContext().getGpuReference(particles);
 
     auto animatePipeline = engine.createComputePipeline("animate", R"(
         #include "gpuPtr.slang"

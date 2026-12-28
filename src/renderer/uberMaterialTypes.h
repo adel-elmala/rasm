@@ -94,7 +94,6 @@ namespace rasm::gfx
 
     // Must match rasm::Vertex (static asserted in scene.cpp) and shaders/lib/core.slang.
     struct VertexFull       { glm::vec3 pos; glm::vec3 normal; glm::vec2 uv[MAX_VERTEX_UV_SETS]; glm::vec4 tangent; };
-    struct VertexPosOnly    { glm::vec3 pos; };
 
     // Each shadowed light of a view has up to MAX_SHADOW_CASCADES maps. Must match shaders/lib/core.slang.
     constexpr uint32_t      MAX_SHADOW_MAPS     = MAX_VIEW_SHADOWS * MAX_SHADOW_CASCADES;

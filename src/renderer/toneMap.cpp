@@ -83,7 +83,7 @@ namespace rasm
                 ctx.setViewport(commandBuffer, static_cast<float>(pixels.x), static_cast<float>(pixels.y), static_cast<float>(pixels.width), static_cast<float>(pixels.height));
                 ctx.setScissor(commandBuffer, static_cast<int32_t>(pixels.x), static_cast<int32_t>(pixels.y), pixels.width, pixels.height);
                 ctx.bindPipeline(commandBuffer, pipeline);
-                ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+                ctx.bindTextures(commandBuffer, pipeline);
                 ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
                 ctx.draw(commandBuffer, 3);
             });

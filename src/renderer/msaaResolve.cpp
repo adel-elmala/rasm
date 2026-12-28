@@ -67,7 +67,7 @@ namespace rasm
                                                               .exposure = registry.cameras[camera.index].exposure};
                 const auto commandBuffer = frameResources[frameCount].commandBuffer;
                 ctx.bindPipeline(commandBuffer, msaaResolvePipeline);
-                ctx.bindDescriptorSet(commandBuffer, msaaResolvePipeline, bindlessDescriptorSet, 0);
+                ctx.bindTextures(commandBuffer, msaaResolvePipeline);
                 ctx.pushConstants(commandBuffer, msaaResolvePipeline, &pushConstants, sizeof(pushConstants), 0);
                 ctx.dispatch(commandBuffer, (target.width + RESOLVE_GROUP_SIZE - 1) / RESOLVE_GROUP_SIZE, (target.height + RESOLVE_GROUP_SIZE - 1) / RESOLVE_GROUP_SIZE);
             });

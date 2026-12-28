@@ -1326,7 +1326,7 @@ TEST_CASE("the graph structs start from the C++ defaults, and graph, command and
     CHECK(rasm_create_buffer(nullptr, &buffer).id == 0);
     CHECK(contains(rasm_get_last_error(), "renderer is NULL"));
     CHECK(rasm_write_buffer(nullptr, rasm_buffer{1}, words, sizeof(words), 0) == RASM_ERROR_INVALID_ARGUMENT);
-    CHECK(rasm_get_buffer_device_address(nullptr, rasm_buffer{1}) == 0);
+    CHECK(rasm_get_gpu_reference(nullptr, rasm_buffer{1}) == 0);
     CHECK(rasm_create_pipeline(nullptr, &pipeline).id == 0);
     CHECK(rasm_get_bindless_texture_index(nullptr, rasm_texture{1}) == RASM_INVALID_INDEX);
     CHECK(rasm_get_render_target_color(nullptr, rasm_render_target{1}, 0).id == 0);

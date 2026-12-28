@@ -645,8 +645,8 @@ namespace rasm
         uint32_t flags = (job.sample == 0 ? gfx::EXPORT_FLAG_FIRST : 0u) | (last ? gfx::EXPORT_FLAG_LAST : 0u);
         flags |= (desc.toneMap ? gfx::EXPORT_FLAG_TONE_MAP : 0u) | (desc.transparent ? gfx::EXPORT_FLAG_TRANSPARENT : 0u);
         const gfx::ExportParams params{
-            .accumPtr = ctx.getBufferDeviceAddress(job.accum),
-            .outputPtr = ctx.getBufferDeviceAddress(job.outputs[frame]),
+            .accumPtr = ctx.getGpuReference(job.accum),
+            .outputPtr = ctx.getGpuReference(job.outputs[frame]),
             .source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(source)),
             .bloom = bloom.isValid() && bloomRuns(job.camera) ? ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(bloom)) : INVALID_TEXTURE_INDEX,
             .exposure = camera.exposure,
@@ -662,11 +662,11 @@ namespace rasm
         if (!ctx.fillBuffer(job.params[frame], &params, sizeof(params), 0))
             return;
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const gfx::ExportPushConstants pushConstants{.params = ctx.getBufferDeviceAddress(job.params[frame])};
+        const gfx::ExportPushConstants pushConstants{.params = ctx.getGpuReference(job.params[frame])};
         // The sum the frames before wrote.
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         ctx.bindPipeline(commandBuffer, exports->pipeline);
-        ctx.bindDescriptorSet(commandBuffer, exports->pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, exports->pipeline);
         ctx.pushConstants(commandBuffer, exports->pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, (tile.width + EXPORT_GROUP_SIZE - 1) / EXPORT_GROUP_SIZE, (tile.height + EXPORT_GROUP_SIZE - 1) / EXPORT_GROUP_SIZE);
         if (last)

@@ -221,7 +221,7 @@ int main(int argc, char **argv)
             auto commandBuffer = ctx.getCommandBuffer();
             const uint32_t sceneColor = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(sceneTarget));
             ctx.bindPipeline(commandBuffer, postPipeline);
-            ctx.bindDescriptorSet(commandBuffer, postPipeline, ctx.getBindlessDescriptorSet(), 0);
+            ctx.bindTextures(commandBuffer, postPipeline);
             ctx.pushConstants(commandBuffer, postPipeline, &sceneColor, sizeof(sceneColor), 0);
             ctx.draw(commandBuffer, 3);
         });
@@ -294,7 +294,7 @@ int main(int argc, char **argv)
             for (uint32_t i = 0; i < CASCADE_COUNT; ++i)
                 pushConstants.cascades[i] = ctx.getBindlessTextureIndex(ctx.getRenderTargetDepthTexture(shadow.maps[i]));
             ctx.bindPipeline(commandBuffer, insetPipeline);
-            ctx.bindDescriptorSet(commandBuffer, insetPipeline, ctx.getBindlessDescriptorSet(), 0);
+            ctx.bindTextures(commandBuffer, insetPipeline);
             ctx.pushConstants(commandBuffer, insetPipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.draw(commandBuffer, 3);
         });

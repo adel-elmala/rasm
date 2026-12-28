@@ -185,7 +185,7 @@ namespace rasm
         data.flipbook = getFlipbook(desc);
         data.flipbookFps = desc.flipbookFps;
         data.triangleCount = state.triangleCount;
-        data.triangles = state.triangles.isValid() ? ctx.getBufferDeviceAddress(state.triangles) : 0;
+        data.triangles = state.triangles.isValid() ? ctx.getGpuReference(state.triangles) : 0;
         bakeParticleColors(desc.colors, desc.colorCount, data.colors);
         bakeParticleSizes(desc.sizes, desc.sizeCount, data.sizes);
         particles.table.setRow(row, &data);
@@ -548,16 +548,16 @@ namespace rasm
             particles.sceneRings[state.scene.index][static_cast<uint32_t>(getDrawnBlend(state.desc, ctx.hasIndependentBlend()))] += state.ring;
         }
 
-        const uint64_t frameAddress = ctx.getBufferDeviceAddress(particles.frames[frame]);
-        const uint64_t pool = ctx.getBufferDeviceAddress(particles.pools[frame]);
+        const uint64_t frameAddress = ctx.getGpuReference(particles.frames[frame]);
+        const uint64_t pool = ctx.getGpuReference(particles.pools[frame]);
         const uint64_t boundsBytes = getBoundsBytes(particles.maxGroups);
         if (!particles.table.upload(ctx, frame))
             return;
-        const gfx::ParticleFrame header{.emitters = ctx.getBufferDeviceAddress(particles.table.buffer(frame)),
+        const gfx::ParticleFrame header{.emitters = ctx.getGpuReference(particles.table.buffer(frame)),
                                         .emitterFrames = frameAddress + getParticleStepsOffset(),
                                         .groups = frameAddress + getParticleGroupsOffset(rows),
                                         .particles = pool + boundsBytes,
-                                        .previousParticles = ctx.getBufferDeviceAddress(particles.pools[previous]) + boundsBytes,
+                                        .previousParticles = ctx.getGpuReference(particles.pools[previous]) + boundsBytes,
                                         .bounds = pool,
                                         .groupCount = static_cast<uint32_t>(particles.groups.size()),
                                         .zero = 0};
@@ -603,7 +603,7 @@ namespace rasm
         const auto commandBuffer = frameResources[frame].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Particle Step");
         const PipelineHandle pipeline = particles.kernels[static_cast<uint32_t>(ParticleKernel::SIMULATE)];
-        const gfx::ParticlePushConstants pushConstants{.view = ctx.getBufferDeviceAddress(particles.frames[frame]) + FRAME_HEADER_BYTES + MAX_SCENE_VIEWS * sizeof(gfx::ParticleView), .argument = 0, .zero = 0};
+        const gfx::ParticlePushConstants pushConstants{.view = ctx.getGpuReference(particles.frames[frame]) + FRAME_HEADER_BYTES + MAX_SCENE_VIEWS * sizeof(gfx::ParticleView), .argument = 0, .zero = 0};
         ctx.bindPipeline(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, static_cast<uint32_t>(particles.groups.size()));
@@ -613,7 +613,7 @@ namespace rasm
     uint64_t Renderer::getParticleViewAddress(uint32_t viewIndex)
     {
         const auto frame = static_cast<uint32_t>(frameCount);
-        return ctx.getBufferDeviceAddress(gpuParticles->frames[frame]) + FRAME_HEADER_BYTES + static_cast<uint64_t>(viewIndex) * sizeof(gfx::ParticleView);
+        return ctx.getGpuReference(gpuParticles->frames[frame]) + FRAME_HEADER_BYTES + static_cast<uint64_t>(viewIndex) * sizeof(gfx::ParticleView);
     }
 
     // What a shaded view's particles need this frame: its pipelines, its buffer for the lists, and, in a 2D target, a
@@ -699,7 +699,7 @@ namespace rasm
             }
             if (bytes <= view.particleDepthBytes[frame])
             {
-                depth = ctx.getBufferDeviceAddress(view.particleDepth[frame]);
+                depth = ctx.getGpuReference(view.particleDepth[frame]);
                 view.particleDepthCopy = true;
             }
         }
@@ -717,9 +717,9 @@ namespace rasm
                          .origin = glm::dvec3(sceneData.originHigh) + glm::dvec3(sceneData.originLow)};
         }
 
-        const uint64_t buffer = ctx.getBufferDeviceAddress(view.particleDraws[frame]);
+        const uint64_t buffer = ctx.getGpuReference(view.particleDraws[frame]);
         const gfx::ParticleView header{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex),
-                                       .frame = ctx.getBufferDeviceAddress(particles.frames[frame]),
+                                       .frame = ctx.getGpuReference(particles.frames[frame]),
                                        .draws = buffer,
                                        .groupCounts = buffer + layout.groupCounts,
                                        .groupPlaces = buffer + layout.groupPlaces,
@@ -788,7 +788,7 @@ namespace rasm
         const PipelineHandle pipeline = gpuParticles->kernels[static_cast<uint32_t>(ParticleKernel::DEPTH)];
         const gfx::ParticlePushConstants pushConstants{.view = getParticleViewAddress(viewIndex), .argument = 0, .zero = 0};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, (view.sceneData.viewportWidth + PARTICLE_DEPTH_GROUP_SIZE - 1) / PARTICLE_DEPTH_GROUP_SIZE,
                      (view.sceneData.viewportHeight + PARTICLE_DEPTH_GROUP_SIZE - 1) / PARTICLE_DEPTH_GROUP_SIZE);
@@ -808,7 +808,7 @@ namespace rasm
         const PipelineHandle pipeline = getShadedPipelines(*gpuScene, ctx, view).particlePipelines[list];
         const gfx::ParticlePushConstants pushConstants{.view = getParticleViewAddress(viewIndex), .argument = list, .zero = 0};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.bindIndexBuffer(commandBuffer, gpuParticles->quadIndices, 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
@@ -855,14 +855,14 @@ namespace rasm
         const RenderTargetAttachments &weightedAttachments = weighted.attachments[frame];
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionImageLayout(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, false);
+            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, false);
         ctx.beginRendering(commandBuffer, weightedAttachments.color, weighted.colorCount, sceneAttachments.depth, glm::vec4(0.0f), {.loadColor = true, .loadDepth = true, .storeDepth = true}, view.face);
         ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
         ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
         drawParticles(viewIndex, ParticleBlend::WEIGHTED);
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionImageLayout(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
+            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
         ctx.beginRendering(commandBuffer, sceneAttachments.color, sceneTarget.colorCount, sceneAttachments.depth, sceneTarget.clearColor, {.loadColor = true, .loadDepth = true, .storeDepth = true},
                            view.face);
         ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));

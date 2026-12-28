@@ -99,7 +99,7 @@ namespace rasm
             view.pointRasterBytes[frame] = layout.size;
         }
         view.pointBatchCapacity[frame] = capacity;
-        const uint64_t address = ctx.getBufferDeviceAddress(view.pointRaster[frame]);
+        const uint64_t address = ctx.getGpuReference(view.pointRaster[frame]);
         sceneData.pointRasterPtr = address;
         sceneData.pointBatchesPtr = address + layout.batches;
         sceneData.pointPixelsPtr = address + layout.pixels;
@@ -136,7 +136,7 @@ namespace rasm
         ctx.dispatchIndirect(commandBuffer, view.pointRaster[frame], offsetof(gfx::PointRasterHeader, clearGroups));
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
         ctx.bindPipeline(commandBuffer, gpuScene->pointRasterPipeline);
-        ctx.bindDescriptorSet(commandBuffer, gpuScene->pointRasterPipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, gpuScene->pointRasterPipeline);
         ctx.pushConstants(commandBuffer, gpuScene->pointRasterPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatchIndirect(commandBuffer, view.pointRaster[frame], offsetof(gfx::PointRasterHeader, rasterGroups));
     }
@@ -154,7 +154,7 @@ namespace rasm
         const PipelineHandle &pipeline = getShadedPipelines(*gpuScene, ctx, view).pointResolvePipeline;
         const gfx::PushConstants pushConstants{.scene = getSceneDataAddress(ctx, *gpuScene, frame, viewIndex)};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.draw(commandBuffer, 6);

@@ -260,9 +260,8 @@ namespace rasm
         PipelineHandle              createPipeline(const std::string& name, const std::string& shaderSource);
         PipelineHandle              createPipeline(const std::string& name, const std::string& shaderSource, const RenderTargetHandle& renderTarget);
         PipelineHandle              createComputePipeline(const std::string& name, const std::string& shaderSource, const std::string& entryPoint = "compMain");
-        // One entry point of Slang source compiled into a shader, for a PipelineDesc of your own (RenderContext::createPipeline,
-        // its descriptorSetLayout getRenderContext().getBindlessDescriptorSetLayout()): blend, depth and topology as you
-        // choose. Returns invalid on failure.
+        // One entry point of Slang source compiled into a shader, for a PipelineDesc of your own
+        // (RenderContext::createPipeline): blend, depth and topology as you choose. Returns invalid on failure.
         ShaderHandle                createShader(const std::string& name, const std::string& shaderSource, ShaderType type, const std::string& entryPoint);
         // A copy: change it and give it to updateMaterial. An invalid handle gives the default material's.
         Material                    getMaterial(const MaterialHandle& handle) const;
@@ -554,8 +553,6 @@ namespace rasm
         const View*                                                 controlledView                          = nullptr; // render(views): the view of beginFrame's camera, while the graph runs
         bool                                                        inputPolled                             = false; // pollEvents ran since the last beginFrame
         bool                                                        engineMouseGrab                         = false; // beginFrame grabbed the mouse for the engine's camera drag
-        DescriptorSetLayoutHandle                                   bindlessDescriptorSetLayout             = {};
-        DescriptorSetHandle                                         bindlessDescriptorSet                   = {};
         MaterialHandle                                              defaultMaterial                         = {}; // used for invalid material handles
         RenderTargetHandle                                          currentRenderTarget                     = {};
         uint32_t                                                    currentFace                             = 0;  // of a cube target

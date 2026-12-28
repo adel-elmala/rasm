@@ -67,9 +67,6 @@ namespace rasm
         TextureHandle                       createTexture(const TextureDesc& desc);
         ShaderHandle                        createShader(const ShaderDesc& desc);
         PipelineHandle                      createPipeline(const PipelineDesc& desc);
-        DescriptorSetLayoutHandle           createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc& desc);
-        DescriptorPoolHandle                createDescriptorPool(const DescriptorPoolDesc& desc);
-        DescriptorSetHandle                 allocateDescriptorSet(const std::string& name, const DescriptorPoolHandle& pool, const DescriptorSetLayoutHandle& layout);
         CommandBufferHandle                 createCommandBuffer(const std::string& name, QueueType queue = QueueType::GRAPHICS);
         FenceHandle                         createFence(const std::string& name, uint64_t initialValue = 0);
         QueryPoolHandle                     createTimestampQueryPool(const std::string& name, uint32_t count);
@@ -96,9 +93,6 @@ namespace rasm
         // Slot of binding 1 of the bindless set that holds a storage target's color, the same for the target's life,
         // or UINT32_MAX for a target that is not storage.
         uint32_t                            getRenderTargetStorageIndex(const RenderTargetHandle& renderTarget, uint32_t attachment = 0);
-        // The set every texture slot and storage image is in, made by initialize; pipelines take its layout.
-        DescriptorSetLayoutHandle           getBindlessDescriptorSetLayout() const;
-        DescriptorSetHandle                 getBindlessDescriptorSet() const;
         // A window's swapchain, from its native handle and pixel size (an invalid handle: the main window's).
         // Renderer::addWindow makes one, removeWindow destroys it, waiting for the device.
         bool                                createSwapchain(const Window& window);
@@ -108,7 +102,7 @@ namespace rasm
         // The swapchain's UNORM view format for AttachmentOps::encodedColor, or UNKNOWN when it has none.
         Format                              getSwapchainEncodedFormat(const WindowHandle& window = {});
         glm::uvec2                          getSwapchainExtent(const WindowHandle& window = {});
-        uint64_t                            getBufferDeviceAddress(const BufferHandle& buffer);
+        uint64_t                            getGpuReference(const BufferHandle& buffer);
         BufferDesc                          getBufferDesc(const BufferHandle& buffer);
         const TextureDesc&                  getTextureDesc(const TextureHandle& texture);
         VRAMStats                           queryVRAMStats();
@@ -130,7 +124,7 @@ namespace rasm
         [[nodiscard]] SwapchainStatus       acquireNextImage(uint32_t& imageIndex, const WindowHandle& window = {});
         bool                                beginCommandBuffer(const CommandBufferHandle& commandBuffer);
         bool                                endCommandBuffer(const CommandBufferHandle& commandBuffer);
-        bool                                transitionImageLayout(const CommandBufferHandle& commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard = false);
+        bool                                transitionTexture(const CommandBufferHandle& commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard = false);
         // Copies one layer and mip of a readable texture into the start of buffer, rows tightly packed, for readBuffer after the fence.
         bool                                copyTextureToBuffer(const CommandBufferHandle& commandBuffer, const TextureHandle& texture, uint32_t layer, uint32_t mip, const BufferHandle& buffer);
         // Only the width x height texels from the corner (0, 0) of mip 0 and layer 0, rows packed, at bufferOffset.
@@ -221,7 +215,8 @@ namespace rasm
         bool                                resizeBuffer(const BufferHandle& buffer, uint64_t size);
         void                                bindPipeline(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline);
         void                                bindIndexBuffer(const CommandBufferHandle& commandBuffer, const BufferHandle& buffer, uint64_t offset, Format indexType);
-        void                                bindDescriptorSet(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline, const DescriptorSetHandle& descriptorSet, uint32_t setIndex = 0);
+        // Every texture and storage image that has a slot, for the draws or dispatches with this pipeline that follow.
+        void                                bindTextures(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline);
         void                                pushConstants(const CommandBufferHandle& commandBuffer, const PipelineHandle& pipeline, const void* data, uint32_t size, uint32_t offset = 0);
         void                                draw(const CommandBufferHandle& commandBuffer, const uint32_t vertexCount, uint32_t instanceCount = 1);
         void                                drawIndexed(const CommandBufferHandle& commandBuffer, uint32_t indexCount, uint32_t instanceCount = 1, uint32_t vertexOffset = 0, uint32_t firstIndex = 0, uint32_t firstInstance = 0);

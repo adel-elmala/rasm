@@ -594,7 +594,7 @@ GpuPtr&lt;InstanceData&gt; instance =
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Ask once</td><td><code>VulkanDevice::createBuffer</code> asks and keeps the number in <code>rhi::Buffer::gpuReference</code>. <code>RenderContext::getBufferDeviceAddress</code> returns it. Only buffers used for nothing but copies have none.</td></tr>
+  <tr><td>Ask once</td><td><code>VulkanDevice::createBuffer</code> asks and keeps the number in <code>rhi::Buffer::gpuReference</code>. <code>RenderContext::getGpuReference</code> returns it. Only buffers used for nothing but copies have none.</td></tr>
   <tr><td>Root pointer</td><td><code>PushConstants</code>, 16 bytes: <code>scene</code>, <code>firstDraw</code> and <code>argument</code>.</td></tr>
   <tr><td>Frame struct</td><td>One <code>SceneData</code> for each scene view: 2648 bytes, at a multiple of <code>SCENE_DATA_STRIDE</code> = 2816 in the frame slot's buffer.</td></tr>
   <tr><td>New addresses every frame</td><td><code>Renderer::prepareSceneView</code> writes all of them from the current buffers, so a buffer that grew is right at once.</td></tr>
@@ -610,7 +610,7 @@ GpuPtr&lt;InstanceData&gt; instance =
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Features, usage bit, VMA flag</td><td><code>src/rhi/vulkan/vulkanDevice.cpp</code>: device selection, <code>toVkBufferUsageFlags</code>, the allocator creation</td></tr>
-  <tr><td>Getting the address</td><td><code>VulkanDevice::createBuffer</code>; <code>RenderContext::getBufferDeviceAddress</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Getting the address</td><td><code>VulkanDevice::createBuffer</code>; <code>RenderContext::getGpuReference</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>The pointer structs</td><td><code>SceneData</code>, <code>PushConstants</code> in <code>shaders/lib/core.slang</code> and <code>src/renderer/uberMaterialTypes.h</code></td></tr>
   <tr><td>The reference type</td><td><code>GpuPtr</code>, <code>isNull</code>, <code>notNull</code>, <code>atomicAdd</code> in <code>shaders/lib/gpuPtr.slang</code></td></tr>
   <tr><td>Writing the addresses</td><td><code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>

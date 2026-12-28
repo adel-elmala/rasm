@@ -14,7 +14,6 @@ namespace rasm
 {
     constexpr uint32_t  MAX_FRAMES_IN_FLIGHT        = 2;
     constexpr uint32_t  MAX_COLOR_ATTACHMENTS       = 4;
-    constexpr uint32_t  MAX_DESCRIPTOR_TYPES        = 2;
     // The most slots of binding 0 of the bindless set RendererConfig::maxBindlessTextures may ask for: a slot fits the
     // low 16 bits of a bindless index, and a backend may put its sampler's bits above them (D3D12).
     constexpr uint32_t  MAX_BINDLESS_TEXTURES       = 1u << 16;
@@ -124,7 +123,7 @@ namespace rasm
         FRAGMENT,
         VERTEX_FRAGMENT,
         COMPUTE,
-        ALL,            // every stage, for descriptor set layouts
+        ALL,            // every stage
         TASK,
         MESH,
     };

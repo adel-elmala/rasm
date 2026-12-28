@@ -649,7 +649,7 @@ try
     RenderContext &ctx = cmd->renderer->getRenderContext();
     const c::CallErrors errors;
     ctx.bindPipeline(cmd->commandBuffer, handle);
-    ctx.bindDescriptorSet(cmd->commandBuffer, handle, ctx.getBindlessDescriptorSet(), 0);
+    ctx.bindTextures(cmd->commandBuffer, handle);
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
     cmd->pipeline = handle;

@@ -821,7 +821,7 @@ void bindTexture(TextureHandle texture);</code></pre>
   <tr><td>Wrap</td><td>Never. A slot at <code>MAX_HANDLE_GENERATION</code> (2<sup>32</sup> − 1) is retired.</td></tr>
   <tr><td>Limits</td><td>A pool can have a cap on the objects alive at once. Because index 0 is not used, <code>MAX_ENTITIES</code> (262,144) allows 262,143 entities. When a pool is full, the create logs it and returns an invalid handle. Meshes have no cap, but they must fit the geometry pool.</td></tr>
   <tr><td>Storage</td><td>One <code>std::vector</code> per type, with holes. Render targets are in a <code>std::deque</code>, so a reference to one survives a new one.</td></tr>
-  <tr><td>Shared by description</td><td>Shaders, pipelines and descriptor set layouts (<code>shaderDescCache</code>, <code>pipelineDescCache</code>, <code>descriptorSetLayoutDescCache</code>). Buffers and textures are always new.</td></tr>
+  <tr><td>Shared by description</td><td>Shaders and pipelines (<code>shaderDescCache</code>, <code>pipelineDescCache</code>). Buffers and textures are always new.</td></tr>
   <tr><td>Shared by path</td><td>The asset loader's <code>loadedMeshes</code> (by path) and <code>loadedTextures</code> (by path and format). A load returns the handle at once, before the file is parsed: <code>isLoaded</code> says when the object is ready (<a href="asset-streaming.html">Streaming assets</a>).</td></tr>
 </table>
 </div>
@@ -834,7 +834,7 @@ void bindTexture(TextureHandle texture);</code></pre>
   <tr><td>The handle, its tags and its hash; the pool</td><td><code>Handle</code>, <code>HandleHash</code>, <code>HandlePool</code> in <code>include/rasm/handle.h</code>; <code>src/core/handle.cpp</code>; tests in <code>tests/handleTests.cpp</code></td></tr>
   <tr><td>CPU objects</td><td><code>Renderer::Registry</code> in <code>include/rasm/renderer.h</code>; <code>isLive</code> in <code>src/renderer/renderer.cpp</code>; <code>createEntity</code>, <code>destroyEntity</code> in <code>src/scene/entity.cpp</code></td></tr>
   <tr><td>GPU objects</td><td><code>RenderContext::Impl</code>, <code>lookup</code>, <code>createBuffer</code>, <code>destroyBuffer</code>, <code>createPipeline</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
-  <tr><td>Hashes of descriptions</td><td><code>ShaderDescHash</code>, <code>PipelineDescHash</code>, <code>BindlessDescriptorSetLayoutDescHash</code> in <code>src/rhi/resource.cpp</code></td></tr>
+  <tr><td>Hashes of descriptions</td><td><code>ShaderDescHash</code>, <code>PipelineDescHash</code> in <code>src/rhi/resource.cpp</code></td></tr>
   <tr><td>Path caches</td><td><code>loadedMeshes</code>, <code>loadedTextures</code> in <code>src/assets/assetLoaderImpl.h</code></td></tr>
 </table>
 </div>
@@ -843,7 +843,7 @@ void bindTexture(TextureHandle texture);</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li>A create can fail. Check <code>isValid</code> before you use the handle it returned.</li>
-    <li>A new field in <code>ShaderDesc</code>, <code>PipelineDesc</code> or <code>BindlessDescriptorSetLayoutDesc</code> is compared by the defaulted <code>operator==</code> on its own, but you must add it to its hash in <code>src/rhi/resource.cpp</code>.</li>
+    <li>A new field in <code>ShaderDesc</code> or <code>PipelineDesc</code> is compared by the defaulted <code>operator==</code> on its own, but you must add it to its hash in <code>src/rhi/resource.cpp</code>.</li>
     <li>Never add dedup to <code>createBuffer</code> or <code>createTexture</code>. Share at the asset level, and destroy what you replace.</li>
     <li>Free GPU objects and bindless slots through the release queue, never at the destroy call.</li>
   </ul>

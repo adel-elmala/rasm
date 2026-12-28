@@ -29,7 +29,6 @@ namespace rasm
         hash = hashCombine(hash, HandleHash()(desc.computeShader));
         hash = hashCombine(hash, HandleHash()(desc.taskShader));
         hash = hashCombine(hash, HandleHash()(desc.meshShader));
-        hash = hashCombine(hash, HandleHash()(desc.descriptorSetLayout));
         hash = hashCombine(hash, hashEnum(static_cast<uint32_t>(desc.topology)));
         for (const Format format : desc.colorAttachmentFormats)
             hash = hashCombine(hash, hashEnum(static_cast<uint32_t>(format)));
@@ -48,14 +47,5 @@ namespace rasm
         while (count < MAX_COLOR_ATTACHMENTS && formats[count] != Format::UNKNOWN)
             ++count;
         return count;
-    }
-
-    std::size_t BindlessDescriptorSetLayoutDescHash::operator()(const BindlessDescriptorSetLayoutDesc &desc) const
-    {
-        std::size_t hash = std::hash<std::string>()(desc.name);
-        hash = hashCombine(hash, hashEnum(static_cast<uint32_t>(desc.stage)));
-        hash = hashCombine(hash, std::hash<uint32_t>()(desc.count));
-        hash = hashCombine(hash, hashEnum(static_cast<uint32_t>(desc.type)));
-        return hashCombine(hash, std::hash<uint32_t>()(desc.storageImageCount));
     }
 }

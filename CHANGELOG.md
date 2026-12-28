@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   | `loop_mode` of `rasm_animation_state` | `loop`, with the same numbers |
   | `reserved`, `reserved_2` of `rasm_material_desc` | gone |
   | `cpu_frame_ms` | `frame_ms` |
+  | `rasm_get_buffer_device_address`, `RASM_BUFFER_USAGE_DEVICE_ADDRESS` | `rasm_get_gpu_reference`, `RASM_BUFFER_USAGE_GPU_REFERENCE` |
 
 - **What a pass of your own needs is now on `RenderContext`**, which the pass callback already gets as `ctx`, and no longer on `Engine` and `Renderer` (`D87`). A callback needs no reference to the engine any more. Outside a callback, call them on `engine.getRenderContext()`.
 
@@ -71,11 +72,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   |---|---|
   | `engine.getCurrentFrameResources().commandBuffer` | `ctx.getCommandBuffer()` |
   | `engine.getBindlessTextureIndex(texture)` | `ctx.getBindlessTextureIndex(texture)` |
-  | `engine.getBindlessDescriptorSet()` | `ctx.getBindlessDescriptorSet()` |
+  | `ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0)` | `ctx.bindTextures(commandBuffer, pipeline)` |
   | `engine.addBindlessTexture(set, texture, ...)`, `ctx.updateBindlessDescriptorSet(set, texture, ...)` | `ctx.addBindlessTexture(texture, ...)` |
   | `engine.getRenderTargetTexture(target)`, and `getPreviousRenderTargetTexture`, `getRenderTargetDepthTexture`, `getRenderTargetStorageIndex` | the same names on `ctx` |
   | `ctx.updateBindlessStorageImage(set, slot, ...)`, `ctx.addPassStorageImages(commandBuffer, set, ...)` | the same without `set` |
   | `rasm::FrameResources` | gone: it is the renderer's own |
+
+- **The low-level API no longer uses Vulkan's words** (`D69`), and descriptor sets are gone from it: RASM has one set of textures, and `bindTextures` binds it.
+
+  | Before | Now |
+  |---|---|
+  | `getBufferDeviceAddress(buffer)`, `BufferUsage::DEVICE_ADDRESS` | `getGpuReference(buffer)`, `BufferUsage::GPU_REFERENCE` |
+  | `transitionImageLayout(...)` | `transitionTexture(...)` |
+  | `TextureUsage::PRESENT_SRC`, `TRANSFER_SRC`, `TRANSFER_DST` | `PRESENT`, `COPY_SOURCE`, `COPY_DESTINATION` |
+  | `TextureUsage::TRANSIENT_ATTACHMENT`, `INPUT_ATTACHMENT` | gone: nothing used them |
+  | `PipelineDesc::descriptorSetLayout` | gone: every pipeline can read the bindless textures |
+  | `createBindlessDescriptorSetLayout`, `createDescriptorPool`, `allocateDescriptorSet`, and their descs, handles and `DescriptorType` | gone |
 
 - The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.
 - The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.

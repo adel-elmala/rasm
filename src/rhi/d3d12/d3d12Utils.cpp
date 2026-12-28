@@ -93,13 +93,13 @@ namespace rasm::rhi
         case TextureUsage::STORAGE:
             state = {D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS};
             return true;
-        case TextureUsage::PRESENT_SRC:
+        case TextureUsage::PRESENT:
             state = {D3D12_BARRIER_LAYOUT_PRESENT, D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS};
             return true;
-        case TextureUsage::TRANSFER_SRC:
+        case TextureUsage::COPY_SOURCE:
             state = {D3D12_BARRIER_LAYOUT_COPY_SOURCE, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE};
             return true;
-        case TextureUsage::TRANSFER_DST:
+        case TextureUsage::COPY_DESTINATION:
             state = {D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST};
             return true;
         default:

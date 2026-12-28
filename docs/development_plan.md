@@ -139,9 +139,9 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] A set of drawn tiles per view, for a map and a detail view side by side (`D43`, done 2026-12-28): a scene for each view, and one streamer for both.
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
 - [x] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows and on the Mac; done 2026-12-28).
-- [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
+- [x] The API the viewer showed to be wrong (done 2026-12-28). These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
   - [x] A smaller public surface for `Engine` and `Renderer`: what a custom pass needs is on the `RenderContext` its callback gets (`D87`, done 2026-12-28).
-  - [ ] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`).
+  - [x] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`, done 2026-12-28).
   - [x] `cpuFrameMs` is `frameMs` (`C14`), and the C API without its second names and its rules for 1.x callers (done 2026-12-28).
 
 **Done when:** the viewer is public, it opens a cloud larger than the Mac's memory, and five people from outside the project have opened a file of their own and said what was missing.

@@ -505,7 +505,7 @@ namespace rasm
         const CommandBufferHandle commandBuffer = frameResources[frame].commandBuffer;
         const uint32_t timer = beginGpuTimer(commandBuffer, "Pick");
         ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE | PipelineStage::GRAPHICS);
-        const uint64_t cullAddress = ctx.getBufferDeviceAddress(slot.cull);
+        const uint64_t cullAddress = ctx.getGpuReference(slot.cull);
         const PickCullLayout layout = getPickCullLayout(slot.cullCapacity, drawStride, slotRecords);
         for (uint32_t i = 0; i < chosenCount; ++i)
         {
@@ -533,7 +533,7 @@ namespace rasm
             const bool slotted = view.culled && slotRecords && sceneData.slotRangesPtr != 0;
             if (slotted)
             {
-                sceneData.cullStatsPtr = ctx.getBufferDeviceAddress(slot.atomics);
+                sceneData.cullStatsPtr = ctx.getGpuReference(slot.atomics);
                 sceneData.slotCountsPtr = sceneData.cullStatsPtr + CULL_STATS_WORDS * sizeof(uint32_t);
                 sceneData.slotRecordsPtr = cullAddress + layout.slotRecords;
             }
@@ -567,9 +567,9 @@ namespace rasm
             const bool glyphs = pickGlyphs && view.culled && view.drawGlyphs;
             if (glyphs)
             {
-                writeGlyphCullPointers(sceneData, ctx.getBufferDeviceAddress(slot.glyphCull), glyphLayout, slot.glyphChunkCapacity, slot.glyphBatchCapacity);
+                writeGlyphCullPointers(sceneData, ctx.getGpuReference(slot.glyphCull), glyphLayout, slot.glyphChunkCapacity, slot.glyphBatchCapacity);
                 if (slotRecords)
-                    sceneData.glyphCullPtr = ctx.getBufferDeviceAddress(slot.atomics) + glyphAtomics;
+                    sceneData.glyphCullPtr = ctx.getGpuReference(slot.atomics) + glyphAtomics;
             }
             else
                 writeGlyphCullPointers(sceneData, 0, {}, 0, 0);
@@ -611,9 +611,9 @@ namespace rasm
 
             // The first pick clears the targets; the others keep what the ones before drew in their columns.
             const TextureHandle colors[2] = {slot.ids, slot.positions};
-            ctx.transitionImageLayout(commandBuffer, slot.ids, TextureUsage::COLOR_ATTACHMENT, i == 0);
-            ctx.transitionImageLayout(commandBuffer, slot.positions, TextureUsage::COLOR_ATTACHMENT, i == 0);
-            ctx.transitionImageLayout(commandBuffer, slot.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, i == 0);
+            ctx.transitionTexture(commandBuffer, slot.ids, TextureUsage::COLOR_ATTACHMENT, i == 0);
+            ctx.transitionTexture(commandBuffer, slot.positions, TextureUsage::COLOR_ATTACHMENT, i == 0);
+            ctx.transitionTexture(commandBuffer, slot.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, i == 0);
             ctx.beginRendering(commandBuffer, colors, 2, slot.depth, glm::vec4(0.0f), {.loadColor = i > 0, .loadDepth = i > 0, .storeDepth = true});
             // The view's pixel (x, y) of the rect lands on the column's (0, 0): the rasterizer sees the view's pixels.
             ctx.setViewport(commandBuffer, static_cast<float>(request.atlasX) - static_cast<float>(request.rect.x), -static_cast<float>(request.rect.y), static_cast<float>(target.width),
@@ -638,7 +638,7 @@ namespace rasm
                 if (pipeline != bound)
                 {
                     ctx.bindPipeline(commandBuffer, pipeline);
-                    ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+                    ctx.bindTextures(commandBuffer, pipeline);
                     bound = pipeline;
                 }
                 // Through a mirrored view the front faces turn clockwise, as drawSceneView swaps them.
