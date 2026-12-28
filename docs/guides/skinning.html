@@ -516,7 +516,7 @@ around both  center = middle of the two centers = (144.1, 39.2)
 <p>RASM skins on the GPU, once per frame. The import puts each skinned vertex's joints and weights into a stream of the geometry pool, beside the 64-byte vertex. The <code>Animate</code> pass (<a href="keyframe-animation.html#in-rasm">node animation</a>) also writes the joint matrices and each posed sub-mesh's bounds. The <code>Skin</code> pass then writes the posed vertices, which the culling and draws of every view read. The same pass first adds a mesh's <a href="morph-targets.html">morph targets</a>, so a morphed mesh with no skin goes through it too.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 444" role="img" aria-label="Import: JOINTS_0 and WEIGHTS_0 become a 16-byte SkinVertex per vertex, four 16-bit joints and four 16-bit weights that add up to 65535, in the geometry pool's skin stream; the skin's joints and inverse bind matrices and one sphere per joint go to the animation pool. Each frame the Animate pass writes per entity the joint matrices into this slot's joint buffer, the morph weights into this slot's morph weight buffer and, per posed sub-mesh, an InstanceTransform with the matrix, the posed bounds, the first skinned vertex and the motion flag. The Skin pass, a group per entity row and 64 vertices of one sub-mesh, first adds the morph target deltas whose weight is not 0, then, when the sub-mesh has joints, mixes four joint matrices, and writes a posed 64-byte vertex to this slot's skinned vertex buffer. The views read it through getVertex, and the other slot's through getPreviousObjectPosition.">
+  <svg viewBox="0 0 760 444" role="img" aria-label="Import: JOINTS_0 and WEIGHTS_0 become a 16-byte SkinVertex per vertex, four 16-bit joints and four 16-bit weights that add up to 65535, in the geometry pool's skin stream; the skin's joints and inverse bind matrices and one sphere per joint go to the animation pool. Each frame the Animate pass writes per entity the joint matrices into this slot's joint buffer, the morph weights into this slot's morph weight buffer and, per posed sub-mesh, an InstanceTransform with the matrix, the posed bounds, the first skinned vertex and the motion flag. The Skin pass, a group per entity row and 64 vertices of one sub-mesh, first adds the morph target deltas whose weight is not 0, then, when the sub-mesh has joints, mixes four joint matrices, and writes a posed 64-byte vertex to this slot's skinned vertex buffer. The views read it through getVertex, or getCasterVertex for a shadow map, and the other slot's through getPreviousObjectPosition.">
     <text x="20" y="22" class="title t-cpu">Import, once per mesh</text>
     <rect x="20" y="34" width="200" height="40" rx="6" class="cpu"/>
     <text x="120" y="52" class="mid mono small">JOINTS_n · WEIGHTS_n</text>
@@ -616,7 +616,7 @@ if (run >= 0)
   <tr><td>The pool, the buffers, the passes</td><td><code>buildAnimationPoolData</code>, <code>Renderer::uploadMeshAnimation</code>, <code>Renderer::growAnimationBuffers</code>, <code>Renderer::addAnimationPass</code>, <code>Renderer::recordSkinning</code> in <code>src/renderer/animation.cpp</code></td></tr>
   <tr><td>The shaders</td><td><code>animateMain</code> in <code>shaders/passes/animate.slang</code>; <code>skinMain</code> in <code>shaders/passes/skin.slang</code></td></tr>
   <tr><td>The GPU structs</td><td><code>shaders/lib/animationTypes.slang</code>, <code>shaders/lib/geometryTypes.slang</code> and <code>src/renderer/uberMaterialTypes.h</code></td></tr>
-  <tr><td>Reading posed vertices</td><td><code>getVertex</code>, <code>getPreviousObjectPosition</code> in <code>shaders/lib/core.slang</code>; <code>getWorldSphere</code> in <code>shaders/lib/frustumCulling.slang</code></td></tr>
+  <tr><td>Reading posed vertices</td><td><code>getVertex</code>, <code>getPreviousObjectPosition</code> in <code>shaders/lib/core.slang</code>; <code>getCasterVertex</code> in <code>shaders/passes/shadow.slang</code>; <code>getWorldSphere</code> in <code>shaders/lib/frustumCulling.slang</code></td></tr>
   <tr><td>Tests</td><td><code>tests/skinningTests.cpp</code></td></tr>
 </table>
 </div>
@@ -624,7 +624,7 @@ if (run >= 0)
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Every shader that reads a draw's vertices goes through <code>getVertex</code>, never <code>SceneData::vertsPtr</code> directly, or it draws a skinned mesh in its bind pose.</li>
+    <li>Every shader that reads a draw's vertices goes through <code>getVertex</code>, or picks the vertex as it does, by <code>getSkinnedVertex</code>, when it needs only some fields (<code>getCasterVertex</code> for shadow maps). One that reads <code>SceneData::vertsPtr</code> alone draws a skinned mesh in its bind pose.</li>
     <li>A skinned vertex has the base vertex's layout, so every view draws it with the same code.</li>
     <li>Both slots' skinned vertex buffers grow together, after the GPU is done with them: a frame reads the other slot's.</li>
     <li>The weights of a <code>SkinVertex</code> add up to 65535 exactly.</li>

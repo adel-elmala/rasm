@@ -15,14 +15,28 @@ struct VSInput
 #endif
 };
 
-float4 getDepthPosition(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
+struct CasterVertex
 {
-    VertexFull vert            = getVertex(pc.scene, instance, vertexOffset, vertexID);
+    GpuPtr<VertexFull> vert;
+    float3             position;    // in object space
+    float4             clipPosition;
+};
+
+// Loads the position alone: the rest of the vertex is read only by who needs it, as a terrain does (P60).
+CasterVertex getCasterVertex(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
+{
+    int skinned                = getSkinnedVertex(pc.scene, instance);
+    CasterVertex output;
+    output.vert                = (*pc.scene).vertsPtr + (vertexID + vertexOffset);
+    if (skinned >= 0)
+        output.vert            = (*pc.scene).skinnedVertsPtr + (uint(skinned) + vertexID);
+    output.position            = (*output.vert).pos;
     float4x4 world             = getWorldMatrix(pc.scene, instance);
     GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
     if ((*model).materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex((*model).terrain, world, vert).position;
-    return mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
+        output.position        = getTerrainVertex((*model).terrain, world, *output.vert).position;
+    output.clipPosition        = mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(output.position, 1.0))));
+    return output;
 }
 
 [shader("vertex")]
@@ -31,7 +45,7 @@ float4 vertMain(VSInput input) : SV_POSITION
     GpuPtr<DrawInfo> draw         = (*pc.scene).drawInfoPtr + getSceneDrawIndex(input.instanceId);
     GpuPtr<InstanceData> instance = (*pc.scene).instancesPtr + (*draw).firstInstance;
     // SV_VertexID is the raw index-buffer value, as in rasm.slang.
-    return getDepthPosition(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset));
+    return getCasterVertex(instance, (*draw).vertexOffset, getIndexValue(input.vertexID, (*draw).vertexOffset)).clipPosition;
 }
 
 // unused is never written, so SPIR-V has no such output: it is there for DXIL, since Slang 2026.2 leaves "out vertices"
@@ -56,13 +70,13 @@ void meshMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, in 
     if (threadId.x < meshlet.vertexCount)
     {
         DepthVertex vertex;
-        vertex.clipPosition = getDepthPosition(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));
+        vertex.clipPosition = getCasterVertex(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x)).clipPosition;
         vertex.unused       = 0;
         vertices[threadId.x] = vertex;
     }
 #else
     if (threadId.x < meshlet.vertexCount)
-        vertices[threadId.x].clipPosition = getDepthPosition(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x));
+        vertices[threadId.x].clipPosition = getCasterVertex(meshlet.instance, meshlet.draw.vertexOffset, getMeshletVertex(pc.scene, meshlet, threadId.x)).clipPosition;
 #endif
     for (uint t = threadId.x; t < meshlet.triangleCount; t += MESHLET_CHUNK_SIZE)
         triangles[t] = getMeshletTriangle(pc.scene, meshlet, t);
@@ -87,19 +101,14 @@ struct MaskOutput
 
 MaskOutput getMaskOutput(GpuPtr<InstanceData> instance, int vertexOffset, uint vertexID)
 {
-    VertexFull vert            = getVertex(pc.scene, instance, vertexOffset, vertexID);
-    float4x4 world             = getWorldMatrix(pc.scene, instance);
-    GpuPtr<MaterialData> model = (*pc.scene).materialsPtr + (*instance).materialIndex;
-    if ((*model).materialId == MaterialId.TERRAIN)
-        vert.pos            = getTerrainVertex((*model).terrain, world, vert).position;
-
+    CasterVertex caster     = getCasterVertex(instance, vertexOffset, vertexID);
     MaskOutput output       = {};
-    output.clipPosition     = mul((*pc.scene).projection, mul((*pc.scene).view, mul(world, float4(vert.pos, 1.0))));
-    output.objectPosition   = vert.pos;
+    output.clipPosition     = caster.clipPosition;
+    output.objectPosition   = caster.position;
     output.vertexAlpha      = getVertexColor(pc.scene, (*instance).geometryIndex, vertexID).a;
-    output.uv0              = vert.uv[0];
-    output.uv1              = vert.uv[1];
-    output.uv2              = vert.uv[2];
+    output.uv0              = (*caster.vert).uv[0];
+    output.uv1              = (*caster.vert).uv[1];
+    output.uv2              = (*caster.vert).uv[2];
     output.materialIndex    = (*instance).materialIndex;
     return output;
 }

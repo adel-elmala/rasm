@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Shadow maps are drawn without occlusion culling, which cost more than it saved in every scene measured. With `occlusionMinDraws`, a frame of Sponza takes 40 % less GPU time than in 0.3.0, one of FlightHelmet 60 % less.
 - A directional light's shadow is drawn faster: a cascade's map takes only the objects whose shadow can reach the part of the view it serves. The picture does not change. The Bistro street takes 26 % less GPU time a frame.
+- Shadow maps read less of each vertex: the Bistro street takes another 4 % less.
 - Opaque objects with plain materials (PBR, one UV set, no texture transform) are drawn by a shader without the code for the rest: 5 to 15 % less GPU time a frame in the scenes measured. It is chosen by itself, and the picture does not change.
 - A point cloud in an octree is drawn faster: its coarse nodes take the compute path too. All 10.65 million points of the Autzen scan take 3.6 ms a frame in place of 6.0 (Metal, M4 Pro). The picture does not change.
 - Small points take the compute path on every GPU, not only where it has 64-bit atomics: in web pages, and on an M1 or an M2. A page with 1.5 million points takes 9 ms a frame in Chrome in place of 19, and 7 in place of 43 in Safari's engine (M4 Pro). The viewer's page now draws scans as densely as the desktop app.

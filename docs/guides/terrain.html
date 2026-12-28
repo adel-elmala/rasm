@@ -566,7 +566,7 @@ otherwise:     h = d + (1 − fx) · (b − d) + (1 − fz) · (c − d)    seco
 </div>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 260" role="img" aria-label="The application makes a heights texture and an imagery texture, then calls createTerrainTile. That makes a TERRAIN material, whose row holds the heights' bindless index, scale, offset, lowest height, skirt and sphere radius, and an entity on the shared grid with getTerrainTransform. In the scene passes, getVertexOutput and the shadow pass's getDepthPosition call getTerrainVertex for a TERRAIN material: it loads the heights, lifts the vertex and computes its normal.">
+  <svg viewBox="0 0 760 260" role="img" aria-label="The application makes a heights texture and an imagery texture, then calls createTerrainTile. That makes a TERRAIN material, whose row holds the heights' bindless index, scale, offset, lowest height, skirt and sphere radius, and an entity on the shared grid with getTerrainTransform. In the scene passes, getVertexOutput and the shadow pass's getCasterVertex call getTerrainVertex for a TERRAIN material: it loads the heights, lifts the vertex and computes its normal.">
     <rect x="20" y="20" width="200" height="220" rx="8" class="zone"/>
     <text x="120" y="42" class="mid title t-cpu">application</text>
     <rect x="36" y="58" width="168" height="40" rx="6" class="cpu"/><text x="120" y="76" class="mid small">heights: R16_UNORM,</text><text x="120" y="91" class="mid small">(cells + 3)² samples</text>
@@ -586,7 +586,7 @@ otherwise:     h = d + (1 − fx) · (b − d) + (1 − fz) · (c − d)    seco
     <rect x="540" y="20" width="200" height="220" rx="8" class="zone"/>
     <text x="640" y="42" class="mid title t-shader">shaders</text>
     <rect x="556" y="58" width="168" height="40" rx="6" class="shader"/><text x="640" y="76" class="mid small mono">getVertexOutput</text><text x="640" y="91" class="mid small">(rasm.slang)</text>
-    <rect x="556" y="110" width="168" height="40" rx="6" class="shader"/><text x="640" y="128" class="mid small mono">getDepthPosition</text><text x="640" y="143" class="mid small">(shadow.slang)</text>
+    <rect x="556" y="110" width="168" height="40" rx="6" class="shader"/><text x="640" y="128" class="mid small mono">getCasterVertex</text><text x="640" y="143" class="mid small">(shadow.slang)</text>
     <rect x="556" y="172" width="168" height="52" rx="6" class="shader"/><text x="640" y="192" class="mid small mono">getTerrainVertex</text><text x="640" y="208" class="mid small">(lib/terrain.slang)</text>
     <line x1="640" y1="98" x2="640" y2="106" class="arrow"/>
     <line x1="640" y1="150" x2="640" y2="168" class="arrow" marker-end="url(#ah)"/>
@@ -636,7 +636,7 @@ streamer.setTileContent(node.tile, {.entities = entities, .entityCount = 1, .mat
   <tr><td>The API</td><td><code>TerrainTileDesc</code>, <code>TerrainTile</code>, <code>TerrainHeights</code>, <code>getTerrainTransform</code>, <code>sampleTerrainHeight</code>, <code>getTerrainPosition</code> in <code>include/rasm/terrain.h</code>; <code>TerrainMaterial</code>, <code>MaterialType::TERRAIN</code> in <code>include/rasm/material.h</code>; <code>Renderer::getTerrainMesh</code>, <code>Renderer::createTerrainTile</code></td></tr>
   <tr><td>The grid and the CPU rule</td><td><code>buildTerrainGrid</code> (<code>src/scene/terrain.h</code>) and the rest in <code>src/scene/terrain.cpp</code></td></tr>
   <tr><td>The material row</td><td><code>gfx::TerrainData</code> in <code>MaterialData</code> (<code>src/renderer/uberMaterialTypes.h</code>, <code>shaders/lib/core.slang</code>), written by <code>toMaterialData</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>Lifting the grid</td><td><code>getTerrainVertex</code> in <code>shaders/lib/terrain.slang</code>, called by <code>getVertexOutput</code> (<code>shaders/passes/rasm.slang</code>) and <code>getDepthPosition</code> (<code>shaders/passes/shadow.slang</code>)</td></tr>
+  <tr><td>Lifting the grid</td><td><code>getTerrainVertex</code> in <code>shaders/lib/terrain.slang</code>, called by <code>getVertexOutput</code> (<code>shaders/passes/rasm.slang</code>) and <code>getCasterVertex</code> (<code>shaders/passes/shadow.slang</code>)</td></tr>
   <tr><td>The C API</td><td><code>rasm_create_terrain_tile</code>, <code>rasm_get_terrain_mesh</code>, <code>rasm_get_terrain_transform</code>, <code>rasm_sample_terrain_height</code>, <code>rasm_get_terrain_position</code> in <code>src/c/cTerrain.cpp</code></td></tr>
   <tr><td>Tests</td><td><code>tests/terrainTests.cpp</code> (the grid, the triangle rule, bit-equal edges, the box, the curvature); the image tests <code>terrain</code> and <code>far_terrain</code> (two levels side by side, no seam)</td></tr>
   <tr><td>Example</td><td><code>examples/24_map_tiles</code>: a 32 km quadtree of terrain tiles made on 3 server threads, streamed under 48 MiB</td></tr>
