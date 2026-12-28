@@ -103,11 +103,11 @@ struct Decal
     uint32_t    flags;          // DECAL_*
 };
 
-// A matrix of SceneData, and of the structs in it. On WGSL (*scene) reads it with bit_cast, which takes a float4x4's
-// words in rows, and the buffer has them in columns: a float4x4 there would be read transposed. So it is its columns,
-// and a float4x4 where it is used. mul with a vector, m[row] and (float3x3) work on it as it is; for anything else put
-// it in a float4x4 first.
-#if defined(RASM_WGSL)
+// A matrix of SceneData, and of the structs in it. On WGSL and MSL (*scene) reads it with bit_cast, which takes a
+// float4x4's words in rows, and the buffer has them in columns: a float4x4 there would be read transposed. So it is its
+// columns, and a float4x4 where it is used. mul with a vector, m[row] and (float3x3) work on it as it is; for anything
+// else put it in a float4x4 first.
+#if defined(RASM_WGSL) || defined(RASM_METAL)
 struct SceneMatrix
 {
     float4      x;
@@ -512,6 +512,24 @@ struct PushConstants
     uint32_t           argument;
 };
 
+// SceneData's words as rows, which bit_cast and reinterpret turn into its fields. A view's is at a multiple of 256 bytes
+// (SCENE_DATA_STRIDE), so a uint4 may read them.
+struct SceneDataRows
+{
+    uint4                      rows[sizeof(SceneData) / 16];
+    uint2                      tail;
+};
+
+#if defined(RASM_METAL)
+// On Metal GpuPtr's Load<T> writes out a load of each of SceneData's 662 words for each (*scene).field, and Apple's
+// compiler reads them all: 4 s for the viewer's first frame (P58). bit_cast leaves the field's words, as on WGSL (P54).
+[ForceInline] __prefix SceneData operator*(GpuPtr<SceneData> p)
+{
+    SceneDataRows rows = *(SceneDataRows*)p.bits;
+    return bit_cast<SceneData>(rows);
+}
+#endif
+
 // A pass with push constants of its own (passes/inspect.slang) defines RASM_OWN_PUSH_CONSTANTS before it includes
 // this file, and goes without the functions that read pc.
 #if !defined(RASM_OWN_PUSH_CONSTANTS)
@@ -526,11 +544,6 @@ ConstantBuffer<PushConstants> pc;
 // as the buffer holds them, and reinterpret or bit_cast puts them in SceneData's fields. So on DXIL and WGSL (*p) of any
 // GpuPtr<SceneData> reads pc.scene's: a shader that reads another view's scene data uses p[0], or, as particles.slang
 // and inspect.slang do, push constants of its own (RASM_OWN_PUSH_CONSTANTS), which leave this out.
-struct SceneDataRows
-{
-    uint4                      rows[sizeof(SceneData) / 16];
-    uint2                      tail;
-};
 #if defined(RASM_DXIL)
 ConstantBuffer<SceneDataRows> gSceneData : register(b2);
 #else
