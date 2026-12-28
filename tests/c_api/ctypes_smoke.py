@@ -40,7 +40,7 @@ import sys
 import tempfile
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_uint32, c_uint64, c_uint8, c_void_p
 
-API_VERSION = (1 << 16) | 36
+API_VERSION = (1 << 16) | 39
 OK = 0
 TRUE = 1
 LOG_LEVEL_ERROR = 4
@@ -106,6 +106,20 @@ class DVec3(Structure):
 
 class ClipPlane(Structure):
     _fields_ = [("point", DVec3), ("normal", Vec3)]
+
+
+class TileDesc(Structure):
+    _fields_ = [("size", c_uint32), ("parent", Handle), ("center", DVec3), ("radius", c_double), ("geometric_error", c_double),
+                ("refine", c_uint32), ("estimated_bytes", c_uint64)]
+
+
+class TileContent(Structure):
+    _fields_ = [("size", c_uint32), ("entities", c_void_p), ("entity_count", c_uint32), ("meshes", c_void_p), ("mesh_count", c_uint32),
+                ("materials", c_void_p), ("material_count", c_uint32), ("textures", c_void_p), ("texture_count", c_uint32)]
+
+
+class TileCut(Structure):
+    _fields_ = [("scene", Handle), ("tiles", POINTER(Handle)), ("tile_count", c_uint32)]
 
 
 class TransformD(Structure):
@@ -328,6 +342,19 @@ def declare(lib):
         "rasm_running": (c_uint32, [c_void_p]),
         "rasm_render": (None, [c_void_p, Handle, Handle]),
         "rasm_view_init": (c_int32, [POINTER(View), c_uint32]),
+        "rasm_tile_desc_init": (c_int32, [POINTER(TileDesc), c_uint32]),
+        "rasm_tile_streamer_create": (c_int32, [c_void_p, Handle, c_void_p, POINTER(c_void_p)]),
+        "rasm_tile_streamer_destroy": (None, [c_void_p]),
+        "rasm_tile_streamer_create_tile": (Handle, [c_void_p, POINTER(TileDesc)]),
+        "rasm_tile_streamer_set_views": (c_int32, [c_void_p, POINTER(View), c_uint32]),
+        "rasm_tile_streamer_get_tiles_to_load": (POINTER(Handle), [c_void_p, POINTER(c_uint32)]),
+        "rasm_tile_content_init": (c_int32, [POINTER(TileContent), c_uint32]),
+        "rasm_tile_streamer_set_tile_content": (c_int32, [c_void_p, Handle, POINTER(TileContent)]),
+        "rasm_tile_streamer_add_scene": (c_int32, [c_void_p, Handle]),
+        "rasm_tile_streamer_get_scene_screen_error": (c_double, [c_void_p, Handle, DVec3, c_double, c_double]),
+        "rasm_tile_streamer_get_scene_tile_screen_error": (c_double, [c_void_p, Handle, Handle]),
+        "rasm_tile_streamer_update_cuts": (c_int32, [c_void_p, POINTER(TileCut), c_uint32]),
+        "rasm_tile_streamer_is_tile_drawn_in": (c_uint32, [c_void_p, Handle, Handle]),
         "rasm_render_views": (c_int32, [c_void_p, POINTER(View), c_uint32]),
         "rasm_shadow_desc_init": (c_int32, [POINTER(ShadowDesc), c_uint32]),
         "rasm_set_debug_view": (c_int32, [c_void_p, c_uint32]),
@@ -344,6 +371,7 @@ def declare(lib):
         "rasm_get_imgui_version": (c_char_p, [POINTER(c_uint32)]),
         "rasm_check_imgui_layout": (c_int32, [c_char_p] + [c_uint64] * 6),
         "rasm_create_scene": (Handle, [c_void_p]),
+        "rasm_destroy_scene": (c_int32, [c_void_p, Handle]),
         "rasm_create_mesh": (Handle, [c_void_p, POINTER(Vertex), c_uint32, POINTER(c_uint32), c_uint32, POINTER(c_uint32)]),
         "rasm_create_material": (Handle, [c_void_p, c_uint32, POINTER(Handle), c_uint32, c_uint32]),
         "rasm_get_material": (c_int32, [c_void_p, Handle, POINTER(MaterialDesc)]),
@@ -828,6 +856,55 @@ def scene_file(lib, renderer, scene, vertices, indices, quad, entity, errors):
     return tuple(pixels[i:i + 3])
 
 
+def tile_scenes(lib, renderer, scene, projection, eye, errors):
+    """1.39: one streamer, two scenes with a cut each: a parent in one and its child in the other."""
+    coarse = lib.rasm_create_scene(renderer)
+    streamer = c_void_p()
+    check(lib.rasm_tile_streamer_create(renderer, scene, None, byref(streamer)) == OK, "rasm_tile_streamer_create", lib)
+    check(lib.rasm_tile_streamer_add_scene(streamer, coarse) == OK, "rasm_tile_streamer_add_scene", lib)
+    expected = len(errors)
+    check(lib.rasm_tile_streamer_add_scene(streamer, coarse) == ERROR_FAILED, "a scene is added once", lib)
+    del errors[expected:]
+    tiles = (Handle * 2)()
+    for i in range(2):
+        desc = TileDesc()
+        check(lib.rasm_tile_desc_init(byref(desc), ctypes.sizeof(desc)) == OK, "rasm_tile_desc_init", lib)
+        desc.radius = 100.0
+        desc.geometric_error = 4.0 - 4.0 * i
+        if i == 1:
+            desc.parent = tiles[0]
+        tiles[i] = lib.rasm_tile_streamer_create_tile(streamer, byref(desc))
+        check(tiles[i].id != 0, "rasm_tile_streamer_create_tile", lib)
+    # Only the coarse scene has a view, so only there is a tile's error more than 0.
+    view = View()
+    lib.rasm_view_init(byref(view), ctypes.sizeof(view))
+    view.scene = coarse
+    view.camera = lib.rasm_create_camera(renderer, byref(projection), byref(eye))
+    check(lib.rasm_tile_streamer_set_views(streamer, byref(view), 1) == OK, "rasm_tile_streamer_set_views", lib)
+    error = lib.rasm_tile_streamer_get_scene_tile_screen_error(streamer, coarse, tiles[0])
+    check(error > 0.0 and error == lib.rasm_tile_streamer_get_scene_screen_error(streamer, coarse, DVec3(0.0, 0.0, 0.0), 100.0, 4.0), f"the coarse scene's error, got {error}", lib)
+    check(lib.rasm_tile_streamer_get_scene_tile_screen_error(streamer, scene, tiles[0]) == 0.0, "no view, no error", lib)
+    cuts = (TileCut * 2)()
+    for i, (cut_scene, tile) in enumerate(((scene, 1), (coarse, 0))):
+        cuts[i].scene = cut_scene
+        cuts[i].tiles = ctypes.cast(byref(tiles, tile * ctypes.sizeof(Handle)), POINTER(Handle))
+        cuts[i].tile_count = 1
+    empty = TileContent()
+    check(lib.rasm_tile_content_init(byref(empty), ctypes.sizeof(empty)) == OK, "rasm_tile_content_init", lib)
+    loaded = 0
+    for _ in range(3):
+        check(lib.rasm_tile_streamer_update_cuts(streamer, cuts, 2) == OK, "rasm_tile_streamer_update_cuts", lib)
+        count = c_uint32()
+        to_load = lib.rasm_tile_streamer_get_tiles_to_load(streamer, byref(count))
+        for i in range(count.value):
+            check(lib.rasm_tile_streamer_set_tile_content(streamer, to_load[i], byref(empty)) == OK, "rasm_tile_streamer_set_tile_content", lib)
+            loaded += 1
+    drawn = [lib.rasm_tile_streamer_is_tile_drawn_in(streamer, s, tiles[t]) for s in (scene, coarse) for t in range(2)]
+    check(loaded == 2 and drawn == [0, 1, 1, 0], f"each scene draws its own cut, got {loaded} loads and {drawn}", lib)
+    lib.rasm_tile_streamer_destroy(streamer)
+    check(lib.rasm_destroy_scene(renderer, coarse) == OK, "rasm_destroy_scene", lib)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("library")
@@ -1129,6 +1206,7 @@ def main():
             else:
                 lib.rasm_render(renderer, scene, camera)
 
+        tile_scenes(lib, renderer, scene, projection, eye, errors)
         loaded_center = scene_file(lib, renderer, scene, vertices, indices, mesh, entity, errors)
         graph, graph_readback, graph_checks = draw_graph(lib, renderer, scene, camera, args.frames, errors, args.slangc)
         image = lib.rasm_image_create()

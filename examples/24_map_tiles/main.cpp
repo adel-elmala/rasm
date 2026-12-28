@@ -29,9 +29,9 @@
 // tiles share, Renderer::createTerrainTile) and its own 128 x 128 image (with mips), whose color shows its level and
 // whose dark edge shows its border. A skirt under each tile's edges hides the cracks between levels.
 // - The application owns the tree. Each frame it walks it from the root and refines a tile whose error on screen is over
-//   REFINE_PIXELS (getScreenError, the most over both views), and merges it again under MERGE_PIXELS, a little lower,
-//   so a tile at the edge does not refine and merge on every frame. The tiles it stops at are the cut, which it
-//   passes to TileStreamer::update.
+//   REFINE_PIXELS (getScreenError), and merges it again under MERGE_PIXELS, a little lower, so a tile at the edge does
+//   not refine and merge on every frame. The tiles it stops at are the cut. It walks once for each view, and passes both
+//   cuts to TileStreamer::updateCuts.
 // - The streamer decides what loads (the largest error first, so parents first), what is dropped to stay in the budget
 //   (tiles nobody wants, the oldest first), and what is drawn: a tile once it is ready, else its parent in its place.
 // - A tile the streamer hands out is asked from a server, a thread of the example's that makes its heights and image; it
@@ -46,7 +46,8 @@
 //   casing, and draped at that width (LineShape::drapeWidth), so the hills beside a road never cover its edges; lakes are
 //   polygons with an island.
 // - Two views: the camera, which flies low, climbs to 6 km and dives again, and a map of the whole world in the corner,
-//   a top-down orthographic view with a red box over the camera.
+//   a top-down orthographic view with a red box over the camera. Each draws a scene of its own (TileStreamer::addScene),
+//   so the map draws its few coarse tiles and not the fine ones under the camera; a tile both want is loaded once.
 // Every frame it checks that the tiles hold no more than the budget, and after the first frames that no wanted tile is
 // a hole; at the end it prints the numbers, and a headless run that broke a check exits with 1.
 //   --budget <MiB>   the byte budget (48 MiB); 0: the automatic one, 80% of what the device's budget leaves
@@ -81,6 +82,11 @@ namespace
     constexpr uint64_t TERRAIN_TILE_BYTES = HEIGHTS_WIDTH * HEIGHTS_WIDTH * sizeof(uint16_t) + IMAGE_SIZE * IMAGE_SIZE * 4 * 4 / 3 + (64ull << 10);
     constexpr uint64_t LANDMARK_BYTES = 16ull << 20;
 
+    // The scenes, a cut in each: the flight's and the map's.
+    constexpr uint32_t MAIN_SCENE = 0;
+    constexpr uint32_t MAP_SCENE = 1;
+    constexpr uint32_t SCENE_COUNT = 2;
+
     struct Landmark
     {
         const char *path;
@@ -110,7 +116,7 @@ namespace
         int32_t landmark = -1; // a landmark tile or its group: its index in LANDMARKS
         bool group = false;    // the landmark's empty ADD parent
         rasm::TileHandle tile;
-        bool refined = false;
+        bool refined[SCENE_COUNT] = {}; // in each scene's cut
         uint32_t lastVisit = 0;
     };
 
@@ -165,7 +171,8 @@ namespace
     {
         std::unordered_map<uint64_t, Node> nodes;
         std::unordered_map<uint64_t, uint64_t> nodeOfTile; // tile handle index -> node key
-        std::vector<rasm::TileHandle> cut;
+        rasm::SceneHandle scenes[SCENE_COUNT];
+        std::vector<rasm::TileHandle> cuts[SCENE_COUNT];
         uint32_t frame = 0;
         uint64_t tilesMade = 0;
     };
@@ -677,20 +684,21 @@ namespace
         return node;
     }
 
-    // The application's traversal: a tile refines over REFINE_PIXELS and stays refined down to MERGE_PIXELS.
-    void visit(Map &map, rasm::TileStreamer &streamer, int32_t level, int32_t x, int32_t y, rasm::TileHandle parent)
+    // The application's traversal, for one scene's cut: a tile refines over REFINE_PIXELS and stays refined down to MERGE_PIXELS.
+    void visit(Map &map, rasm::TileStreamer &streamer, uint32_t scene, int32_t level, int32_t x, int32_t y, rasm::TileHandle parent)
     {
         Node &node = nodeFor(map, streamer, level, x, y, -1, parent);
-        const double error = streamer.getScreenError(node.tile);
-        node.refined = level < MAX_LEVEL && error > (node.refined ? MERGE_PIXELS : REFINE_PIXELS);
-        if (!node.refined)
+        const double error = streamer.getScreenError(map.scenes[scene], node.tile);
+        bool &refined = node.refined[scene];
+        refined = level < MAX_LEVEL && error > (refined ? MERGE_PIXELS : REFINE_PIXELS);
+        if (!refined)
         {
-            map.cut.push_back(node.tile);
+            map.cuts[scene].push_back(node.tile);
             return;
         }
         const rasm::TileHandle tile = node.tile;
         for (int32_t c = 0; c < 4; ++c)
-            visit(map, streamer, level + 1, 2 * x + (c & 1), 2 * y + (c >> 1), tile);
+            visit(map, streamer, scene, level + 1, 2 * x + (c & 1), 2 * y + (c >> 1), tile);
         if (level != LANDMARK_LEVEL)
             return;
         const double size = tileSize(level);
@@ -699,7 +707,7 @@ namespace
             if (static_cast<int32_t>(LANDMARKS[l].x / size) != x || static_cast<int32_t>(LANDMARKS[l].z / size) != y)
                 continue;
             const rasm::TileHandle group = nodeFor(map, streamer, level + 1, x, y, static_cast<int32_t>(l), tile, true).tile;
-            map.cut.push_back(nodeFor(map, streamer, level + 2, x, y, static_cast<int32_t>(l), group).tile);
+            map.cuts[scene].push_back(nodeFor(map, streamer, level + 2, x, y, static_cast<int32_t>(l), group).tile);
         }
     }
 
@@ -784,11 +792,16 @@ int main(int argc, char **argv)
         return 1;
 
     const rasm::SceneHandle scene = engine.createScene();
+    const rasm::SceneHandle mapScene = engine.createScene();
     setPageStatus("Loading the sky's light...");
     waitForAsset(SKY);
     const rasm::EnvironmentHandle sky = engine.loadEnvironment(SKY);
-    engine.setSceneEnvironment(scene, rasm::SceneEnvironment{.environment = sky, .intensity = 0.6f, .sky = false});
-    engine.addLightToScene(scene, engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f, 0.93f, 0.82f), glm::dvec3(0.0), glm::normalize(glm::vec3(0.35f, -0.8f, 0.25f)), 3.0f, 0.0f));
+    const rasm::LightHandle sun = engine.createLight(rasm::LightType::DIRECTIONAL, glm::vec3(1.0f, 0.93f, 0.82f), glm::dvec3(0.0), glm::normalize(glm::vec3(0.35f, -0.8f, 0.25f)), 3.0f, 0.0f);
+    for (const rasm::SceneHandle each : {scene, mapScene})
+    {
+        engine.setSceneEnvironment(each, rasm::SceneEnvironment{.environment = sky, .intensity = 0.6f, .sky = false});
+        engine.addLightToScene(each, sun);
+    }
 
     const rasm::CameraHandle camera = engine.createCamera(
         rasm::CameraProjection{.type = rasm::CameraProjection::Type::PERSPECTIVE, .perspective{.fovY = 60.0f, .aspect = static_cast<float>(WIDTH) / HEIGHT, .nearZ = 1.0f}}, flight(0.0));
@@ -798,11 +811,10 @@ int main(int argc, char **argv)
                                .orthographic{.left = -mapHalf, .right = mapHalf, .bottom = -mapHalf, .top = mapHalf, .nearZ = 10.0f, .farZ = 30000.0f}},
         rasm::Transform{glm::dvec3(0.5 * WORLD_SIZE, 15000.0, 0.5 * WORLD_SIZE), glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f)), glm::vec3(1.0f)});
     for (const rasm::CameraHandle each : {camera, map})
-    {
         engine.setCameraController(each, rasm::CameraController{.type = rasm::CameraController::Type::NONE});
-        engine.addCameraToScene(scene, each);
-    }
-    // The camera's place on the map: a red box high over it, out of its own view.
+    engine.addCameraToScene(scene, camera);
+    engine.addCameraToScene(mapScene, map);
+    // The camera's place on the map: a red box high over it, in the map's scene only.
     const rasm::MaterialHandle red = engine.createMaterial(rasm::MaterialType::UNLIT);
     rasm::Material redValues = engine.getMaterial(red);
     redValues.params[static_cast<uint32_t>(rasm::PbrParam::ALBEDO)] = 1.0f;
@@ -823,7 +835,7 @@ int main(int argc, char **argv)
         boxIndices.insert(boxIndices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
     const rasm::EntityHandle marker = engine.createEntity("camera on the map", engine.createMesh(boxVertices, boxIndices), red);
-    engine.addEntityToScene(scene, marker);
+    engine.addEntityToScene(mapScene, marker);
 
     // The roads and lakes every tile shares: roads in the ground's plane, 16 m wide with a 3 m casing; lakes under them.
     const rasm::MaterialHandle roadMaterial = engine.createMaterial(rasm::MaterialType::VECTOR);
@@ -843,24 +855,29 @@ int main(int argc, char **argv)
 
     rasm::TileStreamer streamer(engine, scene, {.memoryBudget = budgetMiB << 20, .maxLoadsPerFrame = fast ? 64u : 4u, .maxLoadsInFlight = fast ? 256u : 16u, .maxDropsPerFrame = fast ? 256u : 32u});
 
+    streamer.addScene(mapScene);
+
     Map world;
+    world.scenes[MAIN_SCENE] = scene;
+    world.scenes[MAP_SCENE] = mapScene;
     TileServer server;
     std::vector<Fetch> fetches;
     std::vector<rasm::View> views;
-    world.cut.reserve(4096);
+    for (std::vector<rasm::TileHandle> &cut : world.cuts)
+        cut.reserve(4096);
     fetches.reserve(512);
     views.reserve(2);
     Totals totals;
     double seconds = 0.0;
     rasm::TileState landmarkStates[LANDMARK_COUNT] = {};
 
-    // A frame's streaming: the fetches that came in, the cut for this frame's views, and the new fetches. An export calls
+    // A frame's streaming: the fetches that came in, the cuts for this frame's views, and the new fetches. An export calls
     // it each frame too, with the camera held still.
     auto stream = [&](uint32_t frame) -> double
     {
         views.clear();
         views.push_back({.scene = scene, .camera = camera});
-        views.push_back({.scene = scene, .camera = map, .output = {.rect = {.x = 0.73f, .y = 0.02f, .width = 0.25f, .height = 0.25f * 16.0f / 9.0f}}, .bloom = rasm::ViewToggle::OFF});
+        views.push_back({.scene = mapScene, .camera = map, .output = {.rect = {.x = 0.73f, .y = 0.02f, .width = 0.25f, .height = 0.25f * 16.0f / 9.0f}}, .bloom = rasm::ViewToggle::OFF});
 
         // The fetches that came in. A tile the streamer dropped meanwhile (EMPTY again) is not made.
         for (size_t i = 0; i < fetches.size();)
@@ -895,9 +912,14 @@ int main(int argc, char **argv)
 
         const auto updateStart = std::chrono::steady_clock::now();
         streamer.setViews(views.data(), static_cast<uint32_t>(views.size()));
-        world.cut.clear();
-        visit(world, streamer, 0, 0, 0, rasm::TileHandle{});
-        streamer.update(world.cut.data(), static_cast<uint32_t>(world.cut.size()));
+        rasm::TileCut cuts[SCENE_COUNT];
+        for (uint32_t i = 0; i < SCENE_COUNT; ++i)
+        {
+            world.cuts[i].clear();
+            visit(world, streamer, i, 0, 0, 0, rasm::TileHandle{});
+            cuts[i] = {.scene = world.scenes[i], .tiles = world.cuts[i].data(), .tileCount = static_cast<uint32_t>(world.cuts[i].size())};
+        }
+        streamer.updateCuts(cuts, SCENE_COUNT);
         const double updateMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count();
 
         uint32_t count = 0;
@@ -983,7 +1005,8 @@ int main(int argc, char **argv)
         {
             for (auto it = world.nodes.begin(); it != world.nodes.end();)
             {
-                if (frame - it->second.lastVisit > FORGET_AFTER)
+                // The frame now: an export streamed frames of its own since this one began.
+                if (world.frame - it->second.lastVisit > FORGET_AFTER)
                 {
                     world.nodeOfTile.erase(it->second.tile.index);
                     streamer.destroyTile(it->second.tile);

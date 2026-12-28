@@ -174,7 +174,7 @@
 
 <div class="callout">
   <strong>Several views</strong>
-  <p>With two views (the camera and a map in a corner), a tile's error is the <b>largest</b> over the views that see it. One cut then serves both: the map view does not need the fine tiles, but they are not wrong there, only finer.</p>
+  <p>With two views (the camera and a map in a corner), a tile's error can be the <b>largest</b> over the views that see it. One cut then serves both, but the map draws fine tiles it does not need. Section 5 gives <a href="#two-cuts">each view a cut of its own</a>.</p>
 </div>
 
 <h2 id="hysteresis"><span class="n">4</span>Hysteresis: refine above, merge below</h2>
@@ -292,6 +292,21 @@
     <p>Only when no ancestor is ready either: at the very start, before the root is in.</p>
   </div>
 </div>
+
+<h3 id="two-cuts">Two views, two cuts</h3>
+
+<p>A camera flies low over the ground, and a small map in the corner shows the whole world. With one cut for both, the map draws every small tile under the camera, and each is only a few pixels wide there. So let each view walk the tree with its own error:</p>
+
+<ul>
+  <li><b>What is drawn</b> is separate: each view has its own cut and its own stand-ins. Tile A can stand in for its children in the camera's view, and be the right tile on the map.</li>
+  <li><b>What is in memory</b> is shared. A tile that both views want is loaded once, and it counts as wanted while one of them wants it. For its place in the queue, it takes the larger error of the views that want it.</li>
+</ul>
+
+<p>For example, a map of the whole world is 300 pixels wide, and the root's error is 1/16 of the world's width. Seen on the map, that is 300 / 16 = 18.75 px. With <var>τ</var> = 16 px the root refines once, and the map draws 4 tiles, wherever the camera is.</p>
+
+<figure class="lab" data-lab="tile-scenes" data-title="One cut, or one for each view">
+  <figcaption>Drag the camera on the left. Then give each view its own cut, and watch the map and the memory.</figcaption>
+</figure>
 
 <h2 id="budget"><span class="n">6</span>The residency budget</h2>
 
@@ -529,9 +544,14 @@
   <p>Coarse parents, without holes. More loads per frame helps only if the disk or the server keeps up. It helps more to want less while the camera is fast: a higher <var>τ</var>, so that the walk stops at levels that can arrive in time.</p>
 </details>
 
+<details class="quiz">
+  <summary>A split screen shows two players in two cities. With one cut for both views, what does each half draw that it does not need? Does a cut for each view also save memory?</summary>
+  <p>Each half works through the fine tiles of the other city too: they are in its list, even if culling then drops them. With a cut each, the other city stays coarse in its list. The memory is the same: both cities are on the screen, so both sets of fine tiles must be there.</p>
+</details>
+
 <h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
-<p><code>TileStreamer</code> keeps the tiles of one scene under a budget. The application owns the tree and decides what a tile is. The streamer decides what loads, what stays and what is drawn. The two talk through handles and arrays, without callbacks, so the <a href="stable-c-abi.html">C API</a> has the same calls.</p>
+<p><code>TileStreamer</code> keeps the tiles of a scene, or of several, under one budget. The application owns the tree and decides what a tile is. The streamer decides what loads, what stays and what is drawn. The two talk through handles and arrays, without callbacks, so the <a href="stable-c-abi.html">C API</a> has the same calls.</p>
 
 <div class="legend">
   <span><i class="cpu"></i>the application</span>
@@ -573,10 +593,16 @@
 </figure>
 
 <pre><code>// From examples/24_map_tiles/main.cpp, shortened: the frame of a map engine.
-streamer.setViews(views.data(), static_cast&lt;uint32_t&gt;(views.size()));
-world.cut.clear();
-visit(world, streamer, 0, 0, 0, rasm::TileHandle{}); // refines over 24 px, merges under 0.8 × 24 px
-streamer.update(world.cut.data(), static_cast&lt;uint32_t&gt;(world.cut.size()));
+// Once, after the streamer is made: streamer.addScene(mapScene);
+streamer.setViews(views.data(), static_cast&lt;uint32_t&gt;(views.size())); // the camera's view of scene, the map's of mapScene
+rasm::TileCut cuts[2];
+for (uint32_t i = 0; i &lt; 2; ++i)
+{
+    world.cuts[i].clear();
+    visit(world, streamer, i, 0, 0, 0, rasm::TileHandle{}); // refines over 24 px, merges under 0.8 × 24 px, in this scene's views
+    cuts[i] = {.scene = world.scenes[i], .tiles = world.cuts[i].data(), .tileCount = static_cast&lt;uint32_t&gt;(world.cuts[i].size())};
+}
+streamer.updateCuts(cuts, 2);
 uint32_t count = 0;
 const rasm::TileHandle *toLoad = streamer.getTilesToLoad(count);
 // ... ask the server for each; when one arrives:
@@ -589,13 +615,14 @@ engine.render(views.data(), static_cast&lt;uint32_t&gt;(views.size()));</code></
 <table>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Tree</td><td>The application makes a record per tile with <code>createTile</code> as its walk reaches new places: parent, bounding sphere, error, and <code>TileRefine::REPLACE</code> or <code>TileRefine::ADD</code>. A point cloud's octree is all <code>ADD</code> tiles (<a href="point-octree.html">Streaming point clouds</a>).</td></tr>
-  <tr><td>Screen error</td><td><code>getScreenError</code>: the formula of section 3, the largest over the views of <code>setViews</code>.</td></tr>
+  <tr><td>Screen error</td><td><code>getScreenError</code>: the formula of section 3, the largest over the views of <code>setViews</code>, or over one scene's views when you give it the scene.</td></tr>
+  <tr><td>A cut for each view</td><td>One scene for each view: <code>addScene</code> gives the streamer another one, and <code>updateCuts</code> takes a cut for each. An entity can be in several scenes and keeps one set of GPU rows, so a tile in two cuts costs no extra memory. The scene's lights and everything else in it are the application's to add. <code>update</code> is the same for one scene.</td></tr>
   <tr><td>Bytes</td><td>Measured, not guessed. Textures: the size of each allocation, on Vulkan, Direct3D 12 and Metal. WebGPU does not tell it, so there it is the size of the texels, without the driver's padding. Meshes: their part of the geometry pools. A glTF mesh counts with its own materials and textures.</td></tr>
   <tr><td>Budget</td><td><code>TileStreamerConfig::memoryBudget</code>. With 0, the default, it is 80 % (<code>deviceShare</code>) of what the device's budget leaves after everything that is not a tile. It is read every 30 updates.</td></tr>
   <tr><td>Pools</td><td>Vertices, indices, sub-meshes, meshlets, instances, materials, texture slots and points: each is limited to what other users leave.</td></tr>
   <tr><td>Large tiles</td><td>When a tile needs more <i>bytes</i> than one update may drop, the drops go on in the next updates, and the tiles behind it wait. Rows and slots of a <i>pool</i> must come from the drops of one update: the GPU may still read what was dropped, so they are not free again in the next one. If one update's drops are too few, the tile waits and drops nothing.</td></tr>
   <tr><td>Limits per update</td><td><code>maxLoadsPerFrame</code> (4), <code>maxLoadsInFlight</code> (16), <code>maxDropsPerFrame</code> (32). A load that nobody wants gives its place to a wanted one.</td></tr>
-  <tr><td>Content</td><td><code>setTileContent</code> gives a tile its entities, meshes, materials and textures. The streamer owns them from then on. It adds the entities to the scene while the tile is drawn, and destroys all of it when the tile goes.</td></tr>
+  <tr><td>Content</td><td><code>setTileContent</code> gives a tile its entities, meshes, materials and textures. The streamer owns them from then on. It adds the entities to each scene that draws the tile, and destroys all of it when the tile goes.</td></tr>
   <tr><td>Ready</td><td>Every mesh and texture is loaded, and every entity has its instance rows. A tile that failed is handed out again after 120 updates (<code>retryFailedAfter</code>).</td></tr>
   <tr><td>Exports</td><td>A running <a href="tiled-export.html">export</a> counts as one more view, so the detail it needs loads first. While its tiles are drawn, the drawn set does not change.</td></tr>
 </table>
@@ -603,7 +630,7 @@ engine.render(views.data(), static_cast&lt;uint32_t&gt;(views.size()));</code></
 
 <div class="callout">
   <strong>One drawn set per scene</strong>
-  <p>Two views of a scene draw the same tiles, also when one of them needs less detail (<code>D43</code>). Two scenes with a streamer each can differ.</p>
+  <p>Two views of <i>one</i> scene draw the same tiles, also when one of them needs less detail. Give the second view a scene of its own when that costs too much: in <code>examples/24_map_tiles</code> the corner map went from 111 tiles to 1 at frame 240 of the flight, and the tiles in memory stayed the same.</p>
 </div>
 
 <h3>Measured</h3>

@@ -24,7 +24,7 @@
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
 #define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    38
+#define RASM_C_API_VERSION_MINOR    39
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -1019,8 +1019,8 @@ typedef struct rasm_tile_desc
     uint64_t                        estimated_bytes;                           /* 0: the mean of the tiles measured so far */
 } rasm_tile_desc;
 
-/* What a tile owns from rasm_tile_streamer_set_tile_content on: the streamer adds the entities to its scene while the
- * tile is drawn, and destroys everything listed when it drops the tile, or at once when the tile does not take it
+/* What a tile owns from rasm_tile_streamer_set_tile_content on: the streamer adds the entities to each scene that
+ * draws the tile, and destroys everything listed when it drops the tile, or at once when the tile does not take it
  * (RASM_ERROR_FAILED). An argument error (a NULL streamer, a size too small, a NULL array with a count) takes nothing:
  * the content stays the caller's. */
 typedef struct rasm_tile_content
@@ -2489,6 +2489,26 @@ RASM_C_API rasm_result      RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm
  * giving the camera another pose. */
 RASM_C_API rasm_result      RASM_CALL rasm_take_camera_input(rasm_renderer* renderer, rasm_camera_input_state* state, const rasm_camera_rig* rig, const rasm_view* view, rasm_camera_input* input);
 RASM_C_API rasm_result      RASM_CALL rasm_camera_input_state_restart(rasm_camera_input_state* state);
+
+/* Added in 1.39: a tile streamer with several scenes (both libraries), for views that need other detail, as a main view
+ * and a map beside it: each scene has its own tiles to draw, and a tile that several want is loaded and held once.
+ * rasm_tile_streamer_add_scene gives the streamer another scene, and puts only tiles in it: its lights and the rest are
+ * yours to add. Each frame, after rasm_tile_streamer_set_views with the views of all its scenes, walk your tree once for
+ * each scene with the scene's screen error, and give the cuts to rasm_tile_streamer_update_cuts in place of
+ * rasm_tile_streamer_update, one at most for a scene; a scene with no cut there draws no tile. The screen error is 0,
+ * and no tile is drawn, in a scene that is not the streamer's. */
+typedef struct rasm_tile_cut
+{
+    rasm_scene                      scene;
+    const rasm_tile*                tiles;                                     /* the tiles to draw; NULL when tile_count is 0 */
+    uint32_t                        tile_count;
+} rasm_tile_cut;
+
+RASM_C_API rasm_result      RASM_CALL rasm_tile_streamer_add_scene(rasm_tile_streamer* streamer, rasm_scene scene);
+RASM_C_API double           RASM_CALL rasm_tile_streamer_get_scene_screen_error(rasm_tile_streamer* streamer, rasm_scene scene, rasm_dvec3 center, double radius, double geometric_error);
+RASM_C_API double           RASM_CALL rasm_tile_streamer_get_scene_tile_screen_error(rasm_tile_streamer* streamer, rasm_scene scene, rasm_tile tile);
+RASM_C_API rasm_result      RASM_CALL rasm_tile_streamer_update_cuts(rasm_tile_streamer* streamer, const rasm_tile_cut* cuts, uint32_t cut_count);
+RASM_C_API rasm_bool        RASM_CALL rasm_tile_streamer_is_tile_drawn_in(rasm_tile_streamer* streamer, rasm_scene scene, rasm_tile tile);
 
 #ifdef __cplusplus
 }
