@@ -349,6 +349,11 @@ class ImageData(Structure):
 def declare(lib):
     signatures = {
         "rasm_get_version": (c_uint32, []),
+        "rasm_get_transform": (c_int32, [c_void_p, Handle, POINTER(Transform)]),
+        "rasm_update_transform": (c_int32, [c_void_p, Handle, POINTER(Transform)]),
+        "rasm_get_camera_transform": (c_int32, [c_void_p, Handle, POINTER(Transform)]),
+        "rasm_set_camera_transform": (c_int32, [c_void_p, Handle, POINTER(Transform)]),
+        "rasm_update_light": (c_int32, [c_void_p, Handle, POINTER(LightDesc)]),
         "rasm_get_last_error": (c_char_p, []),
         "rasm_input_event_init": (c_int32, [POINTER(InputEvent), c_uint32]),
         "rasm_add_input_event": (c_int32, [c_void_p, POINTER(InputEvent)]),

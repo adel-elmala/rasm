@@ -446,7 +446,7 @@ get:     bytes from the object to the program</code></pre>
     </svg>
     <h4>A new field reads garbage from old programs</h4>
     <p>The field took the place of <b>padding</b>, the unused bytes at a struct's end. The size did not change, so it cannot tell the two structs apart.</p>
-    <p class="cost"><b>Fix:</b> for that field, look at the caller's version too.</p>
+    <p class="cost"><b>Fix:</b> put an unused word before the field, so the size grows, or look at the caller's version too.</p>
   </div>
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="The header has three fields; the binding forgot the second, so it writes c where the library reads b.">
@@ -576,7 +576,7 @@ get:     bytes from the object to the program</code></pre>
   <tr><th>Part</th><th>RASM</th></tr>
   <tr><td>Objects</td><td>Opaque pointers for the big ones (<code>rasm_renderer</code>, <code>rasm_engine</code>, <code>rasm_image</code>, <code>rasm_render_graph</code>, ...). A struct <code>{ uint64_t id; }</code> per type for the small ones: the generation and the index of the C++ <code>Handle</code>. <code>HandlePool</code> retires a slot at <code>MAX_HANDLE_GENERATION</code> (2<sup>32</sup> − 1), so every handle fits, and a valid one is never 0.</td></tr>
   <tr><td>Enums</td><td><code>uint32_t</code>. A <code>static_assert</code> in <code>src/c/cApi.cpp</code> ties each C constant to its C++ value, so a reordered C++ enum fails the build.</td></tr>
-  <tr><td>Growing structs</td><td>A size field and an init function. The smallest size that a call accepts is the struct's size when the major version came out. Today that is version 2.0, so it is the struct's <code>sizeof</code>. The first field added after 2.0 needs the old size as a constant.</td></tr>
+  <tr><td>Growing structs</td><td>A size field and an init function. The smallest size that a call accepts is the struct's size when the major version came out. Today that is version 2.0, so it is the struct's <code>sizeof</code>. The first field added after 2.0 needs the old size as a constant, and, where the struct ends in padding, an unused word before it, so that the size really grows.</td></tr>
   <tr><td>Small structs</td><td>Never grow within a major version. Version 1 had positions in floats, and later a second struct and eight more functions for doubles. Version 2 has one <code>rasm_transform</code>, with doubles.</td></tr>
   <tr><td>Versions</td><td><code>rasm_renderer_create</code> and <code>rasm_engine_create</code> return <code>RASM_ERROR_VERSION</code> for another major version or a newer minor one. The header is version 2.0. It dropped every old name that versions 1.1 to 1.39 had kept: RASM had no users yet, so nobody's program broke.</td></tr>
   <tr><td>Errors</td><td><code>rasm_result</code>, <code>rasm_get_last_error</code> and <code>rasm_set_log_callback</code>.</td></tr>

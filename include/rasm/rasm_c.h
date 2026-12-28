@@ -247,7 +247,7 @@ enum
 #define RASM_MAX_VERTEX_UV_SETS     3
 #define RASM_MAX_TEXTURE_SLOTS      6
 #define RASM_MAX_PARAM_SLOTS        12
-#define RASM_MAX_TERRAIN_CELLS      256         
+#define RASM_MAX_TERRAIN_CELLS      256
 
 typedef struct rasm_renderer        rasm_renderer;
 typedef struct rasm_engine          rasm_engine;
@@ -428,7 +428,7 @@ typedef struct rasm_vector_material
 
 /* colormaps and a POINTS material's style (PointMaterial in C++). */
 #define RASM_COLORMAP_SIZE          256u        /* entries of a colormap's texture */
-#define RASM_MAX_POINT_CHUNK_POINTS 65536u      
+#define RASM_MAX_POINT_CHUNK_POINTS 65536u
 #define RASM_MAX_POINT_SCALARS      3u          /* scalars of a point */
 
 typedef uint32_t                    rasm_colormap_preset;
@@ -1220,8 +1220,8 @@ typedef struct rasm_pick_hit
  * rasm_render_views and writes it as it goes. */
 typedef struct rasm_export          { uint64_t id; } rasm_export;
 
-#define RASM_DEFAULT_EXPORT_TILE_SIZE 2048      
-#define RASM_MAX_EXPORT_SAMPLES     256         
+#define RASM_DEFAULT_EXPORT_TILE_SIZE 2048
+#define RASM_MAX_EXPORT_SAMPLES     256
 
 /* a PNG is sRGB with straight alpha, an EXR linear with premultiplied alpha. */
 typedef uint32_t                    rasm_export_format;
@@ -1275,7 +1275,7 @@ enum
 };
 
 #define RASM_CAMERA_WHEEL_ZOOM      0.9f        /* a wheel step's scale of a trackball's radius or an orthographic box */
-#define RASM_MIN_TRACK_BALL_RADIUS  1e-4f       
+#define RASM_MIN_TRACK_BALL_RADIUS  1e-4f
 
 typedef struct rasm_camera_buttons
 {
@@ -1311,7 +1311,7 @@ typedef struct rasm_grid
  * glyph, moved to its position (an offset from the entity's origin), turned by its orientation (a unit quaternion;
  * NULL: none) and stretched by its scale along the shape's axes (above 0, kept as half floats; NULL: 1). colors (RGBA8,
  * sRGB-encoded) or scalars may be given, not both. */
-#define RASM_MAX_GLYPH_CHUNK_GLYPHS 65536u      
+#define RASM_MAX_GLYPH_CHUNK_GLYPHS 65536u
 
 typedef struct rasm_glyph_chunk_desc
 {
@@ -1794,7 +1794,7 @@ RASM_C_API rasm_image_data  RASM_CALL rasm_image_get(const rasm_image* image);
 RASM_C_API rasm_result      RASM_CALL rasm_image_write_png(const rasm_image* image, const char* path);
 RASM_C_API rasm_result      RASM_CALL rasm_image_read_png(rasm_image* image, const char* path);
 
-/* Defaults of the new sized structs */
+/* Defaults of the sized structs */
 RASM_C_API rasm_result      RASM_CALL rasm_window_desc_init(rasm_window_desc* desc, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_input_event_init(rasm_input_event* event, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_camera_input_init(rasm_camera_input* input, uint32_t size);

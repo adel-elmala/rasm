@@ -60,7 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   | `position` + `position_d` of a light, `track_ball_center` + `track_ball_center_d` of a camera controller | `position`, `track_ball_center`: a `rasm_dvec3` |
   | `format` and `more_color_formats[3]` of `rasm_render_target_desc` | `color_formats[RASM_MAX_COLOR_ATTACHMENTS]` |
   | `rasm_get_render_target_texture(renderer, target)` | `rasm_get_render_target_color(renderer, target, 0)` |
-  | `loop` (a bool) and `loop_mode` of `rasm_animation_play` and `rasm_animation_state` | `loop`, a `rasm_animation_loop`: `REPEAT` is 0, `CLAMP` 1, `ONCE` 2, `PING_PONG` 3 |
+  | `loop` (a bool) and `loop_mode` of `rasm_animation_play` | `loop`, a `rasm_animation_loop`: `REPEAT` is 0, `CLAMP` 1, `ONCE` 2, `PING_PONG` 3; `FROM_FLAG` is gone. **Check every use:** `loop = RASM_TRUE` still compiles, but 1 is now `CLAMP`, and `RASM_FALSE` is `REPEAT` |
+  | `loop_mode` of `rasm_animation_state` | `loop`, with the same numbers |
+  | `reserved`, `reserved_2` of `rasm_material_desc` | gone |
   | `cpu_frame_ms` | `frame_ms` |
 
 - The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.

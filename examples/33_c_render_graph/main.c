@@ -37,7 +37,7 @@
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
  * --wait-for-loads, --no-cache, --backend vulkan|d3d12|metal|webgpu, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
- * culling|light-count|meshlets (1.18: the scene passes draw that debug view).
+ * culling|light-count|meshlets (the scene passes draw that debug view).
  */
 
 #define WIDTH 1280
@@ -486,7 +486,7 @@ static void sendMouse(rasm_renderer *renderer, rasm_input_event_type type, float
     rasm_add_input_event(renderer, &event);
 }
 
-/* 1.19: called between NewFrame and Render. A changed slider rewrites the Grade pass's buffer, in order with the frames. */
+/* Called between NewFrame and Render. A changed slider rewrites the Grade pass's buffer, in order with the frames. */
 static void RASM_CALL drawUi(void *userData)
 {
     App *app = (App *)userData;
@@ -784,7 +784,7 @@ int main(int argc, char **argv)
     renderer = rasm_engine_get_renderer(engine);
     loader = rasm_engine_get_asset_loader(engine);
     app.renderer = renderer;
-    /* 1.18: the scene passes draw the debug view, as the RASM window's View does. */
+    /* The scene passes draw the debug view, as the RASM window's View does. */
     if (rasm_set_debug_view(renderer, args.debugView) != RASM_OK || rasm_get_debug_view(renderer) != args.debugView)
         return fail("rasm_set_debug_view");
 

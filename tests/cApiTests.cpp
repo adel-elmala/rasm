@@ -661,7 +661,7 @@ TEST_CASE("meshes and vector features build on any thread, with no renderer")
     REQUIRE(rasm_vector_geometry_get_size(geometry, &vertices, &indices) == RASM_OK);
     CHECK(vertices == 4 + 3 + 4);
     CHECK(indices == 6 + 3 + 6);
-    // 1.9: a draped width that is not finite, or below 0, is refused.
+    // A draped width that is not finite, or below 0, is refused.
     shape.drape_width = std::numeric_limits<float>::infinity();
     CHECK(rasm_vector_add_lines(geometry, origin, points, &size, 1, &shape, nullptr, nullptr) == RASM_ERROR_INVALID_ARGUMENT);
     shape.drape_width = -1.0f;

@@ -119,7 +119,8 @@ namespace rasm::c
     uint32_t                copyString(const std::string& text, char* buffer, uint32_t capacity);
 
     // A sized struct: source's first size bytes over target, which holds the defaults. Refuses null and a size under
-    // minSize (the struct's size when the major version came out: its sizeof, until a field is added).
+    // minSize: the struct's size in version 2.0, so its sizeof until a field is added. A field that would land in the
+    // struct's tail padding leaves the size as it is: put a padding word before it, which old programs never set.
     bool                    readSized(const void* source, size_t minSize, void* target, size_t targetSize, const char* function, const char* name);
     // The other way: source's fields over target's, as far as target's size reaches; its size stays.
     bool                    writeSized(void* target, size_t minSize, const void* source, size_t sourceSize, const char* function, const char* name);

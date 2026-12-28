@@ -104,7 +104,7 @@ namespace rasm::c
             if (!readSized(element, sizeof(rasm_view), &values, sizeof(values), function, "view") || !checkView(values, function))
                 return false;
             converted[i] = toCpp(values);
-            // 1.18: the shadows, an array that steps by its first element's size too.
+            // The shadows, an array that steps by its first element's size too.
             if (values.shadow_count > MAX_VIEW_SHADOWS || (values.shadow_count > 0 && values.shadows == nullptr))
             {
                 reportError(function, ("views[" + std::to_string(i) + "] has " + std::to_string(values.shadow_count) + " shadows: at most RASM_MAX_VIEW_SHADOWS, and not NULL.").c_str());
