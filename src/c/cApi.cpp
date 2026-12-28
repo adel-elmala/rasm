@@ -1088,8 +1088,8 @@ namespace rasm::c
                 .panEnd = toCpp(input.pan_end),
                 .pointer = toCpp(input.pointer),
                 .aspect = input.aspect,
-                .zoomAtPoint = input.zoom_at_point != 0,
-                .zoomPoint = toCpp(input.zoom_point)};
+                .hasPoint = input.has_point != 0,
+                .point = toCpp(input.point)};
     }
 
     rasm_camera_input toC(const CameraInput &input)
@@ -1107,8 +1107,8 @@ namespace rasm::c
                 .pan_end = toC(input.panEnd),
                 .pointer = toC(input.pointer),
                 .aspect = input.aspect,
-                .zoom_at_point = input.zoomAtPoint ? RASM_TRUE : RASM_FALSE,
-                .zoom_point = toC(input.zoomPoint)};
+                .has_point = input.hasPoint ? RASM_TRUE : RASM_FALSE,
+                .point = toC(input.point)};
     }
 
     // The C struct is flat: only the fields of its type reach the union.

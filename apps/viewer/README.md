@@ -30,7 +30,7 @@ The panel colors the scan by its own colors, by height, by intensity (how much o
 
 *Measure* in the panel has two tools. *Distance* takes two clicks on the scan, and gives the straight distance, the horizontal one and the difference in height. *Area* takes three clicks or more around an area. Click the last corner again to finish. It gives the area as on a map, the area along its slope (what a roof or a wall has) and the length of the outline. Only points of the scan can be clicked, not the map, and not what is cut away. The results are in the file's units, and stay in the picture until you remove them. `--measure x,y,z/x,y,z` starts with one between these points, in the file's coordinates.
 
-Drag to turn, drag with the right button to move, and turn the wheel to zoom at what is under the pointer. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
+Drag to move, drag with the right button (or hold Shift) to turn, and turn the wheel to zoom at what is under the pointer. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 
 ## Who it is for
 

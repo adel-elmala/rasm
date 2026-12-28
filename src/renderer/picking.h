@@ -88,6 +88,7 @@ namespace rasm
         RenderTargetHandle          target;
         PickDesc                    desc;
         PickState                   state                   = PickState::WAITING;
+        bool                        quiet                   = false;    // no error when its view does not draw (cameraAim.cpp)
         uint32_t                    slot                    = 0;
         uint64_t                    fenceValue              = 0;
         uint32_t                    atlasX                  = 0;    // its rect's column in the slot's targets
@@ -126,6 +127,7 @@ namespace rasm
         std::vector<PickRequest>    spare;                          // taken requests, whose hit vectors keep their capacity
         PickSlot                    slots[MAX_FRAMES_IN_FLIGHT];
         PipelineHandle              pipelines[4]            = {};   // opaque, MASK, BLEND, then BLEND writing depth for the weighted and additive runs
+        bool                        warmed                  = false;    // the first four were asked for before any pick
         PipelineHandle              pointPipeline           = {};   // the point run's (passes/points.slang)
         PipelineHandle              glyphPipeline           = {};
         InstanceOwners              owners;

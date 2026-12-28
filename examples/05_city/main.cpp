@@ -815,7 +815,7 @@ namespace
     // A drag or a held key: the user takes over the camera from the tour.
     bool movesCamera(const rasm::CameraInput &input)
     {
-        return input.mouseStart != input.mouseEnd || input.forward || input.backward || input.left || input.right;
+        return input.mouseStart != input.mouseEnd || input.panStart != input.panEnd || input.forward || input.backward || input.left || input.right;
     }
 
     void updateTraffic(rasm::Engine &engine, const std::vector<Car> &cars, double seconds)

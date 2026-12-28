@@ -33,9 +33,9 @@ namespace rasm
         glm::vec2   panEnd     = glm::vec2(0.0f);
         glm::vec2   pointer    = glm::vec2(0.0f);  // NDC: the point an orthographic view zooms at; 0 is the center
 
-        float       aspect      = 0.0f;             // the view's width over its height; 0: as the projection has it
-        bool        zoomAtPoint = false;            // a perspective view's wheel zooms at zoomPoint, not at the center
-        glm::dvec3  zoomPoint   = glm::dvec3(0.0);  // world space: stays where it is in the picture. A pick can tell it (rasm/picking.h)
+        float       aspect     = 0.0f;             // the view's width over its height; 0: as the projection has it
+        bool        hasPoint   = false;            // a perspective trackball pans and zooms at point, not at its center
+        glm::dvec3  point      = glm::dvec3(0.0);  // world space: what is under the pointer (Renderer::takeCameraInput asks a pick)
     };
 
     struct CameraController
@@ -48,8 +48,8 @@ namespace rasm
         enum class OrbitStyle : uint32_t { TURNTABLE, ARCBALL };
 
         // The orbit drag turns around center, a pan drag moves center across the view, and the wheel scales radius by
-        // CAMERA_WHEEL_ZOOM a step (with CameraInput::zoomAtPoint: the distance to the point, and center moves to its
-        // depth), or an orthographic view's box at the pointer. orbitSensitivity 0: a plan view.
+        // CAMERA_WHEEL_ZOOM a step, or an orthographic view's box at the pointer. With CameraInput::point, a pan moves
+        // that point with the pointer, and the wheel scales the distance to it. orbitSensitivity 0: a plan view.
         struct TrackBall
         {
             float       radius;            // target orbit radius, wheel zoom eases toward it

@@ -495,6 +495,31 @@ try
 }
 RASM_C_CATCH_RESULT
 
+rasm_result RASM_CALL rasm_take_camera_input(rasm_renderer *renderer, rasm_camera_input_state *state, const rasm_camera_rig *rig, const rasm_view *view, rasm_camera_input *input)
+try
+{
+    Renderer *r = c::getRenderer(renderer, __func__);
+    View converted;
+    if (r == nullptr || !c::checkPointer(state, __func__, "state") || !c::checkPointer(rig, __func__, "rig") || !c::checkPointer(view, __func__, "view") || !c::readViews(view, 1, &converted, __func__))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    const c::CallErrors errors;
+    const rasm_camera_input values = c::toC(r->takeCameraInput(state->state, rig->rig, converted));
+    if (!c::writeSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    return errors.result();
+}
+RASM_C_CATCH_RESULT
+
+rasm_result RASM_CALL rasm_camera_input_state_restart(rasm_camera_input_state *state)
+try
+{
+    if (!c::checkPointer(state, __func__, "state"))
+        return RASM_ERROR_INVALID_ARGUMENT;
+    restartCameraInput(state->state);
+    return RASM_OK;
+}
+RASM_C_CATCH_RESULT
+
 rasm_vec2 RASM_CALL rasm_to_input_ndc(float x, float y, const rasm_input_area *area)
 try
 {

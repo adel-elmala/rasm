@@ -1,4 +1,3 @@
-#include "cameraControls.h"
 #include "cut.h"
 #include "cutControls.h"
 #include "mapView.h"
@@ -89,7 +88,6 @@ namespace
         rasm::Engine &engine;
         rasm::SceneHandle scene;
         rasm::CameraHandle camera;
-        viewer::CameraControls controls;
         rasm::MaterialHandle material;
         std::unique_ptr<viewer::ScanView> view;
         std::unique_ptr<viewer::MapView> map;               // while it is shown
@@ -111,16 +109,16 @@ namespace
 namespace
 {
     // Looks at the whole scan from the south, 35 degrees above the horizon.
-    void showAll(Viewer &viewer)
+    void showAll(const Viewer &viewer)
     {
         const viewer::Scan &scan = viewer.view->getScan();
         // Seen from there a scan is wider than high: the sphere around it may pass the window's top and bottom.
         const double distance = 0.75 * scan.viewRadius / std::sin(glm::radians(0.5 * FIELD_OF_VIEW));
         const glm::dvec3 direction = std::cos(glm::radians(35.0)) * scan.north - std::sin(glm::radians(35.0)) * scan.up;
-        viewer.controls.show(viewer.engine, viewer.camera,
-                             {.type = rasm::CameraController::Type::TRACK_BALL,
-                              .trackBall = {.radius = static_cast<float>(distance), .center = scan.viewCenter, .orbitSensitivity = 1.0f, .up = glm::vec3(scan.up)}},
-                             {scan.viewCenter - distance * direction, glm::quatLookAt(glm::vec3(direction), glm::vec3(scan.up)), glm::vec3(1.0f)});
+        viewer.engine.setCameraTransform(viewer.camera, {scan.viewCenter - distance * direction, glm::quatLookAt(glm::vec3(direction), glm::vec3(scan.up)), glm::vec3(1.0f)});
+        viewer.engine.setCameraController(viewer.camera, {.type = rasm::CameraController::Type::TRACK_BALL,
+                                                          .trackBall = {.radius = static_cast<float>(distance), .center = scan.viewCenter, .orbitSensitivity = 1.0f, .up = glm::vec3(scan.up)}});
+        viewer.engine.resetCameraHistory(viewer.camera);
     }
 
     void applyColors(const Viewer &viewer)
@@ -545,7 +543,7 @@ int main(int argc, char **argv)
     ExampleArgs args = parseExampleArgs(argc, argv);
     const std::string address = viewer::startPage();
     const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
-    args.pageHint = "Drag to turn, drag with the right button to move, and turn the wheel to zoom.";
+    args.pageHint = "Drag to move, drag with the right button or two fingers to turn, and turn the wheel to zoom.";
     viewer::ColorMode colorMode = viewer::ColorMode::OWN;
     std::string cutWith;
     std::vector<viewer::Measurement> measurements;
@@ -683,7 +681,6 @@ int main(int argc, char **argv)
             }
             if (viewer.view)
             {
-                viewer.controls.update(engine, view);
                 const rasm::ClipPlanes planes = viewer::getClipPlanes(viewer.cut, viewer.view->getScan());
                 engine.setCameraClipPlanes(viewer.camera, planes);
                 // Another cut has other points.

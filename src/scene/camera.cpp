@@ -1,6 +1,7 @@
 #include "rasm/camera.h"
 #include "rasm/renderer.h"
 #include "core/utils.h"
+#include "platform/input.h"
 #include "renderer/clipPlanes.h"
 #include "renderer/grid.h"
 #include "renderer/viewGraph.h"
@@ -45,6 +46,16 @@ namespace rasm
                 return false;
             }
             return true;
+        }
+
+        // A new pose is a jump when it is far from the rendered one, against the distance to what the camera orbits. An
+        // application may also move the camera a little each frame, or write the same pose back.
+        bool isJump(const CameraRig &rig, const Transform &pose)
+        {
+            constexpr double FAR = 0.1;
+            constexpr float TURNED = 0.9986f; // the cosine of 3 degrees: a turn by 6
+            const double distance = rig.controller.type == CameraController::Type::TRACK_BALL ? static_cast<double>(rig.controller.trackBall.radius) : 0.0;
+            return !(glm::length(pose.position - rig.transform.position) <= FAR * distance && std::abs(glm::dot(pose.rotation, rig.transform.rotation)) >= TURNED);
         }
 
         // Reversed-Z: the near plane maps to depth 1 and the far plane to 0. Passing far as glm's near and near as
@@ -135,7 +146,10 @@ namespace rasm
         // The rig starts again at the new pose, so a free-fly controller takes its angles from it instead of turning
         // the camera back to the old ones in the next update.
         auto &rig = registry.cameras[camera.index].rig;
+        const bool jumps = isJump(rig, transform);
         rig = createCameraRig(rig.controller, transform);
+        if (camera == aimedCamera && jumps)
+            restartCameraInput(inputState->camera);
     }
 
     void Renderer::setCameraProjection(CameraHandle camera, CameraProjection projection)
@@ -162,6 +176,8 @@ namespace rasm
         // The new controller starts from the rendered pose.
         auto &rig = registry.cameras[camera.index].rig;
         rig = createCameraRig(controller, rig.transform);
+        if (camera == aimedCamera)
+            restartCameraInput(inputState->camera);
     }
 
     void Renderer::setCameraExposure(CameraHandle camera, float exposure)

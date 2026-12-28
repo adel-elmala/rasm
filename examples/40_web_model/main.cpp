@@ -12,7 +12,7 @@
 // A glTF model in a web page, or in a window: the same program. In a page the Engine draws into the page's canvas, and
 // the model's files are fetched by URL while the program already draws; then they load from the in-memory file system as
 // they would from a disk (webPage.h). tools/web_test.py compares the page's frame with the native program's.
-// - The camera circles the model until you drag (orbit; right button: pan) or turn the wheel (zoom).
+// - The camera circles the model until you drag (pan; right button: orbit) or turn the wheel (zoom).
 //
 // The model: "Ancient Egyptian Pottery" (https://sketchfab.com/3d-models/ancient-egyptian-pottery-690932f4d1c3450da7af05aa4d801273)
 // by stef.bracke, CC-BY-4.0.
@@ -70,7 +70,7 @@ int main(int argc, char **argv)
             engine.addEntityToScene(scene, engine.createEntity("model", model, {}, rasm::Transform{glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.002f)}));
             if (args.waitForLoads)
                 engine.waitForLoads();
-            args.pageHint = "Drag to turn, right-drag to move, wheel to zoom.";
+            args.pageHint = "Drag to move, right-drag or two fingers to turn, wheel to zoom.";
             setPageStatus(args.pageHint);
         }
         engine.pollEvents();

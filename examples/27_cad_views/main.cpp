@@ -19,9 +19,9 @@
 // (Renderer::setCameraGrid) in the plane behind the part, with the world's axes in red (X), green (Y) and blue (Z);
 // dimension lines and their labels are vector features, a few pixels wide in every view, drawn as overlays so the part
 // never hides a dimension.
-// - Perspective view: drag to orbit (a turntable around +Y), right or middle drag (or Shift + drag) to pan, wheel to
-//   zoom. A drag grabs the pointer (Renderer::setMouseGrab), so it goes on past the window's edge.
-// - Orthographic views: drag to pan (each view's CameraButtons map the left button to PAN), wheel to zoom at the
+// - Perspective view: drag to pan, right drag (or Shift + drag) to orbit (a turntable around +Y), wheel to zoom.
+//   A drag grabs the pointer (Renderer::setMouseGrab), so it goes on past the window's edge.
+// - Orthographic views: drag to pan (each view's CameraButtons map the right button to PAN too), wheel to zoom at the
 //   pointer, which stays on the same point of the part.
 // A headless run (or --check) scripts an orbit, a zoom in the top view and a pan in the front view, then checks that the
 // zoom kept the point under the pointer, and picks the part in two orthographic views. A failed check exits with 1.
@@ -209,16 +209,16 @@ namespace
     }
 
     // One frame of a view's camera: its rig takes the frame's events in its own rect, and may change its projection.
-    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::ViewRect &rect)
+    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::View &drawn)
     {
         const rasm::Window &window = engine.getMainWindow();
-        const rasm::InputArea area = rasm::getInputArea(window, rect);
+        const rasm::InputArea area = rasm::getInputArea(window, drawn.output.rect);
         const rasm::UiInputCapture capture = engine.getUiInputCapture();
         uint32_t count = 0;
         const rasm::InputEvent *events = engine.getInputEvents(count);
         for (uint32_t i = 0; i < count; ++i)
             rasm::addCameraInputEvent(view.input, events[i], area, capture);
-        rasm::updateCameraRig(view.rig, view.projection, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+        rasm::updateCameraRig(view.rig, view.projection, engine.takeCameraInput(view.input, view.rig, drawn));
         engine.setCameraTransform(view.camera, view.rig.transform);
         engine.setCameraProjection(view.camera, view.projection);
     }
@@ -309,9 +309,9 @@ int main(int argc, char **argv)
         createViewCamera(engine, part, orthographic(ORTHO_HALF_WIDTH, aspect), center, glm::dvec3(0.0, 0.0, -1.0), 20.0, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f),
         createViewCamera(engine, part, orthographic(ORTHO_HALF_WIDTH, aspect), center, glm::dvec3(-1.0, 0.0, 0.0), 20.0, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f),
     };
-    // A CAD convention: in a flat view the left button pans; the wheel zooms.
+    // A flat view does not turn: every button pans, and the wheel zooms.
     for (uint32_t i = TOP; i < VIEW_COUNT; ++i)
-        views[i].input.buttons.left = rasm::CameraDrag::PAN;
+        views[i].input.buttons.right = views[i].input.buttons.shiftLeft = rasm::CameraDrag::PAN;
     if (grids)
     {
         const glm::vec4 red = rasm::Grid{}.xAxisColor;
@@ -351,11 +351,11 @@ int main(int argc, char **argv)
             const float quarterWidth = 0.25f * pointsWide;
             const float quarterHeight = 0.25f * pointsHigh;
             if (frame == 4)
-                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .x = quarterWidth, .y = quarterHeight});
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::RIGHT, .x = quarterWidth, .y = quarterHeight});
             if (frame >= 5 && frame <= 12)
                 engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = quarterWidth + 12.0f * static_cast<float>(frame - 4), .y = quarterHeight + 3.0f * static_cast<float>(frame - 4)});
             if (frame == 13)
-                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = false, .x = quarterWidth + 96.0f, .y = quarterHeight + 24.0f});
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = false, .button = rasm::MouseButton::RIGHT, .x = quarterWidth + 96.0f, .y = quarterHeight + 24.0f});
             if (frame == ZOOM_FRAME)
             {
                 engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = zoomX, .y = zoomY});
@@ -382,7 +382,7 @@ int main(int argc, char **argv)
         bool dragging = false;
         for (uint32_t i = 0; i < VIEW_COUNT; ++i)
         {
-            updateViewCamera(engine, views[i], RECTS[i]);
+            updateViewCamera(engine, views[i], list[i]);
             dragging = dragging || views[i].input.dragActive;
         }
         // While a view's drag runs, the pointer is grabbed: it hides and the drag goes on past the window's edge.

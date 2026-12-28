@@ -178,6 +178,7 @@ namespace
         bool secondWindow = false;               // a views test that reads the content's second window instead of the main one
         bool viewShadows = false;                // a views test whose perspective views draw the sun's shadow, each fitted to its camera
         const char *sameAs = nullptr;            // compare with this test's image of the same run instead of a golden
+        bool pointer = false;                    // also moves the camera with the mouse, and checks what is under the pointer
         bool picks = false;                      // also checks the content's pick probes, and picks under the centre in the steady frames
         uint32_t exportTile = 0;                 // drawn by Engine::exportView (4 samples, no bloom) in tiles of this size instead of a frame
         BackendScene scene = BackendScene::NONE; // drawn by a RenderContext alone (backendTests.cpp), on every backend
@@ -2253,7 +2254,7 @@ namespace
         {.name = "draped_msaa4",  .build = buildDraped,        .samples = 4, .d3d12Threshold = 16, .d3d12Fraction = 0.0047},
         {.name = "draped_taa",    .build = buildDraped,        .taa = true, .frames = 16, .d3d12Threshold = 16, .d3d12Fraction = 0.0042},
         // Picks of the scene as drawn: with MSAA and TAA the answer is the pixel's centre without jitter, the same.
-        {.name = "picking",       .build = buildPicking,       .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
+        {.name = "picking",       .build = buildPicking,       .time = 0.5, .pointer = true, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.004},
         {.name = "picking_msaa4", .build = buildPicking,       .samples = 4, .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         {.name = "picking_taa",   .build = buildPicking,       .taa = true, .frames = 16, .time = 0.5, .picks = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0033},
         // Orthographic views: the picking scene from the same eye (shadows, Hi-Z, terrain, skinning, vectors and labels in
@@ -2331,7 +2332,7 @@ namespace
         {.name = "far_taa",       .build = buildHelmet,        .taa = true, .frames = 16, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "taa"},
         {.name = "far_terrain",   .build = buildTerrain,       .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "terrain"},
         {.name = "far_labels",    .build = buildLabels,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "labels"},
-        {.name = "far_picking",   .build = buildPicking,       .time = 0.5, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "picking", .picks = true},
+        {.name = "far_picking",   .build = buildPicking,       .time = 0.5, .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "picking", .pointer = true, .picks = true},
         {.name = "far_grid",      .build = buildGrid,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "grid"},
         {.name = "far_clip",      .build = buildClip,          .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "clip", .picks = true},
         {.name = "far_points",    .build = buildPoints,        .origin = FAR_ORIGIN, .threshold = 8, .fraction = 0.001, .sameAs = "points", .picks = true},
@@ -2600,6 +2601,114 @@ namespace
         return true;
     }
 
+    // Where a world point is in a view of the window, in window points.
+    glm::dvec2 getPointInWindow(const rasm::Transform &eye, float fovY, const glm::dvec3 &point, const rasm::ViewRect &rect)
+    {
+        const glm::dvec2 size(rect.width * WIDTH, rect.height * HEIGHT);
+        const glm::dvec3 seen = glm::conjugate(glm::dquat(eye.rotation)) * (point - eye.position);
+        const double perPoint = 0.5 * size.y / (std::tan(glm::radians(0.5 * fovY)) * -seen.z);
+        return {rect.x * WIDTH + 0.5 * size.x + seen.x * perPoint, rect.y * HEIGHT + 0.5 * size.y - seen.y * perPoint};
+    }
+
+    // The mouse moves a trackball camera whose center is far nearer than what it looks at: a drag moves the point under
+    // the pointer as far as the pointer, and the wheel comes nearer to it with the point in its place. In turn the
+    // engine's own controller in the test's graph, in a view over half of the window, and an application's rig there.
+    // Returns how many checks failed.
+    uint32_t checkPointer(rasm::Engine &engine, const Content &content, rasm::CameraHandle camera, const ImageTest &test, rasm::RenderGraph &graph)
+    {
+        constexpr double RADIUS = 0.25;
+        constexpr float STEPS = 4.0f;
+        const glm::dvec2 motion(50.0, -30.0);
+        const char *names[3] = {"graph", "view", "rig"};
+        const glm::dvec3 point = content.origin + content.probes[0].point;
+        const glm::quat rotation = glm::quatLookAt(glm::normalize(content.center - content.eye), glm::vec3(0.0f, 1.0f, 0.0f));
+        const rasm::Transform start{content.origin + glm::dvec3(content.eye), rotation, glm::vec3(1.0f)};
+        const rasm::CameraController controller = {.type = rasm::CameraController::Type::TRACK_BALL,
+                                                   .trackBall = {.radius = static_cast<float>(RADIUS), .center = start.position + RADIUS * glm::dvec3(rotation * glm::vec3(0.0f, 0.0f, -1.0f)), .orbitSensitivity = 1.0f},
+                                                   .easingSpeed = 0.0f};
+        const rasm::View half = {.scene = content.scene, .camera = camera, .output = {.rect = {.x = 0.5f, .y = 0.0f, .width = 0.5f, .height = 1.0f}}, .bloom = rasm::ViewToggle::OFF, .antiAliasing = rasm::AntiAliasing::NONE};
+        uint32_t failures = 0;
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            const rasm::ViewRect rect = mode == 0 ? rasm::ViewRect{} : half.output.rect;
+            engine.setCameraTransform(camera, start);
+            engine.setCameraController(camera, mode == 2 ? rasm::CameraController{.type = rasm::CameraController::Type::NONE} : controller);
+            rasm::CameraRig rig = rasm::createCameraRig(controller, start);
+            rasm::CameraInputState state;
+            auto frame = [&]()
+            {
+                if (mode == 0)
+                {
+                    graph.execute(camera);
+                    return;
+                }
+                if (mode == 2)
+                {
+                    engine.pollEvents();
+                    uint32_t count = 0;
+                    const rasm::InputEvent *events = engine.getInputEvents(count);
+                    for (uint32_t i = 0; i < count; ++i)
+                        rasm::addCameraInputEvent(state, events[i], rasm::getInputArea(engine.getMainWindow(), rect), {});
+                    rasm::updateCameraRig(rig, engine.takeCameraInput(state, rig, half));
+                    engine.setCameraTransform(camera, rig.transform);
+                }
+                engine.render(&half, 1);
+            };
+            // The view draws first: a pick needs one that does. The aspect is the view's from its first frame on.
+            for (int i = 0; i < 3; ++i)
+                frame();
+            const glm::dvec2 from = getPointInWindow(engine.getCameraTransform(camera), content.fovY, point, rect);
+            const glm::dvec2 to = from + motion;
+            rasm::InputEvent mouse = {.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::LEFT, .x = static_cast<float>(from.x), .y = static_cast<float>(from.y)};
+            // A click right before: its answer comes while the drag is held, and must not take the drag's place.
+            engine.addInputEvent(mouse);
+            mouse.down = false;
+            engine.addInputEvent(mouse);
+            frame();
+            mouse.down = true;
+            engine.addInputEvent(mouse);
+            // Pressed, moved and released in two frames, before a pick can answer: the motion waits, and is not lost.
+            engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = static_cast<float>(0.5 * (from.x + to.x)), .y = static_cast<float>(0.5 * (from.y + to.y))});
+            frame();
+            engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = static_cast<float>(to.x), .y = static_cast<float>(to.y)});
+            // Held, the picture follows without waiting for the release. The engine's camera in the view is let go at once.
+            for (int i = 0; i < (mode == 1 ? 0 : 8); ++i)
+                frame();
+            const double heldError = mode == 1 ? 0.0 : glm::length(getPointInWindow(engine.getCameraTransform(camera), content.fovY, point, rect) - to);
+            mouse.down = false;
+            mouse.x = static_cast<float>(to.x);
+            mouse.y = static_cast<float>(to.y);
+            engine.addInputEvent(mouse);
+            for (int i = 0; i < 8; ++i)
+                frame();
+            const rasm::Transform moved = engine.getCameraTransform(camera);
+            const double dragError = glm::length(getPointInWindow(moved, content.fovY, point, rect) - to);
+            for (int i = 0; i < static_cast<int>(STEPS); ++i)
+            {
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_WHEEL, .y = 1.0f});
+                frame();
+            }
+            // An application may write the pose back each frame: no other pose, so the steps still wait.
+            for (int i = 0; i < 12; ++i)
+            {
+                if (mode != 2)
+                    engine.setCameraTransform(camera, engine.getCameraTransform(camera));
+                frame();
+            }
+            const rasm::Transform zoomed = engine.getCameraTransform(camera);
+            const double zoomError = glm::length(getPointInWindow(zoomed, content.fovY, point, rect) - to);
+            const double part = glm::length(point - zoomed.position) / glm::length(point - moved.position);
+            if (heldError > 0.5 || dragError > 0.5 || zoomError > 0.5 || std::abs(part - std::pow(0.9, STEPS)) > 0.01)
+            {
+                std::printf("  %s: pointer, %s: the drag is off by %.3f pixels held and %.3f released, the zoom by %.3f; the distance is %.4f of what it was, not %.4f\n", test.name, names[mode], heldError, dragError, zoomError, part,
+                            std::pow(0.9, STEPS));
+                ++failures;
+            }
+        }
+        engine.setCameraController(camera, {.type = rasm::CameraController::Type::NONE});
+        return failures;
+    }
+
     bool renderTest(rasm::Engine &engine, const Assets &assets, rasm::CameraHandle camera, const ImageTest &test, std::vector<BuiltContent> &built, rasm::ReadbackImage &image,
                     AllocationCount &steady, uint32_t &pickFailures)
     {
@@ -2733,6 +2842,8 @@ namespace
             frame();
         }
         steady = taken ? stopCountingAllocations() : AllocationCount{};
+        if (test.pointer && taken)
+            pickFailures += checkPointer(engine, *content, camera, test, graph);
         engine.setDebugView(rasm::DebugView::NONE);
         engine.setMeshletPath(rasm::MeshletPath::OFF);
         return taken;

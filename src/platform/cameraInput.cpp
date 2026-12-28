@@ -79,6 +79,7 @@ namespace rasm
             state.dragStart = state.pointerNdc;
             state.dragEnd = state.dragStart;
             state.dragActive = true;
+            state.begun = state.drag;
             break;
         case InputEventType::MOUSE_MOVE:
         {
@@ -149,5 +150,15 @@ namespace rasm
         state.dragStart = state.dragEnd;
         state.wheel = 0.0f;
         return input;
+    }
+
+    void restartCameraInput(CameraInputState &state)
+    {
+        // The picks stay in the list: their answers are taken when they come, for nothing.
+        for (uint32_t i = 0; i < state.aim.count; ++i)
+            state.aim.questions[i] = {.pick = state.aim.questions[i].pick};
+        state.aim.wheel = 0.0f;
+        state.aim.holding = false;
+        state.begun = CameraDrag::NONE;
     }
 }

@@ -227,6 +227,7 @@ namespace rasm
         request.target = renderTarget;
         request.desc = desc;
         request.state = PickState::WAITING;
+        request.quiet = false;
         request.hits.clear();
         picks->requests.push_back(std::move(request));
         return picks->requests.back().handle;
@@ -287,6 +288,29 @@ namespace rasm
         return done;
     }
 
+    // The pick pipelines: rasm.slang's vertex stage and pickMain, per alpha mode, made on the first pick, or by the
+    // first frame of a camera that will ask them (cameraAim.cpp). The BLEND one tests depth but does not write it: its
+    // draws, sorted, write the ids in the order the view blends them. The weighted and additive runs are not sorted, so
+    // theirs (the same shaders) writes depth: the nearest surface whose alpha passes minAlpha is picked. The point run's is points.slang's, made once a picked scene has one; without it
+    // the pick sees no points.
+    bool Renderer::makePickPipelines()
+    {
+        const char *alphaDefines[4] = {"", "#define RASM_ALPHA_MASK 1\n", "#define RASM_ALPHA_BLEND 1\n", "#define RASM_ALPHA_BLEND 1\n"};
+        const char *names[4] = {"rasmPick", "rasmPickMask", "rasmPickBlend", "rasmPickBlend"};
+        const Format formats[MAX_COLOR_ATTACHMENTS] = {PICK_FORMAT, PICK_FORMAT};
+        std::string source;
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            if (picks->pipelines[i].isValid())
+                continue;
+            if (source.empty())
+                source = readShaderFile(config, "passes/rasm.slang");
+            picks->pipelines[i] = createGraphicsPipeline(names[i], getShaderVariant(std::string("#define RASM_PICK 1\n") + alphaDefines[i], source), formats, DEPTH_FORMAT, "vertMain", "pickMain",
+                                                         BlendMode::NONE, i != 2);
+        }
+        return picks->pipelines[0].isValid() && picks->pipelines[1].isValid() && picks->pipelines[2].isValid() && picks->pipelines[3].isValid();
+    }
+
     // In the frame's last graphics batch, after every pass: each pick waiting is a frustum cull of its view's draw list
     // through its rect (cull.slang, frustum only), then those draws into its column of the slot's targets with the
     // pick pipelines, the viewport moved so that the view's pixels land where they do in the view. Then one copy of
@@ -331,7 +355,8 @@ namespace rasm
             if (viewIndex == UINT32_MAX)
             {
                 request.state = PickState::FAILED;
-                spdlog::error("pick: its view did not draw in the frame that would draw the pick; takePick returns false for it.");
+                if (!request.quiet)
+                    spdlog::error("pick: its view did not draw in the frame that would draw the pick; takePick returns false for it.");
                 continue;
             }
             const SceneView &view = gpuScene->views[viewIndex];
@@ -341,7 +366,8 @@ namespace rasm
             if (asked.x >= width || asked.y >= height)
             {
                 request.state = PickState::FAILED;
-                spdlog::error("pick: the rect at ({}, {}) is outside the view's {} x {} pixels; takePick returns false for it.", asked.x, asked.y, width, height);
+                if (!request.quiet)
+                    spdlog::error("pick: the rect at ({}, {}) is outside the view's {} x {} pixels; takePick returns false for it.", asked.x, asked.y, width, height);
                 continue;
             }
             const ViewPixels rect = {.x = asked.x, .y = asked.y, .width = std::min(asked.width, width - asked.x), .height = std::min(asked.height, height - asked.y)};
@@ -372,25 +398,8 @@ namespace rasm
         if (chosenCount == 0)
             return;
 
-        // The pick pipelines: rasm.slang's vertex stage and pickMain, per alpha mode, made on the first pick (P31). The BLEND one
-        // tests depth but does not write it: its draws, sorted, write the ids in the order the view blends them. The
-        // weighted and additive runs are not sorted, so theirs (the same shaders) writes depth: the nearest surface whose
-        // alpha passes minAlpha is picked. The point run's is points.slang's, made once a picked scene has one; without it
-        // the pick sees no points.
-        const char *alphaDefines[4] = {"", "#define RASM_ALPHA_MASK 1\n", "#define RASM_ALPHA_BLEND 1\n", "#define RASM_ALPHA_BLEND 1\n"};
-        const char *names[4] = {"rasmPick", "rasmPickMask", "rasmPickBlend", "rasmPickBlend"};
         const Format formats[MAX_COLOR_ATTACHMENTS] = {PICK_FORMAT, PICK_FORMAT};
-        std::string source;
-        for (uint32_t i = 0; i < 4; ++i)
-        {
-            if (picks->pipelines[i].isValid())
-                continue;
-            if (source.empty())
-                source = readShaderFile(config, "passes/rasm.slang");
-            picks->pipelines[i] = createGraphicsPipeline(names[i], getShaderVariant(std::string("#define RASM_PICK 1\n") + alphaDefines[i], source), formats, DEPTH_FORMAT, "vertMain", "pickMain",
-                                                         BlendMode::NONE, i != 2);
-        }
-        const bool pipelines = picks->pipelines[0].isValid() && picks->pipelines[1].isValid() && picks->pipelines[2].isValid() && picks->pipelines[3].isValid();
+        const bool pipelines = makePickPipelines();
         bool pointRuns = false;
         for (uint32_t c = 0; c < chosenCount; ++c)
         {
@@ -407,8 +416,7 @@ namespace rasm
         // glyph pick pipeline, made with the first pick of such a view; without it the pick sees no glyphs.
         if (pipelines && glyphChunks > 0 && !picks->glyphPipeline.isValid())
         {
-            if (source.empty())
-                source = readShaderFile(config, "passes/rasm.slang");
+            const std::string source = readShaderFile(config, "passes/rasm.slang");
             picks->glyphPipeline = createGraphicsPipeline("rasmPickGlyphs", getShaderVariant("#define RASM_PICK 1\n#define RASM_GLYPHS 1\n", source), formats, DEPTH_FORMAT, "vertMain", "pickMain",
                                                           BlendMode::NONE, true);
         }

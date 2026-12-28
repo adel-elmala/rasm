@@ -417,7 +417,7 @@ float            rasm_get_delta_time(rasm_renderer* renderer);</pre>
 rasm_input_event event;
 rasm_input_event_init(&amp;event, sizeof(event));
 event.type = RASM_INPUT_EVENT_TYPE_MOUSE_BUTTON;
-event.button = RASM_MOUSE_BUTTON_LEFT;
+event.button = RASM_MOUSE_BUTTON_RIGHT;
 event.down = RASM_TRUE;
 event.x = 640.0f;
 event.y = 360.0f;
@@ -883,16 +883,18 @@ rasm_set_camera_clip_planes(renderer, camera, planes, 6);</code></pre>
   </div>
 </div>
 
-<div class="api" id="rasm_camera_input_zoom_point">
-  <pre class="sig">/* new fields at the end of rasm_camera_input */
+<div class="api" id="rasm_take_camera_input">
+  <pre class="sig">rasm_result      rasm_take_camera_input(rasm_renderer* renderer, rasm_camera_input_state* state, const rasm_camera_rig* rig, const rasm_view* view, rasm_camera_input* input);
+rasm_result      rasm_camera_input_state_restart(rasm_camera_input_state* state);
+
+/* new fields at the end of rasm_camera_input */
 float            aspect;
-rasm_bool        zoom_at_point;
-rasm_dvec3       zoom_point;</pre>
+rasm_bool        has_point;
+rasm_dvec3       point;</pre>
   <div class="body">
-    <p>1.38. <a href="camera.html#CameraInput"><code>CameraInput</code></a>'s <code>aspect</code>, <code>zoomAtPoint</code> and <code>zoomPoint</code>. <code>rasm_camera_input_state_take</code> fills in <code>aspect</code>, the view's shape. Set the other two yourself to zoom a perspective view at a point of the world, for example one from <code>rasm_take_pick</code>. A program built with an older header has no such fields, and zooms toward the center as before.</p>
-    <pre><code>rasm_camera_input_state_take(state, &amp;capture, delta_time, &amp;input);
-input.zoom_at_point = RASM_TRUE;
-input.zoom_point = hit.position;
+    <p>1.38. <code>rasm_camera_buttons_init</code> gives other buttons than before: <code>left</code> pans, <code>right</code> and <code>shift_left</code> orbit.</p>
+    <p><a href="camera.html#Renderer-takeCameraInput"><code>Renderer::takeCameraInput</code></a>: <code>rasm_camera_input_state_take</code> for a rig of your own, with what the view shows under the pointer in <code>point</code>, so a track ball in a perspective view pans and zooms at it. <code>rasm_camera_input_state_restart</code> drops what still waits for an answer: call it after giving the camera another pose. <code>aspect</code> is the view's shape, which both take functions fill in. A program built with an older header has no such fields, and its own rigs pan and zoom at the center as before.</p>
+    <pre><code>rasm_take_camera_input(renderer, state, rig, &amp;view, &amp;input);
 rasm_camera_rig_update_projection(rig, &amp;projection, &amp;input);</code></pre>
   </div>
 </div>

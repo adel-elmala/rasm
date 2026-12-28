@@ -23,7 +23,7 @@
 //   - a see-through CAD assembly: a housing, inner boxes and bearings around an opaque shaft,
 // and see-through arrows (a glyph chunk with a BLEND material, always weighted) along the field's gradient. The left
 // view is perspective with TAA, the right one an orthographic front view of the assembly with 4x MSAA.
-// - Drag to orbit (left view) or pan (right view), wheel to zoom.
+// - Drag to move, right-drag to orbit the left view, wheel to zoom.
 // A headless run (or --check) orbits the left view and picks the right view's centre three times: with minAlpha 0 the
 // housing (alpha 0.2) is hit, with 0.3 the inner box (alpha 0.35), with 0.9 the opaque shaft. A failed check exits with 1.
 //   --sorted        the meshes sorted (BlendMethod::SORTED) instead of weighted: compare the slices from behind
@@ -312,16 +312,16 @@ namespace
         return view;
     }
 
-    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::ViewRect &rect)
+    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::View &drawn)
     {
         const rasm::Window &window = engine.getMainWindow();
-        const rasm::InputArea area = rasm::getInputArea(window, rect);
+        const rasm::InputArea area = rasm::getInputArea(window, drawn.output.rect);
         const rasm::UiInputCapture capture = engine.getUiInputCapture();
         uint32_t count = 0;
         const rasm::InputEvent *events = engine.getInputEvents(count);
         for (uint32_t i = 0; i < count; ++i)
             rasm::addCameraInputEvent(view.input, events[i], area, capture);
-        rasm::updateCameraRig(view.rig, view.projection, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+        rasm::updateCameraRig(view.rig, view.projection, engine.takeCameraInput(view.input, view.rig, drawn));
         engine.setCameraTransform(view.camera, view.rig.transform);
         engine.setCameraProjection(view.camera, view.projection);
     }
@@ -511,7 +511,7 @@ int main(int argc, char **argv)
                          glm::normalize(glm::dvec3(-0.3, -0.38, options.behind ? 0.87 : -0.87)), 76.0 * s, 1.0f),
         createViewCamera(engine, scene, orthographic(static_cast<float>(12.0 * s), aspect, static_cast<float>(400.0 * s)), origin + cadCenter * s, glm::dvec3(0.0, 0.0, -1.0), 100.0 * s, 0.0f),
     };
-    views[FRONT].input.buttons.left = rasm::CameraDrag::PAN;
+    views[FRONT].input.buttons.right = views[FRONT].input.buttons.shiftLeft = rasm::CameraDrag::PAN;
     rasm::Grid floor;
     floor.enabled = true;
     floor.origin = origin;
@@ -545,7 +545,7 @@ int main(int argc, char **argv)
         if ((check || bench.on || args.headless) && !options.still && frame > 2)
         {
             if (frame == 3)
-                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .x = quarterWidth, .y = halfHeight});
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::RIGHT, .x = quarterWidth, .y = halfHeight});
             engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = quarterWidth + 2.0f * static_cast<float>(frame - 2), .y = halfHeight});
         }
         if (probe.isValid())
@@ -556,7 +556,7 @@ int main(int argc, char **argv)
         }
         engine.pollEvents();
         for (ViewCamera &view : views)
-            updateViewCamera(engine, view, RECTS[&view - views]);
+            updateViewCamera(engine, view, list[&view - views]);
         engine.setMouseGrab(views[PERSPECTIVE].input.dragActive || views[FRONT].input.dragActive);
         if (check && frame == PICK_FRAME)
         {

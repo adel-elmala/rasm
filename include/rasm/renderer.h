@@ -444,8 +444,15 @@ namespace rasm
         // Valid until the next frame's pollEvents.
         const InputEvent*           getInputEvents(uint32_t& count) const;
         CameraInput                 getCameraInput() const;
-        // Which drag each mouse button starts for the main window's camera input (CameraButtons' defaults: left orbits,
-        // right, middle and shift + left pan).
+        // The frame's input for an application's own rig (a CameraInputState it feeds the view's events), with what the
+        // view shows under the pointer: a perspective trackball then pans and zooms at that point (CameraInput::point),
+        // as the built-in controller does. A small pick finds it when the wheel turns or a pan starts, so the camera
+        // follows a few frames later, with nothing lost; over the background, the point is as far as the trackball's
+        // center. Orthographic views and other controllers need no pick. Once a frame, after pollEvents; call
+        // restartCameraInput after giving the rig another pose. What the UI took is left out in the main window.
+        CameraInput                 takeCameraInput(CameraInputState& state, const CameraRig& rig, const View& view);
+        // Which drag each mouse button starts for the main window's camera input (CameraButtons' defaults: left and
+        // middle pan, right and shift + left orbit).
         void                        setCameraButtons(const CameraButtons& buttons);
         // A camera drag's grab of the mouse: the SDL platform hides the pointer and sends motion only (InputEvent::dx,
         // dy), so a drag goes on past the window's edge, and puts the pointer back on release. The engine's own camera
@@ -547,6 +554,8 @@ namespace rasm
         std::vector<InputEvent>                                     inputEvents                             = {}; // the last pollEvents', until the next one; keeps its capacity
         std::vector<InputEvent>                                     pendingInputEvents                      = {}; // added since the last pollEvents; keeps its capacity
         CameraInput                                                 cameraInput                             = {}; // the main window's, from the last pollEvents
+        CameraHandle                                                aimedCamera                             = {}; // the camera inputState->camera.aim is of
+        const View*                                                 controlledView                          = nullptr; // render(views): the view of beginFrame's camera, while the graph runs
         bool                                                        inputPolled                             = false; // pollEvents ran since the last beginFrame
         bool                                                        engineMouseGrab                         = false; // beginFrame grabbed the mouse for the engine's camera drag
         DescriptorSetLayoutHandle                                   bindlessDescriptorSetLayout             = {};
@@ -734,7 +743,10 @@ namespace rasm
         void                        drawTablesSection();
         void                        recordReadbacks();
         void                        finishReadbackSubmit(bool submitted);
+        void                        aimCameraInput(CameraInputState& state, const CameraRig& rig, const View* view, CameraHandle camera, CameraInput& input);
+        PickHandle                  askUnderPointer(const View* view, CameraHandle camera, const glm::vec2& pointer);
         PickHandle                  queuePick(const View* view, SceneHandle scene, CameraHandle camera, const RenderTargetHandle& renderTarget, const PickDesc& desc);
+        bool                        makePickPipelines();
         void                        recordPicks();
         void                        finishPickSubmit(bool submitted);
         void                        readPicks(uint32_t slot);

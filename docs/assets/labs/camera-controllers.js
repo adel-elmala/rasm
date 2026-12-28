@@ -255,14 +255,17 @@ RasmLab.register("ortho-zoom", function (lab) {
 });
 
 // The same zoom in a perspective view: the camera and its center come nearer to the point under the pointer by one part.
+// Then a drag, which moves the camera by the pointer's way at the distance it takes the point to have.
 // Left: the picture. Right: the scene from above, with the camera before (dashed) and after.
 RasmLab.register("point-zoom", function (lab) {
     const svg = lab.svg(760, 320, "Left: what a perspective view shows, with the pointer. Right: the scene from above, with the camera before and after the zoom, its center, and the point that was under the pointer.");
     const steps = lab.slider({ label: "Wheel steps (forward zooms in)", min: -6, max: 16, step: 1, value: 6, format: function (v) { return String(v); } });
+    const drag = lab.slider({ label: "Then drag to the right, pixels", min: 0, max: 90, step: 10, value: 0, format: function (v) { return String(v); } });
     const asks = lab.toggle({ label: "Ask what is under the pointer", value: true });
     const depthOut = lab.readout("distance used for the point");
     const leftOut = lab.readout("left to what is under the pointer");
     const sizeOut = lab.readout("it looks larger, times");
+    const moveOut = lab.readout("the drag moved it by");
     const note = lab.note();
 
     const SCREEN = { x: 20, y: 20, w: 440, h: 280 };
@@ -310,8 +313,11 @@ RasmLab.register("point-zoom", function (lab) {
         const at = { x: px * used, y: py * used, z: eye.z - used };
         const real = { x: px * truth, y: py * truth, z: eye.z - truth };
         const after = { x: at.x + (eye.x - at.x) * f, y: at.y + (eye.y - at.y) * f, z: at.z + (eye.z - at.z) * f };
-        // The center is straight ahead, as far as the zoom took the point to be.
-        const center = { x: after.x, z: after.z - used * f };
+        const still = project(real, after);
+        // The center is straight ahead: as far as before, but at least half and at most twice as far as the point.
+        const reach = Math.min(Math.max(RADIUS, 0.5 * used), 2 * used) * f;
+        after.x -= drag.value / SCALE * used * f;
+        const center = { x: after.x, z: after.z - reach };
 
         lab.clear(screenShapes);
         BALLS.slice().sort(function (a, b) { return a.z - b.z; }).forEach(function (b) {
@@ -322,6 +328,9 @@ RasmLab.register("point-zoom", function (lab) {
         const shown = project(real, after);
         const visible = shown.depth > 0;
         if (visible) lab.el(screenShapes, "circle", { cx: shown.x, cy: shown.y, r: 5, class: "solid" });
+        // Where the pointer is after the drag.
+        if (drag.value > 0) lab.el(screenShapes, "path", { d: `M${pointer.x},${pointer.y}H${pointer.x + drag.value}m-7,-5l7,5l-7,5`, class: "arrow hot" });
+        const moved = shown.x - still.x;
 
         lab.clear(mapGroup);
         BALLS.forEach(function (b) { lab.el(mapGroup, "circle", { cx: mapX(b.x), cy: mapY(b.z), r: b.r * MAP_SCALE, class: "cpu o-50" }); });
@@ -338,7 +347,12 @@ RasmLab.register("point-zoom", function (lab) {
         depthOut.set(`${used.toFixed(0)} m${asks.value && hit === null ? " (the center's)" : ""}`);
         leftOut.set(visible ? `${shown.depth.toFixed(0)} of ${truth.toFixed(0)} m` : "none: flown through", visible ? undefined : "bad");
         sizeOut.set(visible ? (truth / shown.depth).toFixed(2) : "-");
-        if (steps.value === 0)
+        moveOut.set(visible ? `${moved.toFixed(0)} of ${drag.value} pixels` : "-", visible && Math.abs(moved - drag.value) > 1 ? "bad" : undefined);
+        if (visible && drag.value > 0 && Math.abs(moved - drag.value) > 1)
+            note.set(`The drag moves what is ${(used * f).toFixed(0)} m away with the pointer, as far as the center is. The ball is ${shown.depth.toFixed(0)} m away, so it moves by ${moved.toFixed(0)} pixels, not ${drag.value}.`, "bad");
+        else if (visible && drag.value > 0)
+            note.set("The ball stays under the pointer: the drag counts at the ball's own distance.", "ok");
+        else if (steps.value === 0)
             note.set("No zoom yet. Turn the wheel with the slider.", "ok");
         else if (!visible)
             note.set(`The ball is ${truth.toFixed(0)} m away, but the steps were parts of ${used.toFixed(0)} m, the center's distance: the camera flew through it.`, "bad");

@@ -19,7 +19,7 @@
 // point) are colored by the speed through plasma. The left view is perspective with TAA, the right one an orthographic
 // top view with 4x MSAA. Each frame a compute pass culls every arrow of the chunks in view and picks its LOD, and one
 // indirect draw draws the visible ones.
-// - Drag to orbit (left view) or pan (right view), wheel to zoom.
+// - Drag to move, right-drag to orbit the left view, wheel to zoom.
 // A headless run (or --check) orbits the left view, zooms into the right one, and picks the arrow under the right view's
 // centre, which must be the arrow the field has there. A failed check exits with 1.
 //   --glyphs N     about N arrows in all (400 000 by default)
@@ -224,16 +224,16 @@ namespace
         return view;
     }
 
-    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::ViewRect &rect)
+    void updateViewCamera(rasm::Engine &engine, ViewCamera &view, const rasm::View &drawn)
     {
         const rasm::Window &window = engine.getMainWindow();
-        const rasm::InputArea area = rasm::getInputArea(window, rect);
+        const rasm::InputArea area = rasm::getInputArea(window, drawn.output.rect);
         const rasm::UiInputCapture capture = engine.getUiInputCapture();
         uint32_t count = 0;
         const rasm::InputEvent *events = engine.getInputEvents(count);
         for (uint32_t i = 0; i < count; ++i)
             rasm::addCameraInputEvent(view.input, events[i], area, capture);
-        rasm::updateCameraRig(view.rig, view.projection, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+        rasm::updateCameraRig(view.rig, view.projection, engine.takeCameraInput(view.input, view.rig, drawn));
         engine.setCameraTransform(view.camera, view.rig.transform);
         engine.setCameraProjection(view.camera, view.projection);
     }
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
         createViewCamera(engine, scene, orthographic(static_cast<float>(0.55 * BOX_SIZE), aspect), center + glm::dvec3(0.0, 200.0, 0.0), glm::dvec3(0.0, -1.0, 0.0), 400.0,
                          glm::vec3(0.0f, 0.0f, -1.0f), 0.0f),
     };
-    views[TOP].input.buttons.left = rasm::CameraDrag::PAN;
+    views[TOP].input.buttons.right = views[TOP].input.buttons.shiftLeft = rasm::CameraDrag::PAN;
     rasm::Grid floor;
     floor.enabled = true;
     floor.origin = origin;
@@ -452,12 +452,12 @@ int main(int argc, char **argv)
         if ((check || bench.on) && !options.still && frame > 2)
         {
             if (frame == 3)
-                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .x = quarterWidth, .y = halfHeight});
+                engine.addInputEvent({.type = rasm::InputEventType::MOUSE_BUTTON, .down = true, .button = rasm::MouseButton::RIGHT, .x = quarterWidth, .y = halfHeight});
             engine.addInputEvent({.type = rasm::InputEventType::MOUSE_MOVE, .x = quarterWidth + 2.0f * static_cast<float>(frame - 2), .y = halfHeight});
         }
         engine.pollEvents();
         for (ViewCamera &view : views)
-            updateViewCamera(engine, view, RECTS[&view - views]);
+            updateViewCamera(engine, view, list[&view - views]);
         if ((check || bench.on) && !options.still && frame > 2)
         {
             // The right view's box shrinks about its centre, a hundredth a frame down to a fifth.

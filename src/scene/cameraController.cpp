@@ -31,6 +31,12 @@ namespace rasm
             return glm::dot(up, up) > 1e-12f && up != glm::vec3(0.0f, 1.0f, 0.0f);
         }
 
+        // The turntable's axis: zero is +Y.
+        glm::vec3 getOrbitUp(const CameraController::TrackBall &trackBall)
+        {
+            return glm::dot(trackBall.up, trackBall.up) > 1e-12f ? trackBall.up : glm::vec3(0.0f, 1.0f, 0.0f);
+        }
+
         // Turns the camera around its own up: from its forward, the yaw turns the forward's part across up, and the
         // pitch is measured from that plane and clamped. No fixed frame on the sphere of ups is needed, so up may
         // follow a globe's normal anywhere, and change every frame.
@@ -101,20 +107,19 @@ namespace rasm
             }
         }
 
-        // World units per NDC unit of the input (rasm/cameraInput.h divides both axes by the area's smaller side) at the
-        // trackball's center: what a pan moves.
-        float getWorldPerNdc(const CameraRig &rig, const CameraProjection *projection)
+        // World units per NDC unit of the input (rasm/cameraInput.h divides both axes by the area's smaller side) at a
+        // distance in front of the camera: what a pan moves.
+        float getWorldPerNdc(float distance, const CameraProjection *projection)
         {
-            const float radius = rig.controller.trackBall.radius;
             if (projection == nullptr)
-                return radius * std::tan(glm::radians(22.5f));
+                return distance * std::tan(glm::radians(22.5f));
             if (projection->type == CameraProjection::Type::ORTHOGRAPHIC)
             {
                 const CameraProjection::Orthographic &box = projection->orthographic;
                 return 0.5f * std::min(std::abs(box.right - box.left), std::abs(box.top - box.bottom));
             }
             const CameraProjection::Perspective &lens = projection->perspective;
-            return radius * std::tan(0.5f * glm::radians(lens.fovY)) * std::min(1.0f, lens.aspect);
+            return distance * std::tan(0.5f * glm::radians(lens.fovY)) * std::min(1.0f, lens.aspect);
         }
 
         // The box shrinks by the zoom around the view's axis, and the camera moves by the pointer's offset from the axis
@@ -137,8 +142,9 @@ namespace rasm
 
         // Scales the camera's distance to a world point, along the line between them, so the point stays where it is in
         // the picture, in every frame of the easing too: it starts from the pose that is rendered, not from the target,
-        // and centerLag shrinks at the radius' pace. The center moves to the point's depth first, which the picture does
-        // not show, so the next pan and orbit are those of the point's distance, and the zoom ends only at the point.
+        // and centerLag shrinks at the radius' pace. The center is scaled with it, so the way out leads back to it. Only a
+        // center more than twice as far as the point, or less than half as far, moves along the view first, which the
+        // picture does not show: an orbit then turns around what is looked at.
         // centerBefore: the center that rig.transform still belongs to, which moves along.
         void zoomAtPoint(CameraRig &rig, const glm::dvec3 &point, float zoom, glm::dvec3 &centerBefore)
         {
@@ -148,7 +154,7 @@ namespace rasm
             const double shownRadius = glm::length(trackBall.center + rig.centerLag - eye);
             const double depth = glm::dot(point - eye, forward);
             // A point behind the camera has no depth: the distance stays.
-            const double from = std::max(depth > 0.0 ? depth : shownRadius, static_cast<double>(MIN_TRACK_BALL_RADIUS));
+            const double from = std::max(depth > 0.0 ? glm::clamp(shownRadius, 0.5 * depth, 2.0 * depth) : shownRadius, static_cast<double>(MIN_TRACK_BALL_RADIUS));
             const glm::dvec3 shown = eye + from * forward;
             // Steps that are not rendered yet go on, toward this point: the same part of the way, but never a longer way,
             // or the rest of a zoom at a near thing would be a leap at a far one.
@@ -167,9 +173,17 @@ namespace rasm
             auto &transform = rig.targetTransform;
 
             glm::dvec3 centerBefore = trackBall.center;
+            const double shownRadius = glm::length(trackBall.center + rig.centerLag - rig.transform.position);
+            const bool zooming = rig.centerLag != glm::dvec3(0.0) || std::abs(shownRadius - static_cast<double>(trackBall.radius)) > 1e-4 * static_cast<double>(trackBall.radius);
             const bool orbit = input.mouseStart != input.mouseEnd;
             const bool pan = input.panStart != input.panEnd;
-            if (!orbit && !pan && input.wheelDelta == 0.0f)
+            const bool orthographic = projection != nullptr && projection->type == CameraProjection::Type::ORTHOGRAPHIC;
+            const bool atPoint = input.hasPoint && !orthographic;
+            // A point with no wheel step is held: what still eases must not carry it away from the pointer.
+            const glm::quat rest = glm::conjugate(rig.transform.rotation) * transform.rotation;
+            const bool turning = glm::length(glm::vec3(rest.x, rest.y, rest.z)) > 1e-4f;
+            const bool held = atPoint && !orbit && (pan || input.wheelDelta == 0.0f);
+            if (!orbit && !pan && input.wheelDelta == 0.0f && !(held && (turning || zooming)))
             {
                 return;
             }
@@ -202,27 +216,37 @@ namespace rasm
                 // The drag's motion only, never where it is: the same drag turns the same at the center and at the
                 // edge. Right turns the scene right (the camera left around up), up tilts the scene up.
                 const glm::vec2 delta = (input.mouseEnd - input.mouseStart) * (glm::half_pi<float>() * trackBall.orbitSensitivity);
-                const glm::vec3 up = glm::dot(trackBall.up, trackBall.up) > 1e-12f ? trackBall.up : glm::vec3(0.0f, 1.0f, 0.0f);
                 float pitch = 0.0f;
                 // No turn, no new rotation: a plan view (orbitSensitivity 0) keeps looking straight down.
                 if (delta != glm::vec2(0.0f))
-                    transform.rotation = turnAroundUp(transform.rotation, up, -delta.x, delta.y, pitch);
+                    transform.rotation = turnAroundUp(transform.rotation, getOrbitUp(trackBall), -delta.x, delta.y, pitch);
             }
 
-            // A grab: the scene follows the pointer, so the center moves the other way.
+            // The hold stops a turn that still eases, but for its roll.
+            if (held && turning)
+            {
+                float pitch = 0.0f;
+                transform.rotation = trackBall.style == CameraController::OrbitStyle::ARCBALL ? rig.transform.rotation : turnAroundUp(rig.transform.rotation, getOrbitUp(trackBall), 0.0f, 0.0f, pitch);
+            }
+
+            // A grab: the scene follows the pointer, so the center moves the other way. A point stays under the pointer in
+            // the picture that is shown, so its depth and the directions are the rendered pose's.
             if (pan)
             {
-                const glm::vec2 delta = (input.panEnd - input.panStart) * getWorldPerNdc(rig, projection);
-                trackBall.center -= glm::dvec3((transform.rotation * glm::vec3(1.0f, 0.0f, 0.0f)) * delta.x + (transform.rotation * glm::vec3(0.0f, 1.0f, 0.0f)) * delta.y);
+                const double depth = atPoint ? glm::dot(input.point - rig.transform.position, glm::dvec3(rig.transform.rotation * glm::vec3(0.0f, 0.0f, -1.0f))) : 0.0;
+                const glm::quat &rotation = depth > 0.0 ? rig.transform.rotation : transform.rotation;
+                const glm::vec2 delta = (input.panEnd - input.panStart) * getWorldPerNdc(depth > 0.0 ? static_cast<float>(depth) : trackBall.radius, projection);
+                trackBall.center -= glm::dvec3((rotation * glm::vec3(1.0f, 0.0f, 0.0f)) * delta.x + (rotation * glm::vec3(0.0f, 1.0f, 0.0f)) * delta.y);
             }
 
-            if (input.wheelDelta != 0.0f)
+            // The hold takes over a zoom that still eases: it goes on around the held point.
+            if (input.wheelDelta != 0.0f || (held && zooming))
             {
                 const float zoom = std::pow(CAMERA_WHEEL_ZOOM, input.wheelDelta);
-                if (projection != nullptr && projection->type == CameraProjection::Type::ORTHOGRAPHIC)
+                if (orthographic)
                     zoomOrthographic(rig, projection->orthographic, input, zoom);
-                else if (input.zoomAtPoint)
-                    zoomAtPoint(rig, input.zoomPoint, zoom, centerBefore);
+                else if (atPoint)
+                    zoomAtPoint(rig, input.point, zoom, centerBefore);
                 else
                     trackBall.radius = glm::clamp(trackBall.radius * zoom, MIN_TRACK_BALL_RADIUS, MAX_ZOOM_SIZE);
             }

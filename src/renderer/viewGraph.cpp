@@ -114,14 +114,16 @@ namespace rasm
             build(views, viewCount);
         renderer.collectExports();
         // The built-in controller moves the camera of the first view in the main window: view textures come first in a list.
-        CameraHandle controlled = viewCount > 0 ? views[0].camera : CameraHandle{};
+        const View *controlled = viewCount > 0 ? &views[0] : nullptr;
         for (uint32_t i = viewCount; i-- > 0;)
         {
             const WindowHandle window = views[i].output.window;
             if (!views[i].output.target.isValid() && (!window.isValid() || window.index == MAIN_WINDOW_INDEX))
-                controlled = views[i].camera;
+                controlled = &views[i];
         }
-        graph.execute(controlled);
+        renderer.controlledView = controlled;
+        graph.execute(controlled != nullptr ? controlled->camera : CameraHandle{});
+        renderer.controlledView = nullptr;
     }
 
     void ViewGraph::build(const View *views, uint32_t viewCount)

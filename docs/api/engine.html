@@ -530,7 +530,8 @@ uint32_t count = 0;
 const rasm::InputEvent *events = engine.getInputEvents(count);
 for (uint32_t i = 0; i &lt; count; ++i)
     rasm::addCameraInputEvent(view.input, events[i], area, capture);
-rasm::updateCameraRig(view.rig, rasm::takeCameraInput(view.input, capture, engine.getDeltaTime()));
+rasm::CameraProjection projection = engine.getCameraProjection(view.camera);
+rasm::updateCameraRig(view.rig, projection, engine.takeCameraInput(view.input, view.rig, {.scene = scene, .camera = view.camera, .output = {.rect = rect, .window = window}}));
 engine.setCameraTransform(view.camera, view.rig.transform);</code></pre>
   </div>
 </div>

@@ -130,6 +130,7 @@ target_sources(rasm_renderer PRIVATE
     "renderer/shaderPack.cpp"
     "renderer/localShadows.cpp"
     "renderer/msaaResolve.cpp"
+    "renderer/cameraAim.cpp"
     "renderer/picking.cpp"
     "renderer/pointRaster.cpp"
     "renderer/glyphCull.cpp"

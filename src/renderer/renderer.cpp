@@ -60,6 +60,31 @@ namespace rasm
         }
     }
 
+    namespace
+    {
+        // The main window's camera input for a view that covers a part of it: the pointer and the pan are in the view's
+        // own NDC, as rasm/cameraInput.h gives them for the view's area. The orbit keeps the window's. The wheel zooms at
+        // the view's center when the pointer is not over it, or was not seen yet.
+        CameraInput toViewInput(const CameraInput &input, const Window &window, const ViewRect &rect, bool pointerSeen)
+        {
+            const InputArea area = getInputArea(window, rect);
+            if (rect == ViewRect{} || window.width == 0 || window.height == 0 || !(area.width > 0.0f) || !(area.height > 0.0f))
+                return input;
+            const glm::vec2 size(static_cast<float>(window.width), static_cast<float>(window.height));
+            const float perNdc = std::min(size.x, size.y);
+            const float scale = perNdc / std::min(area.width, area.height);
+            const glm::vec2 center(2.0f * area.x + area.width - size.x, size.y - 2.0f * area.y - area.height);
+            CameraInput result = input;
+            const glm::vec2 edge = glm::vec2(area.width, area.height) / std::min(area.width, area.height);
+            const glm::vec2 pointer = (input.pointer - center / perNdc) * scale;
+            result.pointer = pointerSeen && std::abs(pointer.x) <= edge.x && std::abs(pointer.y) <= edge.y ? pointer : glm::vec2(0.0f);
+            result.panStart = (input.panStart - center / perNdc) * scale;
+            result.panEnd = (input.panEnd - center / perNdc) * scale;
+            result.aspect = area.width / area.height;
+            return result;
+        }
+    }
+
     // Without SDL: the application's window, or offscreen images when it gives none.
     Renderer::Renderer(const RendererConfig &config) : Renderer(config, config.nativeWindow.type != NativeWindowType::NONE ? createNativePlatform() : createHeadlessPlatform()) {}
 
@@ -424,7 +449,7 @@ namespace rasm
         if (inputState->dumpGraph)
             graphDumpRequested = true;
 
-        cameraInput = takeCameraInput(inputState->camera, capture, deltaTime);
+        cameraInput = rasm::takeCameraInput(inputState->camera, capture, deltaTime);
     }
 
     void Renderer::addInputEvent(const InputEvent &event)
@@ -791,7 +816,16 @@ namespace rasm
         inputPolled = false;
         // An invalid handle is a frame with no camera to move; a dead one is an error.
         const bool controlled = camera.isValid() && (!isLive(camera) || registry.cameras[camera.index].rig.controller.type != CameraController::Type::NONE);
-        if (controlled)
+        if (controlled && isLive(camera))
+        {
+            if (camera != aimedCamera)
+                restartCameraInput(inputState->camera);
+            aimedCamera = camera;
+            CameraInput input = controlledView != nullptr ? toViewInput(cameraInput, windows[MAIN_WINDOW_INDEX], controlledView->output.rect, inputState->camera.pointerSeen) : cameraInput;
+            aimCameraInput(inputState->camera, registry.cameras[camera.index].rig, controlledView, camera, input);
+            updateCamera(camera, input);
+        }
+        else if (controlled)
             updateCamera(camera, cameraInput);
         // The engine's camera input grabs the mouse while it drags, and lets go of only the grab it took itself, so an
         // application's own grab is left alone, and a camera that stops being moved still gets the pointer back.
