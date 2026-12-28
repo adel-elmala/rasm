@@ -136,6 +136,9 @@ namespace
         // so its first step spawns along the way.
         std::vector<rasm::ParticleEmitterHandle> emitters;
         std::vector<rasm::DecalHandle> decals;
+        // What a test edits after its first frames: this material becomes these values.
+        rasm::MaterialHandle edited;
+        rasm::Material edit;
         rasm::ParticleEmitterHandle trail;
         glm::dvec3 trailStart = glm::dvec3(0.0);
         glm::dvec3 trailEnd = glm::dvec3(0.0);
@@ -1879,6 +1882,44 @@ namespace
         return true;
     }
 
+    // A duck whose texture is moved, turned and scaled: from its first frame on, or by an edit when it is already drawn, which
+    // takes its run from the shader of plain materials to the complete one (P60).
+    bool addScrolledDuck(rasm::Engine &engine, const Assets &assets, Content &content, bool later)
+    {
+        const rasm::MeshHandle duck = engine.loadMesh("models/obj/rubber_duck/rubber_duck.obj");
+        const rasm::TextureHandle albedo = engine.loadTexture("models/obj/rubber_duck/rubber_duck.jpg");
+        if (!duck.isValid() || !albedo.isValid())
+            return false;
+        std::vector<rasm::TextureHandle> textures = {albedo};
+        const rasm::MaterialHandle material = engine.createMaterial(rasm::MaterialType::PBR, textures);
+        rasm::Material values = engine.getMaterial(material);
+        values.textureTransforms[static_cast<uint32_t>(rasm::PbrSlot::ALBEDO)] = {.offset = glm::vec2(0.3f, 0.2f), .rotation = 0.6f, .scale = glm::vec2(1.5f)};
+        if (later)
+        {
+            content.edited = material;
+            content.edit = values;
+        }
+        else
+        {
+            engine.updateMaterial(material, values);
+        }
+        addEntity(engine, content, "duck", duck, material, makeTransform(glm::vec3(0.0f, 0.0f, -10.0f), 1.25f));
+        content.eye = glm::vec3(0.0f, 0.0f, -1.0f);
+        content.center = glm::vec3(0.0f, 0.0f, -10.0f);
+        content.fovY = 45.0f;
+        return addSunsetLight(engine, assets, content, 1.0f, glm::vec3(0.45f, -0.75f, -0.5f), 3.0f);
+    }
+
+    bool buildScrolledDuck(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return addScrolledDuck(engine, assets, content, false);
+    }
+
+    bool buildDuckScrolledLater(rasm::Engine &engine, const Assets &assets, Content &content)
+    {
+        return addScrolledDuck(engine, assets, content, true);
+    }
+
     // Example 04 draws no scene.
     bool buildNothing(rasm::Engine & /*engine*/, const Assets & /*assets*/, Content & /*content*/)
     {
@@ -2247,6 +2288,8 @@ namespace
         {.name = "morph",         .build = buildMorph, .d3d12Threshold = 16, .d3d12Fraction = 0.0081},
         {.name = "node_anim",     .build = buildNodeAnimation, .time = 0.3, .d3d12Threshold = 16, .d3d12Fraction = 0.002},
         {.name = "materials",     .build = buildMaterials, .d3d12Threshold = 16, .d3d12Fraction = 0.0078, .webgpuThreshold = 16, .webgpuFraction = 0.0081},
+        {.name = "material_scroll", .build = buildScrolledDuck, .threshold = 16, .fraction = 0.004},
+        {.name = "material_edit", .build = buildDuckScrolledLater, .threshold = 0, .fraction = 0.0, .sameAs = "material_scroll"},
         {.name = "views",         .build = buildViews,         .views = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0137},
         {.name = "views_window2", .build = buildViews,         .views = true, .secondWindow = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0147},
         {.name = "views_shadows", .build = buildViews,         .views = true, .viewShadows = true, .d3d12Threshold = 16, .d3d12Fraction = 0.0135},
@@ -2842,7 +2885,11 @@ namespace
         // Every load is in place before the first frame, so frame N looks the same on every run.
         engine.waitForLoads();
         for (uint32_t i = 0; i < test.frames; ++i)
+        {
+            if (i == 2 && content->edited.isValid())
+                engine.updateMaterial(content->edited, content->edit);
             frame();
+        }
         bool taken = false;
         if (test.exportTile > 0)
         {

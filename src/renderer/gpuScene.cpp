@@ -397,16 +397,6 @@ namespace rasm
             return static_cast<uint32_t>(alphaMode) * gfx::MAX_DRAW_RUNS + static_cast<uint32_t>(cullMode);
         }
 
-        // A material that uses only what rasm.slang keeps with RASM_PLAIN: PBR, each texture on the first UV set, no
-        // texture transform.
-        bool isPlain(const Material &material)
-        {
-            bool plain = material.type == MaterialType::PBR;
-            for (uint32_t slot = 0; slot < static_cast<uint32_t>(PbrSlot::COUNT); ++slot)
-                plain = plain && material.texCoords[slot] == 0 && isIdentity(material.textureTransforms[slot]);
-            return plain;
-        }
-
         // How a material's BLEND draws are drawn. A GLYPHS material's glyphs cannot be sorted, so they are weighted, and a
         // VECTOR material's layers keep their drawOrder, so they are sorted. Weighted and additive draws blend their
         // targets differently (independentBlend): without it they are sorted.
@@ -609,6 +599,18 @@ namespace rasm
 
     // The planes of clip space (-w <= x, y <= w and 0 <= z <= w) are sums of rows of projection * view, in world space.
     // The infinite far plane of reversed-Z comes out as (0, 0, 0, nearZ), which every sphere passes.
+    bool isPlain(const Material &material)
+    {
+        if (material.type != MaterialType::PBR)
+            return false;
+        for (uint32_t slot = 0; slot < static_cast<uint32_t>(PbrSlot::COUNT); ++slot)
+        {
+            if (material.texCoords[slot] != 0 || !isIdentity(material.textureTransforms[slot]))
+                return false;
+        }
+        return true;
+    }
+
     void getFrustumPlanes(const glm::mat4 &viewProjection, glm::vec4 planes[6])
     {
         const glm::mat4 rows = glm::transpose(viewProjection);
