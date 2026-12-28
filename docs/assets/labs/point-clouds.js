@@ -22,11 +22,13 @@ RasmLab.register("prefix-order", function (lab) {
     const SIDE = 300;
     const CELLS = 8;
     const svg = lab.svg(W, H, "A square chunk of 1024 points. The first k points of the chosen order are drawn full, the others faint, over an 8 by 8 grid whose empty cells are marked.");
-    const order = lab.choice({ label: "Order", options: [{ value: "rows", label: "as scanned (rows)" }, { value: "random", label: "random shuffle" }, { value: "morton", label: "Morton, bit-reversed" }], value: "morton" });
-    const count = lab.slider({ label: "Points drawn (the prefix k)", min: 16, max: N, step: 1, value: 96 });
+    const order = lab.choice({ label: "Order", options: [{ value: "rows", label: "as scanned (rows)" }, { value: "random", label: "random shuffle" }, { value: "morton", label: "Morton, bit-reversed" }], value: "rows" });
+    const count = lab.slider({ label: "Points drawn (the prefix k)", min: 16, max: N, step: 1, value: 64 });
     const emptyOut = lab.readout("empty cells of 64");
     const shareOut = lab.readout("share of the chunk drawn");
     const note = lab.note();
+    const taskFew = lab.task("Leave no cell empty with only 64 points.");
+    const taskRandom = lab.task("Do the same with the random shuffle. How many points does it take?");
 
     // Points on a jittered grid, written row by row, as a scan line would.
     const random = makePointRandom(7);
@@ -109,87 +111,123 @@ RasmLab.register("prefix-order", function (lab) {
             note.set("A prefix shorter than 64 points cannot fill 64 cells; from 64 points on this order leaves none empty.", "ok");
         else
             note.set(order.value === "rows" ? "The prefix is the first rows only: the rest of the chunk is missing." : "Random points clump and leave holes, even when there are many more points than cells.", "bad");
+        taskFew.reach(empty === 0 && k === 64);
+        taskRandom.reach(order.value === "random" && empty === 0);
     });
 });
 
-// How many points a chunk keeps: k = density * D^2 / area, with D the chunk's sphere on screen and area pi / 4 of a
-// round point's square, at most the chunk's points. The canvas draws a 200 x 200 pixel window of a flat chunk seen from
-// above, at its real pixel size, with that many points per area, and counts the pixels no point covers: with one sample
-// a pixel's centre, with 4x MSAA any of its four samples.
+// How many points a chunk keeps, for a flat chunk of 32 x 32 m seen from above: k = density * D^2 / area, with D the
+// chunk's sphere on screen (measured at its point nearest the camera) and area pi / 4 of a point's square, at most the
+// chunk's points. The canvas draws the chunk's first k points in the page's order (Morton, bit-reversed) at their real
+// pixels: a point of 2 pixels takes the pixels whose centre its square holds. The page's worked example uses the start
+// values (200 m, density 2), so its numbers change with them.
 RasmLab.register("point-density", function (lab) {
     const W = 760;
-    const H = 260;
-    const WINDOW = 200;
-    const TOTAL = 65536;
-    const ctx = lab.canvas(W, H, "A 200 by 200 pixel window of a flat chunk seen from above, drawn with as many points as the density rule keeps, and the pixels left empty.");
-    const distance = lab.slider({ label: "Chunk on screen (its sphere's diameter D, pixels)", min: 40, max: 1600, step: 10, value: 300 });
-    const density = lab.choice({ label: "density", options: ["0.5", "1", "2", "4"], value: "2" });
-    const samples = lab.choice({ label: "Samples per pixel", options: [{ value: "1", label: "1" }, { value: "4", label: "4 (MSAA)" }], value: "4" });
-    const keptOut = lab.readout("points the chunk draws");
-    const holesOut = lab.readout("empty pixels");
-    const note = lab.note();
+    const H = 330;
+    const VIEW = 160;       // the canvas shows at most this many of the screen's pixels a side
+    const ZOOM = 2;         // each drawn this large
+    const SIDE = 256;
+    const TOTAL = SIDE * SIDE;
+    const CHUNK = 32;
+    const RADIUS = CHUNK * Math.SQRT2 / 2;
+    const PIXELS_PER_METRE = 1080 / (2 * Math.tan(Math.PI / 6));    // at 1 m, a window 1080 high with 60 degrees
     const SIZE = 2;
+    const ctx = lab.canvas(W, H, "A flat square chunk of points seen from above, drawn with as many points as the density rule keeps. Pixels of the chunk that no point covers are marked.");
+    const distance = lab.slider({ label: "Camera to the chunk's centre", min: 40, max: 600, step: 10, value: 200, format: function (v) { return v + " m"; } });
+    const density = lab.choice({ label: "Density", options: ["0.5", "1", "2", "4"], value: "2" });
+    const diameterOut = lab.readout("D, the chunk's sphere on screen");
+    const keptOut = lab.readout("points the chunk draws, of 65 536");
+    const holesOut = lab.readout("of its pixels are empty");
+    const note = lab.note();
+    const taskLow = lab.task("Move to 400 m and find the lowest density that leaves no hole.");
+    const taskSparse = lab.task("Open holes that no density can close.");
+
+    const random = makePointRandom(7);
+    const xs = new Float64Array(TOTAL);
+    const ys = new Float64Array(TOTAL);
+    const codes = new Float64Array(TOTAL);
+    function spread(v) {
+        let result = 0;
+        for (let i = 0; i < 16; ++i)
+            result += ((v >> i) & 1) * Math.pow(4, i);
+        return result;
+    }
+    for (let i = 0; i < TOTAL; ++i) {
+        xs[i] = (i % SIDE + random()) / SIDE;
+        ys[i] = (Math.floor(i / SIDE) + random()) / SIDE;
+        codes[i] = spread(Math.round(xs[i] * 65535)) + 2 * spread(Math.round(ys[i] * 65535));
+    }
+    const sorted = new Uint32Array(TOTAL).map(function (value, i) { return i; });
+    sorted.sort(function (a, b) { return codes[a] - codes[b]; });
+    const order = new Uint32Array(TOTAL);
+    for (let i = 0; i < TOTAL; ++i) {
+        let reversed = 0;
+        for (let bit = 0; bit < 16; ++bit)
+            reversed |= ((i >> bit) & 1) << (15 - bit);
+        order[i] = sorted[reversed];
+    }
 
     lab.draw(function () {
-        const D = distance.value;
-        const area = 0.785398 * SIZE * SIZE;
-        const offsets = samples.value === "4" ? [[0.375, 0.125], [0.875, 0.375], [0.125, 0.625], [0.625, 0.875]] : [[0.5, 0.5]];
-        const kept = Math.min(TOTAL, Math.max(1, Math.ceil(parseFloat(density.value) * D * D / area)));
-        // A flat square chunk fills (D / sqrt 2)^2 pixels: its points per pixel, and so per window.
-        const perPixel = kept / (D * D / 2);
-        const inWindow = Math.round(perPixel * WINDOW * WINDOW);
-        const covered = new Uint8Array(WINDOW * WINDOW);
-        const random = makePointRandom(3);
-        for (let i = 0; i < inWindow; ++i) {
-            const cx = random() * WINDOW;
-            const cy = random() * WINDOW;
-            for (let y = Math.floor(cy - 1); y <= Math.floor(cy + 1); ++y) {
-                for (let x = Math.floor(cx - 1); x <= Math.floor(cx + 1); ++x) {
-                    if (x < 0 || y < 0 || x >= WINDOW || y >= WINDOW)
-                        continue;
-                    for (const offset of offsets) {
-                        const dx = x + offset[0] - cx;
-                        const dy = y + offset[1] - cy;
-                        if (dx * dx + dy * dy <= 1)
-                            covered[y * WINDOW + x] = 1;
-                    }
-                }
-            }
+        const D = 2 * RADIUS * PIXELS_PER_METRE / (distance.value - RADIUS);
+        const wanted = Math.ceil(parseFloat(density.value) * D * D / (0.785398 * SIZE * SIZE));
+        const kept = Math.min(TOTAL, Math.max(1, wanted));
+        const side = CHUNK * PIXELS_PER_METRE / distance.value;
+        const covered = new Uint16Array(VIEW * VIEW);     // how many points wrote the pixel
+        for (let i = 0; i < kept; ++i) {
+            const cx = (xs[order[i]] - 0.5) * side + VIEW / 2;
+            const cy = (ys[order[i]] - 0.5) * side + VIEW / 2;
+            for (let y = Math.ceil(cy - SIZE / 2 - 0.5); y <= cy + SIZE / 2 - 0.5; ++y)
+                for (let x = Math.ceil(cx - SIZE / 2 - 0.5); x <= cx + SIZE / 2 - 0.5; ++x)
+                    if (x >= 0 && y >= 0 && x < VIEW && y < VIEW)
+                        ++covered[y * VIEW + x];
         }
-        let empty = 0;
-        for (let i = 0; i < covered.length; ++i)
-            empty += covered[i] ? 0 : 1;
         ctx.fillStyle = lab.css("--bg-soft");
         ctx.fillRect(0, 0, W, H);
-        const scale = 1.2;
-        const ox = (W - WINDOW * scale) / 2;
-        const oy = (H - WINDOW * scale) / 2;
+        const left = (W - VIEW * ZOOM) / 2;
+        const top = (H - VIEW * ZOOM) / 2;
         const fill = lab.css("--gpu");
         const hole = lab.css("--bad");
-        for (let y = 0; y < WINDOW; ++y) {
-            for (let x = 0; x < WINDOW; ++x) {
-                ctx.fillStyle = covered[y * WINDOW + x] ? fill : hole;
-                ctx.fillRect(ox + x * scale, oy + y * scale, scale + 0.05, scale + 0.05);
+        let pixels = 0;
+        let empty = 0;
+        for (let y = 0; y < VIEW; ++y) {
+            for (let x = 0; x < VIEW; ++x) {
+                if (Math.max(Math.abs(x + 0.5 - VIEW / 2), Math.abs(y + 0.5 - VIEW / 2)) > side / 2)
+                    continue;
+                ++pixels;
+                empty += covered[y * VIEW + x] ? 0 : 1;
+                ctx.fillStyle = covered[y * VIEW + x] ? fill : hole;
+                ctx.globalAlpha = covered[y * VIEW + x] ? Math.min(1, 0.3 + 0.07 * covered[y * VIEW + x]) : 1;
+                ctx.fillRect(left + x * ZOOM, top + y * ZOOM, ZOOM, ZOOM);
             }
         }
-        const share = 100 * empty / covered.length;
-        keptOut.set(kept.toLocaleString("en-US") + (kept === TOTAL ? " (all)" : ""));
-        holesOut.set(share.toFixed(1) + " %", share < 0.5 ? "ok" : "bad");
-        if (kept === TOTAL && share >= 0.5)
-            note.set("Every point is drawn and holes remain: the data is too sparse for 2-pixel points this close. Bigger points fill it.", "bad");
-        else if (share < 0.5)
-            note.set("The points cover the chunk: fewer would leave holes, more would cost time and add nothing.", "ok");
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = lab.css("--fg-soft");
+        ctx.font = "13px " + lab.css("--sans");
+        ctx.fillText(side <= VIEW ? "the whole chunk:" : "the middle of the chunk:", 20, 30);
+        ctx.fillText(Math.min(VIEW, Math.round(side)) + " × " + Math.min(VIEW, Math.round(side)) + " pixels of the screen", 20, 50);
+        const all = kept === TOTAL;
+        const share = 100 * empty / pixels;
+        diameterOut.set(D.toFixed(0) + " px");
+        keptOut.set(kept.toLocaleString("en-US").replace(/,/g, "\u00a0") + (all ? " (all)" : ""));
+        holesOut.set(share.toFixed(share > 0 && share < 0.1 ? 2 : 1) + " %", empty === 0 ? "ok" : "bad");
+        if (empty === 0 && all)
+            note.set("Every point is drawn, and they cover the chunk.", "ok");
+        else if (empty === 0)
+            note.set("The first points cover the chunk. The others would cost time and change nothing.", "ok");
+        else if (all)
+            note.set("Every point is drawn and holes remain: the scan is too sparse for points of 2 pixels this close. Only bigger points can fill it.", "bad");
         else
-            note.set("Too few points for this size on screen: raise the density to fill the holes.", "bad");
+            note.set("Holes: the chunk draws too few points for its size on screen. Raise the density.", "bad");
+        taskLow.reach(distance.value === 400 && empty === 0 && density.value === "2");
+        taskSparse.reach(wanted >= TOTAL && share >= 1);
     });
 });
 
-// The compute path on a 12 x 8 pixel patch: each point writes the pixels whose centre its shape holds (a square, or
-// from 3 pixels a disc; the centre snapped to 1/256 of a pixel, as the rasterizer snaps a triangle's corners), with a
-// 64-bit max of depth << 32 | id,
-// so the nearest point wins whatever the order the threads ran in, and the higher id on a tie, as a later triangle
-// would. The picked point also shows its triangle (corners -1, -1; 3, -1; -1, 3 of its square): the pixel stage keeps
-// the same pixels, so the two paths draw the same picture.
+// The compute path on a 12 x 8 pixel patch: each point writes the pixels whose centre its square holds (its own centre
+// snapped to 1/256 of a pixel, as the rasterizer snaps a triangle's corners), with a 64-bit max of depth << 32 | id, so
+// the nearest point wins whatever the order the threads ran in, and the higher id on a tie, as a later triangle would.
+// The clicked point also shows its triangle (corners -1, -1; 3, -1; -1, 3 of its square): the pixel stage keeps the
+// same pixels, so the two paths draw the same picture.
 RasmLab.register("compute-raster", function (lab) {
     const W = 760;
     const H = 330;
@@ -200,40 +238,26 @@ RasmLab.register("compute-raster", function (lab) {
     const top = 20;
     const svg = lab.svg(W, H, "A patch of 12 by 8 pixels. Seven points, each with a depth and an id, write the pixels whose centre lies in their square with a 64-bit max. Each pixel shows the id of the point that won it.");
     const size = lab.slider({ label: "Point size (pixels)", min: 1, max: 8, step: 0.25, value: 2, format: function (v) { return v.toFixed(2); } });
-    const shape = lab.choice({ label: "Shape", options: [{ value: "square", label: "square" }, { value: "round", label: "round" }], value: "square" });
     const written = lab.slider({ label: "Points written so far", min: 0, max: 7, step: 1, value: 7 });
-    const order = lab.choice({ label: "Order the threads ran in", options: [{ value: "id", label: "by id" }, { value: "reversed", label: "reversed" }, { value: "shuffled", label: "shuffled" }], value: "shuffled" });
-    const picked = lab.slider({ label: "Show the triangle of point", min: 0, max: 6, step: 1, value: 3 });
-    const touchedOut = lab.readout("pixel writes (atomics)");
-    const sameOut = lab.readout("same as by triangles");
+    const order = lab.choice({ label: "Order of the threads", options: [{ value: "id", label: "by id" }, { value: "reversed", label: "reversed" }, { value: "shuffled", label: "shuffled" }], value: "shuffled" });
+    const touchedOut = lab.readout("pixel writes, for 96 pixels");
+    const sameOut = lab.readout("same picture as by triangles");
     const note = lab.note();
+    const taskHide = lab.task("Write all 7 points so that the farthest one, point 2, wins no pixel at all.");
+    const taskOverdraw = lab.task("Make the points write more pixels than the patch has (96). This is why big points are slow by compute.");
+    let picked = 3;
 
-    // The points: a centre in pixels, a depth (reversed-Z: nearer is larger) and an id.
+    // The points: a centre in pixels, a depth (reversed-Z: nearer is larger). Their index is their id.
     const points = [
         { x: 2.3, y: 2.6, depth: 0.40 }, { x: 3.1, y: 3.2, depth: 0.55 }, { x: 5.6, y: 4.1, depth: 0.30 }, { x: 6.2, y: 4.7, depth: 0.62 },
-        { x: 8.5, y: 2.5, depth: 0.48 }, { x: 8.9, y: 3.0, depth: 0.48 }, { x: 4.4, y: 6.3, depth: 0.35 },
+        { x: 8.4, y: 2.4, depth: 0.48 }, { x: 8.9, y: 3.0, depth: 0.48 }, { x: 4.4, y: 6.3, depth: 0.35 },
     ];
     const orders = { id: [0, 1, 2, 3, 4, 5, 6], reversed: [6, 5, 4, 3, 2, 1, 0], shuffled: [3, 0, 5, 2, 6, 4, 1] };
-    const hues = ["--gpu", "--cpu", "--mem", "--shader", "--ok", "--accent", "--bad"];
+    const hues = ["gpu", "cpu", "mem", "shader", "ok", "accent", "bad"];
 
-    // The shape a point of d pixels is cut to (getPointShape): a square under 3 pixels, else its style's.
-    function isRound(d) {
-        return shape.value === "round" && d >= 3;
-    }
-    // Whether the pixel (x, y)'s centre is in the point's shape, edges included, around its centre snapped to 1/256.
-    // The triangle's rasterizer leaves out a centre on its bottom side, which is the square's (the top-left rule).
-    function covers(p, d, x, y, triangle) {
-        const cx = Math.round(p.x * 256) / 256;
-        const cy = Math.round(p.y * 256) / 256;
-        const dx = (x + 0.5 - cx) / (d / 2);
-        const dy = (y + 0.5 - cy) / (d / 2);
-        if (triangle && dy >= 1)
-            return false;
-        return isRound(d) ? dx * dx + dy * dy <= 1 : Math.abs(dx) <= 1 && Math.abs(dy) <= 1;
-    }
     // The pixels the compute path writes for a point of diameter d (rasterPoint): x from ceil(c - d/2 - 0.5) to
-    // floor(c + d/2 - 0.5), at most ceil(d) + 1 columns and ceil(d) rows (a centre on the bottom side is left out, as
-    // by the triangle), and of those a round point's centres in its disc.
+    // floor(c + d/2 - 0.5), at most ceil(d) + 1 columns and ceil(d) rows: a centre on the bottom side is left out, as by
+    // the triangle.
     function pixelsOf(p, d) {
         const cx = Math.round(p.x * 256) / 256;
         const cy = Math.round(p.y * 256) / 256;
@@ -244,23 +268,25 @@ RasmLab.register("compute-raster", function (lab) {
         const y1 = Math.min(Math.floor(cy + d / 2 - 0.5), y0 + Math.ceil(d) - 1);
         for (let y = y0; y <= y1; ++y)
             for (let x = x0; x <= x1; ++x)
-                if (x >= 0 && y >= 0 && x < COLS && y < ROWS && covers(p, d, x, y, false))
+                if (x >= 0 && y >= 0 && x < COLS && y < ROWS)
                     list.push([x, y]);
         return list;
     }
-    // The triangle path: every pixel its triangle covers runs the fragment test at its centre (the point's shape, edges
-    // included), then the depth test with GREATER_OR_EQUAL, drawn in id order.
+    // The triangle path: every pixel its triangle covers runs the fragment test at its centre (the point's square, edges
+    // included, but not a centre on the triangle's bottom side: the top-left rule), then the depth test with
+    // GREATER_OR_EQUAL, drawn in id order.
     function byTriangles(d) {
         const winner = new Array(COLS * ROWS).fill(-1);
         for (let i = 0; i < points.length; ++i) {
+            const cx = Math.round(points[i].x * 256) / 256;
+            const cy = Math.round(points[i].y * 256) / 256;
             for (let c = 0; c < COLS * ROWS; ++c) {
-                const x = c % COLS;
-                const y = Math.floor(c / COLS);
-                if (!covers(points[i], d, x, y, true))
+                const dx = (c % COLS + 0.5 - cx) / (d / 2);
+                const dy = (Math.floor(c / COLS) + 0.5 - cy) / (d / 2);
+                if (Math.abs(dx) > 1 || dy < -1 || dy >= 1)
                     continue;
-                const w = winner[y * COLS + x];
-                if (w < 0 || points[i].depth >= points[w].depth)
-                    winner[y * COLS + x] = i;
+                if (winner[c] < 0 || points[i].depth >= points[winner[c]].depth)
+                    winner[c] = i;
             }
         }
         return winner;
@@ -276,11 +302,16 @@ RasmLab.register("compute-raster", function (lab) {
     }
     const triangle = lab.el(svg, "path", { class: "hot" });
     const square = lab.el(svg, "rect", { class: "arrow dashed nofill" });
-    const dots = points.map(function (p) { return lab.el(svg, "circle", { cx: left + p.x * CELL, cy: top + p.y * CELL, r: 4 }); });
+    const dots = points.map(function (p, i) {
+        const dot = lab.el(svg, "circle", { cx: left + p.x * CELL, cy: top + p.y * CELL, r: 6 });
+        lab.clickable(dot, "Show the triangle of point " + i, function () { picked = i; });
+        return dot;
+    });
     const legendX = left + COLS * CELL + 24;
     lab.el(svg, "text", { x: legendX, y: top + 12, class: "small title", text: "point" });
-    lab.el(svg, "text", { x: legendX + 60, y: top + 12, class: "small title", text: "depth" });
+    lab.el(svg, "text", { x: legendX + 60, y: top + 12, class: "small title", text: "depth (larger is nearer)" });
     const rows = points.map(function (p, i) {
+        lab.el(svg, "rect", { x: legendX + 14, y: top + 25 + i * 20, width: 11, height: 11, class: hues[i] });
         lab.el(svg, "text", { x: legendX + 60, y: top + 34 + i * 20, class: "small mono", text: p.depth.toFixed(2) });
         return lab.el(svg, "text", { x: legendX, y: top + 34 + i * 20, class: "small mono", text: String(i) });
     });
@@ -291,6 +322,7 @@ RasmLab.register("compute-raster", function (lab) {
         const d = size.value;
         const list = orders[order.value];
         const k = Math.round(written.value);
+        const all = k === points.length;
         const word = new Array(COLS * ROWS).fill(-1);
         let touched = 0;
         for (let n = 0; n < k; ++n) {
@@ -306,29 +338,31 @@ RasmLab.register("compute-raster", function (lab) {
         let same = true;
         for (let c = 0; c < COLS * ROWS; ++c) {
             const w = word[c];
-            lab.set(cells[c], { class: w < 0 ? "paper" : "paper o-75", style: w < 0 ? null : "fill: var(" + hues[w] + ")" });
+            lab.set(cells[c], { class: w < 0 ? "paper" : hues[w] });
             lab.set(labels[c], { text: w < 0 ? "" : String(w) });
-            if (k === points.length && w !== reference[c])
+            if (w !== reference[c])
                 same = false;
         }
         points.forEach(function (p, i) {
             const done = list.indexOf(i) < k;
-            lab.set(dots[i], { style: "fill: var(" + hues[i] + ")", class: done ? "solid" : "o-25" });
+            lab.set(dots[i], { class: hues[i] + " pick" + (done ? "" : " o-25") });
             lab.set(rows[i], { class: done ? "small mono" : "small mono t-faint" });
         });
-        const p = points[Math.round(picked.value)];
+        const p = points[picked];
         const r = d / 2 * CELL;
         const cx = left + p.x * CELL;
         const cy = top + p.y * CELL;
-        lab.set(square, { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r, rx: isRound(d) ? r : 0 });
+        lab.set(square, { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r });
         lab.set(triangle, { d: "M" + (cx - r) + "," + (cy + r) + " L" + (cx + 3 * r) + "," + (cy + r) + " L" + (cx - r) + "," + (cy - 3 * r) + " Z" });
         touchedOut.set(String(touched));
-        sameOut.set(k === points.length ? (same ? "yes" : "no") : "–", same ? "ok" : "bad");
-        if (k < points.length)
-            note.set("Each thread writes its point's pixels with one atomic each, in any order; " + (points.length - k) + " points are still to run.", "");
+        sameOut.set(all ? (same ? "yes" : "no") : "–", same ? "ok" : "bad");
+        if (!all)
+            note.set("Each thread writes its point's pixels with one atomic each. Points still to run: " + (points.length - k) + ".", "");
         else if (order.value !== "id")
-            note.set("Run in another order, the pixels end the same: the max keeps the nearest point, and the higher id on a tie (points 4 and 5).", "ok");
+            note.set("Another order, the same picture: the max keeps the nearest point, and the higher id on a tie (points 4 and 5).", "ok");
         else
-            note.set("Every pixel holds the nearest point: the same pixels the points' triangles cover, cut to their shapes.", "ok");
+            note.set("Every pixel holds the nearest point: the same pixels that the triangles cover, cut to their squares.", "ok");
+        taskHide.reach(all && word.indexOf(2) < 0);
+        taskOverdraw.reach(touched > COLS * ROWS);
     });
 });

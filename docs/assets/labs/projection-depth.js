@@ -23,6 +23,8 @@ RasmLab.register("depth-range", function (lab) {
     const reversedOut = lab.readout("reversed depth at D");
     const shareOut = lab.readout("of the depth range, for everything past D");
     const note = lab.note();
+    const taskHalf = lab.task("Keep near at 0.10. Find the distance D that cuts the depth range in half.");
+    const taskShare = lab.task("Put D back at 10.0 and far at 1000. Give everything past D at least 5% of the range.");
 
     const X0 = 60;
     const X1 = 720;
@@ -82,6 +84,9 @@ RasmLab.register("depth-range", function (lab) {
         lab.set(beforeText, { text: `near to D, ${projectionDepthDistance(d - n)} units: ${(100 - share).toFixed(share < 0.1 ? 3 : 1)}% of the range` });
         lab.set(afterText, { text: `D to far, ${projectionDepthDistance(f - d)} units: ${shareText}%` });
 
+        taskHalf.reach(Math.abs(n - 0.1) < 0.001 && Math.abs(standard - 0.5) < 0.02);
+        taskShare.reach(Math.abs(d - 10) < 0.01 && Math.abs(f - 1000) < 0.1 && share >= 5);
+
         standardOut.set(standard.toFixed(6));
         reversedOut.set(reversed.toFixed(6));
         shareOut.set(`${shareText}%`, share < 5 && f - d > d - n ? "bad" : "");
@@ -103,6 +108,9 @@ RasmLab.register("z-fight", function (lab) {
     const reversedOut = lab.readout("floats apart, reversed depth");
     const stepOut = lab.readout("smallest step standard depth can store at D");
     const note = lab.note();
+    const taskNear = lab.task("Leave the surfaces at 900 with their gap of 0.3. Get them 3 or more floats apart in standard depth.");
+    const taskCloser = lab.task("Put near back at 0.10. How close must the surfaces come for 5 or more floats, with the same gap?");
+    const taskReversed = lab.task("Set the gap to 0.001 and look for the worst case of reversed depth: fewer than 40 floats apart. It never gets to 0.");
 
     const FAR = 1000;
     const TICK0 = 150;
@@ -191,6 +199,10 @@ RasmLab.register("z-fight", function (lab) {
         const floatGap = floatAt(at + 1) - floatAt(at);
         const slope = FAR * n / (d * d * (FAR - n));
         const step = floatGap / slope;
+        taskNear.reach(d === 900 && g === 0.3 && s >= 3);
+        taskCloser.reach(Math.abs(n - 0.1) < 0.001 && g === 0.3 && s >= 5);
+        taskReversed.reach(g === 0.001 && r < 40);
+
         standardOut.set(s.toLocaleString("en-US"), s === 0 ? "bad" : "ok");
         reversedOut.set(r.toLocaleString("en-US"), r === 0 ? "bad" : "ok");
         stepOut.set(step >= 0.01 ? step.toFixed(2) : step.toExponential(1).replace("e-", " × 10^−"), step > g ? "bad" : "");

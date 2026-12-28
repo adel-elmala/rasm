@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Projection and Depth · RASM</title>
 <meta name="description" content="How perspective and orthographic projection matrices are built, what the divide by w does, why depth precision is poor far away, and how reversed-Z with a float depth buffer and an infinite far plane fixes it. Then how RASM does it.">
-<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/renderer.h src/scene/camera.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanDevice.cpp src/renderer/gpuScene.cpp src/renderer/renderer.cpp src/CMakeLists.txt shaders/lib/occlusionCulling.slang shaders/passes/hiz.slang shaders/passes/statsOverlay.slang tests/cameraTests.cpp">
+<meta name="rasm-sources" content="include/rasm/camera.h include/rasm/renderer.h src/scene/camera.cpp src/core/utils.cpp src/rhi/vulkan/vulkanCommandBuffer.cpp src/rhi/vulkan/vulkanDevice.cpp src/renderer/gpuScene.cpp src/renderer/renderer.cpp src/CMakeLists.txt shaders/lib/occlusionCulling.slang shaders/passes/hiz.slang shaders/passes/statsOverlay.slang tests/cameraTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
 <script defer src="../assets/site.js"></script>
@@ -33,6 +33,11 @@
 <p class="eyebrow">Drawing</p>
 <h1>Projection and reversed-Z depth</h1>
 <p class="lead">The projection matrix turns the 3D view into a flat image, and it decides the depth value of every pixel. This page derives the perspective and orthographic matrices, explains why the usual depth mapping loses precision far away, and shows how <b>reversed-Z</b> fixes it. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a matrix make far things small, and why do surfaces far away flicker through each other?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (view space, clip space and the divide by <var>w</var>). A <i>depth buffer</i> is an image that keeps, for each pixel, how far the nearest surface is, so that nearer things hide farther ones.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -170,23 +175,7 @@ w_c = −z = D        then   NDC = (x_c, y_c, z_c) / w_c</code></pre>
 
 <h2 id="depth-row"><span class="n">3</span>The depth row</h2>
 
-<p>The third row, (0, 0, <var>A</var>, <var>B</var>), makes the depth. After the divide:</p>
-
-<pre><code class="lang-text">depth = z_c / w_c = (A · z + B) / D = −A + B / D        (z = −D)</code></pre>
-
-<p>So depth is a straight line in <b>1/<var>D</var></b>, not in <var>D</var>. That is on purpose: 1/<var>D</var> is linear across a triangle on screen, so the GPU can interpolate depth with no divide per pixel, and compress depth tiles well. Two conditions fix <var>A</var> and <var>B</var>: the depth at the near plane <var>n</var> and at the far plane <var>f</var>.</p>
-
-<div class="table-wrap">
-<table>
-  <tr><th>Convention</th><th>near → , far →</th><th><var>A</var></th><th><var>B</var></th><th>depth at distance <var>D</var></th></tr>
-  <tr><td>OpenGL</td><td>−1, +1</td><td>−(<var>f</var> + <var>n</var>) / (<var>f</var> − <var>n</var>)</td><td>−2<var>fn</var> / (<var>f</var> − <var>n</var>)</td><td>(<var>f</var> + <var>n</var> − 2<var>fn</var>/<var>D</var>) / (<var>f</var> − <var>n</var>)</td></tr>
-  <tr><td>Standard 0..1 (Direct3D, Vulkan, Metal)</td><td>0, 1</td><td>−<var>f</var> / (<var>f</var> − <var>n</var>)</td><td>−<var>fn</var> / (<var>f</var> − <var>n</var>)</td><td><var>f</var> (<var>D</var> − <var>n</var>) / (<var>D</var> (<var>f</var> − <var>n</var>))</td></tr>
-  <tr><td>Reversed 0..1</td><td>1, 0</td><td><var>n</var> / (<var>f</var> − <var>n</var>)</td><td><var>fn</var> / (<var>f</var> − <var>n</var>)</td><td><var>n</var> (<var>f</var> − <var>D</var>) / (<var>D</var> (<var>f</var> − <var>n</var>))</td></tr>
-  <tr><td>Reversed, infinite far</td><td>1, 0 (never reached)</td><td>0</td><td><var>n</var></td><td><var>n</var> / <var>D</var></td></tr>
-</table>
-</div>
-
-<p>The reversed row is the standard row with <var>n</var> and <var>f</var> swapped. So any library that builds a standard 0..1 matrix builds a reversed one when you pass the far distance as "near" and the near distance as "far".</p>
+<p>The third row, (0, 0, <var>A</var>, <var>B</var>), makes the depth. Here is the depth that each distance gets, in the two common forms: <b>standard</b>, where near is 0 and far is 1, and <b>reversed</b>, the other way round.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 290" role="img" aria-label="Depth against distance on a log scale from 0.1 to 1000, near 0.1 and far 1000. The standard curve reaches 0.5 at distance 0.2 and 0.9 at distance 1; everything past distance 10 is above 0.99. The reversed curve is its mirror: 0.5 at 0.2, 0.1 at 1, 0.01 at 10.">
@@ -214,8 +203,26 @@ w_c = −z = D        then   NDC = (x_c, y_c, z_c) / w_c</code></pre>
     <text x="250" y="222" class="small t-hot">reversed: 1 → 0.100</text>
     <text x="400" y="236" class="small t-hot">10 → 0.010, then 0.001, 0</text>
   </svg>
-  <figcaption>On paper the two curves are mirror images and carry the same information. The difference appears only when the numbers are stored in a float (next section).</figcaption>
+  <figcaption>On paper the two curves are mirror images and carry the same information. The difference appears only when the numbers are stored in a float (section 5).</figcaption>
 </figure>
+
+<p>Why these curves? After the divide by <var>w</var>, the row gives</p>
+
+<pre><code class="lang-text">depth = z_c / w_c = (A · z + B) / D = −A + B / D        (z = −D)</code></pre>
+
+<p>So depth is a straight line in <b>1/<var>D</var></b>, not in <var>D</var>. That is on purpose: 1/<var>D</var> is linear across a triangle on screen, so the GPU can interpolate depth with no divide per pixel, and compress depth tiles well. Two conditions fix <var>A</var> and <var>B</var>: the depth at the near plane <var>n</var> and at the far plane <var>f</var>.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Convention</th><th>near, far</th><th><var>A</var></th><th><var>B</var></th><th>depth at distance <var>D</var></th></tr>
+  <tr><td>OpenGL</td><td>−1, +1</td><td>−(<var>f</var> + <var>n</var>) / (<var>f</var> − <var>n</var>)</td><td>−2<var>fn</var> / (<var>f</var> − <var>n</var>)</td><td>(<var>f</var> + <var>n</var> − 2<var>fn</var>/<var>D</var>) / (<var>f</var> − <var>n</var>)</td></tr>
+  <tr><td>Standard 0..1 (Direct3D, Vulkan, Metal, WebGPU)</td><td>0, 1</td><td>−<var>f</var> / (<var>f</var> − <var>n</var>)</td><td>−<var>fn</var> / (<var>f</var> − <var>n</var>)</td><td><var>f</var> (<var>D</var> − <var>n</var>) / (<var>D</var> (<var>f</var> − <var>n</var>))</td></tr>
+  <tr><td>Reversed 0..1</td><td>1, 0</td><td><var>n</var> / (<var>f</var> − <var>n</var>)</td><td><var>fn</var> / (<var>f</var> − <var>n</var>)</td><td><var>n</var> (<var>f</var> − <var>D</var>) / (<var>D</var> (<var>f</var> − <var>n</var>))</td></tr>
+  <tr><td>Reversed, infinite far</td><td>1, 0 (never reached)</td><td>0</td><td><var>n</var></td><td><var>n</var> / <var>D</var></td></tr>
+</table>
+</div>
+
+<p>The reversed row is the standard row with <var>n</var> and <var>f</var> swapped. So any library that builds a standard 0..1 matrix builds a reversed one when you pass the far distance as "near" and the near distance as "far".</p>
 
 <p>Read the standard curve as a bar, and the problem shows: most of the depth range goes to the first few meters.</p>
 
@@ -252,7 +259,7 @@ w_c = −z = D        then   NDC = (x_c, y_c, z_c) / w_c</code></pre>
 </div>
 
 <figure class="lab" data-lab="depth-range" data-title="Who gets the depth range">
-  <figcaption>Move the far plane: almost nothing changes. Then move the near plane from 0.1 out to 1: the part for everything past <var>D</var> grows ten times.</figcaption>
+  <figcaption>Move the far plane first: almost nothing changes. The start values, 0.1, 1000 and 10, are those of the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <h2 id="orthographic"><span class="n">4</span>Orthographic projection</h2>
@@ -305,7 +312,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
 <p>Now put the standard depth curve on this number line. Every distance past a few times the near plane maps into the last band, [0.5, 1), and most of them into its very top end:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="A log-scale number line from 2 to the minus 14 up to 1, cut into 14 bands. Each band holds the same number of floats, 2 to the 23. Standard depth puts distances 1, 10, 100 and 1000 all in the last band, within a few pixels. Reversed depth puts them in bands 4, 7, 10 and 13 from the right, spread evenly.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="A log-scale number line from 2 to the minus 14 up to 1, cut into 14 bands. Each band holds the same number of floats, 2 to the 23. Standard depth puts distances 1, 10, 100 and 1000 all in the last band, within a few pixels. Reversed depth puts them in bands 4, 7, 10 and 14 from the right, spread evenly.">
     <text x="20" y="28" class="title">Floats between 2⁻¹⁴ and 1, one band per power of two (log scale)</text>
     <rect x="80"    y="100" width="42.86" height="40" class="box"/>
     <rect x="122.86" y="100" width="42.86" height="40" class="zone"/>
@@ -347,9 +354,10 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
   <figcaption>Standard depth packs the whole scene into one band of floats. Reversed depth spreads it over many bands, each with 8 million values.</figcaption>
 </figure>
 
-<p>Two surfaces whose depths round to the same float cannot be ordered: the depth test picks one at random per pixel, and the picture flickers in stripes. This is <b>z-fighting</b>. The smallest distance step the buffer can tell apart is the float gap divided by how fast depth changes with distance:</p>
+<p>Two surfaces whose depths round to the same float cannot be ordered. Tiny rounding errors then decide which one a pixel shows, and the picture flickers in stripes. This is <b>z-fighting</b>. The smallest distance step the buffer can tell apart is the float gap divided by how fast depth changes with distance:</p>
 
-<pre><code class="lang-text">step(D) ≈ gap(depth(D)) / |d depth / dD|        with  |d depth / dD| ≈ n / D²  (both forms)</code></pre>
+<pre><code class="lang-text">step(D) ≈ gap(depth(D)) / |d depth / dD|
+|d depth / dD| ≈ n / D²     (standard and reversed)</code></pre>
 
 <div class="table-wrap">
 <table>
@@ -382,7 +390,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
       <rect x="120" y="40" width="80" height="60" class="accent"/>
     </svg>
     <h4>Reversed-Z</h4>
-    <p>The step stays below 0.01 mm everywhere.</p>
+    <p>The step stays below 0.03 mm at every distance.</p>
   </div>
 </div>
 
@@ -396,7 +404,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
 </div>
 
 <figure class="lab" data-lab="z-fight" data-title="Make two surfaces z-fight">
-  <figcaption>Bring the surfaces closer to the camera until standard depth can tell them apart. Go back to 900, and move the near plane out instead. Then try to make reversed depth fail.</figcaption>
+  <figcaption>The start values, near 0.1 and surfaces at 900 and 900.3, are step 4 of the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <div class="split">
@@ -513,12 +521,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
 
 <h2 id="infinite"><span class="n">7</span>The infinite far plane</h2>
 
-<p>With reversed-Z there is little reason to have a far plane. Let <var>f</var> go to infinity in the reversed row: <var>A</var> → 0 and <var>B</var> → <var>n</var>.</p>
-
-<pre><code class="lang-text">| focal/aspect   0     0   0 |
-|      0       focal   0   0 |          depth = n / D
-|      0         0     0   n |
-|      0         0    −1   0 |</code></pre>
+<p>With reversed-Z there is little reason to have a far plane.</p>
 
 <div class="split">
   <div>
@@ -547,9 +550,16 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
   </div>
 </div>
 
+<p>Let <var>f</var> go to infinity in the reversed row of the table: <var>A</var> → 0 and <var>B</var> → <var>n</var>.</p>
+
+<pre><code class="lang-text">| focal/aspect   0     0   0 |
+|      0       focal   0   0 |          depth = n / D
+|      0         0     0   n |
+|      0         0    −1   0 |</code></pre>
+
 <div class="stats">
   <div><b>n / D</b><span>the depth at distance D</span></div>
-  <div><b>D × 7 × 10<sup>−8</sup></b><span>the step size, about, at every distance</span></div>
+  <div><b>D × 10<sup>−7</sup></b><span>the step size, about, at every distance</span><small>0.6 to 1.2 × 10<sup>−7</sup></small></div>
   <div><b>0.07 mm</b><span>step at 1 km</span><small>n = 0.1</small></div>
   <div><b>0.9 mm</b><span>step at 10 km</span><small>n = 0.1</small></div>
 </div>
@@ -561,9 +571,9 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
   <p>The same limit with standard depth gives depth = 1 − <var>n</var> / <var>D</var>: the whole scene squeezed against 1, the worst case of section 5.</p>
 </div>
 
-<h2 id="example"><span class="n">8</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example: a wall 900 m away</h2>
 
-<p>Near 0.1, far 1000, a 32-bit float depth buffer. Follow a surface at distance 10, then ask whether a second surface right behind it can be told apart.</p>
+<p>Near 0.1, far 1000, a 32-bit float depth buffer. Follow a surface at distance 10, then look at two surfaces 30 cm apart, 900 away. <a href="#depth-row">The first lab</a> starts with the numbers of steps 1 and 2, <a href="#precision">the second</a> with those of step 4.</p>
 
 <div class="stepper">
   <div class="step">
@@ -642,19 +652,99 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Nothing is drawn</dt><dd>Reversed projection with the old clear (1) or the old test (LESS). The three settings must change together.</dd></div>
-  <div><dt>Everything is drawn in the wrong order</dt><dd>Reversed clear and test, but a standard projection.</dd></div>
-  <div><dt>Far surfaces flicker in stripes</dt><dd>Standard depth with a small near plane. Move the near plane out, or use reversed-Z with a float buffer.</dd></div>
-  <div><dt>No gain from reversed-Z</dt><dd>A 24-bit integer buffer, or OpenGL's −1..1 clip range.</dd></div>
-  <div><dt>Objects stretched on a wide window</dt><dd>The aspect ratio is not updated when the window or the render target changes size.</dd></div>
-  <div><dt>Linear depth from the buffer is wrong</dt><dd>The inverse formula of the other convention. For reversed infinite: <var>D</var> = <var>n</var> / <var>depth</var>.</dd></div>
-  <div><dt>Shadows get acne or peter-panning after the switch</dt><dd>Depth bias still pushes toward larger depth.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An empty screen that only shows the background color.">
+      <rect x="40" y="12" width="160" height="106" class="paper"/>
+      <polygon points="84,92 84,58 120,34 156,58 156,92" class="ghost"/>
+      <text x="120" y="110" class="mid small t-bad">nothing passes the test</text>
+    </svg>
+    <h4>Nothing is drawn</h4>
+    <p>A reversed projection, but the buffer is still cleared to 1 (nothing is greater than 1), or the test is still LESS (nothing is less than 0).</p>
+    <p class="cost"><b>Fix:</b> change projection, clear and test together.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A hill far away is drawn over a house that stands in front of it.">
+      <rect x="40" y="12" width="160" height="106" class="paper"/>
+      <rect x="96" y="50" width="60" height="56" class="solid"/>
+      <path d="M44,104 Q120,14 196,104 Z" class="bad"/>
+    </svg>
+    <h4>Far things cover near ones</h4>
+    <p>The clear and the test are reversed, but one projection is still standard. The farther surface has the greater depth.</p>
+    <p class="cost"><b>Fix:</b> make every projection with the same function.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A poster on a far wall with stripes of the wall showing through it.">
+      <rect x="40" y="12" width="160" height="106" class="box"/>
+      <rect x="84" y="34" width="72" height="60" class="accent"/>
+      <polygon points="84,44 156,38 156,46 84,52" class="box"/><polygon points="84,62 156,56 156,64 84,70" class="box"/><polygon points="84,80 156,74 156,82 84,88" class="box"/>
+    </svg>
+    <h4>Far surfaces flicker in stripes</h4>
+    <p>Z-fighting: standard depth with a small near plane.</p>
+    <p class="cost"><b>Fix:</b> reversed-Z with a float buffer, or move the near plane out.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Reversed depths near 0 on a ruler of an integer buffer: the ticks are evenly spaced, and two surfaces share the first gap.">
+      <text x="20" y="26" class="small">24-bit integer buffer</text>
+      <path d="M20,56v24M60,56v24M100,56v24M140,56v24M180,56v24M220,56v24" class="arrow"/>
+      <line x1="20" y1="80" x2="220" y2="80" class="arrow"/>
+      <circle cx="28" cy="68" r="5" class="bad"/><circle cx="38" cy="68" r="5" class="bad"/>
+      <text x="20" y="98" class="mid small">0</text><text x="220" y="98" class="mid small">1</text>
+      <text x="50" y="46" class="small t-bad">all far surfaces</text>
+      <text x="120" y="120" class="mid small">even steps, also near 0</text>
+    </svg>
+    <h4>Reversed-Z changes nothing</h4>
+    <p>The buffer holds integers, or the clip range is OpenGL's −1..1. Neither is finer at the far end.</p>
+    <p class="cost"><b>Fix:</b> a 32-bit float buffer and a 0..1 range.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ball drawn as a wide ellipse in a wide window.">
+      <rect x="14" y="22" width="212" height="86" class="paper"/>
+      <ellipse cx="120" cy="65" rx="60" ry="26" class="bad"/>
+    </svg>
+    <h4>Everything looks wide</h4>
+    <p>The window changed its size, and the projection still has the old aspect ratio.</p>
+    <p class="cost"><b>Fix:</b> take the aspect from the image you draw into, each time.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A depth scale from near, 1, to far, 0. A shadow bias still points to larger values, which is now toward the camera.">
+      <line x1="30" y1="70" x2="210" y2="70" class="arrow"/>
+      <path d="M30,60v20M210,60v20" class="arrow"/>
+      <text x="30" y="98" class="mid small">1, near</text><text x="210" y="98" class="mid small">0, far</text>
+      <circle cx="130" cy="70" r="6" class="mem"/>
+      <line x1="122" y1="50" x2="76" y2="50" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <text x="100" y="36" class="mid small t-bad">+ bias goes here</text>
+      <line x1="138" y1="50" x2="184" y2="50" class="arrow ok dashed" marker-end="url(#ah-ok)"/>
+      <text x="188" y="36" class="mid small t-ok">not here</text>
+    </svg>
+    <h4>Shadows or fog break after the switch</h4>
+    <p>Other code still thinks "larger is farther": a depth bias, a "farthest depth", or a formula from depth to distance.</p>
+    <p class="cost"><b>Fix:</b> search for every reader of depth. Reversed and infinite: <var>D</var> = <var>n</var> / <var>depth</var>.</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>With standard depth, near 0.1, the step at distance 900 is 0.48. You need 0.05 or less there. Where do you put the near plane, and what do you lose?</summary>
+  <p>At about 1. The step is about <var>D</var>² / <var>n</var> × 6 × 10<sup>−8</sup>, so ten times the near distance gives a tenth of the step: 0.048. You lose everything closer than 1: a wall next to the camera is cut open. That is the trade-off that reversed-Z removes.</p>
+</details>
+
+<details class="quiz">
+  <summary>A shader reads two pixels of a reversed depth buffer with an infinite far plane and near 0.1: 0.002 and 0. How far away are the two surfaces?</summary>
+  <p>The first is at <var>n</var> / <var>depth</var> = 0.1 / 0.002 = 50. The second is no surface: 0 is the clear value, so the pixel is empty sky. The formula would divide by zero there, so the shader must test for 0 first.</p>
+</details>
+
+<details class="quiz">
+  <summary>The sun's shadow map uses an orthographic projection. Does reversed-Z make its depth more precise far from the light?</summary>
+  <p>A little finer there, but it was never the problem. Orthographic depth is linear in distance, so there is no 1/<var>D</var> curve that wastes the range. With near 0.1 and far 60, even the coarsest float steps (6 × 10<sup>−8</sup>) are 0.004 mm. Engines reverse these maps too, only so that every depth test in the program points the same way.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>RASM uses reversed-Z everywhere, with a 32-bit float depth buffer, a 0..1 clip range, and by default an infinite far plane. The three settings of <a href="#reversed">section 6</a> are fixed for every pass and every pipeline.</p>
 
@@ -698,31 +788,28 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
     <text x="692" y="254" class="mid small">≥ passes</text>
 
   </svg>
-  <figcaption>glm builds standard 0..1 matrices because <code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code> is set in CMake (<code>B2</code>). Passing far as glm's near and near as glm's far reverses them, as in <a href="#depth-row">section 3</a>.</figcaption>
+  <figcaption>glm builds standard 0..1 matrices because <code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code> is set in CMake. Passing far as glm's near and near as glm's far reverses them, as in <a href="#depth-row">section 3</a>.</figcaption>
 </figure>
 
 <ul>
   <li>Also reversed-Z: <code>getFrustumPlanes</code> (plane 4 is the far plane), occlusion culling (the Hi-Z keeps the minimum, the farthest), and the stats overlay, whose panel sits at depth 1 (the near plane).</li>
   <li><code>prepareSceneView</code> fits the aspect ratio to each target's size; the stored camera does not change.</li>
-  <li>Depth is a distance from the camera, so a world far from the origin needs nothing more here: the view's matrices are in its camera's render space (<a href="large-world-precision.html#depth">large worlds</a>). With an infinite far plane the depth step is about 1.2 · 10<sup>−7</sup> of the distance: 12 cm at 1000 km.</li>
+  <li>Depth is a distance from the camera, so a world far from the origin needs nothing more here: the view's matrices are in its camera's render space (<a href="large-world-precision.html#depth">large worlds</a>). With an infinite far plane the depth step is at most 1.2 · 10<sup>−7</sup> of the distance: 12 cm at 1000 km.</li>
 </ul>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Depth convention</td><td>standard or reversed</td><td>Reversed for every camera kind: <code>toProjectionMatrix</code> in <code>camera.cpp</code>.</td></tr>
-  <tr><td>Far plane</td><td>finite or infinite</td><td>Infinite when <code>farZ</code> is 0 or infinity (<code>hasInfiniteFar</code>). A designated initializer that leaves out <code>farZ</code> gives 0, so the examples get an infinite far plane. Orthographic cameras have no infinite form.</td></tr>
-  <tr><td>Infinite matrix</td><td>third row = (0, 0, 0, <var>n</var>)</td><td>The same, written by hand because glm has no reversed infinite matrix: <code class="lang-text">m[2][3] = -1</code>, <code class="lang-text">m[3][2] = nearZ</code> (glm indexes column first).</td></tr>
-  <tr><td>Field of view</td><td>an angle</td><td><code>fovY</code> is in <b>degrees</b>; <code>toProjectionMatrix</code> converts it.</td></tr>
-  <tr><td>Depth format</td><td>32-bit float</td><td><code>D32_SFLOAT</code> (<code>DEPTH_FORMAT</code>), no stencil. Render targets that <code>Renderer::addScenePasses</code> draws into must use it too.</td></tr>
-  <tr><td>Clear value</td><td>0</td><td>0.0 in <code>VulkanCommandBuffer::beginRendering</code>, for every pass that clears.</td></tr>
-  <tr><td>Depth test</td><td>GREATER</td><td><code>VK_COMPARE_OP_GREATER_OR_EQUAL</code> in <code>createGraphicsPipeline</code>, for every graphics pipeline with a depth format. Equal depths pass. <code>PipelineDesc::depthTest</code> and <code>depthWrite</code> are on by default; the see-through draws write no depth, and the culling debug view's boxes test none (<a href="debug-views.html">debug views</a>).</td></tr>
-  <tr><td>Validation</td><td>—</td><td><code>isValidProjection</code> refuses a perspective <code>nearZ</code> that is not finite and &gt; 0, a finite <code>farZ</code> not &gt; <code>nearZ</code>, and an orthographic camera without finite <code>nearZ</code> &lt; <code>farZ</code>. NaN fails every check. <code>createCamera</code> then returns an invalid handle; <code>setCameraProjection</code> keeps the old projection.</td></tr>
-  <tr><td>Jitter</td><td>—</td><td>With <a href="taa.html#in-rasm">TAA</a>, <code>writeViewMotion</code> adds a sub-pixel offset to the view's projection, a translation of clip <var>x</var> and <var>y</var>. Depth does not change.</td></tr>
-  <tr><td>Aspect ratio</td><td>update on resize</td><td><code>updateCameraAspectRatio</code> runs after the swapchain is (re)created. <code>Renderer::prepareSceneView</code> also fits a copy to each scene view's target size with <code>getProjectionMatrix(camera, aspect)</code>. An orthographic camera keeps its center and width; its height becomes width / aspect.</td></tr>
-  <tr><td>Depth bias, depth clamp</td><td>—</td><td>Neither is used. The shadow pass biases in the shader instead (<a href="shadow-mapping.html#in-rasm">Shadow mapping</a>).</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Far plane</td><td>Infinite when <code>farZ</code> is 0 or infinity (<code>hasInfiniteFar</code>). A designated initializer that leaves out <code>farZ</code> gives 0, so the examples have no far plane. Orthographic cameras always have one.</td></tr>
+  <tr><td>Infinite matrix</td><td>Written by hand, because glm has no reversed infinite matrix: <code class="lang-text">m[2][3] = -1</code>, <code class="lang-text">m[3][2] = nearZ</code> (glm indexes column first).</td></tr>
+  <tr><td>Field of view</td><td><code>fovY</code> is in <b>degrees</b>.</td></tr>
+  <tr><td>Depth format</td><td><code>D32_SFLOAT</code> (<code>DEPTH_FORMAT</code>), no stencil. Render targets that <code>Renderer::addScenePasses</code> draws into must use it too.</td></tr>
+  <tr><td>Depth test</td><td>Greater <b>or equal</b>, on every backend. <code>PipelineDesc::depthTest</code> and <code>depthWrite</code> are on by default; see-through draws write no depth, and the culling debug view's boxes test none (<a href="debug-views.html">debug views</a>).</td></tr>
+  <tr><td>Bad values</td><td><code>isValidProjection</code> refuses a perspective <code>nearZ</code> that is not finite and &gt; 0, a finite <code>farZ</code> not &gt; <code>nearZ</code>, and an orthographic camera without finite <code>nearZ</code> &lt; <code>farZ</code>. <code>createCamera</code> then returns an invalid handle; <code>setCameraProjection</code> keeps the old projection.</td></tr>
+  <tr><td>Aspect ratio</td><td>Each scene view fits a copy to its target's size with <code>getProjectionMatrix(camera, aspect)</code>. An orthographic camera keeps its center and width; its height becomes width / aspect.</td></tr>
+  <tr><td>Depth bias</td><td>None from the rasterizer. The shadow lookup moves its point in the shader instead (<a href="shadow-mapping.html#in-rasm">Shadow mapping</a>).</td></tr>
 </table>
 </div>
 
@@ -732,7 +819,7 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>Projection settings</td><td><code>CameraProjection</code> in <code>include/rasm/camera.h</code></td></tr>
-  <tr><td>The matrices</td><td><code>toProjectionMatrix</code>, <code>hasInfiniteFar</code>, <code>setProjectionAspect</code> in <code>src/scene/camera.cpp</code></td></tr>
+  <tr><td>The matrices</td><td><code>toProjectionMatrix</code>, <code>hasInfiniteFar</code> in <code>src/scene/camera.cpp</code>; <code>setProjectionAspect</code> in <code>src/core/utils.cpp</code></td></tr>
   <tr><td>Checks</td><td><code>isValidProjection</code> in <code>src/scene/camera.cpp</code></td></tr>
   <tr><td>Per-pass aspect</td><td><code>Renderer::getProjectionMatrix</code> (with an aspect), called by <code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Depth textures</td><td><code>DEPTH_FORMAT</code> in <code>include/rasm/renderer.h</code>; created with each render target in <code>src/rhi/renderContext.cpp</code> (the swapchain has none)</td></tr>
@@ -751,15 +838,17 @@ depth = (f − D) / (f − n)       reversed: again, swap n and f</code></pre>
     <li>A pass that writes its own depth follows reversed-Z: near is 1, far is 0. A sky at the far plane writes 0.</li>
     <li>Code that reduces depth, like the Hi-Z build in <code>hiz.slang</code>, keeps the <b>minimum</b> as the farthest value.</li>
     <li>Do not normalize the frustum plane with a zero-length normal: it is the infinite far plane (<a href="frustum-culling.html#in-rasm">Frustum culling</a>).</li>
-    <li>glm config macros stay in CMake (<code>B2</code>). Run <code>ctest --preset x64-debug</code> after a camera change.</li>
+    <li>glm config macros stay in CMake. Run <code>ctest --preset x64-debug</code> after a camera change.</li>
   </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Nathan Reed, <i>Depth Precision Visualized</i> (2015): the standard explanation of reversed-Z.</li>
-  <li>Emil Persson, <i>Creating Vast Game Worlds</i>, SIGGRAPH 2012: reversed depth and an infinite far plane in practice.</li>
-  <li>Kurt Akeley and Jonathan Su, <i>Minimum Triangle Separation for Correct Z-Buffer Occlusion</i>, Graphics Hardware 2006.</li>
+  <li>Nathan Reed, <a href="https://www.reedbeta.com/blog/depth-precision-visualized/">Depth precision visualized</a> (2015): the standard explanation of reversed-Z, with pictures of the floats on the curve.</li>
+  <li>Khronos, <a href="https://registry.khronos.org/OpenGL/extensions/ARB/ARB_clip_control.txt">ARB_clip_control</a>: why OpenGL needs a 0..1 clip range, and the steps to reverse depth (issue 14).</li>
+  <li>Kurt Akeley and Jonathan Su, <a href="https://www.microsoft.com/en-us/research/publication/minimum-triangle-separation-for-correct-z-buffer-occlusion/">Minimum triangle separation for correct z-buffer occlusion</a>, Graphics Hardware 2006: the smallest step, derived and measured.</li>
+  <li>Paul Upchurch and Mathieu Desbrun, <a href="https://doi.org/10.1080/2151237X.2012.649987">Tightening the precision of perspective rendering</a> (2012): why an infinite far plane is a good choice.</li>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html">Fixed-function vertex post-processing</a>: the clip range, the divide and the depth range.</li>
   <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: section 4.7, Projections.</li>
 </ul>
 

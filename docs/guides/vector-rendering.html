@@ -21,6 +21,8 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -30,7 +32,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Vector lines, polygons and points</h1>
-<p class="lead">A map is mostly vector data: roads and rivers are lines, lakes and parks are polygons, shops are points. Their shape comes from the data, but their look comes from a style: a road is 7 pixels wide at any zoom. This page shows how to draw them on the GPU: lines spread from their center line in the vertex shader, joins and caps, smooth edges from the distance to them, polygons with holes, points, the order they are drawn in, how they lie on terrain, and what culling must do for widths measured in pixels. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A map is mostly vector data: roads and rivers are lines, lakes and parks are polygons, shops are points. Their shape comes from the data, but their look comes from a style: a road is 7 pixels wide at any zoom. This page shows how to draw them on the GPU, from one line to a road that lies on hills. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a map draw a road that is 7 pixels wide at every zoom, with clean corners and smooth edges, when a GPU only draws triangles?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (from the world to a pixel) and <a href="transparency.html">Transparency</a> (blending one color over another).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -125,28 +132,62 @@
   </div>
 </div>
 
+<p>How far does a miter's point reach? The sharper the turn, the farther. In half widths it is</p>
+
+<div class="formula">
+  <p class="eq">miter = 1 / cos(turn / 2)</p>
+  <dl>
+    <dt>turn</dt><dd>how much the line changes direction at the point: 0° is straight on, 180° is straight back</dd>
+  </dl>
+</div>
+
+<p>At a turn of 90° the point is 1.41 half widths from the corner. At 180° it is endless. So every line drawer has a <b>miter limit</b>. This page uses 2 half widths; SVG uses 4 when a file does not say.</p>
+
 <figure class="lab" data-lab="vector-joins" data-title="Build a join">
-  <figcaption>Drag the middle point and change the join. Make the turn sharp with a miter and watch it fall back to a bevel.</figcaption>
+  <figcaption>Drag the middle point and change the join. The start picture is the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <h2 id="edges"><span class="n">4</span>Smooth edges, and never thinner than a pixel</h2>
 
-<p>Each vertex hands its offset to the fragments, interpolated. A fragment's distance to the edge is |y| on the body, the length of (x, y) in a round join or cap, the larger of |x| and |y| in a square cap. The geometry reaches one pixel past the edge, and the fragment covers what is inside:</p>
+<p>Each vertex hands its offset to the fragments. The GPU blends it across the triangle, so each fragment knows how far it is from the center line. Here is a road 7 pixels wide, so its half width is 3.5 pixels. Look at the pixel its edge runs through:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 200" role="img" aria-label="Four pixels in a row across the edge of a road. Their centers are 1.3, 2.3, 3.3 and 4.3 pixels from the center line. The road's edge is at 3.5. The first two pixels are inside and have coverage 1. The edge runs through the third, which is 70 percent inside: coverage 0.7. The fourth is outside: 0.">
+    <rect x="60" y="50" width="243" height="80" class="gpu"/>
+    <path d="M60,50H420V130H60ZM150,50V130M240,50V130M330,50V130" class="arrow"/>
+    <line x1="303" y1="36" x2="303" y2="136" class="arrow hot thick"/>
+    <text x="303" y="28" class="mid small t-hot">the road's edge: 3.5 px</text>
+    <circle cx="105" cy="90" r="4" class="solid"/><circle cx="195" cy="90" r="4" class="solid"/><circle cx="285" cy="90" r="4" class="solid"/><circle cx="375" cy="90" r="4" class="solid"/>
+    <text x="105" y="152" class="mid small">1.3 px</text><text x="195" y="152" class="mid small">2.3 px</text><text x="285" y="152" class="mid small">3.3 px</text><text x="375" y="152" class="mid small">4.3 px</text>
+    <text x="105" y="176" class="mid title">1</text><text x="195" y="176" class="mid title">1</text><text x="285" y="176" class="mid title t-hot">0.7</text><text x="375" y="176" class="mid title">0</text>
+    <text x="440" y="76" class="small">← toward the center line: on the left</text>
+    <text x="440" y="152" class="small">the pixel center's distance to the center line</text>
+    <text x="440" y="176" class="small">coverage: the share of the pixel that is road</text>
+  </svg>
+  <figcaption>The third pixel goes from 2.8 to 3.8 pixels, and the road ends at 3.5. So 0.7 of the pixel is road, and it gets 0.7 of the road's color.</figcaption>
+</figure>
+
+<p>The shader finds the same share from two numbers: the fragment's distance, and how much that distance changes from one pixel to the next.</p>
 
 <div class="formula">
-  <p class="eq">coverage = saturate((1 − distance) / fwidth(distance) + 0.5)</p>
+  <p class="eq">coverage = saturate((1 − distance) / change + 0.5)</p>
   <dl>
-    <dt>distance</dt><dd>in half widths: 1 at the edge</dd>
-    <dt>fwidth</dt><dd>how much the distance changes over one pixel: the smooth band is one pixel wide at any width, distance and angle</dd>
+    <dt>distance</dt><dd>to the center line, in half widths: 1 at the edge. Third pixel: 3.3 / 3.5 = 0.943</dd>
+    <dt>change</dt><dd><code class="lang-text">fwidth(distance)</code>, the change over one pixel. Here 1 / 3.5 = 0.286</dd>
+    <dt>saturate</dt><dd>keeps the result between 0 and 1. Third pixel: 0.057 / 0.286 + 0.5 = 0.7</dd>
   </dl>
 </div>
+
+<p>The smooth band is one pixel wide at any width, distance and angle. The triangles must reach a little past the edge, or the pixels there are never shaded: the vertex shader makes them one pixel wider on each side. What "distance" means depends on the part: |y| on the body, the length of (x, y) in a round join or cap, the larger of |x| and |y| in a square cap.</p>
+
+<p>Now make the line thinner than a pixel. Drawn as it is, it hits only some pixel centers:</p>
 
 <div class="split">
   <div class="bad">
     <h4>A line of 0.3 pixels, drawn as it is</h4>
     <svg viewBox="0 0 320 140" role="img" aria-label="A line thinner than a pixel covers the centers of only some pixels: it breaks into dashes that move as the camera moves.">
       <path d="M10,10 H310 M10,30 H310 M10,50 H310 M10,70 H310 M10,90 H310 M10,110 H310 M30,0 V120 M50,0 V120 M70,0 V120 M90,0 V120 M110,0 V120 M130,0 V120 M150,0 V120 M170,0 V120 M190,0 V120 M210,0 V120 M230,0 V120 M250,0 V120 M270,0 V120 M290,0 V120" class="grid"/>
-      <rect x="30" y="70" width="20" height="20" class="hot"/><rect x="110" y="50" width="20" height="20" class="hot"/><rect x="190" y="50" width="20" height="20" class="hot"/><rect x="270" y="30" width="20" height="20" class="hot"/>
+      <rect x="30" y="70" width="20" height="20" class="solid"/><rect x="50" y="70" width="20" height="20" class="solid"/><rect x="150" y="50" width="20" height="20" class="solid"/><rect x="250" y="30" width="20" height="20" class="solid"/><rect x="270" y="30" width="20" height="20" class="solid"/>
       <line x1="20" y1="85" x2="300" y2="35" class="arrow"/>
     </svg>
     <p>Only the pixels whose centers it crosses are hit: dashes that crawl and shimmer.</p>
@@ -161,6 +202,15 @@
     <p>Every pixel along it gets a little: a faint, steady line. MSAA and TAA then have nothing to fight.</p>
   </div>
 </div>
+
+<div class="callout rule">
+  <strong>The rule</strong>
+  <p>Draw the line with a width of at least 1 pixel. If the true width <var>w</var> is less than 1, multiply the coverage by <var>w</var>. The line then puts as much color on the screen as the thin line would, but evenly.</p>
+</div>
+
+<figure class="lab" data-lab="thin-line" data-title="Draw a line thinner than a pixel">
+  <figcaption>Each square is a pixel. Change the slope a little and watch the dashes jump: that is what the eye sees as crawling when the camera moves.</figcaption>
+</figure>
 
 <h2 id="units"><span class="n">5</span>Pixels or metres; the screen or the ground</h2>
 
@@ -201,28 +251,65 @@
 
 <h2 id="polygons"><span class="n">6</span>Polygons with holes</h2>
 
-<p>A lake is an outline with islands inside, each a ring of points. <b>Ear clipping</b> cuts it into triangles: it joins each hole to the outline by a bridge, so the shape is one ring, then cuts off "ears", triangles made of three neighbour points with no other point inside, until nothing is left. A polygon's own edges are triangle edges, so MSAA or TAA smooths them.</p>
+<p>A lake is an outline with islands inside, each a ring of points. <b>Ear clipping</b> cuts it into triangles: it joins each hole to the outline by a bridge, so the shape is one ring, then cuts off "ears": triangles made of three neighbour points with no other point inside. It goes on until nothing is left. The edges of a polygon carry no distance, so MSAA or TAA smooths them.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 200" role="img" aria-label="Left: a lake outline with an island. Middle: a bridge joins the island to the outline, making one ring. Right: the ring cut into ears, triangles that cover the lake but not the island.">
-    <path d="M40,100 Q60,30 150,40 Q230,50 220,110 Q200,170 120,165 Q50,160 40,100 Z" class="mem o-50"/>
-    <path d="M110,90 L150,85 L150,120 L115,120 Z" class="paper"/>
-    <text x="130" y="190" class="mid small">outline and an island</text>
-    <path d="M300,100 Q320,30 410,40 Q490,50 480,110 Q460,170 380,165 Q310,160 300,100 Z" class="mem o-50"/>
-    <path d="M370,90 L410,85 L410,120 L375,120 Z" class="paper"/>
-    <line x1="370" y1="90" x2="320" y2="60" class="arrow hot thick"/>
-    <text x="390" y="190" class="mid small">a bridge makes one ring</text>
-    <path d="M560,100 Q580,30 670,40 Q750,50 740,110 Q720,170 640,165 Q570,160 560,100 Z" class="mem o-50"/>
-    <path d="M630,90 L670,85 L670,120 L635,120 Z" class="paper"/>
-    <path d="M560,100 L630,90 L580,50 Z M580,50 L630,90 L670,85 Z M670,85 L740,110 L670,40 Z M670,120 L740,110 L670,85 Z M635,120 L640,165 L740,110 Z M560,100 L640,165 L635,120 Z" class="arrow"/>
-    <text x="650" y="190" class="mid small">ears: triangles around the hole</text>
+  <svg viewBox="0 0 760 200" role="img" aria-label="Left: a lake outline of seven points with an island of four. Middle: a bridge joins the island to the outline, making one ring. Right: the ring cut into eleven ears, triangles that cover the lake but not the island.">
+    <path d="M40,95L75,45L150,30L215,60L222,115L170,160L85,155Z" class="mem"/>
+    <path d="M110,80L150,78L152,118L112,120Z" class="paper"/>
+    <text x="131" y="188" class="mid small">an outline of 7 points, a hole of 4</text>
+    <path d="M290,95L325,45L400,30L465,60L472,115L420,160L335,155Z" class="mem"/>
+    <path d="M360,80L400,78L402,118L362,120Z" class="paper"/>
+    <line x1="325" y1="45" x2="360" y2="80" class="arrow hot thick"/>
+    <text x="381" y="188" class="mid small">a bridge makes one ring</text>
+    <path d="M540,95L575,45L650,30L715,60L722,115L670,160L585,155Z" class="mem"/>
+    <path d="M610,80L650,78L652,118L612,120Z" class="paper"/>
+    <path d="M540,95L575,45L610,80ZM585,155L540,95L610,80ZM610,80L575,45L650,30ZM650,78L610,80L650,30ZM650,78L650,30L715,60ZM650,78L715,60L722,115ZM650,78L722,115L670,160ZM585,155L610,80L612,120ZM670,160L585,155L612,120ZM670,160L612,120L652,118ZM652,118L650,78L670,160Z" class="arrow"/>
+    <text x="631" y="188" class="mid small">11 ears cover the lake, not the island</text>
   </svg>
-  <figcaption>Ear clipping takes O(n²) at worst; with a spatial index of the points, as earcut has, it is fast on real map data with thousands of points.</figcaption>
+  <figcaption>The bridge is walked twice, there and back, so the ring has 7 + 4 + 2 = 13 points, and a ring of <var>n</var> points always gives <var>n</var> − 2 triangles. Checking every ear against every point is slow for a long ring, so real libraries keep the points in a spatial order.</figcaption>
 </figure>
 
 <h2 id="points"><span class="n">7</span>Points and markers</h2>
 
-<p>A point is a quad around its anchor, its four corners at offsets (±1, ±1). The fragment's distance is the length of its offset, so the disc is round and smooth; a ring along its edge is the same distance test at 1 − ring width. An icon is the same quad with texture coordinates from an atlas.</p>
+<p>A point is a quad around its anchor, its four corners at offsets (±1, ±1). The distance rule of section 4 does the rest:</p>
+
+<div class="vgrid">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square quad with a round disc inside. The disc's edge is where the length of the offset is 1.">
+      <rect x="70" y="15" width="100" height="100" class="ghost"/>
+      <circle cx="120" cy="65" r="50" class="gpu"/>
+      <line x1="120" y1="65" x2="155" y2="30" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <circle cx="120" cy="65" r="4" class="hot"/>
+      <text x="120" y="92" class="mid small">length 1</text>
+    </svg>
+    <h4>A disc</h4>
+    <p>The distance is the length of the offset. The corners of the quad get no color.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A disc with a band of a second color along its edge.">
+      <circle cx="120" cy="65" r="50" class="hot"/>
+      <circle cx="120" cy="65" r="42" class="arrow hot"/>
+      <circle cx="120" cy="65" r="40" class="gpu"/>
+      <text x="120" y="69" class="mid small">ring width 0.2</text>
+    </svg>
+    <h4>A ring</h4>
+    <p>The same test a second time, at 1 − ring width. Between the two edges is the ring's color.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square quad showing one cell of an icon atlas.">
+      <rect x="20" y="25" width="80" height="80" class="mem"/>
+      <path d="M60,25V105M20,65H100" class="grid"/>
+      <rect x="60" y="25" width="40" height="40" class="hot"/>
+      <line x1="104" y1="45" x2="142" y2="45" class="arrow mem" marker-end="url(#ah-mem)"/>
+      <rect x="146" y="25" width="74" height="74" class="ghost"/>
+      <path d="M183,36L212,86H154Z" class="gpu"/>
+      <text x="60" y="122" class="mid small">atlas</text>
+    </svg>
+    <h4>An icon</h4>
+    <p>The same quad with texture coordinates: it shows one cell of an image with many icons.</p>
+  </div>
+</div>
 
 <h2 id="order"><span class="n">8</span>Draw order and depth</h2>
 
@@ -248,7 +335,7 @@
       <circle cx="40" cy="20" r="6" class="cpu"/>
       <line x1="40" y1="20" x2="230" y2="110" class="arrow cpu dashed"/>
       <line x1="205" y1="108" x2="255" y2="108" class="arrow ok thick"/>
-      <text x="120" y="60" class="small t-ok">corners at the ground's depth</text>
+      <text x="160" y="50" class="small t-ok">corners at the ground's depth</text>
     </svg>
     <p>Each corner takes the depth of the ground under its pixel, through the ground plane at the anchor, when that is nearer.</p>
   </div>
@@ -260,20 +347,22 @@
 
 <figure class="diagram">
   <svg viewBox="0 0 760 220" role="img" aria-label="Left, from above: a segment crossing a terrain grid with its diagonals; dots where it crosses a line. Right, from the side: the cut line follows the terrain's triangles exactly, while the uncut line cuts through a hill.">
-    <path d="M30,30 V190 M80,30 V190 M130,30 V190 M180,30 V190 M230,30 V190 M30,30 H230 M30,80 H230 M30,130 H230 M30,180 H230" class="grid"/>
+    <path d="M30,30 V180 M80,30 V180 M130,30 V180 M180,30 V180 M230,30 V180 M30,30 H230 M30,80 H230 M30,130 H230 M30,180 H230" class="grid"/>
     <path d="M30,80 L80,30 M30,130 L130,30 M30,180 L180,30 M80,180 L230,30 M130,180 L230,80 M180,180 L230,130" class="grid"/>
     <line x1="45" y1="160" x2="215" y2="55" class="arrow gpu thick"/>
-    <g class="hot"><circle cx="64" cy="148" r="4"/><circle cx="80" cy="138" r="4"/><circle cx="101" cy="125" r="4"/><circle cx="113" cy="118" r="4"/><circle cx="130" cy="108" r="4"/><circle cx="145" cy="98" r="4"/><circle cx="163" cy="87" r="4"/><circle cx="180" cy="77" r="4"/><circle cx="193" cy="69" r="4"/></g>
+    <g class="hot"><circle cx="58.1" cy="151.9" r="4"/><circle cx="80" cy="138.4" r="4"/><circle cx="93.6" cy="130" r="4"/><circle cx="130" cy="107.5" r="4"/><circle cx="174.5" cy="80" r="4"/><circle cx="180" cy="76.6" r="4"/><circle cx="188.8" cy="71.2" r="4"/></g>
     <text x="130" y="210" class="mid small">cut at x = k, z = k and x + z = k</text>
     <path d="M300,170 L350,120 L400,140 L450,90 L500,110 L550,70 L600,120 L650,100 L720,150" class="surface"/>
     <line x1="300" y1="170" x2="720" y2="150" class="arrow bad dashed"/>
     <polyline points="300,166 350,116 400,136 450,86 500,106 550,66 600,116 650,96 720,146" class="arrow gpu thick"/>
     <text x="510" y="200" class="mid small">cut: on the ground everywhere; uncut (dashed): through the hills</text>
   </svg>
-  <figcaption>The heights come from the same samples and the same rule the terrain shader uses, so the line and the ground agree to the bit at each cut, and a tiny depth bias is enough.</figcaption>
+  <figcaption>The heights come from the same samples and the same rule the terrain shader uses, so the line and the ground agree at each cut, and a tiny depth bias is enough.</figcaption>
 </figure>
 
-<p>That holds for the line's middle. A road also has a width, and the shader spreads it in the plane of the triangle under the middle. Where the road is wider than a cell, its sides reach over the next triangles, and where the ground bends up beside the road (a valley's floor, the inside of a turn), it rises above that plane and covers the road's edges in wedges. So a road whose width is known in metres is draped whole: build its outline on the flat grid, at its full width, with its joins and caps, then cut those triangles on the grid like a polygon and lift every corner. Each corner keeps where it is across the road (its offset, for the smooth edge and the outline) and along it (for the dashes).</p>
+<p>That holds for the line's middle. A road also has a width, and the shader spreads it in the plane of the triangle under the middle. Where the ground bends up beside the road, as in a valley, it rises above that plane and covers the road's edges.</p>
+
+<p>So a road whose width is known in metres is draped whole. Build its triangles on the flat grid, at full width, with joins and caps. Then cut them on the grid like a polygon and lift every corner.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="Left, a cross-section of a road on a valley floor: only its middle is draped, its flat band dips under the ground on both sides, which covers its edges. Right, the band cut on the grid across its width: every piece lies on its own terrain triangle and the whole road is on the ground.">
@@ -295,8 +384,6 @@
   <figcaption>The width is built into the mesh, so it cannot change with the zoom. A width in pixels keeps the draped middle and is drawn nearer by its half width in the world, a few pixels' worth; so is a marker.</figcaption>
 </figure>
 
-<p>The smooth edge still reaches a pixel past the road. The shader moves each corner out by that pixel in the plane of its own triangle, and draws the road nearer by as much as it moved, so the pixel does not sink into a slope.</p>
-
 <h2 id="culling"><span class="n">10</span>Culling a width in pixels</h2>
 
 <p>A line's bounding sphere is built from its center line. A line 40 pixels wide whose center line is just off the screen still covers 20 pixels of it. A pixel is larger far away, so the pad grows with depth: pad the sphere by the widest offset in pixels times the size of a pixel at the sphere's far side, for each view. The occlusion test then uses the padded sphere too.</p>
@@ -317,22 +404,148 @@
 
 <h2 id="motion"><span class="n">11</span>Motion for TAA</h2>
 
-<p>TAA moves each pixel's history by the motion of what is in it. A smooth edge is part line, part ground: the line writes its anchor's motion scaled by its coverage, and the blend keeps the rest of the motion behind it. So a line over the sky, the ground or a moving object reprojects without a smear.</p>
+<p><a href="taa.html">TAA</a> blends each frame into the last one, and moves the last one by the <b>motion</b> of what each pixel shows. A pixel on a smooth edge shows two things:</p>
 
-<h2 id="pitfalls"><span class="n">12</span>Pitfalls</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 120" role="img" aria-label="A pixel that is 0.7 road and 0.3 car. The road moves 2 pixels to the left, the car moves 8 to the right. The pixel's motion is 0.7 times minus 2 plus 0.3 times 8: plus 1.0.">
+    <rect x="40" y="20" width="56" height="80" class="gpu"/><rect x="96" y="20" width="24" height="80" class="mem"/>
+    <text x="68" y="64" class="mid small">road</text><text x="108" y="64" class="mid small">car</text>
+    <text x="160" y="40" class="small">road: 0.7 of the pixel, moves −2 px</text>
+    <text x="160" y="62" class="small">car behind it: 0.3 of the pixel, moves +8 px</text>
+    <text x="160" y="90" class="title">motion = 0.7 · (−2) + 0.3 · 8 = +1.0 px</text>
+  </svg>
+  <figcaption>The motion is mixed by the coverage, like the color. The line's motion is that of its anchor: the point on the ground, not the spread corner.</figcaption>
+</figure>
 
-<dl class="pitfalls">
-  <div><dt>Thin lines break into crawling dashes</dt><dd>They are thinner than a pixel. Keep one pixel and fade by the coverage.</dd></div>
-  <div><dt>Wide lines vanish at the screen's edge</dt><dd>Culling uses the center line's bounds. Pad by the width in pixels at the far side, per view.</dd></div>
-  <div><dt>Markers and roads are cut in half on a tilted map</dt><dd>A quad facing the screen sinks into the ground below its anchor. Give each corner the depth of the ground under it.</dd></div>
-  <div><dt>A see-through line is darker at its joints</dt><dd>Its quads and joins overlap on the inner side of a turn and blend twice. Draw see-through lines opaque, or as one layer with a lower alpha.</dd></div>
-  <div><dt>Roads sink into hills or float over valleys</dt><dd>The line is not cut on the terrain's grid, or the terrain is drawn from other heights than the ones used to drape.</dd></div>
-  <div><dt>A wide road on hills is shredded at its edges</dt><dd>Only its middle is draped; its width is flat and the ground beside it rises above it. Drape the whole width: cut the road's outline on the grid, like a polygon.</dd></div>
-  <div><dt>Layers flicker against each other</dt><dd>Same depth, no order. Draw layers in a fixed order, blended, with a depth bias against the ground only.</dd></div>
-  <div><dt>Mesh simplification ruins the lines</dt><dd>LODs and meshlets are for meshes whose vertices stay where they are. Build vector meshes without them.</dd></div>
-</dl>
+<h2 id="example"><span class="n">12</span>Worked example: one corner of a road</h2>
 
-<h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
+<p>This is the start state of <a href="#joins">the join lab</a>. The road is 48 pixels wide, so the half width is 24. It goes through A = (160, 300), B = (400, 120) and C = (640, 300), in pixels, with <var>y</var> down. Where is the point of the miter at B?</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Numbers</th></tr>
+  <tr><td>1. The direction of each segment, of length 1</td><td>A to B: (240, −180) / 300 = <b>(0.8, −0.6)</b><br>B to C: (240, 180) / 300 = <b>(0.8, 0.6)</b></td></tr>
+  <tr><td>2. The turn between them</td><td>cos(turn) = 0.8 · 0.8 + (−0.6) · 0.6 = 0.28, so the turn is <b>73.7°</b></td></tr>
+  <tr><td>3. The outer normal of each segment (its direction, turned 90°)</td><td>(−0.6, −0.8) and (0.6, −0.8)</td></tr>
+  <tr><td>4. The direction in the middle of the two normals</td><td>(0, −1): straight up</td></tr>
+  <tr><td>5. The miter: 1 / cos(turn / 2)</td><td>1 / cos(36.9°) = 1 / 0.8 = <b>1.25</b> half widths</td></tr>
+  <tr><td>6. Is it under the limit of 2?</td><td>1.25 ≤ 2: <b class="c-ok">yes, a miter</b></td></tr>
+  <tr><td>7. The tip</td><td>1.25 · 24 = 30 pixels above B: <b>(400, 90)</b></td></tr>
+</table>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="The corner at B, three times larger. The two outer corners are 24 pixels from B, along each segment's normal. The miter's tip is 30 pixels straight above B. Two triangles fill the space between the quads and the tip.">
+    <polygon points="208.8,168.4 336.8,72.4 380,130 252,226" class="gpu o-50"/>
+    <polygon points="423.2,72.4 551.2,168.4 508,226 380,130" class="gpu o-50"/>
+    <polygon points="380,130 336.8,72.4 380,40" class="accent"/>
+    <polygon points="380,130 380,40 423.2,72.4" class="accent"/>
+    <path d="M252,226L380,130L508,226" class="arrow dashed"/>
+    <line x1="380" y1="130" x2="380" y2="42" class="arrow hot" marker-end="url(#ah-hot)"/>
+    <circle cx="380" cy="130" r="5" class="hot"/><circle cx="336.8" cy="72.4" r="4" class="gpu"/><circle cx="423.2" cy="72.4" r="4" class="gpu"/><circle cx="380" cy="40" r="4" class="hot"/>
+    <text x="380" y="154" class="mid">B</text>
+    <text x="380" y="26" class="mid small t-hot">the tip: 30 px from B</text>
+    <text x="326" y="66" class="end small">A–B's outer corner: 24 px from B</text>
+    <text x="434" y="66" class="small">B–C's outer corner: 24 px from B</text>
+    <text x="236" y="230" class="end small">to A</text><text x="524" y="230" class="small">to C</text>
+  </svg>
+  <figcaption>Only the outer half of the road is drawn here. The join is two triangles, one in the frame of each segment, so |y| is 1 along both outer edges and the smooth edge runs around the corner.</figcaption>
+</figure>
+
+<p>Now count the whole line. Two segments: 2 · 4 = 8 vertices. The miter: 6. Each round cap is a half circle in 8 steps: a center and 9 points on the rim, so 2 · 10 = 20. Together <b>34 vertices</b> and 4 + 2 + 16 = <b>22 triangles</b>, the lab's numbers. Change the width in the lab: both stay the same.</p>
+
+<h2 id="pitfalls"><span class="n">13</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Thin lines on a map: dashes and dots instead of lines.">
+      <path d="M14,104L42,97M66,91L78,88M104,82L142,72M170,65L178,63M204,56L226,51" class="arrow bad thick"/>
+      <path d="M14,64L22,62M48,56L88,46M112,40L120,38M150,30L190,20" class="arrow bad thick"/>
+      <text x="120" y="122" class="mid small t-bad">dashes that crawl</text>
+    </svg>
+    <h4>Thin lines break up</h4>
+    <p>They are thinner than a pixel, so they miss most pixel centers.</p>
+    <p class="cost"><b>Fix:</b> keep one pixel, and fade by the true width (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The left edge of the screen. The half of a wide line that is on the screen is missing.">
+      <rect x="70" y="12" width="160" height="106" class="paper"/>
+      <rect x="40" y="12" width="60" height="106" class="bad o-50 dashed"/>
+      <line x1="66" y1="12" x2="66" y2="118" class="arrow dashed"/>
+      <text x="112" y="60" class="small t-bad">this half</text><text x="112" y="76" class="small t-bad">is missing</text>
+      <text x="222" y="30" class="end small">screen</text>
+    </svg>
+    <h4>Wide lines vanish at the edge</h4>
+    <p>Culling tests the center line's bounds, and the center line is off the screen.</p>
+    <p class="cost"><b>Fix:</b> pad the bounds by the width at their far side, for each view.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A round marker on the ground. Its lower half is cut off by the ground.">
+      <polygon points="50,20 190,20 230,118 10,118" class="paper"/>
+      <path d="M80,66A40,40 0 0 1 160,66Z" class="gpu"/>
+      <path d="M80,66A40,40 0 0 0 160,66" class="arrow bad dashed"/>
+      <line x1="72" y1="66" x2="168" y2="66" class="arrow bad thick"/>
+    </svg>
+    <h4>Half a marker</h4>
+    <p>The quad faces the screen, so it stands up from the ground. Below its anchor the ground is nearer.</p>
+    <p class="cost"><b>Fix:</b> give each corner the depth of the ground under it (section 8).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A see-through line with a darker patch at its corner, where two pieces overlap.">
+      <polygon points="20,88 112,34 132,68 40,122" class="gpu o-50"/>
+      <polygon points="108,68 128,34 220,88 200,122" class="gpu o-50"/>
+      <polygon points="112,34 128,34 120,48" class="gpu o-50"/>
+      <polygon points="108,68 120,48 132,68 120,76" class="bad"/>
+      <text x="120" y="112" class="mid small t-bad">drawn twice</text>
+    </svg>
+    <h4>Dark spots at the corners</h4>
+    <p>On the inner side of a turn the pieces of a line overlap. A see-through color is blended there twice.</p>
+    <p class="cost"><b>Fix:</b> draw the line opaque, or draw the whole layer opaque and blend it once.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A road on hills seen from the side: a straight line that runs through a hill and over a valley.">
+      <path d="M10,96L60,40L110,92L160,104L230,30" class="surface"/>
+      <line x1="10" y1="92" x2="230" y2="28" class="arrow bad thick"/>
+      <text x="62" y="30" class="mid small t-bad">under the hill</text>
+      <text x="150" y="124" class="mid small t-bad">over the valley</text>
+    </svg>
+    <h4>A road leaves the ground</h4>
+    <p>It is not cut on the terrain's grid, or only its middle is, so the ground covers its sides.</p>
+    <p class="cost"><b>Fix:</b> cut on the grid, across the whole width, with the heights the terrain draws (section 9).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A road and a park at the same depth. Stripes of the park show through the road.">
+      <rect x="10" y="14" width="220" height="102" class="ok"/>
+      <rect x="90" y="14" width="60" height="102" class="solid"/>
+      <path d="M90,30H122M104,44H150M90,58H112M118,72H150M90,86H136M100,100H150" class="arrow ok thick"/>
+      <text x="38" y="70" class="mid small">park</text>
+    </svg>
+    <h4>Layers flicker</h4>
+    <p>The road and the park have the same depth, so rounding decides which one wins.</p>
+    <p class="cost"><b>Fix:</b> draw the layers in a fixed order, and use a depth bias only against the ground.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">14</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The miter limit is 2 half widths. How small is the angle between the two segments when the miter becomes a bevel?</summary>
+  <p>60°. The limit is reached when 1 / cos(turn / 2) = 2, so cos(turn / 2) = 0.5 and the turn is 120°. The angle between the segments is what is left of 180°. In <a href="#joins">the lab</a>, pull the middle point past one end until the note says so.</p>
+</details>
+
+<details class="quiz">
+  <summary>A user picks a new style: all roads are 10 pixels wide, not 7. Which meshes must be built again? And if the roads are draped across their whole width?</summary>
+  <p>None. The vertices hold offsets in half widths, and the width is a number of the style that the shader reads. A road draped across its whole width is different: its width was used to cut it on the terrain's grid, so its mesh must be built again.</p>
+</details>
+
+<details class="quiz">
+  <summary>A map has many contour lines, each 0.2 pixels wide at this zoom. A renderer keeps them at 1 pixel but does not fade them. What do you see?</summary>
+  <p>Lines five times too strong. Where they lie close together, on a steep slope, they join into a solid dark area. With the fade each pixel gets 0.2 of the color, as much as the thin line really covers.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">15</span>In RASM</h2>
 
 <p>A layer of vector features is an ordinary entity: a mesh built by the vector builders (<code>include/rasm/vector.h</code>), drawn with a <code>MaterialType::VECTOR</code> material whose <code>VectorMaterial</code> is the style. So it goes through the GPU culling, the Transparent pass's sort, TAA and MSAA like any blended mesh, and is a <a href="tile-streaming.html">TileStreamer</a> tile's content like any other. Labels are vector features too: a fourth kind of vertex, the glyph, with its own page, <a href="text-and-labels.html">Text and labels</a>.</p>
 
@@ -367,42 +580,45 @@
     <rect x="536" y="206" width="188" height="36" rx="6" class="shader"/><text x="630" y="229" class="mid small mono">shadeVector</text>
     <line x1="464" y1="186" x2="532" y2="130" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
   </svg>
-  <figcaption>The builders touch no renderer, so a map's tiles are built on its own threads end to end; the main thread only uploads (<code>P30</code>'s fix: <code>buildMesh</code> and <code>createMesh(MeshBuild&amp;&amp;)</code>, for any mesh).</figcaption>
+  <figcaption>The builders touch no renderer, so a map's tiles are built on its own threads end to end; the main thread only uploads them (<code>createMesh(MeshBuild&amp;&amp;)</code>).</figcaption>
 </figure>
 
-<pre><code>// From examples/25_vector_map/main.cpp: a road layer, then a tile's roads built on a server thread.
-rasm::MaterialHandle roads = makeLayer(engine, {.color = glm::vec4(1.0f, 0.75f, 0.25f, 1.0f), .width = 7.0f, .outlineColor = glm::vec4(0.55f, 0.32f, 0.08f, 1.0f), .outlineWidth = 1.5f, .drawOrder = -10});
-// ... on a server thread:
+<pre><code>// From examples/25_vector_map/main.cpp: a road layer.
+const rasm::VectorMaterial style = {
+    .color = glm::vec4(1.0f, 0.75f, 0.25f, 1.0f),
+    .width = 7.0f,
+    .outlineColor = glm::vec4(0.55f, 0.32f, 0.08f, 1.0f),
+    .outlineWidth = 1.5f,
+    .drawOrder = -10};
+const rasm::MaterialHandle roads = makeLayer(engine, style);
+// ... a tile's roads, on a server thread:
 rasm::VectorGeometry geometry;
-rasm::addVectorLines(geometry, origin, points.data(), sizes.data(), static_cast&lt;uint32_t&gt;(sizes.size()), {.join = rasm::LineJoin::ROUND, .cap = rasm::LineCap::ROUND});
+rasm::addVectorLines(geometry, origin, points.data(), sizes.data(),
+                     static_cast&lt;uint32_t&gt;(sizes.size()),
+                     {.join = rasm::LineJoin::ROUND, .cap = rasm::LineCap::ROUND});
 data.layers[ROADS] = rasm::buildVectorMesh(std::move(geometry));
 // ... on the main thread, when the tile arrives:
 const rasm::MeshHandle mesh = engine.createMesh(std::move(data.layers[ROADS]));
-const rasm::EntityHandle entity = engine.createEntity("layer", mesh, roads, rasm::Transform{origin});</code></pre>
+const rasm::EntityHandle entity =
+    engine.createEntity("layer", mesh, roads, rasm::Transform{origin});</code></pre>
 
-<h3>Where RASM follows this page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Topic</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>The vertex</td><td>anchor and offset</td><td><code>Vertex</code>: <code>pos</code> the anchor, <code>normal</code> the ground's up, <code>tangent</code> the direction the offset is measured from (w: the feature id's bits, exact for any 32-bit id), <code>uv[0]</code> the offset, <code>uv[1]</code> the distance along the line and, at a join, its turn, or an icon's coordinates, <code>uv[2]</code> the kind and the distance metric (<code>shaders/lib/vector.slang</code>).</td></tr>
-  <tr><td>Joins, caps</td><td>miter, bevel, round; butt, square, round</td><td><code>LineShape</code>: <code>LineJoin</code>, <code>LineCap</code>, <code>miterLimit</code> up to <code>MAX_VECTOR_MITER</code> (2 half widths). Each miter triangle is in its own segment's frame, so the distance across is exact on both sides; a bevel is measured round from the joint. A join's vertices carry the turn on the ground: across the screen the shader turns each offset to the screen's angle (<code>getScreenJoinOffset</code>), so the join meets the next segment under any camera.</td></tr>
-  <tr><td>Smooth edges</td><td>distance and <code class="lang-text">fwidth</code></td><td>The geometry reaches one pixel past the edge; <code>getVectorCoverage</code>. The minimum is one pixel, faded below (<code>fade</code>). In the ground's plane, a band seen edge-on under half a pixel widens to half a pixel and fades.</td></tr>
-  <tr><td>Style</td><td>width, units, plane</td><td><code>VectorMaterial</code>: <code>color</code>, <code>width</code>, <code>widthUnit</code> (<code>PIXELS</code>, <code>METRES</code>), <code>facing</code> (<code>SCREEN</code>, <code>GROUND</code>), <code>dashLength</code>, <code>gapLength</code>, <code>outlineColor</code>, <code>outlineWidth</code>, <code>drawOrder</code>, <code>depth</code> (<code>TESTED</code>, <code>OVERLAY</code>). Dashes in pixels follow the pixel's size at each vertex, so along a line that runs into the distance they are close, not exact.</td></tr>
-  <tr><td>Polygons</td><td>ear clipping</td><td>earcut (<samp>mapbox/earcut.hpp</samp>, vcpkg <samp>earcut-hpp</samp>, header-only), in the ground's plane through the origin, or across the tile when draped. No smooth edges of their own: MSAA or TAA.</td></tr>
-  <tr><td>Order and depth</td><td>layers in order, a bias, overlays</td><td>Vectors are always in the blend run. The Transparent pass sorts by (<code>VECTOR_ORDER_SCENE</code> + <code>drawOrder</code>, then far to near); the scene's see-through draws sort at order 0. A tested feature takes the depth of a point moved toward the camera by 1/4096 of its distance (<code>VECTOR_DEPTH_BIAS</code>), so the bias holds for perspective, orthographic and finite-far cameras; a screen-facing corner takes the ground's point under it when that is nearer (<code>getGroundPoint</code>); a line or point whose width is in pixels is drawn nearer again by its half width in the world, since the ground beside its anchor may rise above the plane it spreads in; an overlay, and a label whose anchor the Label Depth pass found in view (<a href="text-and-labels.html#depth">Text and labels</a>), is at the near plane and never occlusion culled. The order holds while the GPU blend sort runs: with frozen culling the blend run is drawn in list order.</td></tr>
-  <tr><td>Draping</td><td>cut on the grid</td><td><code>VectorPlacement::drapeTile</code> and <code>drapeHeights</code>: cut at x = k, z = k and x + z = k (the grid's split), lifted by <code>getTerrainPosition</code>, with the triangle's normal as the ground's up.</td></tr>
-  <tr><td>A road's whole width</td><td>the outline cut on the grid</td><td><code>LineShape::drapeWidth</code> (metres, 0 by default): a draped line is built that wide on the flat grid by the same joins and caps (<code>pushLine</code>), then each triangle is cut on the grid and each corner lifted (<code>pushDrapedLine</code>, on a lattice of 2<sup>-20</sup> cells, so pieces that meet lift a point the same). What reaches past the tile is cut at its edge: give each tile the lines within half the width of it, and the neighbour draws the rest. Its vertices are <code>VECTOR_KIND_BAND</code>: <code>pos</code> on the ground, <code>uv[0]</code> the offset interpolated in its triangle, <code>uv[1]</code> the distance along and the built half width. The shader moves a corner only by its smooth edge's pixel (or up to a pixel's width when the band is thinner), in its own ground's plane, and draws it nearer by that pixel's move (not by the widening of a band seen edge-on); it draws the built width whatever the material's <code>width</code>, <code>widthUnit</code> and <code>facing</code> (the outline and the dashes keep the material's unit), so a new width takes a rebuild. Bug <code>B35</code>: a road wider than a cell, draped by its middle only, was covered at its edges where the ground bends up.</td></tr>
-  <tr><td>Culling</td><td>pad per view</td><td><code>getWorldSphere</code> adds <code>getVectorPadding</code> for a <code>VECTOR</code> material: 2 half widths and 3 pixels at the sphere's far side (in metres for a metre width), in the view's own pixel size, so the frustum test, the Hi-Z test, the blend sort and the culling debug view all see it. Shadow maps leave vectors out (<code>VIEW_DEPTH_ONLY</code>); vector draws are drawn whole, never by meshlets.</td></tr>
-  <tr><td>Data lines</td><td>a color per point</td><td><code>addVectorLines</code>' <code>colors</code> or <code>scalars</code>, one per point: every vertex a point makes takes its value (<code>VectorGeometry::colors</code>, the mesh's vertex colors); lines without values beside them are white. With <code>VectorMaterial::colorMode</code> <code>SCALAR</code> the vertex carries the scalar, the line interpolates it, and the pixel maps it through <code>colormap</code> and <code>range</code> (<code>getVectorColor</code> in <code>rasm.slang</code>; <a href="instanced-glyphs.html#values">Values through a colormap</a>). A draped band takes no values.</td></tr>
-  <tr><td>Motion</td><td>the anchor's, by coverage</td><td><code>toVectorOutput</code> writes the anchor's motion times alpha; the premultiplied blend keeps the rest of what is behind.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>The vertex</td><td>An ordinary <code>Vertex</code>: <code>pos</code> the anchor, <code>normal</code> the ground's up, <code>tangent</code> the segment's direction and the feature id, <code>uv[0]</code> the offset. The full list is at the top of <code>shaders/lib/vector.slang</code>.</td></tr>
+  <tr><td>Joins, caps</td><td><code>LineShape</code>: <code>LineJoin</code>, <code>LineCap</code>, and a <code>miterLimit</code> up to <code>MAX_VECTOR_MITER</code> (2 half widths). A line spread across the screen turns each join to the angle seen on the screen (<code>getScreenJoinOffset</code>).</td></tr>
+  <tr><td>Smooth edges</td><td><code>getVectorCoverage</code>, the formula of section 4. The minimum is one pixel, with <code>fade</code> below it. A band on the ground, seen edge-on, is kept at half a pixel on each side and fades too.</td></tr>
+  <tr><td>Style</td><td><code>VectorMaterial</code>: <code>color</code>, <code>width</code>, <code>widthUnit</code> (<code>PIXELS</code>, <code>METRES</code>), <code>facing</code> (<code>SCREEN</code>, <code>GROUND</code>), dashes, an outline, <code>drawOrder</code>, <code>depth</code> (<code>TESTED</code>, <code>OVERLAY</code>).</td></tr>
+  <tr><td>Polygons</td><td>The earcut library (<samp>mapbox/earcut.hpp</samp>), in the ground's plane. No smooth edge of their own: MSAA or TAA.</td></tr>
+  <tr><td>Order</td><td>Vectors are blended draws of the Transparent pass, sorted by <code>drawOrder</code>, then far to near. The scene's see-through draws have order 0. With frozen culling the sort does not run, and the list order counts.</td></tr>
+  <tr><td>Depth</td><td>A tested feature is drawn 1/4096 of its distance nearer (<code>VECTOR_DEPTH_BIAS</code>), 25 cm at 1 km. A corner that faces the screen takes the ground's depth under it when that is nearer (<code>getGroundPoint</code>). A width in pixels is drawn nearer by its half width too, because the ground beside it may rise. An overlay is at the near plane and is never occlusion culled.</td></tr>
+  <tr><td>Draping</td><td><code>VectorPlacement::drapeTile</code> and <code>drapeHeights</code>: cut at x = k, z = k and x + z = k, lifted by <code>getTerrainPosition</code>.</td></tr>
+  <tr><td>A road's whole width</td><td><code>LineShape::drapeWidth</code>, in metres. The width is in the mesh, so the material's <code>width</code>, <code>widthUnit</code> and <code>facing</code> do not change it. The mesh stops at the tile's edge: give each tile the lines within half the width of it, and the neighbour draws the rest.</td></tr>
+  <tr><td>Culling</td><td><code>getWorldSphere</code> pads by <code>getVectorPadding</code>: 2 half widths and 3 pixels, at the sphere's far side, in each view. Shadow maps leave vectors out.</td></tr>
+  <tr><td>Data lines</td><td>A color or a number per point (<code>addVectorLines</code>' <code>colors</code>, <code>scalars</code>), mapped through a <code>colormap</code> (<a href="instanced-glyphs.html#values">Values through a colormap</a>). A road draped across its width takes no values.</td></tr>
 </table>
-</div>
-
-<div class="stats">
-  <div><b>1.6 ms</b><span>the longest frame of <code>25_vector_map</code> after the first 30, 1500 frames, two views (TAA and 4× MSAA)</span><small>Release, headless, RTX 3060</small></div>
-  <div><b>7</b><span>layers in a tile, one draw each: parks, water, river, streets, roads, rail, places</span><small>materials shared by every tile</small></div>
-  <div><b>0</b><span>meshes built on the main thread: the tiles' meshes are built on 3 server threads</span><small>createMesh(MeshBuild&amp;&amp;) only uploads</small></div>
 </div>
 
 <h3>Where it lives in code</h3>
@@ -415,7 +631,7 @@ const rasm::EntityHandle entity = engine.createEntity("layer", mesh, roads, rasm
   <tr><td>Meshes off the main thread</td><td><code>buildMesh</code>, <code>MeshBuild</code>, <code>MeshBuildOptions</code> (<code>include/rasm/mesh.h</code>), <code>Renderer::createMesh(MeshBuild&amp;&amp;)</code> in <code>src/assets/mesh.cpp</code></td></tr>
   <tr><td>Shaders</td><td><code>shaders/lib/vector.slang</code> (<code>getVectorVertex</code>, <code>shadeVector</code>, <code>getVectorPadding</code>, <code>getBlendOrder</code>); <code>rasm.slang</code>; <code>frustumCulling.slang</code>, <code>cull.slang</code>, <code>sort.slang</code></td></tr>
   <tr><td>The C API (1.5)</td><td><code>rasm_build_mesh</code>, <code>rasm_create_mesh_from_build</code>, <code>rasm_vector_*</code>, <code>rasm_vector_material</code> in <code>src/c/cVector.cpp</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/vectorTests.cpp</code> (offsets, joins, caps, sides, holes, draping on the drawn ground, a road draped across its width, points); image tests <code>vectors</code>, <code>vectors_msaa4</code>, <code>vectors_taa</code> (with a line just off screen that culling's pad keeps), <code>draped</code>, <code>draped_msaa4</code>, <code>draped_taa</code> (a road draped across its width and one in pixels on hills)</td></tr>
+  <tr><td>Tests</td><td><code>tests/vectorTests.cpp</code> (offsets, joins, caps, holes, draping, points); image tests <code>vectors</code> (with a line just off screen that culling's pad keeps) and <code>draped</code>, each with 4x MSAA and with TAA too</td></tr>
   <tr><td>Examples</td><td><code>examples/25_vector_map</code> (a city's vector tiles, <code>--culling</code> for the culling debug view); <code>examples/24_map_tiles</code> (roads and lakes draped on the terrain); <code>examples/26_picking</code> (a road draped across its width, whose edges it picks from above; <code>--fly</code>, <code>--no-aa</code>)</td></tr>
 </table>
 </div>
@@ -438,10 +654,11 @@ const rasm::EntityHandle entity = engine.createEntity("layer", mesh, roads, rasm
 
 <h3>Further reading</h3>
 <ul>
-  <li>Mapbox, <i>Drawing Antialiased Lines with OpenGL</i> (2015): lines as extruded vertices, joins, and the distance to the edge.</li>
-  <li>Matt DesLauriers, <i>Drawing Lines is Hard</i> (2015): the ways to draw lines on the GPU and their trade-offs.</li>
-  <li>David Eberly, <i>Triangulation by Ear Clipping</i> (2002); mapbox/earcut.hpp.</li>
-  <li>Cesium, <i>Robust Polyline Rendering with WebGL</i> and ground primitives: lines on terrain.</li>
+  <li>Konstantin Käfer (Mapbox), <a href="https://blog.mapbox.com/drawing-antialiased-lines-with-opengl-8766f34192dc">Drawing Antialiased Lines with OpenGL</a>: lines as spread vertices, and the smooth edge from the distance.</li>
+  <li>Matt DesLauriers, <a href="https://mattdesl.svbtle.com/drawing-lines-is-hard">Drawing Lines is Hard</a>, 2015: the ways to draw lines on a GPU and what each one costs.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/SVG2/painting.html#LineJoin">SVG 2: line joins and the miter limit</a>. Its limit is 1 / sin(angle / 2), with the angle between the segments: the same number as this page's 1 / cos(turn / 2).</li>
+  <li>David Eberly, <a href="https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf">Triangulation by Ear Clipping</a> (PDF), and <a href="https://github.com/mapbox/earcut">mapbox/earcut</a>, the library: what it does for speed, and which bad input it does not repair.</li>
+  <li>Dan Bagnell (Cesium), <a href="https://cesium.com/blog/2013/04/22/robust-polyline-rendering-with-webgl/">Robust Polyline Rendering with WebGL</a>, 2013: lines spread across the screen, and lines that cross the near plane.</li>
 </ul>
 
 </main>

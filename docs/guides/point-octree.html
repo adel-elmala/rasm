@@ -20,6 +20,7 @@
     <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
   </defs>
 </svg>
@@ -30,7 +31,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Streaming point clouds</h1>
-<p class="lead">A city scanned from the air holds billions of points, far more than a GPU can hold. A view needs only a part of them: every point near the camera, and far away just enough to fill the screen. This page explains the octree of samples that gives each view that part, how its nodes stream in and out of memory without popping, how points grow where the sample is sparse, and the LAS files scans come in. It builds on <a href="point-clouds.html">Point clouds</a> (chunks and splats) and <a href="tile-streaming.html">Tile streaming</a> (the cut and the budget). The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A city scanned from the air holds billions of points, far more than a GPU can hold. A view needs only a part of them: every point near the camera, and far away just enough to fill the screen. This page explains the octree of samples that gives each view that part, how its nodes stream in and out of memory without popping, how points grow where the sample is sparse, and the LAS files scans come in. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> A scan is far larger than the GPU's memory. Which of its points does a view need, and how do they come and go without a jump in the picture?</p>
+  <p><b>Read first</b> <a href="point-clouds.html">Point clouds</a> (chunks, and why any first part of one is an even sample) and <a href="tile-streaming.html">Tile streaming</a> (the cut and the memory budget).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -149,11 +155,11 @@
 <p>The build reads every point once to sort it, then once per level. The trick is the same Morton order the chunks use (<a href="point-clouds.html#prefix">Level of detail by prefix</a>), now of the whole cloud's cube: in that order, the points of any node of the octree, and of any cell of its grid, are one run of the list.</p>
 
 <ol class="flow">
-  <li class="cpu">The cube around all points. Each point's cell at the finest level, 2<sup>21</sup> a side, and its 63-bit Morton code. Sort by it.</li>
-  <li class="cpu">A node is a run of the sorted list. Its grid's cells are runs inside it: a change of the code's next bits starts a new one.</li>
-  <li class="cpu">Of each cell's run keep the point nearest the cell's centre. Move the others to the front, still in order.</li>
-  <li class="cpu">The rest splits into the eight children by the next three bits: eight runs. Build each the same way.</li>
-  <li class="mem">Store each node's points as offsets from its cube's centre, in floats: exact to a tenth of a millimetre near the node, wherever the cloud is.</li>
+  <li class="cpu"><b>Sort</b><span>Give each point a cell in the cloud's cube, 2<sup>21</sup> a side. Sort by the Morton code of that cell.</span></li>
+  <li class="cpu"><b>Find the cells</b><span>A node is a run of the list. The cells of its grid are shorter runs inside it.</span></li>
+  <li class="cpu"><b>Keep one each</b><span>Of each cell, the point nearest its centre.</span></li>
+  <li class="cpu"><b>Split the rest</b><span>The next three bits of the code name the child: eight runs. Do the same for each.</span></li>
+  <li class="mem"><b>Store</b><span>Offsets from the node's centre, in floats: exact, wherever the cloud is.</span></li>
 </ol>
 
 <p>No point is copied twice and nothing is searched: the cost is the sort, then one pass per level. A grid that would keep too many points (a volume, like a tree's crown, fills far more cells than a surface) is made coarser, so a node never passes its maximum.</p>
@@ -205,13 +211,13 @@
     <p>Parents load first and stay longest. What does not fit waits, and its parent covers its place.</p>
   </div>
   <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Memory per point: 8 bytes on the GPU, 12 with colors; the octree's copy on the CPU.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Memory per point: 8 bytes on the GPU, 12 with colors; 20 bytes in CPU memory for the octree, 24 with colors.">
       <rect x="30" y="30" width="80" height="30" rx="4" class="gpu"/><text x="70" y="50" class="mid small">8 B / 12 B</text>
-      <rect x="130" y="30" width="80" height="30" rx="4" class="cpu"/><text x="170" y="50" class="mid small">24 B / 28 B</text>
+      <rect x="130" y="30" width="80" height="30" rx="4" class="cpu"/><text x="170" y="50" class="mid small">20 B / 24 B</text>
       <text x="70" y="80" class="mid small">GPU, a node in</text><text x="170" y="80" class="mid small">CPU, the octree</text>
     </svg>
     <h4>Where the bytes are</h4>
-    <p>A node in GPU memory takes 8 B a point, 12 with colors. The octree itself stays in CPU memory, all of it.</p>
+    <p>A node in GPU memory takes 8 B a point, 12 with colors. An octree built in memory stays there, all of it: an offset, a value and the point's number, 20 B. A <a href="#copc">sorted file</a> avoids that.</p>
   </div>
 </div>
 
@@ -237,7 +243,7 @@
     <rect x="165" y="190" width="300" height="26" rx="3" class="mem"/><text x="315" y="207" class="mid small">builder: one chunk</text>
     <path d="M160,146 V186" class="arrow" marker-end="url(#ah)"/>
   </svg>
-  <figcaption>Example 29 at 1920 × 1080: its cut and update took up to 5.7 ms by wall clock while the main thread ran for 0.3 to 0.5 ms of it, all of the rest inside <code>notify_all</code>. With the builders at <code>THREAD_PRIORITY_BELOW_NORMAL</code> the update's longest is 0.6 ms.</figcaption>
+  <figcaption>Measured in a real program on Windows. At the same priority the longest update takes 5.7 ms, and the main thread works for only 0.3 to 0.5 ms of it. With the builders one step lower it takes 0.6 ms.</figcaption>
 </figure>
 
 <h2 id="fades"><span class="n">6</span>Fading in and out</h2>
@@ -300,7 +306,7 @@
   </div>
 </div>
 
-<p>How large? Random points leave gaps wider than their mean spacing: points that cover the ground <var>c</var> times on average leave a share <var>e</var><sup>−<var>c</var></sup> of it open, 13 % at 2, under 2 % at 4. So the size starts to grow where the points stop covering the ground <var>density</var> times (the level of detail's own rule, <a href="point-clouds.html#density">How many points a chunk keeps</a>), and grows faster from there, so near the camera they cover it about 4 times:</p>
+<p>How large? Random points leave gaps wider than their mean spacing: points that cover the ground <var>c</var> times on average leave a share <var>e</var><sup>−<var>c</var></sup> of it open, 14 % at 2, under 2 % at 4. So the size starts to grow where the points stop covering the ground <var>density</var> times (the level of detail's own rule, <a href="point-clouds.html#density">How many points a chunk keeps</a>), and grows faster from there, so near the camera they cover it about 4 times by the measured spacing (5 to 6 times for a random sample):</p>
 
 <div class="formula">
   <p class="eq">covering = spacing on screen × √(density / a)</p>
@@ -316,10 +322,32 @@
 <p>The spacing is measured as the cell size at which the points take half as many cells as there are points: a little more than the mean spacing for a random sample (1.2 times), as such a sample has gaps wider than its mean. The lab uses that factor.</p>
 
 <figure class="lab" data-lab="adaptive-size" data-title="Close a sparse ground">
-  <figcaption>Move the spacing on screen up, as the camera comes closer: fixed points open the ground at once; adaptive ones stay closed until they reach their largest size. Slide it down: the adaptive points stop growing, so far chunks keep their size.</figcaption>
+  <figcaption>Move the spacing on screen up, as the camera comes closer: fixed points open the ground at once; adaptive ones grow and keep it nearly closed until they reach their largest size. Where they only begin to grow, a few percent are open. Slide it down: the adaptive points stop growing, so far chunks keep their size.</figcaption>
 </figure>
 
-<p>One more rule keeps grown points from covering detail. A parent's points grow over the parts of its cube where no finer node is drawn, but where a child is drawn the child's points are finer. So each node tells its points, per octant of its cube, how far the child there has faded in, and a point there shrinks back to the base size by that share. Together the child's points and the parent's shrinking ones never cover less than either alone did.</p>
+<p>One more rule keeps grown points from hiding detail. Where a child is drawn, the ground is already closed by finer points, so the parent's points there must be small again:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 210" role="img" aria-label="A node's square cut into four parts, three times. Left: no child is drawn, and the node's points are large everywhere. Middle: the child in the upper right part has faded in by half, and the node's points there are half shrunk. Right: the child is fully drawn with many small points, and the node's points there have their base size.">
+    <text x="130" y="22" class="mid title">No child drawn</text>
+    <rect x="60" y="34" width="140" height="140" class="paper"/><path d="M130,34V174M60,104H200" class="grid"/>
+    <g class="gpu o-75"><circle cx="78" cy="52" r="16"/><circle cx="112" cy="58" r="16"/><circle cx="148" cy="52" r="16"/><circle cx="182" cy="60" r="16"/><circle cx="78" cy="88" r="16"/><circle cx="112" cy="90" r="16"/><circle cx="148" cy="86" r="16"/><circle cx="182" cy="90" r="16"/><circle cx="78" cy="122" r="16"/><circle cx="112" cy="124" r="16"/><circle cx="148" cy="122" r="16"/><circle cx="182" cy="124" r="16"/><circle cx="78" cy="156" r="16"/><circle cx="112" cy="156" r="16"/><circle cx="148" cy="154" r="16"/><circle cx="182" cy="156" r="16"/></g>
+    <text x="130" y="194" class="mid small">all points are grown</text>
+
+    <text x="380" y="22" class="mid title">The child is half in</text>
+    <rect x="310" y="34" width="140" height="140" class="paper"/><path d="M380,34V174M310,104H450" class="grid"/>
+    <g class="cpu"><circle cx="388" cy="44" r="4"/><circle cx="414" cy="40" r="4"/><circle cx="440" cy="46" r="4"/><circle cx="416" cy="70" r="4"/><circle cx="388" cy="72" r="4"/><circle cx="442" cy="74" r="4"/><circle cx="414" cy="96" r="4"/></g>
+    <g class="gpu o-75"><circle cx="328" cy="52" r="16"/><circle cx="362" cy="58" r="16"/><circle cx="398" cy="52" r="10"/><circle cx="432" cy="60" r="10"/><circle cx="328" cy="88" r="16"/><circle cx="362" cy="90" r="16"/><circle cx="398" cy="86" r="10"/><circle cx="432" cy="90" r="10"/><circle cx="328" cy="122" r="16"/><circle cx="362" cy="124" r="16"/><circle cx="398" cy="122" r="16"/><circle cx="432" cy="124" r="16"/><circle cx="328" cy="156" r="16"/><circle cx="362" cy="156" r="16"/><circle cx="398" cy="154" r="16"/><circle cx="432" cy="156" r="16"/></g>
+    <text x="380" y="194" class="mid small">in its part, they are half shrunk</text>
+
+    <text x="630" y="22" class="mid title">The child is fully in</text>
+    <rect x="560" y="34" width="140" height="140" class="paper"/><path d="M630,34V174M560,104H700" class="grid"/>
+    <g class="cpu"><circle cx="637" cy="42" r="4"/><circle cx="650" cy="40" r="4"/><circle cx="664" cy="42" r="4"/><circle cx="678" cy="40" r="4"/><circle cx="692" cy="43" r="4"/><circle cx="638" cy="56" r="4"/><circle cx="662" cy="56" r="4"/><circle cx="694" cy="58" r="4"/><circle cx="636" cy="70" r="4"/><circle cx="650" cy="69" r="4"/><circle cx="665" cy="71" r="4"/><circle cx="679" cy="74" r="4"/><circle cx="693" cy="72" r="4"/><circle cx="637" cy="85" r="4"/><circle cx="663" cy="86" r="4"/><circle cx="694" cy="87" r="4"/><circle cx="638" cy="98" r="4"/><circle cx="652" cy="97" r="4"/><circle cx="667" cy="98" r="4"/><circle cx="692" cy="99" r="4"/></g>
+    <g class="gpu"><circle cx="578" cy="52" r="16"/><circle cx="612" cy="58" r="16"/><circle cx="648" cy="52" r="4"/><circle cx="682" cy="60" r="4"/><circle cx="578" cy="88" r="16"/><circle cx="612" cy="90" r="16"/><circle cx="648" cy="86" r="4"/><circle cx="682" cy="90" r="4"/><circle cx="578" cy="122" r="16"/><circle cx="612" cy="124" r="16"/><circle cx="648" cy="122" r="16"/><circle cx="682" cy="124" r="16"/><circle cx="578" cy="156" r="16"/><circle cx="612" cy="156" r="16"/><circle cx="648" cy="154" r="16"/><circle cx="682" cy="156" r="16"/></g>
+    <text x="630" y="194" class="mid small">in its part, they have their own size again</text>
+  </svg>
+  <figcaption>Green: the parent's points. Blue: the child's. The parent keeps one number per child: how far that child has faded in. Its points in that part shrink by the same share, so the ground stays closed all the time.</figcaption>
+</figure>
 
 <h2 id="las"><span class="n">8</span>LAS and LAZ files</h2>
 
@@ -375,7 +403,7 @@
   <figcaption>A COPC file. The table is small, so opening is fast however many points there are.</figcaption>
 </figure>
 
-<p>A real one, the <samp>autzen</samp> sample of the format's authors: 10.65 million points in 81 MB. Its hierarchy has 278 entries of 32 bytes, 8896 bytes. The root is 61 201 points in 0.76 MB, and that alone shows the whole site, coarsely. RASM's viewer has its first complete picture of this file in 0.9 seconds with 0.36 GB of memory, start of the program included. The same points read whole and sorted in memory take 5 seconds and 1.6 GB, and both grow with the file.</p>
+<p>A real one, the <samp>autzen</samp> sample of the format's authors: 10.65 million points in 81 MB. Its hierarchy has 278 entries of 32 bytes, 8896 bytes. The root is 61 201 points in 0.76 MB, and that alone shows the whole site, coarsely. RASM's viewer has its first complete picture of this file in 0.9 seconds with 0.36 GB of memory, start of the program included. The same points read whole and sorted in memory take 5 seconds and 1.6 GB, and both grow with the file.</p>
 
 <p>A node's place in the tree is its <b>key</b>: the level, and <var>x</var>, <var>y</var>, <var>z</var> counted in cubes of that level. Its parent is found by halving: (2; 3, 2, 3) is inside (1; 1, 1, 1), and the last bits (1, 0, 1) name the octant, 5. The distance between points halves with each level, so the cut of section 4 needs no measuring.</p>
 
@@ -398,13 +426,15 @@
 
 <p>What changes is the cost. A read from a disk takes microseconds. A request to a server takes the time of a round trip, 50 to 400 ms, however few bytes it asks for. <b>So count the requests, not only the bytes.</b> The public scan of SoFi Stadium shows it: 364 million points in 2.03 GB, with a tree in 112 pages. The first page names the other 111, which lie one after another in the file. Opening it reads the tree and a few nodes, to learn the colors and the heights. Measured from a Mac far from the server:</p>
 
+<div class="table-wrap">
 <table>
   <tr><th>Opening the scan</th><th>Requests</th><th>Bytes</th><th>Time</th></tr>
   <tr><td>each page of the tree in a request of its own</td><td>118</td><td>1.9 MB</td><td>26 s</td></tr>
   <tr><td>pages that lie close together in one request</td><td>8</td><td>1.9 MB</td><td>2.4 s</td></tr>
 </table>
+</div>
 
-<p>The bytes are the same, and the time falls with the requests. After that, the first complete view is 99 nodes, 24 MB: 1.2 % of the file. Those requests do not depend on each other, so they go side by side: 8.6 seconds with 4 threads, about 5 with 8.</p>
+<p>The bytes are the same, and the time falls with the requests. After that, the first complete view is 99 nodes, 24 MB: 1.2 % of the file. Those requests do not depend on each other, so they go side by side: 8.6 seconds with 4 threads, about 5 with 8.</p>
 
 <p>A connection can also fail in the middle, which a disk rarely does. A node that does not arrive is asked for again, a little later each time, and the picture stays as it is until then: its parent is still drawn.</p>
 
@@ -416,7 +446,7 @@
   <svg viewBox="0 0 760 330" role="img" aria-label="Four steps. One: read the file and count the points in a grid of cells. Two: join cells into buckets that fit in memory, a large cell where points are few and small cells where they are many, and append the points to a temporary file in pieces that each belong to one bucket. Three: load one bucket at a time on each thread and build the nodes below its cell. Four: make the nodes above from samples of the nodes below, up to the root.">
     <text x="95" y="22" class="mid title t-cpu">1. count</text>
     <rect x="25" y="36" width="140" height="140" class="mem"/>
-    <path d="M60,36 V176 M95,36 V176 M130,36 V176 M25,71 H165 M25,106 H165 M25,141 H165" class="line"/>
+    <path d="M60,36 V176 M95,36 V176 M130,36 V176 M25,71 H165 M25,106 H165 M25,141 H165" class="arrow"/>
     <text x="42" y="58" class="mid small">1</text><text x="77" y="58" class="mid small">0</text><text x="112" y="58" class="mid small">9</text><text x="147" y="58" class="mid small">8</text>
     <text x="42" y="93" class="mid small">2</text><text x="77" y="93" class="mid small">1</text><text x="112" y="93" class="mid small">7</text><text x="147" y="93" class="mid small">9</text>
     <text x="42" y="128" class="mid small">0</text><text x="77" y="128" class="mid small">1</text><text x="112" y="128" class="mid small">2</text><text x="147" y="128" class="mid small">3</text>
@@ -437,7 +467,7 @@
     <rect x="455" y="40" width="40" height="26" rx="4" class="gpu"/><text x="475" y="57" class="mid small title">C</text>
     <rect x="415" y="92" width="34" height="24" rx="4" class="gpu"/><rect x="458" y="92" width="34" height="24" rx="4" class="gpu"/><rect x="501" y="92" width="34" height="24" rx="4" class="gpu"/>
     <rect x="415" y="142" width="34" height="24" rx="4" class="gpu"/><rect x="458" y="142" width="34" height="24" rx="4" class="gpu"/>
-    <path d="M470,66 L434,92 M475,66 V92 M480,66 L516,92 M432,116 V142 M438,116 L472,142" class="line"/>
+    <path d="M470,66 L434,92 M475,66 V92 M480,66 L516,92 M432,116 V142 M438,116 L472,142" class="arrow"/>
     <text x="475" y="196" class="mid small">from the top down, in memory</text>
 
     <text x="660" y="22" class="mid title t-cpu">4. the levels above</text>
@@ -450,7 +480,7 @@
     <rect x="624" y="142" width="28" height="24" rx="4" class="gpu"/><text x="638" y="158" class="mid small">C</text>
     <rect x="658" y="142" width="28" height="24" rx="4" class="gpu"/><text x="672" y="158" class="mid small">D</text>
     <rect x="692" y="142" width="28" height="24" rx="4" class="gpu"/><text x="706" y="158" class="mid small">E</text>
-    <path d="M604,142 L636,116 M638,142 L640,116 M672,142 L645,116 M706,142 L650,116 M602,92 L650,66 M641,92 L657,66 M680,92 L664,66 M719,92 L672,66" class="line"/>
+    <path d="M604,142 L636,116 M638,142 L640,116 M672,142 L645,116 M706,142 L650,116 M602,92 L650,66 M641,92 L657,66 M680,92 L664,66 M719,92 L672,66" class="arrow"/>
     <text x="660" y="196" class="mid small">samples, from the bottom up</text>
 
     <rect x="25" y="230" width="711" height="40" rx="6" class="mem"/>
@@ -476,21 +506,173 @@
 
 <p>A real one: 863 million points, a LAZ file of 6.6 GB that is 31 GB unpacked, on a Mac with 24 GB of memory. RASM sorts it on 12 cores in just under 4 minutes: about 1 for the first read, 1 for the second one with the temporary file, and 2 for building and compressing. The program never has more than 1.4 GB in memory. The temporary file grows to 40 GB and is deleted at the end; the sorted file is 6.9 GB. From then on the scan opens in about a second.</p>
 
-<details class="quiz"><summary>One stray point lies 20 000 km away from a scan of 400 m. What happens to the grid, and what can the program do?</summary><p>The cube must hold both, so a cell of a 256³ grid is 78 km wide, and the whole scan falls into one cell. That bucket is as full as the file. The program splits it again with a second grid inside that cell, and once more if it must.</p></details>
+<h2 id="example"><span class="n">9</span>Worked example: four nodes and one size</h2>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h3>The cut, by hand</h3>
 
-<dl class="pitfalls">
-  <div><dt>Points pop in a block as the camera moves</dt><dd>A node shows all its points in one frame. Fade it in by its prefix, and keep it wanted while it fades out.</dd></div>
-  <div><dt>Dark specks on the ground near the camera</dt><dd>Points of a fixed size over a sparse sample. Let them grow with the spacing on screen, or lower the cut's error until finer nodes come in.</dd></div>
-  <div><dt>Big blobs over fine detail</dt><dd>A coarse node's grown points over a place where a finer node is drawn. Shrink a node's points per octant as its child fades in.</dd></div>
-  <div><dt>Huge discs at the edge of the data</dt><dd>A node with a few scattered points measures a large spacing. They are no surface: never let a node's spacing pass its parent's.</dd></div>
-  <div><dt>A frame stalls a few milliseconds when loads start</dt><dd>A worker woken at the main thread's priority took its core. Run the workers below the main thread's priority.</dd></div>
-  <div><dt>Everything loads, the budget is always full</dt><dd>An error too small for the data: every node within view wants its leaves. Raise it, or let adaptive points close the gaps.</dd></div>
-  <div><dt>The scene jitters far from the origin</dt><dd>Points kept in floats in world units. Keep them as offsets from their node's centre, and the node in doubles.</dd></div>
-</dl>
+<p>These are the start values of <a href="#cut">the first lab</a>. The square is 340 units wide. The eye is 250 units to the left of it, level with its middle. A length of 1 unit at distance 1 is 60 pixels, and ε is 1.5 pixels. A node keeps a point in each cell of an 8 × 8 grid, so its spacing is its width / 8. Follow the nodes that touch the middle line:</p>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: the square with the eye beside it. A is the left half's node of level 1, B a level 2 node in the third column, C a level 2 node in the last column, D a level 3 node at the left edge. Right: bars of their errors on screen. A has 5.10 pixels and B 1.52, both over the limit of 1.5. C has 1.26 and D 1.28, both under it.">
+    <rect x="130" y="24" width="200" height="200" class="paper"/>
+    <rect x="130" y="24" width="100" height="100" class="gpu o-50"/>
+    <rect x="230" y="74" width="50" height="50" class="cpu"/>
+    <rect x="280" y="74" width="50" height="50" class="cpu"/>
+    <rect x="130" y="99" width="25" height="25" class="shader"/>
+    <path d="M30,124H128" class="arrow" marker-end="url(#ah)"/>
+    <circle cx="22" cy="124" r="6" class="accent"/><text x="22" y="146" class="mid small">eye</text><text x="80" y="116" class="mid small">250</text>
+    <text x="180" y="60" class="mid title">A</text><text x="255" y="104" class="mid title">B</text><text x="305" y="104" class="mid title">C</text><text x="142" y="116" class="mid title">D</text>
+    <text x="230" y="242" class="mid small">340 units</text>
+
+    <text x="380" y="36" class="title">Error on screen</text>
+    <line x1="380" y1="50" x2="380" y2="214" class="grid"/>
+    <rect x="380" y="58" width="255" height="24" class="gpu"/><text x="645" y="75" class="small">A: 5.10 px</text>
+    <rect x="380" y="98" width="76" height="24" class="cpu"/><text x="466" y="115" class="small">B: 1.52 px, over ε, but only just</text>
+    <rect x="380" y="138" width="63" height="24" class="cpu"/><text x="466" y="155" class="small">C: 1.26 px, stop</text>
+    <rect x="380" y="178" width="64" height="24" class="shader"/><text x="466" y="195" class="small">D: 1.28 px, stop</text>
+    <line x1="455" y1="48" x2="455" y2="216" class="arrow hot dashed"/><text x="455" y="232" class="mid small t-hot">ε = 1.5 px</text>
+  </svg>
+  <figcaption>B and C are the same size. B is nearer, so its points are farther apart on screen. A small step back of the eye, and B stops too.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Node</th><th>Spacing (width / 8)</th><th>Distance to it</th><th>Error on screen</th><th>Its children</th></tr>
+  <tr><td>the root, 340 wide</td><td>42.5</td><td>250</td><td>42.5 · 60 / 250 = 10.2 px</td><td>wanted</td></tr>
+  <tr><td>A, level 1, 170 wide</td><td>21.25</td><td>250</td><td>5.10 px</td><td>wanted</td></tr>
+  <tr><td>B, level 2, 85 wide</td><td>10.625</td><td>250 + 170 = 420</td><td>1.52 px</td><td>wanted</td></tr>
+  <tr><td>C, level 2, 85 wide</td><td>10.625</td><td>250 + 255 = 505</td><td>1.26 px</td><td>not wanted</td></tr>
+  <tr><td>D, level 3, 42.5 wide</td><td>5.31</td><td>250</td><td>1.28 px</td><td>not wanted</td></tr>
+</table>
+</div>
+
+<p>The whole walk draws 61 of the 430 nodes, and 2977 of the 8200 points: 36 %. The lab shows the same numbers.</p>
+
+<h3>The same rule at a real size</h3>
+
+<p>A scan 1000 m wide, a grid of 128 cells, a window 1080 pixels high with a field of view of 60° (935 pixels per metre at 1 m), and ε = 1.25 pixels. Turn the formula around: a node wants its children while it is nearer than spacing · 935 / 1.25.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Level</th><th>Node's width</th><th>Spacing</th><th>Wants its children nearer than</th></tr>
+  <tr><td>0, the root</td><td>1000 m</td><td>7.8 m</td><td>5.8 km</td></tr>
+  <tr><td>2</td><td>250 m</td><td>2.0 m</td><td>1.5 km</td></tr>
+  <tr><td>4</td><td>62.5 m</td><td>0.49 m</td><td>365 m</td></tr>
+  <tr><td>6</td><td>15.6 m</td><td>0.12 m</td><td>91 m</td></tr>
+</table>
+</div>
+
+<p>Each level halves the distance. So the fine nodes are only in a small circle around the camera, and that is why the whole scan does not have to be in memory.</p>
+
+<h3>The size of one point</h3>
+
+<p>Now the start values of <a href="#adaptive">the second lab</a>. The points of a leaf are 5 pixels apart on average. They are discs, 2 pixels wide, and the density is 2.</p>
+
+<pre><code class="lang-text">measured spacing   1.2 · 5                    = 6.0 px
+covering           6.0 · √(2 / 0.785)         = 9.57 px
+grown              2 + √(4 / 2) · (9.57 − 2)  = 12.7 px
+</code></pre>
+<p>Discs of 9.57 pixels would cover the ground 2 times if the points were 6 pixels apart. They are really 5 apart, so it is 2.9 times. The grown size is below the largest one, 32
+pixels, so nothing stops it.</p>
+
+<div class="stats">
+  <div><b>88 %</b><span>of the ground is open with points of 2 pixels</span><small>e^−(0.785 · 2² / 5²) = e^−0.13</small></div>
+  <div><b>5.1 times</b><span>the grown points cover the ground</span><small>0.785 · 12.7² / 5²</small></div>
+  <div><b>0.6 %</b><span>of the ground is open with grown points</span><small>e^−5.1</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of the same ground. In the second one a square block of it is suddenly full of points.">
+      <text x="62" y="16" class="mid small">frame 1</text><text x="178" y="16" class="mid small">frame 2</text>
+      <rect x="16" y="24" width="92" height="92" class="paper"/><rect x="132" y="24" width="92" height="92" class="paper"/>
+      <path d="M26,34h4v4h-4zM56,40h4v4h-4zM86,32h4v4h-4zM30,64h4v4h-4zM62,70h4v4h-4zM92,62h4v4h-4zM24,98h4v4h-4zM54,102h4v4h-4zM88,96h4v4h-4zM142,34h4v4h-4zM172,40h4v4h-4zM202,32h4v4h-4zM146,64h4v4h-4zM178,70h4v4h-4zM208,62h4v4h-4zM140,98h4v4h-4zM170,102h4v4h-4zM204,96h4v4h-4z" class="gpu"/>
+      <rect x="178" y="24" width="46" height="46" class="bad"/>
+      <path d="M184,30h4v4h-4zM194,30h4v4h-4zM204,40h4v4h-4zM214,30h4v4h-4zM184,46h4v4h-4zM194,42h4v4h-4zM214,44h4v4h-4zM186,58h4v4h-4zM196,56h4v4h-4zM216,58h4v4h-4z" class="gpu"/>
+    </svg>
+    <h4>A block of points pops in</h4>
+    <p>A new node shows all of its points in one frame.</p>
+    <p class="cost"><b>Fix:</b> draw a growing first part of them, and shrink it before the node goes (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A ground of small points with wide dark gaps between them.">
+      <rect x="20" y="14" width="200" height="100" class="shade"/>
+      <g class="gpu"><circle cx="40" cy="32" r="5"/><circle cx="78" cy="26" r="5"/><circle cx="118" cy="36" r="5"/><circle cx="160" cy="28" r="5"/><circle cx="200" cy="38" r="5"/><circle cx="54" cy="66" r="5"/><circle cx="96" cy="62" r="5"/><circle cx="140" cy="70" r="5"/><circle cx="184" cy="64" r="5"/><circle cx="36" cy="98" r="5"/><circle cx="76" cy="96" r="5"/><circle cx="120" cy="100" r="5"/><circle cx="164" cy="98" r="5"/><circle cx="206" cy="94" r="5"/></g>
+    </svg>
+    <h4>Dark specks near the camera</h4>
+    <p>The points have a fixed size, and the leaf's points are farther apart than that.</p>
+    <p class="cost"><b>Fix:</b> points that grow with the spacing on screen (section 7). If finer nodes exist, a smaller ε.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Many fine points, with four large discs of the parent on top of them.">
+      <rect x="20" y="14" width="200" height="100" class="paper"/>
+      <path d="M28,22h4v4h-4zM44,24h4v4h-4zM60,21h4v4h-4zM76,24h4v4h-4zM92,22h4v4h-4zM108,24h4v4h-4zM124,22h4v4h-4zM140,24h4v4h-4zM156,22h4v4h-4zM172,24h4v4h-4zM188,22h4v4h-4zM204,24h4v4h-4zM28,60h4v4h-4zM108,60h4v4h-4zM124,62h4v4h-4zM204,60h4v4h-4zM28,98h4v4h-4zM44,100h4v4h-4zM60,98h4v4h-4zM76,100h4v4h-4zM92,98h4v4h-4zM108,100h4v4h-4zM124,98h4v4h-4zM140,100h4v4h-4zM156,98h4v4h-4zM172,100h4v4h-4zM188,98h4v4h-4zM204,100h4v4h-4z" class="cpu"/>
+      <circle cx="70" cy="62" r="26" class="bad"/><circle cx="166" cy="62" r="26" class="bad"/>
+    </svg>
+    <h4>Blobs cover fine detail</h4>
+    <p>The parent's points stay large where a child is drawn.</p>
+    <p class="cost"><b>Fix:</b> shrink them, child by child, as the child fades in.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A dense scan ends at an edge. Beside it, three stray points are drawn as huge discs.">
+      <path d="M20,24h6v6h-6zM36,22h6v6h-6zM52,26h6v6h-6zM68,23h6v6h-6zM84,25h6v6h-6zM20,46h6v6h-6zM36,44h6v6h-6zM52,48h6v6h-6zM68,45h6v6h-6zM84,47h6v6h-6zM20,68h6v6h-6zM36,66h6v6h-6zM52,70h6v6h-6zM68,67h6v6h-6zM84,69h6v6h-6zM20,90h6v6h-6zM36,88h6v6h-6zM52,92h6v6h-6zM68,89h6v6h-6zM84,91h6v6h-6z" class="gpu"/>
+      <circle cx="136" cy="40" r="26" class="bad"/><circle cx="198" cy="62" r="26" class="bad"/><circle cx="142" cy="96" r="26" class="bad"/>
+    </svg>
+    <h4>Huge discs at the edge of the scan</h4>
+    <p>A node with three stray points measures a large spacing, so its points grow.</p>
+    <p class="cost"><b>Fix:</b> a node's spacing is never larger than its parent's.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A memory bar that is full. Every node wants its children, and the queue behind the bar is long.">
+      <rect x="20" y="34" width="130" height="34" class="bad"/><text x="85" y="56" class="mid small">the budget, full</text>
+      <path d="M160,34h12v34h-12zM178,34h12v34h-12zM196,34h12v34h-12zM214,34h12v34h-12z" class="ghost"/>
+      <text x="190" y="86" class="mid small t-bad">still waiting</text>
+      <text x="120" y="116" class="mid small">ε = 0.1 px: every leaf is wanted</text>
+    </svg>
+    <h4>The budget is always full</h4>
+    <p>ε is so small that every node in the view wants its leaves.</p>
+    <p class="cost"><b>Fix:</b> a larger ε, about the size that just covers the ground, and points that grow.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Three points of a node. A coarse grid of possible float values pulls each of them away from its true place.">
+      <path d="M40,14V116M90,14V116M140,14V116M190,14V116M20,34H220M20,84H220" class="grid"/>
+      <circle cx="60" cy="50" r="5" class="ok"/><circle cx="118" cy="64" r="5" class="ok"/><circle cx="170" cy="48" r="5" class="ok"/>
+      <path d="M56,46L45,38M124,68L135,79M175,45L185,38" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="112" class="mid small t-bad halo">each point jumps to the grid</text>
+    </svg>
+    <h4>The scan shakes far from the origin</h4>
+    <p>Its points were stored as floats in world units.</p>
+    <p class="cost"><b>Fix:</b> offsets from the node's centre, and the centre in doubles (<a href="large-world-precision.html">Large worlds</a>).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>You move from a window 1080 pixels high to one of 2160, with the same field of view and the same ε. What happens to the points drawn?</summary>
+  <p>There are twice as many pixels per metre, so every error on screen doubles. The cut goes one level deeper everywhere, as far as the scan has finer nodes. One level is half the spacing, and on a surface that is four times the points. That fits: the new window also has four times the pixels.</p>
+</details>
+
+<details class="quiz">
+  <summary>In a map of tiles, a child replaces its parent. Here it adds to it. What does adding save, and what does it forbid?</summary>
+  <p>It saves the copies: no point is stored twice. With replacement, each level of a surface has a quarter of the points of the next, so all the coarser levels add about a third more. It forbids to drop or hide a parent while a child is drawn: the picture would miss the parent's points, all over its cube.</p>
+</details>
+
+<details class="quiz">
+  <summary>A program fades its nodes in as section 6 says, but the points of each node are in the order of the scanner's rows. What do you see when a node comes in?</summary>
+  <p>A curtain. The first tenth of the points is one edge of the node, so the new detail starts there and moves across the cube. No frame has a big jump, but the eye follows the moving edge. Only an order in which every first part is an even sample makes the whole node finer at once.</p>
+</details>
+
+<details class="quiz">
+  <summary>One stray point lies 20 000 km away from a scan of 400 m. The program sorts it with a grid of 256³ cells (<a href="#sorting">section 8</a>). What happens, and what can it do?</summary>
+  <p>The cube must hold both, so a cell of a 256³ grid is 78 km wide, and the whole scan falls into one cell. That bucket is as full as the file. The program splits it again with a second grid inside that cell, and once more if it must.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
 
 <p>RASM gives the pieces and the application drives them, as for any tiles: <code>AssetLoader::loadPointCloud</code> reads the file, <code>buildPointCloudOctree</code> builds the octree on any thread, each node is a <code>TileStreamer</code> tile with <code>TileRefine::ADD</code>, and the application walks the cut, builds the handed-out nodes' chunks on its threads and sets their fades with <code>Renderer::setPointChunkLod</code>. <code>examples/29_point_streaming</code> does all of it.</p>
 
@@ -521,10 +703,12 @@
   <figcaption>Example 29's frame. The application owns the tree and the cut; RASM owns the budget, the chunks and how points are sized.</figcaption>
 </figure>
 
+<h3>What RASM chose</h3>
+
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>A grid over the node's cube</td><td><code>PointCloudOctreeDesc::cells</code>, 128 a side; coarser for a node that would keep more than <code>maxNodePoints</code> (16 384). A node with no more points left is a leaf with all of them (up to <code>MAX_POINT_CHUNK_POINTS</code>).</td></tr>
+  <tr><td>A grid over the node's cube</td><td><code>PointCloudOctreeDesc::cells</code>, 128 a side; coarser for a node that would keep more than <code>maxNodePoints</code> (16 384). A node with no more points left is a leaf with all of them (up to <code>MAX_POINT_CHUNK_POINTS</code>).</td></tr>
   <tr><td>The spacing</td><td>Measured from the node's points: the cell size at which they take half as many cells as there are points (1.2 times a random sample's mean spacing, 1.4 times a grid's step), never more than the parent's (<code>PointCloudNode::spacing</code>). A leaf's <code>geometricError</code> is 0.</td></tr>
   <tr><td>The cut</td><td>The application's: example 29 wants a node's children while <code>TileStreamer::getScreenError</code> passes 1.25 pixels, and while they fade out.</td></tr>
   <tr><td>The budget</td><td><code>TileStreamer</code>: a point chunk's bytes are its share of the point pool (<code>RendererConfig::geometryPoolPoints</code>), and the pool's units are a limit of their own. <code>Mesh::pointOrder</code> (2 B a point) is in CPU memory and not counted.</td></tr>
@@ -538,20 +722,23 @@
 </table>
 </div>
 
-<p>Measured with example 29 (Release, RTX 3060, a perspective view with TAA and an orthographic one with 4× MSAA): a synthetic scan of 8 M points written as LAS, 1 km across near Paris in ECEF, a flight at 14 m/s and 45 m over the ground.</p>
+<h3>Measured</h3>
+
+<p>With example 29 (Release, RTX 3060, a perspective view with TAA and an orthographic one with 4× MSAA): a synthetic scan of 8 M points written as LAS, 1 km across near Paris in ECEF, a flight at 14 m/s and 45 m over the ground.</p>
 
 <div class="stats">
   <div><b>48 M/s</b><span>points read from LAS</span><small>8 M points in 0.16 s, one thread</small></div>
   <div><b>6.3 M/s</b><span>points built into the octree</span><small>1739 nodes in 1.27 s, one thread</small></div>
-  <div><b>48 of 92 MiB</b><span>the budget held</span><small>a peak of 48.00 MiB over 1424 frames of flight, 1219 loads, 462 drops</small></div>
-  <div><b>0.11 ms</b><span>cut and streamer update a frame</span><small>760 nodes drawn at most; 0.74 ms at most at 1920 × 1080 (6.1 ms before the builders ran below the main thread)</small></div>
+  <div><b>48 of 92 MiB</b><span>the budget held</span><small>a peak of 48.00 MiB over 1425 frames of flight, 1219 loads, 462 drops</small></div>
+  <div><b>0.11 ms</b><span>cut and streamer update a frame</span><small>760 nodes drawn at most; 0.74 ms at most at 1920 × 1080</small></div>
 </div>
 
-<p>At 1920 × 1080 the two views take 5.1 ms of GPU frame with adaptive points (5.9 ms when only points of 2 pixels or less took the compute path, <code>P33</code>), 3.3 ms with fixed ones, which leave the ground open. The rest of the difference is the grown points' pixels: near the camera they pass the compute path's 8 pixels, and in the top view, with 4× MSAA, the compute path takes only points of 2 pixels or less, so the coarse nodes' grown points there are triangles. Example 29 sets <code>PointMaterial::density</code> to 3, so the top view's random ground leaves 0.06 % of its pixels open instead of 0.2 %, for 0.4 ms. The images show no pop as nodes come and go: the frames where nodes appear or go change no more pixels than the frames where none do.</p>
+<p>At 1920 × 1080 the two views take 5.1 ms of GPU frame with adaptive points, and 3.3 ms with fixed ones, which leave the ground open. The difference is the pixels of the grown points. Near the camera they are too large for the <a href="point-clouds.html#compute">compute path</a>, and with MSAA it takes only points of 2 pixels or less (<code>P33</code>). Example 29 sets <code>PointMaterial::density</code> to 3 instead of 2: the top view's random ground then has 0.06 % of its pixels open, not 0.2 %, for 0.4 ms.</p>
 
-<h3>Code map</h3>
+<h3>Where it lives in code</h3>
+
 <div class="table-wrap">
-<table>
+<table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The octree and its build</td><td><code>include/rasm/pointCloudOctree.h</code>, <code>src/scene/pointCloudOctree.cpp</code></td></tr>
   <tr><td>Spacing, Morton codes</td><td><code>measurePointSpacing</code>, <code>spreadMortonBits</code> in <code>src/scene/pointCloud.cpp</code> (<code>include/rasm/pointCloud.h</code>, <code>src/scene/pointCloudInternal.h</code>)</td></tr>
@@ -565,9 +752,24 @@
 </table>
 </div>
 
-<div class="callout rule"><strong>Rules to keep</strong> A node's points are offsets from its cube's centre and its entity sits there: the octants of <code>PointChunkLod::finer</code> are that space's. The octree must outlive every chunk built from it. The streamer's budget must stay under <code>RendererConfig::geometryPoolPoints</code>: the pool is fixed. A change to how a point is sized goes through <code>getPointDiameter</code> alone, so the cull, the triangles and the compute path agree.</div>
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A node's points are offsets from its cube's centre, and its entity sits there. The octants of <code>PointChunkLod::finer</code> are those of that space.</li>
+    <li>The octree must live longer than the build of every chunk made from it: <code>getPointCloudNodeChunk</code> points into its arrays.</li>
+    <li>The streamer's budget must stay under <code>RendererConfig::geometryPoolPoints</code>. The pool does not grow.</li>
+    <li>Only <code>getPointDiameter</code> decides the size of a point, so the cull, the triangles and the compute path agree.</li>
+  </ul>
+</div>
 
-<p>Further reading: M. Schütz, S. Ohrhallinger, M. Wimmer, <em>Fast Out-of-Core Octree Generation for Massive Point Clouds</em> (2020); ASPRS, <em>LAS Specification 1.4 R15</em> (2019); M. Isenburg, <em>LASzip: lossless compression of LiDAR data</em> (2013); Hobu, <a href="https://copc.io/"><em>COPC specification 1.0</em></a> (2021).</p>
+<h3>Further reading</h3>
+<ul>
+  <li>Markus Schütz, Stefan Ohrhallinger, Michael Wimmer, <a href="https://www.cg.tuwien.ac.at/research/publications/2020/SCHUETZ-2020-MPC/">Fast Out-of-Core Octree Generation for Massive Point Clouds</a>, 2020: the octree of Potree, and how to build it from files larger than memory.</li>
+  <li>Hobu, <a href="https://copc.io/">COPC specification 1.0</a>: the info record, the keys and the hierarchy, and how to read a file with ranges.</li>
+  <li>ASPRS, <a href="https://github.com/ASPRSorg/LAS">the LAS specification</a>: the header, the point formats and the class numbers.</li>
+  <li><a href="https://laszip.org/">LASzip</a>: the compression inside LAZ files.</li>
+  <li>IETF, <a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests">RFC 9110, Range Requests</a>: the request for a part of a file, and the answers 206 and 200.</li>
+</ul>
 
 </main>
 </div>

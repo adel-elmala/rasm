@@ -60,6 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The three pages of the engine tour (the big picture, one frame, the GPU scene) have worked examples with real numbers, labs with tasks, common mistakes and questions, and describe all four backends and the web page.
 - The other 15 foundations guides (graphics APIs, the swapchain, synchronization, memory, jobs, caches, the C ABI, and Direct3D 12, WebGPU and Metal) have the same parts. The three backend pages explain their API first, and no longer tell how RASM's backends were built.
 - The other 13 GPU data guides (GPU memory, buffer addresses, struct layout, bindless textures, mipmaps, color spaces, mesh simplification, and how assets, tiles and scenes are loaded, cooked and saved) have the same parts. Color spaces and mesh simplification each have a new lab.
+- The 12 guides on maps and visualization (coordinate spaces, projection, cameras, large worlds, picking, point clouds and their octree, glyphs, vectors, text, several views, tiled export) have the same parts. Vector lines have a new lab about lines thinner than a pixel.
 - The guide index has four reading paths of about ten guides each: your first renderer, maps and point clouds, games, CAD and engineering tools.
 
 ### Fixed

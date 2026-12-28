@@ -14,6 +14,9 @@ RasmLab.register("world-to-view", function (lab) {
     const clipOut = lab.readout("clip space: x and w");
     const pixelOut = lab.readout("NDC x → pixel x, image 800 wide");
     const note = lab.note();
+    const taskMiddle = lab.task("Bring the point to the middle of the image: pixel 400, or at most 8 pixels beside it.");
+    const taskLeft = lab.task("Make the point leave the image at its left edge, while it is still in front of the camera (z below −1).");
+    const taskBehind = lab.task("Move the point behind the camera: its z in view space becomes positive.");
 
     const SCALE = 22;
     const WORLD = { x: 150, y: 210 };       // the world origin, in the left panel
@@ -113,6 +116,10 @@ RasmLab.register("world-to-view", function (lab) {
         viewOut.set(`(${coordinateSpacesNum(xv, 2)}, 0, ${coordinateSpacesNum(zv, 2)})`, "gpu");
         clipOut.set(`${coordinateSpacesNum(xc, 2)}, ${coordinateSpacesNum(wc, 2)}`);
         pixelOut.set(inFront ? `${coordinateSpacesNum(ndc, 2)} → ${coordinateSpacesNum(pixel, 0)}` : "none", inside ? "ok" : "bad");
+
+        taskMiddle.reach(inside && Math.abs(pixel - WIDTH / 2) <= 8);
+        taskLeft.reach(inFront && xc < -wc);
+        taskBehind.reach(wc < 0);
 
         const where = `${coordinateSpacesNum(wc, 1)} units ahead and ${coordinateSpacesNum(Math.abs(xv), 1)} to the ${xv >= 0 ? "right" : "left"}`;
         if (inside) note.set(`The camera sees the point: it is ${where}. The world position did not change, only the numbers in view space did.`, "ok");

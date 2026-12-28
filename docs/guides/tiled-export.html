@@ -21,6 +21,7 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
   </defs>
 </svg>
@@ -31,7 +32,12 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Tiled offscreen export</h1>
-<p class="lead">A poster, a print or a figure for a paper needs a still image much larger than the screen: 8K, 16K, or 40 000 pixels across. One render of that size does not fit. The GPU has a largest image (often 16 384 or 32 768 pixels a side), and the targets of a 16K frame need gigabytes. A <b>tiled export</b> draws the image in pieces with the same camera, and stitches them so well that nobody can see where one tile ends. This page explains how, and the <a href="#in-rasm">last part</a> shows RASM's version.</p>
+<p class="lead">A poster, a print or a figure for a paper needs a still image much larger than the screen: 8K, 16K, or 40 000 pixels across. One render of that size does not fit. The GPU has a largest image (often 16 384 or 32 768 pixels a side), and the targets of a 16K frame need gigabytes. A <b>tiled export</b> draws the image in pieces, and nobody can see where one piece ends. This page shows how. The <a href="#in-rasm">last part</a> shows RASM's version.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How do you render an image that is larger than the GPU can hold, without visible seams?</p>
+  <p><b>Read first</b> <a href="projection-depth.html">Projection and reversed-Z depth</a> (clip space and the divide by w) and <a href="bloom.html">Bloom</a> (an effect that reads far around each pixel).</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -52,7 +58,7 @@
   <div><b>0.5 GB</b><span>16K RGBA8, final pixels only</span><small>15 360 × 8 640 × 4 B</small></div>
   <div><b>1.6 GB</b><span>its HDR color and depth</span><small>8 + 4 B a pixel, before the bloom chain</small></div>
   <div><b>6.4 GB</b><span>the same with 4× MSAA</span><small>samples multiply the color and depth</small></div>
-  <div><b>32 768</b><span>a common largest image side</span><small>a 40 000 px poster does not fit at all</small></div>
+  <div><b>16 384</b><span>a common largest image side; some GPUs have 32 768</span><small>a 40 000 px poster fits in neither</small></div>
 </div>
 
 <h2 id="tiles"><span class="n">2</span>Tiles with an off-center projection</h2>
@@ -77,24 +83,39 @@
     <rect x="480" y="100" width="80" height="60" class="accent o-50"/>
     <text x="520" y="134" class="mid small">tile</text>
     <text x="400" y="244" class="small">clip'.x = clip.x · W / R + shift · clip.w</text>
-    <text x="400" y="262" class="small">shift = (W − 2 r) / R − 1, the same for y</text>
+    <text x="400" y="262" class="small">shift = (W − 2 r) / R − 1; in y its sign turns</text>
   </svg>
-  <figcaption>The camera, its matrices and its world never change. Each tile's target holds R pixels, from pixel r of the W-pixel image. The scale stretches R pixels to the target; the shift moves pixel r to its left edge. Because the shift is multiplied by w, the same matrix works for a perspective camera (w = depth) and an orthographic one (w = 1).</figcaption>
+  <figcaption>The camera and its world never change; one more matrix comes after its projection. Each tile's target holds R pixels, from pixel r of the W-pixel image. The scale stretches R pixels to the target; the shift moves pixel r to its left edge. Because the shift is multiplied by w, the same matrix works for a perspective camera (w = depth) and an orthographic one (w = 1).</figcaption>
 </figure>
 
-<p>Drag the point and pick a tile: the point lands on the same pixel of the image whether it is drawn whole or in the tile.</p>
 <figure class="lab" data-lab="tile-window" data-title="Draw a point in a tile">
-  <figcaption>Move the point and change the tile. The pixel it falls on in the tile, plus the tile's offset, is its pixel in the whole image: the tile is the same picture, only cut.</figcaption>
+  <figcaption>The point's pixel in the tile, plus the tile's offset, is its pixel in the whole image. The start picture is the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <h3>Sizes in pixels need no tile math</h3>
-<p>Lines, text and points are sized in pixels. A shader turns a size in pixels into a clip-space offset with the viewport size, and a size in metres into pixels with the projection's scale. In a tile both factors change, by the same amount, and cancel:</p>
+<p>Lines, text and points have sizes in pixels. A shader turns such a size into clip space, where the whole viewport is 2 wide. The tile's viewport is smaller, so the same 3 pixels are a larger part of it:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="A line 3 pixels wide. In the whole image of 800 pixels it is 3 over 400, 0.0075 wide in clip space. In a tile of 200 pixels it is 3 over 100, 0.03 wide. The tile shows a quarter of the image, stretched 4 times, so both are 3 pixels on the output.">
+    <text x="20" y="40" class="title">whole image</text><text x="20" y="58" class="small">800 px</text>
+    <rect x="130" y="24" width="400" height="36" class="paper"/><path d="M230,24V60M330,24V60M430,24V60" class="grid"/>
+    <rect x="230" y="24" width="100" height="36" class="accent o-50"/><rect x="279" y="24" width="3" height="36" class="solid"/>
+    <text x="548" y="47" class="mono">3 / 400 = 0.0075</text>
+    <text x="20" y="126" class="title">tile 1 alone</text><text x="20" y="144" class="small">200 px</text>
+    <rect x="130" y="110" width="400" height="36" class="accent o-50"/><rect x="326" y="110" width="12" height="36" class="solid"/>
+    <path d="M230,62L130,108M330,62L530,108" class="arrow dashed"/>
+    <text x="548" y="133" class="mono">3 / 100 = 0.03</text>
+  </svg>
+  <figcaption>The tile's strip is drawn 4 times larger here. Its line is 4 times wider in clip space, on a target with a quarter of the pixels: 3 pixels in both.</figcaption>
+</figure>
+
+<p>A size in metres goes the other way, through the projection's scale. Both factors change by the same amount, and cancel:</p>
 <div class="formula">
   <p class="eq">offset = pixels / (viewport / 2) · w</p>
   <p class="eq">world size of a pixel = 2 w / (P<sub>11</sub> · viewport height)</p>
-  <dl><dt>P<sub>11</sub></dt><dd>grows by W / R in a tile</dd><dt>viewport</dt><dd>shrinks from W to R pixels</dd></dl>
+  <dl><dt>P<sub>11</sub></dt><dd>the projection's vertical scale: grows by the image's height / the tile's height</dd><dt>viewport</dt><dd>its size in pixels: shrinks by the same factor</dd></dl>
 </div>
-<p>A 3-pixel line is 3 pixels wide in every tile, and a label is the same size everywhere.</p>
+<p>So shaders that draw lines, points and text need no change for tiles.</p>
 
 <h2 id="neighbours"><span class="n">3</span>What reads neighbour pixels: guard bands</h2>
 <p>A pass that reads pixels around its own sees the tile's edge where the whole image has more pixels. A blur clamps at the edge and darkens or brightens there; a hole fill finds no neighbour. The seam shows on every tile border.</p>
@@ -116,7 +137,7 @@
 </figure>
 
 <figure class="lab" data-lab="guard-band" data-title="Grow the guard band">
-  <figcaption>A row of pixels with three bright spots, blurred. The top curve is the whole row blurred at once; the bottom one is the row cut in tiles, each blurred with its guard and kept in the middle. Make the blur wider than the guard and a seam appears at the tile borders.</figcaption>
+  <figcaption>A row of pixels with three bright spots, blurred. The top curve is the whole row blurred at once; the bottom one is the row cut in tiles, each blurred with its guard and kept in the middle. The red bars show where they differ.</figcaption>
 </figure>
 
 <h2 id="whole"><span class="n">4</span>What the whole screen decides</h2>
@@ -125,10 +146,10 @@
 <div class="vgrid two">
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two labels near a tile border: placed per tile, both tiles place a different one; placed once, one label crosses the border whole.">
-      <path d="M120,10 V120" class="arrow dashed"/>
+      <path d="M120,10 V48 M120,74 V120" class="arrow dashed"/>
       <rect x="70" y="50" width="100" height="22" class="accent o-50"/>
       <text x="120" y="66" class="mid small">Harbour</text>
-      <text x="120" y="100" class="mid small t-faint">tile border</text>
+      <text x="128" y="112" class="small t-faint">tile border</text>
     </svg>
     <h4>Label placement</h4>
     <p>Placed once on the whole image's pixels, so each label is in one place and crosses borders whole.</p>
@@ -176,10 +197,10 @@
       <circle cx="56" cy="36" r="4" class="box"/><circle cx="89" cy="36" r="4" class="box"/><circle cx="121" cy="36" r="4" class="box"/><circle cx="154" cy="36" r="4" class="box"/>
       <circle cx="56" cy="69" r="4" class="box"/><circle cx="89" cy="69" r="4" class="box"/><circle cx="121" cy="69" r="4" class="box"/><circle cx="154" cy="69" r="4" class="hot"/>
       <circle cx="56" cy="101" r="4" class="box"/><circle cx="89" cy="101" r="4" class="box"/><circle cx="121" cy="101" r="4" class="hot"/><circle cx="154" cy="101" r="4" class="hot"/>
-      <circle cx="56" cy="134" r="4" class="hot"/><circle cx="89" cy="134" r="4" class="hot"/><circle cx="121" cy="134" r="4" class="hot"/><circle cx="154" cy="134" r="4" class="hot"/>
+      <circle cx="56" cy="134" r="4" class="box"/><circle cx="89" cy="134" r="4" class="hot"/><circle cx="121" cy="134" r="4" class="hot"/><circle cx="154" cy="134" r="4" class="hot"/>
     </g>
     <text x="200" y="50" class="small">16 samples a pixel: the centres of a 4 × 4 grid</text>
-    <text x="200" y="72" class="small">7 are under the surface: the pixel is 7/16 surface, 9/16 background</text>
+    <text x="200" y="72" class="small">6 are under the surface: the pixel is 6/16 surface, 10/16 background</text>
     <text x="200" y="94" class="small">the same offsets in every tile: the samples form one grid over the image</text>
     <text x="200" y="116" class="small">sum in floats, then divide by N; encode at the end</text>
   </svg>
@@ -232,18 +253,109 @@
 
 <p>A transparent background needs care at edges. The renderer's colors are premultiplied by coverage, which an EXR keeps. A PNG stores straight color, so the exporter divides by alpha; where alpha is nearly 0 it writes black instead of a color divided by almost nothing, which would show as bright fringes.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
-<dl class="pitfalls">
-  <div><dt>A bright or dark line along every tile border</dt><dd>A pass reads past the tile: the guard band is smaller than its reach, or the tiles are not aligned to the effect's coarsest grid.</dd></div>
-  <div><dt>The sky or a grid repeats in every tile</dt><dd>A shader rebuilds view rays from the projection's diagonal only and ignores its off-center terms. Use the full inverse, or add the offset terms.</dd></div>
-  <div><dt>A label shows in one tile and is missing in the next</dt><dd>Placement or visibility was decided per tile. Decide it once for the image.</dd></div>
-  <div><dt>Content differs between tiles</dt><dd>The scene changed during the export: an animation ran, a stream loaded new detail, an LOD was chosen per tile. Hold the scene still and choose LODs with the whole image's camera.</dd></div>
-  <div><dt>Bright fringes around a transparent PNG</dt><dd>Straight color divided by a tiny alpha. Write 0 below a small alpha.</dd></div>
-  <div><dt>An export that eats all memory</dt><dd>The whole image is kept before it is written. Stream bands.</dd></div>
-</dl>
+<h2 id="example"><span class="n">8</span>Worked example: one point in two tiles</h2>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
-<p><a href="../api/engine.html#exportView"><code>Renderer::exportView</code></a> starts an export of a <a href="multiple-views.html">view</a>. It runs in the frames of <code>Renderer::render</code>, after the application's views: each frame draws one sample of one tile, so the application keeps its frame rate and polls <a href="../api/engine.html#getExportProgress"><code>getExportProgress</code></a>.</p>
+<p>This is the start state of <a href="#tiles">the tile lab</a>, in one dimension. The image is W = 800 pixels wide, in four tiles of R = 200. The camera's projection multiplies x / z by 1.2. The point is 0.125 to the left of the camera's axis and 0.6 in front of it. Tile 1 starts at pixel r = 200.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>Tile 1</th><th>Tile 2, for comparison</th></tr>
+  <tr><td>1. Project the point</td><td>1.2 · (−0.125) / 0.6 = <b>−0.25</b></td><td>the same</td></tr>
+  <tr><td>2. Its pixel in the whole image</td><td>(−0.25 · 0.5 + 0.5) · 800 = <b>300</b></td><td>the same</td></tr>
+  <tr><td>3. The scale, W / R</td><td>800 / 200 = 4</td><td>4</td></tr>
+  <tr><td>4. The shift, (W − 2 r) / R − 1</td><td>(800 − 400) / 200 − 1 = 1</td><td>(800 − 800) / 200 − 1 = −1</td></tr>
+  <tr><td>5. Scale and shift the point</td><td>−0.25 · 4 + 1 = 0: the middle</td><td>−0.25 · 4 − 1 = −2: outside −1 to 1</td></tr>
+  <tr><td>6. Its pixel in the tile</td><td>(0 · 0.5 + 0.5) · 200 = <b>100</b></td><td>clipped: not drawn</td></tr>
+  <tr><td>7. Back in the image</td><td>200 + 100 = <b>300</b></td><td>&nbsp;</td></tr>
+</table>
+</div>
+
+<p>Steps 2 and 7 agree. This is true for every point and every tile, so the tiles fit together with no seam. Only what reads other pixels can break it.</p>
+
+<p>The start state of <a href="#neighbours">the guard lab</a> shows such a break. Its blur has a radius of 8 and runs three times, so it reaches 3 · 8 = 24 pixels. The guard is only 12, and the seam is visible.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An image of four tiles with a visible line along the tile borders.">
+      <rect x="30" y="12" width="180" height="106" class="paper"/><circle cx="112" cy="60" r="34" class="light o-50"/>
+      <path d="M120,12V118M30,65H210" class="arrow bad thick"/>
+    </svg>
+    <h4>A line on every border</h4>
+    <p>A pass reads past the tile: the guard is smaller than its reach, or the tiles do not sit on its coarsest grid.</p>
+    <p class="cost"><b>Fix:</b> guard ≥ reach, and align the tiles.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Four tiles, each with its own small sun in the middle.">
+      <rect x="30" y="12" width="180" height="106" class="paper"/><path d="M120,12V118M30,65H210" class="grid"/>
+      <circle cx="75" cy="38" r="12" class="light"/><circle cx="165" cy="38" r="12" class="light"/><circle cx="75" cy="92" r="12" class="light"/><circle cx="165" cy="92" r="12" class="light"/>
+    </svg>
+    <h4>The sky repeats</h4>
+    <p>A shader makes view rays from the projection's scale only, and forgets its shift.</p>
+    <p class="cost"><b>Fix:</b> use the full inverse, or add the shift terms.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A label cut at a tile border: its first half is drawn, its second half is missing.">
+      <rect x="30" y="12" width="180" height="106" class="paper"/><path d="M120,12V118" class="arrow dashed"/>
+      <path d="M120,50H70V80H120" class="mem"/><path d="M120,50H170V80H120" class="bad dashed"/>
+      <text x="114" y="70" class="end">Harb</text>
+    </svg>
+    <h4>Half a label</h4>
+    <p>Each tile placed its labels alone, and two tiles chose differently.</p>
+    <p class="cost"><b>Fix:</b> place and test labels once, for the whole image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A road that jumps sideways at the tile border.">
+      <rect x="30" y="12" width="180" height="106" class="paper"/><path d="M120,12V118" class="arrow dashed"/>
+      <path d="M30,84L120,60" class="surface"/><path d="M120,78L210,54" class="arrow bad thick"/>
+    </svg>
+    <h4>Tiles do not fit</h4>
+    <p>The scene changed between two tiles: an animation, new streamed detail, another LOD.</p>
+    <p class="cost"><b>Fix:</b> hold the scene still. Choose LODs for the whole image.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A dark disc with a bright broken ring around it.">
+      <rect x="30" y="12" width="180" height="106" class="paper"/>
+      <circle cx="120" cy="65" r="38" class="bad dashed"/><circle cx="120" cy="65" r="32" class="solid"/>
+    </svg>
+    <h4>Bright fringes</h4>
+    <p>In a transparent PNG, a color was divided by an alpha of almost 0.</p>
+    <p class="cost"><b>Fix:</b> write 0 where alpha is very small.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Memory use that grows with every tile until it passes the limit.">
+      <path d="M30,112H214" class="arrow"/>
+      <path d="M40,112V94h22v18M70,112V76h22v36M100,112V58h22v54M130,112V40h22v72" class="mem"/><rect x="160" y="22" width="22" height="90" class="bad"/>
+      <path d="M30,34H214" class="arrow bad dashed"/><text x="36" y="28" class="small t-bad">limit</text>
+    </svg>
+    <h4>Memory runs out</h4>
+    <p>All tiles are kept until the last one is done.</p>
+    <p class="cost"><b>Fix:</b> write each full band to the file, and free it.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>An image is 4000 pixels wide, and a tile of 1000 pixels starts at pixel 3000. What are the scale and the shift? Where does a point at clip x = 0.5 (w = 1) land in the tile?</summary>
+  <p>The scale is 4000 / 1000 = 4. The shift is (4000 − 6000) / 1000 − 1 = −3. The point goes to 0.5 · 4 − 3 = −1, the tile's left edge. In the whole image it is at (0.5 · 0.5 + 0.5) · 4000 = pixel 3000, which is where the tile starts.</p>
+</details>
+
+<details class="quiz">
+  <summary>With bloom, an export shows faint lines on the tile borders. Somebody makes the tiles twice as large. Does this fix it?</summary>
+  <p>No. There are fewer borders, so fewer lines, but each line is as strong as before. The bloom still reads farther than the guard band. The guard must grow to the bloom's reach. Larger tiles only make a guard cheaper, because it is a smaller part of each tile.</p>
+</details>
+
+<details class="quiz">
+  <summary>A guard band makes a blur right in every tile. Why can it not make label placement right too?</summary>
+  <p>A blur has a fixed reach. Placement has none. A label is hidden because its neighbour was placed, and the neighbour was placed because the next one was hidden, and so on across the image. No guard is wide enough for such a chain, so the labels are placed once, for the whole image.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
+<p><a href="../api/engine.html#exportView"><code>Renderer::exportView</code></a> starts an export of a <a href="multiple-views.html">view</a>. It runs in the frames of <code>Renderer::render</code>, after the application's views: each frame draws one sample of one tile. The application keeps running and polls <a href="../api/engine.html#getExportProgress"><code>getExportProgress</code></a>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="The phases of an export over frames: settle, survey (one frame per tile), drain (two frames), tiles (samples frames per tile), flush. Below, what one tile frame draws: the scene passes into the render rect, the MSAA resolve and bloom if the view has them, then the Export pass, which tone maps, sums the sample and on the last one writes the tile out.">
@@ -253,7 +365,7 @@
     <rect x="370" y="30" width="260" height="40" class="box gpu"/><text x="500" y="55" class="mid small">tiles: samples frames / tile</text>
     <rect x="640" y="30" width="100" height="40" class="box cpu"/><text x="690" y="55" class="mid small">flush</text>
     <text x="20" y="20" class="small t-faint">loads, streams quiet</text>
-    <text x="142" y="20" class="small t-faint">labels, weighted span</text>
+    <text x="142" y="20" class="small t-faint">only for labels, weighted</text>
     <text x="640" y="20" class="small t-faint">last bands written</text>
     <rect x="20" y="110" width="170" height="40" class="box gpu"/><text x="105" y="135" class="mid small">scene passes, render rect</text>
     <rect x="210" y="110" width="140" height="40" class="box gpu"/><text x="280" y="135" class="mid small">MSAA resolve, bloom</text>
@@ -265,26 +377,40 @@
     <text x="20" y="180" class="small">one frame of the tiles phase; its scene view takes the tile's clip matrix and jitter</text>
     <text x="20" y="198" class="small">the output buffer is read two frames later, after the frame's fence, into the band</text>
   </svg>
-  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another.</figcaption>
+  <figcaption>An export is a hidden view in the view graph, with a copy of the camera made when it starts and a target of one render rect. Exports run one after another. The survey and the drain are skipped when the view has no labels and no weighted see-through draws. An export does not draw the view's shadows yet (<code>D58</code>).</figcaption>
 </figure>
+
+<h3>What RASM chose</h3>
+
+<p>For a 16K image, 15 360 × 8 640 pixels, with bloom and the default settings:</p>
+
+<div class="stats">
+  <div><b>40</b><span>tiles of 2048 pixels, 8 × 5</span><small>the default tile size</small></div>
+  <div><b>2816 px</b><span>drawn on each side</span><small>2048 + 2 · 384</small></div>
+  <div><b>2.4×</b><span>the pixels of the image are drawn, for each sample</span><small>40 · 2816² / (15 360 · 8 640)</small></div>
+  <div><b>640</b><span>frames for the tiles, and 42 for the survey</span><small>40 · 16, and 40 + 2</small></div>
+</div>
+
+<p>The HDR color and depth of one tile take 95 MB (2816² · 12 bytes), against 1.6 GB for the whole image.</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>tiles, off-center projection</td><td><code>getExportLayout</code>, <code>getExportTile</code>, <code>getExportTileClip</code>: tiles of <code>ExportDesc::tileSize</code> (<code>DEFAULT_EXPORT_TILE_SIZE</code>, 2048), at most what the device's largest image holds with the guard and what its largest shader buffer holds of the tile's sum, 16 bytes a pixel (<code>RenderContext::getMaxStorageBufferSize</code>: 5760 pixels square on D3D12, <code>D72</code>), the image rounded up to <code>EXPORT_ALIGNMENT</code> (64), one render rect size for every tile, moved back inside the image at its edges</td></tr>
-  <tr><td>guard band</td><td><code>EXPORT_GUARD</code> (64) without bloom; <code>EXPORT_BLOOM_GUARD</code> (384) with it: the bloom's reach is 189 pixels down its 6 levels and 186 back up</td></tr>
-  <tr><td>rays through an off-center window, pixel sizes</td><td>an export's view draws with its own variant of the shaded pipelines (<code>EXPORT_VIEW_DEFINE</code>, <code>RASM_EXPORT_VIEW</code>): <code>shaders/passes/sky.slang</code> and <code>grid.slang</code> add the projection's offset terms (<code>projection[i][2]</code>) to their rays, and sizes in pixels read <code>SceneData::pixelScale</code> through <code>getPixelScale</code>. Every other view's pipelines get 1 there, which the compiler folds away, so they run the same code as before exports; the shared cull and point raster compute passes read it (<code>RASM_PIXEL_SCALE</code>)</td></tr>
-  <tr><td>placement, visibility, ranges for the whole image</td><td>labels are placed on the whole image (<code>placeViewLabels</code> with the image's size); the survey's probes test each anchor in its tile only, at once (<code>getExportLabelProbe</code>), and the tiles keep the fades; the weighted span is the union of the survey's words (<code>gatherExportWeightedWords</code>)</td></tr>
-  <tr><td>a still scene</td><td>the camera is copied at the start; a <a href="tile-streaming.html"><code>TileStreamer</code></a> of the scene counts the export's view in its screen error, and changes nothing drawn from the survey to the last tile (<code>isExportFrozen</code>); the application holds its animation time still</td></tr>
-  <tr><td>accumulation</td><td><code>ExportDesc::samples</code> (16): <code>getExportJitter</code> gives a 4 × 4 grid, the Export pass sums into an RGBA32F buffer; TAA is off and MSAA too unless <code>ExportDesc::msaa</code></td></tr>
-  <tr><td>pixel scale</td><td><code>ExportDesc::pixelScale</code> → <code>SceneData::pixelScale</code>: widths, text, points, the grid's lines, label cells; the LOD's pixels per unit are divided by it. Bloom keeps its reach in output pixels (<code>D55</code>)</td></tr>
-  <tr><td>streaming, formats, alpha</td><td><code>ImageWriter</code> on its own thread, at most <code>EXPORT_MAX_QUEUED_BANDS</code> bands waiting; <code>ExportFormat</code>: PNG8, PNG16, EXR_HALF, EXR_FLOAT; without a path the image stays in memory for <code>takeExport</code></td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Tiles</td><td><code>getExportLayout</code>, <code>getExportTile</code>, <code>getExportTileClip</code>. A tile is <code>DEFAULT_EXPORT_TILE_SIZE</code> (2048) unless you give a size, and less when the device's largest image or shader buffer cannot hold it. The image is rounded up to <code>EXPORT_ALIGNMENT</code> (64). All tiles draw one rect size, moved back inside the image at its edges.</td></tr>
+  <tr><td>Guard band</td><td><code>EXPORT_GUARD</code> (64) without bloom, <code>EXPORT_BLOOM_GUARD</code> (384) with it: the bloom reaches 189 pixels down its 6 levels and 186 back up.</td></tr>
+  <tr><td>Rays and pixel sizes</td><td>An export's view has its own variant of the shaded pipelines (<code>EXPORT_VIEW_DEFINE</code>). In it, <code>shaders/passes/sky.slang</code> and <code>grid.slang</code> add the projection's shift to their rays, and sizes in pixels are multiplied by <code>getPixelScale</code>. The shaded pipelines of other views do not have this code.</td></tr>
+  <tr><td>For the whole image</td><td><code>placeViewLabels</code> gets the image's size. The survey tests each anchor in its own tile (<code>getExportLabelProbe</code>). The weighted depth range is the union over the survey (<code>gatherExportWeightedWords</code>).</td></tr>
+  <tr><td>A still scene</td><td>The camera is copied at the start. A <a href="tile-streaming.html"><code>TileStreamer</code></a> loads what the export needs, then keeps the drawn set of all its scenes until the last tile (<code>isExportFrozen</code>). The application must hold its own animation still.</td></tr>
+  <tr><td>Samples</td><td><code>ExportDesc::samples</code> (16): <code>getExportJitter</code> gives a 4 × 4 grid, and the Export pass sums into 32-bit floats. TAA is off, and MSAA too unless <code>ExportDesc::msaa</code>.</td></tr>
+  <tr><td>Pixel scale</td><td><code>ExportDesc::pixelScale</code>: lines, text, points, the grid's lines, label cells and LODs. Bloom keeps its reach in output pixels (<code>D55</code>).</td></tr>
+  <tr><td>Files</td><td><code>ImageWriter</code> on its own thread, with at most <code>EXPORT_MAX_QUEUED_BANDS</code> (1) band waiting. <code>ExportFormat</code>: PNG8, PNG16, EXR_HALF, EXR_FLOAT. Without a path the image stays in memory for <code>takeExport</code>.</td></tr>
 </table>
 </div>
 
-<h3>Code map</h3>
+<h3>Where it lives in code</h3>
+
 <div class="table-wrap">
-<table>
+<table class="code-map">
   <tr><th>File</th><th>What</th></tr>
   <tr><td><code>include/rasm/export.h</code></td><td><code>ExportDesc</code>, <code>ExportFormat</code>, <code>ExportProgress</code></td></tr>
   <tr><td><code>src/renderer/export.cpp</code></td><td>the layout, the jitter, the phases (<code>updateExports</code>, <code>finishExportSubmit</code>), the Export pass, the bands (<code>readExports</code>)</td></tr>
@@ -295,11 +421,17 @@
 </table>
 </div>
 
-<div class="callout rule"><strong>Rules to keep</strong> A pass that reads pixels around its own must reach less than the guard band, or the guard must grow. A shader that rebuilds a ray from the projection must use its offset terms. Anything decided per view for the whole screen must take the export's whole image (<code>ExportViewFrame</code>), not the tile.</div>
+<div class="callout rule"><strong>Rules to keep</strong> A pass that reads pixels around its own must not reach past the guard band, or the guard must grow. A shader that rebuilds a ray from the projection must use its offset terms. Anything decided per view for the whole screen must take the export's whole image (<code>ExportViewFrame</code>), not the tile.</div>
 
-<p>Further reading: the <a href="headless-readback.html">headless readback</a> guide (the copies back to the CPU), <a href="bloom.html">bloom</a>, <a href="taa.html">TAA</a>, and the OpenEXR file layout document.</p>
+<h3>Further reading</h3>
+<ul>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/limits.html">Vulkan specification, Limits</a>: <samp>maxImageDimension2D</samp>, the largest side of an image.</li>
+  <li>Khronos, <a href="https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html">Vulkan specification, Fixed-Function Vertex Post-Processing</a>: clipping, the divide by w and the step from clip space to pixels.</li>
+  <li>W3C, <a href="https://www.w3.org/TR/png-3/">Portable Network Graphics (PNG) Specification</a>: color that is not premultiplied, row filters, and one deflate stream in many chunks.</li>
+  <li>OpenEXR, <a href="https://openexr.com/en/latest/OpenEXRFileLayout.html">File layout</a>: blocks of rows and their offset table; and the <a href="https://openexr.com/en/latest/TechnicalIntroduction.html">Technical introduction</a>: linear, premultiplied color.</li>
+  <li>In these docs: <a href="headless-readback.html">Headless rendering and readback</a> (the copies back to the CPU), <a href="bloom.html">Bloom</a>, <a href="taa.html">Temporal anti-aliasing</a>.</li>
+</ul>
 
-<nav class="page-nav"></nav>
 </main>
 </div>
 </body>

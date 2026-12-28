@@ -3,7 +3,7 @@
 // Section 2: one letter drawn at the chosen size from a small atlas of 16 texels per em, as a GPU samples it: bilinear
 // between texels, then either the stored coverage (a bitmap) or the stored distance turned into coverage over one
 // screen pixel (a distance field), with an optional halo. The letter is three strokes; its exact distance is the
-// distance to the nearest stroke minus the stroke's half width.
+// distance to the nearest stroke minus the stroke's half width. The page's worked example uses the start size (64 px).
 RasmLab.register("sdf-glyph", function (lab) {
     const W = 760;
     const H = 260;
@@ -17,6 +17,8 @@ RasmLab.register("sdf-glyph", function (lab) {
     const scaleOut = lab.readout("screen pixels per atlas texel");
     const reachOut = lab.readout("the farthest halo the atlas holds");
     const note = lab.note();
+    const taskFit = lab.task("Set the text to 24 px, and give it the widest halo that is not cut.");
+    const taskSmall = lab.task("Now find the smallest text that can have a halo of 6 px.");
 
     // The strokes of an A, in ems (y down), and their half width.
     const STROKES = [[0.18, 0.92, 0.5, 0.1], [0.5, 0.1, 0.82, 0.92], [0.3, 0.62, 0.7, 0.62]];
@@ -98,12 +100,15 @@ RasmLab.register("sdf-glyph", function (lab) {
         if (halo.value > reach) note.set(`The atlas stores distances only ${(RANGE / 2).toFixed(0)} texels out, ${reach.toFixed(1)} px at this size (less a pixel for the smooth edge): the halo is cut there. A larger range holds a wider halo.`, "bad");
         else if (texelPixels > 1.5) note.set("Magnified: the bitmap blurs, because it blends coverage. The distance field blends distances, which stay straight lines between texels, so its edge stays one pixel wide.", "ok");
         else note.set("Near one texel per pixel both look alike. The distance field wins when the text is larger than its atlas.", "ok");
+        taskFit.reach(px === 24 && halo.value <= reach && halo.value > reach - 0.5);
+        taskSmall.reach(halo.value === 6 && reach >= 6 && reach - 6 < 0.5 * RANGE / EM);
     });
 });
 
 // Section 6: labels placed greedily, as a renderer does each frame: sorted by priority, each one placed when its box
 // touches no cell a placed box took, on a grid of 8 px cells. The map zooms around its center; the text keeps its size
-// in pixels, so zooming out makes the boxes collide.
+// in pixels, so zooming out makes the boxes collide. The page's worked example follows Marlow and Lindholm at the start
+// zoom, so its numbers change with it.
 RasmLab.register("place-labels", function (lab) {
     const W = 760;
     const H = 340;
@@ -111,10 +116,12 @@ RasmLab.register("place-labels", function (lab) {
     const svg = lab.svg(W, H, "A map with place names. Placed labels are drawn with their boxes; hidden ones are faint. The grid shows the cells the placed boxes took.");
     const zoom = lab.slider({ label: "Zoom", min: 0.35, max: 2, step: 0.05, value: 0.7, format: function (v) { return `${v.toFixed(2)}x`; } });
     const order = lab.choice({ label: "Order", options: [{ value: "priority", label: "by priority" }, { value: "list", label: "in list order" }], value: "priority" });
-    const cellsToggle = lab.toggle({ label: "Show the taken cells", value: false });
+    const cellsToggle = lab.toggle({ label: "Show the taken cells", value: true });
     const placedOut = lab.readout("placed");
     const hiddenOut = lab.readout("hidden");
     const note = lab.note();
+    const taskAll = lab.task("Show all 14 names at once. A place that is off the picture does not count.");
+    const taskCity = lab.task("Make a city lose its name to a village.");
 
     // Places: a world position (around 0, 0), a name and a priority (a city 3, a town 2, a village 1).
     const PLACES = [
@@ -175,6 +182,8 @@ RasmLab.register("place-labels", function (lab) {
         const cityHidden = items.some(function (item) { return item.inView && !item.placed && item.place.p === 3; });
         if (cityHidden) note.set("A city is hidden behind a village: in list order a small place that comes first takes the room. Sort by priority.", "bad");
         else if (visible - placed > 0) note.set("The cities (bold) are placed first; a smaller place whose box touches a taken cell is hidden. Zoom in and the boxes move apart.", "ok");
-        else note.set("Every label fits: no box touches another's cells.", "ok");
+        else note.set(`Every one of the ${visible} places in the picture has its name: no box touches another's cells.`, "ok");
+        taskAll.reach(placed === PLACES.length);
+        taskCity.reach(cityHidden);
     });
 });
