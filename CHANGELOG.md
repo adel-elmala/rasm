@@ -72,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   |---|---|
   | `engine.getCurrentFrameResources().commandBuffer` | `ctx.getCommandBuffer()` |
   | `engine.getBindlessTextureIndex(texture)` | `ctx.getBindlessTextureIndex(texture)` |
-  | `ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0)` | `ctx.bindTextures(commandBuffer, pipeline)` |
+  | `ctx.bindDescriptorSet(commandBuffer, pipeline, engine.getBindlessDescriptorSet(), 0)`, with either `getBindlessDescriptorSet()` | `ctx.bindTextures(commandBuffer, pipeline)` |
   | `engine.addBindlessTexture(set, texture, ...)`, `ctx.updateBindlessDescriptorSet(set, texture, ...)` | `ctx.addBindlessTexture(texture, ...)` |
   | `engine.getRenderTargetTexture(target)`, and `getPreviousRenderTargetTexture`, `getRenderTargetDepthTexture`, `getRenderTargetStorageIndex` | the same names on `ctx` |
   | `ctx.updateBindlessStorageImage(set, slot, ...)`, `ctx.addPassStorageImages(commandBuffer, set, ...)` | the same without `set` |
@@ -86,8 +86,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   | `transitionImageLayout(...)` | `transitionTexture(...)` |
   | `TextureUsage::PRESENT_SRC`, `TRANSFER_SRC`, `TRANSFER_DST` | `PRESENT`, `COPY_SOURCE`, `COPY_DESTINATION` |
   | `TextureUsage::TRANSIENT_ATTACHMENT`, `INPUT_ATTACHMENT` | gone: nothing used them |
-  | `PipelineDesc::descriptorSetLayout` | gone: every pipeline can read the bindless textures |
-  | `createBindlessDescriptorSetLayout`, `createDescriptorPool`, `allocateDescriptorSet`, and their descs, handles and `DescriptorType` | gone |
+  | `PipelineDesc::descriptorSetLayout`, `getBindlessDescriptorSetLayout()` | gone: every pipeline can read the bindless textures |
+  | `createBindlessDescriptorSetLayout`, `createDescriptorPool`, `allocateDescriptorSet`, and their descs, handles, `DescriptorType` and `MAX_DESCRIPTOR_TYPES` | gone |
 
 - The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.
 - The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.

@@ -923,7 +923,7 @@ namespace rasm
         {
             auto &currentFrame = frameResources[frameCount];
 
-            // Present needs the image in PRESENT_SRC, so a window no pass drew is cleared.
+            // Present needs the image in PRESENT, so a window no pass drew is cleared.
             const auto renderTarget = currentRenderTarget;
             const uint32_t face = currentFace;
             for (uint32_t i = 0; i < MAX_WINDOWS; ++i)
@@ -1201,7 +1201,7 @@ namespace rasm
         }
         else if (frameOf(currentWindow).acquired)
         {
-            // endFrame moves it to PRESENT_SRC.
+            // endFrame moves it to PRESENT.
             frameOf(currentWindow).rendered = true;
         }
         endGpuTimer(currentFrame.commandBuffer, frameStats->passTimer);

@@ -886,7 +886,8 @@ namespace rasm
                            "a pipeline has either a compute shader, vertex and fragment shaders, or task, mesh and fragment shaders.") ||
             !checkArgument(desc.taskShader.isValid() == desc.meshShader.isValid(), __func__, "a mesh pipeline has both a task and a mesh shader.") ||
             !checkArgument(compute || isSampleCount(desc.samples, impl->device->supportedSampleCounts()), __func__,
-                           "a graphics pipeline has 1, 2, 4 or 8 samples per pixel, of those the device has (supportsSampleCount)."))
+                           "a graphics pipeline has 1, 2, 4 or 8 samples per pixel, of those the device has (supportsSampleCount).") ||
+            !checkArgument(impl->bindlessLayout, __func__, "the renderer did not start."))
             return {};
 
         auto cachedIt = impl->pipelineDescCache.find(desc);
@@ -1951,7 +1952,8 @@ namespace rasm
     // returned names its slot too: its slot is the index without the sampler's bits a backend adds (D70).
     uint32_t RenderContext::addBindlessTexture(const TextureHandle &texture, SamplerType sampler, uint32_t slot)
     {
-        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type."))
+        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type.") ||
+            !checkArgument(impl->bindlessSet, __func__, "the renderer did not start."))
             return UINT32_MAX;
         const bool any = impl->asksForAnySlot(slot);
         // On D3D12 it is also slot 0's index with sampler 1, but an application that passes it most likely means any slot.
@@ -2109,7 +2111,8 @@ namespace rasm
     bool RenderContext::updateBindlessStorageImage(uint32_t slot, const TextureHandle &texture, uint32_t mip)
     {
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
-        if (!rhiTexture || !checkArgument(slot < impl->bindlessSet->storageImageCount, __func__, "the slot is past MAX_BINDLESS_STORAGE_IMAGES.") ||
+        if (!rhiTexture || !checkArgument(impl->bindlessSet, __func__, "the renderer did not start.") ||
+            !checkArgument(slot < impl->bindlessSet->storageImageCount, __func__, "the slot is past MAX_BINDLESS_STORAGE_IMAGES.") ||
             !checkArgument(rhiTexture->desc.usage == TextureUsage::SAMPLED_STORAGE, __func__, "the texture is not a SAMPLED_STORAGE texture.") ||
             !checkArgument(mip < rhiTexture->mipLevels, __func__, "the texture has no such mip."))
             return false;
@@ -2199,7 +2202,7 @@ namespace rasm
         return impl->textureStates.transition(*rhiCommandBuffer, rhiTexture, newUsage, discard);
     }
 
-    // The texture keeps its state: it goes to TRANSFER_SRC and back inside the copy.
+    // The texture keeps its state: the copy moves it to a copy source and back.
     bool RenderContext::copyTextureToBuffer(const CommandBufferHandle &commandBuffer, const TextureHandle &texture, uint32_t layer, uint32_t mip, const BufferHandle &buffer)
     {
         const auto *rhiTexture = lookup(impl->textures, texture, __func__);

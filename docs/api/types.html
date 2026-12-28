@@ -268,7 +268,7 @@ public:
 <div class="api" id="ShaderType">
   <pre class="sig">enum class ShaderType { VERTEX, FRAGMENT, VERTEX_FRAGMENT, COMPUTE, ALL, TASK, MESH };</pre>
   <div class="body">
-    <p>A shader stage. <code>ShaderDesc::type</code> is <code>VERTEX</code>, <code>FRAGMENT</code>, <code>COMPUTE</code>, <code>TASK</code> or <code>MESH</code> (the last two only where <a href="low-level.html#hasMeshShaders"><code>RenderContext::hasMeshShaders</code></a> is true). <code>ALL</code> is every stage, for descriptor set layouts: the engine's bindless layout uses it, so compute shaders can sample textures too.</p>
+    <p>A shader stage. <code>ShaderDesc::type</code> is <code>VERTEX</code>, <code>FRAGMENT</code>, <code>COMPUTE</code>, <code>TASK</code> or <code>MESH</code> (the last two only where <a href="low-level.html#hasMeshShaders"><code>RenderContext::hasMeshShaders</code></a> is true). <code>ALL</code> is every stage: what the bindless textures are visible to, so compute shaders can sample textures too.</p>
   </div>
 </div>
 
