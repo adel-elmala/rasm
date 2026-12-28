@@ -470,7 +470,7 @@ struct SceneData
     GpuPtr<DrawInfo>           slotRecordsPtr;                    // tier B: the view's indirect records, each draw slot's from its first record
     GpuPtr<uint32_t>           slotCountsPtr;                     // tier B: per draw slot, MAX_MESH_LODS visible counts (the atomic pool), 0 between culls
     uint32_t                   slotCount;                         // tier B: draw slots at slotRangesPtr
-    uint32_t                   clipPlaneCount;                    // the camera's planes in clipPlanes; 0: nothing is cut
+    uint32_t                   clipPlaneCount;                    // planes in clipPlanes: the camera's, or a cascade's around its casters; 0: nothing is cut
     uint32_t                   slotPadding[2];
     float4                     clipPlanes[MAX_CLIP_PLANES];       // render space, kept where dot(xyz, p) + w >= 0 (lib/clipPlanes.slang)
 };
