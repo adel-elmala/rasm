@@ -421,7 +421,7 @@ if (!engine.running())
       <li>The camera of the first view in the window (no <code>output.target</code>) takes the built-in controller, through <code>beginFrame</code>; a list of view textures only gives it the first view's camera. <a href="camera.html#setCameraController"><code>CameraController::Type::NONE</code></a> turns it off. Give each other view's camera its own input with <a href="#getInputArea"><code>getInputArea</code></a>.</li>
     </ul>
     <dl>
-      <dt>views, viewCount</dt><dd>The list, read during the call only. A view with an invalid scene or camera, or with the camera and output target of an earlier view, is left out with an error, and the others draw. A view whose passes cannot be added (the <code>MAX_SCENE_VIEWS</code> limit, a target that is not one color with no depth and one sample, a destroyed target) is left out until the list changes; nothing is made for it. 0 views: the window shows the clear color and the UI.</dd>
+      <dt>views, viewCount</dt><dd>The list, read during the call only. A view with an invalid scene or camera, or with the camera, output target and window of an earlier view, is left out with an error, and the others draw. A view whose passes cannot be added (the <code>MAX_SCENE_VIEWS</code> limit, a target that is not one color with no depth and one sample, a destroyed target) is left out until the list changes; nothing is made for it. 0 views: the window shows the clear color and the UI.</dd>
     </dl>
     <pre><code>// From examples/20_views/main.cpp: the TV's picture first, then split screen and a map in the corner.
 views.clear();

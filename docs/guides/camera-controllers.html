@@ -34,6 +34,11 @@
 <h1>Camera controllers and easing</h1>
 <p class="lead">A camera controller turns mouse moves, the wheel and held keys into a camera position and rotation, once per frame. This page explains the two common kinds, the fly camera and the orbit camera, and how to smooth their motion so it looks the same at any frame rate. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How do mouse moves and held keys become a camera that feels good, on a slow computer and on a fast one?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a>: what a camera's position and rotation are, and that a camera looks down its own −Z.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -42,6 +47,7 @@
     <li>An <b>orbit camera</b> turns around a center point. A <b>turntable</b> uses yaw and pitch; an <b>arcball</b> maps the mouse onto a sphere.</li>
     <li>Mouse moves are distances: never multiply them by the frame time. Held keys are speeds: always multiply them by it.</li>
     <li>Exponential easing with <var>t</var> = 1 − e<sup>−<var>k</var>·<var>dt</var></sup> gives the same motion at 30 or 144 frames per second. A fixed factor per frame does not.</li>
+    <li>A pan and a zoom should know <b>how far away</b> the thing under the pointer is. Then it stays under the pointer.</li>
   </ul>
 </div>
 
@@ -136,7 +142,7 @@ y_n = (height − 2 · y_px) / s          (flipped: up is positive)</code></pre>
 
 <h3>Mouse moves are distances, keys are speeds</h3>
 
-<p>This is the most common mistake in camera code. The same half second of input, cut into frames at 36 and at 144 frames per second:</p>
+<p>This is the most common mistake in camera code. The same 1/36 of a second of input, as one frame at 36 frames per second and as four at 144:</p>
 
 <div class="split">
   <div>
@@ -422,7 +428,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
 <figure class="diagram">
   <svg viewBox="0 0 760 260" role="img" aria-label="Side view of the arcball: a half circle of radius 1 over the screen line. A mouse point at x 0.5 inside the circle is lifted to the sphere at height 0.87. A mouse point at x 1.3 outside the circle is moved to the rim at height 0.">
     <line x1="40" y1="200" x2="400" y2="200" class="arrow"/>
-    <text x="400" y="218" class="end small">screen (mouse x)</text>
+    <text x="400" y="236" class="end small">screen (mouse x)</text>
     <path d="M110,200 A100,100 0 0,1 310,200" class="gpu"/>
     <text x="210" y="218" class="mid small">0</text>
     <text x="110" y="218" class="mid small">−1</text>
@@ -441,7 +447,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
     <text x="450" y="100" class="mono">r² ≤ 1: z = √(1 − r²)</text>
     <text x="450" y="124" class="mono">r² > 1: (x, y) / r, z = 0</text>
   </svg>
-  <figcaption>Inside the circle a point goes onto the ball. Outside it goes onto the rim; moving along the rim then rolls the view around the screen's center. This is Shoemake's arcball mapping. Bell's trackball uses a hyperbola outside the circle instead of the rim, which avoids the sharp change at the edge.</figcaption>
+  <figcaption>Inside the circle a point goes onto the ball. Outside it goes onto the rim; moving along the rim then rolls the view around the screen's center. This is Shoemake's arcball mapping.</figcaption>
 </figure>
 
 <h3 id="edges">At the edge of the view</h3>
@@ -460,7 +466,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
       <circle cx="240" cy="110" r="8" class="ghost"/>
       <line x1="244" y1="96" x2="296" y2="96" class="arrow bad dashed"/>
       <text x="272" y="88" class="mid small t-bad">moves on</text>
-      <text x="160" y="132" class="mid small">past the rim every point lands on one spot: the turn stops or rolls</text>
+      <text x="160" y="132" class="mid small">past the rim: the turn stops, or it rolls</text>
     </svg>
     <p>Shoemake's arcball clamps points outside the ball to its rim, so the turn suddenly becomes a roll; a pointer that leaves the view or reaches the screen's edge stops turning.</p>
   </div>
@@ -476,13 +482,14 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
       <circle cx="292" cy="94" r="4" class="ok"/>
       <text x="160" y="132" class="mid small">the point moves on as the pointer moves on</text>
     </svg>
-    <p>A turntable reads only the drag's motion: the same drag turns the same at the centre and at the edge. An arcball lifts its points onto Holroyd's ball: a sphere near the centre and a hyperbola outside, which meet smoothly, so the turn never jumps; a step that starts far past the edge is moved back to start at the edge, so it turns as it would there. And while a button is held, the pointer is grabbed: it hides, and the motion goes on past the screen's edge.</p>
+    <p>A turntable reads only the drag's motion, so it turns the same everywhere. An arcball uses Holroyd's ball: a sphere near the centre and a hyperbola outside, which meet smoothly. And while a button is held, the pointer is <b>grabbed</b>: it hides, and its motion goes on past the screen's edge.</p>
   </div>
 </div>
 
 <div class="formula">
-  <p class="eq">turntable: yaw −= Δx · k, &nbsp; pitch += Δy · k, &nbsp; |pitch| ≤ 89°</p>
-  <p class="eq">Holroyd: z = √(1 − d²) for d² ≤ ½, &nbsp; z = 1 / (2 d) beyond</p>
+  <p class="eq">turntable: yaw −= Δx · k</p>
+  <p class="eq">pitch += Δy · k, &nbsp; |pitch| ≤ 89°</p>
+  <p class="eq">Holroyd: z = √(1 − d²) if d² ≤ ½, &nbsp; else 1 / (2 d)</p>
   <dl>
     <dt>Δx, Δy</dt><dd>the drag's motion this frame, in units of half the view's smaller side</dd>
     <dt><var>k</var></dt><dd>radians per unit: 90° times a sensitivity</dd>
@@ -491,7 +498,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
 </div>
 
 <figure class="lab" data-lab="orbit-edge" data-title="Drag across the edge">
-  <figcaption>Each curve is how far one small step of the drag turns the view, as the pointer moves from the centre (left) past the edge of the view (x = 1) and beyond. Move the drag up or down: the clamped sphere's turn drops to nothing or turns into a roll at the rim; the smooth ball keeps turning; the turntable is flat.</figcaption>
+  <figcaption>Each curve is how far one small step of the drag turns the view, as the pointer moves from the centre (left) past the edge of the view (x = 1) and beyond. The turntable is flat: it does not care where the pointer is.</figcaption>
 </figure>
 
 
@@ -588,7 +595,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
       <line x1="190" y1="44" x2="130" y2="44" class="arrow cpu" marker-end="url(#ah-cpu)"/>
       <text x="160" y="22" class="mid small t-cpu">the center moves back</text>
     </svg>
-    <p>World units per pointer unit: <var>r</var> · tan(<var>fov</var> / 2) at the center's distance in perspective, half the box's smaller side in an orthographic view.</p>
+    <p>World units per pointer unit: <var>r</var> · tan(<var>fov</var> / 2) at the center's distance in perspective (times the aspect ratio if the view is higher than wide), half the box's smaller side in an orthographic view.</p>
   </div>
   <div class="good">
     <h4>Orthographic zoom at the pointer</h4>
@@ -599,7 +606,7 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
       <circle cx="184" cy="65" r="3" class="cpu"/>
       <circle cx="218" cy="44" r="6" class="hot"/>
       <line x1="143" y1="64" x2="180" y2="64.8" class="arrow cpu" marker-end="url(#ah-cpu)"/>
-      <text x="230" y="40" class="small t-hot">pointer</text>
+      <text x="258" y="48" class="small t-hot">pointer</text>
       <text x="160" y="132" class="mid small">box × f, camera + offset · (1 − f)</text>
     </svg>
     <p>The box scales by <var>f</var> around the view's axis, and the camera moves by the pointer's offset · (1 − <var>f</var>): the point under the pointer is the same before and after.</p>
@@ -607,7 +614,10 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
 </div>
 
 <div class="formula">
-  <p class="eq">f = 0.9<sup>steps</sup> &nbsp;&nbsp; perspective: r ← max(r · f, r<sub>min</sub>) &nbsp;&nbsp; orthographic: box ← box · f, camera ← camera + offset · (1 − f)</p>
+  <p class="eq">f = 0.9<sup>steps</sup></p>
+  <p class="eq">perspective: r ← max(r · f, r<sub>min</sub>)</p>
+  <p class="eq">orthographic: box ← box · f</p>
+  <p class="eq">camera ← camera + offset · (1 − f)</p>
   <dl>
     <dt>steps</dt><dd>the frame's wheel steps; positive zooms in</dd>
     <dt><var>r</var><sub>min</sub></dt><dd>a small floor, so a zoom out always works again</dd>
@@ -618,39 +628,89 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
 <p>Multiplying by the same factor each step feels the same at a millimetre and at a kilometre; subtracting a fixed step does not. Why the orthographic zoom keeps the point: before, it is at <var>camera</var> + <var>offset</var>; after, at <var>camera</var> + <var>offset</var> · (1 − <var>f</var>) + <var>offset</var> · <var>f</var>, the same place.</p>
 
 <figure class="lab" data-lab="ortho-zoom" data-title="Zoom at the pointer">
-  <figcaption>Move the pointer onto a shape and zoom in: the shape under the pointer stays there. Turn off "at the pointer" to zoom at the centre: the shape slides away.</figcaption>
+  <figcaption>Move the pointer onto a shape and zoom in: the shape stays there. Turn off "at the pointer", and it slides away.</figcaption>
 </figure>
 
 <h3 id="zoom-at-point">Perspective: grab what is under the pointer</h3>
 
 <p>In a perspective view, a near thing moves faster across the picture than a far one. So a pan and a zoom need to know <b>how far away</b> the thing under the pointer is. The center's distance is only a guess, and often a bad one: after a long zoom the center may be 10 cm in front of the camera, and the wall you look at still 5 m away. A drag of 100 pixels then moves the wall by 2 pixels, and the camera feels stuck. So ask the picture: a <a href="picking.html">pick</a> gives the point <var>P</var> under the pointer.</p>
 
+<div class="legend">
+  <span><i class="cpu"></i>camera</span>
+  <span><i class="solid"></i>center</span>
+  <span><i class="hot"></i><var>P</var>, the point under the pointer</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Two pictures from above. Left, the pan: two lines of sight leave the camera, for the start and the end of a drag. At the near center they are a short way apart, at the far point P a long way. Right, the zoom: the camera moves on the straight line to P, and the center moves on its own straight line to P by the same part of the way, so it stays straight in front of the camera.">
+    <text x="20" y="22" class="title">Pan: the same drag, two distances</text>
+    <polygon points="120,206 120,60 240,60" class="zone"/>
+    <line x1="120" y1="206" x2="120" y2="60" class="dashed"/>
+    <line x1="120" y1="206" x2="240" y2="60" class="dashed"/>
+    <line x1="50" y1="60" x2="330" y2="60" class="surface"/>
+    <text x="50" y="50" class="small">the wall</text>
+    <line x1="120" y1="68" x2="230" y2="68" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <text x="246" y="80" class="small t-hot">the way at P: long</text>
+    <line x1="120" y1="164" x2="152" y2="164" class="arrow thick" marker-end="url(#ah)"/>
+    <text x="168" y="168" class="small">the way at the center: short</text>
+    <circle cx="120" cy="60" r="6" class="accent"/>
+    <text x="106" y="80" class="end t-hot">P</text>
+    <circle cx="120" cy="164" r="5" class="solid"/>
+    <circle cx="120" cy="206" r="7" class="cpu"/>
+    <text x="134" y="222" class="small">camera</text>
+
+    <line x1="380" y1="10" x2="380" y2="226" class="dashed"/>
+
+    <text x="410" y="22" class="title">Zoom: straight to P</text>
+    <line x1="460" y1="206" x2="680" y2="46" class="dashed"/>
+    <line x1="460" y1="126" x2="680" y2="46" class="dashed"/>
+    <line x1="460" y1="206" x2="460" y2="126" class="grid"/>
+    <line x1="563.1" y1="131" x2="563.1" y2="88.5" class="grid"/>
+    <line x1="466" y1="201.6" x2="555" y2="136.9" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <line x1="466" y1="123.8" x2="555" y2="91.5" class="arrow" marker-end="url(#ah)"/>
+    <circle cx="460" cy="206" r="7" class="ghost"/>
+    <circle cx="460" cy="126" r="5" class="ghost"/>
+    <circle cx="563.1" cy="131" r="7" class="cpu"/>
+    <circle cx="563.1" cy="88.5" r="5" class="solid"/>
+    <circle cx="680" cy="46" r="6" class="accent"/>
+    <text x="692" y="50" class="t-hot">P</text>
+    <text x="576" y="146" class="small">camera after 6 steps</text>
+    <text x="474" y="222" class="small">camera before</text>
+    <text x="450" y="118" class="end small">center</text>
+  </svg>
+  <figcaption>Left: if the camera moves by the short way, the wall hardly moves in the picture. Right: the camera keeps its direction, so <var>P</var> keeps its pixel.</figcaption>
+</figure>
+
 <p><b>The pan</b> takes the depth of <var>P</var> in place of <var>r</var>. Then <var>P</var> moves exactly as far as the pointer:</p>
 
 <div class="formula">
-  <p class="eq">camera and center move by &nbsp; − drag · depth of P · tan(fovY / 2)</p>
+  <p class="eq">move = −drag · depth · tan(fovY / 2)</p>
   <dl>
+    <dt>move</dt><dd>of the camera and of the center, across the view</dd>
     <dt>depth</dt><dd>how far <var>P</var> is along the direction the camera looks in</dd>
     <dt>drag</dt><dd>in pointer units: 1 is half the view's smaller side</dd>
+    <dt>fovY</dt><dd>the vertical field of view. In a view that is higher than wide, the smaller side is the width: multiply by the aspect ratio too</dd>
   </dl>
 </div>
 
-<p><b>The zoom</b> moves the camera on the straight line to <var>P</var> and does not turn it, so <var>P</var> stays in the same direction, and so in the same pixel. Each step takes the same part of the way. The center comes nearer to <var>P</var> by the same part:</p>
+<p><b>The zoom</b> moves the camera on the straight line to <var>P</var> and does not turn it. Each step takes the same part of the way. The center comes nearer to <var>P</var> by the same part:</p>
 
 <div class="formula">
-  <p class="eq">camera ← P + (camera − P) · f &nbsp;&nbsp; center ← P + (center − P) · f &nbsp;&nbsp; so &nbsp;&nbsp; r ← r · f</p>
+  <p class="eq">camera ← P + (camera − P) · f</p>
+  <p class="eq">center ← P + (center − P) · f</p>
+  <p class="eq">so &nbsp; r ← r · f</p>
   <dl>
     <dt><var>P</var></dt><dd>the world point under the pointer, from a pick</dd>
     <dt>f</dt><dd>0.9<sup>steps</sup>, as before. When <var>r</var> stops at its floor, use the part it really shrank by</dd>
   </dl>
 </div>
 
-<p>The numbers: the center is 100 m away, and the roof under the pointer is 60 m away. Four steps give <var>f</var> = 0.9<sup>4</sup> = 0.656. The roof is then 60 · 0.656 = 39.4 m away and looks 1 / 0.656 = 1.52 times as large, and the center is at 65.6 m. Four steps back give 60 m and 100 m again, so the camera still turns around the same place.</p>
+<p>The same number of steps back brings both back to where they were, so the camera still turns around the same place. The <a href="#example">worked example</a> has the numbers.</p>
 
 <p>One more rule keeps the center useful. Zoom at a thing 3 km away while the center is at 60 m, and it stays 50 times too near: an orbit would turn around a place in empty air. So before the zoom, the center moves along the view until it is between half and twice as far as <var>P</var>. The camera does not move for that, so the picture does not change.</p>
 
 <figure class="lab" data-lab="point-zoom" data-title="Zoom and drag what is under the pointer">
-  <figcaption>The pointer is on a far ball. Zoom in 16 steps, then drag: with the pick, the ball follows the pointer. Turn the pick off: the zoom slows down and never reaches the ball, and the drag hardly moves it. Now put the pointer on the ball that is lowest in the picture and try both again. What happens to the near ball without the pick?</figcaption>
+  <figcaption>The pointer is on a ball 120 m away, and the center is 60 m away, as in step 5 of the <a href="#example">worked example</a>. The nearest ball is the one that is lowest in the picture.</figcaption>
 </figure>
 
 <p>Five things to get right:</p>
@@ -666,18 +726,9 @@ if |move| > 0:  position += normalize(move) · speed · dt</code></pre>
 
 <h2 id="easing"><span class="n">6</span>Smoothing: exponential easing</h2>
 
-<p>Raw input is jumpy: a mouse reports whole pixels, and frames are not evenly spaced. Smoothing moves the current pose a fraction <var>t</var> of the remaining way to the target each frame:</p>
+<p>Raw input is jumpy: a mouse reports whole pixels, and frames are not evenly spaced. Smoothing moves the current pose a fraction <var>t</var> of the remaining way to the target each frame.</p>
 
-<pre><code class="lang-text">current = current + (target − current) · t</code></pre>
-
-<p>The question is how to choose <var>t</var>. A fixed number (say 0.1) looks right at one frame rate and wrong at all others: at 144 fps it runs 144 times a second, at 30 fps only 30 times. The fix comes from asking what the smoothing should do in <b>time</b>, not in frames: the remaining distance should shrink by the same factor every second.</p>
-
-<pre><code class="lang-text">remaining(time) = remaining(0) · e^(−k · time)
-
-one frame of length dt:   remaining ← remaining · e^(−k · dt)
-so                         t = 1 − e^(−k · dt)</code></pre>
-
-<p>Many frames multiply: e<sup>−<var>k</var>·<var>dt</var><sub>1</sub></sup> · e<sup>−<var>k</var>·<var>dt</var><sub>2</sub></sup> · … = e<sup>−<var>k</var>·(<var>dt</var><sub>1</sub> + <var>dt</var><sub>2</sub> + …)</sup>. Only the total time matters, not how it was cut into frames. <var>k</var> is the speed: half the distance is gone after ln 2 / <var>k</var> seconds (0.12 s for <var>k</var> = 6).</p>
+<p>The question is how to choose <var>t</var>. A fixed number (say 0.1) looks right at one frame rate and wrong at all others: at 144 fps it runs 144 times a second, at 30 fps only 30 times. The picture shows how much of the way is left:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 240" role="img" aria-label="Distance left over half a second. Exponential easing with k equal to 6 follows one curve at any frame rate; its 30 fps steps lie on the curve and end at 5 percent. A fixed factor of 0.1 per frame ends at 21 percent at 30 fps and at 0.05 percent at 144 fps.">
@@ -715,6 +766,17 @@ so                         t = 1 − e^(−k · dt)</code></pre>
   <figcaption><var>k</var> = 6. The dots are the frames at 30 fps; they sit on the same curve that 144 fps would follow. With a fixed factor the result depends on the frame rate by a factor of 400.</figcaption>
 </figure>
 
+<pre><code class="lang-text">current = current + (target − current) · t</code></pre>
+
+<p>The fix comes from asking what the smoothing should do in <b>time</b>, not in frames: the remaining distance should shrink by the same factor every second.</p>
+
+<pre><code class="lang-text">remaining(time) = remaining(0) · e^(−k · time)
+
+one frame of length dt:   remaining ← remaining · e^(−k · dt)
+so                         t = 1 − e^(−k · dt)</code></pre>
+
+<p>Many frames multiply: e<sup>−<var>k</var>·<var>dt</var><sub>1</sub></sup> · e<sup>−<var>k</var>·<var>dt</var><sub>2</sub></sup> · … = e<sup>−<var>k</var>·(<var>dt</var><sub>1</sub> + <var>dt</var><sub>2</sub> + …)</sup>. Only the total time matters, not how it was cut into frames. <var>k</var> is the speed: half the distance is gone after ln 2 / <var>k</var> seconds (0.12 s for <var>k</var> = 6).</p>
+
 <p>Try other frame rates. The picture steps both kinds of factor frame by frame, with the formula above.</p>
 
 <div class="legend">
@@ -724,7 +786,7 @@ so                         t = 1 − e^(−k · dt)</code></pre>
 </div>
 
 <figure class="lab" data-lab="easing-rate" data-title="One curve at every frame rate">
-  <figcaption>Move the frame rate from 30 to 144 fps. The orange steps stay on the dashed curve; the red steps do not. Find the one frame rate where the fixed factor is right.</figcaption>
+  <figcaption>Move the frame rate from 30 to 144 fps. The orange steps stay on the dashed curve; the red steps do not.</figcaption>
 </figure>
 
 <h3>Rotations and orbits</h3>
@@ -785,7 +847,7 @@ so                         t = 1 − e^(−k · dt)</code></pre>
 </div>
 
 <figure class="lab" data-lab="orbit-mix" data-title="Blend an orbit turn">
-  <figcaption>Slide <var>t</var> from 0 to 1 and watch the red point cut the corner. Then make the turn larger: at 180° the straight mix goes through the center.</figcaption>
+  <figcaption>Slide <var>t</var> from 0 to 1 and watch the red point cut the corner.</figcaption>
 </figure>
 
 <div class="split">
@@ -809,17 +871,17 @@ so                         t = 1 − e^(−k · dt)</code></pre>
       <path d="M24,98 C50,40 120,20 304,17" class="arrow dashed"/>
       <path d="M24,98 C120,98 110,18 304,17" class="arrow hot thick"/>
       <text x="304" y="32" class="end small t-ok">target</text>
-      <text x="170" y="64" class="small">exponential: full speed at once</text>
-      <text x="170" y="84" class="small t-hot">spring: speeds up gently</text>
+      <text x="304" y="64" class="end small">exponential: full speed at once</text>
+      <text x="304" y="84" class="end small t-hot">spring: speeds up gently</text>
     </svg>
     <h4>A smoother option: a spring</h4>
     <p>Exponential easing starts at full speed and then slows down. A <b>critically damped spring</b> also keeps a velocity, so the camera speeds up gently too. It costs a few more lines and one more state variable per value.</p>
   </div>
 </div>
 
-<h2 id="example"><span class="n">7</span>Worked example</h2>
+<h2 id="example"><span class="n">7</span>Worked example: five moves by hand</h2>
 
-<p>A 1600 × 900 window, and a fly camera with easing:</p>
+<p>A 1600 × 900 window. Steps 1 to 3 use a fly camera with easing, steps 4 and 5 an orbit camera:</p>
 
 <div class="stats">
   <div><b>60 fps</b><span>frame rate</span><small>dt = 1/60 s</small></div>
@@ -877,6 +939,7 @@ so                         t = 1 − e^(−k · dt)</code></pre>
       <tr><td>144 fps</td><td>0.041</td><td>5.0%</td><td>0.05%</td></tr>
     </table>
     </div>
+    <p>The first row is the start state of <a href="#easing">the easing lab</a>.</p>
   </div>
   <div class="step">
     <h4>4. An arcball drag from the center to x = 0.5</h4>
@@ -888,6 +951,30 @@ so                         t = 1 − e^(−k · dt)</code></pre>
       <text x="20" y="144" class="small">so it moves to the left around the center and the scene seems to turn right with the cursor.</text>
     </svg>
     <p>A drag to the rim (<var>x</var> = 1) would give 90°, so half the window's height is a quarter turn.</p>
+  </div>
+  <div class="step">
+    <h4>5. Six wheel steps toward a ball 120 m away</h4>
+    <svg viewBox="0 0 760 190" role="img" aria-label="Six steps give f = 0.531. With a pick the camera goes from 120 to 63.8 meters from the ball. Without a pick the steps count from the center's 60 meters, and 91.9 meters are left.">
+      <text x="20" y="28" class="mono">f = 0.9^6 = 0.531</text>
+      <text x="20" y="54" class="mono t-ok">with a pick:</text><text x="160" y="54" class="mono t-ok">ball 120 · 0.531 = 63.8 m</text><text x="460" y="54" class="mono t-ok">center 60 · 0.531 = 31.9 m</text>
+      <text x="20" y="78" class="mono t-bad">without a pick:</text><text x="160" y="78" class="mono t-bad">ball (120 − 60) + 60 · 0.531 = 91.9 m</text>
+      <line x1="40" y1="120" x2="640" y2="120" class="dashed"/>
+      <circle cx="40" cy="120" r="6" class="ghost"/>
+      <line x1="48" y1="120" x2="314" y2="120" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <circle cx="321" cy="120" r="6" class="ok"/>
+      <circle cx="640" cy="120" r="9" class="cpu"/>
+      <text x="660" y="124" class="small">the ball</text>
+      <text x="321" y="108" class="mid small t-ok">63.8 m left</text>
+      <line x1="40" y1="160" x2="640" y2="160" class="dashed"/>
+      <circle cx="40" cy="160" r="6" class="ghost"/>
+      <line x1="48" y1="160" x2="173" y2="160" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <circle cx="180.5" cy="160" r="6" class="bad"/>
+      <circle cx="640" cy="160" r="9" class="cpu"/>
+      <text x="180" y="184" class="mid small t-bad">91.9 m left</text>
+      <circle cx="340" cy="160" r="4" class="solid"/>
+      <text x="340" y="184" class="mid small">the center: the zoom stops here</text>
+    </svg>
+    <p>These are the start values of <a href="#zoom-at-point">the zoom lab</a>. With the pick, the ball looks 1 / 0.531 = 1.88 times as large. Six steps back give 120 m and 60 m again.</p>
   </div>
 </div>
 
@@ -977,22 +1064,107 @@ so                         t = 1 − e^(−k · dt)</code></pre>
   </ul>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>Looking around is slower at a high frame rate</dt><dd>Mouse moves multiplied by <var>dt</var>.</dd></div>
-  <div><dt>Walking is faster at a high frame rate</dt><dd>Key movement not multiplied by <var>dt</var>.</dd></div>
-  <div><dt>Smoothing feels different on another machine</dt><dd>A fixed smoothing factor per frame instead of 1 − e<sup>−<var>k</var>·<var>dt</var></sup>.</dd></div>
-  <div><dt>The camera jumps after a breakpoint or a window drag</dt><dd><var>dt</var> not capped.</dd></div>
-  <div><dt>The view flips at the top or bottom</dt><dd>Pitch not clamped below 90°.</dd></div>
-  <div><dt>The horizon slowly tilts in a fly camera</dt><dd>Small turns added to the last rotation instead of rebuilding it from yaw and pitch.</dd></div>
-  <div><dt>The camera keeps moving after alt-tab</dt><dd>The key-up event was lost; the key state was not reset on focus loss.</dd></div>
-  <div><dt>The orbit zooms in and out while turning</dt><dd>The position eased in a straight line instead of along the sphere.</dd></div>
-  <div><dt>A drag in one view also turns the other camera</dt><dd>Both cameras read the whole window's input. Give each view its own input, limited to its rectangle.</dd></div>
-  <div><dt>The view jumps when the controller changes</dt><dd>The new controller kept its old angles. Make it from the current pose.</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same hand move turns the view far at 30 frames per second and only a little at 144.">
+      <text x="62" y="20" class="mid small">30 fps</text><text x="178" y="20" class="mid small">144 fps</text>
+      <circle cx="62" cy="108" r="5" class="cpu"/><circle cx="178" cy="108" r="5" class="cpu"/>
+      <path d="M62,108V36M178,108V36" class="dashed"/>
+      <line x1="62" y1="108" x2="108" y2="58" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="178" y1="108" x2="190" y2="42" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>The view turns slower on a fast computer</h4>
+    <p>The mouse move was multiplied by <var>dt</var>. If walking is <i>faster</i> there, the keys are missing it.</p>
+    <p class="cost"><b>Fix:</b> <var>dt</var> for held keys only (section 2).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two curves toward one target: one arrives at once, the other is slow.">
+      <line x1="24" y1="24" x2="220" y2="24" class="arrow ok"/>
+      <path d="M24,110 C40,36 60,26 220,25" class="arrow bad thick"/>
+      <path d="M24,110 C90,60 150,44 220,38" class="arrow bad dashed"/>
+      <text x="62" y="18" class="small t-ok">target</text>
+      <text x="70" y="50" class="small t-bad">144 fps</text>
+      <text x="130" y="72" class="small t-bad">30 fps</text>
+    </svg>
+    <h4>The smoothing feels different elsewhere</h4>
+    <p>A fixed smoothing factor runs once per frame, so more frames mean more smoothing steps.</p>
+    <p class="cost"><b>Fix:</b> <var>t</var> = 1 − e<sup>−<var>k</var>·<var>dt</var></sup> (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A view with a tilted horizon.">
+      <rect x="40" y="14" width="160" height="102" class="paper"/>
+      <line x1="46" y1="65" x2="194" y2="65" class="dashed"/>
+      <line x1="46" y1="84" x2="194" y2="46" class="arrow bad thick"/>
+      <text x="120" y="106" class="mid small t-bad">after some minutes</text>
+    </svg>
+    <h4>The horizon slowly tilts</h4>
+    <p>Each frame adds a small turn to the last rotation, and small turns around two axes add up to a roll.</p>
+    <p class="cost"><b>Fix:</b> keep yaw and pitch, and rebuild the rotation from them.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The view direction jumps from one direction to another at the moment the controller changes.">
+      <circle cx="120" cy="104" r="6" class="cpu"/>
+      <line x1="120" y1="104" x2="60" y2="36" class="arrow dashed" marker-end="url(#ah)"/>
+      <line x1="120" y1="104" x2="186" y2="44" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <path d="M78,38 A80,80 0 0,1 164,40" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="50" y="58" class="end small">orbit</text>
+      <text x="190" y="64" class="small t-bad">fly</text>
+    </svg>
+    <h4>The view jumps when the controller changes</h4>
+    <p>The new controller still has its old angles, and turns the camera to them.</p>
+    <p class="cost"><b>Fix:</b> make the new one from the current pose (section 8).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two views side by side. A drag in the left one turns both cameras.">
+      <rect x="16" y="24" width="100" height="74" class="paper"/><rect x="124" y="24" width="100" height="74" class="paper"/>
+      <line x1="40" y1="84" x2="92" y2="84" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+      <path d="M46,52 A24,14 0 0,1 88,52" class="arrow ok" marker-end="url(#ah-ok)"/>
+      <path d="M154,52 A24,14 0 0,1 196,52" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="66" y="116" class="mid small t-hot">drag</text>
+      <text x="174" y="116" class="mid small t-bad">turns too</text>
+    </svg>
+    <h4>A drag also turns the other view</h4>
+    <p>Both cameras read the input of the whole window.</p>
+    <p class="cost"><b>Fix:</b> one input per view, inside its rectangle (section 8).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A thing under the pointer slides away from it while the view zooms.">
+      <rect x="40" y="14" width="160" height="102" class="paper"/>
+      <circle cx="118" cy="62" r="13" class="cpu o-50"/>
+      <line x1="126" y1="56" x2="164" y2="34" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <circle cx="178" cy="30" r="13" class="bad"/>
+      <polygon points="114,58 114,82 120,77 125,88 129,86 124,75 132,75" class="hot"/>
+    </svg>
+    <h4>Things slide away while you zoom</h4>
+    <p>The zoom goes to the middle of the view, not to what the pointer is on.</p>
+    <p class="cost"><b>Fix:</b> move the camera on the line to the picked point (section 5).</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<p>Four more have their picture above. The view flips at the top: clamp the pitch (section 3). The orbit zooms in and out while it turns: blend along the arc (section 6). The camera leaps after a breakpoint: cap <var>dt</var>. It flies on after you switch to another program: reset the keys on focus loss (both section 2).</p>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>With <var>k</var> = 6, how long does it take until only 1% of the way is left? Does a longer way take more time?</summary>
+  <p>e<sup>−6 · <var>time</var></sup> = 0.01, so <var>time</var> = ln 100 / 6 = 0.77 s. The formula has no distance in it: a way of 1 m and one of 1 km both take 0.77 s to get to 1%. The longer one is only faster.</p>
+</details>
+
+<details class="quiz">
+  <summary>The rule says "never multiply a mouse move by <var>dt</var>". But the mouse look of an eased camera has a <var>dt</var>, in the easing. Is that a mistake?</summary>
+  <p>No. The mouse moves the <b>target</b>, and that is a distance: the same hand move gives the same angle. The easing then moves the shown camera <b>toward</b> the target, and that is motion over time. The final angle does not depend on <var>dt</var>. The easing only decides how the camera gets there.</p>
+</details>
+
+<details class="quiz">
+  <summary>An orbit camera has its center 60 m away. The pointer is on a mountain 3 km away. The program has no pick. How near can the wheel bring you, and what does a drag of 100 pixels do at the start?</summary>
+  <p>Each step takes a tenth of the way to the center's distance, so all steps together move the camera by 60 m at most: 2940 m stay, however long you turn the wheel. The drag moves things at 60 m by 100 pixels. The mountain is 50 times as far away, so it moves by 2 pixels.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>RASM has both kinds of controller: <code>FREE_FLY</code> (a fly camera, turned while a mouse button is held) and <code>TRACK_BALL</code> (an orbit camera, a turntable by default or an arcball). Easing is the exponential kind of <a href="#easing">section 6</a>. The controllers are helpers, as in <a href="#who-drives">section 8</a>: a <code>CameraRig</code> holds the <code>controller</code>, the rendered <code>transform</code> and the <code>targetTransform</code>, and <code>updateCameraRig</code> moves it by one <code>CameraInput</code>. They need no <code>Engine</code>. The engine runs the same function for the camera given to <code>beginFrame</code>, unless that camera's controller is <code>CameraController::Type::NONE</code>.</p>
 
@@ -1054,7 +1226,8 @@ so                         t = 1 − e^(−k · dt)</code></pre>
 
 <p>An application that drives a camera itself turns the engine's controller off and keeps its own rig. <code>pollEvents</code> before the frame makes this frame's input readable at once; <code>beginFrame</code> then polls no more. <code>examples/05_city</code> does this with the input the engine read, and <code>examples/19_embedding</code> with its own <code>CameraInputState</code>:</p>
 
-<pre><code>engine.setCameraController(camera, rasm::CameraController{.type = rasm::CameraController::Type::NONE});
+<pre><code>const rasm::CameraController none = {.type = rasm::CameraController::Type::NONE};
+engine.setCameraController(camera, none);
 rasm::CameraRig rig = rasm::createCameraRig(freeFly, start);
 
 while (engine.running())
@@ -1067,7 +1240,7 @@ while (engine.running())
 
 <p>How events become a <code>CameraInput</code>: a <code>CameraInputState</code> takes them one by one (<code>addCameraInputEvent</code>), then gives the frame's input (<code>takeCameraInput</code>). The engine keeps one for the main window, and applies to it every event, from the SDL platform or from <code>Renderer::addInputEvent</code> (<a href="platform-layer.html">The platform layer</a>). An application can keep one per view:</p>
 <ul>
-  <li><code>mouseStart</code> is last frame's drag position, <code>mouseEnd</code> the newest one, both from <code>toInputNdc</code> in the <code>InputArea</code>: a rectangle in window points, the units of <code>InputEvent</code> mouse positions.</li>
+  <li>In an orbit drag <code>mouseStart</code> is last frame's position and <code>mouseEnd</code> the newest one; in a pan drag these are <code>panStart</code> and <code>panEnd</code>. All come from <code>toInputNdc</code> in the <code>InputArea</code>: a rectangle in window points, the units of <code>InputEvent</code> mouse positions.</li>
   <li>A press starts a drag only inside the area and not on the UI (<code>UiInputCapture</code>, from <code>Renderer::getUiInputCapture</code>). The drag goes on outside the area until the release.</li>
   <li><code>wheelDelta</code> is summed over the frame while the pointer is in the area. A wheel event has no position, so before the first move it counts in every area.</li>
   <li>W, A, S, D are held keys by position (<code>InputEvent::physicalKey</code>), so they stay in the same place on an AZERTY keyboard.</li>
@@ -1075,29 +1248,22 @@ while (engine.running())
   <li>A <code>FOCUS</code> event that loses the focus lets go of every key and ends the drag, so no key stays held.</li>
 </ul>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Mouse units</td><td>divide by the smaller side, flip <var>y</var></td><td>The same, in <code>toInputNdc</code>, by the smaller side of the <code>InputArea</code>, around its center. The engine's area is the main window in points (<code>Window</code>'s <code>width</code>, <code>height</code>). A drag follows the motion: each <code>MOUSE_MOVE</code> adds its <code>InputEvent::dx</code> and <code>dy</code> (or, without them, its change of position) to the drag's end, so a drag that leaves the area, or runs while the pointer is grabbed, goes on at the same pace. A drag released within a frame still gives its motion to that frame, and a press before it is taken starts nothing.</td></tr>
-  <tr><td>The screen's edge</td><td>grab the pointer</td><td><code>Renderer::setMouseGrab</code> asks the platform (<code>Platform::setMouseGrab</code>): the SDL platform turns on SDL's relative mouse mode, which hides the pointer and sends motion only, and puts the pointer back where the grab began. The engine's own camera input grabs during its drags (in <code>beginFrame</code>, for a camera with a controller); an application with its own <code>CameraInputState</code> calls it with <code>dragActive</code> (<code>examples/27_cad_views</code>), and one with its own window grabs it itself and sends <code>dx</code>, <code>dy</code> (<code>examples/19_embedding</code>).</td></tr>
-  <tr><td>Fly: angles</td><td>yaw around world up, pitch around right, clamp</td><td><code class="lang-text">yaw -= dx * lookSensitivity</code>, <code class="lang-text">pitch += dy * lookSensitivity</code>, pitch clamped to ±89°, rotation <code class="lang-text">angleAxis(yaw, +Y) * angleAxis(pitch, +X)</code>. <code>lookSensitivity</code> is radians per NDC unit. With <code>FreeFly::up</code> other than +Y (a globe's local up) there is no fixed frame: each update turns the camera's forward around <code>up</code> by the yaw, measures the pitch from the plane across <code>up</code>, and rebuilds the rotation with <code class="lang-text">quatLookAt(forward, up)</code>, so the horizon stays level and <code>up</code> may follow a globe's normal anywhere, even every frame; zero or +Y changes nothing.</td></tr>
-  <tr><td>Fly: moving</td><td>normalized sum × speed × <var>dt</var></td><td>The same. It flies along the full view direction, and has no keys for up, down or a faster speed.</td></tr>
-  <tr><td>Fly: mouse</td><td>drag or capture</td><td>Drag: the view turns while a mouse button that <code>CameraButtons</code> maps to <code>ORBIT</code> or <code>PAN</code> is held; both drags look.</td></tr>
-  <tr><td>Orbit kind</td><td>turntable or arcball</td><td>Both: <code>TrackBall::style</code>. <code>OrbitStyle::TURNTABLE</code>, the default, turns by the drag's motion only: yaw <code class="lang-text">-dx * 90° * orbitSensitivity</code> around <code>TrackBall::up</code> (zero: +Y), pitch <code class="lang-text">dy * 90° * orbitSensitivity</code>, clamped to ±89°, rebuilt with <code class="lang-text">quatLookAt(forward, up)</code>, so it never rolls (the free-fly camera's <code>turnAroundUp</code>). <code>OrbitStyle::ARCBALL</code> lifts the drag's two points onto Holroyd's ball (<code>projectOnTrackBall</code>), so it can roll and never jumps at the rim; a step that starts more than one unit from the center moves back to start at that distance, so a grabbed drag far past the edge keeps turning as at the edge.</td></tr>
-  <tr><td>Orbit angle</td><td>2 × or 1 × the angle between the points</td><td>The arcball: 1 × the angle, times <code>orbitSensitivity</code>, applied as <code class="lang-text">rotation * angleAxis(-angle, axis)</code>: in the camera's frame, grab style. A turntable step of no motion changes nothing, so a plan view (<code>orbitSensitivity</code> 0) keeps looking straight down.</td></tr>
-  <tr><td>Zoom</td><td>additive or multiplicative</td><td>Multiplicative: <code class="lang-text">radius *= CAMERA_WHEEL_ZOOM ^ wheelDelta</code> (0.9 a step), between <code>MIN_TRACK_BALL_RADIUS</code> and 10<sup>9</sup>. With an orthographic projection, the same factor scales the box at the pointer (<code>CameraInput::pointer</code>), and the radius stays. In a perspective view with <code>CameraInput::hasPoint</code>, the camera <a href="#zoom-at-point">zooms at <code>point</code></a>: it starts from the rendered pose, and steps not yet rendered go on toward the new point, but for no more than about twice the way they had left. <code>CameraRig::centerLag</code> eases the center at the radius' pace. Without a point the zoom goes toward the center.</td></tr>
-  <tr><td>What is under the pointer</td><td>a pick, or the center's distance</td><td>A pick of 17 × 17 pixels, without labels and overlays, for the engine's own input and for an application's rig (<code>Renderer::takeCameraInput</code>). Each frame's wheel steps ask, and a pan drag when it starts; at most 6 questions wait (<code>CameraAim</code>), and one answer goes into a frame. While a drag holds a point, the wheel zooms at that point. The pick's pipelines are made in the camera's first frame, so the first drag does not wait for them.</td></tr>
-  <tr><td>The view's shape</td><td>the picture and the pointer agree on it</td><td><code>takeCameraInput</code> gives the area's width over its height as <code>CameraInput::aspect</code>. Before a pan, an orbit or a zoom, <code>updateCameraRig</code> gives the projection this shape: a perspective's <code>aspect</code>, or an orthographic box's height, as the view draws them. So an orthographic zoom keeps the point in a view of any shape.</td></tr>
-  <tr><td>Pan</td><td>a grab across the view</td><td>The trackball moves its <code>center</code> by the pan drag (<code>panStart</code> to <code>panEnd</code>), at once, with no easing, by the projection's units per pointer unit. In a perspective view those are the units at the depth of <code>CameraInput::point</code>, or without one at the center. <code>updateCameraRig(rig, projection, input)</code> reads the camera's projection and writes an orthographic zoom into it; <code>updateCameraRig(rig, input)</code> pans as a 45° perspective camera would, and zooms only the radius. <code>Renderer::updateCamera</code> and the engine's own path pass the camera's projection. The rendered pose moves with the center, so the easing does not pull the distance back. A plan view is a trackball with <code>orbitSensitivity</code> 0.</td></tr>
-  <tr><td>Buttons</td><td>the application's choice</td><td><code>CameraInputState::buttons</code>, a <code>CameraButtons</code>: a <code>CameraDrag</code> (<code>NONE</code>, <code>ORBIT</code>, <code>PAN</code>) for the left, right, middle, back and forward buttons and Shift + left. Defaults: left and middle pan; right and Shift + left orbit; back and forward do nothing. One drag at a time; only its button's release ends it. <code>Renderer::setCameraButtons</code> sets the engine's own.</td></tr>
-  <tr><td>Easing</td><td><var>t</var> = 1 − e<sup>−<var>k</var>·<var>dt</var></sup>, slerp, orbit on the sphere</td><td>All three, in <code>updateCameraRig</code>. <var>k</var> is <code>easingSpeed</code>: 12 by default, 6 in the examples, ≤ 0 turns easing off. A trackball eases its radius and keeps the camera on the sphere; free-fly mixes the position.</td></tr>
-  <tr><td>Stop when close</td><td>snap below a threshold</td><td>Snaps once position, rotation and scale are within 1e-6, so a camera at rest does not move (<code>B24</code>). The position is a <code>glm::dvec3</code>, so the same absolute threshold holds far from the origin, and the trackball's <code>center</code> is a double too.</td></tr>
-  <tr><td>Long frames</td><td>cap <var>dt</var></td><td>Capped at 0.1 s in <code>pollEvents</code>.</td></tr>
-  <tr><td>Switching controllers</td><td>make the new one from the pose</td><td><code>createCameraRig</code> starts at the given pose; <code>setCameraController</code> passes the rendered one. For free-fly it computes <code class="lang-text">pitch = asin(forward.y)</code> and <code class="lang-text">yaw = atan2(-forward.x, -forward.z)</code>, so the view does not jump; a roll is dropped. With its own <code>up</code> it takes the pitch from <code>up</code> and starts the yaw at 0. <code>setCameraTransform</code> starts the rig again at the new pose the same way.</td></tr>
-  <tr><td>Who runs the controller</td><td>the renderer or the application</td><td>Either, per camera. <code>beginFrame</code> runs the rig of the camera passed to it; a camera whose controller is <code>NONE</code> keeps the pose the application sets. The SDL platform reads its window's events, or the application sends its own with <code>addInputEvent</code>; <code>getInputEvents</code> gives them back after <code>pollEvents</code>.</td></tr>
-  <tr><td>Views</td><td>one input per view</td><td>One <code>CameraInputState</code> per view, kept by the application, with the view's <code>InputArea</code> from <code>getInputArea(window, rect)</code> (<a href="multiple-views.html#input">Many views of one scene</a>; <code>examples/20_views</code>). The engine has one, for the whole main window, which moves the camera of the first view in the window; when that view covers only a part of it, the pointer and the pan count in the view's part.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Fly camera</td><td>Turns while a button is held, with either drag. <code>lookSensitivity</code> is radians per mouse unit, and the pitch is clamped to ±89°. It flies along the full view direction. There is no walk mode, and no keys for up, down or a faster speed.</td></tr>
+  <tr><td>Orbit camera</td><td><code>TrackBall::style</code>: <code>OrbitStyle::TURNTABLE</code> by default, 90° per mouse unit times <code>orbitSensitivity</code>, clamped to ±89°; or <code>OrbitStyle::ARCBALL</code> on Holroyd's ball, 1 × the angle, grab style. With <code>orbitSensitivity</code> 0 it is a plan view that only pans and zooms.</td></tr>
+  <tr><td>Another up axis</td><td>Both controllers have an <code>up</code> (a globe's local up; zero is +Y). <code>turnAroundUp</code> turns the camera's own forward around it, so <code>up</code> may change every frame.</td></tr>
+  <tr><td>Zoom</td><td>0.9 a step (<code>CAMERA_WHEEL_ZOOM</code>), down to <code>MIN_TRACK_BALL_RADIUS</code>. An orthographic view scales its box at the pointer. A perspective view with <code>CameraInput::hasPoint</code> zooms at <code>point</code>, starting from the rendered pose; <code>CameraRig::centerLag</code> eases the center at the same pace.</td></tr>
+  <tr><td>Pan</td><td>Moves the <code>center</code> at once, with no easing, at the depth of <code>CameraInput::point</code>, or without one at the center's distance. <code>updateCameraRig</code> without a projection pans as a 45° perspective camera would.</td></tr>
+  <tr><td>What is under the pointer</td><td>A pick of 17 × 17 pixels, without labels and overlays, by the engine or <code>Renderer::takeCameraInput</code>. Each frame's wheel steps ask, and a pan when it starts. At most <code>MAX_CAMERA_QUESTIONS</code> (6) wait, and one answer goes into a frame.</td></tr>
+  <tr><td>Buttons</td><td><code>CameraButtons</code>, changed with <code>Renderer::setCameraButtons</code>: left and middle pan, right and Shift + left orbit. One drag at a time.</td></tr>
+  <tr><td>Grabbed pointer</td><td><code>Renderer::setMouseGrab</code>: SDL's relative mouse mode. The engine grabs during its own drags; an application with its own <code>CameraInputState</code> calls it with <code>dragActive</code> (<code>examples/27_cad_views</code>).</td></tr>
+  <tr><td>Easing</td><td><var>k</var> is <code>easingSpeed</code>: 12 by default, 6 in most examples, ≤ 0 turns it off. It snaps when the position is within 10<sup>−6</sup> (for an orbit, times its radius when that is more than 1), so a camera at rest does not move.</td></tr>
+  <tr><td>Switching</td><td><code>createCameraRig</code> takes yaw and pitch from the pose, and drops a roll. <code>setCameraController</code> and <code>setCameraTransform</code> start the rig again this way.</td></tr>
+  <tr><td>Several views</td><td>One <code>CameraInputState</code> per view, with the area from <code>getInputArea(window, rect)</code> (<a href="multiple-views.html#input">Many views of one scene</a>; <code>examples/20_views</code>). The engine's own input moves the camera of the first view in the window. <code>CameraInput::aspect</code> gives the projection the view's shape.</td></tr>
 </table>
 </div>
 
@@ -1115,7 +1281,7 @@ while (engine.running())
   <tr><td>The engine's path</td><td><code>Renderer::pollEvents</code> and <code>Renderer::beginFrame</code> in <code>src/renderer/renderer.cpp</code>; <code>Renderer::updateCamera</code>, <code>Renderer::setCameraController</code> in <code>src/scene/camera.cpp</code></td></tr>
   <tr><td>Setup</td><td><code>Renderer::createCamera</code>, <code>Renderer::setCameraTransform</code> in <code>src/scene/camera.cpp</code></td></tr>
   <tr><td>Examples</td><td><code>examples/05_city</code>: a free-fly rig on the engine's input, a tour the user takes over; <code>examples/19_embedding</code>: its own <code>CameraInputState</code>, F switches orbit and fly; <code>examples/27_cad_views</code>: four views, orthographic ones that pan with every button and zoom at the pointer; each view's rig takes its input from <code>Renderer::takeCameraInput</code></td></tr>
-  <tr><td>Tests</td><td><code>tests/cameraTests.cpp</code>: frame-time movement, diagonal speed, the pitch clamp, orbit sphere, easing, rigs and <code>NONE</code>; <code>tests/inputTests.cpp</code>: areas, drags, the button map, the wheel, <code>pollEvents</code>; pans, the zoom at the pointer in a view of another shape, the perspective zoom at a point in every frame of its easing, at a second point before the first has eased, and at near and far things in turn, the turntable at the centre and at the edge, its pole, the arcball past its rim in <code>tests/cameraTests.cpp</code>; a drag past the area's edge and during a grab in <code>tests/inputTests.cpp</code>; on the GPU, the <code>picking</code> and <code>far_picking</code> image tests drag and zoom with the mouse (<code>checkPointer</code> in <code>tests/image/imageTests.cpp</code>)</td></tr>
+  <tr><td>Tests</td><td><code>tests/cameraTests.cpp</code>: controllers, easing, zoom and pan; <code>tests/inputTests.cpp</code>: areas, drags, buttons, the wheel; the <code>picking</code> and <code>far_picking</code> image tests drag and zoom with the mouse</td></tr>
 </table>
 </div>
 
@@ -1126,22 +1292,19 @@ while (engine.running())
     <li>The engine's path and an application's call the same <code>updateCameraRig</code>: no controller math in <code>Engine</code>.</li>
     <li>Mouse deltas are never multiplied by <code>deltaTime</code>; key movement always is.</li>
     <li>The easing factor comes from <code class="lang-text">1 - exp(-easingSpeed * deltaTime)</code>, never a fixed number per frame.</li>
-    <li>A camera at rest must stay bit-for-bit still: keep the snap in the easing of <code>updateCameraRig</code> (<code>B24</code>).</li>
+    <li>A camera at rest must stay bit-for-bit still: keep the snap in the easing of <code>updateCameraRig</code>.</li>
     <li>Run <code>ctest --preset x64-debug</code> after a change; <code>tests/cameraTests.cpp</code> covers the controllers.</li>
   </ul>
 </div>
 
-<div class="callout">
-  <strong>Not done yet</strong>
-  <p>The engine's own input covers the whole main window; an application with several views (<code>Renderer::render</code> with a list of <code>View</code>s) keeps one <code>CameraInputState</code> per view. A view in another window (<code>ViewOutput::window</code>) reads that window's events: each <code>InputEvent</code> names its window. There is no walk mode, and a fly camera has no keys for up, down or a faster speed.</p>
-</div>
-
 <h3>Further reading</h3>
 <ul>
-  <li>Ken Shoemake, <i>ARCBALL: A User Interface for Specifying Three-Dimensional Orientation Using a Mouse</i>, Graphics Interface 1992.</li>
-  <li>Michael Chen, S. Joy Mountford and Abigail Sellen, <i>A Study in Interactive 3-D Rotation Using 2-D Control Devices</i>, SIGGRAPH 1988.</li>
-  <li>Mark Haigh-Hutchinson, <i>Real-Time Cameras</i> (2009).</li>
+  <li>Ken Shoemake, <a href="https://graphicsinterface.org/wp-content/uploads/gi1992-18.pdf">ARCBALL: a user interface for specifying three-dimensional orientation using a mouse</a>, Graphics Interface 1992.</li>
+  <li>Knud Henriksen, Jon Sporring, Kasper Hornbæk, <a href="https://doi.org/10.1109/TVCG.2004.1260772">Virtual trackballs revisited</a> (2004): the math of the common trackballs, and what users make of them.</li>
+  <li>Khronos, <a href="https://wikis.khronos.org/opengl/Trackball">Object mouse trackball</a>: the sphere that turns into a hyperbola, step by step.</li>
+  <li>Rory Driscoll, <a href="https://www.rorydriscoll.com/2016/03/07/frame-rate-independent-damping-using-lerp/">Frame rate independent damping using lerp</a> (2016): the easing formula, with plots.</li>
   <li>Thomas Lowe, <i>Critically Damped Ease-In/Ease-Out Smoothing</i>, in <i>Game Programming Gems 4</i> (2004).</li>
+  <li>Mark Haigh-Hutchinson, <i>Real-Time Cameras</i> (2009).</li>
 </ul>
 
 </main>

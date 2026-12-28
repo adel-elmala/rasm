@@ -22,6 +22,8 @@
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
     <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
   </defs>
 </svg>
 
@@ -31,13 +33,18 @@
 
 <p class="eyebrow">Drawing</p>
 <h1>Instanced glyphs and data lines</h1>
-<p class="lead">A simulation gives a velocity at each point of a grid; a sensor network gives a reading at each station; a particle system gives a position for each particle. To see such data, draw one small shape per data point: an arrow along the velocity, a sphere sized by the reading, a marker. That shape is a <em>glyph</em>. This page explains how to draw millions of them fast: little data per glyph, one draw for all of them, culling and level of detail per glyph on the GPU, and colors from values. Lines through the same data (streamlines, tracks) get their colors the same way. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">A simulation gives a velocity at each point of a grid. A sensor network gives a reading at each station. To see such data, draw one small shape per data point: an arrow along the velocity, a sphere as large as the reading. That shape is a <em>glyph</em>. This page explains how to draw millions of them fast, and how to give them, and lines through the same data, a color from a value. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How can the GPU draw a million small copies of one shape, each with its own place, direction, size and color?</p>
+  <p><b>Read first</b> <a href="gpu-driven.html">GPU-driven rendering</a> (a compute pass writes the draw commands), <a href="frustum-culling.html">Frustum culling</a> and <a href="lod-selection.html">LOD selection</a>.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>A <b>glyph</b> is one shape (arrow, sphere, cube, any mesh) drawn once per data point, moved, turned and stretched by that point's data.</li>
-    <li>Each glyph stores a <b>position</b> (12 B), a <b>value</b> (a color or a scalar, 4 B), and only if needed a <b>rotation</b> (8 B) and a <b>scale</b> (8 B). The positions are floats from a chunk's origin, which is a double: exact far from the world's origin.</li>
+    <li>Each glyph stores a <b>position</b> (12 B), a <b>value</b> (a color or a scalar, 4 B), and only if needed a <b>rotation</b> (8 B) and a <b>scale</b> (8 B). The positions are floats from a chunk's origin, which is a double: exact far from the world's origin.</li>
     <li><b>Instancing</b> draws the shape N times in one draw. The vertex stage reads its glyph and builds translate · rotate · scale.</li>
     <li>A compute pass <b>culls every glyph</b> (frustum, Hi-Z), picks its shape's <b>LOD</b> by its size on screen, and writes the visible ones, grouped by LOD, into a list. <b>One indirect draw</b> with a GPU count draws them.</li>
     <li>A value becomes a color through a <b>colormap</b>. On a line, interpolate the value and look it up per pixel, not the colors.</li>
@@ -117,7 +124,7 @@
 
 <h3 id="origin">Far from the world's origin</h3>
 
-<p>A float has 24 bits of mantissa. 6 000 km from the origin, the step between two floats is half a metre: glyphs would sit on a coarse lattice and shake as the camera moves. So a chunk keeps its origin in doubles, and each glyph only its offset from it, a few hundred metres at most, where a float is exact to a tenth of a millimetre.</p>
+<p>6 000 km from the origin, the step between two floats is half a metre: glyphs would sit on a coarse lattice and shake as the camera moves. So a chunk keeps its origin in doubles, and each glyph only its offset from it, a few hundred metres at most, where a float is exact to a tenth of a millimetre.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 140" role="img" aria-label="The world's origin on the left, then 6000 kilometres, then a chunk's origin stored in doubles. Around the chunk's origin, glyphs at offsets of a few hundred metres stored in floats.">
@@ -228,12 +235,12 @@
 </div>
 
 <figure class="lab" data-lab="glyph-cull" data-title="Cull and compact a field of glyphs">
-  <figcaption>Drag the camera's aim to turn the view, and move the camera. Each glyph is kept or culled by the wedge, and gets LOD 0, 1 or 2 by its distance. The readouts are the numbers of the three draw commands, one per LOD.</figcaption>
+  <figcaption>Drag the two dots to move and turn the camera. The wedge keeps or culls each arrow, and its error on the screen picks its LOD (<a href="#lod">section 5</a>). A dashed line shows where a LOD starts, for the point of an arrow that is nearest to the camera. In a small window a shape covers fewer pixels, so the coarse LODs come nearer. The last two readouts are the numbers in the draw commands, one per LOD.</figcaption>
 </figure>
 
 <div class="callout">
   <strong>Order is not kept</strong>
-  <p>The places come from atomics, so the order inside a LOD changes from frame to frame. For opaque glyphs that does not matter: the depth test decides, and two glyphs tie only where they meet at the same depth. See-through glyphs would need a sort (<a href="gpu-sorting.html">GPU sorting</a>).</p>
+  <p>The places come from atomics, so the order inside a LOD changes from frame to frame. For opaque glyphs that does not matter: the depth test decides, and two glyphs tie only where they meet at the same depth. See-through glyphs need a sort (<a href="gpu-sorting.html">GPU sorting</a>), or a blend that works in any order (<a href="weighted-oit.html">weighted blending</a>).</p>
 </div>
 
 <h2 id="lod"><span class="n">5</span>A LOD for each glyph</h2>
@@ -270,9 +277,23 @@
       <line x1="30" y1="58" x2="30" y2="72" class="dashed arrow"/><line x1="150" y1="44" x2="150" y2="86" class="dashed arrow"/>
     </svg>
     <h4>No caps</h4>
-    <p>A third fewer vertices. Its error is the head's radius: a hole only when the head is under a pixel.</p>
+    <p>Over a third fewer vertices. Its error is the head's radius: a hole only when the head is under a pixel.</p>
   </div>
 </div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="Two circles, the round shaft seen from its end. In the first an octagon has its corners on the circle, and the middle of each side is a little inside: 8 percent of the radius. In the second a square: its sides are 29 percent of the radius inside.">
+    <circle cx="190" cy="105" r="80" class="arrow dashed nofill"/><polygon points="263.9,135.6 220.6,178.9 159.4,178.9 116.1,135.6 116.1,74.4 159.4,31.1 220.6,31.1 263.9,74.4" class="gpu o-50"/>
+    <path d="M190,105V31" class="arrow"/><text x="196" y="80" class="small halo">r cos(π/8)</text>
+    <path d="M190,31V25" class="arrow bad thick"/><text x="204" y="18" class="small t-bad">0.08 r</text>
+    <text x="190" y="212" class="mid small">8 segments</text>
+    <circle cx="520" cy="105" r="80" class="arrow dashed nofill"/><polygon points="576.6,161.6 463.4,161.6 463.4,48.4 576.6,48.4" class="gpu o-50"/>
+    <path d="M520,105V48.4" class="arrow"/><text x="525" y="84" class="small halo">r cos(π/4)</text>
+    <path d="M520,48.4V25" class="arrow bad thick"/><text x="534" y="18" class="small t-bad">0.29 r</text>
+    <text x="520" y="212" class="mid small">4 segments</text>
+  </svg>
+  <figcaption>The head of the arrow, seen along its axis. The corners stay on the circle; the middle of a side is the farthest from it. That gap, in red, is the error.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">error<sub>n</sub> = r · (1 − cos(π / n))</p>
@@ -281,13 +302,13 @@
     <dt>n</dt><dd>segments around: a polygon of n sides falls inside its circle by at most this</dd>
     <dt>r</dt><dd>the widest ring's radius, in the shape's units</dd>
     <dt>scale</dt><dd>the glyph's largest scale times the chunk's</dd>
-    <dt>k / depth</dt><dd>pixels per unit at the glyph's depth: k at depth 1; an orthographic view has the same k everywhere</dd>
+    <dt>k / depth</dt><dd>pixels per unit at the depth of the glyph's nearest point (its sphere's): k at depth 1; an orthographic view has the same k everywhere</dd>
   </dl>
 </div>
 
-<p>A mesh simplifier stops at small meshes, since a 300-triangle mesh is cheap once. Drawn a million times it is not, so glyph shapes build their LODs by hand: halving the segments keeps every coarser LOD on the finest one's vertices, so they share one vertex buffer.</p>
+<p>A tool that simplifies meshes often leaves small ones alone: 80 triangles are cheap, once. A million times they are not. So glyph shapes build their LODs by hand. Halving the segments uses every other vertex of the finest LOD, so all LODs share one vertex buffer.</p>
 
-<h2 id="values"><span class="n">6</span>Values through a colormap, on glyphs and on lines</h2>
+<h2 id="values"><span class="n">6</span>Values through a colormap</h2>
 
 <p>A glyph's value becomes its color through a <b>colormap</b> and a range (<a href="point-clouds.html#colormaps">Colormaps</a>). A glyph has one value, so one lookup per glyph is enough. A line is different: its points have different values, and the pixels between them need values too.</p>
 
@@ -315,7 +336,7 @@
 </div>
 
 <figure class="lab" data-lab="glyph-interpolate" data-title="Interpolate the color, or the value">
-  <figcaption>Change the two end values. The top strip blends the end colors; the bottom one looks up the blended value at each pixel. They differ most when the ends are far apart in the colormap.</figcaption>
+  <figcaption>Change the two end values. The strip in the middle blends the end colors; the one below blends the value and looks it up at each pixel. A colormap is a curve through the colors: where it is nearly straight, both agree.</figcaption>
 </figure>
 
 <p>A line with a value per point (a streamline colored by speed, a track by time) passes it to every vertex its point makes: the two corners of each segment, a join's fan, a cap. Where the line is cut into pieces (to lie on terrain), a new point takes the value between its segment's ends.</p>
@@ -327,20 +348,164 @@
 
 <h2 id="picking"><span class="n">7</span>Picking a glyph</h2>
 
+<figure class="diagram">
+  <svg viewBox="0 0 760 110" role="img" aria-label="The mouse is over an arrow. The pick reads two numbers from that pixel: the object, which is the chunk, and the glyph's index 4711. The application looks up entry 4711 of its own data.">
+    <rect x="30" y="20" width="150" height="70" rx="6" class="paper"/><line x1="60" y1="70" x2="126" y2="40" class="arrow gpu thick" marker-end="url(#ah-gpu)"/><circle cx="96" cy="53" r="6" class="hot"/><text x="105" y="84" class="mid small">the mouse</text>
+    <path d="M184,55H246" class="arrow" marker-end="url(#ah)"/>
+    <rect x="250" y="20" width="200" height="70" rx="6" class="gpu"/><text x="350" y="48" class="mid small">object: the chunk</text><text x="350" y="70" class="mid small">glyph: 4711</text>
+    <path d="M454,55H516" class="arrow" marker-end="url(#ah)"/>
+    <rect x="520" y="20" width="210" height="70" rx="6" class="cpu"/><text x="625" y="48" class="mid small">your data point 4711</text><text x="625" y="70" class="mid small mono">speed[4711]</text>
+  </svg>
+  <figcaption>Two numbers lead from a pixel back to the data.</figcaption>
+</figure>
+
 <p>A pick renders object ids under the mouse (<a href="picking.html">Picking</a>). The whole chunk is one object, so the id alone says only "this chunk". A glyph adds its index in the chunk, which the vertex stage knows: the list gives it. The answer is the index in the arrays the glyphs were built from, so the application finds its own data point. A pick culls the glyphs again through its small rect, so it draws only the few glyphs under it.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: two arrows and one list</h2>
 
-<dl class="pitfalls">
-  <div><dt>Stripes and stars across a dense field in perspective</dt><dd>A regular lattice lines up along some directions of view: you see the gaps between its rows, not the data. Jitter each glyph inside its cell (a fixed random offset of up to a third of the spacing), and sample the field at the jittered place.</dd></div>
-  <div><dt>The draw is slow although few pixels change</dt><dd>It is vertex-bound: far glyphs of hundreds of vertices each. Give the shape LODs down to a few vertices, and drop the caps last.</dd></div>
-  <div><dt>The draw is slow up close</dt><dd>Dense volumes overdraw: many glyphs on one pixel, each shaded, in no particular order. Smaller glyphs, fewer of them in view, or a cheaper material.</dd></div>
-  <div><dt>Far glyphs flicker</dt><dd>A glyph thinner than a pixel hits a pixel centre in one frame and misses it in the next. Temporal anti-aliasing or MSAA, or glyphs at least a pixel wide where they matter.</dd></div>
-  <div><dt>Glyphs jitter far from the origin</dt><dd>Their positions are floats in the world. Store floats from a chunk origin in doubles.</dd></div>
-  <div><dt>Lighting looks wrong on stretched glyphs</dt><dd>The normal was turned by the glyph's matrix. Use the rotation, and divide by the scale (the inverse transpose).</dd></div>
-</dl>
+<p>These are the start values of <a href="#culling">the first lab</a>. The arrows are 2.4 m long, so their scale is 2.4. The window is 480 pixels wide and the view 60° wide: k = 240 / tan 30° = 416 pixels per metre at 1 m. The arrow's head has the radius r = 0.13.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<h3>The LOD of an arrow</h3>
+
+<p>Two arrows are almost at the same distance. The nearest point of one is 36 m from the camera, that of the other 39 m. The rule measures there, 1.2 m before the arrow's middle:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>LOD</th><th>Error, in the shape's units</th><th>Pixels at 36 m</th><th>Pixels at 39 m</th></tr>
+  <tr><td>0: 16 segments</td><td>0</td><td>0</td><td>0</td></tr>
+  <tr><td>1: 8 segments</td><td>0.13 · (1 − cos 22.5°) = 0.0099</td><td><b>0.27</b></td><td>0.25</td></tr>
+  <tr><td>2: 4 segments</td><td>0.13 · (1 − cos 45°) = 0.0381</td><td>1.06</td><td><b>0.97</b></td></tr>
+  <tr><td>3: no caps</td><td>0.13</td><td>3.60</td><td>3.33</td></tr>
+</table>
+</div>
+
+<p>Take the last row that is at most 1 pixel. The near arrow gets LOD 1 and the far one LOD 2. Turn the formula around, and each LOD gets a distance where it starts:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 150" role="img" aria-label="A line of distances from the camera. LOD 0 up to 9.9 metres, LOD 1 up to 38, LOD 2 up to 130, then LOD 3. The arrow at 36 metres is just before the border of LOD 2, the one at 39 metres just after it.">
+    <rect x="60" y="56" width="45.4" height="30" class="gpu"/><rect x="105.4" y="56" width="129.3" height="30" class="mem"/><rect x="234.7" y="56" width="421.9" height="30" class="shader"/><rect x="656.6" y="56" width="70.4" height="30" class="hot"/>
+    <text x="82.7" y="76" class="mid small">0</text><text x="170.1" y="76" class="mid small">LOD 1</text><text x="445.7" y="76" class="mid small">LOD 2</text><text x="691.8" y="76" class="mid small">LOD 3</text>
+    <text x="60" y="106" class="mid small">0 m</text><text x="105.4" y="106" class="mid small">9.9 m</text><text x="234.7" y="106" class="mid small">38 m</text><text x="656.6" y="106" class="mid small">130 m</text>
+    <path d="M225.6,34V52" class="arrow" marker-end="url(#ah)"/><path d="M241.4,34V52" class="arrow" marker-end="url(#ah)"/>
+    <text x="229.6" y="28" class="end small">36 m</text><text x="237.4" y="28" class="small">39 m</text>
+    <text x="380" y="138" class="mid small t-faint">a window twice as wide doubles k, and every distance with it</text>
+  </svg>
+  <figcaption>Where each LOD of the 2.4 m arrow starts. In the lab, 10 picture units are 1 m, so the dashed lines lie at these distances. An arrow changes when its nearest point passes the line.</figcaption>
+</figure>
+
+<h3>The list and the commands</h3>
+
+<p>The lab keeps 69 of its 105 arrows. The counts give the rest:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Command</th><th>Instances</th><th>First instance</th><th>Triangles</th></tr>
+  <tr><td>LOD 0</td><td>6</td><td>0</td><td>6 · 80 = 480</td></tr>
+  <tr><td>LOD 1</td><td>40</td><td>6</td><td>40 · 40 = 1600</td></tr>
+  <tr><td>LOD 2</td><td>23</td><td>6 + 40 = 46</td><td>23 · 20 = 460</td></tr>
+  <tr><td>LOD 3</td><td>0</td><td>46 + 23 = 69</td><td>0</td></tr>
+</table>
+</div>
+
+<p>An arrow with LOD 2 and place 5 goes to entry 46 + 5 = 51 of the list.</p>
+
+<div class="stats">
+  <div><b>2540</b><span>triangles drawn</span><small>5520 with LOD 0 alone, 8400 with no culling too</small></div>
+  <div><b>3392 B</b><span>for the whole field</span><small>a header of 32 B + 105 · 32 B</small></div>
+  <div><b>1</b><span>draw call from the CPU</span><small>it does not know the 69</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Dots of a regular grid that line up in rows, with empty stripes between them.">
+      <circle cx="40" cy="20" r="2.5" class="gpu"/><circle cx="52" cy="20" r="2.5" class="gpu"/><circle cx="64" cy="20" r="2.5" class="gpu"/><circle cx="76" cy="20" r="2.5" class="gpu"/><circle cx="88" cy="20" r="2.5" class="gpu"/><circle cx="100" cy="20" r="2.5" class="gpu"/><circle cx="112" cy="20" r="2.5" class="gpu"/><circle cx="124" cy="20" r="2.5" class="gpu"/><circle cx="136" cy="20" r="2.5" class="gpu"/><circle cx="148" cy="20" r="2.5" class="gpu"/><circle cx="160" cy="20" r="2.5" class="gpu"/><circle cx="172" cy="20" r="2.5" class="gpu"/><circle cx="184" cy="20" r="2.5" class="gpu"/><circle cx="196" cy="20" r="2.5" class="gpu"/><circle cx="40" cy="40" r="2.5" class="gpu"/><circle cx="52" cy="40" r="2.5" class="gpu"/><circle cx="64" cy="40" r="2.5" class="gpu"/><circle cx="76" cy="40" r="2.5" class="gpu"/><circle cx="88" cy="40" r="2.5" class="gpu"/><circle cx="100" cy="40" r="2.5" class="gpu"/><circle cx="112" cy="40" r="2.5" class="gpu"/><circle cx="124" cy="40" r="2.5" class="gpu"/><circle cx="136" cy="40" r="2.5" class="gpu"/><circle cx="148" cy="40" r="2.5" class="gpu"/><circle cx="160" cy="40" r="2.5" class="gpu"/><circle cx="172" cy="40" r="2.5" class="gpu"/><circle cx="184" cy="40" r="2.5" class="gpu"/><circle cx="196" cy="40" r="2.5" class="gpu"/><circle cx="40" cy="60" r="2.5" class="gpu"/><circle cx="52" cy="60" r="2.5" class="gpu"/><circle cx="64" cy="60" r="2.5" class="gpu"/><circle cx="76" cy="60" r="2.5" class="gpu"/><circle cx="88" cy="60" r="2.5" class="gpu"/><circle cx="100" cy="60" r="2.5" class="gpu"/><circle cx="112" cy="60" r="2.5" class="gpu"/><circle cx="124" cy="60" r="2.5" class="gpu"/><circle cx="136" cy="60" r="2.5" class="gpu"/><circle cx="148" cy="60" r="2.5" class="gpu"/><circle cx="160" cy="60" r="2.5" class="gpu"/><circle cx="172" cy="60" r="2.5" class="gpu"/><circle cx="184" cy="60" r="2.5" class="gpu"/><circle cx="196" cy="60" r="2.5" class="gpu"/><circle cx="40" cy="80" r="2.5" class="gpu"/><circle cx="52" cy="80" r="2.5" class="gpu"/><circle cx="64" cy="80" r="2.5" class="gpu"/><circle cx="76" cy="80" r="2.5" class="gpu"/><circle cx="88" cy="80" r="2.5" class="gpu"/><circle cx="100" cy="80" r="2.5" class="gpu"/><circle cx="112" cy="80" r="2.5" class="gpu"/><circle cx="124" cy="80" r="2.5" class="gpu"/><circle cx="136" cy="80" r="2.5" class="gpu"/><circle cx="148" cy="80" r="2.5" class="gpu"/><circle cx="160" cy="80" r="2.5" class="gpu"/><circle cx="172" cy="80" r="2.5" class="gpu"/><circle cx="184" cy="80" r="2.5" class="gpu"/><circle cx="196" cy="80" r="2.5" class="gpu"/><circle cx="40" cy="100" r="2.5" class="gpu"/><circle cx="52" cy="100" r="2.5" class="gpu"/><circle cx="64" cy="100" r="2.5" class="gpu"/><circle cx="76" cy="100" r="2.5" class="gpu"/><circle cx="88" cy="100" r="2.5" class="gpu"/><circle cx="100" cy="100" r="2.5" class="gpu"/><circle cx="112" cy="100" r="2.5" class="gpu"/><circle cx="124" cy="100" r="2.5" class="gpu"/><circle cx="136" cy="100" r="2.5" class="gpu"/><circle cx="148" cy="100" r="2.5" class="gpu"/><circle cx="160" cy="100" r="2.5" class="gpu"/><circle cx="172" cy="100" r="2.5" class="gpu"/><circle cx="184" cy="100" r="2.5" class="gpu"/><circle cx="196" cy="100" r="2.5" class="gpu"/>
+      <path d="M34,30H210M34,70H210" class="arrow bad dashed"/>
+      <text x="120" y="122" class="mid small t-bad">the eye sees the gaps</text>
+    </svg>
+    <h4>Stripes and stars in a dense field</h4>
+    <p>The glyphs are on a regular grid. From some directions its rows line up, and you see the gaps, not the data.</p>
+    <p class="cost"><b>Fix:</b> move each glyph by a fixed random offset, up to a third of the spacing, and read the data there.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tiny arrow of two pixels on the screen, and next to it the shape with 80 triangles that made it.">
+      <path d="M40,40H100M40,55H100M40,70H100M40,40V70M55,40V70M70,40V70M85,40V70M100,40V70" class="grid"/>
+      <rect x="55" y="55" width="15" height="15" class="bad"/><rect x="70" y="55" width="15" height="15" class="bad"/>
+      <path d="M106,58H138" class="arrow" marker-end="url(#ah)"/>
+      <text x="184" y="52" class="mid title">80</text><text x="184" y="70" class="mid small">triangles</text>
+      <text x="120" y="110" class="mid small">for 2 pixels</text>
+    </svg>
+    <h4>Slow, although the glyphs are tiny</h4>
+    <p>The cost is in the vertices: far glyphs still use the full shape.</p>
+    <p class="cost"><b>Fix:</b> give the shape LODs down to a few vertices (<a href="#lod">section 5</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Many large glyphs on top of each other over the same pixels.">
+      <circle cx="96" cy="54" r="34" class="bad o-25"/><circle cx="112" cy="60" r="34" class="bad o-25"/><circle cx="126" cy="50" r="34" class="bad o-25"/><circle cx="140" cy="60" r="34" class="bad o-25"/><circle cx="120" cy="66" r="34" class="bad o-25"/>
+      <text x="120" y="122" class="mid small">each pixel shaded many times</text>
+    </svg>
+    <h4>Slow up close</h4>
+    <p>Many large glyphs lie on the same pixels, and they come in no order, so far ones are shaded, then covered.</p>
+    <p class="cost"><b>Fix:</b> smaller glyphs, fewer of them, or a cheaper material.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two frames of pixel centres. In the first a thin arrow covers a centre, in the second it lies between centres and vanishes.">
+      <text x="65" y="16" class="mid small">frame 1</text><text x="175" y="16" class="mid small">frame 2</text>
+      <path d="M20,24H110M20,54H110M20,84H110M20,24V84M50,24V84M80,24V84M110,24V84M130,24H220M130,54H220M130,84H220M130,24V84M160,24V84M190,24V84M220,24V84" class="grid"/>
+      <rect x="50" y="24" width="30" height="60" class="bad o-50"/>
+      <path d="M65,24V84" class="arrow ok"/><path d="M187,24V84" class="arrow bad dashed"/>
+      <circle cx="35" cy="39" r="2" class="solid"/><circle cx="65" cy="39" r="2" class="solid"/><circle cx="95" cy="39" r="2" class="solid"/><circle cx="35" cy="69" r="2" class="solid"/><circle cx="65" cy="69" r="2" class="solid"/><circle cx="95" cy="69" r="2" class="solid"/>
+      <circle cx="145" cy="39" r="2" class="solid"/><circle cx="175" cy="39" r="2" class="solid"/><circle cx="205" cy="39" r="2" class="solid"/><circle cx="145" cy="69" r="2" class="solid"/><circle cx="175" cy="69" r="2" class="solid"/><circle cx="205" cy="69" r="2" class="solid"/>
+      <text x="120" y="112" class="mid small">on a pixel centre, then between two</text>
+    </svg>
+    <h4>Far glyphs flicker</h4>
+    <p>A shape thinner than a pixel hits a pixel centre in one frame and misses it in the next.</p>
+    <p class="cost"><b>Fix:</b> <a href="taa.html">TAA</a> or <a href="msaa.html">MSAA</a>, or keep glyphs at least a pixel wide.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Glyphs on a coarse lattice of half a metre; each has jumped to the nearest crossing.">
+      <path d="M40,16V96M80,16V96M120,16V96M160,16V96M200,16V96M30,26H210M30,56H210M30,86H210" class="grid"/>
+      <circle cx="54" cy="36" r="5" class="ghost"/><path d="M52,34 L43,28" class="arrow bad" marker-end="url(#ah-bad)"/><circle cx="105" cy="66" r="5" class="ghost"/><path d="M108,64 L117,58" class="arrow bad" marker-end="url(#ah-bad)"/><circle cx="172" cy="74" r="5" class="ghost"/><path d="M169,77 L162,84" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="120" class="mid small">a lattice of 0.5 m at 6000 km</text>
+    </svg>
+    <h4>Glyphs shake far from the origin</h4>
+    <p>Their positions are floats in the world.</p>
+    <p class="cost"><b>Fix:</b> floats from the chunk's origin, and that origin in doubles (<a href="#origin">section 2</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A sphere stretched sideways. At one place the wrong normal leans along the stretch; the right one stands square on the surface.">
+      <ellipse cx="110" cy="80" rx="90" ry="30" class="solid o-25"/>
+      <path d="M173.6,58.8 L211.5,46.2" class="arrow bad thick" marker-end="url(#ah-bad)"/><path d="M173.6,58.8 L186.1,20.8" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <text x="176" y="16" class="end small t-ok">n / s</text><text x="216" y="38" class="mid small t-bad">n · s</text>
+      <text x="110" y="126" class="mid small">stretched 3 times, sideways</text>
+    </svg>
+    <h4>Stretched glyphs are lit wrongly</h4>
+    <p>The normal was multiplied by the scale, like a position.</p>
+    <p class="cost"><b>Fix:</b> divide it by the scale, then turn it (<a href="#instancing">section 3</a>).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The first pass knows each glyph's LOD and its place in it. Why can it not write the list at once?</summary>
+  <p>An entry of LOD 1 starts after <em>all</em> glyphs of LOD 0, and other groups are still counting those. The start is known only when every group is done. So the counts must be final before the second pass writes.</p>
+</details>
+
+<details class="quiz">
+  <summary>The commands have 6, 40 and 23 instances. The camera moves back, and the 6 near arrows now pick LOD 1. What are the first instances of LOD 1 and LOD 2?</summary>
+  <p>0 and 46. LOD 0 has no glyph, so LOD 1 starts at entry 0. It has 46 glyphs now, so LOD 2 still starts at entry 46. LOD 0's command stays, and draws 0 instances.</p>
+</details>
+
+<details class="quiz">
+  <summary>A colormap goes from blue through white to red. One segment of a line has the lowest value at its start and the highest at its end. Which color is in the middle, if the colors are interpolated, and if the value is?</summary>
+  <p>Colors: half blue, half red, a purple that is nowhere in the colormap, so nobody can read a value from it. Value: the middle value, which looks up white.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>A glyph chunk is a mesh made by <code>buildGlyphChunk</code> (<code>include/rasm/glyphs.h</code>), drawn by an entity with a <code>MaterialType::GLYPHS</code> material placed in doubles. Its shape is any mesh (<code>GlyphChunkDesc::shape</code>; <code>buildGlyphShape</code> makes an arrow, a sphere or a cube with LODs). The chunk rides in the draw list's point run, so the frame's culling tests it like any draw; the glyph cull then culls its glyphs one by one, and the view's last draw pass draws them with one indirect draw.</p>
 
@@ -368,7 +533,7 @@
     <text x="600" y="42" class="mid title t-gpu">each shaded view</text>
     <rect x="476" y="58" width="248" height="44" rx="6" class="gpu"/><text x="600" y="76" class="mid small">cull.slang countMain</text><text x="600" y="93" class="mid small mono">appendGlyphChunk</text>
     <rect x="476" y="118" width="248" height="56" rx="6" class="gpu"/><text x="600" y="140" class="mid small">glyphCull.slang, after the last cull</text><text x="600" y="158" class="mid small mono">countMain, writeMain</text>
-    <rect x="476" y="190" width="248" height="72" rx="6" class="shader"/><text x="600" y="212" class="mid small mono">drawViewGlyphs</text><text x="600" y="230" class="mid small">one drawIndexedIndirectCount,</text><text x="600" y="248" class="mid small">rasm.slang with RASM_GLYPHS</text>
+    <rect x="476" y="190" width="248" height="72" rx="6" class="shader"/><text x="600" y="212" class="mid small mono">drawViewGlyphs</text><text x="600" y="230" class="mid small">one indirect draw call,</text><text x="600" y="248" class="mid small">rasm.slang with RASM_GLYPHS</text>
     <line x1="600" y1="102" x2="600" y2="114" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <line x1="600" y1="174" x2="600" y2="186" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <line x1="424" y1="166" x2="472" y2="90" class="arrow mem dashed" marker-end="url(#ah-mem)"/>
@@ -376,15 +541,17 @@
   <figcaption>The glyph cull runs inside the view's cull pass, after its last cull, so it sees the Hi-Z of the early draws; the glyphs draw in the last draw pass, before the point resolve and the sky.</figcaption>
 </figure>
 
+<h3>What RASM chose</h3>
+
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>Chunks</td><td>Up to <code>MAX_GLYPH_CHUNK_GLYPHS</code> (65 536) glyphs a chunk. The chunk's data goes into the point pool (<code>RendererConfig::geometryPoolPoints</code>, shared with point clouds); its geometry row has <code>lodCount</code> 0, which marks it as a glyph chunk for the shaders, and no indices. Its entity's instance row names the shape's geometry row in <code>meshletVisibility</code> (a chunk has no meshlets).</td></tr>
-  <tr><td>The bytes</td><td><code>gfx::GlyphChunkHeader</code> (32 B: count, flags <code>GLYPH_CHUNK_COLORS</code>, <code>GLYPH_CHUNK_SCALARS</code>, <code>GLYPH_CHUNK_ORIENTED</code>, <code>GLYPH_CHUNK_SCALED</code>, the largest scale, the sphere around the positions), then the streams; <code>loadGlyph</code> reads them, <code>decodeHalf</code> the half floats by hand (Slang's own conversion asks for the Float16 capability, which RASM does not enable).</td></tr>
-  <tr><td>Chunk test</td><td>The chunk is a draw of the point run (<code>POINT_RUN_GLYPHS</code>), so no draw run was added and <code>SceneData</code> keeps its offsets. <code>getWorldSphere</code> grows it by the shape's reach times <code>maxScale</code>; <code>countMain</code> of <code>cull.slang</code> appends a kept chunk (<code>appendGlyphChunk</code>: a <code>gfx::GlyphChunkSlot</code>, batches of <code>GLYPH_BATCH_GLYPHS</code>, a command per LOD) and marks it <code>CULL_RASTER</code>: no slot in the visible draws.</td></tr>
+  <tr><td>Chunks</td><td>Up to <code>MAX_GLYPH_CHUNK_GLYPHS</code> (65 536) glyphs a chunk. The chunk's data goes into the point pool (<code>RendererConfig::geometryPoolPoints</code>, shared with point clouds); its geometry row has <code>lodCount</code> 0, which marks it as a glyph chunk for the shaders, and no indices. Its entity's instance row names the shape's geometry row in <code>meshletVisibility</code> (a chunk has no meshlets).</td></tr>
+  <tr><td>The bytes</td><td><code>gfx::GlyphChunkHeader</code> (32 B: count, flags <code>GLYPH_CHUNK_COLORS</code>, <code>GLYPH_CHUNK_SCALARS</code>, <code>GLYPH_CHUNK_ORIENTED</code>, <code>GLYPH_CHUNK_SCALED</code>, the largest scale, the sphere around the positions), then the streams; <code>loadGlyph</code> reads them, <code>decodeHalf</code> the half floats by hand (Slang's own conversion asks for the Float16 capability, which RASM does not enable).</td></tr>
+  <tr><td>Chunk test</td><td>The chunk is a draw of the point run (<code>POINT_RUN_GLYPHS</code>). <code>getWorldSphere</code> grows it by the shape's reach times <code>maxScale</code>; <code>countMain</code> of <code>cull.slang</code> appends a kept chunk (<code>appendGlyphChunk</code>: a <code>gfx::GlyphChunkSlot</code>, batches of <code>GLYPH_BATCH_GLYPHS</code>, a command per LOD) and marks it <code>CULL_RASTER</code>: no slot in the visible draws.</td></tr>
   <tr><td>Count and write</td><td><code>shaders/passes/glyphCull.slang</code>: <code>resetMain</code> before the first cull, <code>countMain</code> and <code>writeMain</code> after the last, both indirect, a group a batch. A glyph's place is <code>glyphSlotsPtr</code>'s word, place | LOD &lt;&lt; <code>GLYPH_LOD_SHIFT</code> or <code>GLYPH_CULLED</code>; the list entry is chunk slot &lt;&lt; 16 | glyph.</td></tr>
   <tr><td>Hi-Z</td><td>The glyph cull runs after the late cull, so it tests each glyph against the Hi-Z of the early draws. Glyphs do not hide glyphs: they draw after the Hi-Z.</td></tr>
-  <tr><td>The draw</td><td><code>drawViewGlyphs</code>: <code>ShadedPipelines::glyphPipeline</code>, culled by back face unless a chunk is double-sided or mirrored (<code>SceneDrawList::glyphCullMode</code>). <code>vertMain</code> reads the list at <code>getInstanceIndex</code> (Vulkan's InstanceIndex, which counts from the command's first instance), and <code>getVertexOutput</code> multiplies the entity's matrix by the glyph's (<code>getGlyphMatrix</code>, <code>getGlyphNormalMatrix</code>). <code>fragMain</code> shades <code>GLYPHS</code> as <code>PBR</code>, the glyph's color as the vertex color.</td></tr>
+  <tr><td>The draw</td><td><code>drawViewGlyphs</code>: <code>ShadedPipelines::glyphPipeline</code>, culled by back face unless a chunk is double-sided or mirrored (<code>SceneDrawList::glyphCullMode</code>). <code>vertMain</code> reads the list at <code>getIndirectInstanceIndex</code> (Vulkan's InstanceIndex, which counts from the command's first instance; on D3D12 the shader reads that first instance from the command), and <code>getVertexOutput</code> multiplies the entity's matrix by the glyph's (<code>getGlyphMatrix</code>, <code>getGlyphNormalMatrix</code>). <code>fragMain</code> shades <code>GLYPHS</code> as <code>PBR</code>, the glyph's color as the vertex color. Metal and WebGPU have no draw count: there every possible command runs, and the empty ones draw nothing.</td></tr>
   <tr><td>Colors</td><td><code>GlyphMaterial</code> (<code>colorMode</code>, <code>colormap</code>, <code>range</code>) goes into the material row's <code>gfx::PointData</code>, which points use too; <code>getGlyphColor</code> looks the scalar up once per vertex, uniform over a command. Data lines: <code>addVectorLines</code>' <code>colors</code> or <code>scalars</code>, and <code>VectorMaterial::colorMode</code> <code>SCALAR</code>: <code>getVertexScalar</code> passes the scalar, <code>getVectorColor</code> looks it up per pixel.</td></tr>
   <tr><td>See-through glyphs</td><td>A <code>GLYPHS</code> material with <code>AlphaMode::BLEND</code> is always weighted (<a href="weighted-oit.html">weighted blended transparency</a>): its alpha is the glyph's color alpha times the material's albedo alpha. The cull puts its chunks' draw commands after the opaque chunks' room (<code>GlyphCullHeader::weightedCommandCount</code>), and <code>drawWeighted</code> draws them with <code>ShadedPipelines::weightedGlyphPipeline</code>; a pick tests their alpha against <code>PickDesc::minAlpha</code>.</td></tr>
   <tr><td>Picking</td><td>A pick of a view that drew glyphs culls them into the pick's own glyph buffer (<code>PickSlot::glyphCull</code>) and draws them with <code>RASM_PICK</code> and <code>RASM_GLYPHS</code>: <code>PICK_HIT_GLYPH</code>, the feature is the glyph's index. <code>PICK_SKIP_GLYPHS</code> looks through them.</td></tr>
@@ -392,42 +559,52 @@
 </table>
 </div>
 
-<p>Measured with <code>examples/30_glyphs</code> and <samp>--bench</samp>: 295 K arrows of 16 segments in 36 chunks of 8192 and 768 streamlines, a perspective TAA view and an orthographic 4× MSAA view at 1920 × 1080, RTX 3060, Release.</p>
+<h3>Measured</h3>
+
+<p><code>examples/30_glyphs</code> and <samp>--bench</samp>: 295 K arrows of 16 segments in 36 chunks of 8192 and 768 streamlines, a perspective TAA view and an orthographic 4× MSAA view at 1920 × 1080, RTX 3060, Release.</p>
 
 <div class="stats">
-  <div><b>0.59 M</b><span>glyphs tested a frame</span><small>0.26 M drawn, 56 % culled</small></div>
-  <div><b>0.20 ms</b><span>the glyph cull</span><small>0.33 ns a glyph tested</small></div>
-  <div><b>4.7 ms</b><span>the glyph draw</span><small>18 ns a glyph drawn; 11.4 ms with no shape LODs</small></div>
-  <div><b>32 B</b><span>a glyph in the point pool</span><small>+ 8 B per view and frame slot</small></div>
+  <div><b>0.59 M</b><span>glyphs tested a frame</span><small>0.26 M drawn, 56 % culled</small></div>
+  <div><b>0.20 ms</b><span>the glyph cull</span><small>0.33 ns a glyph tested</small></div>
+  <div><b>4.7 ms</b><span>the glyph draw</span><small>18 ns a glyph drawn; 11.4 ms with no shape LODs</small></div>
+  <div><b>32 B</b><span>a glyph in the point pool</span><small>+ 8 B per view and frame slot</small></div>
 </div>
 
-<p>The 8 B per view and frame slot are the cull's places and the list. More glyphs are smaller on the screen and take the coarse LODs: 2.36 M arrows (192 × 64 × 192) draw 2.05 M a frame in 15.9 ms (7.8 ns each) after a 0.83 ms cull; 5.24 M draw 4.55 M in 31 ms after a 1.9 ms cull. The Hi-Z test costs nothing measurable. It pays where a mesh hides glyphs: with <samp>--wall</samp>, a wall in front of the box, it drops 7 % more of them (0.241 M drawn instead of 0.258 M) and the frame takes 6.10 ms instead of 6.26.</p>
+<p>The 8 B per view and frame slot are the cull's places and the list. More glyphs are smaller on the screen and take the coarse LODs: 2.36 M arrows (192 × 64 × 192) draw 2.05 M a frame in 15.9 ms (7.8 ns each) after a 0.83 ms cull; 5.24 M draw 4.55 M in 31 ms after a 1.9 ms cull. The Hi-Z test costs nothing measurable. It pays where a mesh hides glyphs: with <samp>--wall</samp>, a wall in front of the box, it drops 7 % more of them (0.241 M drawn instead of 0.258 M) and the frame takes 6.10 ms instead of 6.26.</p>
 
-<h3>Code map</h3>
+<h3>Where it lives in code</h3>
+
 <div class="table-wrap">
-<table>
+<table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>GlyphChunkDesc</code>, <code>buildGlyphChunk</code>, <code>GlyphShape</code>, <code>buildGlyphShape</code>, <code>getGlyphOrientation</code>, <code>MAX_GLYPH_CHUNK_GLYPHS</code> in <code>include/rasm/glyphs.h</code>; <code>GlyphMaterial</code>, <code>VectorMaterial</code> in <code>include/rasm/material.h</code>; <code>addVectorLines</code> in <code>include/rasm/vector.h</code>; <code>PICK_HIT_GLYPH</code>, <code>PICK_SKIP_GLYPHS</code> in <code>include/rasm/picking.h</code></td></tr>
   <tr><td>The builders</td><td><code>src/scene/glyphs.cpp</code>; the data lines' values in <code>src/scene/vector.cpp</code></td></tr>
   <tr><td>Storage and rows</td><td><code>GeometryPool::allocateGlyphs</code> (<code>src/renderer/geometryPool.cpp</code>); <code>syncGpuScene</code>, <code>writeInstanceRows</code>, <code>updateDrawModes</code>, <code>rebuildDrawList</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
-  <tr><td>The glyph buffer and passes</td><td><code>getGlyphCullLayout</code>, <code>writeGlyphCullPointers</code>, <code>prepareGlyphCull</code>, <code>recordGlyphReset</code>, <code>recordGlyphCull</code>, <code>drawViewGlyphs</code>, <code>drawGlyphs</code> in <code>src/renderer/glyphCull.cpp</code></td></tr>
+  <tr><td>The glyph cull</td><td><code>getGlyphCullLayout</code>, <code>writeGlyphCullPointers</code>, <code>prepareGlyphCull</code>, <code>recordGlyphReset</code>, <code>recordGlyphCull</code>, <code>drawViewGlyphs</code>, <code>drawGlyphs</code> in <code>src/renderer/glyphCull.cpp</code></td></tr>
   <tr><td>Shaders</td><td><code>shaders/lib/glyphs.slang</code> (<code>loadGlyphChunk</code>, <code>loadGlyph</code>, <code>getGlyphMatrix</code>, <code>getGlyphColor</code>, <code>appendGlyphChunk</code>), <code>shaders/passes/glyphCull.slang</code>, <code>shaders/passes/rasm.slang</code> (<code>RASM_GLYPHS</code>), <code>shaders/passes/cull.slang</code></td></tr>
-  <tr><td>The C API (1.14)</td><td><code>rasm_build_glyph_chunk</code>, <code>rasm_build_glyph_shape</code>, <code>rasm_get_glyph_orientation</code> in <code>src/c/cGlyphs.cpp</code>; <code>rasm_vector_add_data_lines</code> in <code>src/c/cVector.cpp</code></td></tr>
-  <tr><td>Example</td><td><code>examples/30_glyphs/main.cpp</code>: the ABC flow as arrows and streamlines 6 000 km out, a perspective and an orthographic view, a scripted pick</td></tr>
+  <tr><td>The C API</td><td><code>rasm_build_glyph_chunk</code>, <code>rasm_build_glyph_shape</code>, <code>rasm_get_glyph_orientation</code> in <code>src/c/cGlyphs.cpp</code>; <code>rasm_vector_add_data_lines</code> in <code>src/c/cVector.cpp</code></td></tr>
+  <tr><td>Example</td><td><code>examples/30_glyphs/main.cpp</code>: the ABC flow as arrows and streamlines 6 000 km out, a perspective and an orthographic view, a scripted pick</td></tr>
   <tr><td>Tests</td><td><code>tests/glyphsTests.cpp</code> (the chunk's bytes, the shapes' LODs, orientations, the buffer layout, data lines); image tests <code>glyphs</code>, <code>glyphs_msaa4</code>, <code>glyphs_taa</code>, <code>glyphs_ortho</code>, <code>far_glyphs</code></td></tr>
 </table>
 </div>
 
 <div class="callout rule">
-  <strong>Rules to keep</strong>
-  <p>A glyph chunk's geometry row has <code>lodCount</code> 0, and its row names its shape's row: every shader that meets a <code>GLYPHS</code> draw relies on both. The chunk takes no slot in the visible draws: its glyphs reach the screen only through the glyph list. The places and the commands are written after every count is final: <code>writeMain</code> runs after a barrier. A new pipeline that draws glyphs goes into the warm-up list with the same name and defines (<a href="shader-warmup.html">Shader warm-up</a>).</p>
+  <strong>Keep these true</strong>
+  <ul>
+    <li>A glyph chunk's geometry row has <code>lodCount</code> 0, and its instance row names its shape's row. Every shader that meets a <code>GLYPHS</code> draw relies on both.</li>
+    <li>A chunk takes no slot in the visible draws: its glyphs reach the screen only through the glyph list.</li>
+    <li><code>writeMain</code> runs after a barrier, when every count is final.</li>
+    <li>A new pipeline that draws glyphs goes into the warm-up list with the same name and defines (<a href="shader-warmup.html">Shader warm-up</a>).</li>
+  </ul>
 </div>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Ward, "Multivariate data glyphs: principles and practice", in Handbook of Data Visualization (2008).</li>
-  <li>Wihlidal, "Optimizing the Graphics Pipeline with Compute", GDC 2016: culling on the GPU and compacting into indirect draws.</li>
-  <li><a href="point-clouds.html">Point clouds</a>, <a href="vector-rendering.html">Vector lines, polygons and points</a>, <a href="stream-compaction.html">Stream compaction</a>, <a href="gpu-driven.html">GPU-driven rendering</a>.</li>
+  <li>Borgo and others, <a href="https://www.cg.tuwien.ac.at/research/publications/2013/borgo-2013-gly/">Glyph-based Visualization</a> (Eurographics 2013): which shapes and sizes people read well.</li>
+  <li>Graham Wihlidal, <a href="https://www.gdcvault.com/play/1023109/Optimizing-the-Graphics-Pipeline-With">Optimizing the Graphics Pipeline with Compute</a> (GDC 2016): culling on the GPU and compacting into indirect draws.</li>
+  <li><a href="https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDrawIndexedIndirectCount.html">vkCmdDrawIndexedIndirectCount</a>: the draw whose commands and count come from GPU memory.</li>
+  <li><i>Physically Based Rendering</i>, <a href="https://pbr-book.org/4ed/Geometry_and_Transformations/Applying_Transformations">Applying Transformations</a>: why normals need the inverse transpose.</li>
+  <li>VTK, <a href="https://vtk.org/doc/nightly/html/classvtkMapper.html">vtkMapper</a>: the same choice in a visualization library, <samp>InterpolateScalarsBeforeMapping</samp>.</li>
 </ul>
 
 </main>

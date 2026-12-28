@@ -21,6 +21,8 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-shader" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head shader"/></marker>
   </defs>
 </svg>
@@ -33,14 +35,19 @@
 <h1>Large worlds: float precision and camera-relative rendering</h1>
 <p class="lead">A map of the Earth puts its objects millions of metres from the origin. A 32-bit float cannot hold such a number to the centimetre, so the picture shakes and breaks apart as the camera moves. This page shows where the precision goes, and the three tools that bring it back: <b>double positions</b> on the CPU, <b>camera-relative rendering</b>, and a <b>high/low split</b> that lets the GPU subtract the camera without losing anything. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> Why does a scene far from the world's origin shake, and how can the GPU draw it with 32-bit floats all the same?</p>
+  <p><b>Read first</b> <a href="coordinate-spaces.html">Coordinate spaces</a> (world space and the view matrix). For the part on depth, <a href="projection-depth.html">Projection and reversed-Z</a>.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
-    <li>A float has 24 bits of precision. Its <b>step</b> (the gap to the next float) grows with the number: 0.5 m at the Earth's radius.</li>
+    <li>A float has 24 bits of precision. Its <b>step</b> (the gap to the next float) grows with the number: 0.5 m at the Earth's radius.</li>
     <li>The vertex shader computes <i>object − camera</i>. Both are big, the result is small: the big numbers' rounding errors are all that is left (<b>cancellation</b>).</li>
     <li>Keep positions in <b>doubles</b> on the CPU (a step of 1 nanometre on the Earth), and draw in <b>render space</b>: the world moved so that the camera is at the origin.</li>
     <li>Moving every object every frame costs CPU time. Instead, store each position as two floats, <b>high + low</b>, and let the GPU subtract the camera's high and low parts separately.</li>
-    <li>The compiler must not regroup those sums. Make each step opaque to it.</li>
+    <li>The compiler must not regroup those sums. Hide each step from it.</li>
     <li>Reversed-Z with a float depth buffer already keeps depth precise at any distance from the camera; the origin does not matter to it.</li>
   </ul>
 </div>
@@ -53,15 +60,15 @@
   <svg viewBox="0 0 760 230" role="img" aria-label="Three number lines. Near 1 metre the floats are 0.12 micrometres apart. Near 100 kilometres they are 7.8 millimetres apart. Near 6378 kilometres, the Earth's radius, they are half a metre apart: a point at 6 378 137.37 m snaps to 6 378 137.5.">
     <text x="20" y="40" class="title">near 1 m</text>
     <line x1="170" y1="40" x2="740" y2="40" class="surface"/>
-    <path d="M170,32V48M175,32V48M180,32V48M185,32V48M190,32V48M195,32V48M200,32V48M205,32V48M210,32V48M215,32V48M220,32V48M225,32V48M230,32V48M235,32V48M240,32V48M245,32V48M250,32V48M255,32V48M260,32V48M265,32V48M270,32V48M275,32V48M280,32V48M285,32V48M290,32V48M295,32V48M300,32V48" class="grid"/>
+    <path d="M170,32V48M175,32V48M180,32V48M185,32V48M190,32V48M195,32V48M200,32V48M205,32V48M210,32V48M215,32V48M220,32V48M225,32V48M230,32V48M235,32V48M240,32V48M245,32V48M250,32V48M255,32V48M260,32V48M265,32V48M270,32V48M275,32V48M280,32V48M285,32V48M290,32V48M295,32V48M300,32V48" class="arrow"/>
     <text x="320" y="66" class="small">step 0.000 000 12 m: too small to see</text>
     <text x="20" y="110" class="title">near 100 km</text>
     <line x1="170" y1="110" x2="740" y2="110" class="surface"/>
-    <path d="M170,102V118M230,102V118M290,102V118M350,102V118M410,102V118M470,102V118M530,102V118M590,102V118M650,102V118M710,102V118" class="grid"/>
-    <text x="230" y="138" class="mid small">100 000.0000</text><text x="290" y="138" class="mid small">+7.8 mm</text>
+    <path d="M170,102V118M230,102V118M290,102V118M350,102V118M410,102V118M470,102V118M530,102V118M590,102V118M650,102V118M710,102V118" class="arrow"/>
+    <text x="230" y="138" class="mid small">100 km</text><text x="290" y="138" class="mid small">+7.8 mm</text><text x="350" y="138" class="mid small">+15.6 mm</text>
     <text x="20" y="180" class="title">near 6378 km</text>
     <line x1="170" y1="180" x2="740" y2="180" class="surface"/>
-    <path d="M250,170V190M490,170V190M730,170V190" class="grid"/>
+    <path d="M250,170V190M490,170V190M730,170V190" class="arrow"/>
     <text x="250" y="208" class="mid small">6 378 137.0</text><text x="490" y="208" class="mid small">6 378 137.5</text><text x="730" y="208" class="end small">6 378 138.0</text>
     <circle cx="428" cy="180" r="6" class="hot"/>
     <text x="428" y="164" class="mid small t-hot">6 378 137.37</text>
@@ -71,13 +78,13 @@
 </figure>
 
 <div class="stats">
-  <div><b>0.12 µm</b><span>float step at 1 m</span><small>2<sup>0 − 23</sup></small></div>
-  <div><b>7.8 mm</b><span>at 100 km</span><small>2<sup>16 − 23</sup></small></div>
-  <div><b>0.5 m</b><span>at 6378 km, the Earth's radius</span><small>2<sup>22 − 23</sup></small></div>
-  <div><b>0.93 nm</b><span>a double's step at 6378 km</span><small>2<sup>22 − 52</sup></small></div>
+  <div><b>0.12 µm</b><span>float step at 1 m</span><small>2<sup>0 − 23</sup></small></div>
+  <div><b>7.8 mm</b><span>at 100 km</span><small>2<sup>16 − 23</sup></small></div>
+  <div><b>0.5 m</b><span>at 6378 km, the Earth's radius</span><small>2<sup>22 − 23</sup></small></div>
+  <div><b>0.93 nm</b><span>a double's step at 6378 km</span><small>2<sup>22 − 52</sup></small></div>
 </div>
 
-<p>Maps and scans use such numbers every day: a position in UTM is up to 10 000 km from its zero. <a href="map-projections.html">Map projections</a> explains where they come from.</p>
+<p>Maps and scans use such numbers every day: a position in UTM is up to 10 000 km from its zero. <a href="map-projections.html">Map projections</a> explains where they come from.</p>
 
 <h2 id="cancellation"><span class="n">2</span>Big minus big: why it shakes</h2>
 
@@ -85,32 +92,39 @@
 
 <div class="split">
   <div class="bad">
-    <svg viewBox="0 0 320 150" role="img" aria-label="The camera at 6 378 135.12 rounds to 6 378 135.0 and the vertex at 6 378 137.37 rounds to 6 378 137.5. Their difference is 2.5 instead of 2.25: a quarter of a metre off.">
-      <text x="10" y="24" class="small">camera 6 378 135.12 → <tspan class="t-bad">135.0</tspan></text>
-      <text x="10" y="48" class="small">vertex 6 378 137.37 → <tspan class="t-bad">137.5</tspan></text>
-      <line x1="10" y1="62" x2="310" y2="62" class="grid"/>
-      <text x="10" y="84" class="small">vertex − camera = <tspan class="t-bad">2.5</tspan> (true: 2.25)</text>
-      <text x="10" y="112" class="small">as the camera moves, the result jumps</text>
-      <text x="10" y="130" class="small">in steps of 0.5 m: the scene shakes</text>
+    <svg viewBox="0 0 320 150" role="img" aria-label="A line with a float every half metre, from 6 378 135 to 6 378 138. The camera at 135.12 snaps left to 135.0 and the vertex at 137.37 snaps right to 137.5. The difference of the two floats is 2.5 metres; the true one is 2.25.">
+      <line x1="14" y1="62" x2="306" y2="62" class="surface"/>
+      <path d="M25,54V70M70,54V70M115,54V70M160,54V70M205,54V70M250,54V70M295,54V70" class="arrow"/>
+      <text x="25" y="86" class="mid small">135.0</text><text x="115" y="86" class="mid small">136.0</text><text x="205" y="86" class="mid small">137.0</text><text x="295" y="86" class="mid small">138.0</text>
+      <circle cx="35.8" cy="62" r="5" class="cpu"/><circle cx="238.3" cy="62" r="5" class="hot"/>
+      <text x="25" y="20" class="small">camera 135.12</text><text x="238" y="20" class="mid small">vertex 137.37</text>
+      <path d="M36,50 C35,38 28,38 26,48" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <path d="M238,50 C239,36 248,36 250,48" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <path d="M25,104H250" class="arrow bad thick" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+      <text x="137" y="124" class="mid small t-bad">2.5 m: a quarter of a metre too far</text>
+      <text x="160" y="144" class="mid small">each number is 6 378 000 m and the part shown</text>
     </svg>
     <h4>Round first, subtract later</h4>
-    <p>Floats on the GPU, world positions: the error is half a step of the big number.</p>
+    <p>Each number moves to its nearest float, up to half a step. The two moves are all the error, and the result is only 2.25.</p>
   </div>
   <div class="good">
-    <svg viewBox="0 0 320 150" role="img" aria-label="In doubles, 6 378 137.37 minus 6 378 135.12 is 2.25, and that small number becomes a float with no visible error.">
-      <text x="10" y="24" class="small">camera 6 378 135.12 (double)</text>
-      <text x="10" y="48" class="small">vertex 6 378 137.37 (double)</text>
-      <line x1="10" y1="62" x2="310" y2="62" class="grid"/>
-      <text x="10" y="84" class="small">vertex − camera = <tspan class="t-ok">2.25</tspan>, then a float</text>
-      <text x="10" y="112" class="small">a float near 2.25 has a step of</text>
-      <text x="10" y="130" class="small">0.24 µm: nothing to see</text>
+    <svg viewBox="0 0 320 150" role="img" aria-label="The same camera and vertex kept as doubles. They stay where they are, and their difference is 2.25 metres. As a float, 2.25 has a step of 0.24 micrometres.">
+      <line x1="14" y1="62" x2="306" y2="62" class="surface"/>
+      <text x="25" y="86" class="mid small">135.0</text><text x="115" y="86" class="mid small">136.0</text><text x="205" y="86" class="mid small">137.0</text><text x="295" y="86" class="mid small">138.0</text>
+      <circle cx="35.8" cy="62" r="5" class="cpu"/><circle cx="238.3" cy="62" r="5" class="hot"/>
+      <text x="25" y="20" class="small">camera 135.12</text><text x="238" y="20" class="mid small">vertex 137.37</text>
+      <path d="M36,104H238" class="arrow ok thick" marker-start="url(#ah-ok)" marker-end="url(#ah-ok)"/>
+      <text x="137" y="124" class="mid small t-ok">2.25 m, then a float: right to 0.24 µm</text>
+      <text x="160" y="144" class="mid small">doubles: a step of 1 nm here</text>
     </svg>
     <h4>Subtract first, round later</h4>
-    <p>The small result is what becomes a float, so its error is tiny.</p>
+    <p>The doubles stay where they are. Only the small result becomes a float, so its error is tiny.</p>
   </div>
 </div>
 
-<p>This is <b>cancellation</b>: subtracting two close numbers cancels their leading digits, and the error that was small next to the big numbers becomes big next to the result. It is why a scene far from the origin shakes, and also why lighting can break into blocks: every value computed from a world position carries the same error.</p>
+<p>Now move the camera slowly. The rounded camera stands still for many frames, then jumps by half a metre, and everything in the picture jumps with it. That is the shake.</p>
+
+<p>This is <b>cancellation</b>: subtracting two close numbers cancels their leading digits. The error was small next to the big numbers, and it is big next to the result. Lighting breaks in the same way, into blocks: every value computed from a world position carries the error.</p>
 
 <h2 id="render-space"><span class="n">3</span>Render space: the camera at the origin</h2>
 
@@ -135,9 +149,11 @@
   <figcaption>The view matrix of render space has no translation: the camera is already at the origin, so the matrix only turns the world. Lights, frustum planes and shadow matrices are all made in the same space.</figcaption>
 </figure>
 
-<p>The catch is cost. When the camera moves, every object's render-space position changes. Rewriting every object's GPU row every frame makes the CPU's work grow with the scene: 100 000 rows of 160 B, twice for two frames in flight, is 32 MB of uploads per frame.</p>
+<p>The catch is cost. When the camera moves, every object's render-space position changes. Rewriting every object's GPU row every frame makes the CPU's work grow with the scene: 100 000 rows of 160 bytes are 16 MB of uploads every frame, about 1 GB a second at 60 frames.</p>
 
-<div class="vgrid">
+<p>Three ways to handle that:</p>
+
+<div class="vgrid three">
   <div class="vcard bad">
     <svg viewBox="0 0 240 130" role="img" aria-label="Every row of a big table is marked as rewritten, every frame the camera moves.">
       <rect x="40" y="16" width="160" height="14" class="mem"/><rect x="40" y="34" width="160" height="14" class="mem"/><rect x="40" y="52" width="160" height="14" class="mem"/><rect x="40" y="70" width="160" height="14" class="mem"/><rect x="40" y="88" width="160" height="14" class="mem"/>
@@ -169,26 +185,69 @@
 
 <h2 id="split"><span class="n">4</span>The high/low split</h2>
 
-<p>A double has about 53 bits of digits, a float 24. Two floats hold about 48 of them: the <b>high</b> part is the double rounded to a float, the <b>low</b> part is what rounding left over, also as a float.</p>
+<p>A double has 53 bits of digits, a float 24. So cut the double into two floats. The <b>high</b> part is the double rounded to a float. The <b>low</b> part is what rounding left over, also as a float. Together they hold about 48 of the 53 bits.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Top: the double 6 378 137.37 as a bar of 53 bits. Below it the high float 6 378 137.5 takes the first 24 bits, the low float minus 0.13 the next 24, and about 5 bits are lost. Then the camera, 6 378 135.12, as high 6 378 135.0 and low 0.12. Subtracting column by column gives 2.5 and minus 0.25, and their sum is 2.25.">
+    <text x="20" y="34" class="title">a double</text>
+    <rect x="190" y="16" width="530" height="26" rx="4" class="cpu"/><text x="455" y="34" class="mid small mono">6 378 137.37: 53 bits</text>
+    <path d="M190,48V62M430,48V62M670,48V62" class="grid"/>
+    <text x="310" y="60" class="mid small">24 bits</text><text x="550" y="60" class="mid small">24 bits</text><text x="700" y="60" class="mid small">lost</text>
+    <text x="310" y="88" class="mid title">high</text><text x="550" y="88" class="mid title">low</text><text x="700" y="88" class="mid title">sum</text>
+    <text x="20" y="116" class="small">vertex 6 378 137.37</text>
+    <rect x="190" y="98" width="232" height="26" rx="4" class="mem"/><text x="306" y="116" class="mid small mono">6 378 137.5</text>
+    <rect x="438" y="98" width="224" height="26" rx="4" class="mem"/><text x="550" y="116" class="mid small mono">−0.13</text>
+    <text x="20" y="150" class="small">− camera 6 378 135.12</text>
+    <rect x="190" y="132" width="232" height="26" rx="4" class="mem"/><text x="306" y="150" class="mid small mono">6 378 135.0</text>
+    <rect x="438" y="132" width="224" height="26" rx="4" class="mem"/><text x="550" y="150" class="mid small mono">0.12</text>
+    <line x1="190" y1="170" x2="740" y2="170" class="surface"/>
+    <text x="20" y="200" class="small">on the GPU, in floats</text>
+    <rect x="190" y="182" width="232" height="26" rx="4" class="gpu"/><text x="306" y="200" class="mid small mono">2.5, exact</text>
+    <text x="430" y="200" class="mid title">+</text>
+    <rect x="438" y="182" width="224" height="26" rx="4" class="gpu"/><text x="550" y="200" class="mid small mono">−0.25</text>
+    <text x="674" y="200" class="mid title">=</text>
+    <text x="710" y="200" class="mid title t-ok">2.25</text>
+    <text x="425" y="236" class="mid small t-faint">big minus big in the first column, small minus small in the second: they never meet before the end</text>
+  </svg>
+  <figcaption>The vertex and the camera of section 2, in two columns. The high parts give 2.5, the wrong answer of before. The low parts know how wrong it is.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">high = float(d)</p>
   <p class="eq">low = float(d − high)</p>
   <p class="eq">render = (high − cameraHigh) + (low − cameraLow)</p>
   <dl>
-    <dt>high</dt><dd>The nearest float: 6 378 137.5 for 6 378 137.37.</dd>
+    <dt>high</dt><dd>The nearest float: 6 378 137.5 for 6 378 137.37.</dd>
     <dt>low</dt><dd>The rest, small: −0.13, as precise as any float near 0.1.</dd>
-    <dt>render</dt><dd>The high parts of two nearby points are equal or a few steps apart, so their difference is exact. The low parts add what is left.</dd>
+    <dt>render</dt><dd>The high parts of two nearby points are equal or a few steps apart, so their difference is exact. The low parts add the rest.</dd>
   </dl>
 </div>
 
-<p>The CPU splits each position once, when it changes, and stores both halves in the object's row. Each frame it splits only the camera. The GPU does the four subtractions and one addition per vertex: a few instructions, and nothing to upload when the camera moves.</p>
+<p>The CPU splits each position once, when it changes, and stores both halves in the object's row. Each frame it splits only the camera. The GPU does two subtractions and one addition per coordinate, and nothing has to be uploaded when the camera moves.</p>
 
 <figure class="lab" data-lab="float-split" data-title="Move a house far from the origin">
-  <figcaption>Drag the distance from 1 m to 10 million km. The red outline is the house with plain floats (world positions, rounded, then minus the camera); the green one uses the high/low split. Watch the red one break apart near the Earth's radius.</figcaption>
+  <figcaption>The red outline is the house drawn with plain floats: world positions, rounded, then minus the camera. The green one uses the high/low split. Each corner of the red house must lie where two thin lines cross. Then move the camera by a few centimetres: the red house jumps, the green one stays.</figcaption>
 </figure>
 
-<p>The split is not endless: its error is about 2<sup>−48</sup> of the distance from the origin. On the Earth that is 0.02 µm. At 10<sup>10</sup> m, 70 times the distance from the Earth to the Sun, points near the camera still land within 0.03 mm; at 10<sup>12</sup> m it reaches millimetres, and a world that big needs an origin per region.</p>
+<figure class="diagram">
+  <svg viewBox="0 0 760 262" role="img" aria-label="A chart of the error on screen positions against the distance from the origin, both on a logarithmic scale. Plain floats pass one millimetre at 17 kilometres and reach 0.4 metres at the Earth's radius. The split stays at a tenth of a micrometre past the Earth, and passes one millimetre only at 280 million kilometres.">
+    <path d="M150,30V210M282,30V210M414,30V210M546,30V210M678,30V210M150,52.5H700M150,120H700M150,187.5H700" class="grid"/>
+    <path d="M326,30V210" class="arrow dashed"/><text x="326" y="22" class="mid small halo">a town</text><path d="M449.4,30V210" class="arrow dashed"/><text x="449.4" y="22" class="mid small halo">Earth</text><path d="M527.7,30V210" class="arrow dashed"/><text x="527.7" y="22" class="mid small halo">Moon</text><path d="M641.7,30V210" class="arrow dashed"/><text x="641.7" y="22" class="mid small halo">Sun</text>
+    <text x="150" y="230" class="mid small">1 m</text><text x="282" y="230" class="mid small">1 km</text><text x="414" y="230" class="mid small">1000 km</text><text x="546" y="230" class="mid small">10⁶ km</text><text x="678" y="230" class="mid small">10⁹ km</text>
+    <text x="140" y="56.5" class="end small">1 m</text><text x="140" y="124" class="end small">1 mm</text><text x="140" y="191.5" class="end small">1 µm</text>
+    <path d="M150,120H700" class="arrow hot"/>
+    <path d="M159.9,210 L511.9,30" class="arrow bad thick"/>
+    <path d="M150,208.2 H481.3 L700,96.4" class="arrow ok thick"/>
+    <text x="383" y="52" class="mid small t-bad halo">plain floats</text>
+    <text x="388" y="200.2" class="mid small t-ok halo">the high/low split</text>
+    <circle cx="335.9" cy="120" r="5" class="bad"/><text x="344" y="136" class="small halo">17 km</text>
+    <circle cx="653.8" cy="120" r="5" class="ok"/><text x="660" y="138" class="small halo">280 million km</text>
+    <text x="425" y="252" class="mid small t-faint">distance from the origin (each line is 1000 times farther)</text>
+  </svg>
+  <figcaption>The largest rounding error of one coordinate. The orange line is 1 mm, about what you see close up. Plain floats cross it at 17 km, the split at twice the distance to the Sun.</figcaption>
+</figure>
+
+<p>So the split is not endless: its error is about 2<sup>−48</sup> of the distance from the origin. On the Earth that is 0.02 µm, less than the rounding of the small result itself. A world of many planets needs an origin per region.</p>
 
 <h2 id="order"><span class="n">5</span>Keep the order of the sums</h2>
 
@@ -202,7 +261,7 @@
       <path d="M10,30H310M10,50H310M10,70H310M10,90H310M10,110H310M50,10V130M90,10V130M130,10V130M170,10V130M210,10V130M250,10V130" class="grid"/>
     </svg>
     <h4>Regrouped</h4>
-    <p>The shading position snaps to 0.5 m blocks: a lamp's pool of light becomes squares.</p>
+    <p>The shading position snaps to 0.5 m blocks: a lamp's pool of light becomes squares.</p>
   </div>
   <div class="good">
     <svg viewBox="0 0 320 140" role="img" aria-label="The same pool of light, a smooth round falloff.">
@@ -215,8 +274,8 @@
 </div>
 
 <div class="callout warn">
-  <strong>Make each step opaque</strong>
-  <p>SPIR-V's <code class="lang-text">NoContraction</code> decoration (HLSL and GLSL <code class="lang-text">precise</code>) is meant to forbid regrouping, but a shader compiler may drop it and a driver may ignore it. What every compiler respects is a value it cannot know: an OR of each step's bits with a 0 that is read from memory. The compiler cannot prove it is 0, so it cannot regroup through it. It costs one integer OR per component.</p>
+  <strong>Hide each step from the compiler</strong>
+  <p>The languages have a word for this: <code class="lang-text">precise</code> in HLSL and GLSL, <code class="lang-text">NoContraction</code> in SPIR-V. It forbids regrouping. But a tool on the way can drop it, or a driver can ignore it. One thing always works: a value the compiler cannot know. OR the bits of each step with a 0 that is read from memory. The compiler cannot prove that it is 0, so it cannot regroup through it. The cost is one integer OR per coordinate.</p>
 </div>
 
 <h2 id="everything"><span class="n">6</span>Everything in one space</h2>
@@ -231,7 +290,7 @@
   <tr><td>View, frustum planes, LOD plane</td><td>Made from the world-space view in doubles, moved by the origin, then floats. The view matrix becomes a rotation.</td></tr>
   <tr><td>Shadow maps</td><td>The light's matrices in doubles, moved by the origin. A cascade still snaps to the <b>world's</b> texel grid, in doubles: snapped in render space, the grid would move with the camera and the edges would crawl.</td></tr>
   <tr><td>Last frame (motion vectors)</td><td>The camera moved since the last frame, so the last frame's view-projection is kept in world space, in doubles, and moved into this frame's render space. An object's last translation is stored as <i>last − now</i>, a small number.</td></tr>
-  <tr><td>Picking, readbacks</td><td>A render-space position read from the GPU plus the view's origin, in doubles, is the world position: <code>takePick</code> gives it so, to a millimetre 6 000 km from the origin (<a href="picking.html">Picking</a>).</td></tr>
+  <tr><td>Picking, readbacks</td><td>A render-space position read from the GPU plus the view's origin, in doubles, is the world position (<a href="picking.html">Picking</a>).</td></tr>
 </table>
 </div>
 
@@ -240,36 +299,156 @@
 <p>Depth is a separate question. The depth buffer stores the distance <b>from the camera</b>, so the world's origin does not matter to it. What matters is how far the camera can see. With <a href="projection-depth.html">reversed-Z</a>, a 32-bit float depth and an infinite far plane, depth = near / distance, and the float keeps the same relative precision at every distance:</p>
 
 <div class="stats">
-  <div><b>0.12 mm</b><span>depth step at 1 km</span><small>distance × 2<sup>−23</sup></small></div>
-  <div><b>12 cm</b><span>at 1000 km</span><small>a mountain range from orbit</small></div>
-  <div><b>4.3 m</b><span>at 36 000 km</span><small>the Earth from a geostationary orbit</small></div>
+  <div><b>0.12 mm</b><span>depth step at 1 km</span><small>at most distance × 2<sup>−23</sup></small></div>
+  <div><b>12 cm</b><span>at 1000 km</span><small>a mountain range from orbit</small></div>
+  <div><b>4.3 m</b><span>at 36 000 km</span><small>the Earth from a geostationary orbit</small></div>
   <div><b>any</b><span>near plane</span><small>near only scales the depth; it does not cost precision</small></div>
 </div>
 
-<p>Without reversed-Z, a standard 0-to-1 depth puts almost all its precision near the near plane, and far surfaces z-fight. With it, a camera in orbit and a camera on the street both need no extra trick: no logarithmic depth, no second depth range.</p>
+<p>Without reversed-Z, a 0-to-1 depth has almost all its precision near the near plane, and far surfaces flicker through each other (z-fighting). With it, neither a camera in orbit nor one on the street needs an extra trick.</p>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: one corner, two ways</h2>
 
-<dl class="pitfalls">
-  <div><dt>Far from the origin, vertices shake as the camera moves</dt><dd>Positions reach the GPU as world-space floats, or the view matrix has the camera's translation. Draw in render space.</dd></div>
-  <div><dt>Geometry is right, but lighting falls in blocks</dt><dd>One shader path still subtracts big numbers, or the compiler regrouped the split sum. Check every position the shading uses, and keep the sums in order.</dd></div>
-  <div><dt>Shadow edges crawl while the camera moves</dt><dd>The cascade snaps to texels in render space. Snap in world space, in doubles.</dd></div>
-  <div><dt>Moving objects smear with TAA far away only</dt><dd>The last frame's matrix was stored in render space and not moved to the new origin, or the last translation was stored as an absolute float.</dd></div>
-  <div><dt>A double silently becomes a float</dt><dd>Math libraries convert between precisions without a word. Make such conversions explicit, so each one is a decision.</dd></div>
-</dl>
+<p>These are the start values of <a href="#split">the lab</a>: a camera at the Earth's radius, 6 378 137 m from the origin, and the top of the roof 3.37 m to its right and 2.31 m above it. The camera is far from it in both directions: x is 0.6 of that distance and y is 0.8. Between 2<sup>21</sup> and 2<sup>22</sup> a float has a step of 0.25 m, and between 2<sup>22</sup> and 2<sup>23</sup> one of 0.5 m.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<figure class="diagram">
+  <svg viewBox="0 0 760 240" role="img" aria-label="Seen from the camera, a grid of places that floats can reach, 0.25 metres apart sideways and 0.5 metres apart upward. The roof's top belongs at 3.37, 2.31, between the lines. Plain floats put it on the crossing at 3.25, 2.50, 22 centimetres away.">
+    <path d="M100,30V210M180,30V210M260,30V210M340,30V210M420,30V210M500,30V210M60,40H540M60,200H540" class="grid"/>
+    <text x="100" y="228" class="mid small">2.75</text><text x="180" y="228" class="mid small">3.00</text><text x="260" y="228" class="mid small">3.25</text><text x="340" y="228" class="mid small">3.50</text><text x="420" y="228" class="mid small">3.75</text><text x="500" y="228" class="mid small">4.00</text>
+    <text x="50" y="44" class="end small">2.5</text><text x="50" y="204" class="end small">2.0</text>
+    <path d="M298.4,100.8 L264,47" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    <circle cx="298.4" cy="100.8" r="6" class="ok"/><circle cx="260" cy="40" r="6" class="bad"/>
+    <text x="312" y="105" class="small halo">the roof's top: (3.37, 2.31)</text>
+    <text x="248" y="28" class="end small t-bad halo">plain floats: (3.25, 2.50)</text>
+    <text x="306" y="72" class="small halo t-bad">22 cm</text>
+    <text x="570" y="96" class="small">Lines: the only places</text><text x="570" y="114" class="small">plain floats can reach,</text><text x="570" y="132" class="small">in metres from the camera</text>
+  </svg>
+  <figcaption>The two steps make a lattice. A corner between its lines must go to a crossing.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <tr><th></th><th>Sideways (x)</th><th>Up (y)</th></tr>
+  <tr><td>camera, a double</td><td>3 826 882.20</td><td>5 102 509.60</td></tr>
+  <tr><td>roof's top, a double</td><td>3 826 885.57</td><td>5 102 511.91</td></tr>
+  <tr><td>camera, high and low</td><td>…882.25 and −0.05</td><td>…509.50 and +0.10</td></tr>
+  <tr><td>roof's top, high and low</td><td>…885.50 and +0.07</td><td>…512.00 and −0.09</td></tr>
+  <tr><td><b>plain floats</b>: high − high</td><td>3.25, off by −0.12</td><td>2.50, off by +0.19</td></tr>
+  <tr><td>low − low</td><td>+0.12</td><td>−0.19</td></tr>
+  <tr><td><b>the split</b>: the sum of both</td><td>3.37</td><td>2.31</td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>0.5 m</b><span>the largest float step there</span><small>2<sup>22 − 23</sup></small></div>
+  <div><b>22.5 cm</b><span>the error with plain floats</span><small>√(0.12² + 0.19²)</small></div>
+  <div><b>0.13 µm</b><span>the worst corner with the split</span><small>the rounding of 3.37 itself</small></div>
+</div>
+
+<p>The roof's top is the worst corner of the house, so the lab shows the same three numbers. The low parts hold exactly what the plain floats got wrong.</p>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A house drawn three times, each time jumped to another place, with broken edges.">
+      <path d="M60,90 V56 L86,34 L112,56 V90 Z" class="solid o-25"/>
+      <path d="M72,96 V62 L98,34 L118,62 V90 Z" class="arrow bad"/>
+      <path d="M46,84 V50 L72,34 L98,50 V96 Z" class="arrow bad dashed"/>
+      <path d="M140,62H190" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+      <text x="165" y="50" class="mid small t-bad">jumps</text>
+      <text x="120" y="122" class="mid small">frame after frame</text>
+    </svg>
+    <h4>Everything shakes as the camera moves</h4>
+    <p>The GPU gets world positions as floats, or a view matrix with the camera's translation in it.</p>
+    <p class="cost"><b>Fix:</b> draw in render space: subtract the camera in doubles or with the split.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A lamp's pool of light on the ground, made of squares.">
+      <rect x="30" y="12" width="180" height="92" class="paper"/>
+      <rect x="60" y="24" width="120" height="68" class="light o-25"/><rect x="80" y="36" width="80" height="44" class="light o-50"/><rect x="100" y="46" width="40" height="24" class="light o-75"/>
+      <text x="120" y="122" class="mid small">a lamp's light, in squares</text>
+    </svg>
+    <h4>Light falls in blocks</h4>
+    <p>The shapes are right, but one shader path still subtracts big numbers, or the compiler regrouped the sum.</p>
+    <p class="cost"><b>Fix:</b> check every position the shading reads, and keep the order (<a href="#order">section 5</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The stepped edge of a shadow, and the same edge moved a little to the side in the next frame.">
+      <path d="M30,100 V80 H60 V64 H90 V48 H120 V32 H150 V16 H210 V100 Z" class="solid o-50"/>
+      <path d="M40,80 H70 V64 H100 V48 H130 V32 H160 V16" class="arrow bad dashed"/>
+      <text x="120" y="122" class="mid small">the steps move with the camera</text>
+    </svg>
+    <h4>Shadow edges crawl</h4>
+    <p>The shadow map snaps to its texels in render space, and that grid moves with the camera.</p>
+    <p class="cost"><b>Fix:</b> snap in world space, in doubles.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A box with a long smeared trail behind it.">
+      <rect x="40" y="40" width="34" height="34" class="bad o-25"/><rect x="70" y="40" width="34" height="34" class="bad o-25"/><rect x="100" y="40" width="34" height="34" class="bad o-50"/>
+      <rect x="140" y="40" width="34" height="34" class="solid"/>
+      <text x="120" y="104" class="mid small">motion from two different origins</text>
+    </svg>
+    <h4>Moving things smear, only far away</h4>
+    <p>The last frame's matrix is in the last frame's render space, and the origin has moved since.</p>
+    <p class="cost"><b>Fix:</b> keep it in world space, in doubles. Keep an object's motion as a difference.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A double goes into a function and leaves as a float, with no sign in the code.">
+      <rect x="16" y="40" width="70" height="30" rx="5" class="cpu"/><text x="51" y="59" class="mid small">double</text>
+      <path d="M86,55H148" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <rect x="152" y="40" width="70" height="30" rx="5" class="bad"/><text x="187" y="59" class="mid small">float</text>
+      <text x="117" y="44" class="mid small t-bad">silent</text>
+      <text x="120" y="104" class="mid small">6 378 137.37 → 6 378 137.5</text>
+    </svg>
+    <h4>A double becomes a float</h4>
+    <p>Math libraries convert between the two without a word, and one such line is enough.</p>
+    <p class="cost"><b>Fix:</b> make the conversion explicit, so the compiler refuses the silent one.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A model file whose vertices are stored in world coordinates: its corners are already on the coarse grid.">
+      <path d="M40,20V100M80,20V100M120,20V100M160,20V100M200,20V100M30,30H210M30,60H210M30,90H210" class="grid"/>
+      <path d="M86,90 V54 L112,36 L146,56 V88 Z" class="solid o-25"/>
+      <path d="M80,90 V60 L120,30 L160,60 V90 Z" class="arrow bad"/>
+      <text x="120" y="122" class="mid small">rounded in the file already</text>
+    </svg>
+    <h4>One model is broken, but does not shake</h4>
+    <p>Its vertices were saved as floats in world coordinates. What rounding took is gone.</p>
+    <p class="cost"><b>Fix:</b> subtract the model's centre in doubles when you export it, and place the model there.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A program keeps all its positions in doubles. It converts each one to a float for the GPU, and the shader subtracts the camera. Does the scene still shake far from the origin?</summary>
+  <p>Yes. The order is still "round first, subtract later": the doubles are rounded before the subtraction. Doubles help only if the subtraction happens in them, or if the low part goes to the GPU too.</p>
+</details>
+
+<details class="quiz">
+  <summary>The float step is 0.5 m. With plain floats, the camera flies along that axis at 1 cm per frame, past a house that stands still. What do you see?</summary>
+  <p>The camera's float stays the same for 50 frames, then moves by 0.5 m. So the house stands still on the screen for 50 frames, then jumps by half a metre. It should have moved by 1 cm in each frame.</p>
+</details>
+
+<details class="quiz">
+  <summary>The camera is at the world's origin. Two walls 5 cm apart flicker through each other at 100 km. Will the high/low split help?</summary>
+  <p>No. The origin is not the problem: the walls are far from the <em>camera</em>, and depth is measured from there. That is the depth buffer's precision. Reversed-Z with a float depth has a step of about 1 cm at 100 km, so it can tell the walls apart.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>Positions are doubles in the public API: <code>Transform::position</code>, <code>Light::position</code> and <code>CameraController::TrackBall::center</code> are <code>glm::dvec3</code>, and <code>Transform::toMatrix</code> and <code>Renderer::getViewMatrix</code> return a <code>glm::dmat4</code>. Each view draws in the render space of its camera: its origin is the camera's position.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 270" role="img" aria-label="On the CPU, an entity's double transform goes through writeWorldRows into its instance row as three rows whose w holds the high part of the translation, plus translationLow. Only when the entity moves. Each frame, prepareSceneView splits the camera's position into SceneData's originHigh and originLow, and moves the view into render space with toRenderMatrix. On the GPU, getWorldMatrix calls toRenderSpace, which subtracts the origin part by part with subtractSplit.">
     <text x="20" y="22" class="title t-cpu">CPU</text>
-    <rect x="20" y="36" width="190" height="56" rx="6" class="cpu"/><text x="115" y="58" class="mid title">Transform</text><text x="115" y="78" class="mid small mono">dvec3 position</text>
-    <path d="M210,64 H270" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="240" y="54" class="mid small">on change</text>
+    <rect x="20" y="36" width="172" height="56" rx="6" class="cpu"/><text x="106" y="58" class="mid title">Transform</text><text x="106" y="78" class="mid small mono">dvec3 position</text>
+    <path d="M192,64 H270" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="232" y="54" class="mid small">on change</text>
     <rect x="275" y="36" width="210" height="56" rx="6" class="mem"/><text x="380" y="58" class="mid title">instance row (164 B)</text><text x="380" y="78" class="mid small mono">world[3].w + translationLow</text>
-    <rect x="20" y="126" width="190" height="56" rx="6" class="cpu"/><text x="115" y="148" class="mid title">camera</text><text x="115" y="168" class="mid small mono">dvec3 position</text>
-    <path d="M210,154 H270" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="240" y="144" class="mid small">each frame</text>
+    <rect x="20" y="126" width="172" height="56" rx="6" class="cpu"/><text x="106" y="148" class="mid title">camera</text><text x="106" y="168" class="mid small mono">dvec3 position</text>
+    <path d="M192,154 H270" class="arrow cpu" marker-end="url(#ah-cpu)"/><text x="232" y="144" class="mid small">each frame</text>
     <rect x="275" y="126" width="210" height="56" rx="6" class="mem"/><text x="380" y="148" class="mid title">SceneData of the view</text><text x="380" y="168" class="mid small mono">originHigh, originLow, view</text>
     <line x1="510" y1="20" x2="510" y2="250" class="grid"/>
     <text x="530" y="22" class="title t-gpu">GPU, every vertex, light, sphere</text>
@@ -286,18 +465,18 @@
     <text x="530" y="218" class="small">culling, Hi-Z, LODs, clusters,</text>
     <text x="530" y="236" class="small">shadows, motion, the sky</text>
   </svg>
-  <figcaption>Moving the camera writes one origin per view and no instance row. Moving an entity writes its rows, as before.</figcaption>
+  <figcaption>Moving the camera writes one origin per view and no instance row. Moving an entity writes its own rows.</figcaption>
 </figure>
 
-<h3>Where RASM follows the page, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>CPU positions</td><td>doubles</td><td><code>glm::dvec3</code> positions; rotation and scale stay floats. Mesh vertices and glTF node transforms are floats, in their mesh's space. The C API from 1.2 (<code>rasm_transform_d</code>, the <code>_d</code> calls, <code>position_d</code>).</td></tr>
+  <tr><td>CPU positions</td><td>doubles</td><td><code>glm::dvec3</code> positions; rotation and scale stay floats. Mesh vertices and glTF node transforms are floats, in their mesh's space. The C API has both (<code>rasm_transform_d</code>, the <code>_d</code> calls, <code>position_d</code>).</td></tr>
   <tr><td>Render space</td><td>the camera at the origin</td><td>Each scene view uses its camera's position, also its shadow maps' views (they belong to the camera of <code>addShadowPasses</code>). <code>toRenderMatrix</code> moves a world-space matrix there in doubles.</td></tr>
-  <tr><td>Rows</td><td>high/low</td><td><code>InstanceData</code>: three rows, w = the high part, and <code>translationLow</code> (160 B). <code>InstanceTransform</code> and <code>AnimatedEntity</code> the same. <code>gfx::Light</code> adds <code>positionLow</code> (68 B).</td></tr>
-  <tr><td>Keeping the order</td><td>opaque steps</td><td><code>subtractSplit</code> in <code>shaders/lib/renderSpace.slang</code> ORs each step with <code>SceneData::zero</code> (<code>AnimatePushConstants::zero</code> in the Animate pass). Slang drops <code>precise</code>, and the NVIDIA driver regroups across <code class="lang-text">NoContraction</code>, which makes lighting fall in 0.5 m blocks.</td></tr>
+  <tr><td>Rows</td><td>high/low</td><td><code>InstanceData</code>: three rows, w = the high part, and <code>translationLow</code> (164 B). <code>InstanceTransform</code> and <code>AnimatedEntity</code> the same. <code>gfx::Light</code> adds <code>positionLow</code> (68 B).</td></tr>
+  <tr><td>Keeping the order</td><td>opaque steps</td><td><code>subtractSplit</code> in <code>shaders/lib/renderSpace.slang</code> ORs each step with <code>SceneData::zero</code> (<code>AnimatePushConstants::zero</code> in the Animate pass). Slang drops <code>precise</code>, and the NVIDIA driver regroups across <code class="lang-text">NoContraction</code>, which makes lighting fall in 0.5 m blocks.</td></tr>
   <tr><td>Motion</td><td>last frame in world space</td><td><code>SceneView::previousViewProjection</code> is a world-space <code>glm::dmat4</code>; <code>previousWorld</code> rows hold last − now in w.</td></tr>
   <tr><td>Shadows</td><td>world texel grid</td><td><code>fitShadowCascade</code> snaps in doubles; <code>getSpotShadowView</code> and <code>getCubeFaceView</code> return world-space <code>glm::dmat4</code>s.</td></tr>
   <tr><td>Frozen culling</td><td>—</td><td>The frozen planes and LOD plane stay in the render space of the frame that froze them and are moved to each new origin (<code>moveRenderPlane</code>).</td></tr>
@@ -307,11 +486,14 @@
 </table>
 </div>
 
+<h3>Measured</h3>
+
+<p><code>examples/23_large_world</code> with <code>--compare</code> draws one scene twice, at the origin and at Paris in Earth-centred coordinates, 6370 km out, and compares the two pictures. A pixel counts as different if it is off by more than 8 of 255 levels.</p>
+
 <div class="stats">
-  <div><b>62.8%</b><span>pixels off, before</span><small>far vs near, more than 8 levels, frame 120 of <code>--compare</code></small></div>
-  <div><b>0.04%</b><span>pixels off, after</span><small>shadow-edge pixels only; 0 with the culling debug view</small></div>
-  <div><b>0</b><span>rows written per camera move</span><small><code>syncGpuScene</code> 0.3 µs per frame with 12 000 entities</small></div>
-  <div><b>1.34 ms</b><span>frame, before and after</span><small>12 000 pillars, flying camera, RTX 3060, Release</small></div>
+  <div><b>0 %</b><span>of the pixels differ</span><small>frame 120, Metal, Apple M4 Pro; the largest difference is 7 levels</small></div>
+  <div><b>62.8 %</b><span>differ if world positions are plain floats</span><small>the same test on an RTX 3060</small></div>
+  <div><b>0</b><span>rows written when the camera moves</span><small><code>syncGpuScene</code> takes 0.3 µs a frame with 12 000 entities</small></div>
 </div>
 
 <h3>Where it lives in code</h3>
@@ -319,10 +501,10 @@
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The split, the rows, render-space matrices and planes</td><td><code>splitPosition</code>, <code>writeWorldRows</code>, <code>writePreviousRows</code>, <code>toRenderMatrix</code>, <code>moveRenderPlane</code> in <code>src/renderer/renderSpace.cpp</code>; tested by <code>tests/renderSpaceTests.cpp</code> (also where the split stops being exact)</td></tr>
+  <tr><td>The split, matrices, planes</td><td><code>splitPosition</code>, <code>writeWorldRows</code>, <code>writePreviousRows</code>, <code>toRenderMatrix</code>, <code>moveRenderPlane</code> in <code>src/renderer/renderSpace.cpp</code>; tested by <code>tests/renderSpaceTests.cpp</code> (also where the split stops being exact)</td></tr>
   <tr><td>The GPU side</td><td><code>subtractSplit</code> in <code>shaders/lib/renderSpace.slang</code>; <code>toRenderSpace</code>, <code>getLight</code>, <code>getWorldMatrix</code>, <code>getPreviousWorldPosition</code> in <code>shaders/lib/core.slang</code>; the animated rows in <code>shaders/passes/animate.slang</code></td></tr>
   <tr><td>The rows</td><td><code>Renderer::writeInstanceRows</code> (<code>src/renderer/gpuScene.cpp</code>), <code>Renderer::writeLightRow</code> (<code>lightClusters.cpp</code>), <code>writeAnimationRow</code> (<code>animation.cpp</code>)</td></tr>
-  <tr><td>Each view's origin and matrices</td><td><code>Renderer::prepareSceneView</code>, <code>writeViewMotion</code>, <code>getShadowMaps</code> in <code>gpuScene.cpp</code></td></tr>
+  <tr><td>A view's origin</td><td><code>Renderer::prepareSceneView</code>, <code>writeViewMotion</code>, <code>getShadowMaps</code> in <code>gpuScene.cpp</code></td></tr>
   <tr><td>The demo and the proof</td><td><code>examples/23_large_world</code> (<code>--compare</code>, <code>--origin</code>); image tests <code>far_shadows</code>, <code>far_skinning</code>, <code>far_taa</code> compare against the same scenes at the origin</td></tr>
 </table>
 </div>
@@ -339,7 +521,7 @@
 
 <div class="callout">
   <strong>A local frame</strong>
-  <p>A globe's local up is the ellipsoid's normal, not +Y. <code>SceneEnvironment::orientation</code> turns the sky and its light into the local frame, and <code>CameraController::FreeFly::up</code> makes the free-fly camera yaw around the local up (<code>examples/23_large_world</code>). The C API has the positions in doubles from 1.2: <code>rasm_dvec3</code>, <code>rasm_transform_d</code> and the <code>_d</code> calls (<a href="../api/c-api.html#rasm_get_transform_d">C API</a>).</p>
+  <p>A globe's local up is the ellipsoid's normal, not +Y. <code>SceneEnvironment::orientation</code> turns the sky and its light into the local frame, and <code>CameraController::FreeFly::up</code> makes the free-fly camera yaw around the local up (<code>examples/23_large_world</code>). From C: <a href="../api/c-api.html#rasm_get_transform_d">the <code>_d</code> calls</a>.</p>
 </div>
 
 <div class="callout">
@@ -349,9 +531,11 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Patrick Cozzi and Kevin Ring, <i>3D Engine Design for Virtual Globes</i> (2011): chapter 5, Vertex Transform Precision.</li>
-  <li>David Goldberg, <i>What Every Computer Scientist Should Know About Floating-Point Arithmetic</i>, ACM Computing Surveys (1991).</li>
-  <li>Emil Persson, <i>Creating Vast Game Worlds</i>, SIGGRAPH 2012 course (Just Cause 2).</li>
+  <li>Deron Ohlarik, <a href="https://help.agi.com/AGIComponents/html/BlogPrecisionsPrecisions.htm">Precisions, Precisions</a>: jitter on a globe, and the high/low split on the GPU. The longer version is chapter 5 of Cozzi and Ring, <a href="https://virtualglobebook.com/"><i>3D Engine Design for Virtual Globes</i></a> (2011).</li>
+  <li>David Goldberg, <a href="https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html">What Every Computer Scientist Should Know About Floating-Point Arithmetic</a> (1991): rounding and cancellation, with proofs.</li>
+  <li>Emil Persson, <a href="http://www.humus.name/Articles/Persson_CreatingVastGameWorlds.pdf">Creating Vast Game Worlds</a> (SIGGRAPH 2012): how a game with a large map keeps its precision.</li>
+  <li>Nathan Reed, <a href="https://www.reedbeta.com/blog/depth-precision-visualized/">Depth Precision Visualized</a>: why reversed-Z with a float depth works at every distance.</li>
+  <li><a href="https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html">The SPIR-V specification</a>, <code class="lang-text">NoContraction</code>: no combining and no reassociation.</li>
 </ul>
 
 </main>

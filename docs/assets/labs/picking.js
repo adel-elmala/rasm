@@ -8,7 +8,11 @@ RasmLab.register("pick-frustum", function (lab) {
     const width = lab.slider({ label: "Rect width (pixels)", min: 1, max: 32, step: 1, value: 3 });
     const keptOut = lab.readout("objects the pick draws");
     const hitOut = lab.readout("the centre pixel shows");
+    const firstOut = lab.readout("first in the list");
     const note = lab.note();
+    const taskEmpty = lab.task("Find a rect of 1 pixel that shows nothing, though the pick draws objects.");
+    const taskWiden = lab.task("Widen the rect around such a pixel, until the list has an object but the centre pixel still shows nothing.");
+    const taskAll = lab.task("Make the pick as costly as the frame: let it draw all 20 objects.");
 
     const CAMERA = { x: 70, y: 180 };
     const PLANE = 60;           // the image plane, this far in front of the camera
@@ -16,13 +20,19 @@ RasmLab.register("pick-frustum", function (lab) {
     const HALF = 0.62;          // tan of half the field of view: the image plane spans y +- PLANE * HALF
     const FAR = 690;
 
-    let seed = 11;
+    const METRES = 0.1;         // a unit of the picture
+
+    let seed = 360;
     function random() {
         seed = (seed * 1664525 + 1013904223) % 4294967296;
         return seed / 4294967296;
     }
+    // Discs that do not touch, so every number can be read.
     const objects = [];
-    for (let k = 0; k < 26; k++) objects.push({ x: 220 + random() * 500, y: 40 + random() * 280, r: 10 + random() * 16, id: k + 1 });
+    while (objects.length < 20) {
+        const o = { x: 220 + random() * 500, y: 40 + random() * 280, r: 10 + random() * 16, id: objects.length + 1 };
+        if (objects.every(function (p) { return Math.hypot(p.x - o.x, p.y - o.y) > p.r + o.r + 8; })) objects.push(o);
+    }
 
     // A pixel's edge as the y of the image plane, from the top of the row.
     function edge(i) {
@@ -82,6 +92,7 @@ RasmLab.register("pick-frustum", function (lab) {
         const topNormal = side(top);
         const bottomNormal = side(bottom);
         let kept = 0;
+        const keeps = [];
         objects.forEach(function (o, k) {
             const ox = o.x - CAMERA.x;
             const oy = o.y - CAMERA.y;
@@ -89,12 +100,14 @@ RasmLab.register("pick-frustum", function (lab) {
             const above = -(ox * bottomNormal[0] + oy * bottomNormal[1]);
             const inside = below >= -o.r && above >= -o.r;
             if (inside) kept += 1;
-            lab.set(circles[k], { class: inside ? "gpu" : "ghost" });
+            keeps.push(inside);
             lab.set(labels[k], { class: inside ? "mid small" : "mid small t-faint" });
         });
 
         lab.clear(rays);
         let centreHit = null;
+        // The pixels grouped by object, as RASM's groupPickSamples does: nearest the rect's centre, then nearest the camera.
+        const groups = [];
         const centre = first + Math.floor(count / 2);
         for (let i = 0; i < PIXELS; i++) lab.set(cells[i], { class: i >= first && i < first + count ? "mem" : "box" });
         for (let i = first; i < first + count; i++) {
@@ -103,14 +116,39 @@ RasmLab.register("pick-frustum", function (lab) {
             const t = ray.best ? ray.best.t : FAR;
             lab.el(rays, "line", { x1: CAMERA.x, y1: CAMERA.y, x2: CAMERA.x + ray.ux * t, y2: CAMERA.y + ray.uy * t, class: i === centre ? "arrow hot" : "arrow o-50" });
             if (i === centre) centreHit = ray.best;
+            if (!ray.best) continue;
+            const off = Math.abs(i + 0.5 - (first + count / 2));
+            let group = groups.find(function (g) { return g.o === ray.best.o; });
+            if (!group) {
+                group = { o: ray.best.o, pixels: 0, off: Infinity, t: Infinity };
+                groups.push(group);
+            }
+            group.pixels += 1;
+            if (off < group.off || (off === group.off && t < group.t)) {
+                group.off = off;
+                group.t = t;
+            }
         }
+        groups.sort(function (a, b) { return a.off - b.off || a.t - b.t; });
+        objects.forEach(function (o, k) {
+            const shown = groups.some(function (g) { return g.o === o; });
+            lab.set(circles[k], { class: shown ? "mem" : keeps[k] ? "gpu" : "ghost" });
+        });
 
         keptOut.set(`${kept} / ${objects.length}`, kept < objects.length / 2 ? "ok" : "bad");
-        hitOut.set(centreHit ? `object ${centreHit.o.id}` : "nothing", centreHit ? "gpu" : "");
+        hitOut.set(centreHit ? `object ${centreHit.o.id}, ${(centreHit.t * METRES).toFixed(1)} m` : "nothing", centreHit ? "mem" : "");
+        firstOut.set(groups.length ? `object ${groups[0].o.id}, ${groups[0].pixels} px` : "empty", groups.length ? "mem" : "");
+        taskEmpty.reach(count === 1 && kept > 0 && !centreHit);
+        taskWiden.reach(count > 1 && !centreHit && groups.length > 0);
+        taskAll.reach(kept === objects.length);
         if (count >= PIXELS)
             note.set("The rect is the whole image: the pick's frustum is the view's, and it draws every object in view, as the frame did.", "bad");
         else if (kept === 0)
             note.set("No object touches the narrow frustum: the pick draws nothing, and every pixel shows the background.", "ok");
+        else if (groups.length === 0)
+            note.set(`The pick draws ${kept} object${kept === 1 ? "" : "s"}, but no pixel's ray meets one: they touch the frustum and miss the pixel's centre.`, "bad");
+        else if (!centreHit)
+            note.set("The centre pixel shows the background, but a pixel beside it shows an object. A small rect finds what one pixel misses.", "ok");
         else
             note.set(`Only ${kept} of ${objects.length} objects touch the frustum through ${count} pixel${count === 1 ? "" : "s"}: the pick draws those, and the depth test keeps the nearest under each pixel.`, "ok");
     });

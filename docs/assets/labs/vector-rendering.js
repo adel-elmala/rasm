@@ -2,7 +2,8 @@
 
 // Section 3: a line of three points, built as src/scene/vector.cpp builds it: a quad per segment, a join at the middle
 // point on the outer side of the turn (miter up to MITER_LIMIT half widths, else bevel; or bevel; or a round fan) and a
-// cap at each end. Each triangle is drawn; the offsets are in half widths, spread by the width.
+// cap at each end. Each triangle is drawn; the offsets are in half widths, spread by the width. The page's worked
+// example uses the start values (the three points, 48 pixels, miter, round caps), so its numbers change with them.
 RasmLab.register("vector-joins", function (lab) {
     const MITER_LIMIT = 2.0;
     const ROUND_STEP = Math.PI / 8;
@@ -14,12 +15,14 @@ RasmLab.register("vector-joins", function (lab) {
     const triangleOut = lab.readout("triangles");
     const miterOut = lab.readout("miter length");
     const note = lab.note();
+    const taskBevel = lab.task("Keep the miter join and make the turn so sharp that it falls back to a bevel.");
+    const taskSharp = lab.task("Now find the sharpest miter that is still allowed: between 1.9 and 2 half widths.");
 
     const triangles = lab.el(svg, "g");
     const center = lab.el(svg, "polyline", { class: "arrow dashed" });
     const dots = lab.el(svg, "g");
-    const p0 = { x: 150, y: 300 };
-    const p2 = { x: 640, y: 290 };
+    const p0 = { x: 160, y: 300 };
+    const p2 = { x: 640, y: 300 };
     const middle = lab.handle(svg, { x: 400, y: 120, label: "Move the middle point", minX: 60, maxX: 700, minY: 40, maxY: 370 });
 
     function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y }; }
@@ -107,5 +110,85 @@ RasmLab.register("vector-joins", function (lab) {
         if (used === "none") note.set("The line is straight here: no join is needed.", "ok");
         else if (join.value === "miter" && used === "bevel") note.set(`The miter would reach ${miter.toFixed(2)} half widths, past the limit of ${MITER_LIMIT}: it is beveled instead.`, "bad");
         else note.set(`The ${used} join fills the gap on the outer side of the turn; the inner side is covered twice by the two quads.`, "ok");
+        taskBevel.reach(join.value === "miter" && used === "bevel");
+        taskSharp.reach(used === "miter" && miter >= 1.9);
+    });
+});
+
+// Section 4: a line thinner than a pixel on a grid of pixels, drawn as it is (a pixel is hit when its center is inside)
+// or at least one pixel wide and faded by its true width, with the coverage of shadeVector (shaders/lib/vector.slang):
+// saturate((1 - distance) / fwidth(distance) + 0.5) * fade, the distance in half widths.
+RasmLab.register("thin-line", function (lab) {
+    const COLUMNS = 40;
+    const ROWS = 14;
+    const PIXEL = 18;
+    const X0 = 20;
+    const Y0 = 10;
+    const svg = lab.svg(760, 296, "A grid of pixels with a thin line across it. Each pixel is colored by how much of the line it gets.");
+    const mode = lab.choice({ label: "Draw it", options: [{ value: "raw", label: "as it is" }, { value: "faded", label: "at least 1 px, faded" }], value: "raw" });
+    const width = lab.slider({ label: "True width", min: 0.1, max: 4, step: 0.05, value: 0.3, format: function (v) { return `${v.toFixed(2)} px`; } });
+    const slope = lab.slider({ label: "Slope", min: 0, max: 45, step: 0.5, value: 10, format: function (v) { return `${v}°`; } });
+    const gapOut = lab.readout("columns the line leaves empty");
+    const lightOut = lab.readout("width all its color adds up to");
+    const note = lab.note();
+    const taskGap = lab.task("Draw it as it is, and find the thinnest width that leaves no column empty.");
+    const taskFade = lab.task("Go back to 0.30 px or less, and get a line with no empty column.");
+
+    let lines = "";
+    for (let i = 0; i <= COLUMNS; i++) lines += `M${X0 + i * PIXEL},${Y0}V${Y0 + ROWS * PIXEL}`;
+    for (let j = 0; j <= ROWS; j++) lines += `M${X0},${Y0 + j * PIXEL}H${X0 + COLUMNS * PIXEL}`;
+    lab.el(svg, "path", { d: lines, class: "grid" });
+    const pixels = lab.el(svg, "g");
+    const edges = lab.el(svg, "path", { class: "arrow hot" });
+    lab.el(svg, "text", { x: X0, y: 284, class: "small", text: "orange: the edges of the true line; gray: the color each pixel gets" });
+
+    lab.draw(function () {
+        const angle = slope.value * Math.PI / 180;
+        const sine = Math.sin(angle);
+        const cosine = Math.cos(angle);
+        const middle = { x: COLUMNS / 2, y: ROWS / 2 + 0.2 };     // a point of the line, off the pixels' centers
+        const halfWidth = 0.5 * Math.max(width.value, 1);
+        const fade = Math.min(width.value, 1);
+        const change = (sine + cosine) / halfWidth;               // fwidth of the distance, in half widths
+
+        lab.clear(pixels);
+        let empty = 0;
+        let counted = 0;
+        let sum = 0;
+        for (let i = 0; i < COLUMNS; i++) {
+            // Leave out the columns where the line runs off the top or the bottom of the grid.
+            const y = middle.y - (i + 0.5 - middle.x) * sine / cosine;
+            const inside = y > 3 && y < ROWS - 3;
+            let column = 0;
+            for (let j = 0; j < ROWS; j++) {
+                const across = Math.abs((i + 0.5 - middle.x) * sine + (j + 0.5 - middle.y) * cosine);
+                let coverage = across <= 0.5 * width.value ? 1 : 0;
+                if (mode.value === "faded") coverage = lab.clamp((1 - across / halfWidth) / change + 0.5, 0, 1) * fade;
+                column += coverage;
+                if (coverage > 0.004) lab.el(pixels, "rect", { x: X0 + i * PIXEL, y: Y0 + j * PIXEL, width: PIXEL, height: PIXEL, class: "solid", opacity: coverage.toFixed(3) });
+            }
+            if (!inside) continue;
+            counted += 1;
+            sum += column;
+            if (column < 0.004) empty += 1;
+        }
+        const reach = Math.min(COLUMNS / 2, (ROWS / 2 - 0.5) / Math.max(sine / cosine, 1e-6));
+        const offset = 0.5 * width.value / cosine;
+        lab.set(edges, {
+            d: [-1, 1].map(function (side) {
+                const at = function (x) { return `${(X0 + (middle.x + x) * PIXEL).toFixed(1)},${(Y0 + (middle.y - x * sine / cosine + side * offset) * PIXEL).toFixed(1)}`; };
+                return `M${at(-reach)}L${at(reach)}`;
+            }).join(""),
+        });
+
+        gapOut.set(`${empty} of ${counted}`, empty > 0 ? "bad" : "ok");
+        lightOut.set(`${(sum / counted * cosine).toFixed(2)} px`);
+        if (empty > 0) note.set("The line passes between the pixel centers of some columns: it breaks into dashes, and they jump when the line moves.", "bad");
+        else if (mode.value === "raw") note.set("Every column has a pixel, so the line is whole. Its edge is still a staircase: each pixel is all or nothing.", "ok");
+        else if (width.value < 1) note.set(`The line is drawn 1 pixel wide at ${Math.round(100 * fade)} % strength: faint, whole, and as much color as the true line.`, "ok");
+        else note.set("The line is wider than a pixel, so it is not faded. The pixels on its edge get the share of them that is inside.", "ok");
+
+        taskGap.reach(mode.value === "raw" && empty === 0 && width.value <= cosine + 0.05);
+        taskFade.reach(mode.value === "faded" && width.value <= 0.3 && empty === 0);
     });
 });

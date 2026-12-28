@@ -3,13 +3,16 @@
 // A perspective camera from above, its image cut into four tiles. The point's pixel in the whole image comes from the
 // projection; its pixel in the chosen tile comes from the same projection followed by the tile's clip-space scale and
 // shift (scale W / R, shift (W - 2 r) / R - 1). The reader drags the point and picks the tile: the tile's pixel plus the
-// tile's offset is always the image's pixel, and the point shows in the tile only when it falls in the tile's columns.
+// tile's offset is always the image's pixel, and the point shows in the tile only when it falls in the tile's columns. The page's
+// worked example uses the start state (tile 1, the point at x = -0.125, z = 0.6).
 RasmLab.register("tile-window", function (lab) {
     const svg = lab.svg(760, 300, "A camera seen from above, its frustum, and a point you drag. Above, the image strip of 800 pixels cut into four tiles of 200, with the point's pixel; below, the chosen tile drawn alone, with the point's pixel in it.");
     const tileChoice = lab.choice({ label: "Tile", options: ["0", "1", "2", "3"], value: "1" });
     const imageOut = lab.readout("pixel in the image");
     const tileOut = lab.readout("pixel in the tile + offset");
     const note = lab.note();
+    const taskMove = lab.task("Move the point into tile 3, and pick the tile that draws it.");
+    const taskBorder = lab.task("Put the point on the border of tiles 1 and 2. Which tile draws it?");
 
     const W = 800;
     const R = 200;
@@ -60,6 +63,8 @@ RasmLab.register("tile-window", function (lab) {
 
         lab.set(chosen, { x: STRIP_X + tile * STRIP_W / 4 });
         const inImage = imagePixel >= 0 && imagePixel < W;
+        taskMove.reach(tile === 3 && inTile);
+        taskBorder.reach(Math.abs(imagePixel - 400) < 3 && inTile);
         lab.set(imageDot, { cx: STRIP_X + lab.clamp(imagePixel, 0, W) / W * STRIP_W, class: inImage ? "hot" : "hot o-25" });
         lab.set(tileDot, { cx: STRIP_X + lab.clamp(tilePixel, 0, R) / R * STRIP_W, class: inTile ? "hot" : "hot o-25" });
         lab.set(tileLabel, { text: `x' = ${scale.toFixed(0)} x ${shift >= 0 ? "+" : "−"} ${Math.abs(shift).toFixed(0)}` });
@@ -80,10 +85,11 @@ RasmLab.register("tile-window", function (lab) {
     });
 });
 
-// A row of 240 pixels with three bright spots, blurred by three box blurs of radius r (reach 3 r). The whole row is
+// A row of 240 pixels, a slope with three bright spots, blurred by three box blurs of radius r (reach 3 r). The whole row is
 // blurred at once, clamping at its own ends. The tiled row is cut in tiles of 60: each is blurred over its render rect
 // (the tile and the guard on each inner side, inside the row), clamping at that rect's ends, and only the tile is kept.
-// The difference shows the seams, which vanish once the guard is at least the reach.
+// The difference shows the seams, which vanish once the guard is at least the reach: the slope makes every missing pixel
+// count, and each spot stands a little past a tile border.
 RasmLab.register("guard-band", function (lab) {
     const svg = lab.svg(760, 260, "Two curves of a blurred row of pixels: the row blurred whole, and the row blurred tile by tile with a guard band. Below them, the difference, which spikes at the tile borders while the guard is smaller than the blur's reach.");
     const radiusSlider = lab.slider({ label: "Blur radius r (reach 3 r)", min: 1, max: 14, step: 1, value: 8 });
@@ -91,6 +97,8 @@ RasmLab.register("guard-band", function (lab) {
     const errorOut = lab.readout("largest seam");
     const costOut = lab.readout("pixels drawn per pixel kept");
     const note = lab.note();
+    const taskGuard = lab.task("Keep the blur at radius 8, and remove the seam with the smallest guard.");
+    const taskBlur = lab.task("With a guard of 12, find the widest blur that has no seam.");
 
     const N = 240;
     const TILE = 60;
@@ -98,11 +106,11 @@ RasmLab.register("guard-band", function (lab) {
     const STEP = 3;
     const signal = [];
     for (let i = 0; i < N; i++)
-        signal.push(0.1 + (i >= 50 && i < 66 ? 1 : 0) + (i >= 112 && i < 124 ? 0.8 : 0) + (i >= 174 && i < 184 ? 1.1 : 0));
+        signal.push(0.1 + 0.2 * i / N + (i >= 74 && i < 86 ? 1 : 0) + (i >= 133 && i < 145 ? 0.8 : 0) + (i >= 194 && i < 206 ? 1 : 0));
 
     lab.el(svg, "text", { x: X0, y: 18, class: "title", text: "blurred whole" });
     const whole = lab.el(svg, "polyline", { class: "arrow gpu nofill" });
-    lab.el(svg, "text", { x: X0, y: 110, class: "title", text: "blurred in tiles of 60, with the guard" });
+    lab.el(svg, "text", { x: X0, y: 110, class: "title", text: "blurred in tiles of 60" });
     const tiled = lab.el(svg, "polyline", { class: "arrow cpu nofill" });
     lab.el(svg, "text", { x: X0, y: 202, class: "title", text: "difference, magnified" });
     const diff = lab.el(svg, "g", {});
@@ -157,11 +165,13 @@ RasmLab.register("guard-band", function (lab) {
                 lab.el(diff, "rect", { x: X0 + i * STEP, y: 250 - Math.min(d * 3000, 40), width: STEP, height: Math.min(d * 3000, 40), class: "bad" });
         }
         const reach = 3 * r;
-        errorOut.set(worst < 1e-9 ? "0" : worst.toFixed(3), worst < 1e-9 ? "ok" : "bad");
+        taskGuard.reach(r === 8 && guard === 24 && worst < 1e-9);
+        taskBlur.reach(guard === 12 && r === 4 && worst < 1e-9);
+        errorOut.set(worst < 1e-9 ? "0" : (worst < 0.001 ? "under 0.001" : worst.toFixed(3)), worst < 1e-9 ? "ok" : "bad");
         costOut.set((drawn / N).toFixed(2));
         if (worst < 1e-9)
             note.set(`The guard (${guard}) covers the blur's reach (${reach}): every tile matches the whole row exactly.`, "ok");
         else
-            note.set(`The blur reaches ${reach} pixels, past the guard of ${guard}: near each border a tile clamps where the whole row has pixels.`, "bad");
+            note.set(`The blur reaches ${reach} pixels, past the guard of ${guard}: near each border a tile repeats its last pixel where the whole row has other ones.`, "bad");
     });
 });

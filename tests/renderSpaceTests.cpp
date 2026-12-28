@@ -58,7 +58,7 @@ TEST_CASE("A split position keeps the double's precision")
 
 // Two floats hold about 48 bits: the error is about 2^-48 of the distance from the world's origin, plus the float
 // rounding of the result (about 2 micrometres at 20 m). On the Earth (6.4e6 m) the split adds nothing to that; at 1e10 m
-// (70 times the Earth's distance from the Sun) it still adds under 0.1 mm; by 1e12 m it adds millimetres, and such a
+// (a fifteenth of the Earth's distance from the Sun) it still adds under 0.1 mm; by 1e12 m it adds millimetres, and such a
 // world would need a double origin of its own per region.
 TEST_CASE("Render space is precise near the camera, and where it stops being exact")
 {

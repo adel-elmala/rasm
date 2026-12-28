@@ -20,6 +20,8 @@
     <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
   </defs>
 </svg>
@@ -32,16 +34,20 @@
 <h1>Point clouds</h1>
 <p class="lead">A laser scanner (LiDAR) or a photo survey gives millions of points: a position each, often a color or a value such as height or intensity. There are no triangles to draw. This page explains how to draw such a cloud fast: small splats on the screen, compact storage, a cheap level of detail, and colormaps that turn values into colors. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> A scan has millions of points and no triangles. How do you draw it without holes, many times a second, in little memory?</p>
+  <p><b>Read first</b> <a href="projection-depth.html">Projection and reversed-Z depth</a> (which point is in front) and <a href="lod-selection.html">LOD selection</a> (draw less where nobody can see it).</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
     <li>Each point is a <b>splat</b>: a small square, disc or sphere on the screen, a few pixels or a few centimetres wide.</li>
-    <li>Points come in <b>chunks</b> of up to 65 536 near each other. A chunk stores each position as three <b>16-bit steps of its box</b>: 8 bytes a point with a value, 12 with a color.</li>
-    <li>A point is <b>one triangle</b> around its square; the pixel stage cuts it to its shape.</li>
-    <li>Small points skip the triangle (up to 6 pixels in a perspective view, 4 in an orthographic one, 2 under MSAA): a <b>compute pass</b> writes each pixel with a 64-bit max of depth and point, two (6 pixels) to twelve (1 pixel) times faster per point, and a resolve puts them into the scene. Both paths take the same pixels, in every shape.</li>
-    <li>The builder puts a chunk's points in an order where <b>every prefix is an even sample</b>. A chunk small on screen draws only its first points: level of detail with no extra data.</li>
-    <li>A point can keep up to <b>three values</b>, so a cloud changes from height to class with no new upload.</li>
-    <li>A <b>colormap</b> turns a value into a color through a range (linear or logarithmic) and a 256-entry texture.</li>
+    <li>A big point is <b>one triangle</b> around its square. The pixel stage cuts it to its shape.</li>
+    <li>A small point needs no triangle. A <b>compute shader</b> writes its pixels itself, with one 64-bit max of depth and point per pixel. For points of 1 pixel that is about 12 times faster.</li>
+    <li>Points near each other form a <b>chunk</b>. Each position is three <b>16-bit steps</b> in the chunk's box: 8 bytes a point.</li>
+    <li>The points of a chunk are in an order where <b>every prefix is an even sample</b>. A chunk that is small on screen draws only its first points.</li>
+    <li>A <b>colormap</b> turns a value, such as a height, into a color.</li>
   </ul>
 </div>
 
@@ -81,7 +87,7 @@
 
 <h2 id="triangle"><span class="n">2</span>One triangle a point</h2>
 
-<p>The usual splat is a quad: two triangles, four corners. But for points of one or two pixels the cost is per point (the corners and the triangle setup), not per pixel. One triangle that holds the square costs one setup instead of two; the pixel stage cuts it back to the square or the disc.</p>
+<p>The usual splat is a quad: two triangles, four corners. But a point of one or two pixels has almost no pixels. Its cost is the corners and the <b>triangle setup</b>: the fixed work the GPU does for each triangle before it draws a pixel. One larger triangle that holds the square needs one setup instead of two.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 210" role="img" aria-label="Left: a quad of two triangles with four corners. Right: one triangle with corners at (-1, -1), (3, -1) and (-1, 3) holds the square from -1 to 1; the pixels outside the square, or outside the disc, are cut.">
@@ -112,105 +118,53 @@
 
 <h2 id="compute"><span class="n">3</span>Small points by compute</h2>
 
-<p>A triangle costs the same setup whether it covers 4 pixels or 400. For points of 1 or 2 pixels almost all the time goes there, not into the pixels. A compute shader can skip the triangle: one thread takes a point, finds the pixels its shape covers, and writes them itself (Schütz, Kerbl and Wimmer, 2021). For bigger points the pixels take over, and at about 7 pixels the triangles win (<a href="#split">below</a>).</p>
+<p>A triangle costs the same setup whether it covers 4 pixels or 400. For points of 1 or 2 pixels almost all the time goes there. A compute shader can skip the triangle: one thread takes a point, finds the pixels it covers, and writes them itself.</p>
 
-<p>The hard part is the depth test, which the triangle path gets for free. Many threads write the same pixel at once, in any order. The trick: put the depth and the point in <b>one 64-bit word</b> and keep the largest with a 64-bit atomic max (<code>InterlockedMax</code> in Slang). With reversed-Z a nearer point has a larger depth, so the max is the nearest point, whatever order the threads ran in.</p>
+<p>The hard part is the depth test, which a triangle gets for free. Many threads write the same pixel at once, in any order. The trick is to put the depth and the point in <b>one 64-bit word</b>, and to keep the largest word with an atomic max:</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 270" role="img" aria-label="Top: the 64-bit word of a pixel: 32 bits of depth, then 16 bits of instance row and 16 bits of point. Bottom left: three points 2 pixels wide over a 2 by 2 group of pixels, each writing the pixels whose centre its square holds with a 64-bit max. Bottom right: three pixels keep A, which is nearer than C; the fourth keeps B, nearer than A.">
+  <svg viewBox="0 0 760 270" role="img" aria-label="Top: the 64-bit word of a pixel: 32 bits of depth, then 32 bits that name the point. Bottom left: three points 2 pixels wide over a 2 by 2 group of pixels, each writing the pixels whose centre its square holds with a 64-bit max. Bottom right: three pixels keep A, which is nearer than C; the fourth keeps B, nearer than A.">
     <text x="20" y="22" class="small title">a pixel's word, 64 bits</text>
     <rect x="20" y="32" width="360" height="40" class="gpu"/>
-    <text x="200" y="57" class="mid small mono">depth (float bits, reversed-Z)</text>
-    <rect x="380" y="32" width="180" height="40" class="mem"/>
-    <text x="470" y="57" class="mid small mono">instance row</text>
-    <rect x="560" y="32" width="180" height="40" class="mem o-75"/>
-    <text x="650" y="57" class="mid small mono">point</text>
+    <text x="200" y="57" class="mid small mono">depth (larger is nearer)</text>
+    <rect x="380" y="32" width="360" height="40" class="mem"/>
+    <text x="560" y="57" class="mid small mono">which point</text>
     <text x="200" y="90" class="mid small t-faint">bits 63 – 32: compared first</text>
-    <text x="560" y="90" class="mid small t-faint">bits 31 – 0: a tie goes to the larger, as a later triangle</text>
+    <text x="560" y="90" class="mid small t-faint">bits 31 – 0: decide only when the depths are equal</text>
     <rect x="40" y="120" width="120" height="120" class="paper"/>
     <path d="M100,120 V240 M40,180 H160" class="grid"/>
     <circle cx="88" cy="168" r="6" class="ok"/><text x="78" y="162" class="end small mono">A 0.40</text>
-    <circle cx="140" cy="215" r="6" class="hot"/><text x="170" y="220" class="small mono">B 0.62</text>
+    <circle cx="140" cy="215" r="6" class="accent"/><text x="170" y="220" class="small mono">B 0.62</text>
     <circle cx="130" cy="140" r="6" class="cpu"/><text x="170" y="138" class="small mono">C 0.30</text>
     <text x="100" y="262" class="mid small">three points, 2 pixels wide</text>
     <line x1="230" y1="180" x2="330" y2="180" class="arrow gpu" marker-end="url(#ah-gpu)"/>
-    <text x="280" y="170" class="mid small mono">atomicMax</text>
+    <text x="280" y="170" class="mid small">atomic max</text>
     <text x="280" y="200" class="mid small">a thread a point,</text>
     <text x="280" y="214" class="mid small">any order</text>
-    <rect x="360" y="120" width="60" height="60" class="ok o-50"/><text x="390" y="155" class="mid small mono">A</text>
-    <rect x="420" y="120" width="60" height="60" class="ok o-50"/><text x="450" y="155" class="mid small mono">A</text>
-    <rect x="360" y="180" width="60" height="60" class="ok o-50"/><text x="390" y="215" class="mid small mono">A</text>
-    <rect x="420" y="180" width="60" height="60" class="hot o-50"/><text x="450" y="215" class="mid small mono">B</text>
+    <rect x="360" y="120" width="60" height="60" class="ok"/><text x="390" y="155" class="mid small mono">A</text>
+    <rect x="420" y="120" width="60" height="60" class="ok"/><text x="450" y="155" class="mid small mono">A</text>
+    <rect x="360" y="180" width="60" height="60" class="ok"/><text x="390" y="215" class="mid small mono">A</text>
+    <rect x="420" y="180" width="60" height="60" class="accent"/><text x="450" y="215" class="mid small mono">B</text>
     <text x="420" y="262" class="mid small">each pixel keeps the nearest</text>
     <text x="520" y="140" class="small">C is behind A wherever</text>
     <text x="520" y="156" class="small">they meet, A behind B;</text>
     <text x="520" y="180" class="small">a pixel no point reached</text>
     <text x="520" y="196" class="small">keeps 0: the far plane</text>
   </svg>
-  <figcaption>The word holds the point, not its color: the color is found once per pixel, after the last write, instead of once per point.</figcaption>
+  <figcaption>The word names the point, not its color. The color is found once per pixel, after the last write, not once per point.</figcaption>
 </figure>
 
-<p>Then a <b>resolve</b> draws a quad over the pixels the points can reach. Each pixel reads its word, finds the point, and writes its color, its depth and its motion into the scene's targets, with the normal depth test. So meshes in front of a point still hide it, and everything drawn later (labels, the grid, see-through draws, TAA) sees the points like any other surface.</p>
+<p>With reversed-Z, a nearer point has a larger depth. The depth is in the high bits, so the largest word is the nearest point, whatever order the threads ran in. Try it:</p>
 
-<figure class="diagram">
-  <svg viewBox="0 0 760 230" role="img" aria-label="A frame of one view on a time line. Cull 1 resets the point buffer and adds batches; Scene 1 draws; Hi-Z; Cull 2 adds the late batches, clears the rect of the buffer and runs the raster pass; Scene 2 draws the late meshes, then the resolve writes the points into color, depth and motion, then the sky; Label Depth and Transparent read that depth.">
-    <line x1="20" y1="200" x2="740" y2="200" class="arrow" marker-end="url(#ah)"/>
-    <text x="740" y="220" class="end small t-faint">time, one view</text>
-    <rect x="20" y="40" width="110" height="60" rx="6" class="shader"/>
-    <text x="75" y="62" class="mid small title">Cull 1</text>
-    <text x="75" y="80" class="mid small">reset, add</text>
-    <text x="75" y="94" class="mid small">early batches</text>
-    <rect x="140" y="110" width="90" height="60" rx="6" class="gpu"/>
-    <text x="185" y="136" class="mid small title">Scene 1</text>
-    <text x="185" y="154" class="mid small">meshes</text>
-    <rect x="240" y="40" width="70" height="60" rx="6" class="shader"/>
-    <text x="275" y="75" class="mid small title">Hi-Z</text>
-    <rect x="320" y="40" width="150" height="60" rx="6" class="shader"/>
-    <text x="395" y="62" class="mid small title">Cull 2</text>
-    <text x="395" y="80" class="mid small">late batches, then</text>
-    <text x="395" y="94" class="mid small">clear + raster</text>
-    <rect x="480" y="110" width="160" height="60" rx="6" class="gpu"/>
-    <text x="560" y="130" class="mid small title">Scene 2</text>
-    <text x="560" y="148" class="mid small">meshes, resolve,</text>
-    <text x="560" y="162" class="mid small">then the sky</text>
-    <rect x="650" y="110" width="90" height="60" rx="6" class="gpu o-75"/>
-    <text x="695" y="134" class="mid small title">Labels,</text>
-    <text x="695" y="152" class="mid small">Transparent</text>
-    <path d="M470,70 C500,70 520,90 540,108" class="arrow mem" marker-end="url(#ah-mem)"/>
-    <text x="500" y="56" class="small t-mem">a word a pixel</text>
-    <text x="20" y="20" class="small t-faint">compute passes on top, draw passes below; a frame without the late half (no Hi-Z) rasters in Cull 1 and resolves in Scene 1</text>
-  </svg>
+<figure class="lab" data-lab="compute-raster" data-title="Write points with a 64-bit max">
+  <figcaption>Step the points in and change the order of the threads. The pixels end the same. Points 4 and 5 have the same depth, and there 5 wins. Click a point to see the triangle that the other path draws for it: it keeps the pixels whose centre is in the dashed square, the same ones.</figcaption>
 </figure>
 
-<h3 id="split">Which chunk takes which path</h3>
+<p>At the end, one <b>resolve</b> pass moves the points into the normal picture. For each pixel it reads the word, finds the point, and writes the point's color and depth with the normal depth test. So a mesh in front still hides a point, and everything drawn later sees the points like any other surface.</p>
 
-<p>The cull pass decides per chunk, after it chose the chunk's prefix. A chunk goes to compute when both hold:</p>
+<h3 id="split">When compute is worth it</h3>
 
-<div class="formula">
-  <p class="eq">perspective view:   s<sub>c</sub> ≤ 6 and s<sub>n</sub> ≤ 8 pixels</p>
-  <p class="eq">orthographic view:   s ≤ 4 pixels</p>
-  <p class="eq">view with MSAA:   s<sub>n</sub> ≤ 2 pixels</p>
-  <p class="eq">and   k × max(s<sub>c</sub>² / 4, 1) ≥ 0.125 × (its rect on screen, in pixels)</p>
-  <dl>
-    <dt><var>s<sub>c</sub></var>, <var>s<sub>n</sub></var></dt><dd>the points' size at the chunk's centre, and at its point nearest the camera: the largest they get (in an orthographic view the two are the same)</dd>
-    <dt><var>k</var></dt><dd>the points the chunk draws (its prefix)</dd>
-    <dt>rect</dt><dd>its box's corners on screen, and <var>s<sub>n</sub></var> pixels more (at least 2): where its points can land</dd>
-  </dl>
-</div>
-
-<p>The first rule is measured. A thread writes its point's pixels one after another, so the compute path pays for every pixel of every point; the triangle path pays a setup per point, and its early depth test throws away a hidden pixel cheaply. The cost of one more point, every point drawn (no LOD, so many points cover each pixel), one perspective view of 1920 × 1080 with one sample a pixel (<code>28_point_cloud --all-points</code>, 10 M against 20 M points, RTX 3060):</p>
-
-<div class="table-wrap">
-<table>
-  <tr><th>point size</th><th>1 px</th><th>2 px</th><th>3 px</th><th>4 px</th><th>6 px</th><th>8 px</th></tr>
-  <tr><td>triangles, round</td><td>1.03 ns</td><td>1.07 ns</td><td>1.39 ns</td><td>1.99 ns</td><td>3.58 ns</td><td>5.53 ns</td></tr>
-  <tr><td>compute, round</td><td>0.088 ns</td><td>0.26 ns</td><td>0.45 ns</td><td>0.79 ns</td><td>1.73 ns</td><td>3.02 ns</td></tr>
-  <tr><td>triangles, square</td><td></td><td></td><td>1.44 ns</td><td>2.09 ns</td><td>3.75 ns</td><td>5.84 ns</td></tr>
-  <tr><td>compute, square</td><td></td><td></td><td>0.58 ns</td><td>1.02 ns</td><td>2.20 ns</td><td>3.88 ns</td></tr>
-</table>
-</div>
-
-<p>Per point the compute path's lead shrinks from 12 times at 1 pixel to under 2 times at 8. Under 3 pixels every shape is a square; a disc has fewer pixels than its square, and a SPHERE point costs what a disc does (its depth at each pixel is a square root and a division more). But at the LOD's density each pixel holds few points, the triangles' depth test has less to throw away, and the compute path also clears and resolves its rect. A whole frame of points of one size decides:</p>
+<p>A thread writes its pixels one after another, so it pays for every pixel of every point. A triangle pays its setup once, and the GPU throws hidden pixels away early. So big points are cheaper as triangles. The place where the two lines cross is measured, not computed:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 285" role="img" aria-label="Two charts of GPU frame time against point size. Perspective: the compute path is cheaper up to about 7 pixels, the triangles from 7. Orthographic: the compute path is cheaper up to about 5 pixels.">
@@ -264,24 +218,61 @@
     <circle cx="720" cy="200" r="4" class="gpu"/>
     <rect x="60" y="262" width="14" height="10" class="gpu"/><text x="80" y="271" class="small">compute path</text><rect x="190" y="262" width="14" height="10" class="cpu"/><text x="210" y="271" class="small">triangles</text><text x="320" y="271" class="small t-faint">GPU frame, 28_point_cloud, 1920 x 1080, RTX 3060; the other view by triangles</text>
   </svg>
-  <figcaption>The perspective view is cheaper by compute up to 6 pixels (0.8 ms less at 4) and costs the same at about 7; the orthographic view looking down at the ground, where every point of a chunk has one size and most lie on one surface, costs the same at about 5. So a chunk takes the compute path up to 6 pixels at its centre (8 at its nearest point) in a perspective view and up to 4 in an orthographic one.</figcaption>
+  <figcaption>In the perspective view the two cost the same at about 7 pixels, in the orthographic view at about 5. Looking straight down, every point of a chunk has one size and most lie on one surface. The dashed lines are the limits RASM uses, a little before the crossing.</figcaption>
 </figure>
 
-<p>Under MSAA the triangles' edges cover samples by their distance, and the compute path has one sample a pixel: there it takes only the points that cover whole pixels on both paths, of 2 pixels or less, so an MSAA view draws bigger points as before.</p>
+<p>The size is not the only cost. The compute path also clears and resolves <b>every pixel</b> of the area its chunks can reach, even the empty ones:</p>
 
-<p>The second rule is the cost per pixel: once the compute path runs it also clears and resolves every pixel of the rect its chunks cover, so a sparse chunk spread over the screen is cheaper as triangles. A point of <var>s<sub>c</sub></var> pixels counts as (<var>s<sub>c</sub></var> / 2)² points of 2 pixels: it covers as many pixels. A chunk the camera is inside of, or that is partly behind it, stays triangles too.</p>
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A small area of the screen filled with many points: few empty pixels are cleared and resolved.">
+      <rect x="100" y="20" width="120" height="100" class="mem"/>
+      <path d="M108,28h8v8h-8zM124,32h8v8h-8zM142,26h8v8h-8zM160,34h8v8h-8zM178,28h8v8h-8zM198,34h8v8h-8zM112,48h8v8h-8zM130,52h8v8h-8zM150,46h8v8h-8zM170,54h8v8h-8zM190,50h8v8h-8zM206,58h8v8h-8zM106,68h8v8h-8zM122,72h8v8h-8zM140,66h8v8h-8zM158,74h8v8h-8zM180,70h8v8h-8zM200,78h8v8h-8zM112,90h8v8h-8zM130,94h8v8h-8zM148,88h8v8h-8zM168,96h8v8h-8zM188,92h8v8h-8zM206,100h8v8h-8zM118,106h8v8h-8zM156,108h8v8h-8zM178,106h8v8h-8z" class="gpu"/>
+    </svg>
+    <h4>Many points, small area</h4>
+    <p>The clear and the resolve are shared by many points: compute.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A large area of the screen with nine points: nearly all the pixels that are cleared and resolved are empty.">
+      <rect x="16" y="10" width="288" height="120" class="mem"/>
+      <path d="M40,30h8v8h-8zM110,22h8v8h-8zM190,44h8v8h-8zM270,26h8v8h-8zM70,84h8v8h-8zM150,104h8v8h-8zM230,92h8v8h-8zM284,110h8v8h-8zM28,112h8v8h-8z" class="gpu"/>
+    </svg>
+    <h4>Few points, large area</h4>
+    <p>Nearly all the cleared pixels stay empty: draw these as triangles.</p>
+  </div>
+</div>
 
-<figure class="lab" data-lab="compute-raster" data-title="Write points with a 64-bit max">
-  <figcaption>Step the points in and change the order the threads ran in: the pixels end the same, each holding the nearest point (4 and 5 tie, and 5 wins as the later triangle would). The orange triangle is the one the triangle path draws for the chosen point; it keeps the pixels whose centre is in the dashed square, the same ones.</figcaption>
-</figure>
+<h3>Both ways must take the same pixels</h3>
 
-<h3>Why the two paths draw the same pixels</h3>
+<p>A chunk changes from one way to the other as the camera moves. If the two disagree by a pixel, you see the change. So both use one rule:</p>
 
-<p>A chunk can switch paths from one frame to the next as the camera moves, so the two must agree to the pixel, or the switch would show. Both cut a point to the same shape (<code>getPointShape</code>: a square under 3 pixels, from 3 pixels its style's square, disc or sphere) and take a pixel when its centre lies in that shape, edges included, and both place the shape at the same centre: the compute path snaps it to 1/256 of a pixel, as the rasterizer snaps a triangle's corners. A SPHERE point's centre is its front's, as its triangle's, and its depth at each pixel is its surface's, from the same function on both paths (<code>getSphereDepth</code>). A pixel whose centre falls exactly on the shape's border goes as the rasterizer sends it: kept on the left and right sides and on the top, left out on the bottom, which is the triangle's own bottom side (the top-left rule). With the hole fill off, the compute path's perspective view in <code>28_point_cloud</code> then differs from the triangles' in 0.012 % of its pixels for squares of 2 pixels, 0.016 % for squares of 3, 2 pixels for discs of 4 and for spheres of 5: centres a rounding away from a border. Under MSAA the compute path has one sample a pixel and the resolve writes it into all of the pixel's samples; in a view that also has the compute path, the triangle path covers whole pixels the same way, its triangle reaching half a pixel past the square so no sample of a covered pixel falls outside it. (A view drawn by triangles only keeps the smaller triangle, which is a fifth cheaper under MSAA; see <a href="#in-rasm">Not yet</a>.)</p>
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A grid of pixels with a dot at each centre. A dashed square, 2 pixels wide, holds the centres of four pixels. Those four are filled.">
+      <path d="M100,10V130M130,10V130M160,10V130M190,10V130M220,10V130M100,10H220M100,40H220M100,70H220M100,100H220M100,130H220" class="grid"/>
+      <rect x="130" y="40" width="30" height="30" class="gpu"/><rect x="160" y="40" width="30" height="30" class="gpu"/><rect x="130" y="70" width="30" height="30" class="gpu"/><rect x="160" y="70" width="30" height="30" class="gpu"/>
+      <rect x="137" y="33" width="60" height="60" class="arrow hot dashed nofill"/>
+      <path d="M115,25h.1M145,25h.1M175,25h.1M205,25h.1M115,55h.1M145,55h.1M175,55h.1M205,55h.1M115,85h.1M145,85h.1M175,85h.1M205,85h.1M115,115h.1M145,115h.1M175,115h.1M205,115h.1" class="surface"/>
+    </svg>
+    <h4>Centre in the shape</h4>
+    <p>A pixel belongs to the point when its <b>centre</b> lies in the point's square or disc. This is what the GPU does for triangles.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same dashed square touches nine pixels. All nine are filled, so the point is too large.">
+      <path d="M100,10V130M130,10V130M160,10V130M190,10V130M220,10V130M100,10H220M100,40H220M100,70H220M100,100H220M100,130H220" class="grid"/>
+      <path d="M130,10h30v30h-30zM160,10h30v30h-30zM190,10h30v30h-30zM130,40h30v30h-30zM160,40h30v30h-30zM190,40h30v30h-30zM130,70h30v30h-30zM160,70h30v30h-30zM190,70h30v30h-30z" class="bad"/>
+      <rect x="137" y="33" width="60" height="60" class="arrow hot dashed nofill"/>
+    </svg>
+    <h4>Any pixel the shape touches</h4>
+    <p>The same point is now 3 × 3 pixels instead of 2 × 2. It grows at the moment it changes from one way to the other.</p>
+  </div>
+</div>
 
-<h3>Filling the LOD's holes</h3>
+<p>The point's own centre also needs one rule. A GPU rounds the corners of a triangle to a fine grid, for example 1/256 of a pixel. The compute shader rounds the point's centre to the same grid.</p>
 
-<p>The LOD keeps about as many points as the pixels a chunk covers, so a few pixels of a surface stay empty, and with whole pixels each shows as a single black dot (0.04 % of the top view of <code>28_point_cloud</code>). The resolve fills them: an empty pixel takes the nearest of its 8 neighbours' points when at least 6 of them hold one, their depths are within 5 % of each other, and that point's chunk was thinned by the LOD.</p>
+<h3 id="holes">Close the last holes</h3>
+
+<p>The level of detail (<a href="#density">section 6</a>) leaves about as many points as there are pixels to cover. By chance, a few pixels inside a surface stay empty, and each shows as a black dot. The resolve can fill them from their 8 neighbours, but only where it is sure that they are one surface:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="Three 3 by 3 groups of pixels. Left: an empty pixel inside a surface, all 8 neighbours filled at one depth: it is filled. Middle: an empty pixel just past a straight edge: 3 neighbours filled: it stays empty, so the edge does not grow. Right: an empty pixel between a near and a far surface: 8 neighbours filled, but their depths differ: it stays empty.">
@@ -307,19 +298,12 @@
       <text x="625" y="160" class="mid small t-bad">left empty</text>
     </g>
   </svg>
-  <figcaption>So a hole inside a surface closes, a silhouette does not grow, and a gap between two surfaces stays. A chunk that draws all its points shows the data's own gaps, as the triangles do. It costs 0.025 ms for the two views of <code>28_point_cloud</code>; the top view ends with no hole (main: 0.001 %, its alpha-to-coverage dimmed them), the perspective view with 0.025 % (main: 0.027 %).</figcaption>
+  <figcaption>A hole inside a surface closes, an outline does not grow, and a gap between two surfaces stays. A chunk that draws all of its points gets no fill: its gaps are in the data.</figcaption>
 </figure>
-
-<div class="stats">
-  <div><b>10.6×</b><span>faster per point, 1 pixel</span><small>0.081 ns against 0.86 ns by triangles, all of 33.5 M points a frame</small></div>
-  <div><b>4.1×</b><span>faster per point, 2 pixels</span><small>0.28 ns against 1.14 ns by triangles</small></div>
-  <div><b>2.1×</b><span>faster per point, 6 pixels</span><small>1.73 ns against 3.58 ns by triangles, round, every point, one view</small></div>
-  <div><b>8 B</b><span>a pixel, per view</span><small>16.6 MB at 1920 × 1080, cleared only in the rect</small></div>
-</div>
 
 <h2 id="storage"><span class="n">4</span>Storage: 16 bits in a chunk's box</h2>
 
-<p>Points near each other share a box. Inside it, a position needs far less than three 32-bit floats: 16 bits per axis is a step of 1/65 535 of the box, 0.5 mm for a 32 m box. A value (height, intensity, temperature) gets 16 bits too, in steps of the chunk's range of values.</p>
+<p>Points near each other share a box. Inside it, a position needs far less than three 32-bit floats: 16 bits per axis is a step of 1/65 535 of the box, 0.5 mm for a 32 m box. A value (height, intensity, temperature) gets 16 bits too, in steps of the chunk's range of values.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 170" role="img" aria-label="The bytes of a chunk: a 48 byte header with the box's corner and step, the value's minimum and step, the count, the flags and where the colors start; then 8 bytes per point (x, y, z and the value, 16 bits each); then 4 bytes per point of RGBA8 color, only when the chunk has colors.">
@@ -344,53 +328,123 @@
 <div class="stats">
   <div><b>8 B</b><span>a point with a value</span><small>against 16 B as floats</small></div>
   <div><b>12 B</b><span>a point with a color</span><small>the color as RGBA8, sRGB</small></div>
-  <div><b>0.5 mm</b><span>step in a 32 m box</span><small>32 m / 65 535</small></div>
+  <div><b>0.5 mm</b><span>step in a 32 m box</span><small>32 m / 65 535</small></div>
 </div>
 
-<p>The box also gives the chunk's bounding sphere, so a chunk is culled like any object: out of the view, or behind something in the depth of the frame before. The chunk is placed in the world by a transform in doubles, so a cloud far from the origin keeps its precision (<a href="large-world-precision.html">large worlds</a>).</p>
+<p>The box also gives the chunk a bounding sphere, so a whole chunk can be skipped when it is out of the view (<a href="frustum-culling.html">frustum culling</a>). The chunk's own place in the world is stored in doubles, so a cloud far from the origin keeps its precision (<a href="large-world-precision.html">large worlds</a>).</p>
 
 <p>The steps are too small to see, but not always too small to measure: <a href="measuring.html#rounding">Measuring in a scan</a> shows the error, and how a tool avoids it.</p>
 
 <h2 id="prefix"><span class="n">5</span>Level of detail by prefix</h2>
 
-<p>A chunk far away covers few pixels, and drawing all its points would put many on the same pixel. The cheap fix: draw only its first <var>k</var> points. That works only if the first <var>k</var> points are spread over the whole chunk, for every <var>k</var>. A scanner writes points line by line, and a random shuffle clumps. The builder sorts the points along a Morton curve (a path that visits every small square before the next one), then reads that list in <em>bit-reversed</em> steps.</p>
+<p>A chunk far away covers few pixels. To draw all of its points would put many on the same pixel. The cheap fix is to draw only its first <var>k</var> points. That works only if the first <var>k</var> points are spread over the whole chunk, <b>for every <var>k</var></b>. A scanner writes its points line by line, so its first points are one edge. A random shuffle clumps. This order works:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="A square of 8 by 8 cells, three times, with the Morton curve through all of them, a line of nested Z shapes. Left: the first 4 points, one in each quarter. Middle: 16 points, one in each block of 2 by 2 cells. Right: the numbers of the first four are 0, 32, 16 and 48 along the curve, which are 0, 1, 2, 3 with their bits reversed.">
+    <text x="30" y="22" class="title">The first 4 points</text>
+    <path d="M30,36H190M30,36V196M30,56H190M50,36V196M30,76H190M70,36V196M30,96H190M90,36V196M30,116H190M110,36V196M30,136H190M130,36V196M30,156H190M150,36V196M30,176H190M170,36V196M30,196H190M190,36V196" class="grid"/>
+    <path d="M40,46 60,46 40,66 60,66 80,46 100,46 80,66 100,66 40,86 60,86 40,106 60,106 80,86 100,86 80,106 100,106 120,46 140,46 120,66 140,66 160,46 180,46 160,66 180,66 120,86 140,86 120,106 140,106 160,86 180,86 160,106 180,106 40,126 60,126 40,146 60,146 80,126 100,126 80,146 100,146 40,166 60,166 40,186 60,186 80,166 100,166 80,186 100,186 120,126 140,126 120,146 140,146 160,126 180,126 160,146 180,146 120,166 140,166 120,186 140,186 160,166 180,166 160,186 180,186" class="arrow o-50"/>
+    <circle cx="40" cy="46" r="8" class="gpu"/><text x="40" y="50" class="mid small">1</text>
+    <circle cx="40" cy="126" r="8" class="gpu"/><text x="40" y="130" class="mid small">2</text>
+    <circle cx="120" cy="46" r="8" class="gpu"/><text x="120" y="50" class="mid small">3</text>
+    <circle cx="120" cy="126" r="8" class="gpu"/><text x="120" y="130" class="mid small">4</text>
+    <text x="280" y="22" class="title">The first 16 points</text>
+    <path d="M280,36H440M280,36V196M280,56H440M300,36V196M280,76H440M320,36V196M280,96H440M340,36V196M280,116H440M360,36V196M280,136H440M380,36V196M280,156H440M400,36V196M280,176H440M420,36V196M280,196H440M440,36V196" class="grid"/>
+    <path d="M290,46 310,46 290,66 310,66 330,46 350,46 330,66 350,66 290,86 310,86 290,106 310,106 330,86 350,86 330,106 350,106 370,46 390,46 370,66 390,66 410,46 430,46 410,66 430,66 370,86 390,86 370,106 390,106 410,86 430,86 410,106 430,106 290,126 310,126 290,146 310,146 330,126 350,126 330,146 350,146 290,166 310,166 290,186 310,186 330,166 350,166 330,186 350,186 370,126 390,126 370,146 390,146 410,126 430,126 410,146 430,146 370,166 390,166 370,186 390,186 410,166 430,166 410,186 430,186" class="arrow o-50"/>
+    <circle cx="290" cy="46" r="8" class="gpu"/><text x="290" y="50" class="mid small">1</text>
+    <circle cx="290" cy="126" r="8" class="gpu"/><text x="290" y="130" class="mid small">2</text>
+    <circle cx="370" cy="46" r="8" class="gpu"/><text x="370" y="50" class="mid small">3</text>
+    <circle cx="370" cy="126" r="8" class="gpu"/><text x="370" y="130" class="mid small">4</text>
+    <circle cx="290" cy="86" r="8" class="accent"/><text x="290" y="90" class="mid small">5</text>
+    <circle cx="290" cy="166" r="8" class="accent"/><text x="290" y="170" class="mid small">6</text>
+    <circle cx="370" cy="86" r="8" class="accent"/><text x="370" y="90" class="mid small">7</text>
+    <circle cx="370" cy="166" r="8" class="accent"/><text x="370" y="170" class="mid small">8</text>
+    <circle cx="330" cy="46" r="8" class="accent"/><text x="330" y="50" class="mid small">9</text>
+    <circle cx="330" cy="126" r="8" class="accent"/><text x="330" y="130" class="mid small">10</text>
+    <circle cx="410" cy="46" r="8" class="accent"/><text x="410" y="50" class="mid small">11</text>
+    <circle cx="410" cy="126" r="8" class="accent"/><text x="410" y="130" class="mid small">12</text>
+    <circle cx="330" cy="86" r="8" class="accent"/><text x="330" y="90" class="mid small">13</text>
+    <circle cx="330" cy="166" r="8" class="accent"/><text x="330" y="170" class="mid small">14</text>
+    <circle cx="410" cy="86" r="8" class="accent"/><text x="410" y="90" class="mid small">15</text>
+    <circle cx="410" cy="166" r="8" class="accent"/><text x="410" y="170" class="mid small">16</text>
+    <text x="110" y="216" class="mid small">one in each quarter</text>
+    <text x="360" y="216" class="mid small">one in each block of 2 × 2 cells</text>
+    <text x="520" y="22" class="title">Which place on the curve?</text>
+    <text x="520" y="54" class="small">point</text><text x="576" y="54" class="small">its bits, reversed</text><text x="700" y="54" class="small">place</text>
+    <text x="530" y="78" class="mono">1</text><text x="576" y="78" class="mono">000000 → 000000</text><text x="704" y="78" class="mono">0</text>
+    <text x="530" y="102" class="mono">2</text><text x="576" y="102" class="mono">000001 → 100000</text><text x="704" y="102" class="mono">32</text>
+    <text x="530" y="126" class="mono">3</text><text x="576" y="126" class="mono">000010 → 010000</text><text x="704" y="126" class="mono">16</text>
+    <text x="530" y="150" class="mono">4</text><text x="576" y="150" class="mono">000011 → 110000</text><text x="704" y="150" class="mono">48</text>
+    <text x="530" y="174" class="mono">5</text><text x="576" y="174" class="mono">000100 → 001000</text><text x="704" y="174" class="mono">8</text>
+    <text x="520" y="206" class="small">Each new point lands in the largest gap</text>
+    <text x="520" y="220" class="small">that is left along the curve.</text>
+  </svg>
+  <figcaption>The gray line is the <b>Morton curve</b>. It finishes one quarter before it goes to the next, and does the same inside each quarter. So points that are far apart along the line are in different parts of the square.</figcaption>
+</figure>
 
 <ol class="flow">
-  <li class="mem">Quantize the positions to 16 bits in the box.</li>
-  <li class="cpu">Interleave the bits of x, y and z: the Morton code. Sort by it.</li>
-  <li class="cpu">For i = 0, 1, 2, … take sorted[reverse(i)], the bits of i reversed (0, P/2, P/4, 3P/4, …).</li>
-  <li class="gpu">The first 2<sup>j</sup> points are every P/2<sup>j</sup>-th point along the curve: one in each region.</li>
+  <li class="mem"><b>Round</b><span>the positions to 16 bits in the box</span></li>
+  <li class="cpu"><b>Mix the bits</b><span>of x, y and z into one number, the Morton code</span></li>
+  <li class="cpu"><b>Sort</b><span>the points by that code: they now follow the curve</span></li>
+  <li class="cpu"><b>Jump</b><span>take the point at place reverse(i), for i = 0, 1, 2, …</span></li>
+  <li class="gpu"><b>Draw</b><span>the first <var>k</var></span></li>
 </ol>
 
 <figure class="lab" data-lab="prefix-order" data-title="Draw a prefix of a chunk">
-  <figcaption>Slide the prefix down to 64 points in each order. Only the Morton order read in bit-reversed steps keeps a point in every cell; rows leave most of the chunk out and random points clump.</figcaption>
+  <figcaption>The chunk draws 64 of its 1024 points. In the scanner's order they are the first two rows. Change the order, then the number of points.</figcaption>
 </figure>
 
-<p>The level of detail costs no memory: no second copy of the points, no tree. Its limit is that a chunk is one unit: a very large chunk near the camera draws all of its points even where part of it is far. Small chunks (tens of metres) keep that error small; for whole datasets the chunks become the nodes of an octree (<a href="point-octree.html">Streaming point clouds</a>).</p>
+<p>This level of detail costs no memory: no second copy of the points, no tree. Its limit is that a chunk is one unit. A very large chunk near the camera draws all of its points, even where part of it is far away. Chunks of some tens of metres keep that waste small. For a scan that does not fit in memory, the chunks become the nodes of a tree (<a href="point-octree.html">Streaming point clouds</a>).</p>
 
 <h2 id="density"><span class="n">6</span>How many points a chunk keeps</h2>
 
-<p>The chunk keeps enough points to cover its square on screen a few times. With <var>D</var> the diameter of its sphere on screen and <var>a</var> a point's area in pixels:</p>
+<p>The chunk keeps enough points to cover its square on screen a few times. So the count follows the <b>area</b> of the chunk on screen: twice as far away, about a quarter of the points.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 220" role="img" aria-label="A camera on the left looks at the same chunk at two distances. The near chunk is large on screen: D is 239 pixels, and it draws 36 254 points. The far chunk is twice as far, D is 112 pixels, and it draws 8 009 points.">
+    <polygon points="20,98 44,110 20,122" class="solid"/>
+    <text x="14" y="142" class="small">camera</text>
+    <line x1="50" y1="110" x2="700" y2="40" class="grid"/><line x1="50" y1="110" x2="700" y2="180" class="grid"/>
+    <circle cx="300" cy="110" r="48" class="gpu o-25"/><circle cx="300" cy="110" r="48" class="arrow gpu"/>
+    <line x1="300" y1="62" x2="300" y2="158" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
+    <text x="354" y="94" class="t-hot halo">D = 239 px</text>
+    <text x="300" y="180" class="mid small">200 m away: 36 254 points</text>
+    <circle cx="570" cy="110" r="22" class="gpu o-25"/><circle cx="570" cy="110" r="22" class="arrow gpu"/>
+    <line x1="570" y1="88" x2="570" y2="132" class="arrow hot" marker-start="url(#ah-hot)" marker-end="url(#ah-hot)"/>
+    <text x="600" y="114" class="t-hot">D = 112 px</text>
+    <text x="570" y="180" class="mid small">400 m away: 8 009 points</text>
+    <line x1="252" y1="110" x2="50" y2="110" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <text x="150" y="128" class="mid small">distance to its nearest side</text>
+  </svg>
+  <figcaption><var>D</var> is the diameter of the chunk's sphere on screen (drawn here with its size on screen, not in metres). It is measured at the side nearest the camera, where the points are largest apart. The <a href="#example">worked example</a> computes both numbers.</figcaption>
+</figure>
 
 <div class="formula">
   <p class="eq">k = min(N, ⌈density × D<sup>2</sup> / a⌉)</p>
   <p class="eq">a = s<sup>2</sup> (square), or π/4 × s<sup>2</sup> (round, sphere)</p>
   <dl>
-    <dt><var>D</var></dt><dd>pixels per unit at the sphere's nearest point × its diameter</dd>
-    <dt><var>s</var></dt><dd>the point's size in pixels, at least 1; a size in metres is converted at the same depth, so it cancels the distance</dd>
+    <dt><var>k</var>, <var>N</var></dt><dd>the points the chunk draws, and the points it has</dd>
+    <dt><var>D</var></dt><dd>pixels per metre at the sphere's nearest point × its diameter</dd>
+    <dt><var>s</var></dt><dd>the point's size in pixels, at least 1</dd>
+    <dt><var>a</var></dt><dd>the pixels one point covers; a disc covers less than its square, so it needs more points</dd>
     <dt>density</dt><dd>how many times the points should cover the chunk's square; 0 keeps them all</dd>
   </dl>
 </div>
 
+<div class="legend">
+  <span><i class="gpu"></i>a pixel with a point (brighter: more points)</span>
+  <span><i class="bad"></i>an empty pixel of the chunk</span>
+</div>
+
 <figure class="lab" data-lab="point-density" data-title="Fill a chunk with points">
-  <figcaption>Move the chunk away (a smaller <var>D</var>) and watch it keep fewer points. Set the density to 1 and to 0.5 to see holes open, and switch to one sample per pixel: a hole is a pixel whose samples no point covers.</figcaption>
+  <figcaption>One flat chunk of 32 × 32 m from above, in a window 1080 pixels high with a 60° field of view. Each pixel is drawn twice as large. Move away and watch the count fall. The start values are the ones of the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
-<p>Measured on a synthetic scan (4 M points, chunks of 32 m, round points of 2 pixels, a top view at 4× MSAA, RTX 3060), all by triangles:</p>
+<p>Points fall where they fall, so covering the area once is not enough: some pixels get two points and some get none. A real frame shows the same (4 M points, chunks of 32 m, round points of 2 pixels, a top view at 4× MSAA, RTX 3060):</p>
 
 <div class="table-wrap">
 <table>
-  <tr><th>density</th><th>points drawn a frame</th><th>scene pass</th><th>empty pixels on the ground, top view</th></tr>
+  <tr><th>density</th><th>points drawn a frame</th><th>scene pass, by triangles</th><th>empty pixels on the ground, top view</th></tr>
   <tr><td>0.5</td><td>1.49 M</td><td>1.63 ms</td><td>6.5 %</td></tr>
   <tr><td>1</td><td>2.44 M</td><td>2.60 ms</td><td>0.3 %</td></tr>
   <tr><td>2 (default)</td><td>3.76 M</td><td>3.99 ms</td><td>0 %</td></tr>
@@ -398,8 +452,6 @@
   <tr><td>0 (all)</td><td>7.02 M</td><td>7.65 ms</td><td>0 %</td></tr>
 </table>
 </div>
-
-<p>The π/4 matters: a disc covers less than its square. Without it, a density of 1 keeps as many points as 0.785 does with it, and leaves 1.3 % of the ground empty.</p>
 
 <h2 id="colormaps"><span class="n">7</span>Colormaps: values to colors</h2>
 
@@ -422,14 +474,17 @@
 
 <div class="vgrid">
   <div class="vcard good">
+    <svg viewBox="0 0 240 90" role="img" aria-label="Lightness against the value: a straight line that goes up."><path d="M30,10V74H220" class="grid"/><line x1="30" y1="68" x2="216" y2="16" class="arrow ok thick"/><text x="38" y="20" class="small">lightness</text><text x="216" y="86" class="end small">value</text></svg>
     <h4>Perceptually even</h4>
     <p>viridis, magma, inferno, plasma and cividis change lightness evenly, so equal steps of the value look like equal steps. cividis also reads for color-blind viewers.</p>
   </div>
   <div class="vcard">
+    <svg viewBox="0 0 240 90" role="img" aria-label="Lightness against the value: a line that goes up to the middle and down again."><path d="M30,10V74H220" class="grid"/><path d="M30,66C80,10 160,10 216,60" class="arrow hot thick"/><text x="38" y="20" class="small">lightness</text><text x="216" y="86" class="end small">value</text></svg>
     <h4>Turbo</h4>
     <p>A smooth rainbow: more distinct hues, good for heights, but its lightness goes up and down.</p>
   </div>
   <div class="vcard">
+    <svg viewBox="0 0 240 90" role="img" aria-label="Lightness against the value: a straight line from black to white."><path d="M30,10V74H220" class="grid"/><line x1="30" y1="74" x2="216" y2="10" class="arrow thick"/><text x="38" y="20" class="small">lightness</text><text x="216" y="86" class="end small">value</text></svg>
     <h4>Gray</h4>
     <p>Lightness only, for intensity scans.</p>
   </div>
@@ -446,7 +501,7 @@
     <rect x="352" y="30" width="150" height="46" class="mem o-50"/><text x="427" y="50" class="mid small">color</text><text x="427" y="66" class="mid small">4 B a point</text>
     <rect x="508" y="30" width="230" height="46" class="mem o-50"/><text x="623" y="50" class="mid small">intensity, class</text><text x="623" y="66" class="mid small">4 B a point</text>
     <text x="20" y="116" class="small mono">scalar = 0</text><text x="120" y="116" class="small">height: 408.9 to 541.6 ft through turbo</text>
-    <text x="20" y="140" class="small mono">scalar = 1</text><text x="120" y="140" class="small">intensity: 0 to 56 576 through gray</text>
+    <text x="20" y="140" class="small mono">scalar = 1</text><text x="120" y="140" class="small">intensity: 0 to 56 576 through gray</text>
     <text x="20" y="164" class="small mono">scalar = 2</text><text x="120" y="164" class="small">class: 0 to 255 through a colormap with one color for each class</text>
     <text x="500" y="140" class="small t-faint">the ranges of a real scan (Autzen Stadium)</text>
   </svg>
@@ -454,7 +509,7 @@
 
 <p><b>The cost.</b> A million points with a color and one value take 12 MB. With three values they take 16 MB. Sending the values again at each change would take no extra memory, but the whole scan would have to be read from the disk once more.</p>
 
-<p><b>Classes are names, not amounts.</b> Class 6 is not three times class 2, so an even colormap says nothing. Give a colormap 256 entries, one color for each class, and the range 0 to 255. Class 9 is then <var>t</var> = 9 / 255, read at (9 / 255 × 255 + 0.5) / 256 = 9.5 / 256: the centre of entry 9, so the linear filter mixes no neighbour into it.</p>
+<p><b>Classes are names, not amounts.</b> Class 6 is not three times class 2, so an even colormap says nothing. Give a colormap 256 entries, one color for each class, and the range 0 to 255. Class 9 is then <var>t</var> = 9 / 255, read at 9.5 / 256. That is the centre of entry 9, so the linear filter mixes no neighbour into it.</p>
 
 <h2 id="aa"><span class="n">8</span>Anti-aliasing and motion</h2>
 
@@ -466,7 +521,7 @@
       <circle cx="40" cy="70" r="120" class="gpu o-50"/>
       <circle cx="135" cy="45" r="6" class="ok"/><circle cx="185" cy="45" r="6" class="bad"/><circle cx="135" cy="95" r="6" class="ok"/><circle cx="185" cy="95" r="6" class="bad"/>
     </svg>
-    <p>The shader turns the distance to the disc's edge into a coverage (alpha-to-coverage): half the samples of an edge pixel, a smooth rim. Points of 2 pixels or less have no rim to smooth: they cover whole pixels, all samples, on both paths, so a dense cloud shows no background through partly covered pixels.</p>
+    <p>With <a href="msaa.html">MSAA</a> the shader turns the distance to the disc's edge into a share of covered samples: a smooth rim. A point of 2 pixels or less has no rim to smooth. It covers whole pixels, so a dense cloud shows no background through half-covered ones.</p>
   </div>
   <div class="good">
     <h4>TAA: the centre's motion</h4>
@@ -475,29 +530,175 @@
       <line x1="104" y1="77" x2="204" y2="62" class="arrow hot" marker-end="url(#ah-hot)"/>
       <text x="160" y="120" class="mid small">the centre's motion, every pixel</text>
     </svg>
-    <p>The projection's jitter moves the splat; every pixel of it writes the motion of the point's centre, so the history follows the point. The compute path projects with the same jittered matrix, and its resolve writes the same motion.</p>
+    <p>The projection's jitter moves the splat; every pixel of it writes the motion of the point's centre, so the history follows the point (<a href="taa.html">TAA</a>). The compute path uses the same jitter and writes the same motion.</p>
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="example"><span class="n">9</span>Worked example: one chunk</h2>
 
-<dl class="pitfalls">
-  <div><dt>A far chunk is a stripe or a corner of itself</dt><dd>Its points are in scan order, so a prefix is a part. Build the chunk in a Morton order read in bit-reversed steps.</dd></div>
-  <div><dt>Holes in a surface at a distance</dt><dd>Too few points for the chunk's size on screen. Raise the density, or the point size.</dd></div>
-  <div><dt>Holes close to the camera</dt><dd>The data is that sparse: every point is drawn. Use a size in metres about the points' spacing.</dd></div>
-  <div><dt>A chunk changes look when it changes path</dt><dd>The compute path and the triangles take different pixels, or round a centre differently. Use one rule for both: a pixel whose centre is in the square, the centre snapped as the rasterizer snaps corners.</dd></div>
-  <div><dt>A small cloud costs more by compute</dt><dd>The clear and the resolve cost per pixel. Send a chunk to compute only when it draws enough points for the pixels it covers, and clear and resolve only that rect.</dd></div>
-  <div><dt>Round points vanish at 1 or 2 pixels</dt><dd>A disc that small misses the pixel centres it covers. Draw points under 3 pixels square.</dd></div>
-  <div><dt>Steps in the positions far from the origin</dt><dd>The points were floats in world space. Keep them as small offsets in their chunk, and the chunk's place in doubles.</dd></div>
-  <div><dt>Colors look washed out or too dark</dt><dd>The colormap's entries are sRGB; store them in an sRGB texture so the read gives linear color.</dd></div>
-  <div><dt>The legend's colors differ from the points'</dt><dd>The scene goes through the tone map and the interface does not. Put the legend's colors through the same curve.</dd></div>
-</dl>
+<p>These are the start values of <a href="#density">the density lab</a>. A flat chunk of 32 × 32 m has 65 536 points with one value each. The camera is 200 m above its centre, in a window 1080 pixels high with a field of view of 60°. The points are round, 2 pixels wide, at density 2.</p>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<h3>Its memory</h3>
 
-<p>A chunk is a mesh made by <code>buildPointCloudChunk</code>, on any thread, and uploaded by <code>Renderer::createMesh</code>. An entity draws it with a <code>MaterialType::POINTS</code> material, whose <code>PointMaterial</code> gives the size, the shape, the colors and the density. The entity's transform places the chunk; culling, render space far from the origin and picking work as for any entity. Each view sends its small, dense chunks to the compute path where the GPU has 64-bit buffer atomics (Vulkan's <code>shaderBufferInt64Atomics</code>; on Metal, an M3 or later); <code>RendererConfig::computePoints</code> or <code>Renderer::setComputePoints(false)</code> draws every point by triangles.</p>
+<pre><code class="lang-text">step of the box   32 m / 65 535 = 0.488 mm
+a point at x      12.3456 m / 0.488 mm = 25 283.4  → stored as 25 283
+read back         25 283 · 0.488 mm = 12.3454 m      0.2 mm off
+the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 
-<div class="callout"><strong>Pixel sizes in an export</strong> In a <a href="tiled-export.html">tiled export</a>'s pipelines (<code>RASM_EXPORT_VIEW</code>) sizes given in pixels are multiplied by <code>SceneData::pixelScale</code> (<code>getPixelScale</code>), its <code>ExportDesc::pixelScale</code>, which also divides the LOD's pixels per unit; in every other view it is 1 and the shaders do no work for it. Sizes in metres do not change.</div>
+<p>As floats, at 16 bytes a point, it would be 1 MiB.</p>
+
+<h3>Its points on screen</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Step</th><th>200 m away</th><th>400 m away</th></tr>
+  <tr><td>1. Pixels per metre at 1 m: 1080 / (2 · tan 30°)</td><td>935.3</td><td>935.3</td></tr>
+  <tr><td>2. The sphere's radius: 16 · √2 = 22.6 m. Its nearest side</td><td>200 − 22.6 = 177.4 m</td><td>377.4 m</td></tr>
+  <tr><td>3. <var>D</var> = 45.25 m · 935.3 / that distance</td><td>238.6 px</td><td>112.2 px</td></tr>
+  <tr><td>4. <var>a</var> = π/4 · 2²</td><td>3.14 px</td><td>3.14 px</td></tr>
+  <tr><td>5. <var>k</var> = 2 · <var>D</var>² / <var>a</var></td><td><b>36 254</b> points, 55 %</td><td><b>8 009</b> points, 12 %</td></tr>
+  <tr><td>6. The flat chunk itself on screen: 32 m · 935.3 / the camera's distance</td><td>150 × 150 px</td><td>75 × 75 px</td></tr>
+  <tr><td>7. Pixels written, for each pixel of the chunk (4 a point)</td><td>6.5</td><td>5.7</td></tr>
+</table>
+</div>
+
+<p>Step 7 is about three times the density of 2. The sphere's square is twice as large as the flat chunk inside it. It is measured at its nearest side. And a disc this small is drawn as a square of 4 pixels, not 3.14. So the rule is generous, and no hole opens.</p>
+
+<h3>Its time</h3>
+
+<div class="stats">
+  <div><b>0.039 ms</b><span>200 m away, as triangles</span><small>36 254 · 1.07 ns</small></div>
+  <div><b>0.009 ms</b><span>200 m away, by compute</span><small>36 254 · 0.26 ns</small></div>
+  <div><b>0.017 ms</b><span>by compute, without level of detail</span><small>65 536 · 0.26 ns</small></div>
+</div>
+
+<p>The times per point are measured on one GPU (<a href="#measured">below</a>), without the clear and the resolve. One chunk is cheap in every way. A scan with a thousand chunks in view is not.</p>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square chunk. Only a strip along its top has points; the rest is empty.">
+      <rect x="70" y="15" width="100" height="100" class="paper"/>
+      <path d="M76,20h6v6h-6zM88,21h6v6h-6zM100,19h6v6h-6zM112,21h6v6h-6zM124,20h6v6h-6zM136,19h6v6h-6zM148,21h6v6h-6zM160,20h6v6h-6zM77,31h6v6h-6zM89,30h6v6h-6zM101,32h6v6h-6zM113,30h6v6h-6zM125,31h6v6h-6zM137,32h6v6h-6zM149,30h6v6h-6zM160,31h6v6h-6z" class="gpu"/>
+      <text x="120" y="82" class="mid small t-bad">nothing here</text>
+    </svg>
+    <h4>A far chunk is a stripe</h4>
+    <p>Its points are in the scanner's order, so the first ones are one side of it.</p>
+    <p class="cost"><b>Fix:</b> store them in Morton order, read in bit-reversed steps (section 5).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A surface of filled pixels with single empty pixels in it.">
+      <rect x="60" y="15" width="120" height="100" class="gpu"/>
+      <path d="M80,35h10v10h-10zM120,25h10v10h-10zM150,55h10v10h-10zM100,75h10v10h-10zM70,95h10v10h-10zM140,95h10v10h-10z" class="bad"/>
+    </svg>
+    <h4>Holes in a far surface</h4>
+    <p>The chunk draws too few points for its size on screen.</p>
+    <p class="cost"><b>Fix:</b> a higher density, or a larger point.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Small points far apart, with wide gaps between them.">
+      <rect x="40" y="10" width="160" height="110" class="paper"/>
+      <path d="M58,26h8v8h-8zM98,32h8v8h-8zM140,22h8v8h-8zM178,34h8v8h-8zM66,66h8v8h-8zM112,72h8v8h-8zM156,64h8v8h-8zM52,100h8v8h-8zM94,104h8v8h-8zM136,98h8v8h-8zM180,104h8v8h-8z" class="gpu"/>
+      <path d="M108,36H138" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/>
+    </svg>
+    <h4>Holes close to the camera</h4>
+    <p>Every point is drawn, and the scan has no more.</p>
+    <p class="cost"><b>Fix:</b> a size in metres, about the distance between two points.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Frame 1: a point of 2 by 2 pixels. Frame 2: the same point is 3 by 3 pixels.">
+      <text x="60" y="18" class="mid small">frame 1</text><text x="180" y="18" class="mid small">frame 2</text>
+      <path d="M20,30H100M20,50H100M20,70H100M20,90H100M20,110H100M20,30V110M40,30V110M60,30V110M80,30V110M100,30V110M140,30H220M140,50H220M140,70H220M140,90H220M140,110H220M140,30V110M160,30V110M180,30V110M200,30V110M220,30V110" class="grid"/>
+      <rect x="40" y="50" width="40" height="40" class="gpu"/><rect x="160" y="30" width="60" height="60" class="bad"/>
+    </svg>
+    <h4>A chunk jumps as the camera moves</h4>
+    <p>It changed from triangles to compute, and the two take other pixels or round the centre in another way.</p>
+    <p class="cost"><b>Fix:</b> one rule for both (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A disc of 1 pixel lies between four pixel centres and holds none of them, so no pixel is drawn.">
+      <path d="M60,5V125M120,5V125M180,5V125M40,35H200M40,95H200" class="grid"/>
+      <circle cx="120" cy="95" r="30" class="arrow bad dashed"/>
+      <path d="M90,65h.1M150,65h.1M90,125h.1M150,125h.1" class="surface"/>
+      <text x="120" y="20" class="mid small t-bad">holds no pixel centre</text>
+    </svg>
+    <h4>Tiny round points vanish</h4>
+    <p>A disc of 1 pixel can lie between the centres of four pixels, and then it takes none of them.</p>
+    <p class="cost"><b>Fix:</b> draw points under 3 pixels as squares.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Points that should lie along a smooth curve sit on a coarse grid of steps.">
+      <path d="M20,110C70,100 120,70 220,20" class="arrow ok dashed"/>
+      <path d="M20,110H60V90H100V70H140V50H180V30H220" class="grid"/>
+      <circle cx="20" cy="110" r="5" class="bad"/><circle cx="60" cy="110" r="5" class="bad"/><circle cx="60" cy="90" r="5" class="bad"/><circle cx="100" cy="90" r="5" class="bad"/><circle cx="140" cy="50" r="5" class="bad"/><circle cx="180" cy="50" r="5" class="bad"/><circle cx="220" cy="30" r="5" class="bad"/>
+    </svg>
+    <h4>Points stand in steps</h4>
+    <p>The positions were 32-bit floats in world space, far from the origin.</p>
+    <p class="cost"><b>Fix:</b> small offsets in the chunk's box, and the chunk's place in doubles.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A large area of the screen is cleared and resolved for four points.">
+      <rect x="20" y="14" width="200" height="88" class="mem"/>
+      <path d="M50,40h8v8h-8zM120,72h8v8h-8zM170,30h8v8h-8zM196,84h8v8h-8z" class="gpu"/>
+      <text x="120" y="120" class="mid small t-bad">a full screen of work for 4 points</text>
+    </svg>
+    <h4>A small cloud is slower by compute</h4>
+    <p>The clear and the resolve cost per pixel, not per point.</p>
+    <p class="cost"><b>Fix:</b> send a chunk to compute only when it is dense, and clear only its area.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two rows of the same five color entries. The upper row is right. The lower row is paler, because the stored numbers were not decoded.">
+      <text x="20" y="22" class="small">right</text>
+      <rect x="20" y="28" width="40" height="26" class="cpu"/><rect x="60" y="28" width="40" height="26" class="gpu"/><rect x="100" y="28" width="40" height="26" class="ok"/><rect x="140" y="28" width="40" height="26" class="mem"/><rect x="180" y="28" width="40" height="26" class="bad"/>
+      <text x="20" y="80" class="small t-bad">washed out</text>
+      <rect x="20" y="86" width="40" height="26" class="cpu o-25"/><rect x="60" y="86" width="40" height="26" class="gpu o-25"/><rect x="100" y="86" width="40" height="26" class="ok o-25"/><rect x="140" y="86" width="40" height="26" class="mem o-25"/><rect x="180" y="86" width="40" height="26" class="bad o-25"/>
+    </svg>
+    <h4>The colormap looks washed out</h4>
+    <p>Its table holds sRGB colors, and the shader read them as linear light.</p>
+    <p class="cost"><b>Fix:</b> an sRGB texture, which gives linear colors when it is read (<a href="color-spaces.html">Color spaces</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A point at 500 feet in the scene, and the same value in the legend. The two colors differ.">
+      <rect x="20" y="20" width="110" height="80" class="zone"/><circle cx="75" cy="60" r="16" class="mem o-50"/><text x="75" y="118" class="mid small">scene: 500 ft</text>
+      <rect x="170" y="20" width="24" height="80" class="mem"/><text x="182" y="118" class="mid small">legend: 500 ft</text>
+      <text x="150" y="65" class="mid title t-bad">≠</text>
+    </svg>
+    <h4>The legend's colors differ</h4>
+    <p>The scene goes through the <a href="tone-mapping.html">tone map</a>, and the legend, a part of the interface, does not.</p>
+    <p class="cost"><b>Fix:</b> put the legend's colors through the same curve.</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>By mistake the word of a pixel has the point's number in the high bits and the depth in the low bits. The atomic max stays. What do you see?</summary>
+  <p>The points no longer hide each other by depth. In each pixel the highest number wins, near or far, so points of the back of a house shine through its front. The picture is stable, because the max still does not depend on the order. It is only wrong. The high bits decide first, so what must decide first belongs there.</p>
+</details>
+
+<details class="quiz">
+  <summary>You stand close to a wall in a scan and see gaps between the points. You raise the density from 2 to 8, and nothing changes. Why, and what helps?</summary>
+  <p>The density only decides how many of the chunk's points are drawn. Close to the wall the rule already asks for more than the chunk has, so <var>k</var> = <var>N</var>: all of them. Only larger points help, best with a size in metres, so that they grow as you come closer. The lab's second task shows the same.</p>
+</details>
+
+<details class="quiz">
+  <summary>A friend wants a cheap level of detail for a chunk and draws every 8th point of the scanner's rows, with an index of 8 · i. Is that an even sample? What does your order do better?</summary>
+  <p>It can be quite even. But it works for one count only. For another count the GPU needs another step, and a step that fits the length of a row draws columns with gaps between them. In the bit-reversed Morton order <i>every</i> count is a good sample. The GPU changes only one number, and one point more or less moves no other point, so nothing flickers as the camera moves.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>A chunk is a mesh that <code>buildPointCloudChunk</code> makes, on any thread, and <code>Renderer::createMesh</code> uploads. An entity draws it with a <code>MaterialType::POINTS</code> material. Its <code>PointMaterial</code> gives the size, the shape, the colors and the density. The entity's transform places the chunk, so culling, picking and a place far from the origin work as for any entity.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the CPU, any thread</span>
+  <span><i class="mem"></i>buffers</span>
+  <span><i class="shader"></i>compute passes</span>
+  <span><i class="gpu"></i>draws</span>
+</div>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="Any thread: buildPointCloudChunk quantizes, sorts and writes the chunk's words. The renderer's thread: createMesh puts them in the point pool and a geometry row. GPU, each view: the cull pass picks the prefix count per chunk (selectPointCount) and writes the draw with 3 indices a point; the point run's pipeline, points.slang, draws one triangle a point and cuts it to its shape.">
@@ -530,6 +731,59 @@
   </svg>
 </figure>
 
+<p>The compute path needs 64-bit atomics on buffers (Vulkan's <code>shaderBufferInt64Atomics</code>; on Metal, an M3 or later). Without them, every point is a triangle. <code>RendererConfig::computePoints</code> or <code>Renderer::setComputePoints(false)</code> turns the path off. In one view of a frame it sits here:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 230" role="img" aria-label="A frame of one view on a time line. Cull 1 resets the point buffer and adds batches; Scene 1 draws; Hi-Z; Cull 2 adds the late batches, clears the rect of the buffer and runs the raster pass; Scene 2 draws the late meshes, then the resolve writes the points into color, depth and motion, then the sky; Label Depth and Transparent read that depth.">
+    <line x1="20" y1="200" x2="740" y2="200" class="arrow" marker-end="url(#ah)"/>
+    <text x="740" y="220" class="end small t-faint">time, one view</text>
+    <rect x="20" y="40" width="110" height="60" rx="6" class="shader"/>
+    <text x="75" y="62" class="mid small title">Cull 1</text>
+    <text x="75" y="80" class="mid small">reset, add</text>
+    <text x="75" y="94" class="mid small">early batches</text>
+    <rect x="140" y="110" width="90" height="60" rx="6" class="gpu"/>
+    <text x="185" y="136" class="mid small title">Scene 1</text>
+    <text x="185" y="154" class="mid small">meshes</text>
+    <rect x="240" y="40" width="70" height="60" rx="6" class="shader"/>
+    <text x="275" y="75" class="mid small title">Hi-Z</text>
+    <rect x="320" y="40" width="150" height="60" rx="6" class="shader"/>
+    <text x="395" y="62" class="mid small title">Cull 2</text>
+    <text x="395" y="80" class="mid small">late batches, then</text>
+    <text x="395" y="94" class="mid small">clear + raster</text>
+    <rect x="480" y="110" width="160" height="60" rx="6" class="gpu"/>
+    <text x="560" y="130" class="mid small title">Scene 2</text>
+    <text x="560" y="148" class="mid small">meshes, resolve,</text>
+    <text x="560" y="162" class="mid small">then the sky</text>
+    <rect x="650" y="110" width="90" height="60" rx="6" class="gpu o-75"/>
+    <text x="695" y="134" class="mid small title">Labels,</text>
+    <text x="695" y="152" class="mid small">Transparent</text>
+    <path d="M470,70 C500,70 520,90 540,108" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <text x="500" y="56" class="small t-mem">a word a pixel</text>
+    <text x="20" y="20" class="small t-faint">compute passes on top, draw passes below; a frame without the late half (no Hi-Z) rasters in Cull 1 and resolves in Scene 1</text>
+  </svg>
+  <figcaption>The points are complete only after the last cull, so they are rastered there and drawn by the last draw pass, before the sky.</figcaption>
+</figure>
+
+<h3>Which chunk takes which path</h3>
+
+<p>The cull pass decides in <code>isRasterChunk</code>, after it chose how many points the chunk draws. A chunk goes to compute when both rules hold:</p>
+
+<div class="formula">
+  <p class="eq">1.  s<sub>c</sub> ≤ 6 and s<sub>n</sub> ≤ 8 pixels</p>
+  <p class="eq">2.  k × max(s<sub>c</sub>² / 4, 1) ≥ 0.125 × rect</p>
+  <dl>
+    <dt><var>s<sub>c</sub></var>, <var>s<sub>n</sub></var></dt><dd>the points' size in pixels at the chunk's centre, and at its point nearest the camera, where they are largest; in an orthographic view the two are the same</dd>
+    <dt><var>k</var></dt><dd>the points the chunk draws; one of <var>s<sub>c</sub></var> pixels counts as (<var>s<sub>c</sub></var> / 2)² points of 2 pixels</dd>
+    <dt>rect</dt><dd>the pixels of a rectangle around its box's corners on screen, and <var>s<sub>n</sub></var> pixels more (at least 2)</dd>
+  </dl>
+</div>
+
+<p>Rule 1 is for a perspective view with one sample a pixel. In an orthographic view it is <var>s</var> ≤ 4, and with MSAA <var>s<sub>n</sub></var> ≤ 2: there the triangles smooth the rims of bigger points and the compute path cannot.</p>
+
+<p>The worked example's chunk at 200 m has a rect of about 245 × 245 pixels. It needs 7 500 points and draws 36 254, so it goes to compute. A chunk that is partly behind the camera, or holds it, stays triangles.</p>
+
+<h3>What RASM chose</h3>
+
 <div class="table-wrap">
 <table>
   <tr><th>This page</th><th>RASM</th></tr>
@@ -538,22 +792,39 @@
   <tr><td>16 bits in the box</td><td><code>gfx::PointChunkHeader</code> (48 B, with the chunk's spacing, given or measured) in the point pool (<code>RendererConfig::geometryPoolPoints</code>, 8 B units, 8 MiB by default); the chunk's <code>GeometryData::vertexOffset</code> is its first unit.</td></tr>
   <tr><td>Prefix LOD</td><td><code>selectPointCount</code> in <code>shaders/lib/points.slang</code>, called by the cull pass for the point run (<code>SceneData::pointRun</code>), the one place that decides what a chunk draws. <code>PointMaterial::density</code> is 2 by default. <code>lodErrorPixels</code> 0 draws every point; the forced LOD <var>k</var> (F2) draws <var>N</var> / 2<sup><var>k</var></sup>.</td></tr>
   <tr><td>Colormaps</td><td><code>Renderer::createColormap</code> from 1 to <code>COLORMAP_SIZE</code> linear colors or a <code>ColormapPreset</code>; <code>PointColorMode::SCALAR</code> reads it through <code>PointMaterial::range</code> (<code>ScalarRange</code>); <code>COLOR</code> takes the points' own colors.</td></tr>
-  <tr><td>Small points by compute</td><td>The cull pass sends a chunk to <code>shaders/passes/pointRaster.slang</code> when <code>isRasterChunk</code> (<code>shaders/lib/points.slang</code>) holds: in a perspective view points of <code>POINT_RASTER_MAX_SIZE</code> (6) pixels or less at the chunk's centre and <code>POINT_RASTER_MAX_NEAR</code> (8) at its nearest point, in an orthographic view <code>POINT_RASTER_MAX_ORTHO</code> (4), under MSAA (<code>SceneData::depthSamples</code>) <code>POINT_PIXELS_MAX_SIZE</code> (2); at least <code>POINT_RASTER_MIN_DENSITY</code> (0.125) drawn points of 2 pixels per pixel of its rect, instance row under 65 536. <code>rasterPoint</code> cuts each point to <code>getPointShape</code>'s shape, a SPHERE point's depth per pixel from <code>getSphereDepth</code>, as <code>points.slang</code> does. <code>appendPointBatches</code> adds batches of <code>POINT_BATCH_POINTS</code> (1024) and grows the rect. After the last cull: <code>clearMain</code>, <code>rasterMain</code> (indirect); the resolve quad in the last draw pass, before the sky. A view's buffer (<code>SceneView::pointRaster</code>, <code>getPointRasterLayout</code>): a 48 B header, 8 B a batch, 8 B a pixel.</td></tr>
+  <tr><td>Small points by compute</td><td><code>shaders/passes/pointRaster.slang</code>. The point's half of the word is 16 bits of instance row and 16 bits of point, so the row must be under 65 536. The cull adds batches of <code>POINT_BATCH_POINTS</code> (1024) and grows the rect (<code>appendPointBatches</code>); <code>clearMain</code> and <code>rasterMain</code> run after the last cull. A view's buffer has a 48 B header, 8 B a batch and 8 B a pixel: 16.6 MB at 1920 × 1080.</td></tr>
+  <tr><td>The same pixels</td><td>Both paths cut a point with <code>getPointShape</code>, snap its centre to 1/256 of a pixel, and take a SPHERE point's depth from <code>getSphereDepth</code>. A pixel centre exactly on the bottom edge is left out, as the rasterizer's top-left rule does for the triangle. Between the two, 0.012 % of the pixels of <code>28_point_cloud</code>'s perspective view differ (squares of 2 pixels, no hole fill).</td></tr>
+  <tr><td>Closing holes</td><td><code>getHoleFill</code> in the resolve: at least 6 of the 8 neighbours hold a point, their depths are within 5 % of each other, and the nearest one's chunk draws only a prefix. It costs 0.025 ms for the two views of <code>28_point_cloud</code>. The triangle path has no fill.</td></tr>
   <tr><td>MSAA and TAA</td><td>Alpha-to-coverage with more than one sample, but points of 2 pixels or less (<code>POINT_SHAPE_PIXELS</code>) cover whole pixels on both paths (the compute path's resolve writes every sample); the centre's motion with TAA, on both paths.</td></tr>
   <tr><td>Picking</td><td>Always by triangles, which take the same pixels as the compute path. A pick pipeline of the point run: <code>PICK_HIT_POINT</code>, and <code>PickHit::feature</code> is the point's index in the arrays given to the builder (<code>Mesh::pointOrder</code> maps it back). <code>PICK_SKIP_POINTS</code> looks through them.</td></tr>
   <tr><td>The point run's other chunks</td><td>Glyph chunks (a <code>GLYPHS</code> material) sit in the same run, so no draw run was added for them. The cull pass sends them to the glyph cull (<code>appendGlyphChunk</code>), they take no slot, and the point pipeline never draws them (<a href="instanced-glyphs.html#in-rasm">Instanced glyphs</a>). The same colormaps and <code>ScalarRange</code> color glyphs and data lines.</td></tr>
 </table>
 </div>
 
-<div class="stats">
-  <div><b>8 B</b><span>a point, 12 with colors</span><small>+ 48 B a chunk; 2 B a point on the CPU for picks</small></div>
-  <div><b>3.6 M</b><span>points a frame from 50 M</span><small>28_point_cloud --points 50000000, two views at 1920 × 1080</small></div>
-  <div><b>0.081 ns</b><span>per small point, by compute</span><small>RTX 3060, Release: 33.5 M points of 1 pixel in 3.31 ms; 0.86 ns by triangles</small></div>
+<div class="callout"><strong>Pixel sizes in an export</strong>
+  <p>In a <a href="tiled-export.html">tiled export</a>'s pipelines (<code>RASM_EXPORT_VIEW</code>) sizes given in pixels are multiplied by <code>SceneData::pixelScale</code> (<code>getPixelScale</code>), its <code>ExportDesc::pixelScale</code>, which also divides the LOD's pixels per unit; in every other view it is 1 and the shaders do no work for it. Sizes in metres do not change.</p>
 </div>
 
-<h3>Code map</h3>
+<h3 id="measured">Measured</h3>
+
+<p>The cost of one more point, with every point drawn, in one perspective view of 1920 × 1080 with one sample a pixel (<code>28_point_cloud --all-points</code>, 10 M against 20 M points, RTX 3060, Release):</p>
+
 <div class="table-wrap">
 <table>
+  <tr><th>point size</th><th>1 px</th><th>2 px</th><th>3 px</th><th>4 px</th><th>6 px</th><th>8 px</th></tr>
+  <tr><td>triangles, round</td><td>1.03 ns</td><td>1.07 ns</td><td>1.39 ns</td><td>1.99 ns</td><td>3.58 ns</td><td>5.53 ns</td></tr>
+  <tr><td>compute, round</td><td>0.088 ns</td><td>0.26 ns</td><td>0.45 ns</td><td>0.79 ns</td><td>1.73 ns</td><td>3.02 ns</td></tr>
+  <tr><td>triangles, square</td><td></td><td></td><td>1.44 ns</td><td>2.09 ns</td><td>3.75 ns</td><td>5.84 ns</td></tr>
+  <tr><td>compute, square</td><td></td><td></td><td>0.58 ns</td><td>1.02 ns</td><td>2.20 ns</td><td>3.88 ns</td></tr>
+</table>
+</div>
+
+<p>Here compute wins at every size, because every point is drawn. With the level of detail on, a frame costs the same both ways at about 7 pixels (<a href="#compute">section 3</a>). A sphere point costs what a disc does. With the level of detail on, <code>28_point_cloud --points 50000000</code> draws 3.6 M points a frame in its two views.</p>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
   <tr><td>The API</td><td><code>PointCloudChunkDesc</code>, <code>buildPointCloudChunk</code>, <code>MAX_POINT_CHUNK_POINTS</code> in <code>include/rasm/pointCloud.h</code>; <code>PointMaterial</code> in <code>include/rasm/material.h</code>; <code>ScalarRange</code>, <code>ColormapPreset</code> in <code>include/rasm/colormap.h</code>; <code>rasm_build_point_cloud_chunk</code>, <code>rasm_create_colormap</code> in C</td></tr>
   <tr><td>The builder</td><td><code>src/scene/pointCloud.cpp</code></td></tr>
@@ -563,30 +834,30 @@
   <tr><td>The point run</td><td><code>DrawRun::points</code>, <code>ShadedPipelines::pointPipeline</code>, <code>rebuildDrawList</code>, <code>drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>The compute path</td><td><code>preparePointRaster</code>, <code>recordPointReset</code>, <code>recordPointRaster</code>, <code>drawPointResolve</code>, <code>getPointRasterLayout</code> in <code>src/renderer/pointRaster.cpp</code>; the buffers made in <code>createSceneView</code> where <code>RenderContext::hasBufferInt64Atomics</code></td></tr>
   <tr><td>Shaders</td><td><code>shaders/lib/points.slang</code> (header, padding, <code>selectPointCount</code>, <code>isRasterChunk</code>, <code>appendPointBatches</code>), <code>shaders/passes/points.slang</code> (the draw and the pick), <code>shaders/passes/pointRaster.slang</code> (reset, clear, raster, resolve), <code>shaders/passes/cull.slang</code>; <code>getPointDiameter</code> sizes a point for the cull and both paths</td></tr>
-  <tr><td>Example</td><td><code>examples/28_point_cloud/main.cpp</code>: a synthetic scan 6 000 km out, colored by height, a perspective and an orthographic view; <samp>--adaptive</samp> for adaptive points</td></tr>
+  <tr><td>Example</td><td><code>examples/28_point_cloud/main.cpp</code>: a synthetic scan 6 000 km out, colored by height, a perspective and an orthographic view; <samp>--adaptive</samp> for adaptive points</td></tr>
   <tr><td>Tests</td><td><code>tests/pointCloudTests.cpp</code> (round trip, prefixes); image tests <code>points</code>, <code>points_msaa4</code>, <code>points_taa</code>, <code>points_ortho</code>, <code>far_points</code>, and <code>points_triangles</code>, <code>points_msaa4_triangles</code>, <code>points_taa_triangles</code> (the same scene by triangles only, against the compute path's image), <code>points_adaptive</code>, <code>points_large</code> and <code>points_large_triangles</code> (discs of 5 pixels, spheres of 4, squares of 3 on both paths)</td></tr>
 </table>
 </div>
 
 <div class="callout rule">
-  <strong>Rules to keep</strong>
+  <strong>Keep these true</strong>
   <p>A chunk's order is part of its data: every prefix must stay an even sample. The cull pass decides each chunk's count in <code>selectPointCount</code> only, and its path in <code>isRasterChunk</code> only. The two paths must take the same pixels: a change to one's coverage, size or depth changes the other. <code>PointData</code>, <code>PointChunkHeader</code> and <code>PointRasterHeader</code> are kept in step on both sides (<a href="struct-layout.html">struct layout</a>).</p>
 </div>
 
-<h3>Not yet</h3>
+<h3>Limits</h3>
 <ul>
-  <li>Without the compute path (no 64-bit atomics, or <code>computePoints</code> off) a small point's triangle under MSAA leaves out the samples of a pixel past the square's left, bottom and diagonal sides (0.7 % of the pixels of the <code>points_msaa4</code> test differ from the compute path's image), and nothing fills the LOD's holes: 0.04 % of the pixels of <code>28_point_cloud</code>'s top view stay black.</li>
-  <li>The hole fill is the compute path's only: a thinned chunk that switches to the triangles shows its few holes again (about 1 pixel in 2 500 at 2 pixels). With points of 3 to 8 pixels on the compute path that includes the single-pixel gaps between a thinned chunk's bigger points, squares or discs (0.5 to 0.65 % of the perspective view's pixels in <code>28_point_cloud --size 3</code> and <code>--size 4</code>).</li>
-  <li>Under MSAA the compute path takes points of 2 pixels or less only: bigger ones keep their triangles, whose edges cover samples by their distance. The compute path would be cheaper there too, but with whole pixels, so their rims would change.</li>
-  <li>A thread writes its point's pixels one after another. A group that shares out the pixels of its points among its threads was 0.4 ms faster where a chunk's points have mixed sizes (an adaptive chunk with finer chunks in some octants), but 11 % slower for points of one size, so it is not used.</li>
-  <li>Points cast no shadows, and debug views draw them as they are (<code>D50</code>).</li>
+  <li>Without the compute path nothing fills the holes of the level of detail: 0.04 % of the pixels of <code>28_point_cloud</code>'s top view stay black. Under MSAA the triangles of small points also leave out some samples at a square's edge.</li>
+  <li>Points cast no shadows, and debug views draw them as they are (<code>D50</code>). They cannot be see-through (<code>D54</code>).</li>
+  <li>WebGPU has no 64-bit atomics, so a web page draws every point as a triangle (<code>P57</code>).</li>
 </ul>
 
 <h3>Further reading</h3>
 <ul>
-  <li>Markus Schütz, Bernhard Kerbl, Michael Wimmer, "Rendering Point Clouds with Compute Shaders and Vertex Order Optimization", 2021.</li>
-  <li>Markus Schütz, "Potree: Rendering Large Point Clouds in Web Browsers", 2016.</li>
-  <li><a href="lod-selection.html">LOD selection</a>, <a href="frustum-culling.html">frustum culling</a>, <a href="large-world-precision.html">large worlds</a>, <a href="picking.html">picking</a>.</li>
+  <li>Markus Schütz, Bernhard Kerbl, Michael Wimmer, <a href="https://arxiv.org/abs/2104.07526">Rendering Point Clouds with Compute Shaders and Vertex Order Optimization</a>, 2021: points by compute with 64-bit atomics, and why the order of the points matters.</li>
+  <li>Markus Schütz, <a href="https://www.cg.tuwien.ac.at/research/publications/2016/SCHUETZ-2016-POT/">Potree: Rendering Large Point Clouds in Web Browsers</a>, 2016: a viewer for whole scans, with point sizes and shapes.</li>
+  <li>Fabian Giesen, <a href="https://fgiesen.wordpress.com/2009/12/13/decoding-morton-codes/">Decoding Morton Codes</a>, 2009: how the bits of x, y and z go into one number.</li>
+  <li>Stéfan van der Walt and Nathaniel Smith, <a href="https://bids.github.io/colormap/">mpl colormaps</a>: viridis, magma, inferno and plasma, and what "perceptually even" means. Google, <a href="https://research.google/blog/turbo-an-improved-rainbow-colormap-for-visualization/">Turbo, an improved rainbow colormap</a>.</li>
+  <li>ASPRS, <a href="https://github.com/ASPRSorg/LAS">the LAS specification</a>: the class numbers of a scan.</li>
 </ul>
 
 </main>

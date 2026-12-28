@@ -14,7 +14,9 @@ function makeOctreeRandom(seed) {
 
 // The page's octree in two dimensions (a quadtree): each node keeps the point nearest the centre of each cell of an
 // 8 x 8 grid over its square, and passes the others to its four children; a node with 40 points or fewer left keeps
-// them all. The cut wants a node's children while its spacing (its square over 8) on screen passes the error.
+// them all. The cut wants a node's children while its spacing (its square over 8) on screen passes the error. The page's
+// worked example uses the start values (the eye at 150, 190; 60 pixels per unit at distance 1; an error of 1.5 pixels),
+// so its numbers change with them.
 RasmLab.register("octree-cut", function (lab) {
     const W = 760;
     const H = 380;
@@ -25,11 +27,13 @@ RasmLab.register("octree-cut", function (lab) {
     const LEAF = 40;
     const FOCAL = 60;
     const svg = lab.svg(W, H, "A square of scattered points seen from above, cut into a quadtree. The eye on the left is draggable. The squares of the nodes drawn are outlined and their points shown, finer near the eye.");
-    const error = lab.slider({ label: "Error ε (pixels on screen)", min: 0.5, max: 6, step: 0.25, value: 1.5, format: function (v) { return v.toFixed(2) + " px"; } });
+    const error = lab.slider({ label: "Error ε (pixels on screen)", min: 0.5, max: 12, step: 0.25, value: 1.5, format: function (v) { return v.toFixed(2) + " px"; } });
     const nodesOut = lab.readout("nodes drawn");
     const pointsOut = lab.readout("points drawn");
     const deepOut = lab.readout("deepest level drawn");
     const note = lab.note();
+    const taskRoot = lab.task("Leave the eye where it is, and raise the error until the root is drawn alone.");
+    const taskDeep = lab.task("Draw level 5 with less than half of the points. You need both the eye and the error.");
 
     // Points of a ground with a few dense patches, in the unit square.
     const random = makeOctreeRandom(5);
@@ -140,15 +144,20 @@ RasmLab.register("octree-cut", function (lab) {
         const share = drawnPoints / all.length;
         if (share > 0.9)
             note.set("Almost every point is drawn: the eye is close, or the error is small. A real cloud would not fit in memory like this.", "bad");
+        else if (drawnNodes === 1)
+            note.set("The root's own points are closer together on screen than the error, so it needs no children.", "ok");
         else
             note.set("Near the eye the cut goes down to level " + deepest + "; far away the coarse nodes alone stand for the ground: " + Math.round(share * 100) + " % of the points.", "ok");
+        taskRoot.reach(drawnNodes === 1);
+        taskDeep.reach(deepest >= 5 && share < 0.5);
     });
 });
 
 // How much of a sparse ground a sample covers with points of a fixed size, or grown by the page's adaptive rule: from
 // where the points stop covering it density (2) times at their size, sqrt(4 / density) times faster, so near the
 // camera they cover it about 4 times. Round points of 2 pixels, at most 32. The spacing the rule reads is measured as the
-// page says, 1.2 times a random sample's mean spacing. The open share is counted pixel by pixel.
+// page says, 1.2 times a random sample's mean spacing. The open share is counted pixel by pixel. The page's worked
+// example uses the start values (5 pixels, adaptive), so its numbers change with them.
 RasmLab.register("adaptive-size", function (lab) {
     const W = 760;
     const H = 220;
@@ -164,6 +173,8 @@ RasmLab.register("adaptive-size", function (lab) {
     const sizeOut = lab.readout("point diameter");
     const openOut = lab.readout("ground left open");
     const note = lab.note();
+    const taskFixed = lab.task("Switch to the fixed size and close the ground again: less than 1 % open.");
+    const taskClamp = lab.task("Open the ground with adaptive points at their largest size: 1 % or more.");
 
     function diameter(s) {
         if (mode.value === "fixed")
@@ -222,5 +233,7 @@ RasmLab.register("adaptive-size", function (lab) {
             note.set("Points of " + d.toFixed(1) + " pixels leave " + share.toFixed(1) + " % of the ground open: the specks of background.", "bad");
         else
             note.set("The points close the ground: " + share.toFixed(2) + " % open, at " + d.toFixed(1) + " pixels.", "ok");
+        taskFixed.reach(mode.value === "fixed" && share < 1);
+        taskClamp.reach(mode.value === "adaptive" && d >= MAX_SIZE && share >= 1);
     });
 });

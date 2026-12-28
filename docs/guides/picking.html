@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Picking · RASM</title>
-<meta name="description" content="GPU picking: what is under a pixel, from an ID buffer drawn only for the pixels asked for, read back without a stall, with the world position exact in a large world, and how RASM does it.">
+<meta name="description" content="GPU picking: what is under a pixel, from an ID buffer drawn only for the pixels asked for, read back without a stall, with a world position that stays precise far from the origin, and how RASM does it.">
 <meta name="rasm-sources" content="include/rasm/picking.h src/renderer/picking.h src/renderer/picking.cpp shaders/passes/rasm.slang shaders/lib/vector.slang src/renderer/gpuScene.cpp src/renderer/viewGraph.cpp src/renderer/view.cpp src/c/cPicking.cpp examples/26_picking/main.cpp tests/pickingTests.cpp">
 <link rel="stylesheet" href="../assets/style.css">
 <script src="../assets/sync.js"></script>
@@ -21,6 +21,8 @@
     <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
     <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
     <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
   </defs>
 </svg>
 
@@ -30,7 +32,12 @@
 
 <p class="eyebrow">Culling and the frame</p>
 <h1>Picking</h1>
-<p class="lead">Picking answers "what is under this pixel?": the object, the part of it, and the point in the world. An editor selects with it, a game aims with it, a map app asks which road the mouse is on. This page explains how to get the answer from the GPU: draw object ids into a small image, only for the pixels you ask about, and read it back without a stall. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+<p class="lead">Picking answers "what is under this pixel?": the object, the part of it, and the point in the world. An editor selects with it, a game aims with it, a map app asks which road the mouse is on. This page gets the answer from the GPU: it draws object ids into a small image, only for the pixels you ask about, and reads it back without a stall. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> The user clicks a pixel. Which object is there, and where in the world is that point?</p>
+  <p><b>Read first</b> <a href="frustum-culling.html">Frustum culling</a>: the six planes that say which objects can be in the picture. <a href="coordinate-spaces.html">Coordinate spaces</a>: clip space, and NDC from −1 to 1.</p>
+</div>
 
 <div class="tldr">
   <h3>In short</h3>
@@ -39,7 +46,7 @@
     <li>Draw it with the <b>same vertex code</b> as the image, so it sees exactly what the user sees: animated, deformed, spread on screen.</li>
     <li>Draw it only for the <b>rect you ask about</b>: a narrow frustum through those pixels culls almost everything, and a shifted viewport puts the view's pixels in a tiny target.</li>
     <li>Read it back <b>a few frames later</b>, when the GPU is done. Never wait for it in the frame that asked.</li>
-    <li>Write the hit point <b>relative to the camera</b> in floats, and add the camera's position in doubles on the CPU: exact in a planet-sized world.</li>
+    <li>Write the hit point <b>relative to the camera</b> in floats, and add the camera's position in doubles on the CPU: good to a fraction of a millimetre, even in a planet-sized world.</li>
     <li>A rect gives many pixels: <b>group</b> them by object, nearest the rect's centre first.</li>
   </ul>
 </div>
@@ -87,21 +94,21 @@
 <figure class="diagram">
   <svg viewBox="0 0 760 220" role="img" aria-label="Left: the image the user sees, a house, a tree and a road. Right: the same pixels in the ID buffer, each holding the number of the object that drew it, with 0 for the sky. The depth test keeps the nearest object, so where the tree stands in front of the house the pixels say tree.">
     <rect x="20" y="20" width="300" height="180" class="zone"/>
-    <polygon points="70,150 70,90 130,60 190,90 190,150" class="solid"/>
-    <circle cx="200" cy="100" r="34" class="ok"/>
-    <rect x="196" y="130" width="8" height="30" class="solid"/>
-    <path d="M20,180 Q170,150 320,176" class="surface"/>
+    <rect x="20" y="170" width="300" height="30" class="mem"/>
+    <polygon points="70,170 70,90 130,55 190,90 190,170" class="cpu"/>
+    <rect x="206" y="130" width="18" height="40" class="ok"/>
+    <circle cx="215" cy="100" r="38" class="ok"/>
     <text x="170" y="214" class="mid small">what the user sees</text>
     <line x1="334" y1="110" x2="410" y2="110" class="arrow" marker-end="url(#ah)"/>
     <text x="372" y="100" class="mid small">same draws,</text>
     <text x="372" y="128" class="mid small">ids out</text>
-    <path d="M430,20H730M430,50H730M430,80H730M430,110H730M430,140H730M430,170H730M430,200H730M430,20V200M480,20V200M530,20V200M580,20V200M630,20V200M680,20V200M730,20V200" class="grid"/>
-    <text x="455" y="40" class="mid mono t-faint">0</text><text x="505" y="40" class="mid mono t-faint">0</text><text x="555" y="40" class="mid mono t-faint">0</text><text x="605" y="40" class="mid mono t-faint">0</text><text x="655" y="40" class="mid mono t-faint">0</text><text x="705" y="40" class="mid mono t-faint">0</text>
-    <text x="455" y="70" class="mid mono t-faint">0</text><text x="505" y="70" class="mid mono t-cpu">1</text><text x="555" y="70" class="mid mono t-cpu">1</text><text x="605" y="70" class="mid mono t-ok">2</text><text x="655" y="70" class="mid mono t-faint">0</text><text x="705" y="70" class="mid mono t-faint">0</text>
-    <text x="455" y="100" class="mid mono t-cpu">1</text><text x="505" y="100" class="mid mono t-cpu">1</text><text x="555" y="100" class="mid mono t-ok">2</text><text x="605" y="100" class="mid mono t-ok">2</text><text x="655" y="100" class="mid mono t-ok">2</text><text x="705" y="100" class="mid mono t-faint">0</text>
-    <text x="455" y="130" class="mid mono t-cpu">1</text><text x="505" y="130" class="mid mono t-cpu">1</text><text x="555" y="130" class="mid mono t-ok">2</text><text x="605" y="130" class="mid mono t-ok">2</text><text x="655" y="130" class="mid mono t-faint">0</text><text x="705" y="130" class="mid mono t-faint">0</text>
-    <text x="455" y="160" class="mid mono t-cpu">1</text><text x="505" y="160" class="mid mono t-cpu">1</text><text x="555" y="160" class="mid mono t-cpu">1</text><text x="605" y="160" class="mid mono">2</text><text x="655" y="160" class="mid mono t-faint">0</text><text x="705" y="160" class="mid mono t-faint">0</text>
-    <text x="455" y="190" class="mid mono t-mem">3</text><text x="505" y="190" class="mid mono t-mem">3</text><text x="555" y="190" class="mid mono t-mem">3</text><text x="605" y="190" class="mid mono t-mem">3</text><text x="655" y="190" class="mid mono t-mem">3</text><text x="705" y="190" class="mid mono t-mem">3</text>
+    <path d="M430,20H730M430,50H730M430,80H730M430,110H730M430,140H730M430,170H730M430,200H730M430,20V200M455,20V200M480,20V200M505,20V200M530,20V200M555,20V200M580,20V200M605,20V200M630,20V200M655,20V200M680,20V200M705,20V200M730,20V200" class="grid"/>
+    <text x="442.5" y="40" class="mid mono small t-faint">0</text><text x="467.5" y="40" class="mid mono small t-faint">0</text><text x="492.5" y="40" class="mid mono small t-faint">0</text><text x="517.5" y="40" class="mid mono small t-faint">0</text><text x="542.5" y="40" class="mid mono small t-faint">0</text><text x="567.5" y="40" class="mid mono small t-faint">0</text><text x="592.5" y="40" class="mid mono small t-faint">0</text><text x="617.5" y="40" class="mid mono small t-faint">0</text><text x="642.5" y="40" class="mid mono small t-faint">0</text><text x="667.5" y="40" class="mid mono small t-faint">0</text><text x="692.5" y="40" class="mid mono small t-faint">0</text><text x="717.5" y="40" class="mid mono small t-faint">0</text>
+    <text x="442.5" y="70" class="mid mono small t-faint">0</text><text x="467.5" y="70" class="mid mono small t-faint">0</text><text x="492.5" y="70" class="mid mono small t-faint">0</text><text x="517.5" y="70" class="mid mono small t-faint">0</text><text x="542.5" y="70" class="mid mono small t-cpu">1</text><text x="567.5" y="70" class="mid mono small t-faint">0</text><text x="592.5" y="70" class="mid mono small t-faint">0</text><text x="617.5" y="70" class="mid mono small t-ok">2</text><text x="642.5" y="70" class="mid mono small t-faint">0</text><text x="667.5" y="70" class="mid mono small t-faint">0</text><text x="692.5" y="70" class="mid mono small t-faint">0</text><text x="717.5" y="70" class="mid mono small t-faint">0</text>
+    <text x="442.5" y="100" class="mid mono small t-faint">0</text><text x="467.5" y="100" class="mid mono small t-faint">0</text><text x="492.5" y="100" class="mid mono small t-cpu">1</text><text x="517.5" y="100" class="mid mono small t-cpu">1</text><text x="542.5" y="100" class="mid mono small t-cpu">1</text><text x="567.5" y="100" class="mid mono small t-cpu">1</text><text x="592.5" y="100" class="mid mono small t-ok">2</text><text x="617.5" y="100" class="mid mono small t-ok">2</text><text x="642.5" y="100" class="mid mono small t-ok">2</text><text x="667.5" y="100" class="mid mono small t-faint">0</text><text x="692.5" y="100" class="mid mono small t-faint">0</text><text x="717.5" y="100" class="mid mono small t-faint">0</text>
+    <text x="442.5" y="130" class="mid mono small t-faint">0</text><text x="467.5" y="130" class="mid mono small t-faint">0</text><text x="492.5" y="130" class="mid mono small t-cpu">1</text><text x="517.5" y="130" class="mid mono small t-cpu">1</text><text x="542.5" y="130" class="mid mono small t-cpu">1</text><text x="567.5" y="130" class="mid mono small t-cpu">1</text><text x="592.5" y="130" class="mid mono small t-cpu">1</text><text x="617.5" y="130" class="mid mono small t-ok">2</text><text x="642.5" y="130" class="mid mono small t-ok">2</text><text x="667.5" y="130" class="mid mono small t-faint">0</text><text x="692.5" y="130" class="mid mono small t-faint">0</text><text x="717.5" y="130" class="mid mono small t-faint">0</text>
+    <text x="442.5" y="160" class="mid mono small t-faint">0</text><text x="467.5" y="160" class="mid mono small t-faint">0</text><text x="492.5" y="160" class="mid mono small t-cpu">1</text><text x="517.5" y="160" class="mid mono small t-cpu">1</text><text x="542.5" y="160" class="mid mono small t-cpu">1</text><text x="567.5" y="160" class="mid mono small t-cpu">1</text><text x="592.5" y="160" class="mid mono small t-cpu">1</text><text x="617.5" y="160" class="mid mono small t-ok">2</text><text x="642.5" y="160" class="mid mono small t-faint">0</text><text x="667.5" y="160" class="mid mono small t-faint">0</text><text x="692.5" y="160" class="mid mono small t-faint">0</text><text x="717.5" y="160" class="mid mono small t-faint">0</text>
+    <text x="442.5" y="190" class="mid mono small t-mem">3</text><text x="467.5" y="190" class="mid mono small t-mem">3</text><text x="492.5" y="190" class="mid mono small t-mem">3</text><text x="517.5" y="190" class="mid mono small t-mem">3</text><text x="542.5" y="190" class="mid mono small t-mem">3</text><text x="567.5" y="190" class="mid mono small t-mem">3</text><text x="592.5" y="190" class="mid mono small t-mem">3</text><text x="617.5" y="190" class="mid mono small t-mem">3</text><text x="642.5" y="190" class="mid mono small t-mem">3</text><text x="667.5" y="190" class="mid mono small t-mem">3</text><text x="692.5" y="190" class="mid mono small t-mem">3</text><text x="717.5" y="190" class="mid mono small t-mem">3</text>
     <text x="580" y="214" class="mid small">the ID buffer: 1 house, 2 tree, 3 road, 0 sky</text>
   </svg>
   <figcaption>The depth test works as in the image: the nearest surface writes the pixel. So the answer is what the user sees, even where objects cross.</figcaption>
@@ -138,7 +145,7 @@
       <text x="18" y="26" class="small">the viewport starts at (−x, −y)</text>
     </svg>
     <h4>A shifted viewport</h4>
-    <p>Keep the view's whole viewport, W × H, but start it at (−x, −y). The rect's pixels land on a target the size of the rect, and the rasterizer clips the rest.</p>
+    <p>Keep the view's whole viewport, W × H, but start it at (−x, −y). The rect's pixels land on a target the size of the rect, and everything else is cut off.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="Two pixel grids, the view's and the target's, with the same sample point at the centre of each pixel. The shift is a whole number of pixels, so every sample is where the view's was.">
@@ -154,6 +161,16 @@
   </div>
 </div>
 
+<div class="legend">
+  <span><i class="box"></i>culled, not drawn</span>
+  <span><i class="gpu"></i>drawn by the pick</span>
+  <span><i class="mem"></i>drawn, and shown by a pixel of the rect</span>
+</div>
+
+<figure class="lab" data-lab="pick-frustum" data-title="Cut the frustum to the rect">
+  <figcaption>Move the rect along the row of 32 pixels and change its width. The view is 32 pixels wide and one high, seen from above.</figcaption>
+</figure>
+
 <p>The narrow frustum is the view's projection with a stretch in front of it. The rect covers x<sub>0</sub>…x<sub>1</sub> and y<sub>0</sub>…y<sub>1</sub> of normalized device coordinates; the stretch maps that range to −1…1, and the usual plane extraction (the rows of the matrix) gives the rect's planes:</p>
 
 <div class="formula">
@@ -167,10 +184,6 @@
     <dt>S, P, V</dt><dd>the stretch (the same for y), the projection, the view; the planes x′ ≥ −w, x′ ≤ w and the same for y bound the rect, and near and far stay the view's</dd>
   </dl>
 </div>
-
-<figure class="lab" data-lab="pick-frustum" data-title="Cut the frustum to the rect">
-  <figcaption>Move the rect along the row of pixels and change its width. Watch how few objects the narrow frustum keeps, and which one the centre pixel's ray meets first.</figcaption>
-</figure>
 
 <h2 id="pixel"><span class="n">4</span>What one pixel holds</h2>
 
@@ -189,7 +202,7 @@
     <rect x="400" y="78" width="160" height="30" class="mem"/><text x="480" y="98" class="mid small">z − camera (float)</text>
     <rect x="560" y="78" width="160" height="30" class="gpu"/><text x="640" y="98" class="mid small">normal: 2 × 16 bits</text>
     <path d="M80,124V132H720V124" class="arrow"/>
-    <text x="400" y="152" class="mid small">32 bytes a pixel: a 256 × 256 rect is 2 MiB, nothing next to a frame</text>
+    <text x="400" y="152" class="mid small">32 bytes a pixel: a 256 × 256 rect is 2 MiB</text>
   </svg>
   <figcaption>Integer formats are never blended or converted, so the bits that go in come out. A float target could change a value that is really a bit pattern; an integer one cannot.</figcaption>
 </figure>
@@ -204,7 +217,7 @@
       <text x="150" y="40" class="small">a float: short</text>
     </svg>
     <h4>Relative to the camera</h4>
-    <p>A float keeps 24 bits: 0.5 m at 6 000 km, 0.06 mm at 1 km. Written relative to the camera and added to its position in doubles, the point is exact anywhere.</p>
+    <p>A float keeps 24 bits: 0.5 m at 6 000 km, 0.06 mm at 1 km. Written relative to the camera and added to its position in doubles, the point is as good there as it is at the origin.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="A unit sphere folded onto an octahedron and then flat onto a square: two 16-bit numbers hold any direction.">
@@ -213,7 +226,7 @@
       <line x1="120" y1="65" x2="150" y2="40" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     </svg>
     <h4>Octahedral normal</h4>
-    <p>Fold the unit sphere onto an octahedron, then flat: two 16-bit numbers, a precision of about 0.005°.</p>
+    <p>Fold the unit sphere onto an octahedron, then flat: two 16-bit numbers. The direction is at most 0.004° off.</p>
   </div>
   <div class="vcard">
     <svg viewBox="0 0 240 130" role="img" aria-label="An id that is reused: object 5 is destroyed and a new object gets its slot. The pick names the old object with its old generation, which is now dead.">
@@ -244,7 +257,7 @@
     <text x="570" y="106" class="mid small">fence F passed</text>
     <text x="380" y="140" class="mid small">no wait: the CPU never stops for the GPU</text>
   </svg>
-  <figcaption>Hover asks every frame and shows the newest answer that is in: it lags the mouse by two frames, which the eye does not notice.</figcaption>
+  <figcaption>Hover asks every frame and shows the newest answer that is in: it lags the mouse by about two frames.</figcaption>
 </figure>
 
 <p>A pick of a few pixels around the pointer is also how a tool measures between points of a scan: <a href="measuring.html#click">Measuring in a scan</a>.</p>
@@ -272,7 +285,7 @@
       <rect x="130" y="40" width="70" height="60" class="solid"/>
       <rect x="60" y="20" width="60" height="96" class="gpu o-25"/>
       <line x1="20" y1="66" x2="128" y2="66" class="arrow hot" marker-end="url(#ah-hot)"/>
-      <text x="90" y="128" class="mid small">alpha 0.3</text>
+      <text x="24" y="58" class="small t-hot">ray</text><text x="126" y="28" class="small">alpha 0.3</text>
     </svg>
     <h4>See-through</h4>
     <p>No blending in an id. A see-through surface is picked where its alpha reaches a threshold: an editor sets it low to select glass, a game high to aim through it. Drawn in the image's blend order without writing depth, the one shown on top writes last.</p>
@@ -289,40 +302,202 @@
   </div>
 </div>
 
-<p>Kinds the user wants to look through, such as labels over a map or every object but the ground, are best left out in the vertex stage: their triangles collapse and draw nothing, at no cost.</p>
+<p>Kinds the user wants to look through, such as labels over a map or every object but the ground, are best left out in the vertex stage: their triangles are moved outside the view, so they reach no pixel.</p>
 
 <h2 id="rect"><span class="n">7</span>A rect: many pixels, one list</h2>
 
 <p>A pick of a rect, say 7 × 7 pixels around the mouse to catch a thin line, gives up to 49 answers. Group the pixels by what they show, and order the groups by the pixel nearest the rect's centre, then by distance from the camera.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 190" role="img" aria-label="A 7 by 7 rect over a thin road crossing a field. The pixels group into the road, 9 pixels, its nearest pixel one away from the centre, and the field, 40 pixels, under the centre itself. Sorted by the distance of the nearest pixel, the field comes first; a hover that wants the road picks with a rule of its own, or skips the ground.">
-    <path d="M40,20H250M40,50H250M40,80H250M40,110H250M40,140H250M40,170H250M40,20V170M70,20V170M100,20V170M130,20V170M160,20V170M190,20V170M220,20V170M250,20V170" class="grid"/>
-    <rect x="40" y="20" width="210" height="150" class="ok o-25"/>
-    <polygon points="40,140 250,50 250,80 40,170" class="mem o-75"/>
-    <circle cx="145" cy="95" r="6" class="hot"/>
-    <text x="145" y="186" class="mid small">the rect and its centre</text>
-    <line x1="270" y1="95" x2="330" y2="95" class="arrow" marker-end="url(#ah)"/>
-    <text x="300" y="86" class="mid small">group</text>
-    <rect x="340" y="40" width="390" height="40" rx="6" class="ok o-50"/><text x="356" y="65" class="small">1. the field: 40 pixels, nearest at the centre (0 px)</text>
-    <rect x="340" y="100" width="390" height="40" rx="6" class="mem"/><text x="356" y="125" class="small">2. the road: 9 pixels, nearest 1 px from the centre</text>
+  <svg viewBox="0 0 760 190" role="img" aria-label="A 7 by 7 rect over a thin road crossing a field. The pixels group into the road, 7 pixels, its nearest pixel one below the centre, and the field, 42 pixels, under the centre itself. Sorted by the distance of the nearest pixel, the field comes first.">
+    <rect x="40" y="16" width="140" height="140" class="ok o-25"/>
+    <rect x="40" y="116" width="20" height="20" class="mem o-50"/><rect x="60" y="116" width="20" height="20" class="mem o-50"/><rect x="80" y="96" width="20" height="20" class="mem o-50"/><rect x="100" y="96" width="20" height="20" class="mem o-50"/><rect x="120" y="96" width="20" height="20" class="mem o-50"/><rect x="140" y="76" width="20" height="20" class="mem o-50"/><rect x="160" y="76" width="20" height="20" class="mem o-50"/>
+    <path d="M40,16H180M40,36H180M40,56H180M40,76H180M40,96H180M40,116H180M40,136H180M40,156H180M40,16V156M60,16V156M80,16V156M100,16V156M120,16V156M140,16V156M160,16V156M180,16V156" class="grid"/>
+    <polygon points="40,117 180,75 180,95 40,137" class="ghost"/>
+    <circle cx="110" cy="86" r="5" class="hot"/>
+    <text x="110" y="178" class="mid small">7 × 7 pixels and the centre</text>
+    <line x1="230" y1="90" x2="320" y2="90" class="arrow" marker-end="url(#ah)"/>
+    <text x="275" y="80" class="mid small">group</text>
+    <rect x="340" y="40" width="390" height="40" rx="6" class="ok o-50"/><text x="356" y="65" class="small">1. the field: 42 pixels, nearest at the centre (0 px)</text>
+    <rect x="340" y="100" width="390" height="40" rx="6" class="mem"/><text x="356" y="125" class="small">2. the road: 7 pixels, nearest 1 px from the centre</text>
     <text x="535" y="166" class="mid small">each group keeps its nearest pixel's point and normal</text>
   </svg>
-  <figcaption>Hover takes the first group; a box selection takes all of them. The pixel count says how much of the rect each one covers.</figcaption>
+  <figcaption>A click takes the first group, and a box selection takes all of them. A click that wants the road takes the first group <b>of that kind</b>, or the pick leaves the ground out.</figcaption>
 </figure>
 
-<h2 id="pitfalls"><span class="n">8</span>Pitfalls</h2>
+<h2 id="example"><span class="n">8</span>Worked example: three pixels to a point in the world</h2>
 
-<dl class="pitfalls">
-  <div><dt>The pick names the wrong object at an edge</dt><dd>The image was jittered (TAA) or multisampled, and the ID draw was not. Pick at the pixel's centre without jitter, and accept that an edge pixel belongs to one surface.</dd></div>
-  <div><dt>Thin lines are hard to hit</dt><dd>A one-pixel line is missed by a one-pixel pick most of the time. Pick a small rect (5 × 5, 7 × 7) and take the nearest group of the kind you want.</dd></div>
-  <div><dt>The position jumps in steps far from the origin</dt><dd>The point was written in world coordinates as floats. Write it relative to the camera and add the camera's position in doubles.</dd></div>
-  <div><dt>The frame stalls when the user clicks</dt><dd>The answer was read in the frame that asked, so the CPU waited for the GPU. Read it two frames later, when it is ready.</dd></div>
-  <div><dt>A deleted object comes back from a click</dt><dd>The id was a bare slot, reused by a new object. Keep a generation with it, and map it with the table the frame drew with.</dd></div>
-  <div><dt>The pick costs a frame</dt><dd>The ID buffer covered the whole screen, or drew every visible object. Cull with the rect's frustum and draw into a rect-sized target.</dd></div>
-</dl>
+<p>These are the start values of <a href="#small">the lab</a>: a row of 32 pixels, half the view's width is 0.62 at distance 1, and the rect covers pixels 14, 15 and 16.</p>
 
-<h2 id="in-rasm"><span class="n">9</span>In RASM</h2>
+<div class="stepper">
+  <div class="step">
+    <h4>1. The rect becomes a stretch</h4>
+    <svg viewBox="0 0 760 170" role="img" aria-label="Pixels 14 to 16 of 32 cover NDC minus 0.125 to 0.0625. The stretch with s = 10.67 and t = 0.333 maps that range to minus 1 to 1.">
+      <text x="20" y="28" class="mono">x0 = 2 · 14 / 32 − 1 = −0.125</text>
+      <text x="380" y="28" class="mono">x1 = 2 · 17 / 32 − 1 = 0.0625</text>
+      <text x="20" y="52" class="mono">s = 2 / 0.1875 = 10.67</text>
+      <text x="380" y="52" class="mono">t = −(0.0625 − 0.125) / 0.1875 = 0.333</text>
+      <line x1="40" y1="90" x2="680" y2="90" class="surface"/>
+      <rect x="320" y="82" width="60" height="16" class="mem"/>
+      <text x="40" y="78" class="mid small">−1</text><text x="680" y="78" class="mid small">1</text>
+      <line x1="320" y1="98" x2="40" y2="136" class="dashed"/><line x1="380" y1="98" x2="680" y2="136" class="dashed"/>
+      <rect x="40" y="136" width="640" height="14" class="mem"/>
+      <text x="40" y="166" class="mid small">−1</text><text x="680" y="166" class="mid small">1</text>
+      <text x="360" y="166" class="mid small">after the stretch</text>
+    </svg>
+    <p>Pixel 16 is the last one, so the right edge is the left edge of pixel 17. Check: −0.125 · 10.67 + 0.333 = −1, and 0.0625 · 10.67 + 0.333 = 1.</p>
+  </div>
+  <div class="step">
+    <h4>2. Which objects are drawn</h4>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Object</th><th>NDC x of its centre</th><th>After the stretch</th><th>Result</th></tr>
+      <tr><td>3</td><td>−0.050</td><td>−0.20</td><td>inside: drawn</td></tr>
+      <tr><td>5</td><td>0.061</td><td>0.98</td><td>inside: drawn</td></tr>
+      <tr><td>20</td><td>0.066</td><td>1.04</td><td>centre outside, but its radius reaches in: drawn</td></tr>
+      <tr><td>4</td><td>−0.581</td><td>−5.86</td><td>8 m outside, radius 1.4 m: culled</td></tr>
+    </table>
+    </div>
+    <p>Of 20 objects, 6 are drawn: 2, 3, 5, 13, 17 and 20.</p>
+  </div>
+  <div class="step">
+    <h4>3. What the three pixels hold</h4>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Pixel</th><th>Nearest object</th><th>Distance</th></tr>
+      <tr><td>14</td><td>3</td><td>39.2 m</td></tr>
+      <tr><td>15, the centre</td><td>3</td><td>38.9 m</td></tr>
+      <tr><td>16</td><td>5</td><td>28.0 m</td></tr>
+    </table>
+    </div>
+    <p>The other four are drawn too, but no pixel shows them. They are behind object 3 or 5, or they miss the pixels' centres.</p>
+  </div>
+  <div class="step">
+    <h4>4. The list</h4>
+    <div class="table-wrap">
+    <table>
+      <tr><th>Place</th><th>Object</th><th>Pixels</th><th>Nearest pixel to the centre</th></tr>
+      <tr><td>1</td><td>3</td><td>2</td><td>0 px</td></tr>
+      <tr><td>2</td><td>5</td><td>1</td><td>1 px</td></tr>
+    </table>
+    </div>
+    <p>Object 5 is nearer to the camera, but object 3 is first: the user pointed at the centre. The distance from the camera only decides when two groups are equally near the centre.</p>
+  </div>
+  <div class="step">
+    <h4>5. From the pixel to the world</h4>
+    <svg viewBox="0 0 760 150" role="img" aria-label="The hit is 0.753 meters to the left and 38.884 meters ahead of the camera. The camera's x is 6371000.3. In doubles the hit's x is 6370999.547; as a float it would be 6370999.5.">
+      <text x="20" y="28" class="mono">hit − camera</text><text x="170" y="28" class="mono">(−0.753, 0, −38.884)</text>
+      <text x="20" y="52" class="mono">camera x</text><text x="170" y="52" class="mono">6 371 000.300</text>
+      <text x="20" y="84" class="mono t-ok">sum in doubles</text><text x="170" y="84" class="mono t-ok">6 370 999.547</text>
+      <text x="20" y="108" class="mono t-bad">world x as float</text><text x="170" y="108" class="mono t-bad">6 370 999.5</text>
+      <text x="330" y="84" class="small t-ok">right</text>
+      <text x="330" y="108" class="small t-bad">47 mm off: here floats are 0.5 m apart</text>
+      <text x="20" y="138" class="small">x is to the right, and the camera looks along −z</text>
+    </svg>
+    <p>The shader writes the first line, small numbers that a float holds well. The CPU adds the camera's position in doubles.</p>
+  </div>
+</div>
+
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A thin line passes one pixel below the pixel that was picked.">
+      <path d="M50,15H190M50,40H190M50,65H190M50,90H190M50,115H190M65,10V120M90,10V120M115,10V120M140,10V120M165,10V120" class="grid"/>
+      <line x1="50" y1="92" x2="190" y2="72" class="arrow cpu thick"/>
+      <rect x="115" y="40" width="25" height="25" class="bad o-50"/>
+      <circle cx="127" cy="52" r="4" class="bad"/>
+      <text x="150" y="56" class="small t-bad">1 × 1: missed</text>
+    </svg>
+    <h4>Thin lines are hard to hit</h4>
+    <p>A pick of one pixel misses a line of one pixel most of the time.</p>
+    <p class="cost"><b>Fix:</b> pick 7 × 7 pixels, and take the first group of the kind you want (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The true point lies between two points that a float can hold; the position snaps to one of them.">
+      <line x1="20" y1="80" x2="220" y2="80" class="surface"/>
+      <path d="M40,72V88M100,72V88M160,72V88M220,72V88" class="dashed"/>
+      <circle cx="84" cy="80" r="5" class="ok"/>
+      <circle cx="100" cy="80" r="6" class="bad"/>
+      <text x="80" y="58" class="mid small t-ok">the hit</text>
+      <text x="136" y="68" class="mid small t-bad">the answer</text>
+      <text x="130" y="110" class="mid small">floats: 0.5 m apart</text>
+    </svg>
+    <h4>The point jumps in steps far from the origin</h4>
+    <p>The shader wrote a world position, and a float has too few digits for it.</p>
+    <p class="cost"><b>Fix:</b> write it relative to the camera, and add the camera in doubles (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The CPU asks, then waits in red until the GPU has finished the frame.">
+      <text x="8" y="44" class="small t-cpu">CPU</text><text x="8" y="94" class="small t-gpu">GPU</text>
+      <rect x="40" y="28" width="50" height="24" class="cpu"/>
+      <rect x="92" y="28" width="96" height="24" class="bad"/><text x="140" y="44" class="mid small">waits</text>
+      <rect x="190" y="28" width="40" height="24" class="cpu"/>
+      <rect x="92" y="78" width="96" height="24" class="gpu"/><text x="140" y="94" class="mid small">frame</text>
+    </svg>
+    <h4>A click makes the picture stutter</h4>
+    <p>The program read the answer in the frame that asked, so the CPU waited for the GPU.</p>
+    <p class="cost"><b>Fix:</b> go on, and read it when that frame's fence has passed (section 5).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Slot 5 held a tree when the pick was drawn, and holds a car when the answer is read. The bare number 5 now names the car.">
+      <text x="60" y="22" class="mid small">pick drawn</text><text x="180" y="22" class="mid small">answer read</text>
+      <rect x="20" y="32" width="80" height="34" class="ok"/><text x="60" y="53" class="mid small">slot 5: tree</text>
+      <rect x="140" y="32" width="80" height="34" class="bad"/><text x="180" y="53" class="mid small">slot 5: car</text>
+      <line x1="60" y1="66" x2="60" y2="104" class="dashed"/>
+      <line x1="60" y1="104" x2="180" y2="104" class="arrow bad"/>
+      <line x1="180" y1="104" x2="180" y2="70" class="arrow bad" marker-end="url(#ah-bad)"/>
+      <text x="120" y="122" class="mid small t-bad">"5" now means the car</text>
+    </svg>
+    <h4>The click selects another object</h4>
+    <p>The object was deleted before the answer came, and a new one got its slot.</p>
+    <p class="cost"><b>Fix:</b> keep a generation with the slot (section 4).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A whole screen of ids is drawn, for one pixel that is read.">
+      <rect x="30" y="14" width="180" height="96" class="bad o-50"/>
+      <path d="M30,38H210M30,62H210M30,86H210M66,14V110M102,14V110M138,14V110M174,14V110" class="grid"/>
+      <rect x="117" y="56" width="6" height="6" class="ok"/>
+      <text x="120" y="126" class="mid small">all drawn, one pixel read</text>
+    </svg>
+    <h4>A pick costs as much as a frame</h4>
+    <p>The ID buffer covers the whole view, and every visible object is drawn into it.</p>
+    <p class="cost"><b>Fix:</b> cull with the rect's frustum, and draw into a target of the rect's size (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="One pixel on an edge between two surfaces. The sample moves a little each frame, so it falls on one surface, then on the other.">
+      <rect x="70" y="15" width="100" height="100" class="box"/>
+      <polygon points="70,115 170,15 170,115" class="mem o-50"/>
+      <circle cx="108" cy="56" r="5" class="bad"/><circle cx="132" cy="74" r="5" class="bad"/>
+      <text x="62" y="50" class="end small t-bad">frame 1</text>
+      <text x="178" y="80" class="small t-bad">frame 2</text>
+    </svg>
+    <h4>The highlight flickers at an edge</h4>
+    <p>The ID draw uses the jitter of TAA, so its sample moves every frame.</p>
+    <p class="cost"><b>Fix:</b> draw ids without jitter, at the pixel's centre (section 6).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>The narrow frustum drew 6 objects, but the list has 2. Is that a mistake?</summary>
+  <p>No. The cull asks "can this object touch the rect's frustum?", and the pixels ask "who is nearest at my centre?". An object can be behind another one, or its sphere can touch the frustum while no pixel centre hits it. The list has only what the pixels show.</p>
+</details>
+
+<details class="quiz">
+  <summary>A road is one pixel wide. The user points one pixel beside it. The program picks 7 × 7 pixels and takes the first group. What does it select, and what should it do?</summary>
+  <p>It selects the ground: the centre pixel shows ground, so that group is first. The larger rect only brings the road into the list. The program must look for the first group that is a road, or leave the ground out of the pick.</p>
+</details>
+
+<details class="quiz">
+  <summary>The user clicks, and the answer comes two frames later. In between, the program deletes the object, and a new one gets its slot. What does a pick with a bare slot number say, and what does one with a generation say?</summary>
+  <p>The bare number names the new object, which the user never clicked. With a generation the answer names the old object. The program sees that it is dead, and selects nothing.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p><code>Renderer::pick</code> takes a view of <code>Renderer::render(views, count)</code>, or a scene, camera and render target of the application's own graph, and a <code>PickDesc</code>: the rect in the view's pixels (<code>ViewPixels</code>, at most <code>MAX_PICK_SIZE</code> on each side), <code>minAlpha</code> and the <code>skip</code> mask. It returns a <code>PickHandle</code>. The next <code>endFrame</code> records it, <code>isPickReady</code> says when the answer is in, and <code>takePick</code> fills an array of <code>PickHit</code>s. Nothing runs while nobody picks: no pass, no barrier, no memory.</p>
 
@@ -353,19 +528,16 @@
 
 <div class="table-wrap">
 <table>
-  <tr><th>This page</th><th>RASM</th></tr>
-  <tr><td>A narrow frustum</td><td><code>getPickClipMatrix</code> stretches the rect to −1…1; <code>getFrustumPlanes</code> of it times the view's unjittered projection and view gives the planes. The cull is <code>countMain</code> and <code>writeMain</code> of <code>shaders/passes/cull.slang</code> with <code>hizLevelCount</code> 0 and no meshlets: frustum only, the view's LODs and vector padding.</td></tr>
-  <tr><td>A shifted viewport</td><td>The viewport is (column − x, −y, W, H) on the slot's targets, the scissor the pick's column. Up to <code>MAX_FRAME_PICKS</code> picks a frame sit side by side in one row up to <code>MAX_PICK_ROW_WIDTH</code> pixels; the others wait a frame.</td></tr>
-  <tr><td>The same vertex code</td><td><code>shaders/passes/rasm.slang</code> compiled with <code>RASM_PICK</code>: <code>vertMain</code> as the image's, <code>pickMain</code> instead of <code>fragMain</code>, one pipeline per alpha mode, made on the first pick (<code>P31</code>), or in the first frame of an orbit camera, whose <a href="camera-controllers.html#zoom-at-point">pans and zooms</a> pick.</td></tr>
-  <tr><td>Two integer texels</td><td><code>R32G32B32A32_UINT</code> ids (instance row + 1, feature id, <code>PICK_HIT_*</code> flags, the material row) and positions (render-space float bits, <code>packPickNormal</code>), with a <code>D32_SFLOAT</code> depth.</td></tr>
-  <tr><td>Relative to the camera</td><td>The view's render space (<a href="large-world-precision.html">Large worlds</a>); <code>toWorldPosition</code> with the view's origin of that frame. A vector feature writes its own point under the pixel without its depth bias, so an overlay or a label gives the ground under it.</td></tr>
-  <tr><td>Ids that outlive the frame</td><td>The GPU writes the instance row. <code>InstanceOwners</code> keeps, per frame slot, which entity's sub-mesh each row holds as that slot's table does; <code>readPicks</code> maps the rows before the slot's next sync, so a destroyed entity's row reused at once still names the old <code>EntityHandle</code>, which <code>Renderer::isAlive</code> then calls dead.</td></tr>
-  <tr><td>See-through and cut-outs</td><td><code>MASK</code> cuts at the material's cutoff; <code>BLEND</code> meshes and every vector feature (lines, points, polygons, labels) are picked where their alpha as drawn reaches <code>PickDesc::minAlpha</code> (0.5 by default, a line's drawn edge; 1/255 steps, rounded down). The blend run is sorted as the view sorts it (draw order, then back to front: <code>recordBlendSort</code> on the pick's SceneData) and drawn last without writing depth, so the feature the view shows on top writes the pixel last. Overlays stay on top, as on screen.</td></tr>
-  <tr><td>Weighted and additive</td><td>Their runs are not sorted, so their pick pipeline (<code>rasmPickBlend</code> shaders) writes depth: the nearest surface whose alpha is at least <code>PickDesc::minAlpha</code> is hit, under the sorted ones in front. A weighted glyph tests its alpha too (<a href="weighted-oit.html">weighted blended transparency</a>).</td></tr>
-  <tr><td>Kinds to look through</td><td><code>PICK_SKIP_MESHES</code>, <code>PICK_SKIP_BLEND</code>, <code>PICK_SKIP_TERRAIN</code>, <code>PICK_SKIP_VECTORS</code>, <code>PICK_SKIP_LABELS</code>, <code>PICK_SKIP_OVERLAYS</code>, <code>PICK_SKIP_POINTS</code>, <code>PICK_SKIP_GLYPHS</code>: their triangles collapse in the vertex stage.</td></tr>
-  <tr><td>Instances of one draw</td><td>A glyph is an instance of its shape, so the row names only its chunk: the glyph's index goes in the feature (<code>PICK_HIT_GLYPH</code>), the index in the arrays it was built from. A view that drew glyphs culls them again through the rect into the pick slot's own glyph buffer (<code>PickSlot::glyphCull</code>) and draws them with <code>rasm.slang</code> compiled with <code>RASM_PICK</code> and <code>RASM_GLYPHS</code> (<a href="instanced-glyphs.html#picking">Instanced glyphs</a>).</td></tr>
-  <tr><td>A rect, grouped</td><td><code>groupPickSamples</code>: a <code>PickHit</code> per (row, feature) with its pixel count and its pixel nearest the centre, then nearest the camera.</td></tr>
-  <tr><td>No allocation, no stall</td><td>Requests, their hit vectors and the scratch keep their capacity, so a hover pick every frame allocates nothing (the image tests count it). <code>takePick</code> waits only when called before the frame is done.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Narrow frustum</td><td><code>getPickClipMatrix</code> is the stretch, and <code>getFrustumPlanes</code> gives the planes. The cull is the view's own (<code>shaders/passes/cull.slang</code>), without occlusion culling and meshlets.</td></tr>
+  <tr><td>Small target</td><td>Up to <code>MAX_FRAME_PICKS</code> (8) picks a frame lie side by side in one row, at most <code>MAX_PICK_ROW_WIDTH</code> (2048) pixels wide. The others wait a frame.</td></tr>
+  <tr><td>Same vertex code</td><td><code>shaders/passes/rasm.slang</code> compiled with <code>RASM_PICK</code>: <code>vertMain</code> as in the image, <code>pickMain</code> instead of <code>fragMain</code>. The pipelines are made at the first pick, or in the first frame of an orbit camera, whose <a href="camera-controllers.html#zoom-at-point">pans and zooms</a> pick.</td></tr>
+  <tr><td>Position</td><td>In the view's render space (<a href="large-world-precision.html">Large worlds</a>); <code>toWorldPosition</code> adds the view's origin of that frame. An overlay or a label gives the ground under it.</td></tr>
+  <tr><td>Ids that outlive the frame</td><td>The GPU writes the instance row. <code>InstanceOwners</code> keeps which entity each row held in each frame slot, so <code>readPicks</code> names the old <code>EntityHandle</code>, and <code>Renderer::isAlive</code> then says it is dead.</td></tr>
+  <tr><td>See-through</td><td><code>BLEND</code> meshes and vector features are picked where their alpha reaches <code>PickDesc::minAlpha</code>, 0.5 by default. They are sorted as in the view, so the one on top writes last. Weighted and additive surfaces are not sorted: their pick writes depth, and the nearest one wins (<a href="weighted-oit.html">Weighted blended transparency</a>).</td></tr>
+  <tr><td>Kinds to look through</td><td><code>PickDesc::skip</code>: <code>PICK_SKIP_MESHES</code>, <code>PICK_SKIP_BLEND</code>, <code>PICK_SKIP_TERRAIN</code>, <code>PICK_SKIP_VECTORS</code>, <code>PICK_SKIP_LABELS</code>, <code>PICK_SKIP_OVERLAYS</code>, <code>PICK_SKIP_POINTS</code>, <code>PICK_SKIP_GLYPHS</code>.</td></tr>
+  <tr><td>Points and glyphs</td><td>One draw holds many of them, so <code>PickHit::feature</code> is the index of the point or glyph in the arrays it was made from (<a href="instanced-glyphs.html#picking">Instanced glyphs</a>).</td></tr>
+  <tr><td>The list</td><td><code>groupPickSamples</code>: one <code>PickHit</code> per sub-mesh or feature. A pick every frame allocates nothing, and <code>takePick</code> waits only when it is called before the frame is done.</td></tr>
 </table>
 </div>
 
@@ -396,9 +568,10 @@
 
 <h3>Further reading</h3>
 <ul>
-  <li>Vulkan specification, "Viewport": the viewport's bounds range, which allows a negative origin.</li>
-  <li>Cigolle et al., "A Survey of Efficient Representations for Independent Unit Vectors" (octahedral normals).</li>
-  <li><a href="frustum-culling.html">Frustum culling</a>, <a href="headless-readback.html">Headless rendering and readback</a>, <a href="large-world-precision.html">Large worlds</a>, <a href="generational-handles.html">Generational handles</a>.</li>
+  <li>WebGL Fundamentals, <a href="https://webglfundamentals.org/webgl/lessons/webgl-picking.html">Picking</a>: ids in a texture, then a frustum for the one pixel under the mouse, with code you can run.</li>
+  <li>Zina Cigolle and others, <a href="https://jcgt.org/published/0003/02/01/">A Survey of Efficient Representations for Independent Unit Vectors</a>, JCGT 2014: the octahedral normal and its error.</li>
+  <li>Vulkan specification, <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VkPhysicalDeviceLimits.html">VkPhysicalDeviceLimits</a>: <samp>viewportBoundsRange</samp>, which allows a viewport that starts at a negative place.</li>
+  <li>Here: <a href="headless-readback.html">Headless rendering and readback</a>, <a href="generational-handles.html">Generational handles</a>, <a href="frames-in-flight.html">Frames in flight</a>.</li>
 </ul>
 
 </main>

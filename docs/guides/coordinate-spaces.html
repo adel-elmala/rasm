@@ -35,6 +35,11 @@
 <h1>Coordinate spaces and the view matrix</h1>
 <p class="lead">A vertex is stored in its mesh's own coordinates. Before it becomes a pixel, it passes through five more coordinate systems. Each step is one matrix or one simple formula. This page explains every space, which way its axes point, and how the camera's view matrix is built. The <a href="#in-rasm">last part</a> shows how RASM does it.</p>
 
+<div class="before">
+  <p><b>This page answers</b> How does a point in a mesh file become a pixel on the screen, and which way do the axes point on the way?</p>
+  <p><b>Read first</b> Nothing, if you know what a vector and a matrix are, and that a vertex shader runs once for each vertex. If shaders are new to you, start with <a href="graphics-apis-rhi.html">Graphics APIs</a>.</p>
+</div>
+
 <div class="tldr">
   <h3>In short</h3>
   <ul>
@@ -43,7 +48,7 @@
     <li>The model matrix is <var>T</var> · <var>R</var> · <var>S</var>: scale first, then rotate, then move.</li>
     <li>The <b>view matrix</b> is the inverse of the camera's own world matrix. For a camera without scale it is <var>R</var><sup>T</sup> · translate(−eye).</li>
     <li>A <b>quaternion</b> stores a rotation in 4 numbers. Its inverse is its conjugate, and it blends smoothly (slerp).</li>
-    <li>Vulkan's clip space has <b>Y down</b>; OpenGL, Direct3D and Metal have Y up. Engines fix this with a <b>negative viewport height</b> or a flip in the projection.</li>
+    <li>Vulkan's clip space has <b>Y down</b>; OpenGL, Direct3D, Metal and WebGPU have Y up. Engines fix this with a <b>negative viewport height</b> or a flip in the projection.</li>
   </ul>
 </div>
 
@@ -271,11 +276,7 @@
 
 <h2 id="model"><span class="n">3</span>Object to world: the model matrix</h2>
 
-<p>An object is placed in the world with three parts: a <b>scale</b> <var>S</var>, a <b>rotation</b> <var>R</var> and a <b>translation</b> <var>T</var>. With column vectors (the convention of OpenGL, glm and most math books), a point is transformed as <var>p</var>′ = <var>M</var> · <var>p</var>, and the model matrix is</p>
-
-<pre><code class="lang-text">M = T · R · S        p_world = T · (R · (S · p_object))</code></pre>
-
-<p>Read it from right to left: the matrix next to the point acts first. So the object is scaled around its own pivot, then turned, then moved. The order matters:</p>
+<p>An object is placed in the world with three parts: a <b>scale</b> <var>S</var>, a <b>rotation</b> <var>R</var> and a <b>translation</b> <var>T</var>. With column vectors (the convention of OpenGL, glm and most math books), a point is transformed as <var>p</var>′ = <var>M</var> · <var>p</var>. The object is scaled around its own pivot, then turned, then moved:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 240" role="img" aria-label="An arrow shape in object space pointing along plus X. Scaled by 2 along X it becomes longer. Rotated by 90 degrees it points up along plus Y. Translated by (2, 0.5) it moves to the right and up.">
@@ -309,6 +310,10 @@
   </svg>
   <figcaption>Seen along the Z axis, 25 pixels per unit. Scale first: if the rotation came first, scaling X would stretch the turned arrow sideways instead of along its length.</figcaption>
 </figure>
+
+<p>The three steps multiply into one matrix. Read it from right to left: the matrix next to the point acts first.</p>
+
+<pre><code class="lang-text">M = T · R · S        p_world = T · (R · (S · p_object))</code></pre>
 
 <p>Swap the rotation and the translation, and the object lands somewhere else:</p>
 
@@ -432,9 +437,7 @@
 
 <h2 id="quaternions"><span class="n">4</span>Storing a rotation: quaternions</h2>
 
-<p>A rotation can be stored in several ways. Games most often use a <b>unit quaternion</b>: four numbers (<var>w</var>, <var>x</var>, <var>y</var>, <var>z</var>) with length 1. A rotation by the angle <var>θ</var> around the unit axis <var>a</var> is</p>
-
-<pre><code class="lang-text">q = ( cos(θ/2),  sin(θ/2) · a )        rotate a vector:  v' = q · v · q*</code></pre>
+<p>A rotation can be stored in several ways. Games most often use a <b>unit quaternion</b>: four numbers (<var>w</var>, <var>x</var>, <var>y</var>, <var>z</var>) with length 1. They hold an axis <var>a</var> of length 1 and an angle <var>θ</var> around it:</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 220" role="img" aria-label="Left: a unit axis a and a vector v that turns around it by the angle theta, sweeping a cone. Right: the four numbers of the quaternion: w is cos of half theta; x, y and z are sin of half theta times the three parts of the axis.">
@@ -460,6 +463,8 @@
   </svg>
   <figcaption>The half angle is not a typo: <var>q</var> · <var>v</var> · <var>q</var>* applies <var>q</var> twice, once on each side.</figcaption>
 </figure>
+
+<pre><code class="lang-text">q = ( cos(θ/2),  sin(θ/2) · a )        rotate a vector:  v' = q · v · q*</code></pre>
 
 <p>Why a quaternion: 4 numbers, and no special angles where it breaks.</p>
 
@@ -572,11 +577,7 @@
 
 <h2 id="view"><span class="n">5</span>The view matrix</h2>
 
-<p>A camera is an object like any other. It has a position <var>eye</var> and a rotation <var>R</var>, so it has a world matrix <var>C</var> = <var>T</var>(<var>eye</var>) · <var>R</var>. That matrix takes points from the camera's space to the world. Rendering needs the opposite: points from the world into the camera's space. So the <b>view matrix</b> is the inverse:</p>
-
-<pre><code class="lang-text">V = C⁻¹ = (T · R)⁻¹ = R⁻¹ · T⁻¹ = Rᵀ · T(−eye)</code></pre>
-
-<p>Two facts make this cheap. The inverse of a translation is the translation by the negative vector. The inverse of a rotation matrix is its transpose (for a quaternion: its conjugate). No general 4×4 inverse is needed.</p>
+<p>A camera is an object like any other. It has a position <var>eye</var> and a rotation <var>R</var>, so it has a world matrix <var>C</var> = <var>T</var>(<var>eye</var>) · <var>R</var>. That matrix takes points from the camera's space to the world. Rendering needs the opposite: points from the world into the camera's space. So the <b>view matrix</b> <var>V</var> is the inverse of <var>C</var>.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 300" role="img" aria-label="Top view. Left: in world space the camera is at (5, 0, 0) and looks along minus X toward the origin; an object is at (0, 0, minus 3). Right: in view space the camera is at the origin and looks up the page along minus Z; the same object is at (3, 0, minus 5), to the right and 5 units ahead.">
@@ -616,6 +617,10 @@
   </svg>
   <figcaption>The view matrix does not move the camera. It moves the whole world, so that the camera ends up at the origin, looking down −Z. 22 pixels per unit.</figcaption>
 </figure>
+
+<pre><code class="lang-text">V = C⁻¹ = (T · R)⁻¹ = R⁻¹ · T⁻¹ = Rᵀ · T(−eye)</code></pre>
+
+<p>Two facts make this cheap. The inverse of a translation is the translation by the negative vector. The inverse of a rotation matrix is its transpose (for a quaternion: its conjugate). No general 4×4 inverse is needed.</p>
 
 <h3>Building it with lookAt</h3>
 
@@ -668,18 +673,12 @@ V  =  |  u.x   u.y   u.z   −u·eye |
 </div>
 
 <figure class="lab" data-lab="world-to-view" data-title="Move the camera, watch the numbers">
-  <figcaption>Drag the camera around the point: the point never moves in the world, but it moves in view space. Then turn the camera away until the point leaves the image, and put the point behind the camera.</figcaption>
+  <figcaption>Drag the two orange handles, or focus one and use the arrow keys. The point never moves in the world, but it moves in view space. The start state is the <a href="#example">worked example</a>.</figcaption>
 </figure>
 
 <h2 id="clip-ndc"><span class="n">6</span>Clip space, NDC and pixels</h2>
 
 <p>The projection matrix turns view space into clip space. Its main job is to put the distance in front of the camera into <var>w</var>, so that the GPU can divide by it: far things get smaller. The details are in <a href="projection-depth.html">Projection and reversed-Z depth</a>. Here we only need the last two steps, which the GPU does after the vertex shader:</p>
-
-<pre><code class="lang-text">NDC:     (x_n, y_n, z_n) = (x_c, y_c, z_c) / w_c
-
-pixels:  x_p = vx + (x_n + 1) / 2 · width
-         y_p = vy + (y_n + 1) / 2 · height        (the API's own y direction)
-         depth = minDepth + z_n · (maxDepth − minDepth)</code></pre>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 230" role="img" aria-label="Left: the NDC square from minus 1 to 1 with a point in it. Middle: the framebuffer with the viewport rectangle inside it; the point lands at the same relative place inside the viewport. Right: four pixels enlarged. Pixel corners are at whole numbers, pixel centers at half numbers: the first center is (0.5, 0.5).">
@@ -716,6 +715,13 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
   <figcaption>The viewport rectangle (<var>vx</var>, <var>vy</var>, <var>width</var>, <var>height</var>) and the depth range come from the application. Pixel centers sit at half-integers: the top-left pixel covers 0..1 and its center is (0.5, 0.5).</figcaption>
 </figure>
 
+<pre><code class="lang-text">NDC:     (x_n, y_n, z_n) = (x_c, y_c, z_c) / w_c
+
+pixels:  x_p = vx + (x_n + 1) / 2 · width
+         y_p = vy + (1 − y_n) / 2 · height     Direct3D, Metal, WebGPU
+         y_p = vy + (1 + y_n) / 2 · height     Vulkan, OpenGL (its row 0 is at the bottom)
+         depth = minDepth + z_n · (maxDepth − minDepth)</code></pre>
+
 <h2 id="y-flip"><span class="n">7</span>Y up or Y down</h2>
 
 <p>The APIs do not agree on which way NDC <var>y</var> points:</p>
@@ -748,7 +754,7 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
     <p>NDC <var>y</var> = +1 is the top. NDC depth 0..1. Pixel row 0 is at the top.</p>
   </div>
   <div class="vcard">
-    <svg viewBox="0 0 240 130" role="img" aria-label="Metal: plus y points up, pixel row 0 is at the top, depth runs from 0 to 1.">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Metal and WebGPU: plus y points up, pixel row 0 is at the top, depth runs from 0 to 1.">
       <rect x="70" y="14" width="100" height="100" class="box"/>
       <rect x="70" y="14" width="100" height="10" class="mem"/>
       <line x1="120" y1="98" x2="120" y2="38" class="arrow ok thick" marker-end="url(#ah-ok)"/>
@@ -757,7 +763,7 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
       <text x="62" y="58" class="end small">depth</text>
       <text x="62" y="74" class="end mono small">0..1</text>
     </svg>
-    <h4>Metal</h4>
+    <h4>Metal and WebGPU</h4>
     <p>NDC <var>y</var> = +1 is the top. NDC depth 0..1. Pixel row 0 is at the top.</p>
   </div>
   <div class="vcard pick">
@@ -844,9 +850,9 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
 
 <p>Mouse positions have the same problem the other way round: windows report <var>y</var> growing downward. Code that maps the mouse into NDC-like coordinates flips it: <var>y</var><sub>n</sub> = 1 − 2 · <var>y</var><sub>mouse</sub> / <var>height</var>.</p>
 
-<h2 id="example"><span class="n">8</span>Worked example</h2>
+<h2 id="example"><span class="n">8</span>Worked example: one point to its pixel</h2>
 
-<p>One vertex, all the way to its pixel. The mesh point is <var>p</var> = (1, 0, 0). The object stands at (0, 0, −2), turned 90° around +Y. The camera is at (5, 0, 0) and looks at the origin. The projection has a 90° vertical field of view, aspect 2, near 1 and far 100 (standard 0..1 depth). The image is 800 × 400 pixels.</p>
+<p>One vertex, all the way to its pixel. The mesh point is <var>p</var> = (1, 0, 0). The object stands at (0, 0, −2), turned 90° around +Y. The camera is at (5, 0, 0) and looks at the origin. The projection has a 90° vertical field of view, aspect 2, near 1 and far 100 (standard 0..1 depth). The image is 800 × 400 pixels. These are the start values of <a href="#view">the lab</a>, so you can check the last four steps there.</p>
 
 <ol class="flow">
   <li><b>Object</b><span>(1, 0, 0)</span></li>
@@ -970,19 +976,108 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
   </div>
 </div>
 
-<h2 id="pitfalls"><span class="n">9</span>Pitfalls</h2>
+<h2 id="pitfalls"><span class="n">9</span>What goes wrong</h2>
 
-<dl class="pitfalls">
-  <div><dt>The image is upside down, or every face is culled</dt><dd>A Y-up projection on Vulkan without a flip (<a href="#y-flip">section 7</a>), or a flip done twice.</dd></div>
-  <div><dt>Objects turn around the world origin instead of their center</dt><dd>The matrix order is wrong: <var>R</var> · <var>T</var> instead of <var>T</var> · <var>R</var>.</dd></div>
-  <div><dt>The model is mirrored, or inside out</dt><dd>Data from a tool with the other handedness, converted with a rotation only.</dd></div>
-  <div><dt>A matrix "does nothing" or does something strange</dt><dd>Row-major data read as column-major: the matrix is transposed.</dd></div>
-  <div><dt>Lighting looks wrong on scaled objects</dt><dd>Normals transformed with the model matrix. They need the inverse transpose (<a href="normal-mapping.html">Normal mapping</a>).</dd></div>
-  <div><dt>Far from the origin, vertices jitter</dt><dd>A 32-bit float has only 24 bits of precision: at 100 km, steps are about 8 mm. Large worlds render relative to the camera (<a href="large-world-precision.html">Large worlds</a>).</dd></div>
-  <div><dt>The camera spins wildly at the top or bottom</dt><dd>lookAt with forward parallel to up, or Euler angles at gimbal lock. Clamp the pitch (<a href="camera-controllers.html">Camera controllers</a>).</dd></div>
-</dl>
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A screen with a house that stands on its roof.">
+      <rect x="40" y="10" width="160" height="110" class="paper"/>
+      <line x1="60" y1="32" x2="180" y2="32" class="surface"/>
+      <polygon points="90,32 150,32 150,72 120,100 90,72" class="bad"/>
+    </svg>
+    <h4>The image is upside down</h4>
+    <p>A Y-up projection on Vulkan with no flip, or a flip done twice. With culling on, you may see only back faces.</p>
+    <p class="cost"><b>Fix:</b> flip in one place only (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An arrow shape far from the world origin moves along a large circle around the origin instead of turning in place.">
+      <circle cx="40" cy="110" r="4" class="cpu"/>
+      <text x="48" y="124" class="small">world origin</text>
+      <polygon points="0,-6 20,-6 20,-10 32,0 20,10 20,6 0,6" class="ghost" transform="translate(170 104)"/>
+      <path d="M176,86 A138,138 0 0,0 132,20" class="arrow bad dashed" marker-end="url(#ah-bad)"/>
+      <polygon points="0,-6 20,-6 20,-10 32,0 20,10 20,6 0,6" class="bad" transform="translate(112 38) rotate(-52)"/>
+    </svg>
+    <h4>An object swings around the origin</h4>
+    <p>The order is wrong: <var>R</var> · <var>T</var> moves the object first, and then turns it around the world origin.</p>
+    <p class="cost"><b>Fix:</b> <var>T</var> · <var>R</var> · <var>S</var> (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A sign with the letter R, and the same sign with the letter mirrored.">
+      <rect x="24" y="30" width="70" height="66" rx="4" class="box"/>
+      <text x="59" y="70" class="mid big">R</text>
+      <text x="59" y="116" class="mid small">the tool</text>
+      <line x1="104" y1="63" x2="134" y2="63" class="arrow" marker-end="url(#ah)"/>
+      <rect x="146" y="30" width="70" height="66" rx="4" class="bad"/>
+      <text x="0" y="0" class="mid big" transform="translate(181 70) scale(-1 1)">R</text>
+      <text x="181" y="116" class="mid small t-bad">the engine</text>
+    </svg>
+    <h4>Text on a model reads backwards</h4>
+    <p>The tool has the other handedness, and the numbers were used as they are, or only turned.</p>
+    <p class="cost"><b>Fix:</b> negate one axis, and reverse the winding of every triangle too.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Two grids of 4 by 4 numbers. In the first the last column is marked, in the second the last row.">
+      <rect x="24" y="24" width="72" height="72" class="box"/><rect x="78" y="24" width="18" height="54" class="accent"/>
+      <path d="M42,24V96M60,24V96M78,24V96M24,42H96M24,60H96M24,78H96" class="grid"/>
+      <text x="60" y="116" class="mid small">written</text>
+      <line x1="104" y1="60" x2="134" y2="60" class="arrow" marker-end="url(#ah)"/>
+      <rect x="144" y="24" width="72" height="72" class="box"/><rect x="144" y="78" width="54" height="18" class="bad"/>
+      <path d="M162,24V96M180,24V96M198,24V96M144,42H216M144,60H216M144,78H216" class="grid"/>
+      <text x="180" y="116" class="mid small t-bad">read</text>
+    </svg>
+    <h4>Objects are bent, or do not move</h4>
+    <p>Column-major data was read as row-major. The matrix is transposed, so the translation lands in the <var>w</var> row.</p>
+    <p class="cost"><b>Fix:</b> use one storage order on both sides.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A slope that was stretched to be wide. The normal moved with the model matrix leans to the side; the right normal is at 90 degrees to the slope.">
+      <polygon points="20,112 220,112 220,56" class="solid"/>
+      <line x1="120" y1="84" x2="102" y2="20" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <line x1="120" y1="84" x2="64" y2="50" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <text x="112" y="24" class="small t-ok">right normal</text>
+      <text x="14" y="42" class="small t-bad">model matrix</text>
+    </svg>
+    <h4>Scaled objects are lit wrongly</h4>
+    <p>The normals were moved with the model matrix. After an uneven scale they are no longer at 90° to the surface.</p>
+    <p class="cost"><b>Fix:</b> the inverse transpose (<a href="normal-mapping.html">Normal mapping</a>).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A camera looks straight up. The up hint points the same way, so there is no right axis.">
+      <circle cx="120" cy="96" r="7" class="cpu"/>
+      <line x1="112" y1="86" x2="112" y2="18" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+      <line x1="130" y1="86" x2="130" y2="18" class="arrow dashed" marker-end="url(#ah)"/>
+      <text x="98" y="48" class="end small t-hot">forward f</text>
+      <text x="142" y="48" class="small">up hint</text>
+      <text x="120" y="122" class="mid small t-bad">f × up = 0: no right axis</text>
+    </svg>
+    <h4>The camera spins at the top</h4>
+    <p>lookAt with forward parallel to up: the cross product is zero, and rounding picks a random right axis.</p>
+    <p class="cost"><b>Fix:</b> stop the pitch before 90° (<a href="camera-controllers.html">Camera controllers</a>).</p>
+  </div>
+</div>
 
-<h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
+<p>One more comes with size. A 32-bit float has 24 bits of precision, so 100 km from the origin its steps are about 8 mm, and vertices jitter. <a href="large-world-precision.html">Large worlds</a> has the fix.</p>
+
+<h2 id="check"><span class="n">10</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>In the worked example the camera steps 2 units to its own right and still looks the same way. What are the point's new view coordinates, and its pixel?</summary>
+  <p>(1, 0, −5): moving the camera right moves the world left in view space, and nothing else changes. Then <var>x</var><sub>c</sub> = 0.5, <var>x</var><sub>n</sub> = 0.5 / 5 = 0.1, and the pixel is (0.1 + 1) / 2 · 800 = 440. In <a href="#view">the lab</a>, move both handles up by 2 units (44 pixels).</p>
+</details>
+
+<details class="quiz">
+  <summary>Someone writes <var>R</var> · <var>T</var> for the object of the worked example. Where does <var>p</var> land in the world, and why is this bug easy to miss?</summary>
+  <p>The move comes first: (1, 0, 0) + (0, 0, −2) = (1, 0, −2). The turn by 90° around +Y then gives (−2, 0, −1) instead of (0, 0, −3). The camera still sees the point, near pixel 429 instead of 520. And an object with no rotation, or one at the origin, would look right.</p>
+</details>
+
+<details class="quiz">
+  <summary>A Vulkan program uses the negative viewport height. A new colleague also adds <samp>P[1][1] = −P[1][1]</samp>. What do they see, with back-face culling on?</summary>
+  <p>The two flips cancel, so the picture is upside down, as with no fix at all. A flip of <var>y</var> is a mirror, so each triangle's winding on screen is reversed too: culling now drops the front faces, and you look at the insides of the objects.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">11</span>In RASM</h2>
 
 <p>RASM uses the glTF convention: a right-handed, Y-up world, and a camera that looks down its local −Z. Transforms are a position in doubles, a quaternion and a scale. Clip space is Y-up on every backend; the Vulkan backend flips Y with a negative viewport height (fix A). The GPU never sees world space: each view draws in its camera's <b>render space</b>, the world moved so that the camera is at the origin (<a href="large-world-precision.html">Large worlds</a>).</p>
 
@@ -1026,20 +1121,18 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
   <figcaption>The CPU writes the matrices into GPU tables; the vertex shader multiplies them for every vertex. See <a href="gpu-scene.html">The GPU scene</a> for the tables.</figcaption>
 </figure>
 
-<h3>Where RASM follows the textbook, and where it differs</h3>
+<h3>What RASM chose</h3>
 
 <div class="table-wrap">
 <table>
-  <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>Handedness, up axis</td><td>a choice; glTF is right-handed, Y-up</td><td>Right-handed, Y-up, like glTF. Imported glTF and OBJ data is used as it is, with no mirroring (<code>D8</code>).</td></tr>
-  <tr><td>Camera direction</td><td>looks down −Z</td><td>The same. Free-fly and trackball code use <code class="lang-text">rotation * (0, 0, -1)</code> as forward.</td></tr>
-  <tr><td>Model matrix</td><td><var>T</var> · <var>R</var> · <var>S</var>, column vectors</td><td><code>Transform::toMatrix</code> builds exactly <var>T</var> · <var>R</var> · <var>S</var> with glm (column vectors, column-major), in doubles. The instance's world matrix is that times <code>SubMesh</code>'s <code>transform</code>; its row keeps the translation as a high and a low float.</td></tr>
-  <tr><td>Rotation</td><td>a unit quaternion</td><td><code>Transform</code> holds a <code>glm::quat</code>, identity by default (<code>B22</code>). <code>Transform::rotate</code> multiplies the new turn on the left, so it turns around a world axis.</td></tr>
-  <tr><td>View matrix</td><td><var>R</var><sup>T</sup> · <var>T</var>(−<var>eye</var>), or lookAt</td><td><code>getViewMatrix</code>: <code class="lang-text">mat4_cast(conjugate(rotation)) * translate(-position)</code>, a <code>glm::dmat4</code>. No general inverse, and no lookAt: the controllers produce the rotation directly. The camera's scale is not used. The views draw with it moved into render space (<code>toRenderMatrix</code>), where it is the rotation alone.</td></tr>
-  <tr><td>Y flip for Vulkan</td><td>fix A, B or a final flip</td><td>Fix A, inside <code>VulkanCommandBuffer::setViewport</code>: <code class="lang-text">y = y + height</code>, <code class="lang-text">height = -height</code>. Callers pass a normal top-left rectangle.</td></tr>
-  <tr><td>Hand-written clip positions</td><td>must follow the clip convention</td><td>Clip space is Y-up, so <code>statsOverlay.slang</code> maps pixel rows with <code class="lang-text">1.0 - pixel.y / screen.y * 2.0</code>, and occlusion culling maps NDC back to rows with <code class="lang-text">0.5 - y * 0.5</code>.</td></tr>
-  <tr><td>Mouse</td><td>flip <var>y</var></td><td><code>toInputNdc</code> in <code>cameraInput.cpp</code> flips it, so mouse motion is Y-up too (<a href="camera-controllers.html#in-rasm">Camera controllers</a>).</td></tr>
-  <tr><td>Normals</td><td>inverse transpose</td><td>Computed once per instance on the CPU (<code>normalMatrix</code> in the instance row), not per vertex.</td></tr>
+  <tr><th>Part</th><th>RASM</th></tr>
+  <tr><td>Imported data</td><td>glTF and OBJ numbers are used as they are, with no mirroring.</td></tr>
+  <tr><td>Model matrix</td><td><code>Transform::toMatrix</code> builds <var>T</var> · <var>R</var> · <var>S</var> with glm, in doubles. The instance's world matrix is that times <code>SubMesh</code>'s <code>transform</code>; its row keeps the translation as a high and a low float.</td></tr>
+  <tr><td>Rotation</td><td>A <code>glm::quat</code>. <code>Transform::rotate</code> multiplies the new turn on the left, so it turns around a world axis.</td></tr>
+  <tr><td>View matrix</td><td><code>getViewMatrix</code>: <code class="lang-text">mat4_cast(conjugate(rotation)) * translate(-position)</code>, a <code>glm::dmat4</code>. No general inverse and no lookAt: the controllers make the rotation directly. In render space (<code>toRenderMatrix</code>) only the rotation is left.</td></tr>
+  <tr><td>Y flip for Vulkan</td><td>Fix A, inside <code>VulkanCommandBuffer::setViewport</code>: <code class="lang-text">y = y + height</code>, <code class="lang-text">height = -height</code>. Callers pass a normal top-left rectangle.</td></tr>
+  <tr><td>Clip positions made by hand</td><td>Y-up too: <code>statsOverlay.slang</code> maps pixel rows with <code class="lang-text">1.0 - pixel.y / screen.y * 2.0</code>, and occlusion culling maps NDC back to rows with <code class="lang-text">0.5 - y * 0.5</code>.</td></tr>
+  <tr><td>Normals</td><td>The inverse transpose, once per instance on the CPU (<code>normalMatrix</code> in the instance row), not per vertex.</td></tr>
 </table>
 </div>
 
@@ -1054,7 +1147,7 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
   <tr><td>Matrices into the frame</td><td><code>Renderer::prepareSceneView</code> in <code>src/renderer/gpuScene.cpp</code> (<code>SceneData</code>'s <code>view</code> and <code>projection</code>)</td></tr>
   <tr><td>Object to clip</td><td><code>vertMain</code> in <code>shaders/passes/rasm.slang</code></td></tr>
   <tr><td>The Y flip</td><td><code>VulkanCommandBuffer::setViewport</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
-  <tr><td>glm's depth range</td><td><code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code> in <code>src/CMakeLists.txt</code> (<code>B2</code>)</td></tr>
+  <tr><td>glm's depth range</td><td><code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code> in <code>src/CMakeLists.txt</code></td></tr>
 </table>
 </div>
 
@@ -1064,7 +1157,7 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
     <li>Clip space is Y-up everywhere. Pass a normal, top-left rectangle to <code>setViewport</code>; the backend flips it. Do not flip again in a projection.</li>
     <li>A shader that writes a clip position by hand uses Y-up (+1 is the top row).</li>
     <li>Do not mirror imported data to change handedness. A mirror flips the winding, and face culling depends on it (<a href="face-culling.html#in-rasm">Face culling</a>).</li>
-    <li>glm config macros belong in CMake, not in a <code>.cpp</code> (<code>B2</code>).</li>
+    <li>glm config macros belong in CMake, not in a <code>.cpp</code>.</li>
     <li>Transform math is covered by <code>tests/transformTests.cpp</code> and <code>tests/cameraTests.cpp</code>.</li>
   </ul>
 </div>
@@ -1072,11 +1165,13 @@ pixels:  x_p = vx + (x_n + 1) / 2 · width
 
 <h3>Further reading</h3>
 <ul>
+  <li>The Vulkan specification, <a href="https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html">Fixed-function vertex post-processing</a>: clipping, the divide by <var>w</var>, the viewport formulas and the negative height.</li>
+  <li>The WebGPU specification, <a href="https://www.w3.org/TR/webgpu/#coordinate-systems">Coordinate systems</a>: the same spaces in one short section, with Y up.</li>
+  <li>The glTF 2.0 specification, <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#coordinate-system-and-units">Coordinate system and units</a>: right-handed, Y up, a front that faces +Z.</li>
+  <li>Epic Games, <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/coordinate-system-and-spaces-in-unreal-engine">Coordinate system and spaces in Unreal Engine</a>: the left-handed, Z-up choice.</li>
+  <li>Ken Shoemake, <a href="https://doi.org/10.1145/325165.325242">Animating rotation with quaternion curves</a>, SIGGRAPH 1985: quaternions and slerp.</li>
   <li>Tomas Akenine-Möller and others, <i>Real-Time Rendering</i>, 4th edition: chapter 4, Transforms.</li>
-  <li>Eric Lengyel, <i>Foundations of Game Engine Development, Volume 1: Mathematics</i> (2016).</li>
-  <li>Ken Shoemake, <i>Animating Rotation with Quaternion Curves</i>, SIGGRAPH 1985: quaternions and slerp.</li>
-  <li>The Vulkan specification: the sections "Coordinate Transformations" and "Controlling the Viewport".</li>
-  <li>The glTF 2.0 specification: "Coordinate System and Units".</li>
+  <li>Eric Lengyel, <a href="https://foundationsofgameenginedev.com/">Foundations of Game Engine Development, Volume 1: Mathematics</a> (2016).</li>
 </ul>
 
 </main>

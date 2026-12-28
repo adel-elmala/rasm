@@ -15,6 +15,8 @@ RasmLab.register("easing-rate", function (lab) {
     const timeOut = lab.readout("left after 0.5 s, t from the frame time");
     const fixedOut = lab.readout("left after 0.5 s, fixed t = 0.1");
     const note = lab.note();
+    const taskRate = lab.task("Keep k at 6.0. Find the frame rate where the fixed factor gives almost the same result.");
+    const taskSpeed = lab.task("Set 144 fps. Find the k that a fixed factor of 0.1 really gives there.");
 
     const X0 = 70;
     const X1 = 730;
@@ -75,6 +77,8 @@ RasmLab.register("easing-rate", function (lab) {
         const endTime = Math.exp(-k * SPAN);
         const endFixed = Math.pow(1 - FIXED, SPAN * fps.value);
         const ratio = endFixed / endTime;
+        taskRate.reach(k === 6 && Math.abs(ratio - 1) < 0.06);
+        taskSpeed.reach(fps.value === 144 && Math.abs(ratio - 1) < 0.1);
         tOut.set(t.toFixed(3));
         timeOut.set(cameraControllersPercent(endTime), "ok");
         fixedOut.set(cameraControllersPercent(endFixed), ratio > 1.25 || ratio < 0.8 ? "bad" : "");
@@ -93,6 +97,8 @@ RasmLab.register("orbit-mix", function (lab) {
     const arcOut = lab.readout("distance to the center, along the arc");
     const worstOut = lab.readout("closest point of the straight mix");
     const note = lab.note();
+    const taskThrough = lab.task("Make the straight mix fly through the center itself.");
+    const taskSmall = lab.task("Find the largest turn where the straight mix never gets closer than 95%.");
 
     const CX = 190;
     const CY = 170;
@@ -172,6 +178,8 @@ RasmLab.register("orbit-mix", function (lab) {
         lab.set(arcMark, { cx: gx(t), cy: gy(1) });
 
         const worst = Math.cos(angle / 2);
+        taskThrough.reach(d < 0.02);
+        taskSmall.reach(turn.value === 35);
         mixOut.set(`${(100 * d).toFixed(0)}%`, d < 0.98 ? "bad" : "");
         arcOut.set("100%", "ok");
         worstOut.set(`${(100 * worst).toFixed(0)}%`, worst < 0.98 ? "bad" : "");
@@ -192,6 +200,7 @@ RasmLab.register("ortho-zoom", function (lab) {
     const zoomOut = lab.readout("box size, times");
     const movedOut = lab.readout("the point under the pointer moved");
     const note = lab.note();
+    const taskCentre = lab.task("Turn \"Zoom at the pointer\" off, keep 4 steps or more, and find the one place where the point still moves by less than 5 pixels.");
 
     const SCREEN = { x: 20, y: 20, w: 440, h: 280 };
     const MAP = { x: 490, y: 20, w: 250, h: 280 };
@@ -245,6 +254,7 @@ RasmLab.register("ortho-zoom", function (lab) {
         lab.el(mapGroup, "circle", { cx: mapX(before.x), cy: mapY(before.y), r: 4, class: "hot" });
 
         const moved = Math.hypot(ax - pointer.x, ay - pointer.y);
+        taskCentre.reach(!atPointer.value && steps.value >= 4 && moved < 5);
         zoomOut.set(f.toFixed(3));
         movedOut.set(`${moved.toFixed(1)} px`, moved < 0.5 ? "ok" : "bad");
         if (moved < 0.5)
@@ -264,9 +274,11 @@ RasmLab.register("point-zoom", function (lab) {
     const asks = lab.toggle({ label: "Ask what is under the pointer", value: true });
     const depthOut = lab.readout("distance used for the point");
     const leftOut = lab.readout("left to what is under the pointer");
-    const sizeOut = lab.readout("it looks larger, times");
     const moveOut = lab.readout("the drag moved it by");
     const note = lab.note();
+    const taskStuck = lab.task("Turn the asking off. Zoom in until a drag of 90 pixels moves the ball by less than 15.");
+    const taskThrough = lab.task("Still without asking, put the pointer on the nearest ball and zoom until the camera flies through it.");
+    const taskGrab = lab.task("Turn the asking on. Zoom in 16 steps, and make a drag of 90 pixels move the ball by 90.");
 
     const SCREEN = { x: 20, y: 20, w: 440, h: 280 };
     const MAP = { x: 490, y: 20, w: 250, h: 280 };
@@ -331,6 +343,9 @@ RasmLab.register("point-zoom", function (lab) {
         // Where the pointer is after the drag.
         if (drag.value > 0) lab.el(screenShapes, "path", { d: `M${pointer.x},${pointer.y}H${pointer.x + drag.value}m-7,-5l7,5l-7,5`, class: "arrow hot" });
         const moved = shown.x - still.x;
+        taskStuck.reach(!asks.value && hit !== null && visible && drag.value === 90 && moved < 15);
+        taskThrough.reach(!asks.value && hit !== null && !visible);
+        taskGrab.reach(asks.value && hit !== null && steps.value === 16 && drag.value === 90 && Math.abs(moved - 90) < 1);
 
         lab.clear(mapGroup);
         BALLS.forEach(function (b) { lab.el(mapGroup, "circle", { cx: mapX(b.x), cy: mapY(b.z), r: b.r * MAP_SCALE, class: "cpu o-50" }); });
@@ -346,7 +361,6 @@ RasmLab.register("point-zoom", function (lab) {
 
         depthOut.set(`${used.toFixed(0)} m${asks.value && hit === null ? " (the center's)" : ""}`);
         leftOut.set(visible ? `${shown.depth.toFixed(0)} of ${truth.toFixed(0)} m` : "none: flown through", visible ? undefined : "bad");
-        sizeOut.set(visible ? (truth / shown.depth).toFixed(2) : "-");
         moveOut.set(visible ? `${moved.toFixed(0)} of ${drag.value} pixels` : "-", visible && Math.abs(moved - drag.value) > 1 ? "bad" : undefined);
         if (visible && drag.value > 0 && Math.abs(moved - drag.value) > 1)
             note.set(`The drag moves what is ${(used * f).toFixed(0)} m away with the pointer, as far as the center is. The ball is ${shown.depth.toFixed(0)} m away, so it moves by ${moved.toFixed(0)} pixels, not ${drag.value}.`, "bad");
@@ -375,6 +389,7 @@ RasmLab.register("orbit-edge", function (lab) {
     const rimOut = lab.readout("clamped sphere at x = 1.5");
     const smoothOut = lab.readout("smooth ball at x = 1.5");
     const note = lab.note();
+    const taskStop = lab.task("Find the height where a drag past the edge turns nothing at all on the clamped sphere.");
     const STEP = 0.02;
     const X0 = 70;
     const X1 = 730;
@@ -435,6 +450,7 @@ RasmLab.register("orbit-edge", function (lab) {
         lab.set(turntable, { d: c });
         const rimAt = angle(shoemake, 1.5, y);
         const smoothAt = angle(holroyd, 1.5, y);
+        taskStop.reach(rimAt < 0.005);
         rimOut.set(`${rimAt.toFixed(2)}° a step`, rimAt < 0.05 ? "bad" : "");
         smoothOut.set(`${smoothAt.toFixed(2)}° a step`, "ok");
         if (y < 0.05)
