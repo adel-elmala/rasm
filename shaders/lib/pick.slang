@@ -33,6 +33,17 @@ float getPickMinAlpha()
     return float((pc.argument >> 8) & 0xFF) / 255.0;
 }
 
+// The view's clip position, moved so that the pick's rect of the view's pixels fills the clip volume: the viewport is as
+// large as the rect, and each of its pixels samples where the view's did.
+float4 getPickPosition(GpuPtr<SceneData> scene, float4 clip)
+{
+    float2 view     = float2((*scene).viewportWidth, (*scene).viewportHeight);
+    float2 origin   = float2((*scene).pickRect[0] & 0xFFFF, (*scene).pickRect[0] >> 16);
+    float2 size     = float2((*scene).pickRect[1] & 0xFFFF, (*scene).pickRect[1] >> 16);
+    float2 offset   = (view - 2.0 * origin - size) / size;
+    return float4(clip.xy * view / size + float2(offset.x, -offset.y) * clip.w, clip.zw);
+}
+
 // A unit vector in 32 bits: octahedral, 16 bits per axis (picking.cpp's unpackPickNormal).
 uint packPickNormal(float3 n)
 {
