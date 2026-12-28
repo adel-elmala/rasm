@@ -19,11 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The viewer counts the points that the cut keeps, by class: every point of the file, not only the drawn ones (`--count`).
 - The viewer copies a link that opens the same view, with its coloring, cut and measurements, and saves the picture as a PNG (`--link`, `--print-link`, `--image`).
 - A guide on [measuring in a scan](docs/guides/measuring.html), with labs.
-- `TileStreamer::addScene` and `updateCuts`: one streamer for views that need other detail, as a main view and a map beside it. Each scene has its own tiles to draw, and a tile that several want is loaded once (C API 1.39 `rasm_tile_streamer_add_scene`, `rasm_tile_streamer_update_cuts`; `D43`). `24_map_tiles` uses it for its corner map.
-- `Renderer::takeCameraInput`: the frame's camera input for an application's own rig, with what the view shows under the pointer (`CameraInput::point`), so its pans and zooms work as those of the engine's cameras. `restartCameraInput` goes with it, for a camera that gets another pose. C API 1.38: `rasm_take_camera_input`, `rasm_camera_input_state_restart`, and `rasm_camera_input.has_point`, `point` and `aspect`.
-- Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API 1.37: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
+- `TileStreamer::addScene` and `updateCuts`: one streamer for views that need other detail, as a main view and a map beside it. Each scene has its own tiles to draw, and a tile that several want is loaded once (C API `rasm_tile_streamer_add_scene`, `rasm_tile_streamer_update_cuts`; `D43`). `24_map_tiles` uses it for its corner map.
+- `Renderer::takeCameraInput`: the frame's camera input for an application's own rig, with what the view shows under the pointer (`CameraInput::point`), so its pans and zooms work as those of the engine's cameras. `restartCameraInput` goes with it, for a camera that gets another pose. C API: `rasm_take_camera_input`, `rasm_camera_input_state_restart`, and `rasm_camera_input.has_point`, `point` and `aspect`.
+- Clip planes on a camera: `Renderer::setCameraClipPlanes` cuts its views and picks with up to 8 planes (`rasm/clipPlanes.h`), and `makeClipBox` makes a box's six. They cut meshes at the pixel and point clouds by the point, on every backend. `Material::clipped = false` keeps a material whole. In scene files too, and in C API: `rasm_set_camera_clip_planes`, `rasm_get_camera_clip_planes`, `rasm_make_clip_box`, `rasm_material_desc.clipped`.
 - A guide on [clipping planes](docs/guides/clipping-planes.html), with three labs.
-- Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API 1.36: `scalar_count`, `point_scalar`.
+- Up to three scalars for each point of a chunk (`PointCloudChunkDesc::scalarCount`), and `PointMaterial::scalar` picks the one that colors them, so a switch from height to class changes only the material. `PointCloudLoadOptions::moreScalars` and a `CopcFile::readNode` with options read them from a file. C API: `scalar_count`, `point_scalar`.
 - `getColormapColor` (`rasm/colormap.h`): a preset's color at a position, for a legend.
 - A guide on [map tiles from the web](docs/guides/web-map-tiles.html): the pyramid of images, which of them a view needs, the ground's heights, and how to be a good guest of the server.
 - A guide on [map projections](docs/guides/map-projections.html): how the x and y of a scan become a place on Earth, with three labs.
@@ -35,19 +35,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `writeCopcFile` (`rasm/copcWriter.h`): sorts a LAS or LAZ file of any size into a COPC file, on all cores and in about 1 GB of memory, with progress and cancel (`D51`). The viewer sorts every other scan with it once, into the user's cache folder, and opens the copy from then on.
 - `PointCloudLoadOptions::headerOnly` and `PointCloudData::pointCount`: what a LAS or LAZ file says about itself, without reading its points.
 - `measurePointSpacing` is public: the spacing a point chunk gets by itself, to cap it for a node of your own octree.
-- `InputEventType::FILE_DROP` and `InputEvent::path` (C API 1.35 `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
+- `InputEventType::FILE_DROP` and `InputEvent::path` (C API `RASM_INPUT_EVENT_TYPE_FILE_DROP`, `rasm_input_event.path`): a file dropped on a window of the SDL platform.
 - `PointCloudData::error` says why `loadPointCloud` could not read a file.
 - WebGPU on macOS (`-DRASM_WEBGPU=ON`), through Dawn's Metal backend: every example and every image test runs, headless or in a window. It has no GPU timers there (`D82`). `RASM_WEBGPU_BACKEND` also takes `metal`.
 
 - Shader packs for WebGPU and Metal: `rasm-cook shaders --target wgsl|msl`, and `TARGET wgsl|msl` of `rasm_cook_shaders`. With one, a RASM built without Slang draws on them, and a first start on WebGPU takes a third of the time (`D81`).
 
-- `NativeWindowType::CANVAS` (C API 1.34 `RASM_NATIVE_WINDOW_TYPE_CANVAS`): a web page's canvas, named by its CSS selector, and the `web` preset, which builds RASM and examples 21, 24, 28 and 40 as pages with Emscripten. It runs in Chrome and in Safari (26, on a Mac; built with `RASM_WEB_SUSPEND=ASYNCIFY`). In Safari prefer TAA: MSAA is about 20 times slower there (`P56`).
+- `NativeWindowType::CANVAS` (C API `RASM_NATIVE_WINDOW_TYPE_CANVAS`): a web page's canvas, named by its CSS selector, and the `web` preset, which builds RASM and examples 21, 24, 28 and 40 as pages with Emscripten. It runs in Chrome and in Safari (26, on a Mac; built with `RASM_WEB_SUSPEND=ASYNCIFY`). In Safari prefer TAA: MSAA is about 20 times slower there (`P56`).
 - The `Engine` in a web page, with `PlatformType::NATIVE` and the page's canvas. Example 24's map and example 28's point cloud run there from the same `main.cpp`, and `tools/web_site.py` puts the pages into a folder a web server can serve. They are online with the docs: [a map](https://adel-elmala.github.io/rasm/live/24_map_tiles.html), [a point cloud](https://adel-elmala.github.io/rasm/live/28_point_cloud.html) and [a glTF model](https://adel-elmala.github.io/rasm/live/40_web_model.html).
 - The `AssetLoader` in a web page: files are fetched from URLs into the page's in-memory file system and load as anywhere else (`examples/40_web_model`, `examples/webPage.h`). Without threads a load runs on the main thread, jobs for about 4 ms a frame, at least one.
 - `24_map_tiles` hands its camera over when you drag or turn the wheel, and `40_web_model` opens a window on a desktop.
 - `-DRASM_VULKAN=OFF` builds RASM without the Vulkan backend and its libraries (volk, vk-bootstrap, VMA), for a program that runs on another backend only.
 
 ### Changed
+
+- **`FrameStats::cpuFrameMs` is now `frameMs`** (`C14`). It is the time from one frame to the next, so with vsync it is the display's refresh interval and not the CPU's work, which is `cpuWorkMs`. The `--stats` file of the examples has the new name too.
+- **The C API is version 2.0** (`include/rasm/rasm_c.h`): it drops the second names and the rules for older callers that versions 1.1 to 1.39 had kept. A program built with a 1.x header gets `RASM_ERROR_VERSION`. To move one over:
+
+  | 1.x | 2.0 |
+  |---|---|
+  | `rasm_transform` with a float position, and `rasm_transform_d` | one `rasm_transform`, with a `rasm_dvec3` position |
+  | the functions that end in `_d` (`rasm_update_transform_d`, `rasm_camera_rig_create_d`, ...) | the same names without `_d` |
+  | `rasm_get_light_position_d`, `rasm_set_light_position_d` | `rasm_get_light`, `rasm_update_light` |
+  | `position` + `position_d` of a light, `track_ball_center` + `track_ball_center_d` of a camera controller | `position`, `track_ball_center`: a `rasm_dvec3` |
+  | `format` and `more_color_formats[3]` of `rasm_render_target_desc` | `color_formats[RASM_MAX_COLOR_ATTACHMENTS]` |
+  | `rasm_get_render_target_texture(renderer, target)` | `rasm_get_render_target_color(renderer, target, 0)` |
+  | `loop` (a bool) and `loop_mode` of `rasm_animation_play` | `loop`, a `rasm_animation_loop`: `REPEAT` is 0, `CLAMP` 1, `ONCE` 2, `PING_PONG` 3; `FROM_FLAG` is gone. **Check every use:** `loop = RASM_TRUE` still compiles, but 1 is now `CLAMP`, and `RASM_FALSE` is `REPEAT` |
+  | `loop_mode` of `rasm_animation_state` | `loop`, with the same numbers |
+  | `reserved`, `reserved_2` of `rasm_material_desc` | gone |
+  | `cpu_frame_ms` | `frame_ms` |
 
 - The first start on Metal is faster: Apple's compiler gets a seventh of the shader text. The viewer's longest first frame goes from about 4 s to 1.5 to 2 s on an M4 Pro, and a Metal shader pack from 506 MB to 69 MB (`P58`). Starts with RASM's shader cache in place and frame times are the same.
 - The left mouse button moves the picture and the right one turns it, in place of the other way around (`CameraButtons`' defaults, and C's `rasm_camera_buttons_init`). Shift with the left button turns too. In a web page one finger moves the picture and two turn it. For the buttons of before: `setCameraButtons({.left = ORBIT, .right = PAN, .shiftLeft = PAN})`.

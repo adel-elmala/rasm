@@ -49,7 +49,7 @@ namespace
     bool readDesc(const rasm_decal_desc *desc, DecalDesc &out, const char *function)
     {
         rasm_decal_desc values = toC(DecalDesc{});
-        if (!c::readSized(desc, c::DECAL_DESC_SIZE_1_27, &values, sizeof(values), function, "desc"))
+        if (!c::readSized(desc, sizeof(rasm_decal_desc), &values, sizeof(values), function, "desc"))
             return false;
         out = toCpp(values);
         return true;
@@ -64,7 +64,7 @@ extern "C"
     try
     {
         const rasm_decal_desc defaults = toC(DecalDesc{});
-        return c::initSized(desc, size, c::DECAL_DESC_SIZE_1_27, &defaults, sizeof(defaults), __func__, "desc");
+        return c::initSized(desc, size, sizeof(rasm_decal_desc), &defaults, sizeof(defaults), __func__, "desc");
     }
     RASM_C_CATCH_RESULT
 
@@ -105,7 +105,7 @@ extern "C"
         if (!r->getDecal(c::toCpp(decal), values))
             return RASM_ERROR_FAILED;
         const rasm_decal_desc found = toC(values);
-        return c::writeSized(desc, c::DECAL_DESC_SIZE_1_27, &found, sizeof(found), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+        return c::writeSized(desc, sizeof(rasm_decal_desc), &found, sizeof(found), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
     }
     RASM_C_CATCH_RESULT
 

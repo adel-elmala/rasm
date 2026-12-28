@@ -40,8 +40,8 @@ namespace rasm
     {
         void drawStatsSection(const FrameStats &stats)
         {
-            const float fps = stats.cpuFrameMs > 0.0f ? 1000.0f / stats.cpuFrameMs : 0.0f;
-            ImGui::Text("Frame   %6.2f ms  %4.0f fps", stats.cpuFrameMs, fps);
+            const float fps = stats.frameMs > 0.0f ? 1000.0f / stats.frameMs : 0.0f;
+            ImGui::Text("Frame   %6.2f ms  %4.0f fps", stats.frameMs, fps);
             if (stats.gpuTimerCount == 0)
                 return;
             ImGui::Text("GPU     %6.2f ms  uploads %5.2f ms", stats.gpuFrameMs, stats.uploadGpuMs);

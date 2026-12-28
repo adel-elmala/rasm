@@ -56,7 +56,7 @@ namespace
     bool readShape(const rasm_line_shape *shape, LineShape &result, const char *function)
     {
         rasm_line_shape values = toC(LineShape{});
-        if (shape != nullptr && (!c::readSized(shape, c::LINE_SHAPE_SIZE_1_5, &values, sizeof(values), function, "shape") ||
+        if (shape != nullptr && (!c::readSized(shape, sizeof(rasm_line_shape), &values, sizeof(values), function, "shape") ||
                                  !c::checkEnum(values.join, RASM_LINE_JOIN_ROUND + 1, function, "shape->join") || !c::checkEnum(values.cap, RASM_LINE_CAP_ROUND + 1, function, "shape->cap")))
             return false;
         if (!std::isfinite(values.drape_width) || values.drape_width < 0.0f)
@@ -71,7 +71,7 @@ namespace
     bool readPlacement(const rasm_vector_placement *placement, VectorPlacement &result, TerrainTileDesc &tile, const char *function)
     {
         rasm_vector_placement values = toC(VectorPlacement{});
-        if (placement != nullptr && !c::readSized(placement, c::VECTOR_PLACEMENT_SIZE_1_5, &values, sizeof(values), function, "placement"))
+        if (placement != nullptr && !c::readSized(placement, sizeof(rasm_vector_placement), &values, sizeof(values), function, "placement"))
             return false;
         result = {.up = c::toCpp(values.up)};
         if (values.drape_tile == nullptr)
@@ -112,7 +112,7 @@ namespace
                 return false;
             }
             rasm_label_desc values = {};
-            if (!c::readSized(element, c::LABEL_DESC_SIZE_1_6, &values, sizeof(values), function, "label") || !c::checkEnum(values.anchor, RASM_LABEL_ANCHOR_RIGHT + 1, function, "label->anchor") ||
+            if (!c::readSized(element, sizeof(rasm_label_desc), &values, sizeof(values), function, "label") || !c::checkEnum(values.anchor, RASM_LABEL_ANCHOR_RIGHT + 1, function, "label->anchor") ||
                 !c::checkFinite(values.position, function, "label->position"))
                 return false;
             converted[i] = {.position = c::toCpp(values.position),
@@ -139,7 +139,7 @@ rasm_result RASM_CALL rasm_mesh_build_options_init(rasm_mesh_build_options *opti
 try
 {
     const rasm_mesh_build_options defaults = toC(MeshBuildOptions{});
-    return c::initSized(options, size, c::MESH_BUILD_OPTIONS_SIZE_1_5, &defaults, sizeof(defaults), __func__, "options");
+    return c::initSized(options, size, sizeof(rasm_mesh_build_options), &defaults, sizeof(defaults), __func__, "options");
 }
 RASM_C_CATCH_RESULT
 
@@ -152,7 +152,7 @@ try
     *build = nullptr;
     rasm_mesh_build_options values = toC(MeshBuildOptions{});
     if (!checkArray(vertices, vertex_count, __func__, "vertices") || !checkArray(indices, index_count, __func__, "indices") ||
-        (options != nullptr && !c::readSized(options, c::MESH_BUILD_OPTIONS_SIZE_1_5, &values, sizeof(values), __func__, "options")))
+        (options != nullptr && !c::readSized(options, sizeof(rasm_mesh_build_options), &values, sizeof(values), __func__, "options")))
         return RASM_ERROR_INVALID_ARGUMENT;
     std::vector<Vertex> meshVertices(vertex_count);
     if (vertex_count > 0)
@@ -191,7 +191,7 @@ rasm_result RASM_CALL rasm_line_shape_init(rasm_line_shape *shape, uint32_t size
 try
 {
     const rasm_line_shape defaults = toC(LineShape{});
-    return c::initSized(shape, size, c::LINE_SHAPE_SIZE_1_5, &defaults, sizeof(defaults), __func__, "shape");
+    return c::initSized(shape, size, sizeof(rasm_line_shape), &defaults, sizeof(defaults), __func__, "shape");
 }
 RASM_C_CATCH_RESULT
 
@@ -199,7 +199,7 @@ rasm_result RASM_CALL rasm_vector_placement_init(rasm_vector_placement *placemen
 try
 {
     const rasm_vector_placement defaults = toC(VectorPlacement{});
-    return c::initSized(placement, size, c::VECTOR_PLACEMENT_SIZE_1_5, &defaults, sizeof(defaults), __func__, "placement");
+    return c::initSized(placement, size, sizeof(rasm_vector_placement), &defaults, sizeof(defaults), __func__, "placement");
 }
 RASM_C_CATCH_RESULT
 

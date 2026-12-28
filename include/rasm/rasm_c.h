@@ -23,8 +23,8 @@
  */
 
 // NOLINTBEGIN(readability-identifier-naming): C names, snake_case with the rasm_ prefix, as C APIs and their bindings expect
-#define RASM_C_API_VERSION_MAJOR    1
-#define RASM_C_API_VERSION_MINOR    39
+#define RASM_C_API_VERSION_MAJOR    2
+#define RASM_C_API_VERSION_MINOR    0
 #define RASM_C_API_VERSION          (((uint32_t)RASM_C_API_VERSION_MAJOR << 16) | (uint32_t)RASM_C_API_VERSION_MINOR)
 
 #if defined(_WIN32)
@@ -90,7 +90,7 @@ enum
     RASM_NATIVE_WINDOW_TYPE_XCB     = 3,
     RASM_NATIVE_WINDOW_TYPE_WAYLAND = 4,
     RASM_NATIVE_WINDOW_TYPE_METAL   = 5,
-    RASM_NATIVE_WINDOW_TYPE_CANVAS  = 6,                                       /* 1.34: a web page's canvas; the window is its CSS selector, a const char* */
+    RASM_NATIVE_WINDOW_TYPE_CANVAS  = 6,                                       /* a web page's canvas; the window is its CSS selector, a const char* */
 };
 
 typedef uint32_t                    rasm_backend;
@@ -131,11 +131,11 @@ enum
     RASM_FORMAT_EAC_R11_UNORM       = 23,
     RASM_FORMAT_EAC_R11G11_UNORM    = 24,
     RASM_FORMAT_R16G16_SFLOAT       = 25,
-    RASM_FORMAT_R16_UNORM           = 26,       /* 1.4: a terrain tile's heights */
-    RASM_FORMAT_R32_SFLOAT          = 27,       /* 1.4: a terrain tile's heights */
-    RASM_FORMAT_R8_UNORM            = 28,       /* 1.6: a font's distance atlas */
-    RASM_FORMAT_R32G32B32A32_UINT   = 29,       /* 1.7: the pick pass's ids and positions */
-    RASM_FORMAT_R16G16B16A16_UNORM  = 30,       /* 1.32: a 16-bit image in a data slot */
+    RASM_FORMAT_R16_UNORM           = 26,       /* a terrain tile's heights */
+    RASM_FORMAT_R32_SFLOAT          = 27,       /* a terrain tile's heights */
+    RASM_FORMAT_R8_UNORM            = 28,       /* a font's distance atlas */
+    RASM_FORMAT_R32G32B32A32_UINT   = 29,       /* the pick pass's ids and positions */
+    RASM_FORMAT_R16G16B16A16_UNORM  = 30,       /* a 16-bit image in a data slot */
 };
 
 typedef uint32_t                    rasm_anti_aliasing;
@@ -149,7 +149,7 @@ enum
     RASM_ANTI_ALIASING_DEFAULT      = 5,
 };
 
-/* 1.33: when a window shows a finished frame. Where a window lacks a mode, IMMEDIATE becomes MAILBOX and MAILBOX becomes
+/* when a window shows a finished frame. Where a window lacks a mode, IMMEDIATE becomes MAILBOX and MAILBOX becomes
  * FIFO, with a warning in the log. */
 typedef uint32_t                    rasm_present_mode;
 enum
@@ -173,10 +173,10 @@ enum
 {
     RASM_MATERIAL_TYPE_PBR          = 0,
     RASM_MATERIAL_TYPE_UNLIT        = 1,
-    RASM_MATERIAL_TYPE_TERRAIN      = 2,        /* 1.4: a terrain tile (rasm_create_terrain_tile) */
-    RASM_MATERIAL_TYPE_VECTOR       = 3,        /* 1.5: lines, polygons and points (rasm_vector_*), styled by the desc's vector */
-    RASM_MATERIAL_TYPE_POINTS       = 4,        /* 1.10: point cloud chunks (rasm_build_point_cloud_chunk), styled by the desc's points */
-    RASM_MATERIAL_TYPE_GLYPHS       = 5,        /* 1.14: glyph chunks (rasm_build_glyph_chunk), shaded as PBR, colored by the desc's glyphs */
+    RASM_MATERIAL_TYPE_TERRAIN      = 2,        /* a terrain tile (rasm_create_terrain_tile) */
+    RASM_MATERIAL_TYPE_VECTOR       = 3,        /* lines, polygons and points (rasm_vector_*), styled by the desc's vector */
+    RASM_MATERIAL_TYPE_POINTS       = 4,        /* point cloud chunks (rasm_build_point_cloud_chunk), styled by the desc's points */
+    RASM_MATERIAL_TYPE_GLYPHS       = 5,        /* glyph chunks (rasm_build_glyph_chunk), shaded as PBR, colored by the desc's glyphs */
 };
 
 typedef uint32_t                    rasm_pbr_slot;
@@ -210,7 +210,7 @@ enum
     RASM_ALPHA_MODE_BLEND           = 2,
 };
 
-/* 1.15: how a BLEND material's draws go over what is behind them. SORTED: back to front, a draw at a time (the default,
+/* how a BLEND material's draws go over what is behind them. SORTED: back to front, a draw at a time (the default,
  * for labels, UI and a few layers). WEIGHTED: weighted blended order-independent transparency, for dense see-through
  * data. ADDITIVE: its light added, in any order (glows, density and X-ray views). A GLYPHS material is always WEIGHTED,
  * a VECTOR one SORTED. */
@@ -247,7 +247,7 @@ enum
 #define RASM_MAX_VERTEX_UV_SETS     3
 #define RASM_MAX_TEXTURE_SLOTS      6
 #define RASM_MAX_PARAM_SLOTS        12
-#define RASM_MAX_TERRAIN_CELLS      256         /* 1.4 */
+#define RASM_MAX_TERRAIN_CELLS      256
 
 typedef struct rasm_renderer        rasm_renderer;
 typedef struct rasm_engine          rasm_engine;
@@ -263,29 +263,22 @@ typedef struct rasm_light           { uint64_t id; } rasm_light;
 typedef struct rasm_camera          { uint64_t id; } rasm_camera;
 typedef struct rasm_environment     { uint64_t id; } rasm_environment;
 typedef struct rasm_readback        { uint64_t id; } rasm_readback;
-typedef struct rasm_font            { uint64_t id; } rasm_font;                 /* 1.6: a font's atlas on the GPU */
+typedef struct rasm_font            { uint64_t id; } rasm_font;                 /* a font's atlas on the GPU */
 
 typedef struct rasm_vec2            { float x, y; } rasm_vec2;
 typedef struct rasm_vec3            { float x, y, z; } rasm_vec3;
 typedef struct rasm_vec4            { float x, y, z, w; } rasm_vec4;
 typedef struct rasm_quat            { float x, y, z, w; } rasm_quat;
 typedef struct rasm_mat4            { float m[16]; } rasm_mat4;                 /* column-major */
-typedef struct rasm_dvec3           { double x, y, z; } rasm_dvec3;             /* 1.2: a world position in doubles */
+typedef struct rasm_dvec3           { double x, y, z; } rasm_dvec3;             /* a world position in doubles */
 
+/* The position is in doubles, as the engine keeps it: precise millions of metres from the origin. */
 typedef struct rasm_transform
-{
-    rasm_vec3                       position;
-    rasm_quat                       rotation;
-    rasm_vec3                       scale;
-} rasm_transform;
-
-/* 1.2: a transform whose position is in doubles, as the engine keeps it: precise millions of metres from the origin. */
-typedef struct rasm_transform_d
 {
     rasm_dvec3                      position;
     rasm_quat                       rotation;
     rasm_vec3                       scale;
-} rasm_transform_d;
+} rasm_transform;
 
 typedef struct rasm_native_window
 {
@@ -339,15 +332,15 @@ typedef struct rasm_renderer_config
     rasm_bool                       bloom;
     rasm_bool                       ui;
     rasm_anti_aliasing              anti_aliasing;
-    uint32_t                        max_bindless_textures;                     /* 1.3: sampled textures at once, 16384 by default, lowered to the device's limit */
-    uint32_t                        geometry_pool_points;                      /* 1.10: point cloud chunks, 8 B units: a point takes 1, 0.5 more for its color and for its second scalar; lowered to the device's largest buffer */
-    rasm_bool                       compute_points;                            /* 1.11: small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics (RASM_TRUE by default) */
-    uint32_t                        shader_threads;                            /* 1.13: threads that compile shaders in the background; 0 (the default): half the hardware threads, at most 8. A cold shader cache costs about 100 MB a thread for about 1 s */
-    const char*                     shader_pack;                               /* 1.21: rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder; "{target}" in it is the backend's code: spirv, dxil, wgsl or msl. NULL or "": none */
-    rasm_bool                       shader_pack_only;                          /* 1.23: with shader_pack, every shader comes from the pack, found by its name, entry point and defines; shader_dir is not read. The pack must be this RASM's (RASM_FALSE by default) */
-    const char*                     shader_record;                             /* 1.23: a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
-    uint32_t                        max_particles;                             /* 1.26: the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
-    rasm_present_mode               present_mode;                              /* 1.33: RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
+    uint32_t                        max_bindless_textures;                     /* sampled textures at once, 16384 by default, lowered to the device's limit */
+    uint32_t                        geometry_pool_points;                      /* point cloud chunks, 8 B units: a point takes 1, 0.5 more for its color and for its second scalar; lowered to the device's largest buffer */
+    rasm_bool                       compute_points;                            /* small points by the compute rasterizer (up to 6 pixels at a chunk's centre and 8 at its nearest point; 4 in an orthographic view, 2 under MSAA), where the GPU has 64-bit buffer atomics (RASM_TRUE by default) */
+    uint32_t                        shader_threads;                            /* threads that compile shaders in the background; 0 (the default): half the hardware threads, at most 8. A cold shader cache costs about 100 MB a thread for about 1 s */
+    const char*                     shader_pack;                               /* rasm-cook's shader pack (rasm-cook shaders): its shaders are read, not compiled; relative: against the library's folder; "{target}" in it is the backend's code: spirv, dxil, wgsl or msl. NULL or "": none */
+    rasm_bool                       shader_pack_only;                          /* with shader_pack, every shader comes from the pack, found by its name, entry point and defines; shader_dir is not read. The pack must be this RASM's (RASM_FALSE by default) */
+    const char*                     shader_record;                             /* a file: the shaders compiled from source (an application's own, made in code) are added to it at shutdown, for rasm-cook shaders --record. NULL or "": none */
+    uint32_t                        max_particles;                             /* the particle pool of every emitter, 32 B each, twice, made at the first emitter; 262144 by default */
+    rasm_present_mode               present_mode;                              /* RASM_PRESENT_MODE_FIFO (vsync) by default; no effect headless */
 } rasm_renderer_config;
 
 typedef struct rasm_asset_loader_config
@@ -356,8 +349,8 @@ typedef struct rasm_asset_loader_config
     const char*                     asset_root;
     uint32_t                        load_threads;
     uint64_t                        load_memory_budget;
-    const char*                     cooked_root;                               /* 1.20: rasm-cook's package (its rasm-cook.json): a source path loads its cooked file. NULL or "": none */
-    rasm_bool                       cooked_only;                               /* 1.20: with cooked_root, a path the package lacks fails instead of loading its source with a warning (RASM_FALSE by default) */
+    const char*                     cooked_root;                               /* rasm-cook's package (its rasm-cook.json): a source path loads its cooked file. NULL or "": none */
+    rasm_bool                       cooked_only;                               /* with cooked_root, a path the package lacks fails instead of loading its source with a warning (RASM_FALSE by default) */
 } rasm_asset_loader_config;
 
 typedef struct rasm_engine_config
@@ -383,7 +376,7 @@ typedef struct rasm_texture_transform
     rasm_vec2                       scale;
 } rasm_texture_transform;
 
-/* 1.4: a TERRAIN material's heights. A height in metres is height_offset + height_scale * sample: an R16_UNORM sample is its
+/* a TERRAIN material's heights. A height in metres is height_offset + height_scale * sample: an R16_UNORM sample is its
  * integer (0 to 65535), an R32_SFLOAT sample its value. A power-of-two height_scale and an offset that is a multiple of
  * it give neighbouring tiles bit-equal heights on their shared edge. */
 typedef struct rasm_terrain_material
@@ -397,7 +390,7 @@ typedef struct rasm_terrain_material
     double                          sphere_radius;                             /* 0: flat; else the tile bends down by d^2 / 2R */
 } rasm_terrain_material;
 
-/* 1.5: a VECTOR material's style (VectorMaterial in C++). */
+/* a VECTOR material's style (VectorMaterial in C++). */
 typedef uint32_t                    rasm_vector_unit;
 enum
 {
@@ -433,10 +426,10 @@ typedef struct rasm_vector_material
     rasm_vector_depth               depth;
 } rasm_vector_material;
 
-/* 1.10: colormaps and a POINTS material's style (PointMaterial in C++). */
-#define RASM_COLORMAP_SIZE          256u        /* 1.10: entries of a colormap's texture */
-#define RASM_MAX_POINT_CHUNK_POINTS 65536u      /* 1.10 */
-#define RASM_MAX_POINT_SCALARS      3u          /* 1.36: scalars of a point */
+/* colormaps and a POINTS material's style (PointMaterial in C++). */
+#define RASM_COLORMAP_SIZE          256u        /* entries of a colormap's texture */
+#define RASM_MAX_POINT_CHUNK_POINTS 65536u
+#define RASM_MAX_POINT_SCALARS      3u          /* scalars of a point */
 
 typedef uint32_t                    rasm_colormap_preset;
 enum
@@ -461,8 +454,8 @@ enum
 typedef uint32_t                    rasm_point_size_mode;
 enum
 {
-    RASM_POINT_SIZE_MODE_FIXED      = 0,        /* 1.12: size in size_unit */
-    RASM_POINT_SIZE_MODE_ADAPTIVE   = 1,        /* 1.12: from size, grown where the chunk's spacing on screen leaves gaps, up to max_size pixels */
+    RASM_POINT_SIZE_MODE_FIXED      = 0,        /* size in size_unit */
+    RASM_POINT_SIZE_MODE_ADAPTIVE   = 1,        /* from size, grown where the chunk's spacing on screen leaves gaps, up to max_size pixels */
 };
 
 typedef uint32_t                    rasm_point_color_mode;
@@ -490,11 +483,11 @@ typedef struct rasm_point_material
     rasm_texture                    colormap;                                  /* rasm_create_colormap */
     rasm_scalar_range               range;                                     /* 0 to 1, clamped, by default */
     float                           density;                                   /* points drawn per point-size square of the chunk on screen; 2 by default, 0: all */
-    rasm_point_size_mode            size_mode;                                 /* 1.12: FIXED by default */
-    float                           max_size;                                  /* 1.12: ADAPTIVE: the largest diameter in pixels; 8 by default */
+    rasm_point_size_mode            size_mode;                                 /* FIXED by default */
+    float                           max_size;                                  /* ADAPTIVE: the largest diameter in pixels; 8 by default */
 } rasm_point_material;
 
-/* 1.14: how a GLYPHS material colors its glyphs, and a VECTOR material its data lines: by their own colors, or by their
+/* how a GLYPHS material colors its glyphs, and a VECTOR material its data lines: by their own colors, or by their
  * scalars through a colormap (rasm_create_colormap) and a range. */
 typedef struct rasm_scalar_colors
 {
@@ -514,17 +507,15 @@ typedef struct rasm_material_desc
     rasm_bool                       double_sided;
     rasm_alpha_mode                 alpha_mode;
     float                           alpha_cutoff;
-    rasm_terrain_material           terrain;                                   /* 1.4: TERRAIN only; textures[ALBEDO] is the imagery */
-    rasm_vector_material            vector;                                    /* 1.5: VECTOR only; textures[ALBEDO] is the points' icon atlas */
-    rasm_font                       font;                                      /* 1.6: VECTOR labels' glyphs; vector.width is the text's size, outline its halo */
-    rasm_point_material             points;                                    /* 1.10: POINTS only */
-    rasm_scalar_colors              glyphs;                                    /* 1.14: GLYPHS only */
-    rasm_scalar_colors              vector_colors;                             /* 1.14: VECTOR only: lines with values (rasm_vector_add_data_lines) */
-    rasm_blend_method               blend_method;                              /* 1.15: BLEND only; SORTED by default */
-    uint32_t                        reserved;                                  /* not read: an older caller's size counts it as padding */
-    uint32_t                        point_scalar;                              /* 1.36: POINTS colored by SCALAR: which of a point's scalars; 0 by default */
-    uint32_t                        reserved_2;                                /* not read, as reserved */
-    rasm_bool                       clipped;                                   /* 1.37: cut by a camera's clip planes; true by default */
+    rasm_terrain_material           terrain;                                   /* TERRAIN only; textures[ALBEDO] is the imagery */
+    rasm_vector_material            vector;                                    /* VECTOR only; textures[ALBEDO] is the points' icon atlas */
+    rasm_font                       font;                                      /* VECTOR labels' glyphs; vector.width is the text's size, outline its halo */
+    rasm_point_material             points;                                    /* POINTS only */
+    rasm_scalar_colors              glyphs;                                    /* GLYPHS only */
+    rasm_scalar_colors              vector_colors;                             /* VECTOR only: lines with values (rasm_vector_add_data_lines) */
+    rasm_blend_method               blend_method;                              /* BLEND only; SORTED by default */
+    uint32_t                        point_scalar;                              /* POINTS colored by SCALAR: which of a point's scalars; 0 by default */
+    rasm_bool                       clipped;                                   /* cut by a camera's clip planes; true by default */
 } rasm_material_desc;
 
 typedef struct rasm_texture_desc
@@ -543,11 +534,10 @@ typedef struct rasm_light_desc
     float                           intensity;
     float                           range;
     rasm_vec3                       color;
-    rasm_vec3                       position;
+    rasm_dvec3                      position;
     rasm_vec3                       direction;
     float                           inner_cone_angle;
     float                           outer_cone_angle;
-    rasm_dvec3                      position_d;                                /* 1.2: added to position: the light is at position + position_d, in doubles */
 } rasm_light_desc;
 
 typedef struct rasm_camera_projection
@@ -571,7 +561,7 @@ typedef struct rasm_scene_environment
     float                           intensity;
     float                           rotation;
     rasm_bool                       sky;
-    rasm_quat                       orientation;                               /* 1.2: the environment's frame after rotation: its +Y is the sky's up */
+    rasm_quat                       orientation;                               /* the environment's frame after rotation: its +Y is the sky's up */
 } rasm_scene_environment;
 
 typedef struct rasm_image_data
@@ -583,7 +573,7 @@ typedef struct rasm_image_data
     uint64_t                        byte_size;
 } rasm_image_data;
 
-/* Added in 1.1: windows, input, views, render targets, camera helpers, animation, stats. */
+/* Windows, input, views, render targets, camera helpers, animation, stats. */
 
 #define RASM_MAX_MESH_LODS          8
 #define RASM_ALL_ANIMATION_CLIPS    0xFFFFFFFEu
@@ -723,7 +713,7 @@ enum
     RASM_INPUT_EVENT_TYPE_TEXT         = 6,
     RASM_INPUT_EVENT_TYPE_FOCUS        = 7,
     RASM_INPUT_EVENT_TYPE_WINDOW_CLOSE = 8,
-    RASM_INPUT_EVENT_TYPE_FILE_DROP    = 9,                                    /* 1.35: path, x and y: a file or a folder dropped on the window */
+    RASM_INPUT_EVENT_TYPE_FILE_DROP    = 9,                                    /* path, x and y: a file or a folder dropped on the window */
 };
 
 #define RASM_KEY_MOD_SHIFT          1u
@@ -750,8 +740,8 @@ enum
 typedef uint32_t                    rasm_orbit_style;
 enum
 {
-    RASM_ORBIT_STYLE_TURNTABLE      = 0,    /* 1.8: turns around up and tilts, no roll */
-    RASM_ORBIT_STYLE_ARCBALL        = 1,    /* 1.8: free rotation on a virtual sphere */
+    RASM_ORBIT_STYLE_TURNTABLE      = 0,    /* turns around up and tilts, no roll */
+    RASM_ORBIT_STYLE_ARCBALL        = 1,    /* free rotation on a virtual sphere */
 };
 
 typedef struct rasm_camera_rig          rasm_camera_rig;
@@ -830,9 +820,9 @@ typedef struct rasm_input_event
     float                           x;
     float                           y;
     uint32_t                        codepoint;
-    float                           dx;                                        /* 1.8: a move's motion in window points; */
+    float                           dx;                                        /* a move's motion in window points; */
     float                           dy;                                        /* during a mouse grab only these move */
-    const char*                     path;                                      /* 1.35: a FILE_DROP's, UTF-8; NULL for other events. From rasm_get_input_event: valid until the next frame's rasm_poll_events */
+    const char*                     path;                                      /* a FILE_DROP's, UTF-8; NULL for other events. From rasm_get_input_event: valid until the next frame's rasm_poll_events */
 } rasm_input_event;
 
 typedef struct rasm_camera_input
@@ -846,12 +836,12 @@ typedef struct rasm_camera_input
     rasm_bool                       backward;
     rasm_bool                       left;
     rasm_bool                       right;
-    rasm_vec2                       pan_start;                                 /* 1.8: the pan drag, NDC */
+    rasm_vec2                       pan_start;                                 /* the pan drag, NDC */
     rasm_vec2                       pan_end;
-    rasm_vec2                       pointer;                                   /* 1.8: NDC, where an orthographic view zooms */
-    float                           aspect;                                    /* 1.38: the view's width over its height; 0: as the projection has it */
-    rasm_bool                       has_point;                                 /* 1.38: a perspective track ball pans and zooms at point, not at its center */
-    rasm_dvec3                      point;                                     /* 1.38: world space: what is under the pointer (rasm_take_camera_input) */
+    rasm_vec2                       pointer;                                   /* NDC, where an orthographic view zooms */
+    float                           aspect;                                    /* the view's width over its height; 0: as the projection has it */
+    rasm_bool                       has_point;                                 /* a perspective track ball pans and zooms at point, not at its center */
+    rasm_dvec3                      point;                                     /* world space: what is under the pointer (rasm_take_camera_input) */
 } rasm_camera_input;
 
 typedef struct rasm_camera_controller
@@ -860,16 +850,15 @@ typedef struct rasm_camera_controller
     rasm_camera_controller_type     type;
     float                           easing_speed;
     float                           track_ball_radius;
-    rasm_vec3                       track_ball_center;
+    rasm_dvec3                      track_ball_center;
     float                           track_ball_orbit_sensitivity;
     float                           free_fly_yaw;
     float                           free_fly_pitch;
     float                           free_fly_speed;
     float                           free_fly_look_sensitivity;
-    rasm_dvec3                      track_ball_center_d;                       /* 1.2: added to track_ball_center, in doubles */
-    rasm_vec3                       free_fly_up;                               /* 1.2: the axis yaw turns around; 0, 1, 0 by default */
-    rasm_orbit_style                track_ball_style;                          /* 1.8: TURNTABLE by default */
-    rasm_vec3                       track_ball_up;                             /* 1.8: the turntable's axis; 0, 1, 0 by default */
+    rasm_vec3                       free_fly_up;                               /* the axis yaw turns around; 0, 1, 0 by default */
+    rasm_orbit_style                track_ball_style;                          /* TURNTABLE by default */
+    rasm_vec3                       track_ball_up;                             /* the turntable's axis; 0, 1, 0 by default */
 } rasm_camera_controller;
 
 typedef struct rasm_view
@@ -882,27 +871,36 @@ typedef struct rasm_view
     rasm_window                     window;                                    /* without a target: this window; 0: the main one */
     rasm_view_toggle                bloom;
     rasm_anti_aliasing              anti_aliasing;
-    uint32_t                        shadow_count;                              /* 1.18: 0 to RASM_MAX_VIEW_SHADOWS; 0 by default */
-    const struct rasm_shadow_desc*  shadows;                                   /* 1.18: shadow_count shadows of lights of the scene, read during the call */
+    uint32_t                        shadow_count;                              /* 0 to RASM_MAX_VIEW_SHADOWS; 0 by default */
+    const struct rasm_shadow_desc*  shadows;                                   /* shadow_count shadows of lights of the scene, read during the call */
 } rasm_view;
 
+#define RASM_MAX_COLOR_ATTACHMENTS  4
 typedef struct rasm_render_target_desc
 {
     uint32_t                        size;
     const char*                     name;
     uint32_t                        width;
     uint32_t                        height;
-    rasm_format                     format;
+    rasm_format                     color_formats[RASM_MAX_COLOR_ATTACHMENTS]; /* the first UNKNOWN ends them; R8G8B8A8_SRGB alone by default */
     rasm_vec4                       clear_color;
     rasm_bool                       readable;
-    float                           swapchain_scale;                           /* 1.17: above 0, the main window's pixel size times this (not width and height), following its resizes */
-    rasm_format                     depth_format;                              /* 1.17: UNKNOWN by default: no depth */
-    rasm_format                     more_color_formats[3];                     /* 1.17: colors 1 to 3 after format; the first UNKNOWN ends them */
-    uint32_t                        samples;                                   /* 1.17: per pixel, 1 (the default), 2, 4 or 8 */
-    rasm_bool                       history;                                   /* 1.17: a copy per frame slot, so a pass reads the frame before's */
-    rasm_bool                       storage;                                   /* 1.17: colors only, which compute passes write as storage images */
-    rasm_bool                       cube;                                      /* 1.17: depth only and square: a cube of 6 faces */
+    float                           swapchain_scale;                           /* above 0, the main window's pixel size times this (not width and height), following its resizes */
+    rasm_format                     depth_format;                              /* UNKNOWN by default: no depth */
+    uint32_t                        samples;                                   /* per pixel, 1 (the default), 2, 4 or 8 */
+    rasm_bool                       history;                                   /* a copy per frame slot, so a pass reads the frame before's */
+    rasm_bool                       storage;                                   /* colors only, which compute passes write as storage images */
+    rasm_bool                       cube;                                      /* depth only and square: a cube of 6 faces */
 } rasm_render_target_desc;
+
+typedef uint32_t                    rasm_animation_loop;
+enum
+{
+    RASM_ANIMATION_LOOP_REPEAT      = 0,
+    RASM_ANIMATION_LOOP_CLAMP       = 1,
+    RASM_ANIMATION_LOOP_ONCE        = 2,                                       /* to the end, then fades out over fade_time and ends */
+    RASM_ANIMATION_LOOP_PING_PONG   = 3,
+};
 
 typedef struct rasm_animation_play
 {
@@ -911,18 +909,17 @@ typedef struct rasm_animation_play
     double                          start_time;
     float                           clip_time;
     float                           speed;
-    rasm_bool                       loop;
-    uint32_t                        loop_mode;                                 /* 1.24: RASM_ANIMATION_LOOP_FROM_FLAG (the default) takes loop */
-    uint32_t                        layer;                                     /* 1.24: < RASM_MAX_ANIMATION_LAYERS */
-    float                           fade_time;                                 /* 1.24: seconds of cross-fade from what the layer plays */
-    float                           weight;                                    /* 1.24: the track's weight in its layer, 1 by default */
-    rasm_bool                       cross_fade;                                /* 1.24: RASM_TRUE by default; RASM_FALSE plays beside the layer's tracks */
+    rasm_animation_loop             loop;                                      /* REPEAT by default */
+    uint32_t                        layer;                                     /* < RASM_MAX_ANIMATION_LAYERS */
+    float                           fade_time;                                 /* seconds of cross-fade from what the layer plays */
+    float                           weight;                                    /* the track's weight in its layer, 1 by default */
+    rasm_bool                       cross_fade;                                /* RASM_TRUE by default; RASM_FALSE plays beside the layer's tracks */
 } rasm_animation_play;
 
 typedef struct rasm_frame_stats
 {
     uint32_t                        size;
-    float                           cpu_frame_ms;
+    float                           frame_ms;
     float                           gpu_frame_ms;
     float                           upload_gpu_ms;
     uint32_t                        draws;
@@ -938,12 +935,12 @@ typedef struct rasm_frame_stats
     uint32_t                        lights_global;
     uint32_t                        lights_visible;
     uint32_t                        lights_dropped;
-    uint32_t                        glyphs;                                    /* 1.14: glyphs of the glyph chunks culling kept, in every view */
-    uint32_t                        glyphs_visible;                            /* 1.14: of them, drawn */
-    uint32_t                        decals_visible;                            /* 1.27: decals in a view's frustum and fade distance */
-    uint32_t                        decals_dropped;                            /* 1.27: decals left out of a full cluster (RASM_MAX_CLUSTER_DECALS) */
-    float                           cpu_work_ms;                               /* 1.28: cpu_frame_ms less the CPU's waits for the GPU and the swapchain */
-    float                           cpu_thread_ms;                             /* 1.29: the CPU time the thread that runs the frames spent since the last frame */
+    uint32_t                        glyphs;                                    /* glyphs of the glyph chunks culling kept, in every view */
+    uint32_t                        glyphs_visible;                            /* of them, drawn */
+    uint32_t                        decals_visible;                            /* decals in a view's frustum and fade distance */
+    uint32_t                        decals_dropped;                            /* decals left out of a full cluster (RASM_MAX_CLUSTER_DECALS) */
+    float                           cpu_work_ms;                               /* frame_ms less the CPU's waits for the GPU and the swapchain */
+    float                           cpu_thread_ms;                             /* the CPU time the thread that runs the frames spent since the last frame */
 } rasm_frame_stats;
 
 typedef struct rasm_pool_stats
@@ -962,7 +959,7 @@ typedef struct rasm_pool_stats
     uint64_t                        instances;
     uint64_t                        animation_pool_bytes;
     uint32_t                        releases_waiting;
-    uint64_t                        points;                                    /* 1.12: 8 B units of geometry_pool_points */
+    uint64_t                        points;                                    /* 8 B units of geometry_pool_points */
 } rasm_pool_stats;
 
 typedef struct rasm_load_stats
@@ -975,7 +972,7 @@ typedef struct rasm_load_stats
     uint64_t                        peak_decoded_bytes;
 } rasm_load_stats;
 
-/* 1.3: tile streaming (TileStreamer in C++). */
+/* tile streaming (TileStreamer in C++). */
 typedef struct rasm_tile_streamer   rasm_tile_streamer;
 typedef struct rasm_tile            { uint64_t id; } rasm_tile;
 
@@ -1059,7 +1056,7 @@ typedef struct rasm_tile_streamer_stats
     uint64_t                        total_drops;
 } rasm_tile_streamer_stats;
 
-/* 1.4: a terrain tile, a square of its own frame (x and z across, y up) lifted by its heights. */
+/* a terrain tile, a square of its own frame (x and z across, y up) lifted by its heights. */
 typedef struct rasm_terrain_tile_desc
 {
     uint32_t                        size;
@@ -1072,7 +1069,7 @@ typedef struct rasm_terrain_tile_desc
     float                           roughness;
 } rasm_terrain_tile_desc;
 
-/* 1.4: a tile's height samples on the CPU, width x width, row by row, the same as its heights texture. */
+/* a tile's height samples on the CPU, width x width, row by row, the same as its heights texture. */
 typedef struct rasm_terrain_heights
 {
     const uint16_t*                 unorm16;                                   /* R16_UNORM samples, or */
@@ -1080,7 +1077,7 @@ typedef struct rasm_terrain_heights
     uint32_t                        width;                                     /* cells + 3 */
 } rasm_terrain_heights;
 
-/* 1.5: a mesh's data built on any thread (MeshBuild in C++), which rasm_create_mesh_from_build uploads. */
+/* a mesh's data built on any thread (MeshBuild in C++), which rasm_create_mesh_from_build uploads. */
 typedef struct rasm_mesh_build      rasm_mesh_build;
 
 typedef struct rasm_mesh_build_options
@@ -1090,7 +1087,7 @@ typedef struct rasm_mesh_build_options
     rasm_bool                       meshlets;                                  /* meshlets for a sub-mesh of 1024 triangles or more; RASM_TRUE by default */
 } rasm_mesh_build_options;
 
-/* 1.5: vector features (rasm/vector.h): geometry the add functions append to, on any thread. */
+/* vector features (rasm/vector.h): geometry the add functions append to, on any thread. */
 typedef struct rasm_vector_geometry rasm_vector_geometry;
 
 typedef uint32_t                    rasm_line_join;
@@ -1109,7 +1106,7 @@ enum
     RASM_LINE_CAP_ROUND             = 2,
 };
 
-#define RASM_MAX_VECTOR_MITER       2.0f        /* 1.5: half widths */
+#define RASM_MAX_VECTOR_MITER       2.0f        /* half widths */
 
 typedef struct rasm_line_shape
 {
@@ -1117,7 +1114,7 @@ typedef struct rasm_line_shape
     rasm_line_join                  join;                                      /* ROUND by default */
     rasm_line_cap                   cap;
     float                           miter_limit;                               /* half widths, 1 to RASM_MAX_VECTOR_MITER */
-    float                           drape_width;                               /* 1.9: metres, a draped line's whole width built into its mesh; 0 by default */
+    float                           drape_width;                               /* metres, a draped line's whole width built into its mesh; 0 by default */
 } rasm_line_shape;
 
 typedef struct rasm_vector_placement
@@ -1128,13 +1125,13 @@ typedef struct rasm_vector_placement
     rasm_terrain_heights            drape_heights;
 } rasm_vector_placement;
 
-/* 1.6: text and labels (rasm/text.h). A font atlas is a signed distance field of a font's glyphs with their metrics,
+/* text and labels (rasm/text.h). A font atlas is a signed distance field of a font's glyphs with their metrics,
  * built on any thread (FontAtlas in C++). */
 typedef struct rasm_font_atlas      rasm_font_atlas;
 
-#define RASM_MAX_FONTS              64          /* 1.6: fonts alive at once */
-#define RASM_MAX_LABELS             65536       /* 1.6: labels of every entity alive at once */
-#define RASM_MAX_LABEL_REACH        12.0f       /* 1.6: ems a label's text may reach from its anchor */
+#define RASM_MAX_FONTS              64          /* fonts alive at once */
+#define RASM_MAX_LABELS             65536       /* labels of every entity alive at once */
+#define RASM_MAX_LABEL_REACH        12.0f       /* ems a label's text may reach from its anchor */
 
 typedef struct rasm_font_load_options
 {
@@ -1166,34 +1163,34 @@ typedef struct rasm_label_desc
     uint32_t                        feature_id;
 } rasm_label_desc;
 
-/* 1.7: picking (rasm/picking.h). A pick asks a view what is under a rect of its pixels; its answer is ready a couple of
+/* picking (rasm/picking.h). A pick asks a view what is under a rect of its pixels; its answer is ready a couple of
  * frames later. */
 typedef struct rasm_pick            { uint64_t id; } rasm_pick;
 
-#define RASM_MAX_PICK_SIZE          256         /* 1.7: pixels on each side of a pick's rect */
+#define RASM_MAX_PICK_SIZE          256         /* pixels on each side of a pick's rect */
 
 enum
 {
-    RASM_PICK_SKIP_MESHES           = 1u << 0,  /* 1.7: opaque and cut-out meshes, not terrain */
+    RASM_PICK_SKIP_MESHES           = 1u << 0,  /* opaque and cut-out meshes, not terrain */
     RASM_PICK_SKIP_BLEND            = 1u << 1,  /* see-through meshes, not vector features */
     RASM_PICK_SKIP_TERRAIN          = 1u << 2,
     RASM_PICK_SKIP_VECTORS          = 1u << 3,  /* lines, polygons and points */
     RASM_PICK_SKIP_LABELS           = 1u << 4,
     RASM_PICK_SKIP_OVERLAYS         = 1u << 5,  /* overlay features, labels too */
-    RASM_PICK_SKIP_POINTS           = 1u << 6,  /* 1.10: point cloud chunks */
-    RASM_PICK_SKIP_GLYPHS           = 1u << 7,  /* 1.14: glyph chunks */
+    RASM_PICK_SKIP_POINTS           = 1u << 6,  /* point cloud chunks */
+    RASM_PICK_SKIP_GLYPHS           = 1u << 7,  /* glyph chunks */
     RASM_PICK_SKIP_ALL              = (1u << 8) - 1,
 };
 
 enum
 {
-    RASM_PICK_HIT_FEATURE           = 1u << 0,  /* 1.7: a vector feature (a label too): feature is its id */
+    RASM_PICK_HIT_FEATURE           = 1u << 0,  /* a vector feature (a label too): feature is its id */
     RASM_PICK_HIT_LABEL             = 1u << 1,
     RASM_PICK_HIT_OVERLAY           = 1u << 2,
     RASM_PICK_HIT_TERRAIN           = 1u << 3,
     RASM_PICK_HIT_BACK_FACE         = 1u << 4,  /* the back of a double-sided surface; the normal faces the camera */
-    RASM_PICK_HIT_POINT             = 1u << 5,  /* 1.10: a point of a point cloud chunk: feature is its index */
-    RASM_PICK_HIT_GLYPH             = 1u << 6,  /* 1.14: a glyph of a glyph chunk: feature is its index */
+    RASM_PICK_HIT_POINT             = 1u << 5,  /* a point of a point cloud chunk: feature is its index */
+    RASM_PICK_HIT_GLYPH             = 1u << 6,  /* a glyph of a glyph chunk: feature is its index */
 };
 
 typedef struct rasm_pick_desc
@@ -1219,14 +1216,14 @@ typedef struct rasm_pick_hit
     double                          distance;                                  /* from the camera */
 } rasm_pick_hit;
 
-/* 1.16: offscreen export at any size (rasm/export.h). An export draws a still of a view in tiles over the frames of
+/* offscreen export at any size (rasm/export.h). An export draws a still of a view in tiles over the frames of
  * rasm_render_views and writes it as it goes. */
 typedef struct rasm_export          { uint64_t id; } rasm_export;
 
-#define RASM_DEFAULT_EXPORT_TILE_SIZE 2048      /* 1.16 */
-#define RASM_MAX_EXPORT_SAMPLES     256         /* 1.16 */
+#define RASM_DEFAULT_EXPORT_TILE_SIZE 2048
+#define RASM_MAX_EXPORT_SAMPLES     256
 
-/* 1.16: a PNG is sRGB with straight alpha, an EXR linear with premultiplied alpha. */
+/* a PNG is sRGB with straight alpha, an EXR linear with premultiplied alpha. */
 typedef uint32_t                    rasm_export_format;
 enum
 {
@@ -1268,7 +1265,7 @@ typedef struct rasm_export_progress
     float                           fraction;                                  /* of its frames, 0 to 1 */
 } rasm_export_progress;
 
-/* 1.8: what a mouse button's drag does (rasm/cameraInput.h), and a camera's reference grid (rasm/grid.h). */
+/* what a mouse button's drag does (rasm/cameraInput.h), and a camera's reference grid (rasm/grid.h). */
 typedef uint32_t                    rasm_camera_drag;
 enum
 {
@@ -1277,18 +1274,18 @@ enum
     RASM_CAMERA_DRAG_PAN            = 2,
 };
 
-#define RASM_CAMERA_WHEEL_ZOOM      0.9f        /* 1.8: a wheel step's scale of a trackball's radius or an orthographic box */
-#define RASM_MIN_TRACK_BALL_RADIUS  1e-4f       /* 1.8 */
+#define RASM_CAMERA_WHEEL_ZOOM      0.9f        /* a wheel step's scale of a trackball's radius or an orthographic box */
+#define RASM_MIN_TRACK_BALL_RADIUS  1e-4f
 
 typedef struct rasm_camera_buttons
 {
     uint32_t                        size;
-    rasm_camera_drag                left;                                      /* PAN by default (ORBIT before 1.38) */
-    rasm_camera_drag                right;                                     /* ORBIT (PAN before 1.38) */
+    rasm_camera_drag                left;                                      /* PAN by default */
+    rasm_camera_drag                right;                                     /* ORBIT */
     rasm_camera_drag                middle;                                    /* PAN */
     rasm_camera_drag                back;                                      /* NONE */
     rasm_camera_drag                forward;                                   /* NONE */
-    rasm_camera_drag                shift_left;                                /* ORBIT: the left button with shift held (PAN before 1.38) */
+    rasm_camera_drag                shift_left;                                /* ORBIT: the left button with shift held */
 } rasm_camera_buttons;
 
 typedef struct rasm_grid
@@ -1310,11 +1307,11 @@ typedef struct rasm_grid
     float                           fade_distance;                             /* perspective; 0: no fade */
 } rasm_grid;
 
-/* 1.14: a chunk of glyphs, up to RASM_MAX_GLYPH_CHUNK_GLYPHS: the first sub-mesh of shape (and its LODs) drawn once per
+/* a chunk of glyphs, up to RASM_MAX_GLYPH_CHUNK_GLYPHS: the first sub-mesh of shape (and its LODs) drawn once per
  * glyph, moved to its position (an offset from the entity's origin), turned by its orientation (a unit quaternion;
  * NULL: none) and stretched by its scale along the shape's axes (above 0, kept as half floats; NULL: 1). colors (RGBA8,
  * sRGB-encoded) or scalars may be given, not both. */
-#define RASM_MAX_GLYPH_CHUNK_GLYPHS 65536u      /* 1.14 */
+#define RASM_MAX_GLYPH_CHUNK_GLYPHS 65536u
 
 typedef struct rasm_glyph_chunk_desc
 {
@@ -1331,12 +1328,12 @@ typedef struct rasm_glyph_chunk_desc
 typedef uint32_t                    rasm_glyph_shape;
 enum
 {
-    RASM_GLYPH_SHAPE_ARROW          = 0,        /* 1.14: from the origin to +Y 1 */
+    RASM_GLYPH_SHAPE_ARROW          = 0,        /* from the origin to +Y 1 */
     RASM_GLYPH_SHAPE_SPHERE         = 1,        /* diameter 1 */
     RASM_GLYPH_SHAPE_CUBE           = 2,        /* side 1 */
 };
 
-/* 1.10: a chunk of a point cloud, up to RASM_MAX_POINT_CHUNK_POINTS points; positions are offsets from the entity's
+/* a chunk of a point cloud, up to RASM_MAX_POINT_CHUNK_POINTS points; positions are offsets from the entity's
  * origin, colors (RGBA8, sRGB-encoded) and scalars may be NULL. */
 typedef struct rasm_point_cloud_chunk_desc
 {
@@ -1345,11 +1342,11 @@ typedef struct rasm_point_cloud_chunk_desc
     const uint32_t*                 colors;
     const float*                    scalars;
     uint32_t                        count;
-    float                           spacing;                                   /* 1.12: between neighbouring points, for an ADAPTIVE size; 0: measured */
-    uint32_t                        scalar_count;                              /* 1.36: scalars for each point, one point after another, 1 to RASM_MAX_POINT_SCALARS; 1 by default */
+    float                           spacing;                                   /* between neighbouring points, for an ADAPTIVE size; 0: measured */
+    uint32_t                        scalar_count;                              /* scalars for each point, one point after another, 1 to RASM_MAX_POINT_SCALARS; 1 by default */
 } rasm_point_cloud_chunk_desc;
 
-/* 1.12: a chunk entity's share of its points drawn (a fade), and over each octant of its entity's space (x >= 0: 1,
+/* a chunk entity's share of its points drawn (a fade), and over each octant of its entity's space (x >= 0: 1,
  * y >= 0: 2, z >= 0: 4) the drawn share of a finer chunk there, which takes an ADAPTIVE size back to the material's. */
 typedef struct rasm_point_chunk_lod
 {
@@ -1358,7 +1355,7 @@ typedef struct rasm_point_chunk_lod
     float                           finer[8];                                  /* 0 by default */
 } rasm_point_chunk_lod;
 
-/* 1.12: Potree's octree of a point cloud in doubles (rasm_build_point_cloud_octree), its nodes chunks for a tile streamer. */
+/* Potree's octree of a point cloud in doubles (rasm_build_point_cloud_octree), its nodes chunks for a tile streamer. */
 #define RASM_POINT_NODE_NONE        0xFFFFFFFFu
 
 typedef struct rasm_point_cloud_octree rasm_point_cloud_octree;
@@ -1390,7 +1387,7 @@ typedef struct rasm_point_cloud_node
     uint32_t                        level;
 } rasm_point_cloud_node;
 
-/* 1.12: a LAS or LAZ file's points (rasm_asset_loader_load_point_cloud), with the rasm_c library only. */
+/* a LAS or LAZ file's points (rasm_asset_loader_load_point_cloud), with the rasm_c library only. */
 typedef struct rasm_point_cloud     rasm_point_cloud;
 
 typedef uint32_t                    rasm_point_cloud_scalar;
@@ -1427,7 +1424,7 @@ typedef struct rasm_point_cloud_info
     rasm_bool                       compressed;                                /* LAZ */
 } rasm_point_cloud_info;
 
-/* 1.17: the render graph (rasm/render/renderGraph.h). A graph is a list of passes, RASM's own and the application's;
+/* the render graph (rasm/render/renderGraph.h). A graph is a list of passes, RASM's own and the application's;
  * rasm_render_graph_execute runs one frame of it. Each pass of the application names the resources it reads and writes
  * (the graph orders the passes and places the barriers from them) and a C function the graph calls while it records
  * the frame, which records the pass's commands through a rasm_commands. */
@@ -1437,7 +1434,6 @@ typedef struct rasm_buffer          { uint64_t id; } rasm_buffer;
 typedef struct rasm_pipeline        { uint64_t id; } rasm_pipeline;            /* lives as long as its renderer; the same desc gives the same pipeline */
 typedef struct rasm_shadow          { uint64_t id; } rasm_shadow;              /* a light's shadow maps in one graph, valid with that graph only */
 
-#define RASM_MAX_COLOR_ATTACHMENTS  4
 #define RASM_PUSH_CONSTANTS_SIZE    16                                          /* bytes every pipeline's shaders see as push constants */
 #define RASM_SCENE_COLOR_FORMAT     RASM_FORMAT_R16G16B16A16_SFLOAT             /* the scene passes' HDR color */
 #define RASM_MOTION_FORMAT          RASM_FORMAT_R16G16_SFLOAT                   /* a scene target's second color, for TAA */
@@ -1541,7 +1537,7 @@ typedef struct rasm_buffer_desc
     rasm_bool                       host_visible;                              /* mapped: rasm_write_buffer writes it at once */
     rasm_bool                       host_readable;                             /* host-visible, in cached memory, for rasm_read_buffer */
     rasm_bool                       staged;                                    /* filled once and big: never mapped on a discrete GPU */
-    rasm_bool                       gpu_atomics;                               /* 1.30: shaders' atomics write it: on WebGPU only atomics reach its words */
+    rasm_bool                       gpu_atomics;                               /* shaders' atomics write it: on WebGPU only atomics reach its words */
 } rasm_buffer_desc;
 
 typedef uint32_t                    rasm_pipeline_type;
@@ -1589,7 +1585,7 @@ enum
     RASM_SAMPLER_TYPE_NEAREST_REPEAT          = 3,
     RASM_SAMPLER_TYPE_NEAREST_MIRRORED_REPEAT = 4,
     RASM_SAMPLER_TYPE_NEAREST_CLAMP           = 5,
-    RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR    = 6,   /* from here on, 1.31: u's mode, then v's */
+    RASM_SAMPLER_TYPE_LINEAR_REPEAT_MIRROR    = 6,   /* from here on u's mode, then v's */
     RASM_SAMPLER_TYPE_LINEAR_REPEAT_CLAMP     = 7,
     RASM_SAMPLER_TYPE_LINEAR_MIRROR_REPEAT    = 8,
     RASM_SAMPLER_TYPE_LINEAR_MIRROR_CLAMP     = 9,
@@ -1637,7 +1633,7 @@ typedef struct rasm_pipeline_desc
     rasm_primitive_topology         topology;                                  /* TRIANGLE_LIST by default */
 } rasm_pipeline_desc;
 
-/* 1.18: debug views and the buffer inspector. */
+/* debug views and the buffer inspector. */
 #define RASM_MAX_VIEW_SHADOWS       4                                           /* rasm_view's shadows */
 #define RASM_INSPECT_ALL_SAMPLES    0xFFFFFFFFu                                 /* rasm_inspection's sample: the samples' average */
 #define RASM_INSPECT_TILES          24                                          /* rasm_inspection's level of LIGHT_CLUSTERS: the screen tiles' counts */
@@ -1780,7 +1776,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_projection_matrix(rasm_renderer* 
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_environment(rasm_renderer* renderer, rasm_environment environment);
 RASM_C_API rasm_bool        RASM_CALL rasm_is_environment_loaded(rasm_renderer* renderer, rasm_environment environment);
 
-/* Loading files (rasm_c only). load_mesh reads .obj, .gltf, .glb and rasm-cook's .rmesh (1.20). */
+/* Loading files (rasm_c only). load_mesh reads .obj, .gltf, .glb and rasm-cook's .rmesh. */
 RASM_C_API rasm_mesh        RASM_CALL rasm_asset_loader_load_mesh(rasm_asset_loader* loader, const char* path);
 RASM_C_API rasm_mesh        RASM_CALL rasm_asset_loader_load_gltf(rasm_asset_loader* loader, const char* path);
 RASM_C_API rasm_texture     RASM_CALL rasm_asset_loader_load_texture(rasm_asset_loader* loader, const char* path, rasm_format format);
@@ -1798,7 +1794,7 @@ RASM_C_API rasm_image_data  RASM_CALL rasm_image_get(const rasm_image* image);
 RASM_C_API rasm_result      RASM_CALL rasm_image_write_png(const rasm_image* image, const char* path);
 RASM_C_API rasm_result      RASM_CALL rasm_image_read_png(rasm_image* image, const char* path);
 
-/* Added in 1.1: defaults of the new sized structs */
+/* Defaults of the sized structs */
 RASM_C_API rasm_result      RASM_CALL rasm_window_desc_init(rasm_window_desc* desc, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_input_event_init(rasm_input_event* event, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_camera_input_init(rasm_camera_input* input, uint32_t size);
@@ -1846,7 +1842,6 @@ RASM_C_API rasm_view_pixels RASM_CALL rasm_get_view_pixels(const rasm_view_rect*
 RASM_C_API rasm_render_target RASM_CALL rasm_create_render_target(rasm_renderer* renderer, const rasm_render_target_desc* desc);
 RASM_C_API rasm_result      RASM_CALL rasm_resize_render_target(rasm_renderer* renderer, rasm_render_target target, uint32_t width, uint32_t height);
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_render_target(rasm_renderer* renderer, rasm_render_target target);
-RASM_C_API rasm_texture     RASM_CALL rasm_get_render_target_texture(rasm_renderer* renderer, rasm_render_target target);
 
 /* Animation */
 RASM_C_API void             RASM_CALL rasm_set_animation_time(rasm_renderer* renderer, double seconds);
@@ -1867,21 +1862,13 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_pool_stats(rasm_renderer* rendere
 RASM_C_API rasm_result      RASM_CALL rasm_get_load_stats(rasm_renderer* renderer, rasm_load_stats* stats);
 RASM_C_API rasm_result      RASM_CALL rasm_asset_loader_get_load_stats(rasm_asset_loader* loader, rasm_load_stats* stats);
 
-/* Added in 1.2: positions in doubles. Each view draws in its camera's render space, the world minus the camera's
+/* Positions in doubles. Each view draws in its camera's render space, the world minus the camera's
  * position; rasm_to_render_position and rasm_to_world_position convert between the two (picking, readbacks). */
-RASM_C_API rasm_result      RASM_CALL rasm_get_transform_d(rasm_renderer* renderer, rasm_entity entity, rasm_transform_d* transform);
-RASM_C_API rasm_result      RASM_CALL rasm_update_transform_d(rasm_renderer* renderer, rasm_entity entity, const rasm_transform_d* transform);
-RASM_C_API rasm_result      RASM_CALL rasm_get_camera_transform_d(rasm_renderer* renderer, rasm_camera camera, rasm_transform_d* transform);
-RASM_C_API rasm_result      RASM_CALL rasm_set_camera_transform_d(rasm_renderer* renderer, rasm_camera camera, const rasm_transform_d* transform);
-RASM_C_API rasm_result      RASM_CALL rasm_get_light_position_d(rasm_renderer* renderer, rasm_light light, rasm_dvec3* position);
-RASM_C_API rasm_result      RASM_CALL rasm_set_light_position_d(rasm_renderer* renderer, rasm_light light, const rasm_dvec3* position);
-RASM_C_API rasm_camera_rig* RASM_CALL rasm_camera_rig_create_d(const rasm_camera_controller* controller, const rasm_transform_d* transform);
-RASM_C_API rasm_result      RASM_CALL rasm_camera_rig_get_transform_d(const rasm_camera_rig* rig, rasm_transform_d* transform, rasm_transform_d* target_transform);
 RASM_C_API rasm_result      RASM_CALL rasm_camera_rig_set_free_fly_up(rasm_camera_rig* rig, rasm_vec3 up);
 RASM_C_API rasm_vec3        RASM_CALL rasm_to_render_position(rasm_dvec3 world_position, rasm_dvec3 origin);
 RASM_C_API rasm_dvec3       RASM_CALL rasm_to_world_position(rasm_vec3 render_position, rasm_dvec3 origin);
 
-/* Added in 1.3: tile streaming. The streamer keeps a scene's tiles in GPU memory under a byte budget: each frame set the
+/* Tile streaming. The streamer keeps a scene's tiles in GPU memory under a byte budget: each frame set the
  * views, walk your tree with the screen error, pass the tiles to draw to update, and give each tile it hands out its
  * content. Destroy it before its renderer. The tiles to load stay valid until the next update. */
 RASM_C_API rasm_result      RASM_CALL rasm_tile_streamer_config_init(rasm_tile_streamer_config* config, uint32_t size);
@@ -1901,17 +1888,17 @@ RASM_C_API rasm_tile_state  RASM_CALL rasm_tile_streamer_get_tile_state(rasm_til
 RASM_C_API rasm_bool        RASM_CALL rasm_tile_streamer_is_tile_drawn(rasm_tile_streamer* streamer, rasm_tile tile);
 RASM_C_API rasm_result      RASM_CALL rasm_tile_streamer_get_stats(rasm_tile_streamer* streamer, rasm_tile_streamer_stats* stats);
 
-/* Added in 1.4: terrain from height map tiles. rasm_create_terrain_tile makes a TERRAIN material and an entity (not in a
+/* Terrain from height map tiles. rasm_create_terrain_tile makes a TERRAIN material and an entity (not in a
  * scene) on the grid every tile of its cells shares (rasm_get_terrain_mesh, which a tile's content does not list). The
  * CPU helpers follow the rule the shader draws: to put objects and cameras on the ground, and to check a picked point. */
 RASM_C_API rasm_result      RASM_CALL rasm_terrain_tile_desc_init(rasm_terrain_tile_desc* desc, uint32_t size);
 RASM_C_API rasm_mesh        RASM_CALL rasm_get_terrain_mesh(rasm_renderer* renderer, uint32_t cells);
 RASM_C_API rasm_result      RASM_CALL rasm_create_terrain_tile(rasm_renderer* renderer, const rasm_terrain_tile_desc* desc, rasm_entity* entity, rasm_material* material);
-RASM_C_API rasm_result      RASM_CALL rasm_get_terrain_transform(const rasm_terrain_tile_desc* desc, rasm_transform_d* transform);
+RASM_C_API rasm_result      RASM_CALL rasm_get_terrain_transform(const rasm_terrain_tile_desc* desc, rasm_transform* transform);
 RASM_C_API double           RASM_CALL rasm_sample_terrain_height(const rasm_terrain_heights* heights, const rasm_terrain_material* terrain, double u, double v);
 RASM_C_API rasm_result      RASM_CALL rasm_get_terrain_position(const rasm_terrain_tile_desc* desc, const rasm_terrain_heights* heights, double u, double v, rasm_dvec3* position);
 
-/* Added in 1.5: meshes built on any thread, and vector features. rasm_build_mesh checks and builds a mesh's data with no
+/* Meshes built on any thread, and vector features. rasm_build_mesh checks and builds a mesh's data with no
  * renderer, so any thread may call it; rasm_create_mesh_from_build uploads it on the renderer's thread and destroys the
  * build, whatever it returns. The vector geometry functions append lines, polygons and points to a geometry, also on any
  * thread (one thread per geometry); rasm_build_vector_mesh builds its data with no LODs and no meshlets and empties it.
@@ -1930,7 +1917,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_vector_add_polygons(rasm_vector_geome
 RASM_C_API rasm_result      RASM_CALL rasm_vector_add_points(rasm_vector_geometry* geometry, rasm_dvec3 origin, const rasm_dvec3* points, uint32_t point_count, const rasm_vector_placement* placement, const uint32_t* feature_ids, const rasm_vec4* icon_rects);
 RASM_C_API rasm_result      RASM_CALL rasm_build_vector_mesh(rasm_vector_geometry* geometry, rasm_mesh_build** build);
 
-/* Added in 1.6: text and labels. rasm_build_font_atlas builds a TrueType or OpenType font's atlas on any thread, and
+/* Text and labels. rasm_build_font_atlas builds a TrueType or OpenType font's atlas on any thread, and
  * rasm_asset_loader_load_font reads the file first; rasm_create_font uploads an atlas, which the caller keeps for
  * laying labels out. rasm_vector_add_labels lays each label's text out with the atlas (kerning, lines centred, no
  * complex shaping) into the geometry, on any thread; labels is an array of sized structs, each the size of the first.
@@ -1945,7 +1932,7 @@ RASM_C_API rasm_font        RASM_CALL rasm_create_font(rasm_renderer* renderer, 
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_font(rasm_renderer* renderer, rasm_font font);
 RASM_C_API rasm_result      RASM_CALL rasm_vector_add_labels(rasm_vector_geometry* geometry, rasm_dvec3 origin, const rasm_font_atlas* atlas, const rasm_label_desc* labels, uint32_t label_count, const rasm_vector_placement* placement);
 
-/* Added in 1.7: picking. rasm_pick_view asks a view of rasm_render_views (rasm_pick_target: a scene view of the
+/* Picking. rasm_pick_view asks a view of rasm_render_views (rasm_pick_target: a scene view of the
  * application's own graph) what is under desc->rect of its pixels, as that frame drew it: the pixels' centres, no TAA
  * jitter, one sample per pixel. The next frame's end draws it, and rasm_is_pick_ready says when its answer is in,
  * without waiting. rasm_take_pick writes up to capacity hits, nearest the rect's centre first, into an array whose
@@ -1961,7 +1948,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_take_pick(rasm_renderer* renderer, ra
 RASM_C_API rasm_bool        RASM_CALL rasm_is_entity_alive(rasm_renderer* renderer, rasm_entity entity);
 RASM_C_API rasm_bool        RASM_CALL rasm_get_view_pixel(rasm_renderer* renderer, rasm_window window, const rasm_view_rect* rect, float x, float y, uint32_t* pixel_x, uint32_t* pixel_y);
 
-/* Added in 1.8: orthographic controls and reference grids. A camera input state's buttons decide which drag each mouse
+/* Orthographic controls and reference grids. A camera input state's buttons decide which drag each mouse
  * button starts (rasm_camera_buttons_init: left and middle pan, right and shift + left orbit); rasm_set_camera_buttons sets
  * the renderer's own. A drag follows rasm_input_event's dx and dy (a move without them: its change of position), and
  * rasm_set_mouse_grab hides the pointer during a drag so it goes on past the window's edge (the renderer's own camera
@@ -1980,7 +1967,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_grid_init(rasm_grid* grid, uint32_t s
 RASM_C_API rasm_result      RASM_CALL rasm_set_camera_grid(rasm_renderer* renderer, rasm_camera camera, const rasm_grid* grid);
 RASM_C_API rasm_result      RASM_CALL rasm_get_camera_grid(rasm_renderer* renderer, rasm_camera camera, rasm_grid* grid);
 
-/* Added in 1.10: colormaps and point clouds. rasm_create_colormap makes a 256 x 1 colormap from 1 to RASM_COLORMAP_SIZE
+/* Colormaps and point clouds. rasm_create_colormap makes a 256 x 1 colormap from 1 to RASM_COLORMAP_SIZE
  * linear colors, evenly spread, or from a preset; destroy it with rasm_destroy_texture. rasm_build_point_cloud_chunk
  * checks and builds a chunk's data on any thread (16-bit positions in the chunk's box, then a 16-bit scalar, then the
  * colors, then more scalars: 8 B a point, 4 B more with each of the two) in an order whose every prefix is an even sample, so a view draws only the first
@@ -1991,13 +1978,13 @@ RASM_C_API rasm_texture     RASM_CALL rasm_create_colormap_preset(rasm_renderer*
 RASM_C_API rasm_result      RASM_CALL rasm_point_cloud_chunk_desc_init(rasm_point_cloud_chunk_desc* desc, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_build_point_cloud_chunk(const rasm_point_cloud_chunk_desc* desc, rasm_mesh_build** build);
 
-/* Added in 1.11: small points by compute. With it on (the default, rasm_renderer_config's compute_points), a chunk whose
+/* Small points by compute. With it on (the default, rasm_renderer_config's compute_points), a chunk whose
  * points are 2 pixels across or less is written by a compute pass with 64-bit atomics instead of drawn by triangles, where
  * the GPU has them; the two take the same pixels. Off: every point by triangles. */
 RASM_C_API rasm_result      RASM_CALL rasm_set_compute_points(rasm_renderer* renderer, rasm_bool on);
 RASM_C_API rasm_bool        RASM_CALL rasm_get_compute_points(rasm_renderer* renderer);
 
-/* Added in 1.12: point cloud streaming. rasm_build_point_cloud_octree builds Potree's octree of points in doubles on any
+/* Point cloud streaming. rasm_build_point_cloud_octree builds Potree's octree of points in doubles on any
  * thread: each node a sample of its cube (a point of each grid cell its points take), its children the detail it lacks.
  * Make each node a tile of a rasm_tile_streamer with RASM_TILE_REFINE_ADD and, when it is handed out, a chunk of
  * rasm_get_point_cloud_node_chunk (its arrays are the octree's, which must outlive the build) on an entity at the node's
@@ -2019,7 +2006,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_asset_loader_load_point_cloud(rasm_as
 RASM_C_API rasm_result      RASM_CALL rasm_get_point_cloud_info(const rasm_point_cloud* cloud, rasm_point_cloud_info* info);
 RASM_C_API void             RASM_CALL rasm_point_cloud_destroy(rasm_point_cloud* cloud);
 
-/* Added in 1.14: instanced glyphs and data lines. rasm_build_glyph_chunk checks and builds a chunk's data on any thread
+/* Instanced glyphs and data lines. rasm_build_glyph_chunk checks and builds a chunk's data on any thread
  * (16 B a glyph, 8 B more with orientations and 8 B more with scales); rasm_create_mesh_from_build uploads it. Draw it
  * with a RASM_MATERIAL_TYPE_GLYPHS material on an entity placed in doubles: each frame a compute pass culls every glyph
  * of the chunks in view (frustum, Hi-Z), picks the LOD of the shape by its size on screen, and one indirect draw draws
@@ -2033,7 +2020,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_build_glyph_shape(rasm_glyph_shape sh
 RASM_C_API rasm_quat        RASM_CALL rasm_get_glyph_orientation(rasm_vec3 direction);
 RASM_C_API rasm_result      RASM_CALL rasm_vector_add_data_lines(rasm_vector_geometry* geometry, rasm_dvec3 origin, const rasm_dvec3* points, const uint32_t* line_sizes, uint32_t line_count, const rasm_line_shape* shape, const rasm_vector_placement* placement, const uint32_t* feature_ids, const uint32_t* colors, const float* scalars);
 
-/* Added in 1.16: offscreen export at any size. rasm_export_view starts a still of the view (its scene, camera, bloom and
+/* Offscreen export at any size. rasm_export_view starts a still of the view (its scene, camera, bloom and
  * anti-aliasing) at desc->width x desc->height: it is drawn in tiles, one jittered sample a frame, in the frames of
  * rasm_render_views after the application's views, and written to desc->path as it goes, so neither the device's
  * largest image nor memory bounds it. The camera is copied when it starts; the scene must hold still. Poll
@@ -2046,7 +2033,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_export_progress(rasm_renderer* re
 RASM_C_API rasm_result      RASM_CALL rasm_cancel_export(rasm_renderer* renderer, rasm_export export_handle);
 RASM_C_API rasm_result      RASM_CALL rasm_take_export(rasm_renderer* renderer, rasm_export export_handle, rasm_image* image);
 
-/* Added in 1.17: the render graph and custom passes. rasm_render_graph_execute is a whole frame, as rasm_render is:
+/* The render graph and custom passes. rasm_render_graph_execute is a whole frame, as rasm_render is:
  * input, the passes in their order, submit and present. A target from rasm_render_graph_create_render_target belongs
  * to the graph and goes with it; one without history or readable is transient and shares memory with others. A
  * rasm_shadow names a light's maps for rasm_render_graph_add_scene_passes of the same graph. Destroying the renderer
@@ -2069,7 +2056,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_render_graph_compile(rasm_render_grap
 RASM_C_API rasm_result      RASM_CALL rasm_render_graph_execute(rasm_render_graph* graph, rasm_camera camera);
 RASM_C_API uint32_t         RASM_CALL rasm_render_graph_dump(rasm_render_graph* graph, char* buffer, uint32_t capacity);
 
-/* Added in 1.17: commands, only inside a pass callback, with the rasm_commands it was given. A call that does not fit the
+/* Commands, only inside a pass callback, with the rasm_commands it was given. A call that does not fit the
  * pass records nothing and returns RASM_ERROR_INVALID_ARGUMENT: a draw in a compute pass or a dispatch in a graphics one,
  * no pipeline bound, a graphics pipeline made for other formats or samples than the pass writes, push constants past
  * RASM_PUSH_CONSTANTS_SIZE, an index buffer without RASM_BUFFER_USAGE_INDEX or an indirect one without
@@ -2094,7 +2081,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_cmd_memory_barrier(rasm_commands* com
 RASM_C_API uint32_t         RASM_CALL rasm_cmd_begin_gpu_timer(rasm_commands* commands, const char* name);
 RASM_C_API rasm_result      RASM_CALL rasm_cmd_end_gpu_timer(rasm_commands* commands, uint32_t timer);
 
-/* Added in 1.17: buffers, pipelines, bindless slots and GPU timers. rasm_write_buffer writes a host-visible buffer at
+/* Buffers, pipelines, bindless slots and GPU timers. rasm_write_buffer writes a host-visible buffer at
  * once (a frame in flight may still read it: keep one per frame slot, or write only what no frame reads) and a
  * device-local one through the next frame's uploads, in order with the frames. A render target's textures change with
  * the frame slot: ask for them every frame, in the pass callback, where _color is what this frame writes and
@@ -2118,7 +2105,7 @@ RASM_C_API uint32_t         RASM_CALL rasm_get_gpu_timer_count(rasm_renderer* re
 RASM_C_API uint32_t         RASM_CALL rasm_get_gpu_timer_name(rasm_renderer* renderer, uint32_t index, char* buffer, uint32_t capacity);
 RASM_C_API float            RASM_CALL rasm_get_gpu_timer_ms(rasm_renderer* renderer, uint32_t index);
 
-/* Added in 1.18: debug views and the buffer inspector (rasm_view's shadows are 1.18 too). A debug view draws every
+/* Debug views and the buffer inspector. A debug view draws every
  * shaded view of the frame its way, from the next frame on. Frozen culling keeps the frustum and the LOD camera of the
  * frame it froze in, so flying away shows what was culled. rasm_set_inspection picks what the RASM window's Buffers
  * section shows, as picking it there does, and copies the target's name; rasm_get_inspection writes the pick into
@@ -2133,7 +2120,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_inspection_init(rasm_inspection* insp
 RASM_C_API rasm_result      RASM_CALL rasm_set_inspection(rasm_renderer* renderer, const rasm_inspection* inspection);
 RASM_C_API uint32_t         RASM_CALL rasm_get_inspection(rasm_renderer* renderer, rasm_inspection* inspection, char* target_buffer, uint32_t capacity);
 
-/* Added in 1.19: the UI. They need the UI (rasm_renderer_config's ui) and fail without it. RASM ships no Dear ImGui
+/* The UI. They need the UI (rasm_renderer_config's ui) and fail without it. RASM ships no Dear ImGui
  * wrapper: a binding brings its own (cimgui, ImGui.NET, imgui-rs), of RASM's version (rasm_get_imgui_version) and
  * built with the same imconfig.h and defines (IMGUI_DISABLE_OBSOLETE_FUNCTIONS, the 16-bit ImDrawIdx). Before its
  * first ImGui call it checks that with rasm_check_imgui_layout (IMGUI_CHECKVERSION's sizes; RASM_ERROR_FAILED names
@@ -2149,7 +2136,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_imgui_allocator_functions(rasm_im
 RASM_C_API const char*      RASM_CALL rasm_get_imgui_version(uint32_t* version_num);
 RASM_C_API rasm_result      RASM_CALL rasm_check_imgui_layout(const char* version, uint64_t io_size, uint64_t style_size, uint64_t vec2_size, uint64_t vec4_size, uint64_t draw_vert_size, uint64_t draw_idx_size);
 
-/* Added in 1.22: scene files (rasm_c only; rasm_get_animation_time is in both libraries). rasm_scene_save writes a scene as a .rscene file: its entities, application
+/* Scene files (rasm_c only; rasm_get_animation_time is in both libraries). rasm_scene_save writes a scene as a .rscene file: its entities, application
  * materials, cameras, lights, environment, animations and morph weights, every asset named by its source path against
  * the loader's asset_root (and cooked_root maps it at load). It fails with RASM_ERROR_FAILED, and a last error that
  * names everything a file can't name (a mesh or texture made in code without a file), unless skip_unsaved. A mesh made
@@ -2193,10 +2180,10 @@ RASM_C_API rasm_result      RASM_CALL rasm_destroy_loaded_scene(rasm_renderer* r
 RASM_C_API void             RASM_CALL rasm_loaded_scene_destroy(rasm_loaded_scene* loaded);
 RASM_C_API double           RASM_CALL rasm_get_animation_time(rasm_renderer* renderer);
 
-/* Added in 1.24: animation playback (both libraries). An entity plays up to RASM_MAX_ANIMATION_TRACKS clips (tracks)
+/* Animation playback (both libraries). An entity plays up to RASM_MAX_ANIMATION_TRACKS clips (tracks)
  * on RASM_MAX_ANIMATION_LAYERS layers. rasm_play_animation puts a clip on play->layer and, with cross_fade, fades the
- * layer's other tracks out over fade_time (0: at once); its loop_mode is RASM_ANIMATION_LOOP_* (FROM_FLAG takes loop:
- * RASM_TRUE repeats, RASM_FALSE holds the last pose). A layer blends its tracks by their weights and covers the layers
+ * layer's other tracks out over fade_time (0: at once); its loop is RASM_ANIMATION_LOOP_* (CLAMP holds the
+ * last pose). A layer blends its tracks by their weights and covers the layers
  * below by its weight (rasm_set_animation_layer): OVERRIDE replaces their pose, ADDITIVE adds its clips' change from
  * their first key; mask_node (rasm_find_animation_node, -1 for every node) limits it to that node and those below.
  * rasm_set_animation_speed keeps the pose (0 pauses), rasm_seek_animation jumps the layer's newest track,
@@ -2206,16 +2193,6 @@ RASM_C_API double           RASM_CALL rasm_get_animation_time(rasm_renderer* ren
  * one. rasm_get_animation_state gives a layer's newest track at the clock now (RASM_ERROR_FAILED with none). */
 #define RASM_MAX_ANIMATION_LAYERS   4
 #define RASM_MAX_ANIMATION_TRACKS   8
-
-typedef uint32_t                    rasm_animation_loop;
-enum
-{
-    RASM_ANIMATION_LOOP_FROM_FLAG   = 0,
-    RASM_ANIMATION_LOOP_REPEAT      = 1,
-    RASM_ANIMATION_LOOP_CLAMP       = 2,
-    RASM_ANIMATION_LOOP_ONCE        = 3,                                       /* to the end, then fades out over fade_time and ends */
-    RASM_ANIMATION_LOOP_PING_PONG   = 4,
-};
 
 typedef uint32_t                    rasm_animation_blend;
 enum
@@ -2259,7 +2236,7 @@ typedef struct rasm_animation_state
     float                           clip_time;
     float                           speed;
     float                           weight;                                    /* the track's weight times its layer's */
-    rasm_animation_loop             loop_mode;                                 /* never FROM_FLAG */
+    rasm_animation_loop             loop;
     uint32_t                        track_count;                               /* the layer's tracks, fading ones too */
 } rasm_animation_state;
 
@@ -2277,7 +2254,7 @@ RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_count(rasm_rendere
 RASM_C_API uint32_t         RASM_CALL rasm_get_animation_node_name(rasm_renderer* renderer, rasm_mesh mesh, uint32_t index, char* buffer, uint32_t capacity);
 RASM_C_API int32_t          RASM_CALL rasm_find_animation_node(rasm_renderer* renderer, rasm_mesh mesh, const char* name);
 
-/* Added in 1.25: attachments, pose queries and root motion (both libraries). rasm_attach_entity makes the child's
+/* Attachments, pose queries and root motion (both libraries). rasm_attach_entity makes the child's
  * transform local to a node of the parent (rasm_find_animation_node), which the Animate pass follows on the GPU every
  * frame; a child plays no animation of its own, and attachments do not chain. rasm_detach_entity leaves the child where
  * it is now, as does destroying the parent. rasm_get_animation_node_transform gives a node's world matrix at the
@@ -2293,7 +2270,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_animation_node_transform(rasm_ren
 RASM_C_API rasm_result      RASM_CALL rasm_set_root_motion(rasm_renderer* renderer, rasm_entity entity, int32_t node);
 RASM_C_API rasm_result      RASM_CALL rasm_take_root_motion(rasm_renderer* renderer, rasm_entity entity, rasm_dvec3* motion);
 
-/* Added in 1.26: GPU particles (both libraries). An emitter spawns particles in a scene on the animation clock
+/* GPU particles (both libraries). An emitter spawns particles in a scene on the animation clock
  * (rasm_set_animation_time), by rate and bursts, from a point, a ball, a box, a cone or a mesh's triangles (by area),
  * each particle at its own time inside the frame where the emitter was then. Its ring of capacity slots (rounded up to
  * groups of 256) is part of one pool of rasm_renderer_config::max_particles: when it is full, the oldest go first. The GPU
@@ -2358,7 +2335,7 @@ typedef struct rasm_particle_size_key
 typedef struct rasm_particle_emitter_desc
 {
     uint32_t                        size;
-    rasm_transform_d                transform;                                 /* world, or local to the parent's node */
+    rasm_transform                  transform;                                 /* world, or local to the parent's node */
     rasm_entity                     parent;                                    /* 0: none */
     int32_t                         node;                                      /* -1 (the default): the parent entity itself */
     uint32_t                        capacity;                                  /* 1024 by default */
@@ -2404,13 +2381,13 @@ typedef struct rasm_particle_emitter_desc
 RASM_C_API rasm_result      RASM_CALL rasm_particle_emitter_desc_init(rasm_particle_emitter_desc* desc, uint32_t size);
 RASM_C_API rasm_result      RASM_CALL rasm_create_particle_emitter(rasm_renderer* renderer, rasm_scene scene, const rasm_particle_emitter_desc* desc, rasm_particle_emitter* emitter);
 RASM_C_API rasm_result      RASM_CALL rasm_update_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_particle_emitter_desc* desc);
-RASM_C_API rasm_result      RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_transform_d* transform);
+RASM_C_API rasm_result      RASM_CALL rasm_set_particle_emitter_transform(rasm_renderer* renderer, rasm_particle_emitter emitter, const rasm_transform* transform);
 RASM_C_API rasm_result      RASM_CALL rasm_get_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter, rasm_particle_emitter_desc* desc);
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_particle_emitter(rasm_renderer* renderer, rasm_particle_emitter emitter);
-/* 1.26: the emitters a scene file made, in the file's order, as rasm_loaded_scene_get_lights gives its lights. */
+/* the emitters a scene file made, in the file's order, as rasm_loaded_scene_get_lights gives its lights. */
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_emitters(const rasm_loaded_scene* loaded, rasm_particle_emitter* emitters, uint32_t capacity);
 
-/* Added in 1.27: decals (both libraries). A decal paints the opaque and MASK surfaces inside an oriented box of a scene,
+/* Decals (both libraries). A decal paints the opaque and MASK surfaces inside an oriented box of a scene,
  * projected along the box's -Z: its image's right is +X and its up +Y. The albedo (sRGB, its alpha the decal's shape)
  * times the tint, a tangent-space normal map in the box's frame (+Y up, as glTF) and an occlusion-roughness-metallic map
  * (UNORM) replace the surface's, faded where the surface turns away from +Z (angle_fade_start to angle_fade_end, radians)
@@ -2462,7 +2439,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_get_receives_decals(rasm_renderer* re
 /* The decals a scene file made, in the file's order. */
 RASM_C_API uint32_t         RASM_CALL rasm_loaded_scene_get_decals(const rasm_loaded_scene* loaded, rasm_decal* decals, uint32_t capacity);
 
-/* Added in 1.37: clip planes (both libraries). Every shaded view of a camera, and its picks, keep only what lies on the
+/* Clip planes (both libraries). Every shaded view of a camera, and its picks, keep only what lies on the
  * side each plane's normal points to, so the planes together keep one convex region. A mesh is cut at the pixel, a point
  * or a label is kept or dropped whole, by its center or its anchor. Shadows, particles, the sky and the grid are not
  * cut, and rasm_material_desc's clipped takes a material out of it. rasm_set_camera_clip_planes with count 0 cuts nothing (planes may then be NULL); a plane that is not finite or
@@ -2481,7 +2458,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_set_camera_clip_planes(rasm_renderer*
 RASM_C_API uint32_t         RASM_CALL rasm_get_camera_clip_planes(rasm_renderer* renderer, rasm_camera camera, rasm_clip_plane* planes, uint32_t capacity);
 RASM_C_API rasm_result      RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm_dvec3 half_size, rasm_quat orientation, rasm_clip_plane planes[6]);
 
-/* Added in 1.38: a camera that follows what is under the pointer (both libraries). rasm_take_camera_input is
+/* A camera that follows what is under the pointer (both libraries). rasm_take_camera_input is
  * rasm_camera_input_state_take for a rig of the application's that moves view's camera: a small pick finds what the view
  * shows under the pointer when the wheel turns or a pan starts, and input's point is that, so a perspective track ball
  * pans and zooms at it, a few frames later with nothing lost. The built-in controller does the same. Call it once a
@@ -2490,7 +2467,7 @@ RASM_C_API rasm_result      RASM_CALL rasm_make_clip_box(rasm_dvec3 center, rasm
 RASM_C_API rasm_result      RASM_CALL rasm_take_camera_input(rasm_renderer* renderer, rasm_camera_input_state* state, const rasm_camera_rig* rig, const rasm_view* view, rasm_camera_input* input);
 RASM_C_API rasm_result      RASM_CALL rasm_camera_input_state_restart(rasm_camera_input_state* state);
 
-/* Added in 1.39: a tile streamer with several scenes (both libraries), for views that need other detail, as a main view
+/* A tile streamer with several scenes (both libraries), for views that need other detail, as a main view
  * and a map beside it: each scene has its own tiles to draw, and a tile that several want is loaded and held once.
  * rasm_tile_streamer_add_scene gives the streamer another scene, and puts only tiles in it: its lights and the rest are
  * yours to add. Each frame, after rasm_tile_streamer_set_views with the views of all its scenes, walk your tree once for

@@ -70,7 +70,7 @@ rasm_result RASM_CALL rasm_grid_init(rasm_grid *grid, uint32_t size)
 try
 {
     const rasm_grid defaults = toC(Grid{});
-    return c::initSized(grid, size, c::GRID_SIZE_1_8, &defaults, sizeof(defaults), __func__, "grid");
+    return c::initSized(grid, size, sizeof(rasm_grid), &defaults, sizeof(defaults), __func__, "grid");
 }
 RASM_C_CATCH_RESULT
 
@@ -80,7 +80,7 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_grid values = toC(Grid{});
     if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(grid, __func__, "grid") ||
-        !c::readSized(grid, c::GRID_SIZE_1_8, &values, sizeof(values), __func__, "grid"))
+        !c::readSized(grid, sizeof(rasm_grid), &values, sizeof(values), __func__, "grid"))
         return RASM_ERROR_INVALID_ARGUMENT;
     return r->setCameraGrid(c::toCpp(camera), toCpp(values)) ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
@@ -96,7 +96,7 @@ try
     const rasm_grid values = toC(r->getCameraGrid(c::toCpp(camera)));
     if (errors.result() != RASM_OK)
         return errors.result();
-    return c::writeSized(grid, c::GRID_SIZE_1_8, &values, sizeof(values), __func__, "grid") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(grid, sizeof(rasm_grid), &values, sizeof(values), __func__, "grid") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -143,7 +143,7 @@ rasm_result RASM_CALL rasm_texture_desc_init(rasm_texture_desc *desc, uint32_t s
 try
 {
     const rasm_texture_desc defaults = {.size = sizeof(rasm_texture_desc), .format = RASM_FORMAT_R8G8B8A8_SRGB};
-    return c::initSized(desc, size, c::TEXTURE_DESC_SIZE_1_0, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_texture_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -151,7 +151,7 @@ rasm_result RASM_CALL rasm_light_desc_init(rasm_light_desc *desc, uint32_t size)
 try
 {
     const rasm_light_desc defaults = c::toC(Light{.type = LightType::DIRECTIONAL});
-    return c::initSized(desc, size, c::LIGHT_DESC_SIZE_1_0, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_light_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -159,7 +159,7 @@ rasm_result RASM_CALL rasm_scene_environment_init(rasm_scene_environment *enviro
 try
 {
     const rasm_scene_environment defaults = c::toC(SceneEnvironment{});
-    return c::initSized(environment, size, c::SCENE_ENVIRONMENT_SIZE_1_0, &defaults, sizeof(defaults), __func__, "environment");
+    return c::initSized(environment, size, sizeof(rasm_scene_environment), &defaults, sizeof(defaults), __func__, "environment");
 }
 RASM_C_CATCH_RESULT
 
@@ -167,7 +167,7 @@ rasm_result RASM_CALL rasm_camera_projection_init(rasm_camera_projection *projec
 try
 {
     const rasm_camera_projection defaults = getProjectionDefaults();
-    return c::initSized(projection, size, c::CAMERA_PROJECTION_SIZE_1_0, &defaults, sizeof(defaults), __func__, "projection");
+    return c::initSized(projection, size, sizeof(rasm_camera_projection), &defaults, sizeof(defaults), __func__, "projection");
 }
 RASM_C_CATCH_RESULT
 
@@ -256,7 +256,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_scene_environment values = c::toC(SceneEnvironment{});
-    if (r == nullptr || !c::readSized(environment, c::SCENE_ENVIRONMENT_SIZE_1_0, &values, sizeof(values), __func__, "environment"))
+    if (r == nullptr || !c::readSized(environment, sizeof(rasm_scene_environment), &values, sizeof(values), __func__, "environment"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     r->setSceneEnvironment(c::toCpp(scene), c::toCpp(values));
@@ -386,7 +386,7 @@ try
     const rasm_material_desc values = c::toC(r->getMaterial(c::toCpp(material)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    return c::writeSized(desc, c::MATERIAL_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(desc, sizeof(rasm_material_desc), &values, sizeof(values), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -402,7 +402,7 @@ try
         return RASM_ERROR_FAILED;
     // A field past the caller's size keeps its current value.
     rasm_material_desc values = c::toC(current);
-    if (!c::readSized(desc, c::MATERIAL_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") || !c::checkMaterialDesc(values, __func__))
+    if (!c::readSized(desc, sizeof(rasm_material_desc), &values, sizeof(values), __func__, "desc") || !c::checkMaterialDesc(values, __func__))
         return RASM_ERROR_INVALID_ARGUMENT;
     r->updateMaterial(c::toCpp(material), c::toCpp(values, current));
     return errors.result();
@@ -426,7 +426,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_texture_desc values = {.format = RASM_FORMAT_R8G8B8A8_SRGB};
-    if (r == nullptr || !c::readSized(desc, c::TEXTURE_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") || !c::checkPointer(pixels, __func__, "pixels"))
+    if (r == nullptr || !c::readSized(desc, sizeof(rasm_texture_desc), &values, sizeof(values), __func__, "desc") || !c::checkPointer(pixels, __func__, "pixels"))
         return {};
     if (values.format != RASM_FORMAT_R8G8B8A8_SRGB && values.format != RASM_FORMAT_R8G8B8A8_UNORM && values.format != RASM_FORMAT_R16_UNORM && values.format != RASM_FORMAT_R32_SFLOAT)
     {
@@ -473,8 +473,8 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_light_desc values = c::toC(Light{.type = LightType::DIRECTIONAL});
-    if (r == nullptr || !c::readSized(desc, c::LIGHT_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") || !c::checkEnum(values.type, RASM_LIGHT_TYPE_SPOT + 1, __func__, "desc->type") ||
-        !c::checkFinite(values.position_d, __func__, "desc->position_d"))
+    if (r == nullptr || !c::readSized(desc, sizeof(rasm_light_desc), &values, sizeof(values), __func__, "desc") || !c::checkEnum(values.type, RASM_LIGHT_TYPE_SPOT + 1, __func__, "desc->type") ||
+        !c::checkFinite(values.position, __func__, "desc->position"))
         return {};
     const Light light = c::toCpp(values);
     return c::toC(r->createLight(light.type, light.color, light.position, light.direction, light.intensity, light.range, light.innerConeAngle, light.outerConeAngle));
@@ -491,7 +491,7 @@ try
     const rasm_light_desc values = c::toC(r->getLight(c::toCpp(light)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    return c::writeSized(desc, c::LIGHT_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(desc, sizeof(rasm_light_desc), &values, sizeof(values), __func__, "desc") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -505,14 +505,9 @@ try
     rasm_light_desc values = c::toC(r->getLight(c::toCpp(light)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    const rasm_light_desc current = values;
-    if (!c::readSized(desc, c::LIGHT_DESC_SIZE_1_0, &values, sizeof(values), __func__, "desc") || !c::checkEnum(values.type, RASM_LIGHT_TYPE_SPOT + 1, __func__, "desc->type"))
+    if (!c::readSized(desc, sizeof(rasm_light_desc), &values, sizeof(values), __func__, "desc") || !c::checkEnum(values.type, RASM_LIGHT_TYPE_SPOT + 1, __func__, "desc->type"))
         return RASM_ERROR_INVALID_ARGUMENT;
-    // A caller without position_d (1.1) gives the position in floats: it is that float position, or the light's exact
-    // one when the caller left the float part as rasm_get_light gave it.
-    if (desc->size < c::LIGHT_DESC_SIZE_1_2)
-        values.position_d = c::keepRemainder(values.position, current.position, current.position_d);
-    if (!c::checkFinite(values.position_d, __func__, "desc->position_d"))
+    if (!c::checkFinite(values.position, __func__, "desc->position"))
         return RASM_ERROR_INVALID_ARGUMENT;
     Light updated = c::toCpp(values);
     updated.handle = c::toCpp(light);
@@ -529,61 +524,6 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     r->destroyLight(c::toCpp(light));
-    return errors.result();
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_get_transform_d(rasm_renderer *renderer, rasm_entity entity, rasm_transform_d *transform)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(transform, __func__, "transform"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    *transform = c::toTransformD(r->getTransform(c::toCpp(entity)));
-    return errors.result();
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_update_transform_d(rasm_renderer *renderer, rasm_entity entity, const rasm_transform_d *transform)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(entity.id, __func__, "entity") || !c::checkPointer(transform, __func__, "transform"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    r->updateTransform(c::toCpp(entity), c::toCpp(*transform));
-    return errors.result();
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_get_light_position_d(rasm_renderer *renderer, rasm_light light, rasm_dvec3 *position)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(light.id, __func__, "light") || !c::checkPointer(position, __func__, "position"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    const Light values = r->getLight(c::toCpp(light));
-    if (errors.result() != RASM_OK)
-        return RASM_ERROR_FAILED;
-    *position = c::toC(values.position);
-    return RASM_OK;
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_set_light_position_d(rasm_renderer *renderer, rasm_light light, const rasm_dvec3 *position)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(light.id, __func__, "light") || !c::checkPointer(position, __func__, "position") || !c::checkFinite(*position, __func__, "position"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    Light values = r->getLight(c::toCpp(light));
-    if (errors.result() != RASM_OK)
-        return RASM_ERROR_FAILED;
-    values.position = c::toCpp(*position);
-    r->updateLight(c::toCpp(light), values);
     return errors.result();
 }
 RASM_C_CATCH_RESULT
@@ -607,7 +547,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_camera_projection values = getProjectionDefaults();
-    if (r == nullptr || !c::readSized(projection, c::CAMERA_PROJECTION_SIZE_1_0, &values, sizeof(values), __func__, "projection") ||
+    if (r == nullptr || !c::readSized(projection, sizeof(rasm_camera_projection), &values, sizeof(values), __func__, "projection") ||
         !c::checkEnum(values.type, RASM_PROJECTION_TYPE_ORTHOGRAPHIC + 1, __func__, "projection->type"))
         return {};
     return c::toC(r->createCamera(c::toCpp(values), transform != nullptr ? c::toCpp(*transform) : Transform{}));
@@ -650,30 +590,6 @@ try
 }
 RASM_C_CATCH_RESULT
 
-rasm_result RASM_CALL rasm_get_camera_transform_d(rasm_renderer *renderer, rasm_camera camera, rasm_transform_d *transform)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(transform, __func__, "transform"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    *transform = c::toTransformD(r->getCameraTransform(c::toCpp(camera)));
-    return errors.result();
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_set_camera_transform_d(rasm_renderer *renderer, rasm_camera camera, const rasm_transform_d *transform)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::checkPointer(transform, __func__, "transform"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    const c::CallErrors errors;
-    r->setCameraTransform(c::toCpp(camera), c::toCpp(*transform));
-    return errors.result();
-}
-RASM_C_CATCH_RESULT
-
 rasm_result RASM_CALL rasm_get_camera_projection(rasm_renderer *renderer, rasm_camera camera, rasm_camera_projection *projection)
 try
 {
@@ -684,7 +600,7 @@ try
     const rasm_camera_projection values = c::toC(r->getCameraProjection(c::toCpp(camera)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    return c::writeSized(projection, c::CAMERA_PROJECTION_SIZE_1_0, &values, sizeof(values), __func__, "projection") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(projection, sizeof(rasm_camera_projection), &values, sizeof(values), __func__, "projection") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -699,7 +615,7 @@ try
     rasm_camera_projection values = c::toC(r->getCameraProjection(c::toCpp(camera)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    if (!c::readSized(projection, c::CAMERA_PROJECTION_SIZE_1_0, &values, sizeof(values), __func__, "projection") ||
+    if (!c::readSized(projection, sizeof(rasm_camera_projection), &values, sizeof(values), __func__, "projection") ||
         !c::checkEnum(values.type, RASM_PROJECTION_TYPE_ORTHOGRAPHIC + 1, __func__, "projection->type"))
         return RASM_ERROR_INVALID_ARGUMENT;
     r->setCameraProjection(c::toCpp(camera), c::toCpp(values));

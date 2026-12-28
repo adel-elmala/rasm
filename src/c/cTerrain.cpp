@@ -55,7 +55,7 @@ namespace
 bool rasm::c::readTerrainTileDesc(const rasm_terrain_tile_desc *desc, TerrainTileDesc &tile, const char *function)
 {
     rasm_terrain_tile_desc values = ::toC(TerrainTileDesc{});
-    if (!readSized(desc, TERRAIN_TILE_DESC_SIZE_1_4, &values, sizeof(values), function, "desc") || !checkFinite(values.center, function, "desc->center"))
+    if (!readSized(desc, sizeof(rasm_terrain_tile_desc), &values, sizeof(values), function, "desc") || !checkFinite(values.center, function, "desc->center"))
         return false;
     tile = ::toCpp(values);
     return true;
@@ -65,7 +65,7 @@ rasm_result RASM_CALL rasm_terrain_tile_desc_init(rasm_terrain_tile_desc *desc, 
 try
 {
     const rasm_terrain_tile_desc defaults = toC(TerrainTileDesc{});
-    return c::initSized(desc, size, c::TERRAIN_TILE_DESC_SIZE_1_4, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_terrain_tile_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -94,13 +94,13 @@ try
 }
 RASM_C_CATCH_RESULT
 
-rasm_result RASM_CALL rasm_get_terrain_transform(const rasm_terrain_tile_desc *desc, rasm_transform_d *transform)
+rasm_result RASM_CALL rasm_get_terrain_transform(const rasm_terrain_tile_desc *desc, rasm_transform *transform)
 try
 {
     TerrainTileDesc tile;
     if (!c::readTerrainTileDesc(desc, tile, __func__) || !c::checkPointer(transform, __func__, "transform"))
         return RASM_ERROR_INVALID_ARGUMENT;
-    *transform = c::toTransformD(getTerrainTransform(tile));
+    *transform = c::toC(getTerrainTransform(tile));
     return RASM_OK;
 }
 RASM_C_CATCH_RESULT

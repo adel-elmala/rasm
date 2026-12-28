@@ -37,8 +37,8 @@ namespace rasm
         {
             char line[128];
             std::string text;
-            const float fps = stats.cpuFrameMs > 0.0f ? 1000.0f / stats.cpuFrameMs : 0.0f;
-            std::snprintf(line, sizeof(line), "Frame     %6.2f ms %5.0f fps\n", stats.cpuFrameMs, fps);
+            const float fps = stats.frameMs > 0.0f ? 1000.0f / stats.frameMs : 0.0f;
+            std::snprintf(line, sizeof(line), "Frame     %6.2f ms %5.0f fps\n", stats.frameMs, fps);
             text += line;
             if (stats.gpuTimerCount > 0)
             {

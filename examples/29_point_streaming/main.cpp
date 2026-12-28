@@ -715,9 +715,9 @@ int main(int argc, char **argv)
             totals.uploadMs += uploadMs;
             totals.maxUploadMs = std::max(totals.maxUploadMs, uploadMs);
             totals.uploads += done.size();
-            if (engine.getFrameStats().cpuFrameMs > totals.maxFrameMs)
+            if (engine.getFrameStats().frameMs > totals.maxFrameMs)
             {
-                totals.maxFrameMs = engine.getFrameStats().cpuFrameMs;
+                totals.maxFrameMs = engine.getFrameStats().frameMs;
                 totals.maxFrame = frame;
             }
             totals.peakBytes = std::max(totals.peakBytes, stats.bytes);

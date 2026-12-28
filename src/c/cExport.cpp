@@ -54,7 +54,7 @@ rasm_result RASM_CALL rasm_export_desc_init(rasm_export_desc *desc, uint32_t siz
 try
 {
     const rasm_export_desc defaults = toC(ExportDesc{});
-    return c::initSized(desc, size, c::EXPORT_DESC_SIZE_1_16, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_export_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -62,7 +62,7 @@ rasm_result RASM_CALL rasm_export_progress_init(rasm_export_progress *progress, 
 try
 {
     const rasm_export_progress defaults = toC(ExportProgress{});
-    return c::initSized(progress, size, c::EXPORT_PROGRESS_SIZE_1_16, &defaults, sizeof(defaults), __func__, "progress");
+    return c::initSized(progress, size, sizeof(rasm_export_progress), &defaults, sizeof(defaults), __func__, "progress");
 }
 RASM_C_CATCH_RESULT
 
@@ -73,7 +73,7 @@ try
     View converted;
     rasm_export_desc values = toC(ExportDesc{});
     if (r == nullptr || !c::checkPointer(view, __func__, "view") || !c::readViews(view, 1, &converted, __func__) ||
-        !c::readSized(desc, c::EXPORT_DESC_SIZE_1_16, &values, sizeof(values), __func__, "desc") ||
+        !c::readSized(desc, sizeof(rasm_export_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.format, RASM_EXPORT_FORMAT_EXR_FLOAT + 1, __func__, "desc->format"))
         return {};
     const ExportDesc exportDesc{.width = values.width,
@@ -98,7 +98,7 @@ try
     if (r == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_export_progress values = toC(r->getExportProgress(c::toCpp(export_handle)));
-    return c::writeSized(progress, c::EXPORT_PROGRESS_SIZE_1_16, &values, sizeof(values), __func__, "progress") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(progress, sizeof(rasm_export_progress), &values, sizeof(values), __func__, "progress") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 

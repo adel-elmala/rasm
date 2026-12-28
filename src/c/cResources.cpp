@@ -18,7 +18,6 @@ namespace
     static_assert(RASM_SCENE_COLOR_FORMAT == static_cast<uint32_t>(SCENE_COLOR_FORMAT));
     static_assert(RASM_MOTION_FORMAT == static_cast<uint32_t>(MOTION_FORMAT));
     static_assert(RASM_INVALID_INDEX == UINT32_MAX);
-    static_assert(sizeof(rasm_render_target_desc::more_color_formats) / sizeof(rasm_format) == MAX_COLOR_ATTACHMENTS - 1);
     static_assert(RASM_BUFFER_USAGE_INDEX == static_cast<uint32_t>(BufferUsage::INDEX));
     static_assert(RASM_BUFFER_USAGE_INDIRECT == static_cast<uint32_t>(BufferUsage::INDIRECT));
     static_assert(RASM_BUFFER_USAGE_UNIFORM == static_cast<uint32_t>(BufferUsage::UNIFORM));
@@ -146,7 +145,7 @@ rasm_result RASM_CALL rasm_buffer_desc_init(rasm_buffer_desc *desc, uint32_t siz
 try
 {
     const rasm_buffer_desc defaults = getBufferDefaults();
-    return c::initSized(desc, size, c::BUFFER_DESC_SIZE_1_17, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_buffer_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -155,7 +154,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_buffer_desc values = getBufferDefaults();
-    if (r == nullptr || !c::readSized(desc, c::BUFFER_DESC_SIZE_1_17, &values, sizeof(values), __func__, "desc") ||
+    if (r == nullptr || !c::readSized(desc, sizeof(rasm_buffer_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.usage, RASM_BUFFER_USAGE_TRANSFER + 1, __func__, "desc->usage"))
         return {};
     if (values.byte_size == 0)
@@ -232,7 +231,7 @@ rasm_result RASM_CALL rasm_pipeline_desc_init(rasm_pipeline_desc *desc, uint32_t
 try
 {
     const rasm_pipeline_desc defaults = getPipelineDefaults();
-    return c::initSized(desc, size, c::PIPELINE_DESC_SIZE_1_17, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_pipeline_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -243,7 +242,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_pipeline_desc values = getPipelineDefaults();
-    if (r == nullptr || !c::readSized(desc, c::PIPELINE_DESC_SIZE_1_17, &values, sizeof(values), __func__, "desc") ||
+    if (r == nullptr || !c::readSized(desc, sizeof(rasm_pipeline_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.type, RASM_PIPELINE_TYPE_COMPUTE + 1, __func__, "desc->type") || !c::checkEnum(values.blend_mode, RASM_BLEND_MODE_ADDITIVE_COLOR + 1, __func__, "desc->blend_mode") ||
         !c::checkEnum(values.topology, RASM_PRIMITIVE_TOPOLOGY_LINE_STRIP + 1, __func__, "desc->topology"))
         return {};

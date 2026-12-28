@@ -36,7 +36,7 @@
 //   --shader-pack-only EngineConfig::shaderPackOnly: with --shader-pack, every shader comes from the pack, found by its
 //                      name, entry point and defines; the shader folder is not read
 //   --stats <file.json>  frame times for tools/perf_compare.py: no validation, no UI or stats overlay, 1920 x 1080; with
-//                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, cpuFrameMs, cpuWorkMs and
+//                      --headless, every frame after --stats-warmup N (200) adds its FrameStats::gpuFrameMs, frameMs, cpuWorkMs and
 //                      cpuThreadMs, and exampleExit writes them to <file.json>
 //   --stats-timers     with --stats, also every GPU timer's time per measured frame (FrameStats::gpuTimers, by name; a
 //                      name timed several times in a frame, once per view, adds up), for tools/perf_compare.py --timers
@@ -68,7 +68,7 @@ struct ExampleArgs
     uint32_t                statsWarmup     = 200;
     bool                    statsTimers     = false;
     std::vector<float>      gpuFrameMs;                 // --stats: one per frame past the warm-up
-    std::vector<float>      cpuFrameMs;
+    std::vector<float>      frameMs;
     std::vector<float>      cpuWorkMs;
     std::vector<float>      cpuThreadMs;
     std::vector<std::pair<std::string, std::vector<float>>> timers; // --stats-timers: each GPU timer's name and times, in the frame's order
@@ -228,7 +228,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
         {
             if (hasGpuTimers)
                 args.gpuFrameMs.push_back(stats.gpuFrameMs);
-            args.cpuFrameMs.push_back(stats.cpuFrameMs);
+            args.frameMs.push_back(stats.frameMs);
             args.cpuWorkMs.push_back(stats.cpuWorkMs);
             args.cpuThreadMs.push_back(stats.cpuThreadMs);
             for (uint32_t i = 0; args.statsTimers && i < stats.gpuTimerCount; ++i)
@@ -238,7 +238,7 @@ inline bool exampleRunning(rasm::Renderer& engine, ExampleArgs& args)
                 if (found == args.timers.end())
                     found = args.timers.insert(args.timers.end(), {timer.name, {}});
                 // Seen before in this frame (another view's): its times add up.
-                if (found->second.size() == args.cpuFrameMs.size())
+                if (found->second.size() == args.frameMs.size())
                     found->second.back() += timer.milliseconds;
                 else
                     found->second.push_back(timer.milliseconds);
@@ -300,7 +300,7 @@ inline bool writeStats(const ExampleArgs& args)
     std::ofstream file(args.stats);
     file << "{\n  \"warmup\": " << args.statsWarmup << ",\n  \"frames\": " << args.frames << ",\n";
     writeStatsList(file, "gpuFrameMs", args.gpuFrameMs, ",");
-    writeStatsList(file, "cpuFrameMs", args.cpuFrameMs, ",");
+    writeStatsList(file, "frameMs", args.frameMs, ",");
     writeStatsList(file, "cpuWorkMs", args.cpuWorkMs, ",");
     writeStatsList(file, "cpuThreadMs", args.cpuThreadMs, args.timers.empty() ? "" : ",");
     if (!args.timers.empty())
@@ -327,7 +327,7 @@ inline int exampleExit(const ExampleArgs& args)
         std::fprintf(stderr, "error: --stats needs --headless; nothing was measured.\n");
         return 1;
     }
-    if (args.stats != nullptr && args.cpuFrameMs.empty())
+    if (args.stats != nullptr && args.frameMs.empty())
     {
         std::fprintf(stderr, "error: no frame was measured for --stats (--frames must be more than --stats-warmup).\n");
         return 1;

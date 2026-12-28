@@ -11,7 +11,7 @@
 #endif
 
 /*
- * A frame built from C with the render graph (C API 1.17), compiled as C99.
+ * A frame built from C with the render graph, compiled as C99.
  *
  * RASM's own passes draw the DamagedHelmet on a ground under a sun: its shadow maps, the scene into an HDR target with
  * motion, TAA, bloom, and the tone map into an LDR target. Three passes written here follow, each a C function the
@@ -26,7 +26,7 @@
  *                        and the histogram drawn as bars in the bottom-left corner. Its parameters are more than the
  *                        16 bytes of push constants, so they sit in a buffer whose address goes in the push constants.
  *
- * RASM's UI pass draws last. Built with RASM_C_IMGUI_EXAMPLE (CMake), a UI callback (1.19) draws a window with sliders
+ * RASM's UI pass draws last. Built with RASM_C_IMGUI_EXAMPLE (CMake), a UI callback draws a window with sliders
  * for the vignette and the tint through cimgui, a C binding of Dear ImGui with its own copy of the library: it checks
  * that copy's layout against RASM's (rasm_check_imgui_layout), takes RASM's allocator and context, and draws into
  * RASM's frame. Headless, a script clicks the Vignette slider halfway through the run, through RASM's input events.
@@ -37,7 +37,7 @@
  *
  * Flags, as the C++ examples take them: --headless, --frames N (60), --out <file.png> (frame.png), --fixed-step,
  * --wait-for-loads, --no-cache, --backend vulkan|d3d12|metal|webgpu, --dump (print the graph's passes), and --debug-view none|normals|uvs|overdraw|lods|
- * culling|light-count|meshlets (1.18: the scene passes draw that debug view).
+ * culling|light-count|meshlets (the scene passes draw that debug view).
  */
 
 #define WIDTH 1280
@@ -171,6 +171,16 @@ static rasm_vec3 normalize(rasm_vec3 v)
     return vec3(v.x / length, v.y / length, v.z / length);
 }
 
+/* A world position: the engine keeps them in doubles. */
+static rasm_dvec3 dvec3(double x, double y, double z)
+{
+    rasm_dvec3 v;
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    return v;
+}
+
 /* A camera at eye that looks at the origin from the +Z side, its yaw and pitch made from the direction. */
 static rasm_transform lookAtOrigin(rasm_vec3 eye)
 {
@@ -184,7 +194,7 @@ static rasm_transform lookAtOrigin(rasm_vec3 eye)
     transform.rotation.x = cy * sp;
     transform.rotation.y = sy * cp;
     transform.rotation.z = -sy * sp;
-    transform.position = eye;
+    transform.position = dvec3(eye.x, eye.y, eye.z);
     transform.scale = vec3(1.0f, 1.0f, 1.0f);
     return transform;
 }
@@ -192,7 +202,7 @@ static rasm_transform lookAtOrigin(rasm_vec3 eye)
 static rasm_transform placed(rasm_vec3 position, float yaw, float scale)
 {
     rasm_transform transform;
-    transform.position = position;
+    transform.position = dvec3(position.x, position.y, position.z);
     transform.rotation.x = 0.0f;
     transform.rotation.y = sinf(0.5f * yaw);
     transform.rotation.z = 0.0f;
@@ -476,7 +486,7 @@ static void sendMouse(rasm_renderer *renderer, rasm_input_event_type type, float
     rasm_add_input_event(renderer, &event);
 }
 
-/* 1.19: called between NewFrame and Render. A changed slider rewrites the Grade pass's buffer, in order with the frames. */
+/* Called between NewFrame and Render. A changed slider rewrites the Grade pass's buffer, in order with the frames. */
 static void RASM_CALL drawUi(void *userData)
 {
     App *app = (App *)userData;
@@ -504,8 +514,8 @@ static rasm_render_target createTarget(rasm_render_graph *graph, const char *nam
     rasm_render_target_desc desc;
     rasm_render_target_desc_init(&desc, sizeof(desc));
     desc.name = name;
-    desc.format = color;
-    desc.more_color_formats[0] = motion;
+    desc.color_formats[0] = color;
+    desc.color_formats[1] = motion;
     desc.depth_format = depth;
     desc.clear_color.x = desc.clear_color.y = desc.clear_color.z = desc.clear_color.w = 0.0f;
     if (history)
@@ -774,7 +784,7 @@ int main(int argc, char **argv)
     renderer = rasm_engine_get_renderer(engine);
     loader = rasm_engine_get_asset_loader(engine);
     app.renderer = renderer;
-    /* 1.18: the scene passes draw the debug view, as the RASM window's View does. */
+    /* The scene passes draw the debug view, as the RASM window's View does. */
     if (rasm_set_debug_view(renderer, args.debugView) != RASM_OK || rasm_get_debug_view(renderer) != args.debugView)
         return fail("rasm_set_debug_view");
 

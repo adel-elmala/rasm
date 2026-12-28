@@ -42,7 +42,7 @@ driver's own time hides much of RASM's.
 On a Mac the CPU times say little: macOS moves a program that waits often to the slow efficiency cores, which makes them up
 to 6 times larger for the same work (P52). So there the CPU is judged by the instructions it runs per frame, over all of
 the program's threads, which one build repeats within 0.1 % on an idle Mac. The CPU times are in the table and never flagged.
-The backend_* tests write no cpuFrameMs, so they have no instruction count.
+The backend_* tests write no frameMs, so they have no instruction count.
 
     python tools/perf_compare.py --backend d3d12 [--head HEAD] [--examples backend_clear,backend_fullscreen,01_render_graph] [--warp]
     python tools/perf_compare.py --backend d3d12,webgpu [--dawn d3d12,vulkan] [--examples backend_clear,backend_fullscreen]
@@ -193,7 +193,7 @@ def run_watched(command, cwd, env, timeout):
 
 
 # The instructions per frame, in millions, over the measured frames from 5 to 85 % of them. frame_ms: each measured frame's
-# cpuFrameMs. end: when the stats were written, just after the last frame and its image, which the last 15 % leave out.
+# frameMs. end: when the stats were written, just after the last frame and its image, which the last 15 % leave out.
 def instructions_per_frame(samples, frame_ms, end):
     first, last = len(frame_ms) // 20, len(frame_ms) * 17 // 20
     window_end = end - sum(frame_ms[last:]) / 1000.0
@@ -240,12 +240,13 @@ def run(sha, example, args, backend=None, build_backend=None, env=None):
     if missing:
         sys.exit(f"{example} ({sha[:12]}) wrote no {', '.join(missing)} values")
     values = {key: statistics.median(frames[key]) for key, _ in METRICS if frames.get(key)}
-    if frames.get("cpuFrameMs"):
-        values["frameMs"] = statistics.mean(frames["cpuFrameMs"])
+    frame_times = frames.get("frameMs") or frames.get("cpuFrameMs")  # cpuFrameMs: a build from before 0.3
+    if frame_times:
+        values["frameMs"] = statistics.mean(frame_times)
     for name, times in frames.get("timers", {}).items():
         values["timer:" + name] = statistics.median(times)
-    if samples and frames.get("cpuFrameMs"):
-        count = instructions_per_frame(samples, frames["cpuFrameMs"], stats.stat().st_mtime)
+    if samples and frame_times:
+        count = instructions_per_frame(samples, frame_times, stats.stat().st_mtime)
         if count is not None:
             values["cpuInstructions"] = count
     return values

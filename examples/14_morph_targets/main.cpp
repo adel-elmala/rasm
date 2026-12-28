@@ -264,7 +264,7 @@ int main(int argc, char **argv)
         const rasm::FrameStats &stats = engine.getFrameStats();
         if (frame >= 300 && frame < 600)
         {
-            cpuSum += stats.cpuFrameMs;
+            cpuSum += stats.frameMs;
             for (uint32_t i = 0; i < stats.gpuTimerCount; ++i)
             {
                 size_t t = 0;

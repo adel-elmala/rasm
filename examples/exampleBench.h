@@ -92,7 +92,7 @@ inline void addBenchFrame(ExampleBench& bench, const rasm::FrameStats& stats)
         bench.sums[name] += stats.gpuTimers[i].milliseconds;
     }
     bench.gpuMs             += stats.gpuFrameMs;
-    bench.cpuMs             += stats.cpuFrameMs;
+    bench.cpuMs             += stats.frameMs;
     bench.triangles         += static_cast<double>(stats.trianglesVisible);
     bench.draws             += stats.drawsVisible;
     bench.meshlets          += stats.meshletsVisible;

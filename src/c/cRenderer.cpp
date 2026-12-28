@@ -13,7 +13,7 @@ rasm_result RASM_CALL rasm_renderer_config_init(rasm_renderer_config *config, ui
 try
 {
     const rasm_renderer_config defaults = c::toC(RendererConfig{});
-    return c::initSized(config, size, c::RENDERER_CONFIG_SIZE_1_0, &defaults, sizeof(defaults), __func__, "config");
+    return c::initSized(config, size, sizeof(rasm_renderer_config), &defaults, sizeof(defaults), __func__, "config");
 }
 RASM_C_CATCH_RESULT
 
@@ -31,7 +31,7 @@ try
     if (version != RASM_OK)
         return version;
     rasm_renderer_config values;
-    if (!c::readRendererConfig(config, api_version, values, __func__, "config"))
+    if (!c::readRendererConfig(config, values, __func__, "config"))
         return RASM_ERROR_INVALID_ARGUMENT;
 
     auto created = std::make_unique<rasm_renderer>();
@@ -189,7 +189,7 @@ try
     if (r == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_frame_stats values = c::toC(r->getFrameStats());
-    return c::writeSized(stats, c::FRAME_STATS_SIZE_1_1, &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(stats, sizeof(rasm_frame_stats), &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -200,7 +200,7 @@ try
     if (r == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_pool_stats values = c::toC(r->getPoolStats());
-    return c::writeSized(stats, c::POOL_STATS_SIZE_1_1, &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(stats, sizeof(rasm_pool_stats), &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -211,7 +211,7 @@ try
     if (r == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_load_stats values = c::toC(r->getLoadStats());
-    return c::writeSized(stats, c::LOAD_STATS_SIZE_1_1, &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(stats, sizeof(rasm_load_stats), &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 // NOLINTEND(readability-identifier-naming)

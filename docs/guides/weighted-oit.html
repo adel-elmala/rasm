@@ -369,7 +369,7 @@ engine.updateMaterial(handle, material);</code></pre>
 <div class="table-wrap">
 <table class="code-map">
   <tr><th>What</th><th>Where</th></tr>
-  <tr><td>The method of a material</td><td><code>BlendMethod</code>, <code>Material::blendMethod</code> in <code>include/rasm/material.h</code>; C: <code>rasm_blend_method</code>, <code>rasm_material_desc</code> (1.15)</td></tr>
+  <tr><td>The method of a material</td><td><code>BlendMethod</code>, <code>Material::blendMethod</code> in <code>include/rasm/material.h</code>; C: <code>rasm_blend_method</code>, <code>rasm_material_desc</code></td></tr>
   <tr><td>Runs by method</td><td><code>getBlendMethod</code>, <code>getRunKey</code>, <code>Renderer::updateDrawModes</code>, <code>Renderer::rebuildDrawList</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Targets, pipelines, the range</td><td><code>Renderer::prepareWeightedBlend</code> in <code>src/renderer/weightedBlend.cpp</code></td></tr>
   <tr><td>Accumulate, composite, additive</td><td><code>Renderer::drawWeighted</code>, <code>drawWeightedComposite</code>, <code>drawAdditive</code> in <code>src/renderer/weightedBlend.cpp</code>; <code>toWeightedOutput</code> in <code>shaders/passes/rasm.slang</code></td></tr>

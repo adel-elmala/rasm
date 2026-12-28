@@ -473,7 +473,7 @@
 <div class="table-wrap">
 <table>
   <tr><th>Part</th><th>This page</th><th>RASM</th></tr>
-  <tr><td>CPU positions</td><td>doubles</td><td><code>glm::dvec3</code> positions; rotation and scale stay floats. Mesh vertices and glTF node transforms are floats, in their mesh's space. The C API has both (<code>rasm_transform_d</code>, the <code>_d</code> calls, <code>position_d</code>).</td></tr>
+  <tr><td>CPU positions</td><td>doubles</td><td><code>glm::dvec3</code> positions; rotation and scale stay floats. Mesh vertices and glTF node transforms are floats, in their mesh's space. The C API has doubles too (<code>rasm_dvec3</code> in <code>rasm_transform</code>).</td></tr>
   <tr><td>Render space</td><td>the camera at the origin</td><td>Each scene view uses its camera's position, also its shadow maps' views (they belong to the camera of <code>addShadowPasses</code>). <code>toRenderMatrix</code> moves a world-space matrix there in doubles.</td></tr>
   <tr><td>Rows</td><td>high/low</td><td><code>InstanceData</code>: three rows, w = the high part, and <code>translationLow</code> (164 B). <code>InstanceTransform</code> and <code>AnimatedEntity</code> the same. <code>gfx::Light</code> adds <code>positionLow</code> (68 B).</td></tr>
   <tr><td>Keeping the order</td><td>opaque steps</td><td><code>subtractSplit</code> in <code>shaders/lib/renderSpace.slang</code> ORs each step with <code>SceneData::zero</code> (<code>AnimatePushConstants::zero</code> in the Animate pass). Slang drops <code>precise</code>, and the NVIDIA driver regroups across <code class="lang-text">NoContraction</code>, which makes lighting fall in 0.5 m blocks.</td></tr>
@@ -521,7 +521,7 @@
 
 <div class="callout">
   <strong>A local frame</strong>
-  <p>A globe's local up is the ellipsoid's normal, not +Y. <code>SceneEnvironment::orientation</code> turns the sky and its light into the local frame, and <code>CameraController::FreeFly::up</code> makes the free-fly camera yaw around the local up (<code>examples/23_large_world</code>). From C: <a href="../api/c-api.html#rasm_get_transform_d">the <code>_d</code> calls</a>.</p>
+  <p>A globe's local up is the ellipsoid's normal, not +Y. <code>SceneEnvironment::orientation</code> turns the sky and its light into the local frame, and <code>CameraController::FreeFly::up</code> makes the free-fly camera yaw around the local up (<code>examples/23_large_world</code>). From C: <a href="../api/c-api.html#rasm_dvec3">positions in doubles</a>.</p>
 </div>
 
 <div class="callout">

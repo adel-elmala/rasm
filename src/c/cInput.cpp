@@ -39,7 +39,7 @@ namespace
     bool readButtons(const rasm_camera_buttons *buttons, CameraButtons &converted, const char *function)
     {
         rasm_camera_buttons values = toC(CameraButtons{});
-        if (!c::checkPointer(buttons, function, "buttons") || !c::readSized(buttons, c::CAMERA_BUTTONS_SIZE_1_8, &values, sizeof(values), function, "buttons"))
+        if (!c::checkPointer(buttons, function, "buttons") || !c::readSized(buttons, sizeof(rasm_camera_buttons), &values, sizeof(values), function, "buttons"))
             return false;
         const rasm_camera_drag drags[6] = {values.left, values.right, values.middle, values.back, values.forward, values.shift_left};
         for (const rasm_camera_drag drag : drags)
@@ -72,7 +72,7 @@ rasm_result RASM_CALL rasm_camera_buttons_init(rasm_camera_buttons *buttons, uin
 try
 {
     const rasm_camera_buttons defaults = toC(CameraButtons{});
-    return c::initSized(buttons, size, c::CAMERA_BUTTONS_SIZE_1_8, &defaults, sizeof(defaults), __func__, "buttons");
+    return c::initSized(buttons, size, sizeof(rasm_camera_buttons), &defaults, sizeof(defaults), __func__, "buttons");
 }
 RASM_C_CATCH_RESULT
 
@@ -118,14 +118,14 @@ try
     rasm_camera_input values = c::toC(CameraInput{});
     rasm_camera_projection lens = c::toC(CameraProjection{.type = CameraProjection::Type::PERSPECTIVE, .perspective = {}});
     if (!c::checkPointer(rig, __func__, "rig") || !c::checkPointer(projection, __func__, "projection") ||
-        !c::readSized(projection, c::CAMERA_PROJECTION_SIZE_1_0, &lens, sizeof(lens), __func__, "projection") ||
+        !c::readSized(projection, sizeof(rasm_camera_projection), &lens, sizeof(lens), __func__, "projection") ||
         !c::checkEnum(lens.type, RASM_PROJECTION_TYPE_ORTHOGRAPHIC + 1, __func__, "projection->type") ||
-        !c::readSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input"))
+        !c::readSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input"))
         return RASM_ERROR_INVALID_ARGUMENT;
     CameraProjection converted = c::toCpp(lens);
     updateCameraRig(rig->rig, converted, c::toCpp(values));
     const rasm_camera_projection result = c::toC(converted);
-    return c::writeSized(projection, c::CAMERA_PROJECTION_SIZE_1_0, &result, sizeof(result), __func__, "projection") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(projection, sizeof(rasm_camera_projection), &result, sizeof(result), __func__, "projection") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -133,7 +133,7 @@ rasm_result RASM_CALL rasm_window_desc_init(rasm_window_desc *desc, uint32_t siz
 try
 {
     const rasm_window_desc defaults = {.size = sizeof(rasm_window_desc), .native = c::toC(NativeWindow{})};
-    return c::initSized(desc, size, c::WINDOW_DESC_SIZE_1_1, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_window_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -141,7 +141,7 @@ rasm_result RASM_CALL rasm_input_event_init(rasm_input_event *event, uint32_t si
 try
 {
     const rasm_input_event defaults = c::toC(InputEvent{});
-    return c::initSized(event, size, c::INPUT_EVENT_SIZE_1_1, &defaults, sizeof(defaults), __func__, "event");
+    return c::initSized(event, size, sizeof(rasm_input_event), &defaults, sizeof(defaults), __func__, "event");
 }
 RASM_C_CATCH_RESULT
 
@@ -149,7 +149,7 @@ rasm_result RASM_CALL rasm_camera_input_init(rasm_camera_input *input, uint32_t 
 try
 {
     const rasm_camera_input defaults = c::toC(CameraInput{});
-    return c::initSized(input, size, c::CAMERA_INPUT_SIZE_1_1, &defaults, sizeof(defaults), __func__, "input");
+    return c::initSized(input, size, sizeof(rasm_camera_input), &defaults, sizeof(defaults), __func__, "input");
 }
 RASM_C_CATCH_RESULT
 
@@ -157,7 +157,7 @@ rasm_result RASM_CALL rasm_camera_controller_init(rasm_camera_controller *contro
 try
 {
     const rasm_camera_controller defaults = c::getControllerDefaults();
-    return c::initSized(controller, size, c::CAMERA_CONTROLLER_SIZE_1_1, &defaults, sizeof(defaults), __func__, "controller");
+    return c::initSized(controller, size, sizeof(rasm_camera_controller), &defaults, sizeof(defaults), __func__, "controller");
 }
 RASM_C_CATCH_RESULT
 
@@ -174,7 +174,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_window_desc values = {.native = c::toC(NativeWindow{})};
-    if (r == nullptr || !c::readSized(desc, c::WINDOW_DESC_SIZE_1_1, &values, sizeof(values), __func__, "desc") ||
+    if (r == nullptr || !c::readSized(desc, sizeof(rasm_window_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.native.type, RASM_NATIVE_WINDOW_TYPE_CANVAS + 1, __func__, "desc->native.type") || !c::checkNotRecording(renderer, __func__))
         return {};
     WindowDesc windowDesc = {.width = values.width, .height = values.height, .native = c::toCpp(values.native), .hidden = values.hidden != 0};
@@ -208,7 +208,7 @@ try
     if (!getWindowOf(*r, window, state, __func__))
         return RASM_ERROR_FAILED;
     const rasm_window_info values = c::toC(*state);
-    return c::writeSized(info, c::WINDOW_INFO_SIZE_1_1, &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(info, sizeof(rasm_window_info), &values, sizeof(values), __func__, "info") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -259,7 +259,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_input_event values = c::toC(InputEvent{});
-    if (r == nullptr || !c::readSized(event, c::INPUT_EVENT_SIZE_1_1, &values, sizeof(values), __func__, "event") || !c::checkInputEvent(values, __func__))
+    if (r == nullptr || !c::readSized(event, sizeof(rasm_input_event), &values, sizeof(values), __func__, "event") || !c::checkInputEvent(values, __func__))
         return RASM_ERROR_INVALID_ARGUMENT;
     r->addInputEvent(c::toCpp(values));
     return RASM_OK;
@@ -292,7 +292,7 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     }
     const rasm_input_event values = c::toC(events[index]);
-    return c::writeSized(event, c::INPUT_EVENT_SIZE_1_1, &values, sizeof(values), __func__, "event") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(event, sizeof(rasm_input_event), &values, sizeof(values), __func__, "event") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -303,7 +303,7 @@ try
     if (r == nullptr)
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_camera_input values = c::toC(r->getCameraInput());
-    return c::writeSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -333,7 +333,7 @@ try
     const rasm_camera_controller values = c::toC(r->getCameraController(c::toCpp(camera)));
     if (errors.result() != RASM_OK)
         return RASM_ERROR_FAILED;
-    return c::writeSized(controller, c::CAMERA_CONTROLLER_SIZE_1_1, &values, sizeof(values), __func__, "controller") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(controller, sizeof(rasm_camera_controller), &values, sizeof(values), __func__, "controller") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -343,17 +343,10 @@ try
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera"))
         return RASM_ERROR_INVALID_ARGUMENT;
-    // A field past the caller's size takes its default: the controller is replaced whole, as in C++. Only the
-    // trackball's center keeps its double rest for a 1.1 caller that left the float part as it got it.
+    // A field past the caller's size takes its default: the controller is replaced whole, as in C++.
     rasm_camera_controller values = c::getControllerDefaults();
-    if (!c::readSized(controller, c::CAMERA_CONTROLLER_SIZE_1_1, &values, sizeof(values), __func__, "controller"))
+    if (!c::readSized(controller, sizeof(rasm_camera_controller), &values, sizeof(values), __func__, "controller"))
         return RASM_ERROR_INVALID_ARGUMENT;
-    if (controller->size < c::CAMERA_CONTROLLER_SIZE_1_2 && values.type == RASM_CAMERA_CONTROLLER_TYPE_TRACK_BALL)
-    {
-        const CameraController current = r->getCameraController(c::toCpp(camera));
-        if (current.type == CameraController::Type::TRACK_BALL)
-            values.track_ball_center_d = c::keepRemainder(values.track_ball_center, c::toFloatPart(current.trackBall.center), c::toRemainder(current.trackBall.center));
-    }
     if (!c::checkCameraController(values, __func__))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
@@ -367,7 +360,7 @@ try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_camera_input values = c::toC(CameraInput{});
-    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::readSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input"))
+    if (r == nullptr || !c::checkHandle(camera.id, __func__, "camera") || !c::readSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     r->updateCamera(c::toCpp(camera), c::toCpp(values));
@@ -379,7 +372,7 @@ rasm_camera_rig *RASM_CALL rasm_camera_rig_create(const rasm_camera_controller *
 try
 {
     rasm_camera_controller values = c::getControllerDefaults();
-    if (!c::readSized(controller, c::CAMERA_CONTROLLER_SIZE_1_1, &values, sizeof(values), __func__, "controller") || !c::checkCameraController(values, __func__))
+    if (!c::readSized(controller, sizeof(rasm_camera_controller), &values, sizeof(values), __func__, "controller") || !c::checkCameraController(values, __func__))
         return nullptr;
     auto rig = std::make_unique<rasm_camera_rig>();
     rig->rig = createCameraRig(c::toCpp(values), transform != nullptr ? c::toCpp(*transform) : Transform{});
@@ -398,24 +391,12 @@ rasm_result RASM_CALL rasm_camera_rig_update(rasm_camera_rig *rig, const rasm_ca
 try
 {
     rasm_camera_input values = c::toC(CameraInput{});
-    if (!c::checkPointer(rig, __func__, "rig") || !c::readSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input"))
+    if (!c::checkPointer(rig, __func__, "rig") || !c::readSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input"))
         return RASM_ERROR_INVALID_ARGUMENT;
     updateCameraRig(rig->rig, c::toCpp(values));
     return RASM_OK;
 }
 RASM_C_CATCH_RESULT
-
-rasm_camera_rig *RASM_CALL rasm_camera_rig_create_d(const rasm_camera_controller *controller, const rasm_transform_d *transform)
-try
-{
-    rasm_camera_controller values = c::getControllerDefaults();
-    if (!c::readSized(controller, c::CAMERA_CONTROLLER_SIZE_1_1, &values, sizeof(values), __func__, "controller") || !c::checkCameraController(values, __func__))
-        return nullptr;
-    auto rig = std::make_unique<rasm_camera_rig>();
-    rig->rig = createCameraRig(c::toCpp(values), transform != nullptr ? c::toCpp(*transform) : Transform{});
-    return rig.release();
-}
-RASM_C_CATCH(nullptr)
 
 rasm_result RASM_CALL rasm_camera_rig_set_free_fly_up(rasm_camera_rig *rig, rasm_vec3 up)
 try
@@ -429,19 +410,6 @@ try
     }
     if (rig->rig.controller.type == CameraController::Type::FREE_FLY)
         rig->rig.controller.freeFly.up = c::toCpp(up);
-    return RASM_OK;
-}
-RASM_C_CATCH_RESULT
-
-rasm_result RASM_CALL rasm_camera_rig_get_transform_d(const rasm_camera_rig *rig, rasm_transform_d *transform, rasm_transform_d *target_transform)
-try
-{
-    if (!c::checkPointer(rig, __func__, "rig"))
-        return RASM_ERROR_INVALID_ARGUMENT;
-    if (transform != nullptr)
-        *transform = c::toTransformD(rig->rig.transform);
-    if (target_transform != nullptr)
-        *target_transform = c::toTransformD(rig->rig.targetTransform);
     return RASM_OK;
 }
 RASM_C_CATCH_RESULT
@@ -477,7 +445,7 @@ rasm_result RASM_CALL rasm_camera_input_state_add_event(rasm_camera_input_state 
 try
 {
     rasm_input_event values = c::toC(InputEvent{});
-    if (!c::checkPointer(state, __func__, "state") || !c::checkPointer(area, __func__, "area") || !c::readSized(event, c::INPUT_EVENT_SIZE_1_1, &values, sizeof(values), __func__, "event") ||
+    if (!c::checkPointer(state, __func__, "state") || !c::checkPointer(area, __func__, "area") || !c::readSized(event, sizeof(rasm_input_event), &values, sizeof(values), __func__, "event") ||
         !c::checkInputEvent(values, __func__))
         return RASM_ERROR_INVALID_ARGUMENT;
     addCameraInputEvent(state->state, c::toCpp(values), c::toCpp(*area), capture != nullptr ? c::toCpp(*capture) : UiInputCapture{});
@@ -491,7 +459,7 @@ try
     if (!c::checkPointer(state, __func__, "state"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_camera_input values = c::toC(takeCameraInput(state->state, capture != nullptr ? c::toCpp(*capture) : UiInputCapture{}, delta_time));
-    return c::writeSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 
@@ -504,7 +472,7 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     const rasm_camera_input values = c::toC(r->takeCameraInput(state->state, rig->rig, converted));
-    if (!c::writeSized(input, c::CAMERA_INPUT_SIZE_1_1, &values, sizeof(values), __func__, "input"))
+    if (!c::writeSized(input, sizeof(rasm_camera_input), &values, sizeof(values), __func__, "input"))
         return RASM_ERROR_INVALID_ARGUMENT;
     return errors.result();
 }

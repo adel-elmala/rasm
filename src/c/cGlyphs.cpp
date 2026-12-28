@@ -24,7 +24,7 @@ rasm_result RASM_CALL rasm_glyph_chunk_desc_init(rasm_glyph_chunk_desc *desc, ui
 try
 {
     const rasm_glyph_chunk_desc defaults = {.size = sizeof(rasm_glyph_chunk_desc)};
-    return c::initSized(desc, size, c::GLYPH_CHUNK_DESC_SIZE_1_14, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_glyph_chunk_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -35,7 +35,7 @@ try
         return RASM_ERROR_INVALID_ARGUMENT;
     *build = nullptr;
     rasm_glyph_chunk_desc values = {};
-    if (!c::readSized(desc, c::GLYPH_CHUNK_DESC_SIZE_1_14, &values, sizeof(values), __func__, "desc") || !c::checkPointer(values.positions, __func__, "desc->positions"))
+    if (!c::readSized(desc, sizeof(rasm_glyph_chunk_desc), &values, sizeof(values), __func__, "desc") || !c::checkPointer(values.positions, __func__, "desc->positions"))
         return RASM_ERROR_INVALID_ARGUMENT;
     MeshBuild made = buildGlyphChunk({.shape = c::toCpp(values.shape),
                                       .positions = reinterpret_cast<const glm::vec3 *>(values.positions),

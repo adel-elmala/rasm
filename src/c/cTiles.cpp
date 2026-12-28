@@ -124,7 +124,7 @@ rasm_result RASM_CALL rasm_tile_streamer_config_init(rasm_tile_streamer_config *
 try
 {
     const rasm_tile_streamer_config defaults = toC(TileStreamerConfig{});
-    return c::initSized(config, size, c::TILE_STREAMER_CONFIG_SIZE_1_3, &defaults, sizeof(defaults), __func__, "config");
+    return c::initSized(config, size, sizeof(rasm_tile_streamer_config), &defaults, sizeof(defaults), __func__, "config");
 }
 RASM_C_CATCH_RESULT
 
@@ -132,7 +132,7 @@ rasm_result RASM_CALL rasm_tile_desc_init(rasm_tile_desc *desc, uint32_t size)
 try
 {
     const rasm_tile_desc defaults = toC(TileDesc{});
-    return c::initSized(desc, size, c::TILE_DESC_SIZE_1_3, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_tile_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -140,7 +140,7 @@ rasm_result RASM_CALL rasm_tile_content_init(rasm_tile_content *content, uint32_
 try
 {
     const rasm_tile_content defaults = {.size = sizeof(rasm_tile_content)};
-    return c::initSized(content, size, c::TILE_CONTENT_SIZE_1_3, &defaults, sizeof(defaults), __func__, "content");
+    return c::initSized(content, size, sizeof(rasm_tile_content), &defaults, sizeof(defaults), __func__, "content");
 }
 RASM_C_CATCH_RESULT
 
@@ -156,7 +156,7 @@ try
     *streamer = nullptr;
     Renderer *r = c::getRenderer(renderer, __func__);
     rasm_tile_streamer_config values = toC(TileStreamerConfig{});
-    if (r == nullptr || (config != nullptr && !c::readSized(config, c::TILE_STREAMER_CONFIG_SIZE_1_3, &values, sizeof(values), __func__, "config")))
+    if (r == nullptr || (config != nullptr && !c::readSized(config, sizeof(rasm_tile_streamer_config), &values, sizeof(values), __func__, "config")))
         return RASM_ERROR_INVALID_ARGUMENT;
     const c::CallErrors errors;
     auto created = std::make_unique<rasm_tile_streamer>();
@@ -179,7 +179,7 @@ rasm_tile RASM_CALL rasm_tile_streamer_create_tile(rasm_tile_streamer *streamer,
 try
 {
     rasm_tile_desc values = toC(TileDesc{});
-    if (!c::checkPointer(streamer, __func__, "streamer") || !c::readSized(desc, c::TILE_DESC_SIZE_1_3, &values, sizeof(values), __func__, "desc") ||
+    if (!c::checkPointer(streamer, __func__, "streamer") || !c::readSized(desc, sizeof(rasm_tile_desc), &values, sizeof(values), __func__, "desc") ||
         !c::checkEnum(values.refine, TILE_REFINE_COUNT, __func__, "desc->refine"))
         return {};
     return c::toC(streamer->streamer->createTile(toCpp(values)));
@@ -318,7 +318,7 @@ rasm_result RASM_CALL rasm_tile_streamer_set_tile_content(rasm_tile_streamer *st
 try
 {
     rasm_tile_content values = {.size = sizeof(rasm_tile_content)};
-    if (!c::checkPointer(streamer, __func__, "streamer") || !c::readSized(content, c::TILE_CONTENT_SIZE_1_3, &values, sizeof(values), __func__, "content") ||
+    if (!c::checkPointer(streamer, __func__, "streamer") || !c::readSized(content, sizeof(rasm_tile_content), &values, sizeof(values), __func__, "content") ||
         !checkArray(values.entities, values.entity_count, __func__, "content->entities") || !checkArray(values.meshes, values.mesh_count, __func__, "content->meshes") ||
         !checkArray(values.materials, values.material_count, __func__, "content->materials") || !checkArray(values.textures, values.texture_count, __func__, "content->textures"))
         return RASM_ERROR_INVALID_ARGUMENT;
@@ -380,7 +380,7 @@ try
     if (!c::checkPointer(streamer, __func__, "streamer"))
         return RASM_ERROR_INVALID_ARGUMENT;
     const rasm_tile_streamer_stats values = toC(streamer->streamer->getStats());
-    return c::writeSized(stats, c::TILE_STREAMER_STATS_SIZE_1_3, &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
+    return c::writeSized(stats, sizeof(rasm_tile_streamer_stats), &values, sizeof(values), __func__, "stats") ? RASM_OK : RASM_ERROR_INVALID_ARGUMENT;
 }
 RASM_C_CATCH_RESULT
 // NOLINTEND(readability-identifier-naming)

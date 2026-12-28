@@ -46,16 +46,16 @@ namespace rasm::c
     // One color for the tone map to draw a view into, cleared to opaque black.
     rasm_render_target_desc getRenderTargetDefaults()
     {
-        return {.size = sizeof(rasm_render_target_desc), .format = RASM_FORMAT_R8G8B8A8_SRGB, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}, .samples = 1};
+        return {.size = sizeof(rasm_render_target_desc), .color_formats = {RASM_FORMAT_R8G8B8A8_SRGB}, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}, .samples = 1};
     }
 
     bool readRenderTargetDesc(const rasm_render_target_desc *desc, RenderTargetDesc &target, const char *function)
     {
         rasm_render_target_desc values = getRenderTargetDefaults();
-        if (!readSized(desc, RENDER_TARGET_DESC_SIZE_1_1, &values, sizeof(values), function, "desc"))
+        if (!readSized(desc, sizeof(rasm_render_target_desc), &values, sizeof(values), function, "desc"))
             return false;
-        bool formats = isColorFormat(values.format) && isDepthFormat(values.depth_format) && (values.format != RASM_FORMAT_UNKNOWN || values.depth_format != RASM_FORMAT_UNKNOWN);
-        for (const rasm_format format : values.more_color_formats)
+        bool formats = isDepthFormat(values.depth_format) && (values.color_formats[0] != RASM_FORMAT_UNKNOWN || values.depth_format != RASM_FORMAT_UNKNOWN);
+        for (const rasm_format format : values.color_formats)
             formats = formats && isColorFormat(format);
         if (!formats)
         {
@@ -72,7 +72,6 @@ namespace rasm::c
                   .width = values.width,
                   .height = values.height,
                   .swapchainScale = values.swapchain_scale,
-                  .colorFormats = {static_cast<Format>(values.format)},
                   .depthFormat = static_cast<Format>(values.depth_format),
                   .clearColor = toCpp(values.clear_color),
                   .history = values.history != 0,
@@ -80,9 +79,8 @@ namespace rasm::c
                   .storage = values.storage != 0,
                   .samples = values.samples,
                   .readable = values.readable != 0};
-        // The colors after format, up to the first UNKNOWN.
-        for (uint32_t i = 0; values.format != RASM_FORMAT_UNKNOWN && i + 1 < MAX_COLOR_ATTACHMENTS && values.more_color_formats[i] != RASM_FORMAT_UNKNOWN; ++i)
-            target.colorFormats[i + 1] = static_cast<Format>(values.more_color_formats[i]);
+        for (uint32_t i = 0; i < MAX_COLOR_ATTACHMENTS && values.color_formats[i] != RASM_FORMAT_UNKNOWN; ++i)
+            target.colorFormats[i] = static_cast<Format>(values.color_formats[i]);
         return true;
     }
 
@@ -103,10 +101,10 @@ namespace rasm::c
                 return false;
             }
             rasm_view values = toC(View{});
-            if (!readSized(element, VIEW_SIZE_1_1, &values, sizeof(values), function, "view") || !checkView(values, function))
+            if (!readSized(element, sizeof(rasm_view), &values, sizeof(values), function, "view") || !checkView(values, function))
                 return false;
             converted[i] = toCpp(values);
-            // 1.18: the shadows, an array that steps by its first element's size too.
+            // The shadows, an array that steps by its first element's size too.
             if (values.shadow_count > MAX_VIEW_SHADOWS || (values.shadow_count > 0 && values.shadows == nullptr))
             {
                 reportError(function, ("views[" + std::to_string(i) + "] has " + std::to_string(values.shadow_count) + " shadows: at most RASM_MAX_VIEW_SHADOWS, and not NULL.").c_str());
@@ -142,7 +140,7 @@ namespace rasm::c
     bool readShadowDesc(const rasm_shadow_desc *desc, ShadowDesc &shadow, const char *function, const char *name)
     {
         rasm_shadow_desc values = getShadowDescDefaults();
-        if (!readSized(desc, SHADOW_DESC_SIZE_1_17, &values, sizeof(values), function, name) || !checkHandle(values.light.id, function, (std::string(name) + "->light").c_str()))
+        if (!readSized(desc, sizeof(rasm_shadow_desc), &values, sizeof(values), function, name) || !checkHandle(values.light.id, function, (std::string(name) + "->light").c_str()))
             return false;
         shadow = {.light = toCpp(values.light), .cascadeCount = values.cascade_count, .size = values.map_size, .distance = values.distance, .splitLambda = values.split_lambda};
         return true;
@@ -154,7 +152,7 @@ rasm_result RASM_CALL rasm_view_init(rasm_view *view, uint32_t size)
 try
 {
     const rasm_view defaults = c::toC(View{});
-    return c::initSized(view, size, c::VIEW_SIZE_1_1, &defaults, sizeof(defaults), __func__, "view");
+    return c::initSized(view, size, sizeof(rasm_view), &defaults, sizeof(defaults), __func__, "view");
 }
 RASM_C_CATCH_RESULT
 
@@ -162,7 +160,7 @@ rasm_result RASM_CALL rasm_render_target_desc_init(rasm_render_target_desc *desc
 try
 {
     const rasm_render_target_desc defaults = c::getRenderTargetDefaults();
-    return c::initSized(desc, size, c::RENDER_TARGET_DESC_SIZE_1_1, &defaults, sizeof(defaults), __func__, "desc");
+    return c::initSized(desc, size, sizeof(rasm_render_target_desc), &defaults, sizeof(defaults), __func__, "desc");
 }
 RASM_C_CATCH_RESULT
 
@@ -235,14 +233,4 @@ try
     return errors.result();
 }
 RASM_C_CATCH_RESULT
-
-rasm_texture RASM_CALL rasm_get_render_target_texture(rasm_renderer *renderer, rasm_render_target target)
-try
-{
-    Renderer *r = c::getRenderer(renderer, __func__);
-    if (r == nullptr || !c::checkHandle(target.id, __func__, "target"))
-        return {};
-    return c::toC(r->getRenderTargetTexture(c::toCpp(target)));
-}
-RASM_C_CATCH({})
 // NOLINTEND(readability-identifier-naming)
