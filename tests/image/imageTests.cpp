@@ -1907,7 +1907,7 @@ namespace
         const rasm::CommandBufferHandle commandBuffer = ctx.getCommandBuffer();
         const uint32_t indices[2] = {first, second};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
         ctx.draw(commandBuffer, 3);
     }
@@ -2114,7 +2114,7 @@ namespace
         }
         if (!exampleGraph.particles.isValid() || !exampleGraph.animate.isValid() || !exampleGraph.draw.isValid())
             return false;
-        const uint64_t positions = engine.getRenderContext().getBufferDeviceAddress(exampleGraph.particles);
+        const uint64_t positions = engine.getRenderContext().getGpuReference(exampleGraph.particles);
         graph.addComputePass(
             "Animate",
             [](rasm::PassBuilder &builder)

@@ -41,7 +41,7 @@ namespace rasm::rhi
         bool isAttachment(TextureUsage usage)
         {
             return usage == TextureUsage::COLOR_ATTACHMENT || usage == TextureUsage::DEPTH_STENCIL_ATTACHMENT || usage == TextureUsage::SAMPLED_COLOR_ATTACHMENT ||
-                   usage == TextureUsage::SAMPLED_DEPTH_ATTACHMENT || usage == TextureUsage::TRANSIENT_ATTACHMENT || usage == TextureUsage::INPUT_ATTACHMENT;
+                   usage == TextureUsage::SAMPLED_DEPTH_ATTACHMENT;
         }
 
         // Every texture may be read by shaders (sampled, inspected, resolved); attachments are render targets and storage

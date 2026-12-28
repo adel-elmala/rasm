@@ -1523,11 +1523,12 @@ enum
     RASM_BUFFER_USAGE_INDIRECT       = 1,       /* draw and dispatch arguments */
     RASM_BUFFER_USAGE_UNIFORM        = 2,
     RASM_BUFFER_USAGE_STORAGE        = 3,
-    RASM_BUFFER_USAGE_DEVICE_ADDRESS = 4,       /* read and written through its address only */
-    RASM_BUFFER_USAGE_TRANSFER       = 5,       /* only a copy source or destination: no device address */
+    RASM_BUFFER_USAGE_GPU_REFERENCE  = 4,       /* read and written through its GPU reference only */
+    RASM_BUFFER_USAGE_TRANSFER       = 5,       /* only a copy source or destination: no GPU reference */
 };
 
-/* Every buffer but a TRANSFER one has a device address, which shaders read through push constants. */
+/* Every buffer but a TRANSFER one has a GPU reference (rasm_get_gpu_reference), 64 bits that a shader gets in its push
+ * constants and reads as a GpuPtr: the buffer's address on Vulkan and Metal, another number on D3D12 and WebGPU. */
 typedef struct rasm_buffer_desc
 {
     uint32_t                        size;
@@ -1614,8 +1615,8 @@ typedef struct rasm_shader_stage
 } rasm_shader_stage;
 
 /* A pipeline sees RASM's bindless set (set 0: binding 0 the sampled textures, binding 1 the storage images) and
- * RASM_PUSH_CONSTANTS_SIZE bytes of push constants, and has no vertex input: shaders read their data through buffer
- * device addresses. Depth is reversed-Z (near 1, far 0; the test passes greater or equal). */
+ * RASM_PUSH_CONSTANTS_SIZE bytes of push constants, and has no vertex input: shaders read their data through GPU
+ * references. Depth is reversed-Z (near 1, far 0; the test passes greater or equal). */
 typedef struct rasm_pipeline_desc
 {
     uint32_t                        size;
@@ -2092,7 +2093,7 @@ RASM_C_API rasm_buffer      RASM_CALL rasm_create_buffer(rasm_renderer* renderer
 RASM_C_API rasm_result      RASM_CALL rasm_destroy_buffer(rasm_renderer* renderer, rasm_buffer buffer);
 RASM_C_API rasm_result      RASM_CALL rasm_write_buffer(rasm_renderer* renderer, rasm_buffer buffer, const void* data, uint64_t size, uint64_t offset);
 RASM_C_API rasm_result      RASM_CALL rasm_read_buffer(rasm_renderer* renderer, rasm_buffer buffer, void* data, uint64_t size, uint64_t offset);
-RASM_C_API uint64_t         RASM_CALL rasm_get_buffer_device_address(rasm_renderer* renderer, rasm_buffer buffer);
+RASM_C_API uint64_t         RASM_CALL rasm_get_gpu_reference(rasm_renderer* renderer, rasm_buffer buffer);
 RASM_C_API rasm_result      RASM_CALL rasm_pipeline_desc_init(rasm_pipeline_desc* desc, uint32_t size);
 RASM_C_API rasm_pipeline    RASM_CALL rasm_create_pipeline(rasm_renderer* renderer, const rasm_pipeline_desc* desc);
 RASM_C_API uint32_t         RASM_CALL rasm_get_bindless_texture_index(rasm_renderer* renderer, rasm_texture texture);

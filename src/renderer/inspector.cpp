@@ -402,9 +402,9 @@ namespace rasm
             return;
 
         const auto commandBuffer = frameResources[frameCount].commandBuffer;
-        const gfx::InspectPushConstants pushConstants{.params = ctx.getBufferDeviceAddress(state.params[frame])};
+        const gfx::InspectPushConstants pushConstants{.params = ctx.getGpuReference(state.params[frame])};
         ctx.bindPipeline(commandBuffer, state.pipeline);
-        ctx.bindDescriptorSet(commandBuffer, state.pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, state.pipeline);
         ctx.pushConstants(commandBuffer, state.pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, (region.x + INSPECT_GROUP_SIZE - 1) / INSPECT_GROUP_SIZE, (region.y + INSPECT_GROUP_SIZE - 1) / INSPECT_GROUP_SIZE);
     }

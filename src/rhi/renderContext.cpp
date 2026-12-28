@@ -107,24 +107,6 @@ namespace rasm
             std::vector<rhi::QueryPool *> objects; // by handle index; null when free
         };
 
-        struct DescriptorSetLayoutTable
-        {
-            HandlePool handles;
-            std::vector<rhi::DescriptorSetLayout *> objects; // by handle index; null when free
-        };
-
-        struct DescriptorPoolTable
-        {
-            HandlePool handles;
-            std::vector<rhi::DescriptorPool *> objects; // by handle index; null when free
-        };
-
-        struct DescriptorSetTable
-        {
-            HandlePool handles;
-            std::vector<rhi::DescriptorSet *> objects; // by handle index; null when free
-        };
-
         // The colors of a new history copy, cleared before any frame can read it as the previous one.
         struct HistoryClear
         {
@@ -327,21 +309,6 @@ namespace rasm
         {
             return checkHandle(table.handles, handle.index, handle.generation, caller, "query pool") ? table.objects[handle.index] : nullptr;
         }
-
-        rhi::DescriptorSetLayout *lookup(const DescriptorSetLayoutTable &table, const DescriptorSetLayoutHandle &handle, const char *caller)
-        {
-            return checkHandle(table.handles, handle.index, handle.generation, caller, "descriptor set layout") ? table.objects[handle.index] : nullptr;
-        }
-
-        rhi::DescriptorPool *lookup(const DescriptorPoolTable &table, const DescriptorPoolHandle &handle, const char *caller)
-        {
-            return checkHandle(table.handles, handle.index, handle.generation, caller, "descriptor pool") ? table.objects[handle.index] : nullptr;
-        }
-
-        rhi::DescriptorSet *lookup(const DescriptorSetTable &table, const DescriptorSetHandle &handle, const char *caller)
-        {
-            return checkHandle(table.handles, handle.index, handle.generation, caller, "descriptor set") ? table.objects[handle.index] : nullptr;
-        }
     }
 
     // clang-format off
@@ -353,9 +320,9 @@ namespace rasm
         bool                                                                                                                    headless        = false;    // windows get offscreen swapchains
         PresentMode                                                                                                             presentMode     = PresentMode::FIFO;
         bool                                                                                                                    sampledDepth    = true;     // RenderContextDesc::sampledDepth
-        DescriptorSetLayoutHandle                                                                                               bindlessLayout  = {};
-        DescriptorPoolHandle                                                                                                    bindlessPool    = {};
-        DescriptorSetHandle                                                                                                     bindlessSet     = {};
+        rhi::DescriptorSetLayout*                                                                                               bindlessLayout  = nullptr;  // the one set, of binding 0 and 1
+        rhi::DescriptorPool*                                                                                                    bindlessPool    = nullptr;
+        rhi::DescriptorSet*                                                                                                     bindlessSet     = nullptr;
         uint32_t                                                                                                                frameSlot       = 0;        // the frame slot that records now, and its open command buffer (setFrame)
         CommandBufferHandle                                                                                                     frameCommands   = {};
         rhi::UploadManager                                                                                                      uploads;        // the frames': on the graphics queue, in order with them
@@ -373,9 +340,6 @@ namespace rasm
         CommandBufferTable                                                                                                      commandBuffers;
         FenceTable                                                                                                              fences;
         QueryPoolTable                                                                                                          queryPools;
-        DescriptorSetLayoutTable                                                                                                descriptorSetLayouts;
-        DescriptorPoolTable                                                                                                     descriptorPools;
-        DescriptorSetTable                                                                                                      descriptorSets;
         HandlePool                                                                                                              renderTargetHandles;
         std::deque<RenderTarget>                                                                                                renderTargets;  // by handle index; a deque, so a reference survives a new target
         std::deque<RenderTargetInfo>                                                                                            renderTargetInfos;
@@ -386,10 +350,9 @@ namespace rasm
         std::vector<HistoryClear>                                                                                               recordedClears; // in a frame not yet submitted
 
         // Dedup caches, only for immutable objects keyed on their full state. Mutable resources
-        // (buffers, textures, descriptor pools/sets) are always created fresh (B1).
+        // (buffers, textures) are always created fresh (B1).
         std::unordered_map<ShaderDesc, ShaderHandle, ShaderDescHash>                                                            shaderDescCache;
         std::unordered_map<PipelineDesc, PipelineHandle, PipelineDescHash>                                                      pipelineDescCache;
-        std::unordered_map<BindlessDescriptorSetLayoutDesc, DescriptorSetLayoutHandle, BindlessDescriptorSetLayoutDescHash>     descriptorSetLayoutDescCache;
 
         // Binding 0 slots: never used ones from nextBindlessTextureIndex up, freed ones in freeBindlessSlots once the GPU
         // is done with their last texture. slotTextures names each slot's texture, the one whose destroy frees it.
@@ -734,27 +697,23 @@ namespace rasm
         impl->slotTextures.assign(impl->bindlessCapacity, TextureHandle{});
         impl->slotSamplers.assign(impl->bindlessCapacity, SamplerType::LINEAR_REPEAT);
         impl->slotWaiting.assign(impl->bindlessCapacity, 0);
-        impl->bindlessLayout = createBindlessDescriptorSetLayout({.name = "BindlessDescriptorSetLayout",
-                                                                  .stage = ShaderType::ALL,
-                                                                  .count = impl->bindlessCapacity,
-                                                                  .type = DescriptorType::COMBINED_IMAGE_SAMPLER,
-                                                                  .storageImageCount = MAX_BINDLESS_STORAGE_IMAGES});
-        if (!impl->bindlessLayout.isValid())
+        impl->bindlessLayout = impl->device->createBindlessDescriptorSetLayout({.name = "BindlessDescriptorSetLayout",
+                                                                                .stage = ShaderType::ALL,
+                                                                                .count = impl->bindlessCapacity,
+                                                                                .storageImageCount = MAX_BINDLESS_STORAGE_IMAGES});
+        if (!impl->bindlessLayout)
         {
             spdlog::error("Failed to create bindless descriptor set layout.");
             return false;
         }
-        impl->bindlessPool = createDescriptorPool({.name = "BindlessDescriptorPool",
-                                                   .sizes = {{.type = DescriptorType::COMBINED_IMAGE_SAMPLER, .count = impl->bindlessCapacity},
-                                                             {.type = DescriptorType::STORAGE_IMAGE, .count = MAX_BINDLESS_STORAGE_IMAGES}},
-                                                   .maxSets = 1});
-        if (!impl->bindlessPool.isValid())
+        impl->bindlessPool = impl->device->createDescriptorPool({.name = "BindlessDescriptorPool", .textureCount = impl->bindlessCapacity, .storageImageCount = MAX_BINDLESS_STORAGE_IMAGES});
+        if (!impl->bindlessPool)
         {
             spdlog::error("Failed to create bindless descriptor pool.");
             return false;
         }
-        impl->bindlessSet = allocateDescriptorSet("BindlessDescriptorSet", impl->bindlessPool, impl->bindlessLayout);
-        if (!impl->bindlessSet.isValid())
+        impl->bindlessSet = impl->device->allocateDescriptorSet("BindlessDescriptorSet", impl->bindlessPool, impl->bindlessLayout);
+        if (!impl->bindlessSet)
         {
             spdlog::error("Failed to allocate bindless descriptor set.");
             return false;
@@ -802,16 +761,6 @@ namespace rasm
         return rt.storageSlots[impl->frameSlot][attachment];
     }
 
-    DescriptorSetLayoutHandle RenderContext::getBindlessDescriptorSetLayout() const
-    {
-        return impl->bindlessLayout;
-    }
-
-    DescriptorSetHandle RenderContext::getBindlessDescriptorSet() const
-    {
-        return impl->bindlessSet;
-    }
-
     void RenderContext::cleanup()
     {
         if (!impl->device)
@@ -824,12 +773,10 @@ namespace rasm
         impl->releases.releaseAll();
         impl->uploads.cleanup();
         impl->transferUploads.cleanup();
-        for (auto *descriptorSet : impl->descriptorSets.objects)
-            if (descriptorSet)
-                device.destroyDescriptorSet(descriptorSet);
-        for (auto *pool : impl->descriptorPools.objects)
-            if (pool)
-                device.destroyDescriptorPool(pool);
+        if (impl->bindlessSet)
+            device.destroyDescriptorSet(impl->bindlessSet);
+        if (impl->bindlessPool)
+            device.destroyDescriptorPool(impl->bindlessPool);
         for (auto *rhiCommandBuffer : impl->commandBuffers.objects)
             if (rhiCommandBuffer)
                 device.destroyCommandBuffer(rhiCommandBuffer);
@@ -858,9 +805,8 @@ namespace rasm
             if (shader)
                 device.destroyShader(shader);
         // After the pipelines: the pipeline layout they share is the set layout's.
-        for (auto *layout : impl->descriptorSetLayouts.objects)
-            if (layout)
-                device.destroyDescriptorSetLayout(layout);
+        if (impl->bindlessLayout)
+            device.destroyDescriptorSetLayout(impl->bindlessLayout);
         for (auto *sampler : impl->samplers)
             if (sampler)
                 device.destroySampler(sampler);
@@ -940,16 +886,13 @@ namespace rasm
                            "a pipeline has either a compute shader, vertex and fragment shaders, or task, mesh and fragment shaders.") ||
             !checkArgument(desc.taskShader.isValid() == desc.meshShader.isValid(), __func__, "a mesh pipeline has both a task and a mesh shader.") ||
             !checkArgument(compute || isSampleCount(desc.samples, impl->device->supportedSampleCounts()), __func__,
-                           "a graphics pipeline has 1, 2, 4 or 8 samples per pixel, of those the device has (supportsSampleCount)."))
+                           "a graphics pipeline has 1, 2, 4 or 8 samples per pixel, of those the device has (supportsSampleCount).") ||
+            !checkArgument(impl->bindlessLayout, __func__, "the renderer did not start."))
             return {};
 
         auto cachedIt = impl->pipelineDescCache.find(desc);
         if (cachedIt != impl->pipelineDescCache.end())
             return cachedIt->second;
-
-        auto *layout = lookup(impl->descriptorSetLayouts, desc.descriptorSetLayout, __func__);
-        if (!layout)
-            return {};
 
         rhi::Pipeline *pipeline = nullptr;
         if (compute)
@@ -957,7 +900,7 @@ namespace rasm
             auto *computeShader = lookup(impl->shaders, desc.computeShader, __func__);
             if (!computeShader || !checkArgument(computeShader->desc.type == ShaderType::COMPUTE, __func__, "the compute shader is not a COMPUTE shader."))
                 return {};
-            pipeline = impl->device->createComputePipeline(desc, computeShader, layout);
+            pipeline = impl->device->createComputePipeline(desc, computeShader, impl->bindlessLayout);
         }
         else if (desc.meshShader.isValid())
         {
@@ -970,7 +913,7 @@ namespace rasm
                                    fragmentShader->desc.type == ShaderType::FRAGMENT,
                                __func__, "a mesh pipeline has TASK, MESH and FRAGMENT shaders and no vertex shader."))
                 return {};
-            pipeline = impl->device->createMeshPipeline(desc, taskShader, meshShader, fragmentShader, layout);
+            pipeline = impl->device->createMeshPipeline(desc, taskShader, meshShader, fragmentShader, impl->bindlessLayout);
         }
         else
         {
@@ -980,7 +923,7 @@ namespace rasm
                 return {};
             if (!checkArgument(vertexShader->desc.type == ShaderType::VERTEX && fragmentShader->desc.type == ShaderType::FRAGMENT, __func__, "the vertex and fragment shaders must be VERTEX and FRAGMENT shaders."))
                 return {};
-            pipeline = impl->device->createGraphicsPipeline(desc, vertexShader, fragmentShader, layout);
+            pipeline = impl->device->createGraphicsPipeline(desc, vertexShader, fragmentShader, impl->bindlessLayout);
         }
         if (!pipeline)
             return {};
@@ -990,55 +933,6 @@ namespace rasm
         impl->pipelines.objects[slot.index] = pipeline;
         const PipelineHandle handle{slot.index, slot.generation};
         impl->pipelineDescCache[desc] = handle;
-        return handle;
-    }
-
-    DescriptorSetLayoutHandle RenderContext::createBindlessDescriptorSetLayout(const BindlessDescriptorSetLayoutDesc &desc)
-    {
-        auto cachedIt = impl->descriptorSetLayoutDescCache.find(desc);
-        if (cachedIt != impl->descriptorSetLayoutDescCache.end())
-            return cachedIt->second;
-
-        auto *layout = impl->device->createBindlessDescriptorSetLayout(desc);
-        if (!layout)
-            return {};
-
-        const HandleSlot slot = impl->descriptorSetLayouts.handles.allocate();
-        impl->descriptorSetLayouts.objects.resize(impl->descriptorSetLayouts.handles.size(), nullptr);
-        impl->descriptorSetLayouts.objects[slot.index] = layout;
-        const DescriptorSetLayoutHandle handle{slot.index, slot.generation};
-        impl->descriptorSetLayoutDescCache[desc] = handle;
-        return handle;
-    }
-
-    DescriptorPoolHandle RenderContext::createDescriptorPool(const DescriptorPoolDesc &desc)
-    {
-        auto *pool = impl->device->createDescriptorPool(desc);
-        if (!pool)
-            return {};
-
-        const HandleSlot slot = impl->descriptorPools.handles.allocate();
-        impl->descriptorPools.objects.resize(impl->descriptorPools.handles.size(), nullptr);
-        impl->descriptorPools.objects[slot.index] = pool;
-        const DescriptorPoolHandle handle{slot.index, slot.generation};
-        return handle;
-    }
-
-    DescriptorSetHandle RenderContext::allocateDescriptorSet(const std::string &name, const DescriptorPoolHandle &pool, const DescriptorSetLayoutHandle &layout)
-    {
-        auto *rhiPool = lookup(impl->descriptorPools, pool, __func__);
-        auto *rhiLayout = lookup(impl->descriptorSetLayouts, layout, __func__);
-        if (!rhiPool || !rhiLayout)
-            return {};
-
-        auto *descriptorSet = impl->device->allocateDescriptorSet(name, rhiPool, rhiLayout);
-        if (!descriptorSet)
-            return {};
-
-        const HandleSlot slot = impl->descriptorSets.handles.allocate();
-        impl->descriptorSets.objects.resize(impl->descriptorSets.handles.size(), nullptr);
-        impl->descriptorSets.objects[slot.index] = descriptorSet;
-        const DescriptorSetHandle handle{slot.index, slot.generation};
         return handle;
     }
 
@@ -1212,11 +1106,11 @@ namespace rasm
         {
             clear.commandBuffer = rhiCommandBuffer;
             for (uint32_t i = 0; i < clear.colorCount; ++i)
-                transitionImageLayout(commandBuffer, clear.colors[i], TextureUsage::COLOR_ATTACHMENT, true);
+                transitionTexture(commandBuffer, clear.colors[i], TextureUsage::COLOR_ATTACHMENT, true);
             beginRendering(commandBuffer, clear.colors, clear.colorCount, {}, clear.clearColor);
             endRendering(commandBuffer);
             for (uint32_t i = 0; i < clear.colorCount; ++i)
-                transitionImageLayout(commandBuffer, clear.colors[i], TextureUsage::SAMPLED);
+                transitionTexture(commandBuffer, clear.colors[i], TextureUsage::SAMPLED);
         }
         impl->recordedClears.insert(impl->recordedClears.end(), impl->pendingClears.begin(), impl->pendingClears.end());
         impl->pendingClears.clear();
@@ -1999,10 +1893,7 @@ namespace rasm
     {
         if (!bindsPassTextures())
             return;
-        auto *rhiSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
-        if (!rhiSet)
-            return;
-        impl->passStorageSet = rhiSet;
+        impl->passStorageSet = impl->bindlessSet;
         for (uint32_t i = 0; i < count; ++i)
         {
             if (std::find(impl->passStorageSlots.begin(), impl->passStorageSlots.end(), slots[i]) == impl->passStorageSlots.end())
@@ -2021,7 +1912,7 @@ namespace rasm
         return impl->device && impl->device->supportsTextureFormat(format);
     }
 
-    uint64_t RenderContext::getBufferDeviceAddress(const BufferHandle &buffer)
+    uint64_t RenderContext::getGpuReference(const BufferHandle &buffer)
     {
         auto *rhiBuffer = lookup(impl->buffers, buffer, __func__);
         if (!rhiBuffer)
@@ -2061,7 +1952,8 @@ namespace rasm
     // returned names its slot too: its slot is the index without the sampler's bits a backend adds (D70).
     uint32_t RenderContext::addBindlessTexture(const TextureHandle &texture, SamplerType sampler, uint32_t slot)
     {
-        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type."))
+        if (!checkArgument(sampler < SamplerType::COUNT, __func__, "invalid sampler type.") ||
+            !checkArgument(impl->bindlessSet, __func__, "the renderer did not start."))
             return UINT32_MAX;
         const bool any = impl->asksForAnySlot(slot);
         // On D3D12 it is also slot 0's index with sampler 1, but an application that passes it most likely means any slot.
@@ -2072,9 +1964,8 @@ namespace rasm
         if (!checkArgument(any || slot < impl->bindlessCapacity, __func__, "the slot is past the bindless set's slots (RendererConfig::maxBindlessTextures)."))
             return UINT32_MAX;
 
-        auto *descriptorSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
-        if (!descriptorSet || !rhiTexture)
+        if (!rhiTexture)
             return UINT32_MAX;
 
         uint32_t &textureSlot = impl->textures.slots[texture.index];
@@ -2116,7 +2007,7 @@ namespace rasm
                 impl->releaseBindlessSlot(textureSlot);
         }
 
-        impl->device->updateBindlessTexture(descriptorSet, targetSlot, rhiTexture, impl->samplers[static_cast<size_t>(sampler)]);
+        impl->device->updateBindlessTexture(impl->bindlessSet, targetSlot, rhiTexture, impl->samplers[static_cast<size_t>(sampler)]);
         textureSlot = targetSlot;
         impl->slotTextures[targetSlot] = texture;
         impl->slotSamplers[targetSlot] = sampler;
@@ -2219,13 +2110,13 @@ namespace rasm
     // must not be rewritten: the caller waits for the frames that used it.
     bool RenderContext::updateBindlessStorageImage(uint32_t slot, const TextureHandle &texture, uint32_t mip)
     {
-        auto *descriptorSet = lookup(impl->descriptorSets, impl->bindlessSet, __func__);
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
-        if (!descriptorSet || !rhiTexture || !checkArgument(slot < descriptorSet->storageImageCount, __func__, "the slot is past the set layout's storageImageCount.") ||
+        if (!rhiTexture || !checkArgument(impl->bindlessSet, __func__, "the renderer did not start.") ||
+            !checkArgument(slot < impl->bindlessSet->storageImageCount, __func__, "the slot is past MAX_BINDLESS_STORAGE_IMAGES.") ||
             !checkArgument(rhiTexture->desc.usage == TextureUsage::SAMPLED_STORAGE, __func__, "the texture is not a SAMPLED_STORAGE texture.") ||
             !checkArgument(mip < rhiTexture->mipLevels, __func__, "the texture has no such mip."))
             return false;
-        impl->device->updateBindlessStorageImage(descriptorSet, slot, rhiTexture, mip);
+        impl->device->updateBindlessStorageImage(impl->bindlessSet, slot, rhiTexture, mip);
         return true;
     }
 
@@ -2301,7 +2192,7 @@ namespace rasm
         return rhiCommandBuffer && rhiCommandBuffer->end();
     }
 
-    bool RenderContext::transitionImageLayout(const CommandBufferHandle &commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard)
+    bool RenderContext::transitionTexture(const CommandBufferHandle &commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard)
     {
         auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
         auto *rhiTexture = lookup(impl->textures, texture, __func__);
@@ -2311,7 +2202,7 @@ namespace rasm
         return impl->textureStates.transition(*rhiCommandBuffer, rhiTexture, newUsage, discard);
     }
 
-    // The texture keeps its state: it goes to TRANSFER_SRC and back inside the copy.
+    // The texture keeps its state: the copy moves it to a copy source and back.
     bool RenderContext::copyTextureToBuffer(const CommandBufferHandle &commandBuffer, const TextureHandle &texture, uint32_t layer, uint32_t mip, const BufferHandle &buffer)
     {
         const auto *rhiTexture = lookup(impl->textures, texture, __func__);
@@ -2339,7 +2230,7 @@ namespace rasm
                            "the copied texels are past the texture's size."))
             return false;
         const TextureUsage state = rhiTexture->state;
-        if (!checkArgument(state != TextureUsage::UNKNOWN && state != TextureUsage::PRESENT_SRC, caller, "the texture holds nothing to copy yet."))
+        if (!checkArgument(state != TextureUsage::UNKNOWN && state != TextureUsage::PRESENT, caller, "the texture holds nothing to copy yet."))
             return false;
         // A depth/stencil texture gives only its depth, 4 bytes a texel.
         const TextureDesc &desc = rhiTexture->desc;
@@ -2689,13 +2580,12 @@ namespace rasm
             rhiCommandBuffer->bindIndexBuffer(rhiBuffer, offset, indexType);
     }
 
-    void RenderContext::bindDescriptorSet(const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline, const DescriptorSetHandle &descriptorSet, uint32_t setIndex)
+    void RenderContext::bindTextures(const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline)
     {
         auto *rhiCommandBuffer = lookup(impl->commandBuffers, commandBuffer, __func__);
         auto *rhiPipeline = lookup(impl->pipelines, pipeline, __func__);
-        auto *rhiDescriptorSet = lookup(impl->descriptorSets, descriptorSet, __func__);
-        if (rhiCommandBuffer && rhiPipeline && rhiDescriptorSet)
-            rhiCommandBuffer->bindDescriptorSet(rhiPipeline, rhiDescriptorSet, setIndex);
+        if (rhiCommandBuffer && rhiPipeline)
+            rhiCommandBuffer->bindDescriptorSet(rhiPipeline, impl->bindlessSet, 0);
     }
 
     void RenderContext::pushConstants(const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline, const void *data, uint32_t size, uint32_t offset)

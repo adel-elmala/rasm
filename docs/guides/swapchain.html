@@ -710,7 +710,7 @@
 <h3>The frame loop around it</h3>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 330" role="img" aria-label="beginFrame: a minimized or zero-size window skips the frame. A resized window, or one whose outOfDate flag is set, gets a new swapchain; failure skips the frame and keeps the flag. After the fence wait, acquire: OUT_OF_DATE and FAILURE set the flag and skip; SUBOPTIMAL sets the flag and goes on. endFrame moves the image to PRESENT_SRC, submits, presents; SUBOPTIMAL or OUT_OF_DATE from present sets the flag.">
+  <svg viewBox="0 0 760 330" role="img" aria-label="beginFrame: a minimized or zero-size window skips the frame. A resized window, or one whose outOfDate flag is set, gets a new swapchain; failure skips the frame and keeps the flag. After the fence wait, acquire: OUT_OF_DATE and FAILURE set the flag and skip; SUBOPTIMAL sets the flag and goes on. endFrame moves the image to PRESENT, submits, presents; SUBOPTIMAL or OUT_OF_DATE from present sets the flag.">
     <text x="20" y="20" class="title t-cpu">beginFrame</text>
     <rect x="20" y="32" width="170" height="56" rx="6" class="cpu"/>
     <text x="105" y="54" class="mid small">minimized, or</text>
@@ -750,7 +750,7 @@
     <line x1="220" y1="260" x2="248" y2="260" class="arrow" marker-end="url(#ah)"/>
     <rect x="250" y="232" width="160" height="56" rx="6" class="cpu"/>
     <text x="330" y="254" class="mid small">image →</text>
-    <text x="330" y="270" class="mid mono small">PRESENT_SRC</text>
+    <text x="330" y="270" class="mid mono small">PRESENT</text>
     <line x1="410" y1="260" x2="438" y2="260" class="arrow" marker-end="url(#ah)"/>
     <rect x="440" y="232" width="130" height="56" rx="6" class="gpu"/>
     <text x="505" y="254" class="mid mono small">submitBatches</text>

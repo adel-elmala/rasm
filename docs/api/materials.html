@@ -541,7 +541,7 @@ engine.updateMaterial(pulse, values);</code></pre>
 
 <h2 id="bindless"><span class="n">5</span>Bindless textures</h2>
 
-<p>All textures that shaders can sample sit in one descriptor set: an array of <code>RendererConfig::maxBindlessTextures</code> slots (16384 by default), binding 0 of set 0, seen by every shader stage, compute included. Materials fill it for you. For your own shaders, like the full-screen passes of <code>examples/01_render_graph/main.cpp</code>, you need three calls of <a href="low-level.html"><code>RenderContext</code></a>: <a href="low-level.html#getBindlessTextureIndex"><code>getBindlessTextureIndex</code></a> for the index a shader samples with, <a href="low-level.html#getBindlessDescriptorSet"><code>getBindlessDescriptorSet</code></a> for the set to bind, and <a href="low-level.html#addBindlessTexture"><code>addBindlessTexture</code></a> for a texture of your own that no material uses:</p>
+<p>All textures that shaders can sample sit in one array of <code>RendererConfig::maxBindlessTextures</code> slots (16384 by default), seen by every shader stage, compute included. Materials fill it for you. For your own shaders, like the full-screen passes of <code>examples/01_render_graph/main.cpp</code>, you need three calls of <a href="low-level.html"><code>RenderContext</code></a>: <a href="low-level.html#getBindlessTextureIndex"><code>getBindlessTextureIndex</code></a> for the index a shader samples with, <a href="low-level.html#bindTextures"><code>bindTextures</code></a> to give a pipeline's shaders the array, and <a href="low-level.html#addBindlessTexture"><code>addBindlessTexture</code></a> for a texture of your own that no material uses:</p>
 
 <pre><code>// Slang: the array the engine binds, declared by gpuPtr.slang; getTexture(index) reads a slot
 #include "gpuPtr.slang"
@@ -549,8 +549,7 @@ engine.updateMaterial(pulse, values);</code></pre>
 // C++: find the slot, then pass it in a push constant
 const rasm::TextureHandle texture = ctx.getRenderTargetTexture(rtHandle);
 uint32_t textureIndex = ctx.getBindlessTextureIndex(texture);
-ctx.bindDescriptorSet(commandBuffer, overlayPipeline,
-                      ctx.getBindlessDescriptorSet(), 0);
+ctx.bindTextures(commandBuffer, overlayPipeline);
 ctx.pushConstants(commandBuffer, overlayPipeline, &amp;textureIndex, sizeof(textureIndex), 0);</code></pre>
 
 <p>Read a slot with <code>getTexture(index)</code> (and <code>getCubeTexture</code>, <code>getMsTexture</code>, ... for the other kinds), so the shader compiles for all four backends. A shader that includes <code>shaders/lib/core.slang</code> or <code>shaders/lib/gpuPtr.slang</code> must not declare the arrays itself.</p>

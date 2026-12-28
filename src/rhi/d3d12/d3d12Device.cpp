@@ -152,8 +152,7 @@ namespace rasm::rhi
 
         bool isColorAttachment(TextureUsage usage)
         {
-            return usage == TextureUsage::COLOR_ATTACHMENT || usage == TextureUsage::SAMPLED_COLOR_ATTACHMENT || usage == TextureUsage::TRANSIENT_ATTACHMENT ||
-                   usage == TextureUsage::INPUT_ATTACHMENT;
+            return usage == TextureUsage::COLOR_ATTACHMENT || usage == TextureUsage::SAMPLED_COLOR_ATTACHMENT;
         }
 
         TextureFormats getTextureFormats(const TextureDesc &desc)

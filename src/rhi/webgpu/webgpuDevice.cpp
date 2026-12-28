@@ -191,8 +191,6 @@ namespace rasm::rhi
             {
             case TextureUsage::COLOR_ATTACHMENT:
             case TextureUsage::DEPTH_STENCIL_ATTACHMENT:
-            case TextureUsage::TRANSIENT_ATTACHMENT:
-            case TextureUsage::INPUT_ATTACHMENT:
                 usage |= WGPUTextureUsage_RenderAttachment;
                 break;
             case TextureUsage::SAMPLED_COLOR_ATTACHMENT:

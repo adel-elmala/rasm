@@ -425,7 +425,7 @@ namespace rasm
             return false;
         }
         info.poolBytes = bytes;
-        info.address = ctx.getBufferDeviceAddress(animation.pool) + info.poolOffset;
+        info.address = ctx.getGpuReference(animation.pool) + info.poolOffset;
         const std::vector<uint8_t> data = buildAnimationPoolData(raw.animation, animated.data(), info.transformCount, spheres.data(), static_cast<uint32_t>(spheres.size()),
                                                                  radii.data(), static_cast<uint32_t>(radii.size()), info.address);
         if (!ctx.fillBuffer(animation.pool, data.data(), data.size(), info.poolOffset))
@@ -990,32 +990,32 @@ namespace rasm
 
         const auto frame = static_cast<uint32_t>(frameCount);
         const uint32_t previous = (frame + MAX_FRAMES_IN_FLIGHT - 1) % MAX_FRAMES_IN_FLIGHT;
-        const gfx::AnimationFrame data{.entities = ctx.getBufferDeviceAddress(animation.entities.buffer(frame)),
-                                       .transforms = ctx.getBufferDeviceAddress(animation.transforms[frame]),
-                                       .previousTransforms = ctx.getBufferDeviceAddress(animation.transforms[previous]),
-                                       .pose = ctx.getBufferDeviceAddress(animation.pose),
+        const gfx::AnimationFrame data{.entities = ctx.getGpuReference(animation.entities.buffer(frame)),
+                                       .transforms = ctx.getGpuReference(animation.transforms[frame]),
+                                       .previousTransforms = ctx.getGpuReference(animation.transforms[previous]),
+                                       .pose = ctx.getGpuReference(animation.pose),
                                        .clock = static_cast<float>(animation.clock - animation.base),
                                        .sync = gpuScene->syncCount,
                                        .entityCount = animation.entityRows,
                                        .previousSync = animation.recordedSync,
-                                       .joints = ctx.getBufferDeviceAddress(animation.joints[frame]),
-                                       .vertices = ctx.getBufferDeviceAddress(geometryPool->vertexBuffer()),
-                                       .skins = ctx.getBufferDeviceAddress(geometryPool->skinBuffer()),
-                                       .geometry = ctx.getBufferDeviceAddress(geometryPool->tableBuffer()),
-                                       .skinnedVertices = ctx.getBufferDeviceAddress(animation.skinnedVertices[frame]),
-                                       .weights = ctx.getBufferDeviceAddress(animation.weights[frame]),
-                                       .weightOverrides = ctx.getBufferDeviceAddress(animation.weightOverrides.buffer(frame)),
-                                       .morphs = ctx.getBufferDeviceAddress(geometryPool->morphBuffer()),
-                                       .blends = animation.blendRows > 0 ? ctx.getBufferDeviceAddress(animation.blends.buffer(frame)) : 0,
+                                       .joints = ctx.getGpuReference(animation.joints[frame]),
+                                       .vertices = ctx.getGpuReference(geometryPool->vertexBuffer()),
+                                       .skins = ctx.getGpuReference(geometryPool->skinBuffer()),
+                                       .geometry = ctx.getGpuReference(geometryPool->tableBuffer()),
+                                       .skinnedVertices = ctx.getGpuReference(animation.skinnedVertices[frame]),
+                                       .weights = ctx.getGpuReference(animation.weights[frame]),
+                                       .weightOverrides = ctx.getGpuReference(animation.weightOverrides.buffer(frame)),
+                                       .morphs = ctx.getGpuReference(geometryPool->morphBuffer()),
+                                       .blends = animation.blendRows > 0 ? ctx.getGpuReference(animation.blends.buffer(frame)) : 0,
                                        .blendCount = animation.blendRows,
                                        .attachmentCount = attachmentCount,
-                                       .attachments = attachmentCount > 0 ? ctx.getBufferDeviceAddress(animation.attachmentTable.buffer(frame)) : 0};
+                                       .attachments = attachmentCount > 0 ? ctx.getGpuReference(animation.attachmentTable.buffer(frame)) : 0};
         if (!ctx.fillBuffer(animation.frames[frame], &data, sizeof(data)))
             return;
         animation.recordedSync = gpuScene->syncCount;
 
         const auto commandBuffer = frameResources[frame].commandBuffer;
-        const gfx::AnimatePushConstants pushConstants{.frame = ctx.getBufferDeviceAddress(animation.frames[frame]), .zero = 0, .padding = 0};
+        const gfx::AnimatePushConstants pushConstants{.frame = ctx.getGpuReference(animation.frames[frame]), .zero = 0, .padding = 0};
         ctx.bindPipeline(commandBuffer, animation.pipeline);
         ctx.pushConstants(commandBuffer, animation.pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, animation.entityRows);
@@ -1046,7 +1046,7 @@ namespace rasm
             return;
         const auto frame = static_cast<uint32_t>(frameCount);
         const auto commandBuffer = frameResources[frame].commandBuffer;
-        const gfx::AnimatePushConstants pushConstants{.frame = ctx.getBufferDeviceAddress(animation.frames[frame]), .zero = 0, .padding = 0};
+        const gfx::AnimatePushConstants pushConstants{.frame = ctx.getGpuReference(animation.frames[frame]), .zero = 0, .padding = 0};
         ctx.bindPipeline(commandBuffer, animation.skinPipeline);
         ctx.pushConstants(commandBuffer, animation.skinPipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.dispatch(commandBuffer, animation.entityRows, (animation.maxSkinnedVertices + SKIN_GROUP_SIZE - 1) / SKIN_GROUP_SIZE);

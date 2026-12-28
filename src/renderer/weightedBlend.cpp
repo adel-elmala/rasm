@@ -252,7 +252,7 @@ namespace rasm
             view.weightedDepths = {};
 
         const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
-        sceneData.weightedRangePtr = ctx.getBufferDeviceAddress(gpuScene->cullStats[frame]) + rangeOffset;
+        sceneData.weightedRangePtr = ctx.getGpuReference(gpuScene->cullStats[frame]) + rangeOffset;
         sceneData.weightedDepths = getWeightedDepths(view.weightedDepths);
         // An export's survey gathers its tiles' words, and its tiles take the span they found: the same in every tile.
         const ExportViewFrame *exportFrame = exports ? getExportViewFrame(*exports, view.scene, view.camera, view.renderTarget) : nullptr;
@@ -287,8 +287,8 @@ namespace rasm
         const RenderTargetAttachments &weightedAttachments = weighted.attachments[frame];
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionImageLayout(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, true);
-        ctx.transitionImageLayout(commandBuffer, sceneAttachments.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, false);
+            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::COLOR_ATTACHMENT, true);
+        ctx.transitionTexture(commandBuffer, sceneAttachments.depth, TextureUsage::DEPTH_STENCIL_ATTACHMENT, false);
         ctx.beginRendering(commandBuffer, weightedAttachments.color, weighted.colorCount, sceneAttachments.depth, glm::vec4(0.0f), {.loadDepth = true, .storeDepth = true}, view.face);
         ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
         ctx.setScissor(commandBuffer, 0, 0, sceneTarget.width, sceneTarget.height);
@@ -306,7 +306,7 @@ namespace rasm
         }
         ctx.endRendering(commandBuffer);
         for (uint32_t i = 0; i < weighted.colorCount; ++i)
-            ctx.transitionImageLayout(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
+            ctx.transitionTexture(commandBuffer, weightedAttachments.color[i], TextureUsage::SAMPLED);
         ctx.beginRendering(commandBuffer, sceneAttachments.color, sceneTarget.colorCount, sceneAttachments.depth, sceneTarget.clearColor, {.loadColor = true, .loadDepth = true, .storeDepth = true},
                            view.face);
         ctx.setViewport(commandBuffer, 0.0f, 0.0f, static_cast<float>(sceneTarget.width), static_cast<float>(sceneTarget.height));
@@ -330,7 +330,7 @@ namespace rasm
         const RenderTarget &weighted = ctx.getRenderTarget(view.weightedTarget);
         ctx.addPassTextures(commandBuffer, weighted.attachments[frameCount].color, weighted.colorCount);
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.setCullMode(commandBuffer, CullMode::NONE);
         ctx.draw(commandBuffer, 3);

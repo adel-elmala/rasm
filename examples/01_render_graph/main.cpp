@@ -142,7 +142,7 @@ int main(int argc, char **argv)
         auto commandBuffer = ctx.getCommandBuffer();
         const uint32_t indices[2] = {first, second};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, ctx.getBindlessDescriptorSet(), 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, indices, sizeof(indices), 0);
         ctx.draw(commandBuffer, 3);
     };

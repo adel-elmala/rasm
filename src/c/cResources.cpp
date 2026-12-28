@@ -22,7 +22,7 @@ namespace
     static_assert(RASM_BUFFER_USAGE_INDIRECT == static_cast<uint32_t>(BufferUsage::INDIRECT));
     static_assert(RASM_BUFFER_USAGE_UNIFORM == static_cast<uint32_t>(BufferUsage::UNIFORM));
     static_assert(RASM_BUFFER_USAGE_STORAGE == static_cast<uint32_t>(BufferUsage::STORAGE));
-    static_assert(RASM_BUFFER_USAGE_DEVICE_ADDRESS == static_cast<uint32_t>(BufferUsage::DEVICE_ADDRESS));
+    static_assert(RASM_BUFFER_USAGE_GPU_REFERENCE == static_cast<uint32_t>(BufferUsage::GPU_REFERENCE));
     static_assert(RASM_BUFFER_USAGE_TRANSFER == static_cast<uint32_t>(BufferUsage::TRANSFER));
     static_assert(RASM_BLEND_MODE_NONE == static_cast<uint32_t>(BlendMode::NONE));
     static_assert(RASM_BLEND_MODE_PREMULTIPLIED_ALPHA == static_cast<uint32_t>(BlendMode::PREMULTIPLIED_ALPHA));
@@ -97,7 +97,7 @@ namespace
     {
         RenderContext &ctx = renderer.getRenderContext();
         const std::string name = values.name != nullptr ? values.name : "";
-        PipelineDesc desc = {.name = "Pipeline for " + name, .descriptorSetLayout = ctx.getBindlessDescriptorSetLayout()};
+        PipelineDesc desc = {.name = "Pipeline for " + name};
         if (values.type == RASM_PIPELINE_TYPE_COMPUTE)
         {
             desc.computeShader = createStage(renderer, values, values.compute, ShaderType::COMPUTE, "compMain", name, ".comp", function);
@@ -217,13 +217,13 @@ try
 }
 RASM_C_CATCH_RESULT
 
-uint64_t RASM_CALL rasm_get_buffer_device_address(rasm_renderer *renderer, rasm_buffer buffer)
+uint64_t RASM_CALL rasm_get_gpu_reference(rasm_renderer *renderer, rasm_buffer buffer)
 try
 {
     Renderer *r = c::getRenderer(renderer, __func__);
     if (r == nullptr || !c::checkHandle(buffer.id, __func__, "buffer"))
         return 0;
-    return r->getRenderContext().getBufferDeviceAddress(c::toCpp(buffer));
+    return r->getRenderContext().getGpuReference(c::toCpp(buffer));
 }
 RASM_C_CATCH(0)
 

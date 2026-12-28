@@ -18,7 +18,7 @@
  * graph calls while it records the frame:
  *
  *   Histogram (compute)  64 bins of the LDR image's brightness, added up in each group's shared memory, then with
- *                        atomics into a buffer through its device address; a first dispatch clears the bins, a
+ *                        atomics into a buffer through its GPU reference; a first dispatch clears the bins, a
  *                        barrier orders the two.
  *   Adapt (graphics)     a 1 x 1 history target: the mean brightness of the bins, eased from the frame before's, which
  *                        the pass reads as the target's previous color (ping-pong between the frame slots).
@@ -352,7 +352,7 @@ static rasm_pipeline createPipeline(rasm_renderer *renderer, const char *name, r
     return rasm_create_pipeline(renderer, &desc);
 }
 
-/* The push constants: a device address and two 32-bit values, 16 bytes. */
+/* The push constants: a GPU reference and two 32-bit values, 16 bytes. */
 static void pushAddress(App *app, rasm_commands *cmd, uint64_t address, uint32_t a, uint32_t b)
 {
     uint32_t words[4];
@@ -614,8 +614,8 @@ static int createBuffers(App *app)
     app->params = rasm_create_buffer(app->renderer, &bufferDesc);
     if (app->bins.id == 0 || app->params.id == 0)
         return 0;
-    app->binsAddress = rasm_get_buffer_device_address(app->renderer, app->bins);
-    app->paramsAddress = rasm_get_buffer_device_address(app->renderer, app->params);
+    app->binsAddress = rasm_get_gpu_reference(app->renderer, app->bins);
+    app->paramsAddress = rasm_get_gpu_reference(app->renderer, app->params);
 
     /* Written once, before any frame reads it: a device-local buffer gets it with the first frame's uploads. */
     memset(params, 0, sizeof(*params));

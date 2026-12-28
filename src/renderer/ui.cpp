@@ -330,7 +330,7 @@ namespace rasm
         ui->displaySize = displayWidth | displayHeight << 16;
         const float displayPos[2] = {drawData->DisplayPos.x, drawData->DisplayPos.y};
         const float framebufferScale[2] = {drawData->FramebufferScale.x, drawData->FramebufferScale.y};
-        const uint64_t vertexAddress = ctx.getBufferDeviceAddress(slot.vertices);
+        const uint64_t vertexAddress = ctx.getGpuReference(slot.vertices);
         uint64_t vertexOffset = 0;
         uint32_t indexOffset = 0;
         for (const ImDrawList *list : drawData->CmdLists)
@@ -392,7 +392,7 @@ namespace rasm
             }
         }
         ctx.bindPipeline(commandBuffer, ui->pipeline);
-        ctx.bindDescriptorSet(commandBuffer, ui->pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, ui->pipeline);
         ctx.bindIndexBuffer(commandBuffer, ui->slots[frameCount].indices, 0, Format::U16_UINT);
         for (const UiDraw &draw : ui->draws)
         {

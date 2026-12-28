@@ -48,8 +48,6 @@ static const uint MAX_CLIP_PLANES = 8;
 // Must match rasm::gfx::MAX_SHADOW_MAPS: MAX_VIEW_SHADOWS lights of up to MAX_SHADOW_CASCADES maps.
 static const uint MAX_SHADOW_MAPS = 16;
 
-struct VertexPosOnly    { float3 pos; };
-
 struct DrawInfo
 {
     uint32_t        indexCount;

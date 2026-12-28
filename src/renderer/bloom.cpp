@@ -27,11 +27,11 @@ namespace rasm
         // numthreads of every entry point in shaders/passes/bloom.slang.
         constexpr uint32_t BLOOM_GROUP_SIZE = 8;
 
-        void dispatchBloom(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline, const DescriptorSetHandle &bindlessSet,
+        void dispatchBloom(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline,
                            const gfx::BloomPushConstants &pushConstants, const RenderTarget &target)
         {
             ctx.bindPipeline(commandBuffer, pipeline);
-            ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessSet, 0);
+            ctx.bindTextures(commandBuffer, pipeline);
             ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.dispatch(commandBuffer, (target.width + BLOOM_GROUP_SIZE - 1) / BLOOM_GROUP_SIZE, (target.height + BLOOM_GROUP_SIZE - 1) / BLOOM_GROUP_SIZE);
         }
@@ -169,7 +169,7 @@ namespace rasm
                     const gfx::BloomPushConstants pushConstants{.source = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(input)),
                                                                 .target = ctx.getRenderTargetStorageIndex(output),
                                                                 .base = INVALID_TEXTURE_INDEX};
-                    dispatchBloom(ctx, frameResources[frameCount].commandBuffer, level == 1 ? bloomFirstDownPipeline : bloomDownPipeline, bindlessDescriptorSet,
+                    dispatchBloom(ctx, frameResources[frameCount].commandBuffer, level == 1 ? bloomFirstDownPipeline : bloomDownPipeline,
                                   pushConstants, ctx.getRenderTarget(output));
                 });
             graph.passes.back().timerName = "Bloom";
@@ -205,7 +205,7 @@ namespace rasm
                                                                 .target = ctx.getRenderTargetStorageIndex(output),
                                                                 .base = ctx.getBindlessTextureIndex(ctx.getRenderTargetTexture(base)),
                                                                 .scale = level == 1 ? 1.0f / static_cast<float>(levels) : 1.0f};
-                    dispatchBloom(ctx, frameResources[frameCount].commandBuffer, bloomUpPipeline, bindlessDescriptorSet, pushConstants, ctx.getRenderTarget(output));
+                    dispatchBloom(ctx, frameResources[frameCount].commandBuffer, bloomUpPipeline, pushConstants, ctx.getRenderTarget(output));
                 });
             graph.passes.back().timerName = "Bloom";
         }

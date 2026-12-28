@@ -133,9 +133,9 @@ namespace rasm
         }
         view.glyphChunkCapacity[frame] = chunks;
         view.glyphBatchCapacity[frame] = batches;
-        writeGlyphCullPointers(sceneData, ctx.getBufferDeviceAddress(view.glyphCull[frame]), layout, chunks, batches);
+        writeGlyphCullPointers(sceneData, ctx.getGpuReference(view.glyphCull[frame]), layout, chunks, batches);
         if (!ctx.hasIndirectDrawCount())
-            sceneData.glyphCullPtr = ctx.getBufferDeviceAddress(view.glyphAtomics[frame]);
+            sceneData.glyphCullPtr = ctx.getGpuReference(view.glyphAtomics[frame]);
         view.drawGlyphs = true;
     }
 
@@ -203,7 +203,7 @@ namespace rasm
         const uint32_t timer = beginGpuTimer(commandBuffer, "Glyphs");
         const gfx::PushConstants pushConstants{.scene = sceneAddress, .firstDraw = weighted ? commandCapacity : 0, .argument = argument};
         ctx.bindPipeline(commandBuffer, pipeline);
-        ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessDescriptorSet, 0);
+        ctx.bindTextures(commandBuffer, pipeline);
         ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
         ctx.bindIndexBuffer(commandBuffer, geometryPool->indexBuffer(), 0, Format::U32_UINT);
         ctx.setCullMode(commandBuffer, cullMode);

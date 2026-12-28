@@ -303,7 +303,7 @@ namespace rasm
         return taken;
     }
 
-    // In the frame's last graphics batch, after every pass and the UI, before the swapchain image goes to PRESENT_SRC.
+    // In the frame's last graphics batch, after every pass and the UI, before the swapchain image goes to PRESENT.
     void Renderer::recordReadbacks()
     {
         const bool any = std::any_of(readbacks->pending.begin(), readbacks->pending.end(), [](const PendingReadback &pending)

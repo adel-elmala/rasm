@@ -14,15 +14,9 @@ namespace
         return {.name = "pipeline",
                 .vertexShader = rasm::ShaderHandle{1, 1},
                 .fragmentShader = rasm::ShaderHandle{2, 1},
-                .descriptorSetLayout = rasm::DescriptorSetLayoutHandle{3, 1},
                 .topology = rasm::PrimitiveTopology::TRIANGLE_LIST,
                 .colorAttachmentFormats = {rasm::Format::B8G8R8A8_SRGB},
                 .depthStencilAttachmentFormat = rasm::Format::D32_SFLOAT_S8_UINT};
-    }
-
-    rasm::BindlessDescriptorSetLayoutDesc makeLayoutDesc()
-    {
-        return {.name = "layout", .stage = rasm::ShaderType::FRAGMENT, .count = 1024, .type = rasm::DescriptorType::COMBINED_IMAGE_SAMPLER};
     }
 
     rasm::RenderTargetDesc makeRenderTargetDesc()
@@ -43,8 +37,6 @@ TEST_CASE("default-constructed descriptors are equal (B18)")
     CHECK(rasm::ShaderDesc{} == rasm::ShaderDesc{});
     CHECK(rasm::PipelineDesc{} == rasm::PipelineDesc{});
     CHECK(rasm::RenderTargetDesc{} == rasm::RenderTargetDesc{});
-    CHECK(rasm::BindlessDescriptorSetLayoutDesc{} == rasm::BindlessDescriptorSetLayoutDesc{});
-    CHECK(rasm::DescriptorPoolDesc{} == rasm::DescriptorPoolDesc{});
     CHECK(rasm::PipelineDescHash{}(rasm::PipelineDesc{}) == rasm::PipelineDescHash{}(rasm::PipelineDesc{}));
 }
 
@@ -52,9 +44,6 @@ TEST_CASE("equal descriptors hash the same")
 {
     CHECK(makePipelineDesc() == makePipelineDesc());
     CHECK(rasm::PipelineDescHash{}(makePipelineDesc()) == rasm::PipelineDescHash{}(makePipelineDesc()));
-
-    CHECK(makeLayoutDesc() == makeLayoutDesc());
-    CHECK(rasm::BindlessDescriptorSetLayoutDescHash{}(makeLayoutDesc()) == rasm::BindlessDescriptorSetLayoutDescHash{}(makeLayoutDesc()));
 
     CHECK(makeShaderDesc({1, 2, 3, 4}) == makeShaderDesc({1, 2, 3, 4}));
     CHECK(rasm::ShaderDescHash{}(makeShaderDesc({1, 2, 3, 4})) == rasm::ShaderDescHash{}(makeShaderDesc({1, 2, 3, 4})));
@@ -102,10 +91,6 @@ TEST_CASE("every pipeline field takes part in equality")
     CHECK_FALSE(base == computeShader);
     CHECK(rasm::PipelineDescHash{}(base) != rasm::PipelineDescHash{}(computeShader));
 
-    auto layout = base;
-    layout.descriptorSetLayout.index = 9;
-    CHECK_FALSE(base == layout);
-
     auto topology = base;
     topology.topology = rasm::PrimitiveTopology::LINE_LIST;
     CHECK_FALSE(base == topology);
@@ -145,28 +130,6 @@ TEST_CASE("every pipeline field takes part in equality")
     auto name = base;
     name.name = "other";
     CHECK_FALSE(base == name);
-}
-
-TEST_CASE("every bindless layout field takes part in equality")
-{
-    auto base = makeLayoutDesc();
-
-    auto stage = base;
-    stage.stage = rasm::ShaderType::VERTEX;
-    CHECK_FALSE(base == stage);
-
-    auto count = base;
-    count.count = 16;
-    CHECK_FALSE(base == count);
-
-    auto type = base;
-    type.type = rasm::DescriptorType::UNIFORM_BUFFER;
-    CHECK_FALSE(base == type);
-
-    auto storage = base;
-    storage.storageImageCount = 32;
-    CHECK_FALSE(base == storage);
-    CHECK(rasm::BindlessDescriptorSetLayoutDescHash()(base) != rasm::BindlessDescriptorSetLayoutDescHash()(storage));
 }
 
 TEST_CASE("every render target field takes part in equality")

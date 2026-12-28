@@ -429,8 +429,8 @@ namespace rasm
         if (!hasSceneDecals(decals, scene, frame))
             return;
         const SceneDecalList &list = decals.lists[scene.index];
-        sceneData.decalsPtr = ctx.getBufferDeviceAddress(decals.table.buffer(frame));
-        sceneData.sceneDecalsPtr = ctx.getBufferDeviceAddress(list.buffers[frame]);
+        sceneData.decalsPtr = ctx.getGpuReference(decals.table.buffer(frame));
+        sceneData.sceneDecalsPtr = ctx.getGpuReference(list.buffers[frame]);
         sceneData.decalCount = static_cast<uint32_t>(list.rows.size());
     }
 }

@@ -607,7 +607,7 @@ renderer.render(scene, camera);</code></pre>
 <div class="table-wrap">
 <table>
   <tr><th>Call</th><th>Equal descriptions give</th></tr>
-  <tr><td><code>createShader</code>, <code>createPipeline</code>, <code>createBindlessDescriptorSetLayout</code></td><td>the same object. The key is the whole description, its name too.</td></tr>
+  <tr><td><code>createShader</code>, <code>createPipeline</code></td><td>the same object. The key is the whole description, its name too.</td></tr>
   <tr><td><code>createBuffer</code>, <code>createTexture</code>, <code>createRenderTarget</code></td><td>a new object each time. To share a texture file, load it by its path: <code>loadTexture</code> keeps one texture per path and format.</td></tr>
 </table>
 </div>
@@ -781,7 +781,7 @@ renderer.render(scene, camera);</code></pre>
   <ul>
     <li>A layer calls only downward. Code above a backend's folder assumes no backend's numbers: it asks <code>Device::getFacts</code>.</li>
     <li>A public header includes only the standard library, glm and other public headers. Name a private type and hold it through a pointer.</li>
-    <li>A new field in <code>ShaderDesc</code>, <code>PipelineDesc</code> or <code>BindlessDescriptorSetLayoutDesc</code> also goes into its hash in <code>src/rhi/resource.cpp</code>.</li>
+    <li>A new field in <code>ShaderDesc</code> or <code>PipelineDesc</code> also goes into its hash in <code>src/rhi/resource.cpp</code>.</li>
     <li>A new part gets its own <code>.h</code>/<code>.cpp</code> pair in its layer's folder. In <code>src/CMakeLists.txt</code> its <code>.cpp</code> goes to <code>rasm_renderer</code>, or to <code>rasm</code> for the <code>Engine</code>, SDL and the file loaders.</li>
     <li>A new library that either one links also needs a <code>find_dependency</code> line in <code>cmake/rasmConfig.cmake.in</code>: both are static, so a program that uses them links it too.</li>
   </ul>

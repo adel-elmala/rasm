@@ -139,12 +139,14 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 - [x] A set of drawn tiles per view, for a map and a detail view side by side (`D43`, done 2026-12-28): a scene for each view, and one streamer for both.
 - [x] A smooth start: measure a cloud's first frames on the Mac (done 2026-12-28: `P35`; the viewer's first start on Metal froze for 4 s in Apple's shader compiler, now 1.5 to 2 s, `P58`). The long frame of `P35` on Windows stays open **[hardware]**.
 - [x] The same frame in every run of `29_point_streaming` (`C19`, seen on Windows and on the Mac; done 2026-12-28).
-- [ ] The API the viewer showed to be wrong. These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
+- [x] The API the viewer showed to be wrong (done 2026-12-28). These break names, so they go into one release, 0.3. The old names go away, in C too: RASM has no users yet, so the C API is version 2 and carries nothing of version 1 (decided by the owner, 2026-12-28).
   - [x] A smaller public surface for `Engine` and `Renderer`: what a custom pass needs is on the `RenderContext` its callback gets (`D87`, done 2026-12-28).
-  - [ ] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`).
+  - [x] Backend-neutral names in the low-level API, and in the C API (`D69`, `C3`, done 2026-12-28).
   - [x] `cpuFrameMs` is `frameMs` (`C14`), and the C API without its second names and its rules for 1.x callers (done 2026-12-28).
 
-**Done when:** the viewer is public, it opens a cloud larger than the Mac's memory, and five people from outside the project have opened a file of their own and said what was missing.
+**Done when:** the viewer is public, it opens a cloud larger than the Mac's memory, and the owner has tried it.
+
+**Done (2026-12-28).** The [viewer](https://adel-elmala.github.io/rasm/live/rasm_viewer.html) is online. The desktop app opened a generated LAS file of 731.7 million points and 26.3 GB on an M4 Pro with 24 GiB: 2 min 4 s from start to picture the first time, sorting included, with at most 3.5 GB of memory, and 2.2 s from then on. The owner tried the viewer and found it good. Five people from outside the project who open a scan of their own were part of this list; the owner put that off for now, and it is under [Visualization](#visualization).
 
 ## Phase 10: Benchmarks against other engines
 
@@ -323,6 +325,7 @@ What the first plan and review left open and no phase takes yet, by topic, not b
 - [ ] See-through lines without double blending (`D45`), values on draped bands (`D53`).
 
 ### Visualization
+- [ ] The viewer: five people from outside the project open a scan of their own and say what was missing (put off by the owner, 2026-12-28).
 - [ ] See-through clouds (`D54`), shadows and debug views for points and glyphs (`D50`, `D52`).
 - [ ] A grid that can be picked.
 - [ ] Export: bloom that scales (`D55`), an application's own graph and several samples a frame (`D56`).

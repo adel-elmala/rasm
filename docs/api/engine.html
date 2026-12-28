@@ -2052,8 +2052,8 @@ ExportProgress getExportProgress(ExportHandle exportHandle) const;</pre>
     <pre><code>rasm::BufferHandle particles = engine.createBuffer({.name = "Particle Positions",
                                                     .usage = rasm::BufferUsage::STORAGE,
                                                     .size = PARTICLE_COUNT * 2 * sizeof(float)});
-const uint64_t address = engine.getRenderContext().getBufferDeviceAddress(particles);</code></pre>
-    <p>From <code>examples/04_compute/main.cpp</code>: a shader reads and writes the buffer through its device address.</p>
+const uint64_t address = engine.getRenderContext().getGpuReference(particles);</code></pre>
+    <p>From <code>examples/04_compute/main.cpp</code>: a shader reads and writes the buffer through its GPU reference.</p>
   </div>
 </div>
 

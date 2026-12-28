@@ -49,7 +49,7 @@ namespace rasm
 
         // One texel per thread, on every layer: 6 for a cube, 1 for the LUT. Tier B binds what the dispatch reads and writes:
         // the sampled source, or the storage image of the mip before for a downsample, and the target.
-        void dispatchBake(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline, const DescriptorSetHandle &bindlessSet,
+        void dispatchBake(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const PipelineHandle &pipeline,
                           const gfx::EnvironmentPushConstants &pushConstants, uint32_t layers, const TextureHandle &source = {}, bool storageSource = false)
         {
             const uint32_t groups = (pushConstants.size + BAKE_GROUP_SIZE - 1) / BAKE_GROUP_SIZE;
@@ -60,14 +60,14 @@ namespace rasm
                 ctx.addPassStorageImages(commandBuffer, slots, storageSource ? 2 : 1);
             }
             ctx.bindPipeline(commandBuffer, pipeline);
-            ctx.bindDescriptorSet(commandBuffer, pipeline, bindlessSet, 0);
+            ctx.bindTextures(commandBuffer, pipeline);
             ctx.pushConstants(commandBuffer, pipeline, &pushConstants, sizeof(pushConstants), 0);
             ctx.dispatch(commandBuffer, groups, groups, layers);
         }
 
         // The cube from the image, its mips each from the one before, then the two filtered cubes from the cube. Every
         // texture starts discarded, so a bake recorded again after a dropped frame starts the same way.
-        bool recordEnvironmentBake(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const DescriptorSetHandle &bindlessSet, const Environments &environments,
+        bool recordEnvironmentBake(RenderContext &ctx, const CommandBufferHandle &commandBuffer, const Environments &environments,
                                    const Environment &environment)
         {
             const uint32_t cubeMips = getMipCount(environment.cubeSize);
@@ -79,36 +79,36 @@ namespace rasm
             for (uint32_t mip = 0; mip < SPECULAR_MIPS; ++mip)
                 ok = ctx.updateBindlessStorageImage(specularSlot + mip, environment.specular, mip) && ok;
             ok = ctx.updateBindlessStorageImage(irradianceSlot, environment.irradiance, 0) && ok;
-            ok = ok && ctx.transitionImageLayout(commandBuffer, environment.cube, TextureUsage::STORAGE, true);
+            ok = ok && ctx.transitionTexture(commandBuffer, environment.cube, TextureUsage::STORAGE, true);
             if (!ok)
                 return false;
 
-            dispatchBake(ctx, commandBuffer, environments.cubePipeline, bindlessSet,
+            dispatchBake(ctx, commandBuffer, environments.cubePipeline,
                          {.source = environment.sourceSlot, .target = ENVIRONMENT_STORAGE_SLOT, .size = environment.cubeSize}, CUBE_FACES, environment.source);
             for (uint32_t mip = 1; mip < cubeMips; ++mip)
             {
                 // Each mip reads the one the dispatch before wrote; the cube stays in STORAGE meanwhile.
                 ctx.memoryBarrier(commandBuffer, PipelineStage::COMPUTE, PipelineStage::COMPUTE);
-                dispatchBake(ctx, commandBuffer, environments.downsamplePipeline, bindlessSet,
+                dispatchBake(ctx, commandBuffer, environments.downsamplePipeline,
                              {.source = ENVIRONMENT_STORAGE_SLOT + mip - 1, .target = ENVIRONMENT_STORAGE_SLOT + mip, .size = environment.cubeSize >> mip}, CUBE_FACES, {}, true);
             }
 
-            ok = ctx.transitionImageLayout(commandBuffer, environment.cube, TextureUsage::SAMPLED) &&
-                 ctx.transitionImageLayout(commandBuffer, environment.specular, TextureUsage::STORAGE, true) &&
-                 ctx.transitionImageLayout(commandBuffer, environment.irradiance, TextureUsage::STORAGE, true);
+            ok = ctx.transitionTexture(commandBuffer, environment.cube, TextureUsage::SAMPLED) &&
+                 ctx.transitionTexture(commandBuffer, environment.specular, TextureUsage::STORAGE, true) &&
+                 ctx.transitionTexture(commandBuffer, environment.irradiance, TextureUsage::STORAGE, true);
             if (!ok)
                 return false;
             for (uint32_t mip = 0; mip < SPECULAR_MIPS; ++mip)
             {
                 const float roughness = static_cast<float>(mip) / static_cast<float>(SPECULAR_MIPS - 1);
-                dispatchBake(ctx, commandBuffer, environments.specularPipeline, bindlessSet,
+                dispatchBake(ctx, commandBuffer, environments.specularPipeline,
                              {.source = environment.cubeSlot, .target = specularSlot + mip, .roughness = roughness, .size = environment.specularSize >> mip}, CUBE_FACES,
                              environment.cube);
             }
-            dispatchBake(ctx, commandBuffer, environments.irradiancePipeline, bindlessSet,
+            dispatchBake(ctx, commandBuffer, environments.irradiancePipeline,
                          {.source = environment.cubeSlot, .target = irradianceSlot, .size = IRRADIANCE_CUBE_SIZE}, CUBE_FACES, environment.cube);
-            return ctx.transitionImageLayout(commandBuffer, environment.specular, TextureUsage::SAMPLED) &&
-                   ctx.transitionImageLayout(commandBuffer, environment.irradiance, TextureUsage::SAMPLED);
+            return ctx.transitionTexture(commandBuffer, environment.specular, TextureUsage::SAMPLED) &&
+                   ctx.transitionTexture(commandBuffer, environment.irradiance, TextureUsage::SAMPLED);
         }
     }
 
@@ -194,16 +194,16 @@ namespace rasm
         if (bakeLut)
         {
             const bool ok = ctx.updateBindlessStorageImage(BRDF_LUT_STORAGE_SLOT, state.brdfLut, 0) &&
-                            ctx.transitionImageLayout(commandBuffer, state.brdfLut, TextureUsage::STORAGE, true);
+                            ctx.transitionTexture(commandBuffer, state.brdfLut, TextureUsage::STORAGE, true);
             if (ok)
-                dispatchBake(ctx, commandBuffer, state.brdfPipeline, bindlessDescriptorSet, {.target = BRDF_LUT_STORAGE_SLOT, .size = BRDF_LUT_SIZE}, 1);
-            state.brdfLutState = ok && ctx.transitionImageLayout(commandBuffer, state.brdfLut, TextureUsage::SAMPLED) ? BakeState::RECORDED : BakeState::FAILED;
+                dispatchBake(ctx, commandBuffer, state.brdfPipeline, {.target = BRDF_LUT_STORAGE_SLOT, .size = BRDF_LUT_SIZE}, 1);
+            state.brdfLutState = ok && ctx.transitionTexture(commandBuffer, state.brdfLut, TextureUsage::SAMPLED) ? BakeState::RECORDED : BakeState::FAILED;
             if (state.brdfLutState == BakeState::FAILED)
                 spdlog::error("Failed to record the BRDF LUT; scenes have no environment light.");
         }
         if (waiting)
         {
-            waiting->state = recordEnvironmentBake(ctx, commandBuffer, bindlessDescriptorSet, state, *waiting) ? BakeState::RECORDED : BakeState::FAILED;
+            waiting->state = recordEnvironmentBake(ctx, commandBuffer, state, *waiting) ? BakeState::RECORDED : BakeState::FAILED;
             if (waiting->state == BakeState::FAILED)
                 spdlog::error("Failed to record the bake of environment {}.", waiting->path);
         }

@@ -825,7 +825,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
 <p>RASM uses synchronization2, a graphics queue and, with <a href="async-compute.html">async compute</a> on, a compute queue. The RHI offers two barrier calls, deliberately coarse: a global <code>memoryBarrier</code> between sets of <code>PipelineStage</code>, and an image transition between two <code>TextureUsage</code> values. <code>RenderContext</code> remembers each texture's usage, and the <code>RenderGraph</code> derives barriers from what passes declare.</p>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 300" role="img" aria-label="Four paths to a Vulkan barrier. memoryBarrier(before, after) records one global VkMemoryBarrier2. transitionImageLayout(texture, usage) goes through TextureStates, which knows the old usage, to CommandBuffer::transitionTexture, which records one VkImageMemoryBarrier2 over all mips and layers. copyBuffers records two global barriers around the upload copies. A submit waits for its fence values at all commands, and the first one that names the swapchain image waits on the acquire semaphore at color attachment output.">
+  <svg viewBox="0 0 760 300" role="img" aria-label="Four paths to a Vulkan barrier. memoryBarrier(before, after) records one global VkMemoryBarrier2. transitionTexture(texture, usage) goes through TextureStates, which knows the old usage, to CommandBuffer::transitionTexture, which records one VkImageMemoryBarrier2 over all mips and layers. copyBuffers records two global barriers around the upload copies. A submit waits for its fence values at all commands, and the first one that names the swapchain image waits on the acquire semaphore at color attachment output.">
     <text x="20" y="20" class="small">caller (engine, render graph)</text>
     <text x="300" y="20" class="small">RenderContext, rhi</text>
     <text x="560" y="20" class="small">Vulkan</text>
@@ -840,7 +840,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <text x="645" y="68" class="mid small">global, one per call</text>
 
     <rect x="20" y="96" width="240" height="44" rx="6" class="cpu"/>
-    <text x="140" y="116" class="mid mono small">transitionImageLayout(cmd,</text>
+    <text x="140" y="116" class="mid mono small">transitionTexture(cmd,</text>
     <text x="140" y="132" class="mid mono small">texture, usage, discard)</text>
     <line x1="260" y1="118" x2="288" y2="118" class="arrow" marker-end="url(#ah)"/>
     <rect x="290" y="96" width="230" height="44" rx="6" class="cpu"/>
@@ -868,7 +868,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <rect x="550" y="224" width="190" height="44" rx="6" class="gpu"/>
     <text x="645" y="244" class="mid small">fence waits at ALL_COMMANDS</text>
     <text x="645" y="260" class="mid small">acquire wait at color output</text>
-    <text x="20" y="292" class="small">RenderContext refuses memoryBarrier and transitionImageLayout between beginRendering and endRendering.</text>
+    <text x="20" y="292" class="small">RenderContext refuses memoryBarrier and transitionTexture between beginRendering and endRendering.</text>
   </svg>
   <figcaption>Every <code>vkCmdPipelineBarrier2</code> in RASM comes from <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code>. Four more calls there record barriers of their own: <code>aliasingBarrier</code> (a global barrier before the first pass of a transient target, <a href="memory-aliasing.html">memory aliasing</a>), <code>copyToTextures</code> (staged texture uploads: every texture of the batch to the copy layout in one call, then back to <code>SAMPLED</code>), <code>acquireTextures</code> (textures a load filled on the <a href="transfer-queue.html">transfer queue</a>) and <code>copyFromTexture</code> (a readback: the one mip and layer to the copy layout and back, and the buffer to the host). Textures that the CPU fills with host image copy need no GPU barrier: <code>fillTexture</code> changes their layout on the host.</figcaption>
 </figure>
@@ -896,7 +896,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <tr><td><code>DEPTH_STENCIL_ATTACHMENT</code></td><td>depth attachment</td><td>depth test writes</td><td>depth test reads and writes</td></tr>
   <tr><td><code>STORAGE</code></td><td>general</td><td>compute shader storage writes</td><td>compute shader storage reads and writes</td></tr>
   <tr><td><code>SAMPLED</code></td><td>shader read only</td><td>fragment and compute shaders (no access: reads)</td><td>fragment and compute shader reads</td></tr>
-  <tr><td><code>PRESENT_SRC</code></td><td>present</td><td>— (not a source)</td><td>nothing</td></tr>
+  <tr><td><code>PRESENT</code></td><td>present</td><td>— (not a source)</td><td>nothing</td></tr>
 </table>
 </div>
 
@@ -969,7 +969,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <rect x="400" y="464" width="340" height="28" rx="4" class="mem"/><text x="410" y="483" class="small mono">image: UNKNOWN → attachment</text><text x="730" y="483" class="end small">no depth</text>
     <rect x="400" y="500" width="340" height="28" rx="4" class="gpu"/><text x="410" y="519" class="small">clear, one triangle</text>
     <text x="400" y="556" class="small title">endFrame</text>
-    <rect x="400" y="564" width="340" height="28" rx="4" class="mem"/><text x="410" y="583" class="small mono">image → PRESENT_SRC</text><text x="730" y="583" class="end small">with a window</text>
+    <rect x="400" y="564" width="340" height="28" rx="4" class="mem"/><text x="410" y="583" class="small mono">image → PRESENT</text><text x="730" y="583" class="end small">with a window</text>
     <rect x="400" y="600" width="340" height="28" rx="4" class="hot"/><text x="410" y="619" class="small mono">ALL → COPY, copy, COPY → ALL | HOST</text><text x="730" y="619" class="end small">counters</text>
     <text x="400" y="662" class="small">The uploads go out before all this, in a submit of their own,</text>
     <text x="400" y="678" class="small">with the barriers of copyBuffers and copyToTextures.</text>
@@ -978,7 +978,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
     <rect x="400" y="726" width="20" height="14" rx="3" class="shader"/><text x="428" y="737" class="small">compute work</text>
     <rect x="580" y="726" width="20" height="14" rx="3" class="gpu"/><text x="608" y="737" class="small">rendering</text>
   </svg>
-  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: occlusion culling on; async compute, shadows, anti-aliasing, bloom and the UI off, and no mesh shaders. The graph records the barriers before each pass from what the pass declares. A pass that runs several dispatches records the <code>COMPUTE → COMPUTE</code> barriers between them itself (<code>recordSceneCulling</code>, <code>recordHiz</code>); the picture leaves out those of light clusters, attached meshes, point clouds, particles and sorted draws. <code>endFrame</code> copies the culling counters to a buffer that the CPU reads fast (<code>GpuScene::cullStatsRead</code>), after the slot's fence. A readback asked for this frame is copied there too, before the move to <code>PRESENT_SRC</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
+  <figcaption>One frame of <code>Renderer::render</code> with the default <code>EngineConfig</code>: occlusion culling on; async compute, shadows, anti-aliasing, bloom and the UI off, and no mesh shaders. The graph records the barriers before each pass from what the pass declares. A pass that runs several dispatches records the <code>COMPUTE → COMPUTE</code> barriers between them itself (<code>recordSceneCulling</code>, <code>recordHiz</code>); the picture leaves out those of light clusters, attached meshes, point clouds, particles and sorted draws. <code>endFrame</code> copies the culling counters to a buffer that the CPU reads fast (<code>GpuScene::cullStatsRead</code>), after the slot's fence. A readback asked for this frame is copied there too, before the move to <code>PRESENT</code>. See <a href="occlusion-culling.html#in-rasm">occlusion culling</a>.</figcaption>
 </figure>
 
 <h3>Across queues</h3>
@@ -1047,7 +1047,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <tr><td>Masks, scopes, copies</td><td><code>toVkStageMask</code>, <code>getSrcScope</code>, <code>getDstScope</code>, <code>copyBuffers</code>, <code>copyToTextures</code>, <code>copyFromTexture</code>, <code>acquireTextures</code>, <code>aliasingBarrier</code>, <code>fitToComputeQueue</code> in <code>src/rhi/vulkan/vulkanCommandBuffer.cpp</code></td></tr>
   <tr><td>Fence waits of a submit</td><td><code>VulkanQueue::submit</code> in <code>src/rhi/vulkan/vulkanQueue.cpp</code>; <code>RenderContext::submit</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Texture state tracking</td><td><code>TextureStates</code> in <code>src/rhi/textureStates.cpp</code></td></tr>
-  <tr><td>Check: outside rendering</td><td><code>RenderContext::memoryBarrier</code>, <code>transitionImageLayout</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
+  <tr><td>Check: outside rendering</td><td><code>RenderContext::memoryBarrier</code>, <code>transitionTexture</code> in <code>src/rhi/renderContext.cpp</code></td></tr>
   <tr><td>Graph barriers and queue waits</td><td><code>RenderGraph::bufferBarrier</code>, <code>RenderGraph::waitForOtherQueue</code>, <code>RenderGraph::textureWaits</code> in <code>src/renderer/renderGraph.cpp</code>; <code>Renderer::waitForQueue</code> in <code>src/renderer/renderer.cpp</code></td></tr>
   <tr><td>Barriers inside a pass</td><td><code>recordSceneCulling</code>, <code>recordHiz</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Pass and frame transitions</td><td><code>Renderer::beginPass</code>, <code>endPass</code>, <code>endFrame</code> in <code>src/renderer/renderer.cpp</code></td></tr>
@@ -1058,7 +1058,7 @@ vkCmdPipelineBarrier2(commandBuffer, &dependency);</code></pre>
   <strong>Keep these true</strong>
   <ul>
     <li>No barrier, dispatch or layout change between <code>beginRendering</code> and <code>endRendering</code>; <code>RenderContext</code> checks it.</li>
-    <li>A texture's layout changes only through <code>transitionImageLayout</code>, so <code>Texture::state</code> stays true. A frame that is not submitted calls <code>discardRecording</code>.</li>
+    <li>A texture's layout changes only through <code>transitionTexture</code>, so <code>Texture::state</code> stays true. A frame that is not submitted calls <code>discardRecording</code>.</li>
     <li>A new <code>TextureUsage</code> that textures move into needs a source and a destination scope in <code>getSrcScope</code> and <code>getDstScope</code>.</li>
     <li>A graph pass declares every buffer and texture it uses, or the graph cannot place its barriers or its waits across queues.</li>
     <li>Waits between queues stay at all commands, because the first commands of a batch are often layout transitions.</li>

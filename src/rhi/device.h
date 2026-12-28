@@ -43,6 +43,22 @@ namespace rasm::rhi
         const NativeWindow*     window              = nullptr;  // a window of its own, whose surface the swapchain makes and owns; nullptr: the device's window (DeviceDesc::window)
     };
 
+    // The one set of every texture with its sampler (binding 0) and every storage image (binding 1).
+    struct BindlessDescriptorSetLayoutDesc
+    {
+        std::string             name;
+        ShaderType              stage                   = ShaderType::ALL;
+        uint32_t                count                   = 0;
+        uint32_t                storageImageCount       = 0;
+    };
+
+    struct DescriptorPoolDesc                                       // for one set
+    {
+        std::string             name;
+        uint32_t                textureCount            = 0;
+        uint32_t                storageImageCount       = 0;
+    };
+
     struct DeviceDesc
     {
         std::string             appName;

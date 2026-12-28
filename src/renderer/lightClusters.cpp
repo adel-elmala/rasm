@@ -33,7 +33,7 @@ namespace rasm
 
         uint64_t getAddress(RenderContext &ctx, const BufferHandle &buffer)
         {
-            return buffer.isValid() ? ctx.getBufferDeviceAddress(buffer) : 0;
+            return buffer.isValid() ? ctx.getGpuReference(buffer) : 0;
         }
     }
 
@@ -250,7 +250,7 @@ namespace rasm
 
         // A list that this slot could not upload leaves the view without its lights for a frame.
         const SceneLightList &list = gpuLights->lists[scene.index];
-        sceneData.lightsPtr = ctx.getBufferDeviceAddress(gpuLights->lights.buffer(frame));
+        sceneData.lightsPtr = ctx.getGpuReference(gpuLights->lights.buffer(frame));
         // The light loops' pointer is never null, even with no light to read (B38): lavapipe runs a loop's body once
         // with no lane on, and its loads of a uniform address still read memory. Row 0 of the light table is zero, so
         // the row it gives is 0 too.
@@ -306,7 +306,7 @@ namespace rasm
         clusters.active = lightsReady && (localCount > 0 || decalsReady);
         clusters.decals = clusters.active && decalsReady;
         if (clusters.active)
-            sceneData.clustersPtr = ctx.getBufferDeviceAddress(clusters.buffers[frame]);
+            sceneData.clustersPtr = ctx.getGpuReference(clusters.buffers[frame]);
         if (clusters.decals)
             sceneData.decalClustersPtr = sceneData.clustersPtr + getClusterDecalOffset(lightCapacity);
         if (!clusters.active)

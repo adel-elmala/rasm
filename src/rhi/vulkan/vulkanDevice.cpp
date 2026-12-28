@@ -281,7 +281,7 @@ namespace rasm::rhi
                 return flags | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
             case BufferUsage::STORAGE:
                 return flags | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            case BufferUsage::DEVICE_ADDRESS:
+            case BufferUsage::GPU_REFERENCE:
             default:
                 return flags;
             }
@@ -310,9 +310,9 @@ namespace rasm::rhi
         {
             switch (usage)
             {
-            case TextureUsage::TRANSFER_SRC:
+            case TextureUsage::COPY_SOURCE:
                 return VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            case TextureUsage::TRANSFER_DST:
+            case TextureUsage::COPY_DESTINATION:
                 return VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             case TextureUsage::SAMPLED:
                 return VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -328,29 +328,8 @@ namespace rasm::rhi
                 return VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
             case TextureUsage::SAMPLED_STORAGE:
                 return VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-            case TextureUsage::TRANSIENT_ATTACHMENT:
-                return VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
-            case TextureUsage::INPUT_ATTACHMENT:
-                return VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
             default:
                 return 0;
-            }
-        }
-
-        VkDescriptorType toVkDescriptorType(DescriptorType type)
-        {
-            switch (type)
-            {
-            case DescriptorType::UNIFORM_BUFFER:
-                return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            case DescriptorType::SAMPLER:
-                return VK_DESCRIPTOR_TYPE_SAMPLER;
-            case DescriptorType::COMBINED_IMAGE_SAMPLER:
-                return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            case DescriptorType::STORAGE_IMAGE:
-                return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            default:
-                return VK_DESCRIPTOR_TYPE_MAX_ENUM;
             }
         }
 
@@ -1225,7 +1204,7 @@ namespace rasm::rhi
 
         VkDescriptorSetLayoutBinding bindings[2] = {};
         bindings[0].binding = 0;
-        bindings[0].descriptorType = toVkDescriptorType(desc.type);
+        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         bindings[0].descriptorCount = desc.count;
         bindings[0].stageFlags = toVkShaderStageFlags(desc.stage);
         bindings[1].binding = 1;
@@ -1265,22 +1244,16 @@ namespace rasm::rhi
 
     DescriptorPool *VulkanDevice::createDescriptorPool(const DescriptorPoolDesc &desc)
     {
-        std::vector<VkDescriptorPoolSize> poolSizes;
-        for (const auto &poolSize : desc.sizes)
-        {
-            if (poolSize.count == 0)
-                continue;
-            VkDescriptorPoolSize vkPoolSize = {};
-            vkPoolSize.type = toVkDescriptorType(poolSize.type);
-            vkPoolSize.descriptorCount = poolSize.count;
-            poolSizes.push_back(vkPoolSize);
-        }
+        const VkDescriptorPoolSize poolSizes[2] = {
+            {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = desc.textureCount},
+            {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = desc.storageImageCount},
+        };
 
         VkDescriptorPoolCreateInfo poolInfo = {};
         poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-        poolInfo.pPoolSizes = poolSizes.data();
-        poolInfo.maxSets = desc.maxSets;
+        poolInfo.poolSizeCount = static_cast<uint32_t>(std::size(poolSizes));
+        poolInfo.pPoolSizes = poolSizes;
+        poolInfo.maxSets = 1;
         poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
 
         auto *pool = new VulkanDescriptorPool();

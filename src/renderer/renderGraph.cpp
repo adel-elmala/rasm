@@ -621,7 +621,7 @@ namespace rasm
                     auto &access = textureAccess[depth];
                     if (access.queues[static_cast<uint32_t>(QueueType::GRAPHICS)].writeStages == PipelineStage{})
                         continue;
-                    ctx.transitionImageLayout(ctx.getCommandBuffer(), depth, TextureUsage::SAMPLED);
+                    ctx.transitionTexture(ctx.getCommandBuffer(), depth, TextureUsage::SAMPLED);
                     access.queues[static_cast<uint32_t>(QueueType::GRAPHICS)].value = value;
                 }
             }
@@ -654,20 +654,20 @@ namespace rasm
             if (bufferBarrier(pass, queue, before, after))
                 ctx.memoryBarrier(commandBuffer, before, after);
             for (auto texture : pass.inputTextures)
-                ctx.transitionImageLayout(commandBuffer, texture, TextureUsage::SAMPLED);
+                ctx.transitionTexture(commandBuffer, texture, TextureUsage::SAMPLED);
             for (auto renderTarget : pass.depthRenderTargets)
-                ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetDepthTexture(renderTarget), TextureUsage::SAMPLED);
+                ctx.transitionTexture(commandBuffer, ctx.getRenderTargetDepthTexture(renderTarget), TextureUsage::SAMPLED);
             // A drawn target's colors are SAMPLED already (endPass), a storage target's are STORAGE after its writer; so is
             // the previous copy of a storage history target, which the frame before wrote.
             for (auto renderTarget : pass.inputRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
+                    ctx.transitionTexture(commandBuffer, ctx.getRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
             }
             for (auto renderTarget : pass.previousRenderTargets)
             {
                 for (uint32_t i = 0; i < ctx.getRenderTarget(renderTarget).colorCount; ++i)
-                    ctx.transitionImageLayout(commandBuffer, ctx.getPreviousRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
+                    ctx.transitionTexture(commandBuffer, ctx.getPreviousRenderTargetTexture(renderTarget, i), TextureUsage::SAMPLED);
             }
             // Tier B binds the pass's textures as a group: the ones it reads.
             if (ctx.bindsPassTextures())
@@ -682,10 +682,10 @@ namespace rasm
                     const auto transient = std::find(transientTargets.begin(), transientTargets.end(), pass.outputRenderTarget);
                     const bool first = transient != transientTargets.end() && transientFirstPasses[transient - transientTargets.begin()] == position;
                     for (uint32_t i = 0; i < ctx.getRenderTarget(pass.outputRenderTarget).colorCount; ++i)
-                        ctx.transitionImageLayout(commandBuffer, ctx.getRenderTargetTexture(pass.outputRenderTarget, i), TextureUsage::STORAGE, first);
+                        ctx.transitionTexture(commandBuffer, ctx.getRenderTargetTexture(pass.outputRenderTarget, i), TextureUsage::STORAGE, first);
                 }
                 for (auto texture : pass.outputTextures)
-                    ctx.transitionImageLayout(commandBuffer, texture, TextureUsage::STORAGE);
+                    ctx.transitionTexture(commandBuffer, texture, TextureUsage::STORAGE);
                 if (position == 0 || !sharesTimer(passes[executionOrder[position - 1]], pass))
                     timer = renderer->beginGpuTimer(commandBuffer, pass.timerName.empty() ? pass.name : pass.timerName);
                 pass.execute(ctx);

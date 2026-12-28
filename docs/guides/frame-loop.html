@@ -284,7 +284,7 @@
 
   <div class="step">
     <h4>7. endFrame closes the command buffer</h4>
-    <svg viewBox="0 0 730 146" role="img" aria-label="endFrame records, in order: a Clear pass if no pass drew to the window, the stats overlay, the copies for picks and readbacks, the barrier to PRESENT_SRC, the end of the frame timer, and the copy of the counters into memory the CPU reads. Then it ends the command buffer.">
+    <svg viewBox="0 0 730 146" role="img" aria-label="endFrame records, in order: a Clear pass if no pass drew to the window, the stats overlay, the copies for picks and readbacks, the barrier to PRESENT, the end of the frame timer, and the copy of the counters into memory the CPU reads. Then it ends the command buffer.">
       <path d="M10,8h84v28h-84zM99,8h84v28h-84zM188,8h84v28h-84zM277,8h84v28h-84zM366,8h84v28h-84zM455,8h84v28h-84zM633,8h87v28h-87z" class="ghost"/>
       <text class="mid small t-faint"><tspan x="52" y="26">1 · input</tspan><tspan x="141" y="26">2 · window</tspan><tspan x="230" y="26">3 · fence</tspan><tspan x="319" y="26">4 · rewrite</tspan><tspan x="408" y="26">5 · acquire</tspan><tspan x="497" y="26">6 · record</tspan><tspan x="675" y="26">8 · submit</tspan></text>
       <rect x="544" y="8" width="84" height="28" rx="5" class="cpu"/><rect x="542" y="6" width="88" height="32" rx="7" class="hot"/><text x="586" y="26" class="mid small title">7 · close</text>
@@ -292,11 +292,11 @@
       <rect x="18"  y="66" width="106" height="60" rx="4" class="ghost"/><text x="71" y="88" class="mid small">Clear pass, if</text><text x="71" y="104" class="mid small">nothing drew</text>
       <rect x="132" y="66" width="106" height="60" rx="4" class="gpu"/><text x="185" y="88" class="mid small">stats overlay,</text><text x="185" y="104" class="mid small">if shown</text>
       <rect x="246" y="66" width="106" height="60" rx="4" class="mem"/><text x="299" y="88" class="mid small">copies for picks</text><text x="299" y="104" class="mid small">and readbacks</text>
-      <rect x="360" y="66" width="116" height="60" rx="4" class="cpu"/><text x="418" y="88" class="mid small">barrier: image</text><text x="418" y="104" class="mid small">→ PRESENT_SRC</text>
+      <rect x="360" y="66" width="116" height="60" rx="4" class="cpu"/><text x="418" y="88" class="mid small">barrier: image</text><text x="418" y="104" class="mid small">→ PRESENT</text>
       <rect x="484" y="66" width="106" height="60" rx="4" class="cpu"/><text x="537" y="88" class="mid small">end of the</text><text x="537" y="104" class="mid small">frame timer</text>
       <rect x="598" y="66" width="114" height="60" rx="4" class="mem"/><text x="655" y="88" class="mid small">copy counters</text><text x="655" y="104" class="mid small">for the CPU</text>
     </svg>
-    <p>The overlay draws after the tone map, so its colors stay as they are. A frame that only drew into render targets presents the clear color, so every acquired image is presented. The counters (visible draws, triangles) go into memory that the CPU reads fast, in step 4 of this slot's next frame. A headless engine has no <code>PRESENT_SRC</code> barrier, because nothing shows its image (<a href="headless-readback.html#in-rasm">headless rendering</a>).</p>
+    <p>The overlay draws after the tone map, so its colors stay as they are. A frame that only drew into render targets presents the clear color, so every acquired image is presented. The counters (visible draws, triangles) go into memory that the CPU reads fast, in step 4 of this slot's next frame. A headless engine has no <code>PRESENT</code> barrier, because nothing shows its image (<a href="headless-readback.html#in-rasm">headless rendering</a>).</p>
   </div>
 
   <div class="step">

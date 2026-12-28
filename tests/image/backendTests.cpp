@@ -245,7 +245,6 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
         rasm::PipelineDesc desc = {.name = "Backend Test",
                                    .vertexShader = vertex,
                                    .fragmentShader = fragment,
-                                   .descriptorSetLayout = context.getBindlessDescriptorSetLayout(),
                                    .blendMode = blend,
                                    .depthWrite = false,
                                    .depthTest = false};
@@ -288,7 +287,7 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
             return false;
         if (storage)
         {
-            objects.compute = context.createPipeline({.name = "Backend Test Storage", .computeShader = compute, .descriptorSetLayout = context.getBindlessDescriptorSetLayout()});
+            objects.compute = context.createPipeline({.name = "Backend Test Storage", .computeShader = compute});
             const uint32_t width = run.width / STORAGE_SCALE;
             const uint32_t height = run.height / STORAGE_SCALE;
             objects.textures[0] = context.createTexture({.name = "Backend Test Storage", .width = width, .height = height, .format = rasm::Format::R16G16B16A16_SFLOAT, .usage = rasm::TextureUsage::SAMPLED_STORAGE});
@@ -317,16 +316,15 @@ void storageWriteMain(uint3 id : SV_DispatchThreadID)
     // The storage image written by compute, then readable by the draw (STORAGE).
     bool writeStorageImage(rasm::RenderContext &context, const rasm::CommandBufferHandle &commandBuffer, const TestObjects &objects)
     {
-        const rasm::DescriptorSetHandle bindlessSet = context.getBindlessDescriptorSet();
         const uint32_t slot = 0;
-        bool ok = context.transitionImageLayout(commandBuffer, objects.textures[0], rasm::TextureUsage::STORAGE, true);
+        bool ok = context.transitionTexture(commandBuffer, objects.textures[0], rasm::TextureUsage::STORAGE, true);
         context.setPassTextures(commandBuffer, nullptr, 0);
         context.addPassStorageImages(commandBuffer, &slot, 1);
         context.bindPipeline(commandBuffer, objects.compute);
-        context.bindDescriptorSet(commandBuffer, objects.compute, bindlessSet, 0);
+        context.bindTextures(commandBuffer, objects.compute);
         context.pushConstants(commandBuffer, objects.compute, &objects.pushConstants, sizeof(objects.pushConstants));
         context.dispatch(commandBuffer, (objects.pushConstants.width + STORAGE_GROUP - 1) / STORAGE_GROUP, (objects.pushConstants.height + STORAGE_GROUP - 1) / STORAGE_GROUP);
-        return ok && context.transitionImageLayout(commandBuffer, objects.textures[0], rasm::TextureUsage::SAMPLED);
+        return ok && context.transitionTexture(commandBuffer, objects.textures[0], rasm::TextureUsage::SAMPLED);
     }
 
     // Every object of the context goes before it, so neither backend reports one left over on a failure.
@@ -464,7 +462,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
             context.writeTimestamp(commandBuffer, timers[slot], 0);
         if (ok && objects.compute.isValid())
             ok = writeStorageImage(context, commandBuffer, objects);
-        ok = ok && context.transitionImageLayout(commandBuffer, target, rasm::TextureUsage::COLOR_ATTACHMENT, true);
+        ok = ok && context.transitionTexture(commandBuffer, target, rasm::TextureUsage::COLOR_ATTACHMENT, true);
         ok = ok && context.beginRendering(commandBuffer, &target, 1, {}, CLEAR_COLOR);
         if (ok && objects.pipeline.isValid())
         {
@@ -479,7 +477,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
             }
             else
             {
-                context.bindDescriptorSet(commandBuffer, objects.pipeline, context.getBindlessDescriptorSet(), 0);
+                context.bindTextures(commandBuffer, objects.pipeline);
                 TestPushConstants pushConstants = objects.pushConstants;
                 if (run.scene == BackendScene::STORAGE)
                     pushConstants.first = context.getBindlessTextureIndex(objects.textures[0]);
@@ -492,7 +490,7 @@ bool renderBackendTest(const BackendRun &run, rasm::ReadbackImage &image, Backen
             ok = ok && context.copyTextureToBuffer(commandBuffer, target, 0, 0, readback);
         // An offscreen image is never presented, as the renderer's headless frames show.
         if (run.window)
-            ok = ok && context.transitionImageLayout(commandBuffer, target, rasm::TextureUsage::PRESENT_SRC);
+            ok = ok && context.transitionTexture(commandBuffer, target, rasm::TextureUsage::PRESENT);
         if (stats != nullptr)
             context.writeTimestamp(commandBuffer, timers[slot], 1);
         ok = ok && context.endCommandBuffer(commandBuffer);

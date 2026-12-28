@@ -41,7 +41,7 @@
   <ul>
     <li>Record into <code>ctx.getCommandBuffer()</code>, between <code>beginFrame</code> and <code>endFrame</code>. The engine begins, ends and submits it. Fetch it inside each pass: with async compute the graph moves it between the queues.</li>
     <li>Draws go inside a render pass, dispatches and barriers outside. Calls in the wrong place are refused.</li>
-    <li>Shaders read buffers through device addresses (<code>getBufferDeviceAddress</code>), passed in the 16-byte push constant. There are no vertex buffers.</li>
+    <li>Shaders read buffers through GPU references (<code>getGpuReference</code>), passed in the 16-byte push constant. There are no vertex buffers.</li>
     <li><code>fillBuffer</code> writes mapped buffers at once and queues the others for the next submit.</li>
     <li>Nothing is destroyed for you, and buffers and textures are never shared: each <code>create</code> call makes a new one.</li>
   </ul>
@@ -77,20 +77,12 @@ ctx.draw(commandBuffer, 3);</code></pre>
   </div>
 </div>
 
-<div class="api" id="getBindlessDescriptorSet">
-  <pre class="sig">DescriptorSetHandle getBindlessDescriptorSet() const;
-DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
-  <div class="body">
-    <p>The one bindless texture set and its layout: <code>RendererConfig::maxBindlessTextures</code> combined image samplers (<code>getBindlessTextureCapacity</code>) at set 0, binding 0, visible to every shader stage (<code>ShaderType::ALL</code>). Pipelines from <code>createPipeline</code> and <code>createComputePipeline</code> use its layout. Bind it with <code>bindDescriptorSet(commandBuffer, pipeline, set, 0)</code> before drawing or dispatching with a pipeline that samples textures. See <a href="materials.html#bindless">Bindless textures</a> for how textures get a slot.</p>
-  </div>
-</div>
-
 <p>The textures of a render target come from <a href="render-graph.html#getRenderTargetTexture"><code>getRenderTargetTexture</code></a>, <a href="render-graph.html#getPreviousRenderTargetTexture"><code>getPreviousRenderTargetTexture</code></a>, <a href="render-graph.html#getRenderTargetDepthTexture"><code>getRenderTargetDepthTexture</code></a> and <a href="render-graph.html#getRenderTargetStorageIndex"><code>getRenderTargetStorageIndex</code></a>, with the render graph they belong to.</p>
 
 <h2><span class="n">3</span>Recording commands</h2>
 
 <figure class="diagram">
-  <svg viewBox="0 0 760 340" role="img" aria-label="Commands outside a render pass: dispatch, memoryBarrier, transitionImageLayout. Commands inside a render pass: draw, drawIndexed, drawIndexedIndirect and drawIndexedIndirectCount. beginRendering enters the pass and endRendering leaves it. Binding, push constants, viewport, scissor and cull mode are allowed in both.">
+  <svg viewBox="0 0 760 340" role="img" aria-label="Commands outside a render pass: dispatch, memoryBarrier, transitionTexture. Commands inside a render pass: draw, drawIndexed, drawIndexedIndirect and drawIndexedIndirectCount. beginRendering enters the pass and endRendering leaves it. Binding, push constants, viewport, scissor and cull mode are allowed in both.">
     <path d="M190,58 C190,18 570,18 570,58" class="arrow cpu" marker-end="url(#ah-cpu)"/>
     <text x="380" y="22" class="mid small">beginRendering (Renderer::beginPass)</text>
 
@@ -99,7 +91,7 @@ DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
     <text x="26" y="102" class="small">compute pass callback, or between passes</text>
     <text x="40" y="130" class="mono">dispatch</text>
     <text x="40" y="152" class="mono">memoryBarrier</text>
-    <text x="40" y="174" class="mono">transitionImageLayout</text>
+    <text x="40" y="174" class="mono">transitionTexture</text>
     <text x="26" y="198" class="small">dispatch needs a compute pipeline bound</text>
 
     <rect x="390" y="60" width="360" height="150" rx="8" class="zone"/>
@@ -115,7 +107,7 @@ DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
 
     <rect x="10" y="266" width="740" height="64" rx="8" class="box"/>
     <text x="26" y="288" class="title">Allowed in both</text>
-    <text x="170" y="288" class="mono">bindPipeline · bindDescriptorSet · pushConstants · bindIndexBuffer</text>
+    <text x="170" y="288" class="mono">bindPipeline · bindTextures · pushConstants · bindIndexBuffer</text>
     <text x="170" y="314" class="mono">setViewport · setScissor · setCullMode · writeTimestamp</text>
   </svg>
   <figcaption>A draw outside a pass, or a dispatch or barrier inside one, is refused with an error. <code>bindPipeline</code> also checks that a graphics pipeline matches the pass's attachment formats; if not, the pass's draws are skipped until a matching pipeline is bound.</figcaption>
@@ -130,13 +122,11 @@ DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
   </div>
 </div>
 
-<div class="api" id="bindDescriptorSet">
-  <pre class="sig">void bindDescriptorSet(const CommandBufferHandle&amp; commandBuffer,
-                       const PipelineHandle&amp; pipeline,
-                       const DescriptorSetHandle&amp; descriptorSet,
-                       uint32_t setIndex = 0);</pre>
+<div class="api" id="bindTextures">
+  <pre class="sig">void bindTextures(const CommandBufferHandle&amp; commandBuffer,
+                  const PipelineHandle&amp; pipeline);</pre>
   <div class="body">
-    <p>Binds a descriptor set for <code>pipeline</code>'s bind point. Every pipeline has exactly one set, at index 0, so <code>setIndex</code> is 0. In practice the set is <a href="#getBindlessDescriptorSet"><code>getBindlessDescriptorSet()</code></a>.</p>
+    <p>Gives <code>pipeline</code>'s shaders every texture that has a bindless slot, and the storage images compute writes. Call it after <code>bindPipeline</code>, before drawing or dispatching with a pipeline whose shaders read textures. There is one set of textures for the whole engine, so there is nothing to choose. See <a href="materials.html#bindless">Bindless textures</a> for how a texture gets its slot.</p>
   </div>
 </div>
 
@@ -270,12 +260,12 @@ DescriptorSetLayoutHandle getBindlessDescriptorSetLayout() const;</pre>
   <pre class="sig">void memoryBarrier(const CommandBufferHandle&amp; commandBuffer,
                    PipelineStage before, PipelineStage after);</pre>
   <div class="body">
-    <p>Makes buffer writes of the <code>before</code> stages finish and become visible to the <code>after</code> stages. It covers every way shaders, indirect draws, index fetch and the CPU touch buffers. It does not change texture layouts (use <code>transitionImageLayout</code>). Outside a render pass only.</p>
+    <p>Makes buffer writes of the <code>before</code> stages finish and become visible to the <code>after</code> stages. It covers every way shaders, indirect draws, index fetch and the CPU touch buffers. It does not change texture layouts (use <code>transitionTexture</code>). Outside a render pass only.</p>
     <dl>
       <dt>before, after</dt><dd>One or more <a href="#PipelineStage">PipelineStage</a> flags, combined with <code>|</code>.</dd>
     </dl>
     <p>The render graph already puts one around compute passes. Record your own between two dependent dispatches (<code>COMPUTE</code> → <code>COMPUTE</code>), and before reading a buffer on the CPU (… → <code>HOST</code>).</p>
-    <p>A command buffer of the compute queue has no graphics stages. There, <code>GRAPHICS</code> in <code>before</code> waits for all earlier commands instead, and <code>GRAPHICS</code> in <code>after</code> is dropped. Work of the graphics queue is ordered by the submit's waits (<a href="#SubmitInfo">SubmitInfo</a>), not by a barrier. <code>transitionImageLayout</code> and <code>aliasingBarrier</code> fit their stages to the compute queue the same way.</p>
+    <p>A command buffer of the compute queue has no graphics stages. There, <code>GRAPHICS</code> in <code>before</code> waits for all earlier commands instead, and <code>GRAPHICS</code> in <code>after</code> is dropped. Work of the graphics queue is ordered by the submit's waits (<a href="#SubmitInfo">SubmitInfo</a>), not by a barrier. <code>transitionTexture</code> and <code>aliasingBarrier</code> fit their stages to the compute queue the same way.</p>
   </div>
 </div>
 
@@ -369,12 +359,12 @@ bool copyTextureToBuffer(const CommandBufferHandle&amp; commandBuffer, const Tex
   </div>
 </div>
 
-<div class="api" id="transitionImageLayout">
-  <pre class="sig">bool transitionImageLayout(const CommandBufferHandle&amp; commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard = false);</pre>
+<div class="api" id="transitionTexture">
+  <pre class="sig">bool transitionTexture(const CommandBufferHandle&amp; commandBuffer, TextureHandle texture, TextureUsage newUsage, bool discard = false);</pre>
   <div class="body">
     <p>Records a barrier that moves a texture from the use it is in now to <code>newUsage</code>. The context remembers each texture's use, so you name only the new one. The barrier waits for the old use and blocks the new one. <code>SAMPLED</code> covers fragment and compute shaders. The attachment usages cover reads too, for a <code>beginRendering</code> with <code>load</code>.</p>
     <dl>
-      <dt>newUsage</dt><dd><code>COLOR_ATTACHMENT</code>, <code>DEPTH_STENCIL_ATTACHMENT</code>, <code>SAMPLED</code>, <code>PRESENT_SRC</code>, or <code>STORAGE</code> for a <code>SAMPLED_STORAGE</code> texture that compute writes (the <code>GENERAL</code> layout; any other texture is refused with an error). <code>STORAGE</code> to <code>STORAGE</code> records a barrier, like an attachment, since it is written.</dd>
+      <dt>newUsage</dt><dd><code>COLOR_ATTACHMENT</code>, <code>DEPTH_STENCIL_ATTACHMENT</code>, <code>SAMPLED</code>, <code>PRESENT</code>, or <code>STORAGE</code> for a <code>SAMPLED_STORAGE</code> texture that compute writes (any other texture is refused with an error). <code>STORAGE</code> to <code>STORAGE</code> records a barrier, like an attachment, since it is written.</dd>
       <dt>discard</dt><dd><code>true</code> drops the contents: the barrier starts from <code>UNKNOWN</code>, which still waits for every earlier use. Use it before a pass that clears the texture. <code>beginPass</code> does it for its attachments.</dd>
     </dl>
     <figure class="diagram">
@@ -401,7 +391,7 @@ bool copyTextureToBuffer(const CommandBufferHandle&amp; commandBuffer, const Tex
       <figcaption>Every arrow can go the other way too, except into <code>UNKNOWN</code>. Only <code>SAMPLED</code> to <code>SAMPLED</code> records nothing: reads after reads need no barrier.</figcaption>
     </figure>
     <p>The use changes when the barrier is recorded. A successful <a href="#submit"><code>submit</code></a> keeps it; for commands that will not run, call <a href="#discardRecording"><code>discardRecording</code></a>. Command buffers that touch the same texture must be submitted in the order they were recorded.</p>
-    <p><span class="tag">errors</span> Another usage logs an error, records nothing and returns <code>false</code>. Inside a render pass it records nothing (barriers are not allowed there). <code>beginPass</code> moves its attachments, <code>endPass</code> moves a render target's color to <code>SAMPLED</code>, <code>endFrame</code> moves the swapchain image to <code>PRESENT_SRC</code>, and a render graph pass that reads a texture, or a target's depth (<a href="render-graph.html#readDepth">readDepth</a>), gets it in <code>SAMPLED</code>. Call it yourself only for your own textures outside those steps.</p>
+    <p><span class="tag">errors</span> Another usage logs an error, records nothing and returns <code>false</code>. Inside a render pass it records nothing (barriers are not allowed there). <code>beginPass</code> moves its attachments, <code>endPass</code> moves a render target's color to <code>SAMPLED</code>, <code>endFrame</code> moves the swapchain image to <code>PRESENT</code>, and a render graph pass that reads a texture, or a target's depth (<a href="render-graph.html#readDepth">readDepth</a>), gets it in <code>SAMPLED</code>. Call it yourself only for your own textures outside those steps.</p>
   </div>
 </div>
 
@@ -471,7 +461,7 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
 <div class="api" id="RenderContext-createBuffer">
   <pre class="sig">BufferHandle createBuffer(const BufferDesc&amp; desc);</pre>
   <div class="body">
-    <p>Creates a new buffer every time (no sharing, <code>B1</code>). Every buffer has a device address and can be a copy source and destination, whatever its <code>usage</code>. Its contents start undefined.</p>
+    <p>Creates a new buffer every time (no sharing, <code>B1</code>). Every buffer but a <code>TRANSFER</code> one has a GPU reference, and every one can be a copy source and destination, whatever its <code>usage</code>. Its contents start undefined.</p>
     <p><span class="tag">errors</span> A failed allocation logs <code>Failed to create buffer '…'</code> and returns an invalid handle.</p>
   </div>
 </div>
@@ -509,18 +499,18 @@ bool endCommandBuffer(const CommandBufferHandle&amp; commandBuffer);</pre>
     INDIRECT,
     UNIFORM,
     STORAGE,
-    DEVICE_ADDRESS,
+    GPU_REFERENCE,
     TRANSFER,
 };</pre>
   <div class="body">
-    <p>The main use, added on top of device address and copy use, which every buffer but a <code>TRANSFER</code> one has.</p>
+    <p>The main use, added on top of GPU reference and copy use, which every buffer but a <code>TRANSFER</code> one has.</p>
     <dl>
       <dt>INDEX</dt><dd>For <code>bindIndexBuffer</code>.</dd>
       <dt>INDIRECT</dt><dd>Draw records or counts for the indirect draws.</dd>
       <dt>UNIFORM</dt><dd>A uniform buffer.</dd>
-      <dt>STORAGE</dt><dd>A storage buffer (the default). Shaders usually reach it by address anyway.</dd>
-      <dt>DEVICE_ADDRESS</dt><dd>Only the address and copies.</dd>
-      <dt>TRANSFER</dt><dd>Only copies, and no device address (<code>getBufferDeviceAddress</code> is 0): a staging buffer. A host-visible one goes to system memory, or to video memory where all of it is host-visible (resizable BAR), never to a small BAR heap (<code>P10</code>).</dd>
+      <dt>STORAGE</dt><dd>A storage buffer (the default). Shaders usually reach it by its GPU reference anyway.</dd>
+      <dt>GPU_REFERENCE</dt><dd>Only the GPU reference and copies.</dd>
+      <dt>TRANSFER</dt><dd>Only copies, and no GPU reference (<code>getGpuReference</code> is 0): a staging buffer. A host-visible one goes to system memory, or to video memory where all of it is host-visible (resizable BAR), never to a small BAR heap (<code>P10</code>).</dd>
     </dl>
   </div>
 </div>
@@ -565,10 +555,10 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
   </div>
 </div>
 
-<div class="api" id="getBufferDeviceAddress">
-  <pre class="sig">uint64_t getBufferDeviceAddress(const BufferHandle&amp; buffer);</pre>
+<div class="api" id="getGpuReference">
+  <pre class="sig">uint64_t getGpuReference(const BufferHandle&amp; buffer);</pre>
   <div class="body">
-    <p>The buffer's GPU address. Put it in a push constant (or in another buffer) and use it as a reference in Slang, e.g. <code>GpuPtr&lt;float2&gt; positions;</code> after <code>#include "gpuPtr.slang"</code> (<a href="../guides/portable-gpu-references.html">portable GPU references</a>). The address stays the same until <a href="#resizeBuffer">resizeBuffer</a>. Returns 0 with an error for an unknown handle.</p>
+    <p>The number that shaders reach the buffer by: its address on Vulkan and Metal, another number on D3D12 and WebGPU, so do no arithmetic with it on the CPU beyond adding a byte offset. Put it in a push constant (or in another buffer) and use it as a reference in Slang, e.g. <code>GpuPtr&lt;float2&gt; positions;</code> after <code>#include "gpuPtr.slang"</code> (<a href="../guides/portable-gpu-references.html">portable GPU references</a>). It stays the same until <a href="#resizeBuffer">resizeBuffer</a>. Returns 0 with an error for an unknown handle.</p>
   </div>
 </div>
 
@@ -585,7 +575,7 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
     <p>Replaces the buffer with a new one of <code>size</code> bytes, made from the same desc, under the <b>same handle</b>. So whatever holds the handle stays valid, for example a render graph's <code>read</code> and <code>write</code> declarations. The scene passes grow their culling buffers this way.</p>
     <ul>
       <li>The contents are not copied: the new buffer starts undefined.</li>
-      <li>The device address changes: fetch it again with <a href="#getBufferDeviceAddress">getBufferDeviceAddress</a>.</li>
+      <li>The GPU reference changes: fetch it again with <a href="#getGpuReference">getGpuReference</a>.</li>
       <li>The old buffer is freed once the GPU has finished the frames that may use it, as for <code>destroyBuffer</code>.</li>
     </ul>
     <p><span class="tag">errors</span> An unknown handle logs <code>resizeBuffer: buffer handle not found.</code> and returns <code>false</code>. When the new buffer cannot be created it returns <code>false</code>, and the old buffer stays.</p>
@@ -637,10 +627,10 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
       <dt>width, height</dt><dd>Pixels.</dd>
       <dt>format</dt><dd>See <a href="types.html#Format">Format</a>. Color data uses <code>R8G8B8A8_SRGB</code>; normal, metallic-roughness and occlusion data <code>R8G8B8A8_UNORM</code>, or <code>R16G16B16A16_UNORM</code> for 16 bits per channel.</dd>
       <dt>usage</dt><dd>What the texture is created for, see <a href="#TextureUsage">TextureUsage</a>.</dd>
-      <dt>cube</dt><dd><code>true</code>: <code>CUBE_FACES</code> square layers, one per face of a cube, in Vulkan's order +X, −X, +Y, −Y, +Z, −Z. Its bindless slot holds a cube view, which a shader reads as a <var>SamplerCube</var>; each face also has its own view, which <a href="#beginRendering"><code>beginRendering</code></a> draws into. A render target with <code>RenderTargetDesc::cube</code> makes one for its depth. Only a depth attachment (<code>DEPTH_STENCIL_ATTACHMENT</code> or <code>SAMPLED_DEPTH_ATTACHMENT</code>) or a <code>SAMPLED_STORAGE</code> texture can be a cube: <code>createTexture</code> rejects any other usage with an error.</dd>
+      <dt>cube</dt><dd><code>true</code>: <code>CUBE_FACES</code> square layers, one per face of a cube, in the order +X, −X, +Y, −Y, +Z, −Z. Its bindless slot holds a cube view, which a shader reads as a <var>SamplerCube</var>; each face also has its own view, which <a href="#beginRendering"><code>beginRendering</code></a> draws into. A render target with <code>RenderTargetDesc::cube</code> makes one for its depth. Only a depth attachment (<code>DEPTH_STENCIL_ATTACHMENT</code> or <code>SAMPLED_DEPTH_ATTACHMENT</code>) or a <code>SAMPLED_STORAGE</code> texture can be a cube: <code>createTexture</code> rejects any other usage with an error.</dd>
       <dt>mipLevels</dt><dd>0: the rule above. Any other count makes that many levels, at most the full chain down to 1 × 1. Only a <code>SAMPLED_STORAGE</code> texture (compute writes its mips) or a <code>SAMPLED</code> one (<code>fillTexture</code> copies them, or makes them for RGBA8) may ask for more than 1: <code>createTexture</code> refuses any other with an error, since an attachment is drawn into one mip.</dd>
       <dt>samples</dt><dd>Samples per pixel: 1, or 2, 4 or 8 for a color or depth attachment of one mip, not a cube, in a count the device has (<a href="#supportsSampleCount"><code>supportsSampleCount</code></a>); <code>createTexture</code> refuses anything else with an error. A render target sets it from <code>RenderTargetDesc::samples</code>. A shader reads such a texture sample by sample, as a <var>Sampler2DMS</var>.</dd>
-      <dt>readable</dt><dd><code>true</code> adds copy-source usage (<code>VK_IMAGE_USAGE_TRANSFER_SRC_BIT</code>), so <a href="#copyTextureToBuffer"><code>copyTextureToBuffer</code></a> and <a href="engine.html#readTexture"><code>Renderer::readTexture</code></a> can copy it. <code>RenderTargetDesc::readable</code> sets it on a target's textures.</dd>
+      <dt>readable</dt><dd><code>true</code> makes the texture a copy source, so <a href="#copyTextureToBuffer"><code>copyTextureToBuffer</code></a> and <a href="engine.html#readTexture"><code>Renderer::readTexture</code></a> can copy it. <code>RenderTargetDesc::readable</code> sets it on a target's textures.</dd>
       <dt>encodedView</dt><dd>For an <code>R8G8B8A8_SRGB</code> attachment that is not a cube: the texture also gets an <code>R8G8B8A8_UNORM</code> view of mip 0, which a pass with <code>AttachmentOps::encodedColor</code> draws through (its pipelines are made for <code>R8G8B8A8_UNORM</code>), so blending works on the stored sRGB codes. A headless engine's offscreen swapchain images have it, so the UI blends as on a window. Other formats ignore it.</dd>
     </dl>
   </div>
@@ -656,8 +646,8 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
 <div class="api" id="TextureUsage">
   <pre class="sig">enum class TextureUsage
 {
-    TRANSFER_SRC,
-    TRANSFER_DST,
+    COPY_SOURCE,
+    COPY_DESTINATION,
     SAMPLED,
     STORAGE,
     COLOR_ATTACHMENT,
@@ -665,13 +655,11 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
     SAMPLED_COLOR_ATTACHMENT,
     SAMPLED_DEPTH_ATTACHMENT,
     SAMPLED_STORAGE,
-    TRANSIENT_ATTACHMENT,
-    INPUT_ATTACHMENT,
-    PRESENT_SRC,
+    PRESENT,
     UNKNOWN,
 };</pre>
   <div class="body">
-    <p>Two jobs: in <code>TextureDesc</code> it says what a texture can be used for; in <code>transitionImageLayout</code> it names the state it moves to.</p>
+    <p>Two jobs: in <code>TextureDesc</code> it says what a texture can be used for; in <code>transitionTexture</code> it names the state it moves to.</p>
     <div class="table-wrap">
     <table>
       <tr><th>Value</th><th>At creation</th><th>As a texture's state</th></tr>
@@ -680,10 +668,10 @@ engine.getRenderContext().fillBuffer(particles, positions.data(),
       <tr><td><code>DEPTH_STENCIL_ATTACHMENT</code></td><td>depth buffer</td><td>yes</td></tr>
       <tr><td><code>SAMPLED_COLOR_ATTACHMENT</code></td><td>drawn into, then read (render target color)</td><td>–</td></tr>
       <tr><td><code>SAMPLED_STORAGE</code></td><td>written by compute shaders as a storage image, one mip per slot (<a href="#updateBindlessStorageImage"><code>updateBindlessStorageImage</code></a>), then read by shaders</td><td>–</td></tr>
-      <tr><td><code>STORAGE</code></td><td>only passed on to the backend</td><td>yes: compute reads and writes it (<code>GENERAL</code>); only for a <code>SAMPLED_STORAGE</code> texture</td></tr>
+      <tr><td><code>STORAGE</code></td><td>only passed on to the backend</td><td>yes: compute reads and writes it; only for a <code>SAMPLED_STORAGE</code> texture</td></tr>
       <tr><td><code>SAMPLED_DEPTH_ATTACHMENT</code></td><td>depth buffer that shaders can also read: with <code>EngineConfig::occlusionCulling</code>, a render target's depth in <code>D32_SFLOAT</code>; always, a depth-only target's depth and that of a target with a <code>MOTION_FORMAT</code> color (<a href="render-graph.html#readDepth">readDepth</a>)</td><td>–</td></tr>
-      <tr><td><code>TRANSFER_SRC</code>, <code>TRANSFER_DST</code>, <code>TRANSIENT_ATTACHMENT</code>, <code>INPUT_ATTACHMENT</code></td><td>only passed on to the backend; no RASM call uses them</td><td>–</td></tr>
-      <tr><td><code>PRESENT_SRC</code></td><td>–</td><td>yes (swapchain image before present)</td></tr>
+      <tr><td><code>COPY_SOURCE</code>, <code>COPY_DESTINATION</code></td><td>only passed on to the backend; no RASM call uses them</td><td>–</td></tr>
+      <tr><td><code>PRESENT</code></td><td>–</td><td>yes (swapchain image before present)</td></tr>
       <tr><td><code>UNKNOWN</code></td><td>–</td><td>the start; never a target (contents thrown away)</td></tr>
     </table>
     </div>
@@ -821,7 +809,7 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const ui
 <div class="api" id="getTextureState">
   <pre class="sig">TextureUsage getTextureState(const TextureHandle&amp; texture);</pre>
   <div class="body">
-    <p>The use the recorded commands leave the texture in: what the next <code>transitionImageLayout</code> starts from. Commands that are dropped without a submit put the state back (<code>discardRecording</code>), so after a frame this tells whether its barriers went out. An unknown handle logs an error and returns <code>UNKNOWN</code>.</p>
+    <p>The use the recorded commands leave the texture in: what the next <code>transitionTexture</code> starts from. Commands that are dropped without a submit put the state back (<code>discardRecording</code>), so after a frame this tells whether its barriers went out. An unknown handle logs an error and returns <code>UNKNOWN</code>.</p>
   </div>
 </div>
 
@@ -872,7 +860,7 @@ void addPassStorageImages(const CommandBufferHandle&amp; commandBuffer, const ui
 
 getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     <p>On WebGPU a shader can only write a storage image: reading one through <code>getStorageImage</code> does not compile there. A shader that runs on every backend reads the whole texture as a sampled one, in a pass that does not write it. So an application cannot build a mip chain this way on WebGPU, where each dispatch reads one mip and writes the next (<code>D91</code>).</p>
-    <p>Move the texture to <code>STORAGE</code> with <code>transitionImageLayout</code> before the dispatches, and to <code>SAMPLED</code> after them. A dispatch that reads a mip another one wrote needs <code>memoryBarrier(COMPUTE, COMPUTE)</code> between them. The slot is overwritten even while earlier frames are on the GPU, so it must not be one they still use: wait for those frames (<code>getFenceValue</code>) before you reuse a slot.</p>
+    <p>Move the texture to <code>STORAGE</code> with <code>transitionTexture</code> before the dispatches, and to <code>SAMPLED</code> after them. A dispatch that reads a mip another one wrote needs <code>memoryBarrier(COMPUTE, COMPUTE)</code> between them. The slot is overwritten even while earlier frames are on the GPU, so it must not be one they still use: wait for those frames (<code>getFenceValue</code>) before you reuse a slot.</p>
     <p><span class="tag">errors</span> A slot at or past <code>MAX_BINDLESS_STORAGE_IMAGES</code>, a texture that is not <code>SAMPLED_STORAGE</code>, a mip it does not have, or an unknown texture logs an error and returns <code>false</code>.</p>
   </div>
 </div>
@@ -908,7 +896,7 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
   </div>
 </div>
 
-<h2><span class="n">6</span>Shaders, pipelines and descriptors</h2>
+<h2><span class="n">6</span>Shaders and pipelines</h2>
 
 <p>Most applications use <a href="render-graph.html#createPipeline">Renderer::createPipeline</a> and <a href="render-graph.html#createComputePipeline">Renderer::createComputePipeline</a>, which compile Slang source and call the functions below. Use these directly only for a pipeline with other attachment formats or topology.</p>
 
@@ -942,8 +930,8 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
 <div class="api" id="RenderContext-createPipeline">
   <pre class="sig">PipelineHandle createPipeline(const PipelineDesc&amp; desc);</pre>
   <div class="body">
-    <p>Creates a graphics pipeline (vertex + fragment shader) or a compute pipeline (compute shader). An equal <code>PipelineDesc</code> gives back the existing handle. Every pipeline has one descriptor set (the layout in the desc) and a 16-byte push constant range. A graphics pipeline has no vertex input, no blending, depth test and write with <code>GREATER_OR_EQUAL</code>, counter-clockwise front faces, and dynamic viewport, scissor and cull mode.</p>
-    <p><span class="tag">errors</span> A desc with both a compute shader and a vertex or fragment shader is refused, as are shaders of the wrong <code>type</code>. An unknown layout or shader returns an invalid handle.</p>
+    <p>Creates a graphics pipeline (vertex + fragment shader) or a compute pipeline (compute shader). An equal <code>PipelineDesc</code> gives back the existing handle. Every pipeline can read all bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>) and has a 16-byte push constant range. A graphics pipeline has no vertex input, no blending, depth test and write with <code>GREATER_OR_EQUAL</code>, counter-clockwise front faces, and dynamic viewport, scissor and cull mode.</p>
+    <p><span class="tag">errors</span> A desc with both a compute shader and a vertex or fragment shader is refused, as are shaders of the wrong <code>type</code>. An unknown shader returns an invalid handle.</p>
   </div>
 </div>
 
@@ -956,7 +944,6 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     ShaderHandle              computeShader;
     ShaderHandle              taskShader;
     ShaderHandle              meshShader;
-    DescriptorSetLayoutHandle descriptorSetLayout;
     PrimitiveTopology         topology = PrimitiveTopology::TRIANGLE_LIST;
     Format                    colorAttachmentFormats[MAX_COLOR_ATTACHMENTS] = {};
     Format                    depthStencilAttachmentFormat = Format::UNKNOWN;
@@ -972,7 +959,6 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
     <dl>
       <dt>computeShader</dt><dd>Valid for a compute pipeline; then leave the vertex and fragment shaders invalid.</dd>
       <dt>taskShader, meshShader</dt><dd>Both valid, with <code>fragmentShader</code> and no <code>vertexShader</code>, for a mesh pipeline (<code>ShaderType::TASK</code>, <code>ShaderType::MESH</code>), drawn with <a href="#drawMeshTasksIndirect"><code>drawMeshTasksIndirect</code></a>. It has no vertex input and no topology: the mesh shader writes the triangles. Only where <a href="#hasMeshShaders"><code>hasMeshShaders</code></a> is true.</dd>
-      <dt>descriptorSetLayout</dt><dd>Required. Usually the engine's bindless layout (the one <code>Renderer::createPipeline</code> uses).</dd>
       <dt>topology</dt><dd>See <a href="types.html#PrimitiveTopology">PrimitiveTopology</a>.</dd>
       <dt>colorAttachmentFormats</dt><dd>One per color attachment, ending at the first <code>UNKNOWN</code> (count them with <code>colorAttachmentCount</code>). Must equal the color formats of the pass the pipeline is used in, in order, or <code>bindPipeline</code> rejects it. Every attachment gets the same blend state, from <code>blendMode</code>.</dd>
       <dt>depthStencilAttachmentFormat</dt><dd>The same for the depth format. With a depth format the depth test is on (reversed-Z, <code>GREATER_OR_EQUAL</code>).</dd>
@@ -992,91 +978,6 @@ getStorageImage(slot)[uint3(pixel, face)] = color;</code></pre>
   </div>
 </div>
 
-<div class="api" id="createBindlessDescriptorSetLayout">
-  <pre class="sig">DescriptorSetLayoutHandle createBindlessDescriptorSetLayout(
-    const BindlessDescriptorSetLayoutDesc&amp; desc);</pre>
-  <div class="body">
-    <p>Creates a set layout with one binding (0) holding an array of <code>count</code> descriptors, and with <code>storageImageCount</code> above 0 a second binding (1) of that many storage images. Both may be partly empty and may be updated while bound. An equal desc gives back the existing handle. The engine makes one at start-up; you rarely need another.</p>
-  </div>
-</div>
-
-<div class="api" id="BindlessDescriptorSetLayoutDesc">
-  <pre class="sig">struct BindlessDescriptorSetLayoutDesc
-{
-    std::string    name;
-    ShaderType     stage = ShaderType::FRAGMENT;
-    uint32_t       count = 0;
-    DescriptorType type  = DescriptorType::COMBINED_IMAGE_SAMPLER;
-    uint32_t       storageImageCount = 0;
-
-    bool operator==(const BindlessDescriptorSetLayoutDesc&amp;) const = default;
-};</pre>
-  <div class="body">
-    <dl>
-      <dt>stage</dt><dd>Which shaders see the array. The engine's layout uses <code>ALL</code>, so compute shaders can sample too.</dd>
-      <dt>count</dt><dd>Array size. The engine's layout uses <code>getBindlessTextureCapacity</code>.</dd>
-      <dt>storageImageCount</dt><dd>Size of binding 1, of <code>STORAGE_IMAGE</code>s; 0 leaves it out. The engine's layout uses <code>MAX_BINDLESS_STORAGE_IMAGES</code>.</dd>
-    </dl>
-  </div>
-</div>
-
-<div class="api" id="DescriptorType">
-  <pre class="sig">enum class DescriptorType
-{
-    UNIFORM_BUFFER,
-    SAMPLER,
-    COMBINED_IMAGE_SAMPLER,
-    STORAGE_IMAGE,
-};</pre>
-  <div class="body">
-    <p>Descriptor kinds. The engine uses <code>COMBINED_IMAGE_SAMPLER</code> (a texture with its sampler) in binding 0 and <code>STORAGE_IMAGE</code> (one mip a compute shader writes) in binding 1; its pool has <code>MAX_DESCRIPTOR_TYPES</code> (2) sizes, one for each.</p>
-  </div>
-</div>
-
-<div class="api" id="createDescriptorPool">
-  <pre class="sig">DescriptorPoolHandle createDescriptorPool(const DescriptorPoolDesc&amp; desc);</pre>
-  <div class="body">
-    <p>Creates a pool that descriptor sets are allocated from. Always a new pool.</p>
-  </div>
-</div>
-
-<div class="api" id="DescriptorPoolDesc">
-  <pre class="sig">struct DescriptorPoolDesc
-{
-    std::string        name;
-    DescriptorPoolSize sizes[MAX_DESCRIPTOR_TYPES] = {};
-    uint32_t           maxSets                     = 0;
-
-    bool operator==(const DescriptorPoolDesc&amp;) const = default;
-};</pre>
-  <div class="body">
-    <p>How many descriptors of each type the pool holds (<code>MAX_DESCRIPTOR_TYPES</code> = 1 entry) and how many sets can be allocated from it.</p>
-  </div>
-</div>
-
-<div class="api" id="DescriptorPoolSize">
-  <pre class="sig">struct DescriptorPoolSize
-{
-    DescriptorType type  = DescriptorType::COMBINED_IMAGE_SAMPLER;
-    uint32_t       count = 0;
-
-    bool operator==(const DescriptorPoolSize&amp;) const = default;
-};</pre>
-  <div class="body">
-    <p>One entry of <code>DescriptorPoolDesc::sizes</code>.</p>
-  </div>
-</div>
-
-<div class="api" id="allocateDescriptorSet">
-  <pre class="sig">DescriptorSetHandle allocateDescriptorSet(
-    const std::string&amp; name,
-    const DescriptorPoolHandle&amp; pool,
-    const DescriptorSetLayoutHandle&amp; layout);</pre>
-  <div class="body">
-    <p>Allocates a set with <code>layout</code> from <code>pool</code>. Unknown handles or a full pool return an invalid handle.</p>
-  </div>
-</div>
-
 <div class="api" id="ShaderDescHash">
   <pre class="sig">struct ShaderDescHash
 {
@@ -1087,14 +988,9 @@ struct PipelineDescHash
 {
     std::size_t operator()(const PipelineDesc&amp; desc) const;
 };
-
-struct BindlessDescriptorSetLayoutDescHash
-{
-    std::size_t operator()(
-        const BindlessDescriptorSetLayoutDesc&amp; desc) const;
-};</pre>
+</pre>
   <div class="body">
-    <p>Hash functions for the three descs that <code>RenderContext</code> deduplicates (shaders, pipelines, set layouts). Each hashes every field with <code>hashCombine</code>. A new field in one of these descs must be added to its hash in <code>src/rhi/resource.cpp</code> too.</p>
+    <p>Hash functions for the two descs that <code>RenderContext</code> deduplicates (shaders, pipelines). Each hashes every field with <code>hashCombine</code>. A new field in one of these descs must be added to its hash in <code>src/rhi/resource.cpp</code> too.</p>
   </div>
 </div>
 
@@ -1251,7 +1147,7 @@ void destroyRenderTarget(const RenderTargetHandle&amp; renderTarget);</pre>
       </svg>
       <figcaption>Each queue has its own timeline fence. A submit signals its fence; a submit on the other queue lists that value in <code>waits</code>. The engine's frame does this for its async compute passes.</figcaption>
     </figure>
-    <p>On success the texture states the commands recorded are kept (see <a href="#transitionImageLayout"><code>transitionImageLayout</code></a>). On failure it returns <code>false</code>: call <code>discardRecording</code>. More than 8 command buffers, or more than 4 waits (3 on the compute queue, which keeps one for the uploads), log an error and submit nothing.</p>
+    <p>On success the texture states the commands recorded are kept (see <a href="#transitionTexture"><code>transitionTexture</code></a>). On failure it returns <code>false</code>: call <code>discardRecording</code>. More than 8 command buffers, or more than 4 waits (3 on the compute queue, which keeps one for the uploads), log an error and submit nothing.</p>
   </div>
 </div>
 
@@ -1397,7 +1293,7 @@ struct RenderContextDesc
     PresentMode   presentMode             = PresentMode::FIFO;
 };</pre>
   <div class="body">
-    <p>The <code>Renderer</code> owns its <code>RenderContext</code>, initializes it in its constructor and cleans it up in its destructor. Do not create another one or call these. The context knows no renderer: <code>initialize</code> gets everything from the <code>RenderContextDesc</code>, the main <code>window</code> (whose <code>NativeWindow</code> makes the device's surface), <code>headless</code> (no surface; every window gets an offscreen swapchain) and <code>sampledDepth</code> (render target depths are <code>SAMPLED</code> and bindless, for Hi-Z culling: <code>RendererConfig::occlusionCulling</code>). It creates the device for the backend (only <code>VULKAN</code> exists), the main window's swapchain, the six samplers and the bindless set (<code>getBindlessDescriptorSetLayout</code>, <code>getBindlessDescriptorSet</code>), which it fills itself for render targets. <code>cleanup</code> waits until the GPU is idle and destroys every object it still holds.</p>
+    <p>The <code>Renderer</code> owns its <code>RenderContext</code>, initializes it in its constructor and cleans it up in its destructor. Do not create another one or call these. The context knows no renderer: <code>initialize</code> gets everything from the <code>RenderContextDesc</code>, the main <code>window</code> (whose <code>NativeWindow</code> makes the device's surface), <code>headless</code> (no surface; every window gets an offscreen swapchain) and <code>sampledDepth</code> (render target depths are <code>SAMPLED</code> and bindless, for Hi-Z culling: <code>RendererConfig::occlusionCulling</code>). It creates the device for the backend (only <code>VULKAN</code> exists), the main window's swapchain, the six samplers and the bindless textures (<a href="#bindTextures"><code>bindTextures</code></a>), which it fills itself for render targets. <code>cleanup</code> waits until the GPU is idle and destroys every object it still holds.</p>
   </div>
 </div>
 
@@ -1433,7 +1329,7 @@ bool isAlive(const BufferHandle&amp; buffer) const;</pre>
 <div class="callout warn">
   <strong>Known limits</strong>
   <ul>
-    <li>Buffers, textures and render targets can be destroyed. Shaders, pipelines and descriptor layouts are shared through the dedup caches, so they live as long as the device. Graph teardown and re-placing transient targets still wait for the GPU (<code>D35</code>).</li>
+    <li>Buffers, textures and render targets can be destroyed. Shaders and pipelines are shared through the dedup caches, so they live as long as the device. Graph teardown and re-placing transient targets still wait for the GPU (<code>D35</code>).</li>
     <li>There is a graphics queue, with <code>EngineConfig::asyncCompute</code> a compute queue, and with <code>EngineConfig::transferQueue</code> a transfer queue for the loads' copies. Uploads are still recorded on the main thread (<code>D13</code>).</li>
     <li>Async compute does not make the scene passes faster yet, so it is off by default (<code>P11</code>).</li>
   </ul>

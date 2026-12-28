@@ -42,7 +42,7 @@ namespace rasm::rhi
                 return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             case TextureUsage::DEPTH_STENCIL_ATTACHMENT:
                 return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            case TextureUsage::PRESENT_SRC:
+            case TextureUsage::PRESENT:
                 return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             case TextureUsage::SAMPLED:
                 return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -98,7 +98,7 @@ namespace rasm::rhi
                 dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
                 dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
                 return true;
-            case TextureUsage::PRESENT_SRC:
+            case TextureUsage::PRESENT:
                 dstStageMask = VK_PIPELINE_STAGE_2_NONE;
                 dstAccessMask = VK_ACCESS_2_NONE;
                 return true;
