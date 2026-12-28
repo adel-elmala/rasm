@@ -570,7 +570,7 @@ default:         return shadeStandard(material, input);
 
 <h2 id="in-rasm"><span class="n">10</span>In RASM</h2>
 
-<p>RASM draws every scene object with one uber shader, <code>shaders/passes/rasm.slang</code>: one <code>vertMain</code>, one <code>fragMain</code>. Materials are rows in the material table, and <code>fragMain</code> branches on them at run time. Variants, each a <var>#define</var>, exist only for what changes the pipeline or the shader's outputs, never for a material feature: the alpha mode, which changes fixed state (blending, depth writes) and whether the shader may discard, so <code>fragMain</code> is compiled once per mode (<a href="transparency.html#in-rasm">transparency</a>); alpha-to-coverage for cut-outs on a multisampled target (<a href="msaa.html#in-rasm">MSAA</a>); a second output for motion vectors (<a href="taa.html#in-rasm">TAA</a>); and the debug views (<a href="debug-views.html">debug views</a>).</p>
+<p>RASM draws every scene object with one uber shader, <code>shaders/passes/rasm.slang</code>: one <code>vertMain</code>, one <code>fragMain</code>. Materials are rows in the material table, and <code>fragMain</code> branches on them at run time. Variants, each a <var>#define</var>, exist for what changes the pipeline or the shader's outputs, and not for each material feature, with one exception, <a href="#plain">plain materials</a>: the alpha mode, which changes fixed state (blending, depth writes) and whether the shader may discard, so <code>fragMain</code> is compiled once per mode (<a href="transparency.html#in-rasm">transparency</a>); alpha-to-coverage for cut-outs on a multisampled target (<a href="msaa.html#in-rasm">MSAA</a>); a second output for motion vectors (<a href="taa.html#in-rasm">TAA</a>); and the debug views (<a href="debug-views.html">debug views</a>).</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 330" role="img" aria-label="The push constant leads to SceneData, which leads to the draw's DrawInfo, its InstanceData row and its MaterialData row. fragMain reads the MaterialData row through a pointer. If materialId is UNLIT, it calls shadeUnlit. Otherwise it fills a PBRInfo and calls shadePBR, which checks each of the five textures at run time with hasTexture, picks a UV set per texture, loops over the lights and handles back faces.">
@@ -619,6 +619,34 @@ default:         return shadeStandard(material, input);
   <figcaption>Every branch on the material is uniform per draw: one draw is one instance with one material. The light loops run the view's shadowed lights, the global lights and the lights of the pixel's cluster (<a href="clustered-lighting.html#in-rasm">clustered lighting</a>), which differ between pixels.</figcaption>
 </figure>
 
+<h3 id="plain">The one exception: plain materials</h3>
+
+<p>Most materials of most scenes use little of the uber shader: PBR, one set of UVs, no texture transform. They still paid for the rest, because its code was in the shader (<a href="#registers">section 5</a>). So RASM compiles <code>rasm.slang</code> once more, with <code>RASM_PLAIN</code>, and leaves that code out.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 214" role="img" aria-label="Two runs of the draw list. In the first, every material is plain, so the whole run takes the plain shader. In the second, one of six materials has a texture transform, so the whole run takes the complete shader.">
+    <text x="20" y="24" class="title">Run A: every material is plain</text>
+    <rect x="20" y="36" width="40" height="34" class="mem"/><rect x="64" y="36" width="40" height="34" class="mem"/><rect x="108" y="36" width="40" height="34" class="mem"/><rect x="152" y="36" width="40" height="34" class="mem"/><rect x="196" y="36" width="40" height="34" class="mem"/><rect x="240" y="36" width="40" height="34" class="mem"/>
+    <line x1="284" y1="53" x2="396" y2="53" class="arrow" marker-end="url(#ah)"/>
+    <rect x="400" y="30" width="180" height="46" rx="20" class="shader"/>
+    <text x="490" y="50" class="mid title">plain</text>
+    <text x="490" y="67" class="mid small">PBR, UV set 0</text>
+    <text x="596" y="58" class="small">Sponza: 1.48 ms</text>
+    <text x="20" y="116" class="title">Run B: one material has a texture transform</text>
+    <rect x="20" y="128" width="40" height="34" class="mem"/><rect x="64" y="128" width="40" height="34" class="mem"/><rect x="108" y="128" width="40" height="34" class="hot"/><rect x="152" y="128" width="40" height="34" class="mem"/><rect x="196" y="128" width="40" height="34" class="mem"/><rect x="240" y="128" width="40" height="34" class="mem"/>
+    <line x1="284" y1="145" x2="396" y2="145" class="arrow" marker-end="url(#ah)"/>
+    <rect x="400" y="116" width="180" height="62" rx="20" class="shader"/>
+    <text x="490" y="138" class="mid title">complete</text>
+    <text x="490" y="154" class="mid small">+ UNLIT, VECTOR, UV sets,</text>
+    <text x="490" y="169" class="mid small">texture transforms</text>
+    <text x="596" y="150" class="small">Sponza: 1.66 ms</text>
+    <text x="20" y="200" class="small">Each box is a draw. The choice is made for a whole run, so there are never more runs, counts or indirect calls than before.</text>
+  </svg>
+  <figcaption>The frame times are Sponza's, with four shadow maps, at 1920 x 1080 on an M4 Pro. The two shaders draw the same picture.</figcaption>
+</figure>
+
+<p>Could a branch do the same? It was measured in Sponza, with test copies of the shader that left out a little more (also the local lights and two of the textures). Without the code, the GPU ran 31 % fewer instructions per pixel and kept more pixels in flight: occupancy went from 30 to 41 %. With the same code behind <b>one</b> flag that is off, only a fifth of the gain was left: the branch skips the work, but the registers stay reserved.</p>
+
 <h3>Where RASM follows the textbook, and where it differs</h3>
 
 <div class="table-wrap">
@@ -630,7 +658,7 @@ default:         return shadeStandard(material, input);
   <tr><td>Shading models</td><td>a type switch</td><td>Six: <code>MaterialId</code> <code>PBR</code>, <code>UNLIT</code>, <code>TERRAIN</code>, <code>VECTOR</code>, <code>POINTS</code> and <code>GLYPHS</code>, stored in <code>MaterialData</code>. <code>POINTS</code> draws in a pipeline of its own (<a href="point-clouds.html">Point clouds</a>), and <code>GLYPHS</code> in <code>rasm.slang</code> compiled with <code>RASM_GLYPHS</code>, whose vertex stage places each glyph (<a href="instanced-glyphs.html">Instanced glyphs</a>). The vertex stage tests <code>TERRAIN</code> (it lifts the vertex by the tile's heights, <a href="terrain.html">Terrain from height maps</a>) and <code>VECTOR</code> (it spreads the vertex by the style's width, <a href="vector-rendering.html">Vector lines, polygons and points</a>), uniform per draw. <code>fragMain</code> tests <code>VECTOR</code> and <code>UNLIT</code>, each with one <var>if</var>, and shades <code>TERRAIN</code> and <code>GLYPHS</code> as <code>PBR</code>. <code>getGfxMaterialId</code> maps the public <code>MaterialType</code> to it; glTF's <samp>KHR_materials_unlit</samp> gives <code>UNLIT</code>. The PBR model itself is in <a href="pbr.html">PBR shading</a>.</td></tr>
   <tr><td>Uniformity</td><td>uniform per draw</td><td>Yes: <code>instanceCount</code> is always 1, so each draw has one material. The texture index is used without a non-uniform marker, which relies on this.</td></tr>
   <tr><td>Double-sided, mirrored</td><td>often a variant</td><td>Not variants. The cull mode is dynamic state, so double-sided and mirrored draws only change the run (see <a href="face-culling.html#in-rasm">face culling</a>). The shader works out the mirroring sign from the world matrix's determinant, per vertex.</td></tr>
-  <tr><td>Pipelines</td><td>as few as possible</td><td>One graphics pipeline per alpha mode for the scene draws, each made only once a scene has such draws; the alpha mode is part of the run, so it costs a run, not a draw. A view's set of them (<code>ShadedPipelines</code>) depends on its target: one set per sample count, and one for a target with motion vectors, so views of each kind can share a frame. The debug views have sets of their own. The others are the depth-only pipelines of shadow maps, the sky, the tone map, the UI, the stats overlay, the compute pipelines of animation, culling, Hi-Z, the blend sort, the light clusters, the MSAA resolve, TAA and bloom, and any pipeline an application makes with <code>Renderer::createPipeline</code>.</td></tr>
+  <tr><td>Pipelines</td><td>as few as possible</td><td>One graphics pipeline per alpha mode for the scene draws, and a second opaque one for runs of <a href="#plain">plain materials</a>, each made only once a scene has such draws; the alpha mode is part of the run, so it costs a run, not a draw. A view's set of them (<code>ShadedPipelines</code>) depends on its target: one set per sample count, and one for a target with motion vectors, so views of each kind can share a frame. The debug views have sets of their own. The others are the depth-only pipelines of shadow maps, the sky, the tone map, the UI, the stats overlay, the compute pipelines of animation, culling, Hi-Z, the blend sort, the light clusters, the MSAA resolve, TAA and bloom, and any pipeline an application makes with <code>Renderer::createPipeline</code>.</td></tr>
   <tr><td>Alpha modes</td><td>a pipeline per blend mode</td><td>Yes: the opaque variant never discards and keeps the early depth test; the mask variant discards (compiled as a demote to a helper, so the texture samples after it keep their derivatives, <code>B33</code>); the blend variant has premultiplied blending and no depth write.</td></tr>
   <tr><td>Shared shading code</td><td>a function</td><td>The variants share <code>fragMain</code> itself, not a function that takes the varyings: such a function made Slang read every varying up front, about 5% slower on the opaque draws of <code>05_city</code>.</td></tr>
   <tr><td>Registers</td><td>read data when needed</td><td>The unlit path reads its part of the row through a pointer. The PBR path copies the whole material into <code>PBRInfo</code> first (<code>P9</code>), and reads each light through <code>lightsPtr</code> when it shades it.</td></tr>
@@ -659,6 +687,7 @@ default:         return shadeStandard(material, input);
   <tr><td>Shared helpers</td><td><code>hasTexture</code>, <code>selectUV</code>, <code>applyTextureTransform</code>, <code>transformTangent</code>, <code>getTextureUV</code>, <code>sampleBaseColor</code>, <code>getBaseAlpha</code>, <code>MaterialId</code> in <code>shaders/lib/core.slang</code></td></tr>
   <tr><td>The material row</td><td><code>gfx::MaterialData</code>, <code>gfx::MaterialId</code> in <code>src/renderer/uberMaterialTypes.h</code>; <code>convertToGfxMaterial</code>, <code>toMaterialData</code>, <code>getGfxMaterialId</code>, <code>Renderer::writeMaterialRow</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>Making the pipelines</td><td><code>Renderer::createScenePipeline</code> in <code>src/renderer/renderer.cpp</code>; called from <code>Renderer::prepareSceneView</code>, with <code>getMotionDefine</code>; the sets in <code>ShadedPipelines</code> (<code>src/renderer/gpuScene.h</code>)</td></tr>
+  <tr><td>Plain materials</td><td><code>isPlain</code>, <code>PLAIN_DEFINE</code>, <code>DrawRun::plain</code>, <code>ShadedPipelines::plainPipeline</code> and <code>plainMeshPipeline</code> in <code>src/renderer/</code>; <code>RASM_PLAIN</code> in <code>shaders/passes/rasm.slang</code></td></tr>
   <tr><td>Fixed and dynamic state</td><td><code>VulkanDevice::createGraphicsPipeline</code> in <code>src/rhi/vulkan/vulkanDevice.cpp</code></td></tr>
   <tr><td>The public material types</td><td><code>MaterialType</code> in <code>include/rasm/material.h</code></td></tr>
 </table>
@@ -667,7 +696,8 @@ default:         return shadeStandard(material, input);
 <div class="callout rule">
   <strong>Keep these true</strong>
   <ul>
-    <li>Every scene draw goes through the pipeline of its alpha mode, from its view's set. A material feature is a field and a branch, not a new pipeline: a new pipeline would split every draw list.</li>
+    <li>Every scene draw goes through the pipeline of its alpha mode, from its view's set. A material feature is a field and a branch, not a new pipeline: a new pipeline would split every draw list. The plain pipeline splits none: it takes a run only when all of its materials are plain.</li>
+    <li>A new material feature that <code>fragMain</code> reads is either left in with <code>RASM_PLAIN</code>, or <code>isPlain</code> says no to a material that uses it.</li>
     <li>A branch on a material flag that guards several reads goes around all of them at once, so the code it guards does not add registers in every place.</li>
     <li><code>MaterialId</code> has the same values in the same order in C++ and Slang.</li>
     <li>The material branch must stay uniform per draw. If one draw ever covers several materials (real instancing), the texture indices need a non-uniform marker.</li>

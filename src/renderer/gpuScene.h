@@ -75,6 +75,7 @@ namespace rasm
         uint32_t                        chunks                                                              = 0;    // their chunks of 64 at that LOD
         uint32_t                        firstSlot                                                           = 0;    // tier B: its draw slots (SceneDrawList::slots)
         uint32_t                        slotCount                                                           = 0;
+        bool                            plain                                                               = true;     // every material is plain (isPlain): drawn by plainPipeline, plainMeshPipeline
     };
 
     // Tier B (no draw count): the draws of a run with one geometry and one material, one after another in the list. Its
@@ -244,6 +245,7 @@ namespace rasm
     struct ShadedPipelines
     {
         PipelineHandle                  pipeline                                                            = {};
+        PipelineHandle                  plainPipeline                                                       = {};       // the opaque runs of plain materials alone (RASM_PLAIN)
         PipelineHandle                  maskPipeline                                                        = {};       // alpha-to-coverage with more than one sample
         PipelineHandle                  blendPipeline                                                       = {};
         PipelineHandle                  skyPipeline                                                         = {};
@@ -258,6 +260,7 @@ namespace rasm
         PipelineHandle                  particlePipelines[gfx::PARTICLE_LISTS]                              = {};       // by ParticleBlend (particles.cpp)
         PipelineHandle                  meshPipeline                                                        = {};       // the opaque and MASK runs' meshlets, with mesh shaders
         PipelineHandle                  meshMaskPipeline                                                    = {};
+        PipelineHandle                  plainMeshPipeline                                                   = {};
         DecalPipelines                  decals;
         DebugPipelines                  debug;
         DebugPipelines                  overdraw;
@@ -301,6 +304,8 @@ namespace rasm
         std::vector<BlendMethod>        instanceBlendMethods;                                                       // per instance row: getBlendMethod of its material
         bool                            blendMethodLogged                                                   = false;
         bool                            sampleShadingLogged                                                 = false;
+        std::vector<uint8_t>            instancePlain;                                                              // per instance row: isPlain of its material
+        std::vector<uint8_t>            materialPlain;                                                              // per material row: isPlain, which a moving entity's refresh reads every frame
         std::vector<uint8_t>            instancePoints;                                                             // per instance row: POINT_RUN_*
         RangeAllocator                  instanceRows;                                                               // a range per entity, reused at once: each slot has its own copy
         RangeAllocator                  meshletWords;                                                               // each view's meshlet visibility words, a range per instance row of a mesh with meshlets
@@ -330,6 +335,9 @@ namespace rasm
     std::string                         getSurfaceDefines(RenderContext& ctx, const SceneView& view);
     // The device address of a view's SceneData in a frame slot's buffer; a pick's is at MAX_SCENE_VIEWS + its index.
     uint64_t                            getSceneDataAddress(RenderContext& ctx, const GpuScene& gpuScene, uint32_t frame, uint32_t view);
+    // A material that uses only what rasm.slang keeps with RASM_PLAIN: PBR, each texture on the first UV set, no texture
+    // transform.
+    bool                                isPlain(const Material& material);
     // The six planes of a view-projection's frustum, normalized (an infinite far plane gives (0, 0, 0, nearZ)).
     void                                getFrustumPlanes(const glm::mat4& viewProjection, glm::vec4 planes[6]);
 

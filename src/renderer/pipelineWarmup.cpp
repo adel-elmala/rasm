@@ -56,8 +56,12 @@ namespace rasm
             const std::string maskDefines = defines + (multisampled ? COVERAGE_DEFINES : MASK_DEFINE);
             const std::string shaded = getShaderVariant(defines, rasm);
             addGraphics(requests, "rasm", shaded, "vertMain", "fragMain");
+            addGraphics(requests, "rasmPlain", getShaderVariant(defines + PLAIN_DEFINE, rasm), "vertMain", "fragMain");
             if (caps.meshShaders)
+            {
                 addMesh(requests, "rasmMesh", shaded, "meshMain", "fragMain");
+                addMesh(requests, "rasmPlainMesh", getShaderVariant(defines + PLAIN_DEFINE, rasm), "meshMain", "fragMain");
+            }
             addGraphics(requests, "rasmMask", getShaderVariant(maskDefines, rasm), "vertMain", "fragMain");
             addGraphics(requests, "rasmBlend", getShaderVariant(defines + "#define RASM_ALPHA_BLEND 1\n", rasm), "vertMain", "fragMain");
             addGraphics(requests, "glyphs", getShaderVariant(defines + "#define RASM_GLYPHS 1\n", rasm), "vertMain", "fragMain");

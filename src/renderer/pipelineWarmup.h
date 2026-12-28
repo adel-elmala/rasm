@@ -13,6 +13,8 @@ namespace rasm
     constexpr const char*       EXPORT_VIEW_DEFINE      = "#define RASM_EXPORT_VIEW 1\n";
     // The opaque and MASK pipelines of a view whose scene has decals: only they pay for the decal loop.
     constexpr const char*       DECALS_DEFINE           = "#define RASM_DECALS 1\n";
+    // The pipeline of opaque runs whose materials are all plain (isPlain in gpuScene.cpp).
+    constexpr const char*       PLAIN_DEFINE            = "#define RASM_PLAIN 1\n";
     // The rasm.slang pipelines of a view whose camera has clip planes: their discard costs the early depth test.
     constexpr const char*       CLIP_DEFINE             = "#define RASM_CLIP 1\n";
     // Put before a mesh pipeline's source for its pixel shader: a wave of it may shade triangles of several meshlets, so

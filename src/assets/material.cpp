@@ -1,6 +1,8 @@
 #include "rasm/material.h"
 #include "rasm/renderer.h"
 
+#include "renderer/gpuScene.h"
+
 #include "spdlog/spdlog.h"
 
 #include <algorithm>
@@ -173,9 +175,10 @@ namespace rasm
             updated.alphaMode = AlphaMode::BLEND;
             updated.doubleSided = true;
         }
-        // The type decides whether a point cloud or glyph chunk is drawn by the point run, the blend method which BLEND run.
+        // The type decides whether a point cloud or glyph chunk is drawn by the point run, the blend method which BLEND run,
+        // and isPlain which shader an opaque run takes.
         const bool runChanged = materialRef.doubleSided != updated.doubleSided || materialRef.alphaMode != updated.alphaMode || materialRef.type != updated.type ||
-                                materialRef.blendMethod != updated.blendMethod;
+                                materialRef.blendMethod != updated.blendMethod || isPlain(materialRef) != isPlain(updated);
         // Tier B binds the sorted see-through run's and the point run's textures in the pass group, from the draw lists
         // (rebuildDrawList), so a material with other textures rebuilds them.
         TextureHandle oldTextures[MAX_TEXTURE_SLOTS + 1] = {};
@@ -190,7 +193,7 @@ namespace rasm
             getMaterialGroupTextures(materialRef, newTextures);
         const bool texturesChanged = !std::equal(std::begin(oldTextures), std::end(oldTextures), std::begin(newTextures));
 
-        // doubleSided and alphaMode pick the draw run of the material's instances, and an entity with a texture that
+        // These pick the draw run of the material's instances or its shader, and an entity with a texture that
         // still loads is not drawn. All are rare, so every entity is checked instead of tracking who uses the material.
         if (runChanged || texturesLoading || texturesChanged)
             refreshEntitiesAfterMaterialChange(texturesChanged);
