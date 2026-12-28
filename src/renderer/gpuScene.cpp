@@ -1633,12 +1633,16 @@ namespace rasm
             if (depthOnly)
                 return;
             // A cube's faces keep the per-pixel test (the pass reads a 2D depth).
-            if (!ctx.getRenderTargetDesc(renderTarget).cube)
+            const RenderTargetDesc &targetDesc = ctx.getRenderTargetDesc(renderTarget);
+            // As canReadDepth in renderGraph.cpp: without it the pass finds no depth slot and hides no label (B62).
+            const bool sampledDepth = targetDesc.depthFormat == Format::D32_SFLOAT && (config.occlusionCulling || targetDesc.colorFormats[1] == MOTION_FORMAT);
+            if (!targetDesc.cube)
                 graph.addComputePass(
                     "Label Depth",
                     [&](PassBuilder &builder)
                     {
-                        builder.readDepth(renderTarget);
+                        if (sampledDepth)
+                            builder.readDepth(renderTarget);
                         builder.read(sceneView.labelProbes);
                         builder.write(sceneView.labelBuffers);
                         builder.readPrevious(sceneView.labelFades);
