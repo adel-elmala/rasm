@@ -524,7 +524,7 @@ buildPointCloudChunk(PointCloudChunkDesc):  createMesh(MeshBuild&&):            
   16-bit steps of the box, a 16-bit           GeometryPool::allocate/write:        selectPointCount -> a prefix k, stored as
   scalar, RGBA8 colors; Morton sort read      point pool range + geometry row,     k - 1 above CULL_LOD_SHIFT; draw = 3k indices
   in bit-reversed steps; pointOrder           the shared index range 0, 1, 2 ...   points.slang: a triangle a point, cut, SV_DepthLessEqual
-                                                                                   or isRasterChunk -> appendPointBatches (CULL_RASTER):
+                                                                                   or isRasterChunk, isRasterDense -> appendPointBatches (CULL_RASTER):
                                                                                    pointRaster.slang: clear, raster (64-bit atomicMax),
                                                                                    resolve quad in the last draw pass
 ```

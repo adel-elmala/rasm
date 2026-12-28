@@ -320,7 +320,8 @@ bool isRasterChunk(GpuPtr<SceneData> scene, PointData style, float spacing, floa
 // the rect of the view's chunks of small points, as the slot's last frame left them (resetMain in
 // passes/pointRaster.slang), must hold POINT_RASTER_MIN_DENSITY points per pixel. An octree's coarse nodes need it:
 // each is a few points over much of the screen. A chunk that is dense by itself takes the path anyway, so a view's
-// first frame has it too. The paths write the same pixels, so a view may change its mind from a frame to the next.
+// first frame has it too. The paths write the same pixels but for the resolve's hole fill (getHoleFill in
+// passes/pointRaster.slang), so a view may change its mind from a frame to the next.
 bool isRasterDense(GpuPtr<SceneData> scene, float weight, uint4 rect)
 {
     GpuPtr<PointRasterHeader> header = (*scene).pointRasterPtr;

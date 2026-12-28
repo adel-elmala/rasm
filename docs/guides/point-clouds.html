@@ -719,7 +719,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
     <rect x="536" y="50" width="190" height="70" rx="6" class="shader"/>
     <text x="631" y="72" class="mid small">Cull: frustum, Hi-Z,</text>
     <text x="631" y="90" class="mid small mono">selectPointCount</text>
-    <text x="631" y="108" class="mid small">then the path: isRasterChunk</text>
+    <text x="631" y="108" class="mid small">then the path: rules 1 and 2</text>
     <line x1="631" y1="120" x2="631" y2="146" class="arrow gpu" marker-end="url(#ah-gpu)"/>
     <rect x="536" y="148" width="190" height="70" rx="6" class="gpu"/>
     <text x="631" y="170" class="mid small">triangles: points.slang</text>
@@ -783,7 +783,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 
 <p>Rule 2 judges the chunks together, because the clear and the resolve are paid once for all of them. An <a href="point-octree.html">octree</a>'s coarse nodes show why. Each spreads a few points over much of the screen, so alone it would never pass. But the finer nodes have already paid for those pixels.</p>
 
-<p>The sum is known only when the cull has seen every chunk, which is too late for this frame. So the cull adds it up for a later one: each frame uses the sum of the last frame that had the same buffer, two frames before. In a view's first frames a chunk passes when its own points and its own rect fulfil rule 2. Both paths take the same pixels, so a late change of path does not show.</p>
+<p>The sum is known only when the cull has seen every chunk, which is too late for this frame. So the cull adds it up for a later one: each frame uses the sum of the last frame that had the same buffer, two frames before. In a view's first frames a chunk passes when its own points and its own rect fulfil rule 2. Both paths take the same pixels, so a late change of path does not show, but for the few single holes that only the compute path fills.</p>
 
 <p>The worked example's chunk at 200 m has a rect of about 245 × 245 pixels. Alone it needs 7 500 points and draws 36 254, so it goes to compute already in the first frame. A chunk that is partly behind the camera, or holds it, stays triangles.</p>
 
@@ -838,7 +838,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
   <tr><td>Storage</td><td><code>GeometryPool::allocate</code> and <code>GeometryPool::write</code> for a chunk (<code>src/renderer/geometryPool.cpp</code>)</td></tr>
   <tr><td>The point run</td><td><code>DrawRun::points</code>, <code>ShadedPipelines::pointPipeline</code>, <code>rebuildDrawList</code>, <code>drawSceneView</code> in <code>src/renderer/gpuScene.cpp</code></td></tr>
   <tr><td>The compute path</td><td><code>preparePointRaster</code>, <code>recordPointReset</code>, <code>recordPointRaster</code>, <code>drawPointResolve</code>, <code>getPointRasterLayout</code> in <code>src/renderer/pointRaster.cpp</code>; the buffers made in <code>createSceneView</code> where <code>RenderContext::hasBufferInt64Atomics</code></td></tr>
-  <tr><td>Shaders</td><td><code>shaders/lib/points.slang</code> (header, padding, <code>selectPointCount</code>, <code>isRasterChunk</code>, <code>appendPointBatches</code>), <code>shaders/passes/points.slang</code> (the draw and the pick), <code>shaders/passes/pointRaster.slang</code> (reset, clear, raster, resolve), <code>shaders/passes/cull.slang</code>; <code>getPointDiameter</code> sizes a point for the cull and both paths</td></tr>
+  <tr><td>Shaders</td><td><code>shaders/lib/points.slang</code> (header, padding, <code>selectPointCount</code>, <code>isRasterChunk</code>, <code>isRasterDense</code>, <code>appendPointBatches</code>), <code>shaders/passes/points.slang</code> (the draw and the pick), <code>shaders/passes/pointRaster.slang</code> (reset, clear, raster, resolve), <code>shaders/passes/cull.slang</code>; <code>getPointDiameter</code> sizes a point for the cull and both paths</td></tr>
   <tr><td>Example</td><td><code>examples/28_point_cloud/main.cpp</code>: a synthetic scan 6 000 km out, colored by height, a perspective and an orthographic view; <samp>--adaptive</samp> for adaptive points</td></tr>
   <tr><td>Tests</td><td><code>tests/pointCloudTests.cpp</code> (round trip, prefixes); image tests <code>points</code>, <code>points_msaa4</code>, <code>points_taa</code>, <code>points_ortho</code>, <code>far_points</code>, and <code>points_triangles</code>, <code>points_msaa4_triangles</code>, <code>points_taa_triangles</code> (the same scene by triangles only, against the compute path's image), <code>points_adaptive</code>, <code>points_large</code> and <code>points_large_triangles</code> (discs of 5 pixels, spheres of 4, squares of 3 on both paths)</td></tr>
 </table>
@@ -846,7 +846,7 @@ the whole chunk   48 + 65 536 · 8 = 524 336 bytes    512 KiB</code></pre>
 
 <div class="callout rule">
   <strong>Keep these true</strong>
-  <p>A chunk's order is part of its data: every prefix must stay an even sample. The cull pass decides each chunk's count in <code>selectPointCount</code> only, and its path in <code>isRasterChunk</code> only. The two paths must take the same pixels: a change to one's coverage, size or depth changes the other. <code>PointData</code>, <code>PointChunkHeader</code> and <code>PointRasterHeader</code> are kept in step on both sides (<a href="struct-layout.html">struct layout</a>).</p>
+  <p>A chunk's order is part of its data: every prefix must stay an even sample. The cull pass decides each chunk's count in <code>selectPointCount</code> only, and its path in <code>isRasterChunk</code> and <code>isRasterDense</code> only. The two paths must take the same pixels: a change to one's coverage, size or depth changes the other. <code>PointData</code>, <code>PointChunkHeader</code> and <code>PointRasterHeader</code> are kept in step on both sides (<a href="struct-layout.html">struct layout</a>).</p>
 </div>
 
 <h3>Limits</h3>
