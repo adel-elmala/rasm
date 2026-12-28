@@ -430,7 +430,7 @@ The second line is for Linux: SDL uses D-Bus, whose vcpkg port builds systemd by
 | `imgui`, `slang` | On by default: Dear ImGui, and compiling shaders at run time |
 | `d3d12` | The D3D12 backend (Windows) |
 | `metal` | The Metal backend (macOS) |
-| `webgpu` | The WebGPU backend (Windows; the port of 0.2.0 has no macOS support for it). It builds Dawn, which takes long |
+| `webgpu` | The WebGPU backend (Windows, and macOS from 0.3.0 on). It builds Dawn, which takes long |
 
 **On Windows**, copy some DLLs beside the program yourself. RASM and Slang load them by name, so vcpkg does not see that they are needed:
 
@@ -543,18 +543,18 @@ Background work moves them more than one would think. The frame's thread sleeps 
 
 `--examples <folder>` runs the examples of another folder, `--backend vulkan|d3d12|metal|webgpu` picks the backend, and `--only 02_gltf,05_city` runs some of them. The script needs Python 3.8 and nothing else, and sends nothing. It replaces your home folder, user name and computer name in the report and the logs, because a GitHub issue is public. Look through the zip all the same.
 
-## Prebuilt examples
+## Prebuilt examples and viewer
 
-`python3 tools/package_examples.py --version 0.2.0` builds the examples as a folder that runs on its own and packs it into `build/rasm-examples-0.2.0-<system>.zip`, for the release page. It configures the Release preset in `build/<preset>-package` with `RASM_EXAMPLE_PORTABLE=ON` (the examples look for `assets/`, `shaders/` and their libraries beside themselves, and start on Metal on macOS), every backend of this system and `RASM_TRACY=OFF`. On Windows the zip leaves out D3D12's debug layer, so the examples run there without validation on D3D12. The zip also holds the licenses of the libraries, a README and `test_report.py`. Then the script unpacks the zip into a temporary folder and runs `test_report.py` there, so a file that is missing from the package shows.
+`python3 tools/package_examples.py --version 0.2.0` builds the examples and the viewer as two folders that run on their own and packs them into `build/rasm-examples-0.2.0-<system>.zip` and `build/rasm-viewer-0.2.0-<system>.zip`, for the release page. It configures the Release preset in `build/<preset>-package` with `RASM_EXAMPLE_PORTABLE=ON` (the programs look for `assets/`, `shaders/` and their libraries beside themselves, and start on Metal on macOS), every backend of this system (on macOS Vulkan and Metal, without WebGPU) and `RASM_TRACY=OFF`. On Windows the zips leave out D3D12's debug layer, so the programs run there without validation on D3D12. Each zip also holds the licenses of the libraries and a README, and the examples' has `test_report.py`. Then the script unpacks each zip into a temporary folder and tries it there, so a file that is missing from the package shows: it runs `test_report.py`, and it opens a small scan with the viewer, which writes `build/rasm-viewer-<version>-<system>.png`.
 
-`.github/workflows/package.yml` makes the Windows and macOS zips for a tag `v*`, or by hand, as artifacts of its run. It publishes nothing, and its runners have no GPU, so run the zips on a real machine before you attach them to a release. The macOS programs are not signed by a registered developer: the README in the zip says how to allow them.
+`.github/workflows/package.yml` makes the Windows and macOS zips of both for a tag `v*`, or by hand, as artifacts of its run. It publishes nothing, and its runners have no GPU, so run the zips on a real machine before you attach them to a release. The macOS programs are not signed by a registered developer: the README in each zip says how to allow them.
 
-`cartoon-character` stays out of the package, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
+`cartoon-character` stays out of the examples, because its license is not known (`LEFT_OUT` in the script); `02_gltf` shows another model in its place. `tools/package_licenses/` holds the notices of the libraries built into Slang and Dawn and of `dxil.dll`, which their vcpkg ports do not install: when a port's version changes, check them again.
 
 ## Making a release
 
-1. Set the version in `CMakeLists.txt`, `vcpkg.json` and `ports/rasm/vcpkg.json`, and in every `find_package(rasm 0.x ...)` (`tests/consumer/CMakeLists.txt`, the README, this guide, `docs/api/index.html` and `docs/api/c-api.html`), because a package of another minor version is refused. Turn the changelog's `[Unreleased]` into the version. Run `tools/check_port.py`, and merge that. For the release after 0.2.0, also let the port's `webgpu` feature build on macOS, as `vcpkg.json`'s does.
-2. Every model in the prebuilt examples needs a known license. Then tag the commit `v<version>`. `package.yml` makes the prebuilt examples: run them on real machines, then attach them to the release.
+1. Set the version in `CMakeLists.txt`, `vcpkg.json` and `ports/rasm/vcpkg.json`, and in every `find_package(rasm 0.x ...)` (`tests/consumer/CMakeLists.txt`, the README, this guide, `docs/api/index.html` and `docs/api/c-api.html`), because a package of another minor version is refused. Turn the changelog's `[Unreleased]` into the version. Run `tools/check_port.py`, and merge that.
+2. Every model in the prebuilt examples needs a known license. Then tag the commit `v<version>`. `package.yml` makes the zips of the examples and the viewer: run them on real machines, then attach them to the release.
 3. The port downloads the tag's archive and checks its hash, which exists only now. Put `curl -sL https://github.com/adel-elmala/rasm/archive/v<version>.tar.gz | shasum -a 512` into `SHA512` in `ports/rasm/portfile.cmake` and commit it. Then write the port into `versions/`, and commit and merge that too:
 
    ```bash

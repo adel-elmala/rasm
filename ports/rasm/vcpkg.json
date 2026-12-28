@@ -74,17 +74,30 @@
     },
     "webgpu": {
       "description": "The WebGPU backend, through Dawn",
-      "supports": "windows",
+      "supports": "windows | osx",
       "dependencies": [
         {
           "name": "dawn",
           "default-features": false,
           "features": [
-            "d3d12",
-            "vulkan"
+            {
+              "name": "d3d12",
+              "platform": "windows"
+            },
+            {
+              "name": "metal",
+              "platform": "osx"
+            },
+            {
+              "name": "vulkan",
+              "platform": "windows"
+            }
           ]
         },
-        "directx-dxc"
+        {
+          "name": "directx-dxc",
+          "platform": "windows"
+        }
       ]
     }
   }

@@ -34,7 +34,15 @@ add_executable(rasm_viewer main.cpp cacheFolder.cpp coordinateSystem.cpp cut.cpp
                            sortedFiles.cpp webAddress.cpp httpFile.cpp)
 target_link_libraries(rasm_viewer PRIVATE rasm::rasm CURL::libcurl)
 target_include_directories(rasm_viewer PRIVATE "${PROJECT_SOURCE_DIR}/examples")
-target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
+if (RASM_EXAMPLE_PORTABLE)
+    # Its download (tools/package_examples.py): the shaders and the libraries are beside the program.
+    target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="shaders")
+    if (UNIX)
+        set_target_properties(rasm_viewer PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>")
+    endif()
+else()
+    target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_SHADER_DIR="${PROJECT_SOURCE_DIR}/shaders")
+endif()
 # The rasm::Backend it starts on: Metal on a Mac, which every Mac it runs on has, and Vulkan elsewhere.
 if (RASM_METAL)
     target_compile_definitions(rasm_viewer PRIVATE RASM_EXAMPLE_BACKEND=2)

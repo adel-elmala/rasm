@@ -173,6 +173,8 @@ Not in this phase (the owner's decision, 2026-12-26): browsers and GPUs with few
 
 An engine takes only the scenes it is made for. A script fetches the scenes that are not in the repository and keeps their licenses: Bistro is CC BY 4.0 and comes as FBX, so it is converted to glTF once. The scenes that grow are made by code, the same for every engine.
 
+**No engine's code comes into this repository** (decided by the owner, 2026-12-28). The benchmarks get a repository of their own, and even that one holds no engine: it has one small program per engine, the scene descriptions, the script that runs them all and the results. The script downloads each engine at a pinned version into a folder that git ignores: RASM as its users get it, from its vcpkg registry, and the others from their own releases or package managers. Here there is only a link to the report. The trial below stays in a local folder, and the owner says yes before a public repository is made.
+
 - [ ] A trial first: Sponza in RASM, Filament and three.js. It shows whether the GPU time can be read the same way in each, and whether two runs agree. If they do not, the method changes before more is built.
 - [ ] The rules of a fair run, written down:
   - [ ] The same models, camera path, 1920 x 1080, no vsync, and the same features on. The pictures are compared too, so every engine does the same work.
