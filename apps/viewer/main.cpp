@@ -1,5 +1,7 @@
 #include "cut.h"
 #include "cutControls.h"
+#include "httpFile.h"
+#include "imageSaver.h"
 #include "mapView.h"
 #include "measure.h"
 #include "measureControls.h"
@@ -7,6 +9,7 @@
 #include "scanColors.h"
 #include "scanReader.h"
 #include "scanView.h"
+#include "shareLink.h"
 #include "web/page.h"
 
 #include "rasm/rasm.h"
@@ -23,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +36,10 @@
 //   rasm_viewer [file]     the file, or the web address of a COPC file, first, then the run flags of the examples (examples/exampleArgs.h). With --wait-for-loads the frames
 //                          are counted from the moment the scan's first view is complete. A headless run fails when the
 //                          file could not be opened
+//                          Instead of a file, a link that the viewer made opens its scan and its view
+//   --link <link>          the view of a link, on the file given before
+//   --print-link           prints a link to the first view, once it is complete. It waits like --wait-for-loads, as --image does
+//   --image <file.png>     saves the first view as the panel's button does, once it is complete
 //   --color <how>          height, intensity or class, when the scan has it: else its own colors, or its heights without
 //   --cut <what>           box or plane: starts with the scan cut by it, as the panel's switch does
 //   --count                counts the points that the cut keeps, by class, and prints them. It waits like --wait-for-loads,
@@ -98,8 +106,13 @@ namespace
         viewer::CoordinateSystem system; // the scan's own, or the UTM zone the user chose
         int utmZone = 0;                 // 0 for none
         bool utmSouth = false;
-        char address[2048] = {}; // the text field's
-        viewer::Cut cut;         // of this scan
+        std::string asked;                        // the file or address that was opened last,
+        std::string source;                       // and the shown scan's
+        std::optional<viewer::SharedView> shared; // a link's, until its scan is there
+        std::string linkNote;                     // how the last copied link went
+        viewer::ImageSaver image;
+        char address[viewer::MAX_LINK_LENGTH + 1] = {}; // the text field's
+        viewer::Cut cut;                                // of this scan
         viewer::MeasureTool measure;
         viewer::ColorMode colorMode = viewer::ColorMode::OWN;
         rasm::TextureHandle colormaps[static_cast<uint32_t>(viewer::ColorMode::COUNT)] = {}; // by mode, none for OWN
@@ -149,6 +162,7 @@ namespace
         viewer.measure.clear();
         for (const viewer::Measurement &measurement : measurements)
             viewer.measure.add(measurement);
+        viewer.linkNote.clear();
         const uint64_t poolBytes = viewer.engine.getConfig().geometryPoolPoints * POINT_UNIT;
         viewer.view = std::make_unique<viewer::ScanView>(viewer.engine, viewer.scene, viewer.material, std::move(scan), std::min(MEMORY_BUDGET, poolBytes / 5 * 4));
         applyColors(viewer);
@@ -158,6 +172,110 @@ namespace
     bool isPlaced(const Viewer &viewer)
     {
         return viewer.view && viewer::isOnEarth(viewer.system, viewer.view->getScan().viewCenter);
+    }
+
+    // What the user sees now, for a link.
+    viewer::SharedView getSharedView(const Viewer &viewer)
+    {
+        const viewer::Scan &scan = viewer.view->getScan();
+        viewer::SharedView view;
+        if (viewer::isWebAddress(viewer.source))
+            view.scan = viewer.source;
+        view.file = scan.name;
+        const rasm::CameraController::TrackBall orbit = viewer.engine.getCameraController(viewer.camera).trackBall;
+        const glm::dvec3 back = glm::dquat(viewer.engine.getCameraTransform(viewer.camera).rotation) * glm::dvec3(0.0, 0.0, 1.0);
+        view.hasCamera = true;
+        view.eye = orbit.center + static_cast<double>(orbit.radius) * back;
+        // Not nearer than this: a link's digits would not say the direction.
+        view.center = view.eye - std::max(static_cast<double>(orbit.radius), 1.0) * back;
+        view.color = viewer.colorMode;
+        viewer::shareCut(viewer.cut, scan, view);
+        view.measurements = viewer.measure.getMeasurements();
+        view.utmZone = viewer::isConverted(scan.system) ? 0 : viewer.utmZone;
+        view.utmSouth = viewer.utmSouth;
+        view.map = viewer.mapService.shown;
+        view.terrain = viewer.terrainService.shown;
+        return view;
+    }
+
+    // Shows the scan as a link says. False for a view of another scan: then nothing changes.
+    bool applyView(Viewer &viewer, const viewer::SharedView &view)
+    {
+        const viewer::Scan &scan = viewer.view->getScan();
+        if (!viewer::isViewOf(view, scan))
+            return false;
+        if (view.color != viewer::ColorMode::COUNT && viewer::hasColorMode(scan, view.color))
+        {
+            viewer.colorMode = view.color;
+            applyColors(viewer);
+        }
+        if (view.utmZone > 0 && !viewer::isConverted(scan.system))
+        {
+            viewer.utmZone = view.utmZone;
+            viewer.utmSouth = view.utmSouth;
+            viewer.system = viewer::makeUtmSystem(static_cast<uint32_t>(view.utmZone), view.utmSouth);
+        }
+        // Only off: a link does not ask a map's server for what the user wants to keep from it.
+        viewer.mapService.shown = viewer.mapService.shown && view.map;
+        viewer.terrainService.shown = viewer.terrainService.shown && view.terrain;
+        viewer.map.reset();
+        viewer.cut = viewer::getSharedCut(view, scan);
+        viewer.measure.clear();
+        for (const viewer::Measurement &measurement : view.measurements)
+            viewer.measure.add(measurement);
+        if (!view.hasCamera)
+            return true;
+        const double distance = glm::length(view.center - view.eye);
+        const glm::dvec3 direction = (view.center - view.eye) / distance;
+        const glm::dvec3 up = std::abs(glm::dot(direction, scan.up)) > 0.999999 ? scan.north : scan.up;
+        viewer.engine.setCameraTransform(viewer.camera, {view.eye, glm::quat(glm::quatLookAt(direction, up)), glm::vec3(1.0f)});
+        viewer.engine.setCameraController(viewer.camera, {.type = rasm::CameraController::Type::TRACK_BALL,
+                                                          .trackBall = {.radius = static_cast<float>(distance), .center = view.center, .orbitSensitivity = 1.0f, .up = glm::vec3(scan.up)}});
+        viewer.engine.resetCameraHistory(viewer.camera);
+        return true;
+    }
+
+    // The link's view, once its scan is shown. False with the viewer's error for a view of another one.
+    bool applyShared(Viewer &viewer)
+    {
+        const viewer::SharedView view = *std::exchange(viewer.shared, std::nullopt);
+        if (applyView(viewer, view))
+            return true;
+        viewer.error = "This link shows a part of another scan" + (view.file.empty() ? "" : ", " + view.file) + ". Open that one, then the link again.";
+        return false;
+    }
+
+    // A link's scan and view. One without a scan's address shows its view on the open scan, or on the next one.
+    void openShared(Viewer &viewer, viewer::ScanReader &reader, const viewer::SharedView &view)
+    {
+        if (view.scan.empty() && view.file.empty())
+            return; // the page's own address, with no view in it
+        viewer.shared = view;
+        if (viewer.view && (view.scan.empty() || view.scan == viewer.source))
+        {
+            applyShared(viewer);
+            return;
+        }
+        if (view.scan.empty())
+            return;
+        viewer.asked = view.scan;
+        reader.open(view.scan);
+    }
+
+    // A file, a scan's web address, or a link.
+    void openSource(Viewer &viewer, viewer::ScanReader &reader, const std::string &source)
+    {
+        viewer.error.clear();
+        if (viewer::isViewerLink(source))
+        {
+            openShared(viewer, reader, viewer::readLink(source));
+            return;
+        }
+        // A link to a file waits for it. One with a scan of its own was for that scan.
+        if (viewer.shared && !viewer.shared->scan.empty())
+            viewer.shared.reset();
+        viewer.asked = source;
+        reader.open(source);
     }
 
     // Once a frame: the map comes and goes with the scan's place and the user's choice.
@@ -184,15 +302,14 @@ namespace
     void drawAddress(Viewer &viewer, viewer::ScanReader &reader)
     {
         ImGui::SetNextItemWidth(300.0f * ImGui::GetStyle().FontScaleDpi);
-        bool open = ImGui::InputTextWithHint("##address", "https://... of a COPC file", viewer.address, sizeof(viewer.address), ImGuiInputTextFlags_EnterReturnsTrue);
+        bool open = ImGui::InputTextWithHint("##address", "https://... of a COPC file, or a link", viewer.address, sizeof(viewer.address), ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
         open = ImGui::Button("Open") || open;
         const std::string address = trimSpaces(viewer.address);
         if (!open || address.empty())
             return;
-        viewer.error.clear();
         if (viewer::isWebAddress(address))
-            reader.open(address);
+            openSource(viewer, reader, address);
         else
             viewer.error = "A web address starts with https:// or http://.";
     }
@@ -220,6 +337,8 @@ namespace
     {
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::Begin("##start", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+        if (viewer.shared && viewer.shared->scan.empty())
+            ImGui::Text("This link shows a part of %s.\nOpen your own copy of that file to see it.", viewer.shared->file.c_str());
         ImGui::TextUnformatted("Drop a LAS or LAZ file here, or open a COPC file from the web:");
         drawAddress(viewer, reader);
         if (viewer::IN_PAGE && ImGui::Button("Choose a file..."))
@@ -465,6 +584,30 @@ namespace
         }
     }
 
+    // What the user can send to someone else.
+    void drawShare(Viewer &viewer)
+    {
+        if (ImGui::Button("Copy a link"))
+        {
+            const viewer::SharedView view = getSharedView(viewer);
+            const std::string link = viewer::writeLink(viewer::IN_PAGE ? viewer::getPageAddress() : viewer::VIEWER_PAGE, view);
+            const bool fits = link.size() <= viewer::MAX_LINK_LENGTH;
+            if (fits)
+                viewer::copyText(link.c_str());
+            viewer.linkNote = !fits               ? "This view has too many measurements for a link."
+                              : view.scan.empty() ? "Copied. The link has the view, not the file: whoever opens it needs a copy of the file."
+                                                  : "Copied. The link opens this scan as it looked just then.";
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(viewer.image.isBusy());
+        if (ImGui::Button("Save an image"))
+            viewer.image.save(viewer.view->getScan().name);
+        ImGui::EndDisabled();
+        if (!viewer.linkNote.empty())
+            ImGui::TextWrapped("%s", viewer.linkNote.c_str());
+        viewer.image.drawResult();
+    }
+
     void drawScanPanel(Viewer &viewer, viewer::ScanReader &reader)
     {
         const viewer::Scan &scan = viewer.view->getScan();
@@ -503,6 +646,10 @@ namespace
             viewer::chooseFile();
         if (ImGui::CollapsingHeader("Open from the web"))
             drawAddress(viewer, reader);
+        ImGui::Separator();
+        ImGui::PushTextWrapPos(300.0f * scale);
+        drawShare(viewer);
+        ImGui::PopTextWrapPos();
         ImGui::End();
     }
 
@@ -512,12 +659,18 @@ namespace
             drawCredit(viewer);
         if (viewer.view)
         {
-            viewer::drawCutHandles(viewer.cut, viewer.view->getScan(), viewer.engine, viewer.camera);
+            if (!viewer.image.isDrawing())
+                viewer::drawCutHandles(viewer.cut, viewer.view->getScan(), viewer.engine, viewer.camera);
             viewer.measure.drawPicture(viewer.system, viewer.engine, viewer.camera);
+            // Unseen in a saved image, but there: a panel that comes back would forget which of its parts were open.
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, viewer.image.isDrawing() ? 0.0f : ImGui::GetStyle().Alpha);
             drawScanPanel(viewer, reader);
+            ImGui::PopStyleVar();
         }
         if (viewer.view && viewer.colorMode != viewer::ColorMode::OWN)
             drawLegend(viewer);
+        if (viewer.image.isDrawing())
+            return;
         float progress = 0.0f;
         if (!reader.getPath().empty() && reader.isSorting(progress))
         {
@@ -542,12 +695,15 @@ int main(int argc, char **argv)
 {
     ExampleArgs args = parseExampleArgs(argc, argv);
     const std::string address = viewer::startPage();
-    const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : address;
+    const std::string file = argc > 1 && std::strncmp(argv[1], "--", 2) != 0 ? argv[1] : "";
     args.pageHint = "Drag to move, drag with the right button or two fingers to turn, and turn the wheel to zoom.";
     viewer::ColorMode colorMode = viewer::ColorMode::OWN;
     std::string cutWith;
     std::vector<viewer::Measurement> measurements;
     bool count = false;
+    std::string link;
+    bool printLink = false;
+    std::string image;
     std::string map = args.headless ? "" : OPEN_STREET_MAP.address;
     std::string terrain = args.headless ? "" : TERRAIN_TILES.address;
     // A page draws points as triangles, WebGPU's only way. A desktop run does with --triangles, for a picture to compare.
@@ -560,10 +716,15 @@ int main(int argc, char **argv)
     {
         count = count || std::strcmp(argv[i], "--count") == 0;
         triangles = triangles || std::strcmp(argv[i], "--triangles") == 0;
+        printLink = printLink || std::strcmp(argv[i], "--print-link") == 0;
         if (i + 1 < argc && std::strcmp(argv[i], "--map") == 0)
             map = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--terrain") == 0)
             terrain = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--link") == 0)
+            link = argv[++i];
+        else if (i + 1 < argc && std::strcmp(argv[i], "--image") == 0)
+            image = argv[++i];
         else if (i + 1 < argc && std::strcmp(argv[i], "--measure") == 0)
         {
             measurements.emplace_back();
@@ -648,13 +809,20 @@ int main(int argc, char **argv)
     {
         viewer::ScanReader reader(engine);
         if (!file.empty())
-            reader.open(file);
+            openSource(viewer, reader, file);
+        else
+            openShared(viewer, reader, viewer::readLink(address)); // the page's
+        if (!link.empty())
+        {
+            viewer.shared = viewer::readLink(link);
+            viewer.shared->scan.clear(); // on this file, wherever the link's is
+        }
         engine.setUiCallback([&viewer, &reader]()
                              { drawUi(viewer, reader); });
-        bool waiting = (args.waitForLoads || count) && !file.empty();
+        bool waiting = (args.waitForLoads || count || printLink || !image.empty()) && !reader.getPath().empty();
         bool printCount = false;
         double awaySeconds = 0.0;
-        while (waiting ? engine.running() : exampleRunning(engine, args))
+        while (waiting || viewer.image.isBusy() ? engine.running() : exampleRunning(engine, args))
         {
             viewer::addPageEvents(engine);
             engine.pollEvents();
@@ -664,8 +832,7 @@ int main(int argc, char **argv)
             {
                 if (events[i].type != rasm::InputEventType::FILE_DROP)
                     continue;
-                viewer.error.clear();
-                reader.open(events[i].path);
+                openSource(viewer, reader, events[i].path);
             }
             std::unique_ptr<viewer::Scan> scan;
             if (reader.update(scan, viewer.error))
@@ -675,8 +842,10 @@ int main(int argc, char **argv)
                 {
                     showScan(viewer, std::move(scan), colorMode, cutWith, measurements);
                     measurements.clear(); // their points are this scan's
+                    viewer.source = viewer.asked;
+                    failed = viewer.shared && !applyShared(viewer);
                 }
-                else
+                if (failed)
                     std::fprintf(stderr, "error: %s\n", viewer.error.c_str());
             }
             if (viewer.view)
@@ -726,7 +895,18 @@ int main(int argc, char **argv)
                 failed = true;
                 std::fprintf(stderr, "error: the map is not whole: %s%s\n", viewer.map->getProblem().c_str(), viewer.map->getGroundProblem().c_str());
             }
+            if (wasWaiting && !waiting && !failed && std::exchange(printLink, false))
+                std::printf("%s\n", viewer::writeLink(viewer::VIEWER_PAGE, getSharedView(viewer)).c_str());
+            if (wasWaiting && !waiting && !failed && !image.empty())
+                viewer.image.saveTo(image);
+            viewer.image.beginFrame(engine);
             engine.render(&view, 1);
+            viewer.image.endFrame(engine);
+        }
+        if (!image.empty() && viewer.image.hasFailed())
+        {
+            failed = true;
+            std::fprintf(stderr, "error: the image could not be written to %s\n", image.c_str());
         }
         engine.setUiCallback({});
     }

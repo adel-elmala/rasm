@@ -493,6 +493,7 @@ jobs:
           view rasm_viewer.png
           view rasm_viewer_intensity.png --color intensity
           view rasm_viewer_cut.png --cut box --measure 4197202.02,167707.55,4785842.38/4197182.59,168008.58,4785834.88 --measure 4197228.45,168105.64,4785813.00/4197208.94,168354.99,4785802.19/4197028.46,168344.41,4785965.71/4196998.28,168098.84,4785999.18 --count > build/web-inputs/rasm_viewer_cut.txt
+          view rasm_viewer_link.png --link "https://localhost/rasm_viewer.html#view=4197500.0,167700.0,4786100.0/4197003.2765,168002.53,4785999.786&color=height&box=4197003.9448,168000.1529,4786004.5415/255.9962,255.974,48.5591/20&plane=4197003.9448,168000.1529,4786004.5415/45,60,0&measure=4197202.02,167707.55,4785842.38/4197182.59,168008.58,4785834.88"
           kill $!
           cp build/viewer-cache/rasm-viewer/sorted/*.laz build/web-inputs/scan.copc.laz
 
@@ -624,13 +625,14 @@ jobs:
             python3 tools/web_test.py --example $example --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$example.png --out build/web-test/$example
           done
 
-      - name: Open a scan in the viewer's page, from an address and as a file
+      - name: Open a scan in the viewer's page, from an address, as a file and by a link
         if: ${{ !cancelled() }}
         run: |
           view() { python3 tools/web_test.py --example rasm_viewer --lavapipe --timeout 600 --page build/site/live --pack build/site/live/shaders.wgsl.rpak --reference build/web-inputs/$1 --out build/web-test/$2 "${@:3}"; }
           view rasm_viewer.png viewer --scan build/web-inputs/scan.copc.laz
           view rasm_viewer_intensity.png viewer-pick --scan build/web-inputs/scan.las --pick --color intensity
           view rasm_viewer_cut.png viewer-cut --scan build/web-inputs/scan.copc.laz --cut box --measure 4197202.02,167707.55,4785842.38/4197182.59,168008.58,4785834.88 --measure 4197228.45,168105.64,4785813.00/4197208.94,168354.99,4785802.19/4197028.46,168344.41,4785965.71/4196998.28,168098.84,4785999.18 --count
+          view rasm_viewer_link.png viewer-link --scan build/web-inputs/scan.copc.laz --link "view=4197500.0,167700.0,4786100.0/4197003.2765,168002.53,4785999.786&color=height&box=4197003.9448,168000.1529,4786004.5415/255.9962,255.974,48.5591/20&plane=4197003.9448,168000.1529,4786004.5415/45,60,0&measure=4197202.02,167707.55,4785842.38/4197182.59,168008.58,4785834.88"
 
       - name: Draw the page in Chrome with Asyncify
         if: ${{ !cancelled() }}

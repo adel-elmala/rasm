@@ -44,8 +44,8 @@ CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "googl
           r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 
 # The top left of the viewer's picture, which is not compared: its panel has other words, and one line more, in a page.
-PANEL = (330, 360)
-OPEN_PANEL = (330, 800)  # with the results of --measure or --count
+PANEL = (330, 420)
+OPEN_PANEL = (330, 800)  # with the results of --measure, --link or --count
 
 # Before the page's script: WebGPU's errors, and the console's text.
 HEAD = """<script>
@@ -260,6 +260,7 @@ def main():
     parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
     parser.add_argument("--cut", choices=["box", "plane"], help="for rasm_viewer: cut the scan with this")
     parser.add_argument("--measure", action="append", help="for rasm_viewer: measure between these points, x,y,z/x,y,z. More than once for more")
+    parser.add_argument("--link", help="for rasm_viewer, without --pick: open the page as a link to the scan, with this view after its address: view=x,y,z/x,y,z&color=height")
     parser.add_argument("--count", action="store_true", help="for rasm_viewer: count the points by class, and compare the numbers with the native program's: its output, "
                                                              "or beside --reference a .txt with it")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
@@ -282,8 +283,10 @@ def main():
     args.max_pixels = (1.5 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
     if viewer != (args.scan is not None):
         sys.exit("rasm_viewer needs --scan, and only it takes one.")
-    if (args.color or args.cut or args.measure or args.count) and not viewer:
-        sys.exit("Only rasm_viewer takes --color, --cut, --measure and --count.")
+    if (args.color or args.cut or args.measure or args.count or args.link) and not viewer:
+        sys.exit("Only rasm_viewer takes --color, --cut, --measure, --link and --count.")
+    if args.link and args.pick:
+        sys.exit("--link names the scan by its address: leave out --pick.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
@@ -303,11 +306,15 @@ def main():
         if args.count:
             flags.append("--count")
     server.arguments = [*flags, "--out", "/frame.png"]
-    server.script = ""
+    server.script = link = ""
     if viewer:
         server.files.update({file.name: file for file in args.page.glob("rasm_viewer_reader.*")})
         server.files[f"scan/{args.scan.name}"] = args.scan
-        server.arguments.insert(0, args.scan.name if args.pick else f"http://localhost:{server.server_address[1]}/scan/{args.scan.name}")
+        address = f"http://localhost:{server.server_address[1]}/scan/{args.scan.name}"
+        if args.link:
+            link = f"#scan={address}&{args.link}"
+        else:
+            server.arguments.insert(0, args.scan.name if args.pick else address)
         server.script = PICK.replace("NAME", args.scan.name) if args.pick else ""
     server.results, server.done = {}, threading.Event()
     if f"{args.example}.html" not in server.files or not server.files["shaders.wgsl.rpak"].is_file():
@@ -317,6 +324,7 @@ def main():
     if reference is None:
         reference = args.out / "native.png"
         program = [str(ROOT / "build" / args.preset / "apps/viewer/rasm_viewer"), str(args.scan.resolve()), "--triangles"] if viewer else [str(examples / args.example)]
+        program += ["--link", f"https://localhost/rasm_viewer.html{link}"] if link else []
         output = subprocess.run([*program, "--backend", "webgpu", *flags, "--out", str(reference)], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
         reference.with_suffix(".txt").write_text(output, encoding="utf-8")
 
@@ -324,7 +332,7 @@ def main():
     if args.lavapipe:
         options += ["--enable-features=Vulkan", "--use-vulkan=native", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, open(args.out / "chrome.log", "wb") as log:
-        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *options, f"http://localhost:{server.server_address[1]}/{args.example}.html"],
+        chrome = subprocess.Popen([find_chrome(args.chrome), f"--user-data-dir={profile}", *options, f"http://localhost:{server.server_address[1]}/{args.example}.html{link}"],
                                   stdout=log, stderr=log, env=os.environ)
         try:
             end = time.monotonic() + args.timeout
@@ -362,7 +370,7 @@ def main():
         if path not in server.results:
             continue
         (args.out / name).write_bytes(server.results[path])
-        percent, largest = compare(read_png(server.results[path]), native, args.threshold, (OPEN_PANEL if args.measure or args.count else PANEL) if viewer else (0, 0))
+        percent, largest = compare(read_png(server.results[path]), native, args.threshold, (OPEN_PANEL if args.measure or args.link or args.count else PANEL) if viewer else (0, 0))
         print(f"{name}, frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
         if percent > args.max_pixels:
             problems.append(f"{name} differs from the native program's frame (compare it in {args.out} with {reference})")

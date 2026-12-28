@@ -1,6 +1,7 @@
 #include "page.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <emscripten/em_js.h>
 #include <string>
@@ -10,7 +11,9 @@ EM_JS(void, listenToPage, (), { Module.viewer.listen(); });
 EM_JS(void, choosePageFile, (), { Module.viewer.choose(); });
 EM_JS(void, openPageLink, (const char* url), { window.open(UTF8ToString(url), "_blank", "noopener"); });
 EM_JS(void, setPageTyping, (int typing), { Module.viewer.typing = typing !== 0; });
-EM_JS(int, getScanAddress, (char* text, int size), { return stringToUTF8(new URLSearchParams(location.search).get("scan") ?? "", text, size); });
+EM_JS(char*, getAddressText, (int whole), { return stringToNewUTF8(whole ? location.href : location.origin + location.pathname); });
+EM_JS(void, copyPageText, (const char* text), { Module.viewer.copy(UTF8ToString(text)); });
+EM_JS(void, downloadPageFile, (const char* path, const char* name), { Module.viewer.download(FS.readFile(UTF8ToString(path)), UTF8ToString(name)); });
 // The next event: its text is a key's name or a file's, out has down, KEY_MOD_* and the character. 0 without one, else 1 for
 // a key, 2 for a character and 3 for a file.
 EM_JS(int, takePageEvent, (int* out, char* text, int size), {
@@ -62,14 +65,24 @@ namespace viewer
             }
             return rasm::Key::NONE;
         }
+
+        std::string takeText(char *text)
+        {
+            std::string taken = text;
+            std::free(text);
+            return taken;
+        }
     }
 
     std::string startPage()
     {
         listenToPage();
-        char address[2048];
-        getScanAddress(address, sizeof(address));
-        return address;
+        return takeText(getAddressText(1));
+    }
+
+    std::string getPageAddress()
+    {
+        return takeText(getAddressText(0));
     }
 
     void addPageEvents(rasm::Engine &engine)
@@ -97,5 +110,15 @@ namespace viewer
     void openLink(const char *url)
     {
         openPageLink(url);
+    }
+
+    void copyText(const char *text)
+    {
+        copyPageText(text);
+    }
+
+    void downloadFile(const char *path, const char *name)
+    {
+        downloadPageFile(path, name);
     }
 }
