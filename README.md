@@ -156,7 +156,7 @@ cmake --install build/x64-release --prefix <install-dir>
 ```
 
 ```cmake
-find_package(rasm 0.2 CONFIG REQUIRED)            # or: find_package(rasm 0.2 CONFIG REQUIRED COMPONENTS renderer)
+find_package(rasm 0.3 CONFIG REQUIRED)            # or: find_package(rasm 0.3 CONFIG REQUIRED COMPONENTS renderer)
 target_link_libraries(my_app PRIVATE rasm::rasm)   # or: rasm::renderer
 ```
 
@@ -256,7 +256,7 @@ The [development plan](docs/development_plan.md) holds what comes next:
 | 12. CAD | Section planes, part outlines, hidden-line drawings |
 | Along the way | Better guides: worked examples, labs with tasks, questions to check yourself |
 
-Version 0.2.0 is the latest release, the first with all four backends, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
+Version 0.3.0 is the latest release, the first with the point cloud viewer and the browser version, and the [changelog](CHANGELOG.md) lists what it contains and what `main` has added since.
 
 Known issues and design limits are tracked in [`docs/code_review.md`](docs/code_review.md).
 
