@@ -446,6 +446,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     return TO_OUTPUT(getDebugColor(pc.scene, model, input.worldPosition, getSurfaceNormal(input.worldNormal, input.worldPosition, isBackFace(input.handedness, isFrontFace)),
                                    input.worldTangent, input.uv0, input.uv1, input.uv2, input.clipPosition.xy, isBackFace(input.handedness, isFrontFace), input.lod, input.meshlet));
 #else
+#if !defined(RASM_PLAIN)
     if ((*model).materialId == MaterialId.VECTOR)
     {
         VectorData style = (*model).vector;
@@ -466,6 +467,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
         float2 uv = getTextureUV(model, TRANSFORM_BASE_COLOR, metallicRoughness.baseColorTextureCoordinate, input.uv0, input.uv1, input.uv2);
         return TO_OUTPUT(toTarget(shadeUnlit(metallicRoughness, uv, input.color), coverage));
     }
+#endif
 
     Material material = (*model).material;
 
@@ -475,6 +477,15 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
     info.vTangent               = input.worldTangent;
     info.cameraPosition         = float3(0.0);  // render space: the camera is at the origin
     info.backFace               = isBackFace(input.handedness, isFrontFace);
+#if defined(RASM_PLAIN)
+    // The opaque draws of plain materials (isPlain in gpuScene.cpp): PBR, one UV set, no texture transform. Without the
+    // code for the rest the shader keeps fewer registers, which a test at run time does not gain (P60).
+    info.baseColorUV            = input.uv0;
+    info.metallicRoughnessUV    = input.uv0;
+    info.normalUV               = input.uv0;
+    info.occlusionUV            = input.uv0;
+    info.emissiveUV             = input.uv0;
+#else
     // Each texture samples the UV set the glTF material asked for, through its KHR_texture_transform: one branch for
     // all five, uniform over the draw.
     info.baseColorUV            = selectUV(material.metallicRoughness.baseColorTextureCoordinate, input.uv0, input.uv1, input.uv2);
@@ -491,6 +502,7 @@ float4 fragMain(VSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_TARGET
         info.occlusionUV            = applyTextureTransform((*model).textureTransforms[TRANSFORM_OCCLUSION], info.occlusionUV);
         info.emissiveUV             = applyTextureTransform((*model).textureTransforms[TRANSFORM_EMISSIVE], info.emissiveUV);
     }
+#endif
     info.vertexColor            = input.color;
     info.pixel                  = input.clipPosition.xy;
 #if defined(RASM_DECALS)

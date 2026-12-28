@@ -397,6 +397,16 @@ namespace rasm
             return static_cast<uint32_t>(alphaMode) * gfx::MAX_DRAW_RUNS + static_cast<uint32_t>(cullMode);
         }
 
+        // A material that uses only what rasm.slang keeps with RASM_PLAIN: PBR, each texture on the first UV set, no
+        // texture transform.
+        bool isPlain(const Material &material)
+        {
+            bool plain = material.type == MaterialType::PBR;
+            for (uint32_t slot = 0; slot < static_cast<uint32_t>(PbrSlot::COUNT); ++slot)
+                plain = plain && material.texCoords[slot] == 0 && isIdentity(material.textureTransforms[slot]);
+            return plain;
+        }
+
         // How a material's BLEND draws are drawn. A GLYPHS material's glyphs cannot be sorted, so they are weighted, and a
         // VECTOR material's layers keep their drawOrder, so they are sorted. Weighted and additive draws blend their
         // targets differently (independentBlend): without it they are sorted.
@@ -638,6 +648,7 @@ namespace rasm
         gpuScene->instanceCullModes.assign(config.maxInstances, CullMode::NONE);
         gpuScene->instanceAlphaModes.assign(config.maxInstances, AlphaMode::NONE);
         gpuScene->instanceBlendMethods.assign(config.maxInstances, BlendMethod::SORTED);
+        gpuScene->instancePlain.assign(config.maxInstances, 0);
         gpuScene->instancePoints.assign(config.maxInstances, 0);
         // A word of meshlet visibility bits per instance row on average: 32 meshlets. Each view with occlusion culling
         // has this many words (createSceneView); a row that finds none left has no bits, and is only culled less.
@@ -777,6 +788,7 @@ namespace rasm
                         gpuScene->instanceAlphaModes[firstRow + r] = AlphaMode::NONE;
                         gpuScene->instanceBlendMethods[firstRow + r] = BlendMethod::SORTED;
                         gpuScene->instancePoints[firstRow + r] = 0;
+                        gpuScene->instancePlain[firstRow + r] = 0;
                         // The bits of the LOD with the most meshlets, so every LOD's fit.
                         gpuScene->instanceMeshlets[firstRow + r] = mesh.subMeshes[r].geometry.maxLodMeshlets;
                         gpuScene->instanceLodCounts[firstRow + r] = static_cast<uint8_t>(std::clamp(mesh.subMeshes[r].geometry.lodCount, 1u, MAX_MESH_LODS));
@@ -959,7 +971,9 @@ namespace rasm
                 spdlog::warn("This GPU has no independentBlend feature: weighted and additive materials are drawn sorted.");
                 gpuScene->blendMethodLogged = true;
             }
-            changed = changed || storedCullMode != wantedCullMode || storedAlphaMode != material.alphaMode || storedPoints != points || storedBlendMethod != blendMethod;
+            uint8_t &storedPlain = gpuScene->instancePlain[state.firstInstance + i];
+            const auto plain = static_cast<uint8_t>(isPlain(material));
+            changed = changed || storedCullMode != wantedCullMode || storedAlphaMode != material.alphaMode || storedPoints != points || storedBlendMethod != blendMethod || storedPlain != plain;
             // Tier B draws a draw slot's instances with its material's textures, so a new material moves the draw to another slot.
             uint32_t &storedMaterial = gpuScene->instanceMaterials[state.firstInstance + i];
             changed = changed || (ctx.bindsPassTextures() && storedMaterial != static_cast<uint32_t>(material.handle.index));
@@ -968,6 +982,7 @@ namespace rasm
             storedAlphaMode = material.alphaMode;
             storedPoints = points;
             storedBlendMethod = blendMethod;
+            storedPlain = plain;
         }
 
         // An entity that waits for textures is in no draw list yet.
@@ -1205,6 +1220,7 @@ namespace rasm
                 drawList.runs.push_back({.alphaMode = alphaMode, .cullMode = cullMode, .points = pointDraw, .blendMethod = blendMethod, .first = i, .count = 0});
             DrawRun &run = drawList.runs.back();
             ++run.count;
+            run.plain = run.plain && gpuScene->instancePlain[drawList.draws[i].firstInstance] != 0;
             // What the run's draws could take as meshlets, at most: prepareSceneView sizes the meshlet draws by it.
             const uint32_t meshlets = gpuScene->instanceMeshlets[drawList.draws[i].firstInstance];
             if (meshlets > 0)
@@ -2043,6 +2059,12 @@ namespace rasm
                 return;
             }
         }
+        // The opaque runs of plain materials alone (DrawRun::plain): a shader without the rest is faster (P60). One that
+        // cannot be made leaves them to the complete pipeline.
+        const bool hasPlain = std::any_of(drawList.runs.begin(), drawList.runs.end(), [](const DrawRun &run)
+                                          { return run.plain && !run.points && run.alphaMode == AlphaMode::NONE; });
+        if (!view.depthOnly && hasPlain && !shaded.plainPipeline.isValid())
+            shaded.plainPipeline = createScenePipeline("rasmPlain", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE), view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
         if (view.depthOnly && !gpuScene->depthPipeline.isValid())
         {
             gpuScene->depthPipeline = createScenePipeline("shadow", "passes/shadow.slang", "", view.renderTarget, "vertMain", "fragMain", BlendMode::NONE, true);
@@ -3015,6 +3037,8 @@ namespace rasm
                 (run.points && (view.depthOnly || !shaded.pointPipeline.isValid())))
                 continue;
             PipelineHandle pipeline = view.depthOnly ? gpuScene->depthPipeline : (view.decals ? shaded.decals.pipeline : shaded.pipeline);
+            if (run.plain && !view.depthOnly && !view.decals && shaded.plainPipeline.isValid())
+                pipeline = shaded.plainPipeline;
             if (run.alphaMode != AlphaMode::NONE)
                 pipeline = view.depthOnly ? gpuScene->depthMaskPipeline : (view.decals ? shaded.decals.maskPipeline : shaded.maskPipeline);
             if (view.debugView != DebugView::NONE)
@@ -3047,6 +3071,8 @@ namespace rasm
             {
                 const bool mask = run.alphaMode != AlphaMode::NONE;
                 PipelineHandle meshPipeline = mask ? shaded.meshMaskPipeline : shaded.meshPipeline;
+                if (run.plain && !mask && shaded.plainMeshPipeline.isValid())
+                    meshPipeline = shaded.plainMeshPipeline;
                 if (view.decals)
                     meshPipeline = mask ? shaded.decals.meshMaskPipeline : shaded.decals.meshPipeline;
                 if (view.depthOnly)
@@ -3118,6 +3144,9 @@ namespace rasm
             if ((opaque && !opaquePipeline.isValid() && !pending) || (mask && !maskPipeline.isValid() && !maskPending))
                 spdlog::error("Failed to create the mesh shader pipelines; meshlets are drawn by vertex pulling, or whole with MeshletPath::AUTO or no draw count.");
         }
+        // The plain runs' (prepareSceneView made their vertex pipeline). One that cannot be made leaves them to the complete one.
+        if (opaque && !debugVariant && !view.decals && shaded.plainPipeline.isValid() && !shaded.plainMeshPipeline.isValid())
+            shaded.plainMeshPipeline = createMeshScenePipeline("rasmPlainMesh", "passes/rasm.slang", getSurfaceDefines(ctx, view) + std::string(PLAIN_DEFINE), view.renderTarget, "meshMain", "fragMain", BlendMode::NONE, true);
         return (!opaque || opaquePipeline.isValid()) && (!mask || maskPipeline.isValid());
     }
 
