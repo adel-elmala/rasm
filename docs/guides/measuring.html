@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Measuring in a Scan · RASM</title>
+<meta name="description" content="How a tool measures in a point cloud: from a click to a scanned point, why the GPU's position is a little rounded, straight and horizontal distances and heights, the shoelace sum for the area of land, the same sum in 3D for a roof or a wall, outlines that cross themselves, and grid lengths against ground lengths. Then how RASM's scan viewer does it.">
+<meta name="rasm-sources" content="apps/viewer/measure.h apps/viewer/measure.cpp apps/viewer/measureControls.h apps/viewer/measureControls.cpp apps/viewer/scanView.h apps/viewer/scanView.cpp apps/viewer/nodeReader.h apps/viewer/nodeReader.cpp apps/viewer/web/nodeReader.cpp apps/viewer/scan.cpp apps/viewer/coordinateSystem.h apps/viewer/coordinateSystem.cpp apps/viewer/main.cpp include/rasm/picking.h src/scene/pointCloud.cpp">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="../assets/sync.js"></script>
+<script defer src="../assets/site.js"></script>
+<script defer src="../assets/lab.js"></script>
+<script defer src="../assets/labs/measuring.js"></script>
+</head>
+<body data-root="../" data-page="guides/measuring.html">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah"     viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+    <marker id="ah-cpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head cpu"/></marker>
+    <marker id="ah-gpu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head gpu"/></marker>
+    <marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head mem"/></marker>
+    <marker id="ah-ok"  viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ok"/></marker>
+    <marker id="ah-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head bad"/></marker>
+    <marker id="ah-light" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head light"/></marker>
+    <marker id="ah-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head hot"/></marker>
+  </defs>
+</svg>
+
+<div class="layout">
+<nav id="sidebar"></nav>
+<main>
+
+<p class="eyebrow">Drawing</p>
+<h1>Measuring in a scan</h1>
+<p class="lead">A scan is made of measured places. So you can ask it real questions: how wide is this road, how high is that wall, how large is the roof? The user clicks, and a number appears. This page follows the number from the click to the answer, and shows where it can go wrong. The <a href="#in-rasm">last part</a> shows how RASM's scan viewer does it.</p>
+
+<div class="before">
+  <p><b>This page answers</b> How does a tool turn clicks on a point cloud into a distance, a height and an area that you can trust?</p>
+  <p><b>Read first</b> <a href="picking.html">Picking</a> (what is under a pixel) and <a href="point-clouds.html">Point clouds</a> (what a scan is, and how the GPU stores it). For the last idea, <a href="map-projections.html">Map projections</a>.</p>
+</div>
+
+<div class="tldr">
+  <h3>In short</h3>
+  <ul>
+    <li>A click finds the scanned point <b>nearest to the pointer</b>, in a small square of pixels.</li>
+    <li>The GPU keeps positions <b>a little rounded</b>. Use its answer to find the point, then take the position from the file.</li>
+    <li>A distance is three numbers: <b>straight</b>, <b>horizontal</b> and <b>height</b>. The last two need to know which way is up.</li>
+    <li>An area is a sum of <b>cross products</b>, one for each side of the outline. Half its length is the area along the slope. Half its part up is the area from above.</li>
+    <li>If the outline <b>crosses itself</b>, parts of the sum cancel. Say so, and show no number.</li>
+    <li>Coordinates on a map are a little stretched. In most systems you can ignore it. In <b>Web Mercator</b> you cannot.</li>
+  </ul>
+</div>
+
+<h2 id="problem"><span class="n">1</span>The problem: a picture has no lengths</h2>
+
+<p>Look at the two clicks on the left. They are close together in the picture. The view from the side shows what they are.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 256" role="img" aria-label="Left: a picture of a house with a tree behind it. Click 1 is on the edge of the roof and click 2 just above it, on the tree. Right: the same scene from the side. The rays of the two clicks start at the camera and are close together. The first ends at the roof, 11 metres away. The second passes over the roof and ends at the tree, 28 metres away.">
+    <text x="170" y="22" class="mid title">What the user sees</text>
+    <rect x="20" y="36" width="300" height="190" class="zone"/>
+    <circle cx="190" cy="92" r="42" class="gpu"/>
+    <rect x="70" y="118" width="200" height="86" class="box"/>
+    <rect x="106" y="148" width="34" height="56" class="paper"/><rect x="190" y="144" width="44" height="30" class="paper"/>
+    <line x1="20" y1="204" x2="320" y2="204" class="surface"/>
+    <circle cx="182" cy="118" r="6" class="accent"/><text x="164" y="136" class="title halo t-hot">1</text>
+    <circle cx="190" cy="98" r="6" class="accent"/><text x="202" y="96" class="title halo t-hot">2</text>
+    <text x="170" y="246" class="mid small">the two clicks: 20 pixels apart</text>
+
+    <line x1="350" y1="10" x2="350" y2="246" class="dashed"/>
+
+    <text x="555" y="22" class="mid title">The same from the side</text>
+    <line x1="380" y1="220" x2="750" y2="220" class="surface"/>
+    <rect x="520" y="130" width="60" height="90" class="box"/>
+    <path d="M710,220V84" class="arrow thick"/><circle cx="710" cy="72" r="32" class="gpu"/>
+    <line x1="420" y1="170" x2="516" y2="132" class="arrow hot"/>
+    <line x1="420" y1="170" x2="676" y2="72" class="arrow hot"/>
+    <circle cx="420" cy="170" r="8" class="cpu"/><text x="420" y="196" class="mid small t-cpu">camera</text>
+    <circle cx="520" cy="130" r="6" class="accent"/><text x="526" y="150" class="title t-hot">1</text>
+    <circle cx="680" cy="70" r="6" class="accent"/><text x="690" y="75" class="title t-hot">2</text>
+    <line x1="529" y1="127" x2="671" y2="75" class="arrow ok thick"/>
+    <text x="624" y="126" class="mid t-ok">17 m</text>
+    <text x="555" y="246" class="mid small">the two places: 17 m apart</text>
+  </svg>
+  <figcaption>A pixel is a direction, not a place. To measure, each click must first become a point with x, y and z.</figcaption>
+</figure>
+
+<h2 id="click"><span class="n">2</span>From a click to a point</h2>
+
+<p>The renderer can say which object a pixel shows, and where it is. That is <a href="picking.html">picking</a>. But a scan is not a closed surface: between its points is nothing. So one pixel is not enough.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A magnified picture of a few scanned points as small squares. The pointer is in the gap between them.">
+      <path class="grid" d="M0,10H240M0,30H240M0,50H240M0,70H240M0,90H240M0,110H240M20,0V130M40,0V130M60,0V130M80,0V130M100,0V130M120,0V130M140,0V130M160,0V130M180,0V130M200,0V130M220,0V130"/>
+      <rect x="20" y="30" width="20" height="20" class="gpu"/><rect x="80" y="10" width="20" height="20" class="gpu"/><rect x="160" y="30" width="20" height="20" class="gpu"/><rect x="60" y="90" width="20" height="20" class="gpu"/><rect x="140" y="90" width="20" height="20" class="gpu"/><rect x="200" y="70" width="20" height="20" class="gpu"/>
+      <polygon points="114,60 114,84 120,78 125,89 130,87 125,76 133,76" class="hot"/>
+    </svg>
+    <h4>The pixel is empty</h4>
+    <p>The user points at a wall, but the pointer is in a gap between two points.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same picture with a square around the pointer. Three points are in it. The nearest one to the pointer is marked.">
+      <path class="grid" d="M0,10H240M0,30H240M0,50H240M0,70H240M0,90H240M0,110H240M20,0V130M40,0V130M60,0V130M80,0V130M100,0V130M120,0V130M140,0V130M160,0V130M180,0V130M200,0V130M220,0V130"/>
+      <rect x="60" y="10" width="108" height="108" class="ok o-50"/>
+      <rect x="20" y="30" width="20" height="20" class="gpu"/><rect x="80" y="10" width="20" height="20" class="gpu"/><rect x="160" y="30" width="20" height="20" class="gpu"/><rect x="60" y="90" width="20" height="20" class="gpu"/><rect x="200" y="70" width="20" height="20" class="gpu"/>
+      <rect x="140" y="90" width="20" height="20" class="accent"/>
+      <line x1="114" y1="62" x2="146" y2="94" class="arrow hot" marker-end="url(#ah-hot)"/>
+      <circle cx="114" cy="62" r="4" class="accent"/>
+    </svg>
+    <h4>Search a small square</h4>
+    <p>Ask for all points in a square around the pointer. Take the one whose pixel is nearest to it.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The pointer beside the scan. The square around it holds no point, so there is no answer.">
+      <path class="grid" d="M0,10H240M0,30H240M0,50H240M0,70H240M0,90H240M0,110H240M20,0V130M40,0V130M60,0V130M80,0V130M100,0V130M120,0V130M140,0V130M160,0V130M180,0V130M200,0V130M220,0V130"/>
+      <rect x="110" y="16" width="108" height="100" class="ghost"/>
+      <rect x="20" y="30" width="20" height="20" class="gpu"/><rect x="60" y="10" width="20" height="20" class="gpu"/><rect x="40" y="70" width="20" height="20" class="gpu"/><rect x="80" y="90" width="20" height="20" class="gpu"/>
+      <circle cx="164" cy="66" r="4" class="accent"/>
+      <text x="164" y="48" class="mid small halo">no point here</text>
+    </svg>
+    <h4>No point, no answer</h4>
+    <p>Beside the scan the click does nothing. That is better than a guess.</p>
+  </div>
+</div>
+
+<p>"Nearest" means nearest in the picture, not nearest to the camera. So show the user which point it is before the click: draw a dot on it while the pointer moves.</p>
+
+<h2 id="rounding"><span class="n">3</span>The GPU's position is a little rounded</h2>
+
+<p>A scan has many millions of points, so the GPU stores them small. Points near each other share a box, and each point keeps only 16 bits per axis: a number from 0 to 65 535 that counts <b>steps</b> across the box (<a href="point-clouds.html#storage">Storage</a>). A point between two steps moves to the nearer one.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="Left: a box of 40 kilometres with a very small square marked in it. Right: that square enlarged. Lines 0.61 metres apart are the steps. The point of the file lies between them, and an arrow shows it moving to the nearest crossing of two lines.">
+    <text x="120" y="24" class="mid title">A part of the scan</text>
+    <rect x="30" y="38" width="180" height="180" class="mem"/>
+    <text x="120" y="110" class="mid">65 535 steps</text><text x="120" y="128" class="mid">on each axis</text>
+    <line x1="30" y1="232" x2="210" y2="232" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="120" y="248" class="mid small">40 km</text>
+    <rect x="172" y="66" width="8" height="8" class="accent"/>
+    <path d="M180,66L300,20M180,74L300,226" class="dashed"/>
+
+    <rect x="300" y="20" width="270" height="206" class="paper"/>
+    <path class="grid" d="M326,20V226M436,20V226M546,20V226M300,56H570M300,166H570"/>
+    <line x1="395" y1="100" x2="428" y2="64" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+    <circle cx="390" cy="105" r="7" class="ok"/><text x="380" y="126" class="end small t-ok">in the file</text>
+    <rect x="429" y="49" width="14" height="14" class="bad"/><text x="450" y="48" class="small t-bad">on the GPU</text>
+    <line x1="438" y1="192" x2="544" y2="192" class="arrow" marker-start="url(#ah)" marker-end="url(#ah)"/><text x="491" y="210" class="mid">0.61 m</text>
+    <text x="592" y="80" class="title">One step:</text>
+    <text x="592" y="98" class="small">40 km / 65 535 = 0.61 m</text>
+    <text x="592" y="132" class="title">Largest error:</text>
+    <text x="592" y="150" class="small">half a step on each axis</text>
+  </svg>
+  <figcaption>On the screen nobody sees this. The box fills the window, so half a step is far less than a pixel. In a measurement you do see it.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">step = size of the box / 65 535</p>
+  <p class="eq">error ≤ step / 2, on each axis</p>
+</div>
+
+<div class="stats">
+  <div><b>0.24 mm</b><span>error in a box of 32 m</span><small>32 m / 65 535 / 2</small></div>
+  <div><b>7.6 mm</b><span>error in a box of 1 km</span><small>1 km / 65 535 / 2</small></div>
+  <div><b>31 cm</b><span>error in a box of 40 km</span><small>40 km / 65 535 / 2</small></div>
+</div>
+
+<p>A large scan is cut into parts of many sizes (<a href="point-octree.html">Streaming point clouds</a>). Near the camera the parts are small. From far away you see, and click, the points of the largest parts. So the same click can be good to a millimetre or to a third of a metre.</p>
+
+<div class="legend">
+  <span><i class="ok"></i>the distance in the file</span>
+  <span><i class="bad"></i>the rounded positions on the GPU, and their distance</span>
+</div>
+
+<figure class="lab" data-lab="measure-rounding" data-title="Two points and their rounded copies">
+  <figcaption>Drag A and B, the orange dots, slowly. The red squares stay, then jump to the next step. Then choose a smaller box.</figcaption>
+</figure>
+
+<h3>The repair: ask the file</h3>
+
+<p>The GPU's answer is good enough to <i>find</i> the point, and not good enough to <i>measure</i> with. So use it for the first job only:</p>
+
+<ol class="flow">
+  <li class="gpu"><b>The pick</b><span>which part of the scan, and a rounded position</span></li>
+  <li class="mem"><b>The file</b><span>read that one part again</span></li>
+  <li class="cpu"><b>Search</b><span>its point nearest to the rounded position</span></li>
+  <li class="cpu"><b>Measure</b><span>with the position from the file</span></li>
+</ol>
+
+<p>Could the search find a neighbour instead? Only if two points are closer together than a step. Then the wrong one is less than a step or two away. In practice a large part keeps only a few points far from each other: their gaps are hundreds of steps.</p>
+
+<h2 id="distance"><span class="n">4</span>One distance, three numbers</h2>
+
+<p>You stand on a street and click the foot of a lamp and the top of a wall. "How far?" has three good answers.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 250" role="img" aria-label="A right triangle between a point p on the ground and a point q higher up. The long side is the straight distance, 13 metres. The lower side is the horizontal distance, 12 metres. The upright side is the height, 5 metres.">
+    <line x1="30" y1="200" x2="470" y2="200" class="surface"/>
+    <rect x="394" y="70" width="56" height="130" class="box"/>
+    <line x1="88" y1="197" x2="386" y2="73" class="arrow hot thick"/>
+    <line x1="88" y1="216" x2="394" y2="216" class="arrow cpu" marker-start="url(#ah-cpu)" marker-end="url(#ah-cpu)"/>
+    <line x1="378" y1="196" x2="378" y2="84" class="arrow gpu" marker-start="url(#ah-gpu)" marker-end="url(#ah-gpu)"/>
+    <circle cx="82" cy="200" r="7" class="accent"/><text x="66" y="188" class="end title">p</text>
+    <circle cx="394" cy="70" r="7" class="accent"/><text x="394" y="54" class="mid title">q</text>
+    <text x="186" y="116" class="mid title halo t-hot">straight: 13 m</text>
+    <text x="240" y="238" class="mid title t-cpu">horizontal: 12 m</text>
+    <text x="368" y="146" class="end title halo t-gpu">height: 5 m</text>
+    <text x="500" y="66" class="title t-hot">Straight</text><text x="500" y="82" class="small">the cable from p to q</text>
+    <text x="500" y="122" class="title t-cpu">Horizontal</text><text x="500" y="138" class="small">the same on a map or a plan</text>
+    <text x="500" y="178" class="title t-gpu">Height</text><text x="500" y="194" class="small">how much higher q is than p.</text><text x="500" y="210" class="small">Below 0 when q is lower.</text>
+  </svg>
+  <figcaption>All three come from one arrow, from p to q.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">d = q − p = (east, north, up)</p>
+  <p class="eq">straight = √(east² + north² + up²)</p>
+  <p class="eq">horizontal = √(east² + north²)</p>
+  <p class="eq">height = up</p>
+</div>
+
+<h3 id="up">Which way is up?</h3>
+
+<p>The straight distance needs no direction. The other two do, and the file decides.</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="A flat map as a tilted sheet with x to the east and y to the north. z points straight up everywhere: three parallel arrows.">
+      <polygon points="30,120 230,120 290,76 90,76" class="ok"/>
+      <line x1="70" y1="108" x2="70" y2="46" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="160" y1="98" x2="160" y2="36" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="250" y1="88" x2="250" y2="26" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <text x="20" y="24" class="small t-gpu">up = z, everywhere</text>
+      <text x="130" y="135" class="mid small">x: east</text><text x="272" y="112" class="small">y: north</text>
+    </svg>
+    <h4>A scan on a map</h4>
+    <p>In a map system, such as UTM, x and y are the map and z is the height. The arrow's three numbers are already east, north and up.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="The Earth as a circle with its center and axes. At three places on it an arrow points straight away from the ground, each in another direction.">
+      <circle cx="160" cy="96" r="58" class="ok"/>
+      <path d="M160,96H240M160,96V20" class="arrow"/><text x="246" y="100" class="small">x</text><text x="152" y="22" class="end small">z</text>
+      <circle cx="160" cy="96" r="4" class="solid"/>
+      <line x1="201" y1="55" x2="228" y2="28" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="109" y1="68" x2="76" y2="50" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <line x1="216" y1="82" x2="254" y2="73" class="arrow gpu thick" marker-end="url(#ah-gpu)"/>
+      <text x="234" y="30" class="small t-gpu">up here</text><text x="70" y="44" class="end small t-gpu">up there</text>
+    </svg>
+    <h4>A scan around the Earth's center</h4>
+    <p>In an <a href="map-projections.html#centered">Earth-centered</a> file z is not the height. Up is the direction straight away from the ellipsoid, and it changes from place to place.</p>
+  </div>
+</div>
+
+<p>For the second kind, make three arrows of length 1 at the place: east, north and up. A dot product with each one gives the three numbers.</p>
+
+<div class="formula">
+  <p class="eq">up = (cos φ · cos λ, cos φ · sin λ, sin φ)</p>
+  <p class="eq">east = (−sin λ, cos λ, 0)</p>
+  <p class="eq">north = up × east</p>
+  <dl>
+    <dt>λ, φ</dt><dd>longitude and latitude of the place. Take the middle between the two points: then two points of the same height over the ellipsoid get the height 0.</dd>
+  </dl>
+</div>
+
+<div class="callout warn">
+  <strong>Two units in one file</strong>
+  <p>Some files have x and y in feet and z in metres. Bring the height to the unit of x and y <b>before</b> the straight distance or an area. With feet for x and y and a height of 5 m, the 5 must first become 16.4 ft.</p>
+</div>
+
+<h2 id="land"><span class="n">5</span>The area of land: the shoelace sum</h2>
+
+<p>Now the user clicks the corners of a field, in order. Seen from above it is a flat shape with any number of sides. Look at it from one fixed point O. Each side makes a triangle with O.</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A field with four corners and the point O below on the left. The two far sides each make a green triangle with O.">
+      <polygon points="20,118 200,84 180,26" class="ok"/><polygon points="20,118 180,26 100,34" class="ok"/>
+      <line x1="200" y1="84" x2="183" y2="34" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <line x1="180" y1="26" x2="109" y2="33" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <circle cx="20" cy="118" r="5" class="solid"/><text x="16" y="104" class="title">O</text>
+      <text x="146" y="76" class="mid big t-ok">+</text><text x="106" y="54" class="mid big t-ok">+</text>
+    </svg>
+    <h4>The far sides: plus</h4>
+    <p>Walk along the outline. On these sides you turn left around O. Add their triangles.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The two near sides make two red triangles with O, which lie outside the field.">
+      <polygon points="90,92 200,84 180,26 100,34" class="ghost"/>
+      <polygon points="20,118 100,34 90,92" class="bad"/><polygon points="20,118 90,92 200,84" class="bad"/>
+      <line x1="100" y1="34" x2="91" y2="84" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <line x1="90" y1="92" x2="192" y2="85" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <circle cx="20" cy="118" r="5" class="solid"/><text x="16" y="104" class="title">O</text>
+      <text x="76" y="80" class="mid big t-bad">−</text><text x="112" y="104" class="mid big t-bad">−</text>
+    </svg>
+    <h4>The near sides: minus</h4>
+    <p>Here you turn right around O. These triangles are not a part of the field. Subtract them.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Only the field itself is left, filled green.">
+      <polygon points="90,92 200,84 180,26 100,34" class="ok"/>
+      <circle cx="20" cy="118" r="5" class="solid"/><text x="16" y="104" class="title">O</text>
+      <text x="144" y="66" class="mid title">the field</text>
+    </svg>
+    <h4>What is left</h4>
+    <p>The part outside was added once and subtracted once. Only the field stays.</p>
+  </div>
+</div>
+
+<p>Twice the area of the triangle from O to a and b is a<sub>x</sub> · b<sub>y</sub> − b<sub>x</sub> · a<sub>y</sub>. It is below 0 when you turn right, so the minus comes by itself.</p>
+
+<div class="formula">
+  <p class="eq">2 · area = | Σ (xᵢ · yᵢ₊₁ − xᵢ₊₁ · yᵢ) |</p>
+  <dl>
+    <dt>i</dt><dd>every corner once. After the last corner comes the first one again.</dd>
+    <dt>| |</dt><dd>drop the sign: the user may click the corners in either direction around the field</dd>
+  </dl>
+</div>
+
+<p>This is the <b>shoelace formula</b>. Written under each other, the products go across like the laces of a shoe. It is right for any outline that does not cross itself, with dents too.</p>
+
+<h3 id="middle">Put O in the middle</h3>
+
+<p>O can be any point: the result is the same on paper. In a computer it is not, because map coordinates are large and a number has only so many digits.</p>
+
+<div class="split">
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="O is far away on the left, millions of metres from a small field. The triangles from O to the field are very long and thin.">
+      <polygon points="22,118 272,46 292,58" class="bad"/><polygon points="22,118 272,46 268,66" class="bad"/>
+      <polygon points="268,66 292,58 290,40 272,46" class="ok"/>
+      <circle cx="22" cy="118" r="5" class="solid"/><text x="34" y="132" class="small">O, the map's zero</text>
+      <text x="130" y="70" class="mid small">4 800 km</text>
+    </svg>
+    <h4>From the map's zero</h4>
+    <p>500 000 · 4 800 000 is 2.4 million million. A float has steps of 262 144 m² there: the field is lost. A double still has steps of 5 cm², and each product loses that much.</p>
+  </div>
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="O is in the middle of the field. The four triangles from O to the sides are short.">
+      <polygon points="90,112 236,96 216,20 104,34" class="ok"/>
+      <path d="M161,66L90,112M161,66L236,96M161,66L216,20M161,66L104,34" class="arrow ok"/>
+      <circle cx="161" cy="66" r="5" class="solid"/><text x="161" y="56" class="mid title halo">O</text>
+      <text x="246" y="66" class="small">some metres</text>
+    </svg>
+    <h4>From the middle of the corners</h4>
+    <p>Subtract first, multiply after. The numbers are as small as the field, and all digits are left for the answer. For an outline without dents, every triangle is a plus.</p>
+  </div>
+</div>
+
+<h2 id="slope"><span class="n">6</span>The area of a roof: the same sum in 3D</h2>
+
+<p>A roof is larger than the piece of map it covers. A roofer needs the first number, a planner the second. One sum gives both. In 3D the triangle of a side is a <b>cross product</b>: an arrow that stands straight on the triangle, and is as long as twice its area. Add the arrows of all sides.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 300" role="img" aria-label="A tilted roof above the ground, with its smaller outline on the ground below it. An arrow S stands straight on the roof. A second arrow shows its part up. S is minus 360, 0, 480. Its length is 600, so the roof has 300 square metres. Its part up is 480, so the outline on the ground has 240.">
+    <polygon points="130,280 346,280 286,230 70,230" class="ok"/>
+    <text x="208" y="260" class="mid">from above: 240 m²</text>
+    <path d="M130,240V280M346,96V280M286,46V230M70,190V230" class="dashed"/>
+    <polygon points="130,240 346,96 286,46 70,190" class="cpu"/>
+    <text x="264" y="118" class="mid t-cpu">roof: 300 m²</text>
+    <line x1="208" y1="143" x2="208" y2="48" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+    <line x1="208" y1="143" x2="130" y2="50" class="arrow hot thick" marker-end="url(#ah-hot)"/>
+    <line x1="204" y1="47" x2="134" y2="47" class="dashed"/>
+    <text x="116" y="50" class="end title t-hot">S</text>
+    <text x="208" y="36" class="mid small t-ok">its part up</text>
+
+    <text x="430" y="44" class="title">The sum of the four cross products</text>
+    <text x="430" y="66" class="mono">S = (−360, 0, 480)</text>
+    <rect x="430" y="88" width="300" height="70" rx="6" class="cpu"/>
+    <text x="444" y="110" class="title">Along the slope</text>
+    <text x="444" y="128" class="small">length of S = √(360² + 480²) = 600</text>
+    <text x="444" y="146" class="small">half of it: 300 m²</text>
+    <rect x="430" y="172" width="300" height="70" rx="6" class="ok"/>
+    <text x="444" y="194" class="title">From above</text>
+    <text x="444" y="212" class="small">part of S that points up = 480</text>
+    <text x="444" y="230" class="small">half of it: 240 m²</text>
+  </svg>
+  <figcaption>The part up of a cross product is a<sub>x</sub> · b<sub>y</sub> − b<sub>x</sub> · a<sub>y</sub>: the shoelace sum of section 5 is inside this one.</figcaption>
+</figure>
+
+<div class="formula">
+  <p class="eq">S = Σ pᵢ × pᵢ₊₁</p>
+  <p class="eq">along the slope = |S| / 2</p>
+  <p class="eq">from above = |S.up| / 2</p>
+  <dl>
+    <dt>pᵢ</dt><dd>a corner as (east, north, up), counted from the middle of all corners</dd>
+    <dt>×</dt><dd>the cross product</dd>
+  </dl>
+</div>
+
+<p>S also tells how steep the surface is. Compare three outlines of the same size:</p>
+
+<div class="vgrid three">
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="Flat land from the side: S points straight up.">
+      <line x1="60" y1="108" x2="180" y2="108" class="surface"/>
+      <line x1="120" y1="104" x2="120" y2="30" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="132" y="42" class="title t-hot">S</text>
+    </svg>
+    <h4>Land</h4>
+    <p>S points up, so both areas are the same.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A tilted roof from the side: S leans to the left. Its part up is shorter than S.">
+      <line x1="72" y1="112" x2="168" y2="40" class="surface"/>
+      <line x1="120" y1="76" x2="78" y2="20" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="60" y="26" class="title t-hot">S</text>
+      <line x1="120" y1="76" x2="120" y2="20" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <line x1="72" y1="122" x2="168" y2="122" class="arrow ok thick"/>
+    </svg>
+    <h4>Roof</h4>
+    <p>S leans. Its part up is shorter, so the map shows less than there is.</p>
+  </div>
+  <div class="vcard">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A wall from the side: S is horizontal and has no part up.">
+      <line x1="150" y1="16" x2="150" y2="114" class="surface"/>
+      <line x1="146" y1="64" x2="70" y2="64" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="56" y="69" class="mid title t-hot">S</text>
+      <circle cx="150" cy="122" r="4" class="ok"/>
+    </svg>
+    <h4>Wall</h4>
+    <p>S lies flat and has no part up. From above the wall is a line: 0 m².</p>
+  </div>
+</div>
+
+<div class="legend">
+  <span><i class="cpu"></i>the roof itself</span>
+  <span><i class="ok"></i>from above</span>
+  <span><i class="hot"></i>the sum S</span>
+</div>
+
+<figure class="lab" data-lab="measure-roof" data-title="Tilt a roof of 300 m²">
+  <figcaption>Move the slope from 0° to 90° and watch which number changes. Then drag the corners on the left.</figcaption>
+</figure>
+
+<div class="callout">
+  <strong>Real corners are not exactly flat</strong>
+  <p>Four clicked points of a roof never lie on one perfect plane. The sum does not need that. It gives the area of the outline seen straight along S, on the plane that fits the corners. No other direction shows more.</p>
+</div>
+
+<h2 id="crossed"><span class="n">7</span>An outline that crosses itself</h2>
+
+<p>The sum trusts the order of the corners. Click the same four corners in another order, and the outline becomes an 8. You walk around its two halves in opposite directions.</p>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="Four corners in order 1, 2, 3, 4 around a rectangle. The whole rectangle is green.">
+      <polygon points="90,112 230,112 230,28 90,28" class="ok"/>
+      <path d="M90,112H230V28H90Z" class="arrow ok thick"/>
+      <line x1="150" y1="112" x2="170" y2="112" class="arrow ok thick" marker-end="url(#ah-ok)"/><line x1="170" y1="28" x2="150" y2="28" class="arrow ok thick" marker-end="url(#ah-ok)"/>
+      <text x="76" y="124" class="mid title">1</text><text x="244" y="124" class="mid title">2</text><text x="244" y="28" class="mid title">3</text><text x="76" y="28" class="mid title">4</text>
+      <text x="160" y="76" class="mid title">+ all of it</text>
+    </svg>
+    <h4>In order around it</h4>
+    <p>The sum is the area.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="The same corners, with 2 and 3 swapped. The outline is an 8 on its side: the left half is green, the right half is red.">
+      <polygon points="90,112 160,70 90,28" class="ok"/><polygon points="230,28 230,112 160,70" class="bad"/>
+      <path d="M90,112L230,28V112L90,28Z" class="arrow thick"/>
+      <circle cx="160" cy="70" r="11" class="hot"/>
+      <text x="76" y="124" class="mid title">1</text><text x="244" y="124" class="mid title">3</text><text x="244" y="28" class="mid title">2</text><text x="76" y="28" class="mid title">4</text>
+      <text x="112" y="76" class="mid big t-ok">+</text><text x="208" y="76" class="mid big t-bad">−</text>
+    </svg>
+    <h4>Two corners swapped</h4>
+    <p>The halves cancel: the sum is 0. With halves of different size it is some other wrong number.</p>
+  </div>
+</div>
+
+<p>0 is easy to notice. 37 m² instead of 90 is not. So the tool looks for a crossing itself. Two sides cross when each one has the ends of the other on <b>different sides</b>:</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 170" role="img" aria-label="Left: the lines ab and cd cross. c and d are on different sides of ab, and a and b on different sides of cd. Right: the lines do not cross. c and d are on different sides of the longer line through a and b, but a and b are on the same side of cd.">
+    <text x="190" y="20" class="mid title t-bad">They cross</text>
+    <line x1="60" y1="120" x2="320" y2="66" class="arrow cpu thick"/><line x1="150" y1="40" x2="230" y2="146" class="arrow hot thick"/>
+    <text x="46" y="126" class="mid title t-cpu">a</text><text x="334" y="66" class="mid title t-cpu">b</text>
+    <text x="140" y="38" class="mid title t-hot">c</text><text x="244" y="154" class="mid title t-hot">d</text>
+    <line x1="380" y1="10" x2="380" y2="160" class="dashed"/>
+    <text x="570" y="20" class="mid title t-ok">They do not cross</text>
+    <line x1="430" y1="120" x2="560" y2="93" class="arrow cpu thick"/><line x1="566" y1="92" x2="730" y2="58" class="dashed"/>
+    <line x1="620" y1="40" x2="680" y2="146" class="arrow hot thick"/>
+    <text x="416" y="126" class="mid title t-cpu">a</text><text x="560" y="84" class="mid title t-cpu">b</text>
+    <text x="608" y="42" class="mid title t-hot">c</text><text x="694" y="154" class="mid title t-hot">d</text>
+  </svg>
+  <figcaption>The side is the sign of the triangle from section 5: + when you turn left, − when you turn right. Test every pair of sides that are not neighbours.</figcaption>
+</figure>
+
+<h3 id="look">From where to look</h3>
+
+<p>Lines on paper cross or do not. Lines in 3D depend on where you stand. So first choose one direction to look from:</p>
+
+<div class="split">
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="Seen from the side: an outline whose corners are on the ground, on a tree and on a roof. An eye above looks straight down at it.">
+      <line x1="30" y1="124" x2="290" y2="124" class="surface"/>
+      <path d="M100,124V96" class="arrow thick"/><circle cx="100" cy="82" r="18" class="gpu"/>
+      <polygon points="190,92 220,72 250,92 250,124 190,124" class="box"/>
+      <path d="M44,122L100,64L220,72L280,122" class="arrow cpu thick"/>
+      <circle cx="44" cy="122" r="4" class="accent"/><circle cx="100" cy="64" r="4" class="accent"/><circle cx="220" cy="72" r="4" class="accent"/><circle cx="280" cy="122" r="4" class="accent"/>
+      <line x1="160" y1="14" x2="160" y2="52" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="172" y="26" class="small t-hot">look down</text>
+    </svg>
+    <h4>It lies more than it stands: from above</h4>
+    <p>The user goes around a garden and hits a treetop and a roof. The corners jump up and down, but the outline is meant as on a map.</p>
+  </div>
+  <div>
+    <svg viewBox="0 0 320 140" role="img" aria-label="Seen from the side: a wall. An eye in front of it looks at it horizontally.">
+      <line x1="30" y1="124" x2="290" y2="124" class="surface"/>
+      <rect x="200" y="24" width="14" height="100" class="box"/>
+      <line x1="200" y1="30" x2="200" y2="118" class="arrow cpu thick"/>
+      <circle cx="200" cy="30" r="4" class="accent"/><circle cx="200" cy="118" r="4" class="accent"/>
+      <line x1="90" y1="74" x2="188" y2="74" class="arrow hot thick" marker-end="url(#ah-hot)"/><text x="134" y="56" class="mid small t-hot">look at its front</text>
+    </svg>
+    <h4>It is steep: from the front</h4>
+    <p>From above a wall is only a line, and nothing can be seen to cross. So stand in front of it.</p>
+  </div>
+</div>
+
+<div class="legend">
+  <span><i class="ok"></i>counted once</span>
+  <span><i class="bad"></i>counted as minus</span>
+  <span><i class="mem"></i>counted twice</span>
+</div>
+
+<figure class="lab" data-lab="measure-outline" data-title="Break the sum">
+  <figcaption>Drag E across the shape to the other side. Compare the sum with the land that is really inside.</figcaption>
+</figure>
+
+<h2 id="ground"><span class="n">8</span>Lengths on the grid, lengths on the ground</h2>
+
+<p>One thing is left. The x and y of a map system lie on a flat map, and every flat map stretches the Earth a little (<a href="map-projections.html#stretch">Every flat map stretches something</a>). So 100 m on the ground are not exactly 100 m in the file.</p>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 236" role="img" aria-label="Bars for 100 metres on the ground, as long as the file's coordinates say. UTM on its middle line: 99.96. UTM at the edge of a zone on the equator: 100.10. Web Mercator at 30 degrees: 115, at 44 degrees: 139, at 60 degrees: 200.">
+    <text x="20" y="20" class="title">100 m on the ground, measured in the file's x and y</text>
+    <text x="230" y="55" class="end small">UTM, middle line of a zone</text><rect x="240" y="40" width="200" height="22" class="ok"/><text x="450" y="56">99.96 m</text>
+    <text x="230" y="89" class="end small">UTM, edge of a zone, on the equator</text><rect x="240" y="74" width="200.2" height="22" class="ok"/><text x="450" y="90">100.10 m</text>
+    <text x="230" y="123" class="end small">Web Mercator, latitude 30° (Cairo)</text><rect x="240" y="108" width="231" height="22" class="bad"/><text x="481" y="124">115 m</text>
+    <text x="230" y="157" class="end small">Web Mercator, latitude 44°</text><rect x="240" y="142" width="278" height="22" class="bad"/><text x="528" y="158">139 m</text>
+    <text x="230" y="191" class="end small">Web Mercator, latitude 60° (Oslo)</text><rect x="240" y="176" width="400" height="22" class="bad"/><text x="650" y="192">200 m</text>
+    <line x1="440" y1="32" x2="440" y2="208" class="dashed"/><text x="440" y="226" class="mid small">the real 100 m</text>
+  </svg>
+  <figcaption>An area is stretched twice, east and north. At 60° in Web Mercator a field looks four times as large.</figcaption>
+</figure>
+
+<div class="split">
+  <div class="good">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A ruler of 100 metres and the grid's line beside it, shorter by 4 centimetres, which is too little to see.">
+      <rect x="40" y="38" width="240" height="24" class="ok"/><text x="160" y="55" class="mid small">ground: 100 m</text>
+      <rect x="40" y="76" width="239.9" height="24" class="cpu"/><text x="160" y="93" class="mid small">grid: 99.96 m</text>
+      <text x="160" y="124" class="mid small">4 cm less</text>
+    </svg>
+    <h4>A system made for measuring: leave it</h4>
+    <p>UTM and most national grids stay within about 1 part in 1000, and 0.4 in 1000 on UTM's middle line. Plans and other tools use the same grid lengths. So show them, and the numbers agree.</p>
+  </div>
+  <div class="bad">
+    <svg viewBox="0 0 320 140" role="img" aria-label="A ruler of 100 metres and the grid's line beside it, which is twice as long.">
+      <rect x="40" y="38" width="120" height="24" class="ok"/><text x="100" y="55" class="mid small">ground: 100 m</text>
+      <rect x="40" y="76" width="240" height="24" class="bad"/><text x="160" y="93" class="mid small">Web Mercator: 200 m</text>
+      <text x="160" y="124" class="mid small">at latitude 60°</text>
+    </svg>
+    <h4>A system made for showing: correct it</h4>
+    <p>Web Mercator's metres are 1 / cos φ too long. Nobody wants that number. Multiply east and north by cos φ first. Do not touch the height: z is not stretched.</p>
+  </div>
+</div>
+
+<div class="formula">
+  <p class="eq">ground length = Web Mercator length · cos φ</p>
+  <dl>
+    <dt>φ</dt><dd>the latitude of the place you measure. The Earth is not quite a ball, so an exact tool uses a slightly different factor for east and for north. The difference is never more than 0.7 %.</dd>
+  </dl>
+</div>
+
+<p>Where the stretch comes from, and how it changes over the map, is in <a href="map-projections.html#mercator">Map projections</a>, with a lab to try it.</p>
+
+<h2 id="example"><span class="n">9</span>Worked example: a distance, a field and a roof</h2>
+
+<h3>A distance, with rounded and with real positions</h3>
+
+<p>The start of <a href="#rounding">the first lab</a>. The part's box is 40 km wide, so one step is 40 000 / 65 535 = 0.61036 m. Both points have the same y, so only x counts:</p>
+
+<pre><code class="lang-text">             in the file    steps                 on the GPU
+A            120.70 m       197.75  →  198        120.851 m
+B            122.30 m       200.37  →  200        122.072 m
+distance       1.60 m                               1.22 m     38 cm too short</code></pre>
+
+<h3>A field</h3>
+
+<p>The start of <a href="#crossed">the lab with five corners</a>: A (0, 0), B (12, 0), C (12, 6), D (6, 10) and E (0, 6), in metres.</p>
+
+<pre><code class="lang-text">A → B     0 ·  0 − 12 · 0 =   0
+B → C    12 ·  6 − 12 · 0 =  72
+C → D    12 · 10 −  6 · 6 =  84
+D → E     6 ·  6 −  0 · 10 = 36
+E → A     0 ·  0 −  0 · 6 =   0
+                       sum  192        area = 192 / 2 = 96 m²</code></pre>
+
+<p>Check it: a rectangle of 12 × 6 is 72 m², and the triangle on top is 12 × 4 / 2 = 24 m². Together 96 m².</p>
+
+<h3>A roof</h3>
+
+<p>The start of <a href="#slope">the roof lab</a>, and the picture of section 6. The roof is 30 m long along its slope and 10 m wide. It rises 3 m for every 4 m to the east, so its corners are 24 m apart in x and 18 m in height. In UTM they are large numbers, so first subtract the middle, (500 012, 4 800 005, 129):</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Corner in the file</th><th>From the middle</th><th>Cross product with the next corner</th></tr>
+  <tr><td>(500 000, 4 800 000, 120)</td><td>(−12, −5, −9)</td><td>(−90, 0, 120)</td></tr>
+  <tr><td>(500 024, 4 800 000, 138)</td><td>(12, −5, 9)</td><td>(−90, 0, 120)</td></tr>
+  <tr><td>(500 024, 4 800 010, 138)</td><td>(12, 5, 9)</td><td>(−90, 0, 120)</td></tr>
+  <tr><td>(500 000, 4 800 010, 120)</td><td>(−12, 5, −9)</td><td>(−90, 0, 120)</td></tr>
+  <tr><td></td><td><b>S</b></td><td><b>(−360, 0, 480)</b></td></tr>
+</table>
+</div>
+
+<div class="stats">
+  <div><b>300 m²</b><span>along the slope: buy tiles for this</span><small>√(360² + 480²) / 2</small></div>
+  <div><b>240 m²</b><span>from above: the house on the map</span><small>480 / 2</small></div>
+  <div><b>36.9°</b><span>the slope</span><small>arccos(240 / 300)</small></div>
+</div>
+
+<h2 id="pitfalls"><span class="n">10</span>What goes wrong</h2>
+
+<div class="vgrid three">
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A click aimed at the edge of a roof goes past it and hits the ground far behind.">
+      <line x1="10" y1="112" x2="230" y2="112" class="surface"/>
+      <rect x="86" y="62" width="40" height="50" class="box"/>
+      <line x1="26" y1="30" x2="196" y2="106" class="arrow bad thick" marker-end="url(#ah-bad)"/>
+      <circle cx="22" cy="28" r="7" class="cpu"/>
+      <circle cx="126" cy="62" r="5" class="accent"/><text x="134" y="54" class="small t-hot">meant</text>
+      <text x="206" y="98" class="mid small t-bad">hit</text>
+    </svg>
+    <h4>A roof edge is 40 m long</h4>
+    <p>One click went past the edge and found the ground behind it.</p>
+    <p class="cost"><b>Fix:</b> show a dot on the point before the click. Then turn the view and look from another side.</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="The same two points measured from far away and from near: 1.22 metres and 1.60 metres.">
+      <circle cx="60" cy="50" r="5" class="ok"/><circle cx="180" cy="50" r="5" class="ok"/><line x1="66" y1="50" x2="174" y2="50" class="arrow ok"/>
+      <text x="120" y="40" class="mid small t-ok">from near: 1.60 m</text>
+      <rect x="67" y="83" width="10" height="10" class="bad"/><rect x="158" y="83" width="10" height="10" class="bad"/><line x1="78" y1="88" x2="157" y2="88" class="arrow bad"/>
+      <text x="120" y="112" class="mid small t-bad">from far: 1.22 m</text>
+    </svg>
+    <h4>The length depends on the zoom</h4>
+    <p>The tool measures with the GPU's rounded positions, and their step is as large as the part you clicked.</p>
+    <p class="cost"><b>Fix:</b> take the position from the file (section 3).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="An outline like an 8 with an area of 3 square metres written on it.">
+      <polygon points="50,104 124,66.5 50,26" class="ok"/><polygon points="200,28 200,108 124,66.5" class="bad"/>
+      <path d="M50,104L200,28V108L50,26Z" class="arrow thick"/>
+      <text x="126" y="122" class="mid small t-bad">"3 m²"</text>
+    </svg>
+    <h4>A big field has almost no area</h4>
+    <p>The corners were clicked in the wrong order, and the parts cancel.</p>
+    <p class="cost"><b>Fix:</b> test for a crossing and say so (section 7).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A roof from the side. The tiles cover only a part of it, as long as the roof's width on the ground.">
+      <line x1="50" y1="112" x2="190" y2="18" class="surface"/>
+      <line x1="46" y1="102" x2="162" y2="24" class="arrow cpu thick"/>
+      <line x1="50" y1="122" x2="190" y2="122" class="arrow ok thick"/>
+      <text x="96" y="46" class="end small t-cpu">tiles</text><text x="198" y="36" class="small t-bad">none</text>
+    </svg>
+    <h4>Not enough tiles</h4>
+    <p>The roof's area was taken from above. At 37° a fifth of the roof is missing.</p>
+    <p class="cost"><b>Fix:</b> give both areas, each with its name (section 6).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A square house with sides of 10 metres. The tool says 13.9 metres.">
+      <rect x="80" y="34" width="70" height="70" class="box"/>
+      <text x="115" y="74" class="mid small">10 m</text>
+      <line x1="80" y1="20" x2="150" y2="20" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/><text x="158" y="24" class="small t-bad">"13.9 m"</text>
+    </svg>
+    <h4>Everything is 39 % too long</h4>
+    <p>The file is in Web Mercator, here at latitude 44°. The heights are right, and that is the sign.</p>
+    <p class="cost"><b>Fix:</b> multiply east and north by cos φ (section 8).</p>
+  </div>
+  <div class="vcard bad">
+    <svg viewBox="0 0 240 130" role="img" aria-label="A door in a wall. Its height is given as 6.6 metres.">
+      <rect x="40" y="20" width="160" height="92" class="box"/>
+      <rect x="96" y="52" width="32" height="60" class="paper"/>
+      <line x1="140" y1="110" x2="140" y2="54" class="arrow bad" marker-start="url(#ah-bad)" marker-end="url(#ah-bad)"/><text x="148" y="86" class="small t-bad">"6.6 m"</text>
+    </svg>
+    <h4>A door is 6.6 m high</h4>
+    <p>The heights are in feet, and x and y in metres. Every slope and every roof area is wrong too.</p>
+    <p class="cost"><b>Fix:</b> read both units from the file, and convert first (section 4).</p>
+  </div>
+</div>
+
+<h2 id="check"><span class="n">11</span>Check yourself</h2>
+
+<p>Answer first, then open.</p>
+
+<details class="quiz">
+  <summary>A tool says that a flat solar panel has 2.0 m² along its slope and 1.0 m² from above. How steep is it?</summary>
+  <p>60°. The part of S that points up is half of S, and the cosine of the slope is that share: cos 60° = 0.5. No corner coordinates are needed.</p>
+</details>
+
+<details class="quiz">
+  <summary>A scan in Web Mercator at latitude 60° has a pole and a peg on the ground. The file says 60 m between them on the map, and the top of the pole is 40 m above the peg. A friend takes the straight length √(60² + 40²) = 72 m and halves it: 36 m of cable. Is that right?</summary>
+  <p>No. Only the map part is stretched, so correct that part first: 60 · cos 60° = 30 m. The height stays 40 m. The cable is √(30² + 40²) = 50 m. One factor for the final number works only for lengths without a height.</p>
+</details>
+
+<details class="quiz">
+  <summary>You measure a field with O in the middle, and a friend with O at one of its corners. Do you get the same area? What about an outline like an 8?</summary>
+  <p>The same, in both cases. Moving O adds something to each triangle, and around a closed outline these additions sum to zero. So another O does not repair an 8 either: the wrong number is the same from everywhere. O only decides how many digits are lost.</p>
+</details>
+
+<h2 id="in-rasm"><span class="n">12</span>In RASM</h2>
+
+<p>RASM gives an application the pick. The scan viewer (<code>apps/viewer</code>) builds the tool on it: its panel has <b>Distance</b> and <b>Area</b>, and <code>MeasureTool</code> turns the clicks into numbers.</p>
+
+<div class="legend">
+  <span><i class="cpu"></i>the viewer, each frame</span>
+  <span><i class="gpu"></i>GPU</span>
+  <span><i class="mem"></i>read in the background</span>
+</div>
+
+<figure class="diagram">
+  <svg viewBox="0 0 760 330" role="img" aria-label="MeasureTool::drawPicture collects a click. MeasureTool::update asks for a pick of a small square with only points in it. Some frames later takePick gives the chunk's entity and the rounded position, and the corner is drawn there at once. ScanView::findPoint asks NodeReader::readPoints to read the node again in the background. takeFoundPoints finds the point of the node nearest to the rounded position, and the corner gets the file's position. measureDistance and measureArea compute the numbers from the corners each frame.">
+    <rect x="20" y="20" width="200" height="62" rx="6" class="cpu"/>
+    <text x="120" y="42" class="mid mono small">MeasureTool::drawPicture</text>
+    <text x="120" y="60" class="mid small">a click that was no drag</text>
+    <line x1="220" y1="51" x2="272" y2="51" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="274" y="20" width="200" height="62" rx="6" class="cpu"/>
+    <text x="374" y="42" class="mid mono small">MeasureTool::update</text>
+    <text x="374" y="60" class="mid small">asks for a square of 17 × 17,</text><text x="374" y="74" class="mid small">points only</text>
+    <line x1="474" y1="51" x2="526" y2="51" class="arrow gpu" marker-end="url(#ah-gpu)"/>
+    <rect x="528" y="20" width="212" height="62" rx="6" class="gpu"/>
+    <text x="634" y="42" class="mid title">The pick</text>
+    <text x="634" y="60" class="mid small">the chunk's entity, and the</text><text x="634" y="74" class="mid small">position from 16 bits per axis</text>
+
+    <path d="M634,82V122" class="arrow gpu" marker-end="url(#ah-gpu)"/><text x="644" y="106" class="small">some frames later</text>
+    <rect x="528" y="124" width="212" height="62" rx="6" class="cpu"/>
+    <text x="634" y="146" class="mid mono small">takePick</text>
+    <text x="634" y="164" class="mid small">the corner is drawn at once,</text><text x="634" y="178" class="mid small">at the rounded position</text>
+    <line x1="528" y1="155" x2="476" y2="155" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="274" y="124" width="200" height="62" rx="6" class="cpu"/>
+    <text x="374" y="146" class="mid mono small">ScanView::findPoint</text>
+    <text x="374" y="164" class="mid small">which node of the octree</text><text x="374" y="178" class="mid small">has this entity?</text>
+    <line x1="274" y1="155" x2="222" y2="155" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="20" y="124" width="200" height="62" rx="6" class="mem"/>
+    <text x="120" y="146" class="mid mono small">NodeReader::readPoints</text>
+    <text x="120" y="164" class="mid small">that node from the file again,</text><text x="120" y="178" class="mid small">in the background</text>
+
+    <path d="M120,186V226" class="arrow mem" marker-end="url(#ah-mem)"/>
+    <rect x="20" y="228" width="200" height="62" rx="6" class="cpu"/>
+    <text x="120" y="250" class="mid mono small">ScanView::takeFoundPoints</text>
+    <text x="120" y="268" class="mid small">the node's point nearest to</text><text x="120" y="282" class="mid small">the rounded position</text>
+    <line x1="220" y1="259" x2="272" y2="259" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="274" y="228" width="200" height="62" rx="6" class="cpu"/>
+    <text x="374" y="250" class="mid small">the corner moves to</text>
+    <text x="374" y="266" class="mid title">the file's position</text>
+    <line x1="474" y1="259" x2="526" y2="259" class="arrow cpu" marker-end="url(#ah-cpu)"/>
+    <rect x="528" y="228" width="212" height="62" rx="6" class="cpu"/>
+    <text x="634" y="250" class="mid mono small">measureDistance</text><text x="634" y="266" class="mid mono small">measureArea</text>
+    <text x="634" y="282" class="mid small">each frame, from the corners</text>
+    <text x="20" y="318" class="small">Nothing waits for the file. The number is there with the pick, and changes a little when the file has answered.</text>
+  </svg>
+  <figcaption>The pointer asks the same question all the time, for the dot that follows it. Its answers are not looked up in the file.</figcaption>
+</figure>
+
+<h3>The sum</h3>
+
+<p>This is the area in <code>measureArea</code>. <code>getOffsets</code> has already made the corners east, north and up from their middle, all in one unit:</p>
+
+<pre><code>for (size_t i = 0; i &lt; offsets.size(); ++i)
+{
+    const glm::dvec3 &amp;next = offsets[(i + 1) % offsets.size()];
+    sum += glm::cross(offsets[i], next);
+    outline += glm::length(next - offsets[i]);
+}</code></pre>
+
+<h3>What the viewer chose</h3>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Part</th><th>The viewer</th></tr>
+  <tr><td>The square</td><td>8 of the window's points to each side of the pointer: 17 × 17 pixels, or 33 × 33 on a screen with two pixels per point. Near the window's edge it is smaller, so that the pointer stays in its middle. <code>PickDesc::skip</code> leaves out everything but points, so the map under the scan is never measured. What a <a href="clipping-planes.html">cut</a> takes away is not picked either.</td></tr>
+  <tr><td>Which hit</td><td>The first one. The pick sorts its hits by their distance to the square's centre.</td></tr>
+  <tr><td>The file's position</td><td>Kept as a float from the middle of its node, and added to that middle in doubles. That is good to 1 mm in a node of 40 km, and to 0.02 mm in one of 1 km. If the node has gone since the click, or cannot be read again, the corner keeps the rounded position.</td></tr>
+  <tr><td>The end of an area</td><td>A click on the first or the last corner, a double click, or the button <b>Finish</b>. The area ends when all clicks before it have their answers, so a fast user loses no corner.</td></tr>
+  <tr><td>Up</td><td>z. In an Earth-centered file (<code>GEOCENTRIC</code>) the ellipsoid's normal at the middle of the corners.</td></tr>
+  <tr><td>Units</td><td>Heights are first brought to the unit of x and y. The panel then shows a height in the file's own unit for heights. A unit other than metres or feet gets no name.</td></tr>
+  <tr><td>Grid or ground</td><td>The file's own grid lengths. Only <code>WEB_MERCATOR</code> is corrected, with one factor for east and one for north, from the ellipsoid at the latitude of the middle.</td></tr>
+  <tr><td>Two areas</td><td>The panel always shows both. The label in the picture adds the one along the slope only when it is more than 1 % larger.</td></tr>
+  <tr><td>Crossing</td><td><code>isOutlineCrossed</code> looks from above while the outline's own direction is less than 60° from up, and along that direction when it is steeper. It cannot take the direction from S, because S is almost nothing for an 8. It turns the arrows of all sides to agree with the longest one, and adds those.</td></tr>
+  <tr><td>Without a known system</td><td>The numbers are taken as they are, with z up, and shown without a unit.</td></tr>
+</table>
+</div>
+
+<p>Measurements can also come from the command line. This one is the roof of the example:</p>
+
+<pre><code class="lang-shell">rasm_viewer scan.copc.laz --measure 500000,4800000,120/500024,4800000,138/500024,4800010,138/500000,4800010,120</code></pre>
+
+<h3>Where it lives in code</h3>
+
+<div class="table-wrap">
+<table class="code-map">
+  <tr><th>What</th><th>Where</th></tr>
+  <tr><td>The math</td><td><code>getOffsets</code>, <code>measureDistance</code>, <code>measureArea</code>, <code>getGroundScale</code>, <code>isOutlineCrossed</code> in <code>apps/viewer/measure.cpp</code></td></tr>
+  <tr><td>Clicks, picks, labels</td><td><code>MeasureTool</code> in <code>apps/viewer/measureControls.cpp</code></td></tr>
+  <tr><td>The file's position</td><td><code>findPoint</code>, <code>takeFoundPoints</code> in <code>apps/viewer/scanView.cpp</code>; <code>readPoints</code>, <code>takePoints</code> in <code>apps/viewer/nodeReader.cpp</code>, and in <code>apps/viewer/web/nodeReader.cpp</code> for a web page</td></tr>
+  <tr><td>The rounding</td><td><code>quantize</code> in <code>src/scene/pointCloud.cpp</code></td></tr>
+  <tr><td>The pick</td><td><code>PickDesc</code>, <code>PickHit</code> in <code>include/rasm/picking.h</code></td></tr>
+  <tr><td>Tests</td><td><code>tests/viewer/measureTests.cpp</code>: the roof of this page, a wall, a dent, an 8, corners on trees and roofs, feet, Earth-centered and Web Mercator</td></tr>
+</table>
+</div>
+
+<div class="callout rule">
+  <strong>Keep these true</strong>
+  <ul>
+    <li>Never measure with <code>PickHit::position</code> alone. It finds the point; the file has its position.</li>
+    <li>Subtract before you multiply. All math goes through <code>getOffsets</code>, which starts from the first point and never sums large coordinates.</li>
+    <li>Convert the unit of the heights, and correct Web Mercator, before a length or an area, not after.</li>
+    <li>Show no area for an outline that is <code>crossed</code>.</li>
+    <li>An answer that comes late belongs to the drawing that asked. <code>MeasureTool</code> counts its drawings and drops the others' answers.</li>
+  </ul>
+</div>
+
+<h3>Further reading</h3>
+<ul>
+  <li>Robert Nürnberg, <a href="https://paulbourke.net/geometry/polygonmesh/centroid.pdf">Calculating the area and centroid of a polygon in 2d</a>: the shoelace formula on one page. Wikipedia's <a href="https://en.wikipedia.org/wiki/Shoelace_formula">Shoelace formula</a> has proofs and its history since 1769.</li>
+  <li>Filippo Tampieri, Newell's method for computing the plane equation of a polygon, Graphics Gems III (1992), with <a href="https://github.com/erich666/GraphicsGems/blob/master/gemsiii/newell.c">its code</a>: the same sum in 3D, used for a polygon's normal.</li>
+  <li>Ordnance Survey, <a href="https://www.ordnancesurvey.co.uk/documents/resources/guide-coordinate-systems-great-britain.pdf">A guide to coordinate systems in Great Britain</a> (PDF): grid lengths, ground lengths and the scale factor 0.9996, for people who measure.</li>
+  <li>PROJ, <a href="https://proj.org/en/stable/operations/projections/webmerc.html">Web Mercator</a>: the ball's formula with the ellipsoid's angles.</li>
+</ul>
+
+</main>
+</div>
+</body>
+</html>

@@ -349,6 +349,8 @@
 
 <p>The box also gives the chunk's bounding sphere, so a chunk is culled like any object: out of the view, or behind something in the depth of the frame before. The chunk is placed in the world by a transform in doubles, so a cloud far from the origin keeps its precision (<a href="large-world-precision.html">large worlds</a>).</p>
 
+<p>The steps are too small to see, but not always too small to measure: <a href="measuring.html#rounding">Measuring in a scan</a> shows the error, and how a tool avoids it.</p>
+
 <h2 id="prefix"><span class="n">5</span>Level of detail by prefix</h2>
 
 <p>A chunk far away covers few pixels, and drawing all its points would put many on the same pixel. The cheap fix: draw only its first <var>k</var> points. That works only if the first <var>k</var> points are spread over the whole chunk, for every <var>k</var>. A scanner writes points line by line, and a random shuffle clumps. The builder sorts the points along a Morton curve (a path that visits every small square before the next one), then reads that list in <em>bit-reversed</em> steps.</p>

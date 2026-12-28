@@ -247,6 +247,8 @@
   <figcaption>Hover asks every frame and shows the newest answer that is in: it lags the mouse by two frames, which the eye does not notice.</figcaption>
 </figure>
 
+<p>A pick of a few pixels around the pointer is also how a tool measures between points of a scan: <a href="measuring.html#click">Measuring in a scan</a>.</p>
+
 <div class="callout warn">
   <strong>Read before the memory is used again</strong>
   <p>The copy lives in the frame slot's memory, and so does anything the ids refer to (a table of objects per slot). Read the answer, and turn ids into handles, before that slot records its next frame. After that, the bytes are another frame's.</p>

@@ -44,6 +44,7 @@ CHROME = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "googl
 
 # The top left of the viewer's picture, which is not compared: its panel has other words, and one line more, in a page.
 PANEL = (330, 360)
+MEASURE_PANEL = (330, 640)  # open, with the results of --measure
 
 # Before the page's script: WebGPU's errors, and the console's text.
 HEAD = """<script>
@@ -257,6 +258,7 @@ def main():
     parser.add_argument("--pick", action="store_true", help="the page gets the scan as a file the user picked, not from an address")
     parser.add_argument("--color", choices=["height", "intensity", "class"], help="for rasm_viewer: color the scan by this, with the legend")
     parser.add_argument("--cut", choices=["box", "plane"], help="for rasm_viewer: cut the scan with this")
+    parser.add_argument("--measure", action="append", help="for rasm_viewer: measure between these points, x,y,z/x,y,z. More than once for more")
     parser.add_argument("--page", type=pathlib.Path, default=ROOT / "build/web/examples", help="the folder with the page")
     parser.add_argument("--preset", default={"darwin": "macOS-release", "win32": "x64-release"}.get(sys.platform, "linux-release"), help="the native build that has the pack and the example")
     parser.add_argument("--pack", type=pathlib.Path, help="the WGSL shader pack (default: the native build's)")
@@ -277,8 +279,8 @@ def main():
     args.max_pixels = (1.5 if viewer else 0.05) if args.max_pixels is None else args.max_pixels
     if viewer != (args.scan is not None):
         sys.exit("rasm_viewer needs --scan, and only it takes one.")
-    if (args.color or args.cut) and not viewer:
-        sys.exit("Only rasm_viewer takes --color and --cut.")
+    if (args.color or args.cut or args.measure) and not viewer:
+        sys.exit("Only rasm_viewer takes --color, --cut and --measure.")
     flags = ["--headless", "--wait-for-loads", "--no-lods", "--frames", str(args.frames)]
     args.out.mkdir(parents=True, exist_ok=True)
     for old in ("page.png", "canvas.png", "console.txt"):
@@ -293,6 +295,8 @@ def main():
             flags += ["--color", args.color]
         if args.cut:
             flags += ["--cut", args.cut]
+        for points in args.measure or []:
+            flags += ["--measure", points]
     server.arguments = [*flags, "--out", "/frame.png"]
     server.script = ""
     if viewer:
@@ -346,7 +350,7 @@ def main():
         if path not in server.results:
             continue
         (args.out / name).write_bytes(server.results[path])
-        percent, largest = compare(read_png(server.results[path]), native, args.threshold, PANEL if viewer else (0, 0))
+        percent, largest = compare(read_png(server.results[path]), native, args.threshold, (MEASURE_PANEL if args.measure else PANEL) if viewer else (0, 0))
         print(f"{name}, frame {args.frames}: {percent:.3f} % of the pixels differ by more than {args.threshold} (at most {args.max_pixels} %), the largest difference is {largest}.")
         if percent > args.max_pixels:
             problems.append(f"{name} differs from the native program's frame (compare it in {args.out} with {reference})")

@@ -26,6 +26,8 @@ The panel colors the scan by its own colors, by height, by intensity (how much o
 
 *Cut* in the panel takes away what is in the way. *Keep only a box* shows what is inside a box, and *Cut with a plane* removes one side of a plane. Drag the dots in the picture to move their sides, or use the sliders, which also turn them. *Start over* puts them back. The map stays whole. `--cut box|plane` starts with one of them.
 
+*Measure* in the panel has two tools. *Distance* takes two clicks on the scan, and gives the straight distance, the horizontal one and the difference in height. *Area* takes three clicks or more around an area. Click the last corner again to finish. It gives the area as on a map, the area along its slope (what a roof or a wall has) and the length of the outline. Only points of the scan can be clicked, not the map, and not what is cut away. The results are in the file's units, and stay in the picture until you remove them. `--measure x,y,z/x,y,z` starts with one between these points, in the file's coordinates.
+
 Drag to turn, drag with the right button to move, and turn the wheel to zoom. *Show all* brings the whole scan back. F1 shows the frame times (fn and F1 on a Mac).
 
 ## Who it is for
@@ -59,6 +61,8 @@ A link holds the scan's web address and the view. For a scan that is only on the
 The viewer reads the coordinate system written in the file. It converts the common kinds itself: UTM and the other systems based on a Transverse Mercator or a Lambert Conformal Conic projection, Web Mercator, and Earth-centered coordinates. The panel shows where the middle of the scan is, as latitude and longitude. If the file names no system, or one we don't support, the scan still opens and can be measured, without a map, and the user can choose a UTM zone.
 
 - The map is for finding your way, not for surveying: it can be a few metres off, and more for a system on an old datum: the viewer says when it can be some hundred metres. Measurements use the file's own coordinates, never the map's.
+- Lengths and areas are those of the file's own projection, as surveyors work: a length in UTM is within about 0.1 % of the ground's. Web Mercator is the exception: its metres are much too long away from the equator, so the viewer corrects them.
+- In a file whose system we don't support, the numbers are measured as they are, without a unit. Its heights must have the unit of its x and y.
 - Heights are shown as the file has them, in the file's unit.
 - The map is OpenStreetMap's, or that of another service whose address the user gives, with the credit always visible.
 - The ground's heights are moved to fit the scan's lowest points, because the two often count from another zero. Under the scan the map is kept a little below the points. Far from the scan it can be some metres off. Without the heights the map is a flat sheet just below the scan.
