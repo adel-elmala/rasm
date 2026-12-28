@@ -169,7 +169,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     uint mrIdx = pbrInfo.material.metallicRoughness.metallicRoughnessTextureIndex;
     if (hasTexture(mrIdx))
     {
-        float4 mrTex  = sampleMaterial(getTexture(mrIdx), pbrInfo.metallicRoughnessUV);
+        float4 mrTex  = sampleMaterial(getMaterialTexture(mrIdx, SLOT_METALLIC), pbrInfo.metallicRoughnessUV);
         roughness = clamp(mrTex.g * roughnessFactor, 0.045, 1.0);
         metallic  = clamp(mrTex.b * metallicFactor, 0.0, 1.0);
     }
@@ -178,13 +178,13 @@ float4 shadePBR(PBRInfo pbrInfo)
     float3 emissive = emissiveFactor;
     uint emissiveIdx = pbrInfo.material.emissive.emissiveTextureIndex;
     if (hasTexture(emissiveIdx))
-        emissive *= sampleMaterial(getTexture(emissiveIdx), pbrInfo.emissiveUV).rgb;
+        emissive *= sampleMaterial(getMaterialTexture(emissiveIdx, SLOT_EMISSIVE), pbrInfo.emissiveUV).rgb;
 
     float ao = 1.0;
     uint occlusionIdx = pbrInfo.material.occlusion.occlusionTextureIndex;
     if (hasTexture(occlusionIdx))
     {
-        float occlusion = sampleMaterial(getTexture(occlusionIdx), pbrInfo.occlusionUV).r;
+        float occlusion = sampleMaterial(getMaterialTexture(occlusionIdx, SLOT_OCCLUSION), pbrInfo.occlusionUV).r;
         ao = lerp(1.0, occlusion, pbrInfo.material.occlusion.strength);
     }
 
@@ -195,7 +195,7 @@ float4 shadePBR(PBRInfo pbrInfo)
     float3 n = surfaceNormal;
     uint normalIdx = pbrInfo.material.normal.normalTextureIndex;
     if (hasTexture(normalIdx))
-        n = getNormalFromMap(getTexture(normalIdx), pbrInfo.normalUV, pbrInfo.vPosition, surfaceNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
+        n = getNormalFromMap(getMaterialTexture(normalIdx, SLOT_NORMAL), pbrInfo.normalUV, pbrInfo.vPosition, surfaceNormal, pbrInfo.vTangent, pbrInfo.material.normal.scale, pbrInfo.normalXY);
     n = normalize(n);
     // glTF: a double-sided back face is lit with the reversed normal (the front's T, B and N all negated).
     if (pbrInfo.backFace)
@@ -264,7 +264,13 @@ float4 shadePBR(PBRInfo pbrInfo)
         uint count = cluster < 0 ? 0 : min(clusters[CLUSTER_COUNTS + cluster], MAX_CLUSTER_LIGHTS);
         uint list = CLUSTER_LISTS + uint(max(cluster, 0)) * MAX_CLUSTER_LIGHTS;
         for (uint i = 0; i < count; ++i)
-            totalDirectLighting += shadeLight(getLight(scene, clusters[list + i]), 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
+        {
+            Light light = getLight(scene, clusters[list + i]);
+            float3 toLight = light.position - position;
+            // A cluster is bigger than the surface in the pixel, so many of its lights do not reach it.
+            if (dot(toLight, toLight) < light.range * light.range && dot(n, toLight) > 0.0)
+                totalDirectLighting += shadeLight(light, 1.0, position, n, v, NoV, f0, diffuseColor, alpha);
+        }
     }
     else
     {

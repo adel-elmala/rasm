@@ -634,7 +634,7 @@ float4 sampleBaseColor(MetallicRoughnessMaterial material, float2 uv, float4 ver
 {
     float4 color = material.baseColorFactor * vertexColor;
     if (hasTexture(material.baseColorTextureIndex))
-        color *= sampleMaterial(getTexture(material.baseColorTextureIndex), uv);
+        color *= sampleMaterial(getMaterialTexture(material.baseColorTextureIndex, SLOT_ALBEDO), uv);
     return color;
 }
 #endif
@@ -800,7 +800,7 @@ float getBaseAlpha(GpuPtr<MaterialData> material, float2 uv0, float2 uv1, float2
     if (hasTexture(texture))
     {
         float2 uv = getTextureUV(material, TRANSFORM_BASE_COLOR, (*material).material.metallicRoughness.baseColorTextureCoordinate, uv0, uv1, uv2);
-        alpha *= sampleMaterial(getTexture(texture), uv).a;
+        alpha *= sampleMaterial(getMaterialTexture(texture, SLOT_ALBEDO), uv).a;
     }
     return alpha;
 }

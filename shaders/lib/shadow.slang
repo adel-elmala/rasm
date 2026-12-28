@@ -35,7 +35,7 @@ float3 offsetLookup(float3 worldPosition, float3 normal, float3 toLight, float N
 
 // How much of the light reaches worldPosition in a 2D map (a cascade or a spot light's): 1 lit, 0 in shadow, -1
 // outside the map. The map was drawn with reversed-Z, so a texel nearer the light holds a larger depth.
-float sampleShadowMap(BindlessTexture shadowMap, float4x4 shadowMatrix, float3 worldPosition, float3 normal, float3 toLight)
+float sampleShadowMap(BindlessRawTexture shadowMap, float4x4 shadowMatrix, float3 worldPosition, float3 normal, float3 toLight)
 {
     uint width, height;
     shadowMap.GetDimensions(width, height);
@@ -130,7 +130,7 @@ float sampleShadow(GpuPtr<SceneData> scene, Light light, ShadowedLight shadowed,
     if (light.type == LightType.SPOT)
     {
         ShadowMap map       = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first, ShadowMap);
-        float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, normalize(light.position - worldPosition));
+        float lit           = sampleShadowMap(getRawTexture(map.texture), map.matrix, worldPosition, normal, normalize(light.position - worldPosition));
         return lit < 0.0 ? 1.0 : lit;
     }
 
@@ -144,7 +144,7 @@ float sampleShadow(GpuPtr<SceneData> scene, Light light, ShadowedLight shadowed,
         if (i >= count || viewDepth > loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first + i, ShadowMap).split)
             continue;
         ShadowMap map       = loadArrayField(scene, shadowMaps, SCENE_SHADOW_MAPS_OFFSET, first + i, ShadowMap);
-        float lit           = sampleShadowMap(getTexture(map.texture), map.matrix, worldPosition, normal, toLight);
+        float lit           = sampleShadowMap(getRawTexture(map.texture), map.matrix, worldPosition, normal, toLight);
         // The offset can push the lookup off a cascade's edge; the next cascade is bigger and holds it.
         if (lit < 0.0)
             continue;

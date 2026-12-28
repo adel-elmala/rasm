@@ -48,6 +48,25 @@ TEST_CASE("pruneWgsl keeps only the fields of a local struct that are read, thro
     CHECK(hasLine(text, "    var _S4 : S_0 = _S3;"));
 }
 
+TEST_CASE("mergeWgslReads counts a pool's words in place of its bytes")
+{
+    std::string text = "    let a : u32 = gPool0_0[(x)/4];\n"
+                       "    let b : u32 = gPool0_0[(x + u32(4))/4];\n"
+                       "    gPool12_0[(x + y * u32(68) + u32(64))/4] = c;\n"
+                       "    let d : u32 = gPool0_0[(x + u32(6))/4];\n"
+                       "    let e : u32 = other_0[(x + u32(8))/4];\n"
+                       "    let f : u32 = gPool0_0[(rows_0[u32(1)] + u32(8))/4];\n"
+                       "    let g : u32 = gPool0_0[(u32(8))/4];";
+    rasm::mergeWgslReads(text);
+    CHECK(text == "    let a : u32 = gPool0_0[(x)/4];\n"
+                  "    let b : u32 = gPool0_0[(x)/4 + 1u];\n"
+                  "    gPool12_0[(x + y * u32(68))/4 + 16u] = c;\n"
+                  "    let d : u32 = gPool0_0[(x + u32(6))/4];\n"
+                  "    let e : u32 = other_0[(x + u32(8))/4];\n"
+                  "    let f : u32 = gPool0_0[(rows_0[u32(1)] + u32(8))/4];\n"
+                  "    let g : u32 = gPool0_0[(u32(8))/4];");
+}
+
 TEST_CASE("pruneWgsl keeps a struct read whole and a value with a side effect")
 {
     std::string text = "fn f(x : u32)\n"

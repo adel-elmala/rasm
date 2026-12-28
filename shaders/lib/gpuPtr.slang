@@ -792,6 +792,51 @@ struct BindlessTexture
     }
 };
 
+// A 2D texture of the pass that does not filter (a shadow map), which only the raw slots hold.
+#define PASS_RAW_SWITCH(slot, c)                                                                                        \
+    float4 picked = float4(0.0);                                                                                        \
+    switch (slot)                                                                                                       \
+    {                                                                                                                   \
+    case 12:    picked = c(gPassRawTexture0, gPassRawSampler); break;                                                   \
+    case 13:    picked = c(gPassRawTexture1, gPassRawSampler); break;                                                   \
+    case 14:    picked = c(gPassRawTexture2, gPassRawSampler); break;                                                   \
+    case 15:    picked = c(gPassRawTexture3, gPassRawSampler); break;                                                   \
+    case 16:    picked = c(gPassRawTexture4, gPassRawSampler); break;                                                   \
+    case 17:    picked = c(gPassRawTexture5, gPassRawSampler); break;                                                   \
+    case 18:    picked = c(gPassRawTexture6, gPassRawSampler); break;                                                   \
+    case 19:    picked = c(gPassRawTexture7, gPassRawSampler); break;                                                   \
+    default:    break;                                                                                                  \
+    }                                                                                                                   \
+    return picked;
+
+struct BindlessRawTexture
+{
+    uint        slot;
+
+    float4 Gather(float2 uv)
+    {
+#define SAMPLE_CALL(t, s) t.Gather(s, uv)
+        PASS_RAW_SWITCH(slot, SAMPLE_CALL)
+#undef SAMPLE_CALL
+    }
+    void GetDimensions(out uint width, out uint height)
+    {
+        width = 0;
+        height = 0;
+        switch (slot)
+        {
+        case 12:    gPassRawTexture0.GetDimensions(width, height); break;
+        case 13:    gPassRawTexture1.GetDimensions(width, height); break;
+        case 14:    gPassRawTexture2.GetDimensions(width, height); break;
+        case 15:    gPassRawTexture3.GetDimensions(width, height); break;
+        case 16:    gPassRawTexture4.GetDimensions(width, height); break;
+        case 17:    gPassRawTexture5.GetDimensions(width, height); break;
+        case 18:    gPassRawTexture6.GetDimensions(width, height); break;
+        case 19:    gPassRawTexture7.GetDimensions(width, height); break;
+        }
+    }
+};
+
 struct BindlessCubeTexture
 {
     uint        slot;
@@ -902,6 +947,24 @@ struct BindlessStorageImage
 
 BindlessTexture getTexture(uint index)              { BindlessTexture result = { find2DTextureSlot(index) }; return result; }
 BindlessTexture getTextureNonUniform(uint index)    { return getTexture(index); }
+BindlessRawTexture getRawTexture(uint index)
+{
+    uint slot = matchSlots(gPassSlots.indices[3], index, 12, NO_TEXTURE_SLOT);
+    BindlessRawTexture result = { matchSlots(gPassSlots.indices[4], index, 16, slot) };
+    return result;
+}
+// The texture index of a material's slot (rasm::PbrSlot), read where the draw's material group holds it, with no search:
+// the slot is then a constant, and the switch around the sample call goes away. See-through draws, which sort
+// themselves, and glyphs have no material group.
+BindlessTexture getMaterialTexture(uint index, uint slot)
+{
+#if defined(RASM_ALPHA_BLEND) || defined(RASM_GLYPHS)
+    return getTexture(index);
+#else
+    BindlessTexture result = { gMaterialSlots.indices[1].z == index ? MATERIAL_SLOT + MATERIAL_TEXTURES : MATERIAL_SLOT + slot };
+    return result;
+#endif
+}
 BindlessCubeTexture getCubeTexture(uint index)      { BindlessCubeTexture result = { findCubeTextureSlot(index) }; return result; }
 BindlessMsTexture getMsTexture(uint index)          { BindlessMsTexture result = { findMsTextureSlot(index) }; return result; }
 Texture2DMS<float> getMsDepthTexture(uint index)    { return gPassMsDepthTexture; }
@@ -995,6 +1058,20 @@ RWTexture2DArray<float4> getStorageImage(uint index) { return gStorageImages[ind
 RWTexture2DArray<float4> getStorageSource(uint index) { return getStorageImage(index); }
 
 #endif
+
+#if !defined(RASM_WGSL)
+// Only WebGPU reads these from other slots than getTexture's.
+typealias BindlessRawTexture = BindlessTexture;
+BindlessRawTexture getRawTexture(uint index)                    { return getTexture(index); }
+BindlessTexture getMaterialTexture(uint index, uint slot)       { return getTexture(index); }
+#endif
+
+// rasm::PbrSlot, for getMaterialTexture.
+static const uint SLOT_ALBEDO           = 0;
+static const uint SLOT_METALLIC         = 1;
+static const uint SLOT_NORMAL           = 3;
+static const uint SLOT_OCCLUSION        = 4;
+static const uint SLOT_EMISSIVE         = 5;
 
 // The index buffer's value of an indexed draw's vertex, from SV_VertexID and the draw's base vertex (its record's
 // vertexOffset). Slang gives SPIR-V and DXIL the value itself (D3D's SV_VertexID: VertexIndex - BaseVertex on SPIR-V);

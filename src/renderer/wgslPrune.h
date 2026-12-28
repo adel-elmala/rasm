@@ -14,6 +14,11 @@ namespace rasm
     // constructors). It reads Slang's output a statement per line; a line it does not know stays.
     void                                pruneWgsl(std::string& text);
 
+    // Slang reads the words of a pool one by one, at byte offsets: gPool0_0[(x + u32(4))/4]. A driver cannot tell that two
+    // of them lie side by side, since the sum may wrap, so it reads each alone. Every offset is a multiple of 4: the same
+    // word is gPool0_0[(x)/4 + 1u], and neighbours become one wide read (2 to 3 % of a frame on an M4 Pro).
+    void                                mergeWgslReads(std::string& text);
+
     // Slang writes every value as a var, 10,000 of them in the main fragment shader, and Safari allows a function 8192
     // bytes of variables (B58). A local struct used only a field at a time becomes a variable per used field (the
     // particles' advance has six copies of a struct of 1.4 KB, each for one or two fields). A local that nothing writes
