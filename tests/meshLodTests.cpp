@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace
@@ -79,6 +80,50 @@ TEST_CASE("every LOD keeps the mesh's open border, so neighbouring sub-meshes me
                 REQUIRE(used[i]);
         }
     }
+}
+
+TEST_CASE("a LOD that loses the shading of a flat surface has an error (B65)")
+{
+    rasm::ObjRaw flat = makeUnweldedGrid(64);
+    for (rasm::Vertex &vertex : flat.vertices)
+        vertex.pos.y = 0.0f;
+    // The same surface, lit as one with folds, like a cloth whose folds are too shallow to see in its outline.
+    rasm::ObjRaw folded = flat;
+    for (rasm::Vertex &vertex : folded.vertices)
+        vertex.normal = glm::normalize(glm::vec3{0.5f * std::sin(vertex.pos.x), 1.0f, 0.0f});
+    rasm::buildMeshLods(flat);
+    rasm::buildMeshLods(folded);
+
+    // The positions are the same, so the normals make the difference. Beyond LOD 4 the locked border does.
+    REQUIRE(flat.lods.size() >= 4);
+    REQUIRE(folded.lods.size() >= 4);
+    CHECK(folded.lods[3].error > 2.0f * flat.lods[3].error);
+}
+
+TEST_CASE("normals that are not numbers, or not of length 1, do not change the LODs' errors")
+{
+    rasm::ObjRaw missing = makeUnweldedGrid(64);
+    rasm::ObjRaw broken = missing;
+    rasm::ObjRaw unit = missing;
+    rasm::ObjRaw scaled = missing;
+    for (size_t i = 0; i < missing.vertices.size(); ++i)
+    {
+        const glm::vec3 normal = glm::normalize(glm::vec3{0.5f * std::sin(missing.vertices[i].pos.x), 1.0f, 0.0f});
+        missing.vertices[i].normal = glm::vec3(0.0f);
+        broken.vertices[i].normal = glm::vec3(std::numeric_limits<float>::quiet_NaN());
+        unit.vertices[i].normal = normal;
+        scaled.vertices[i].normal = 1000.0f * normal;
+    }
+    rasm::buildMeshLods(missing);
+    rasm::buildMeshLods(broken);
+    rasm::buildMeshLods(unit);
+    rasm::buildMeshLods(scaled);
+
+    REQUIRE(!missing.lods.empty());
+    REQUIRE(broken.lods.size() == missing.lods.size());
+    CHECK(broken.lods.back().error == doctest::Approx(missing.lods.back().error));
+    REQUIRE(scaled.lods.size() >= 4);
+    CHECK(scaled.lods[3].error == doctest::Approx(unit.lods[3].error).epsilon(0.05));
 }
 
 TEST_CASE("a small mesh gets no LODs and keeps its vertices")

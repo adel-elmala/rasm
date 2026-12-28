@@ -777,11 +777,11 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 
 <h2 id="in-rasm"><span class="n">13</span>In RASM</h2>
 
-<p>RASM makes the levels when it builds a mesh, on a worker thread for a file. <code>buildMeshLods</code> calls <code>meshopt_simplify</code> from the meshoptimizer library: quadric edge collapse with half-edge collapses. A <a href="asset-cooking.html">cooked</a> file already holds its levels.</p>
+<p>RASM makes the levels when it builds a mesh, on a worker thread for a file. <code>buildMeshLods</code> calls <code>meshopt_simplifyWithAttributes</code> from the meshoptimizer library: quadric edge collapse with half-edge collapses. A <a href="asset-cooking.html">cooked</a> file already holds its levels.</p>
 
 <figure class="diagram">
   <svg viewBox="0 0 760 250" role="img" aria-label="buildMeshLods first welds identical vertices. Then it simplifies LOD 0 to LOD 1 with half the triangles, LOD 1 to LOD 2, and so on. It makes no levels for meshes under 1024 triangles. The chain stops at 8 levels, when the next target is under 64 triangles, or when a step removes under a tenth. Each level's error adds up the errors of the steps.">
-    <text x="550" y="16" class="mid small t-cpu">each step: meshopt_simplify to half of the one before</text>
+    <text x="550" y="16" class="mid small t-cpu">each step: simplified to half of the one before</text>
     <path d="M430,24 V28 H670 V24" class="arrow cpu"/>
 
     <rect x="20" y="34" width="120" height="52" rx="6" class="cpu"/>
@@ -841,9 +841,9 @@ target = u for a half-edge collapse, the best new point for a full one</code></p
 <table>
   <tr><th>Part</th><th>The rule</th></tr>
   <tr><td>Welding</td><td>Two vertices become one only if everything is equal: position, normal, UVs, tangent, color, joints, weights and morph deltas. A mesh with more than 13 morph targets has too many streams to compare, and gets no levels.</td></tr>
-  <tr><td>Cost</td><td>The position only. A skinned or morphed mesh is simplified in its base shape (<code>D29</code>). Seams stay closed, because meshoptimizer finds vertices with equal positions.</td></tr>
+  <tr><td>Cost</td><td>The position and the normal, which has a weight of 0.1 (<code>NORMAL_WEIGHTS</code>): the smallest one tried whose pictures came close to those of the full meshes. With the position alone, the folds of an awning vanished close to the camera, and it shone like plastic (<code>B65</code>). UVs do not count, and a mesh without normals has only its positions. A skinned or morphed mesh is simplified in its base shape (<code>D29</code>). Seams stay closed, because meshoptimizer finds vertices with equal positions.</td></tr>
   <tr><td>Borders</td><td>Locked, with <code>meshopt_SimplifyLockBorder</code>. The sub-meshes of a model pick their levels on their own, so they must always fit together.</td></tr>
-  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more.</td></tr>
+  <tr><td>Error</td><td>In the mesh's units (<code>meshopt_SimplifyErrorAbsolute</code>), added up from step to step. meshoptimizer weights each plane by the square root of its triangle's area and takes the average. So the error is an estimate, and one small detail can move a little more. The turn of the normals is added to it, so it is no longer a plain distance.</td></tr>
   <tr><td>Far levels</td><td>No sloppy fallback. A mesh of many small parts gets few levels.</td></tr>
   <tr><td>Order</td><td><code>meshopt_optimizeVertexCache</code> sorts the triangles of each coarser level. A large sub-mesh is then cut into <a href="meshlets.html">meshlets</a>. The vertices are not reordered.</td></tr>
   <tr><td>The switch</td><td><code>EngineConfig::meshLods</code>, on by default.</td></tr>
